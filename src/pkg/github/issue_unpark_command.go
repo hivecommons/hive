@@ -55,6 +55,21 @@ func (c *Client) unparkDoneVerdictLabels() []string {
 	return labels
 }
 
+// recordVerifiedOpen adds VerifiedOpenLabel after an un-park took
+// LikelyDoneLabel off. The claim pass would otherwise add likely-done again
+// from the same merged PR on its next run.
+func (c *Client) recordVerifiedOpen(ctx context.Context, owner, repo string, number int, labels []string) error {
+	if labelPresent(labels, VerifiedOpenLabel) {
+		return nil
+	}
+	if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{VerifiedOpenLabel}); err != nil {
+		return fmt.Errorf("adding %s to %s/%s#%d: %w", VerifiedOpenLabel, owner, repo, number, err)
+	}
+	c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
+		WriteTarget{Repo: owner + "/" + repo, Number: number}, "label", VerifiedOpenLabel)
+	return nil
+}
+
 const maintainerCommandsDocURL = "https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md"
 
 // unparkCommandPrefix is the first token of every command this sweep answers.
@@ -738,7 +753,7 @@ func (c *Client) postLabelApprovalReply(ctx context.Context, owner, repo string,
 
 // unparkLabelDrivenCommand answers `/hive approve` / `/hive decision` on a
 // label-driven repo with label approval configured (R5): it removes only the
-// park labels the hive itself added, adds the approval label, and says which
+// park and done-verdict labels the hive itself added, adds the approval label, and says which
 // labels it left alone and who added them.
 func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
 	number := issue.GetNumber()
@@ -790,10 +805,19 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 		if !labelPresent(labels, label) {
 			continue
 		}
+		if ev, ok := lastLabeledEvent(events, label); !ok || !c.isHiveAccount(ev.Actor) {
+			kept = append(kept, labelAttribution{Label: label, Actor: safeGetLogin(ev.Actor)}.String())
+			continue
+		}
 		if err := c.removeIssueLabel(ctx, owner, repo, number, label); err != nil {
 			return false, err
 		}
 		removed = append(removed, label)
+	}
+	if labelPresent(removed, LikelyDoneLabel) {
+		if err := c.recordVerifiedOpen(ctx, owner, repo, number, labels); err != nil {
+			return false, err
+		}
 	}
 	if !labelPresent(labels, HumanAckLabel) {
 		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{HumanAckLabel}); err != nil {
@@ -948,6 +972,11 @@ func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string
 				continue
 			}
 			return fmt.Errorf("removing %s from %s/%s#%d: %w", label, owner, repo, number, err)
+		}
+	}
+	if labelPresent(labels, LikelyDoneLabel) {
+		if err := c.recordVerifiedOpen(ctx, owner, repo, number, labels); err != nil {
+			return err
 		}
 	}
 	if !labelPresent(labels, HumanAckLabel) {

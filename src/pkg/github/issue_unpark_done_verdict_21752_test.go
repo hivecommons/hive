@@ -32,6 +32,64 @@ func TestSweepIssueUnparkDecisionClearsDoneVerdictLabels(t *testing.T) {
 	if labelPresent(removed, "hold") {
 		t.Fatalf("hold must never be removed, got %v", removed)
 	}
+	// Without this the claim pass adds likely-done straight back.
+	if !labelPresent(rec.added[31], VerifiedOpenLabel) {
+		t.Fatalf("expected %s added, got %v", VerifiedOpenLabel, rec.added[31])
+	}
+}
+
+func TestSweepLabelDrivenDecisionRecordsVerifiedOpen(t *testing.T) {
+	issue := laIssue(35, "needs-decision", LikelyDoneLabel)
+	issue.Comments = []unparkWireComment{humanComment(350, laWriter, "/hive decision keep working on the redirect")}
+	c, rec := laServer(t, []unparkWireIssue{issue})
+	rec.timelines[35] = []unparkWireTimelineEvent{
+		labeledAt(1, laHive, "needs-decision", laBase),
+		labeledAt(2, laHive, LikelyDoneLabel, laBase.Add(time.Minute)),
+	}
+	laSweep(t, c, true, laPolicyFn(laPolicy(), true))
+	if !labelPresent(rec.removed[35], LikelyDoneLabel) || !labelPresent(rec.added[35], VerifiedOpenLabel) {
+		t.Fatalf("removed = %v, added = %v", rec.removed[35], rec.added[35])
+	}
+}
+
+// On a label-driven repo a done label a person applied stays, like a park
+// label.
+func TestSweepLabelDrivenDecisionKeepsPersonsDoneVerdictLabel(t *testing.T) {
+	issue := laIssue(36, "needs-decision", AlreadyDoneLabel)
+	issue.Comments = []unparkWireComment{humanComment(360, laWriter, "/hive decision keep working on the redirect")}
+	c, rec := laServer(t, []unparkWireIssue{issue})
+	rec.timelines[36] = []unparkWireTimelineEvent{
+		labeledAt(1, laHive, "needs-decision", laBase),
+		labeledAt(2, laWriter, AlreadyDoneLabel, laBase.Add(time.Minute)),
+	}
+	laSweep(t, c, true, laPolicyFn(laPolicy(), true))
+	if labelPresent(rec.removed[36], AlreadyDoneLabel) {
+		t.Fatalf("a person's label must be kept, removed = %v", rec.removed[36])
+	}
+	if len(rec.posted[36]) != 1 || !strings.Contains(rec.posted[36][0], "Left in place: `"+AlreadyDoneLabel+"`") {
+		t.Fatalf("reply must list the kept label, got %v", rec.posted[36])
+	}
+}
+
+// A complete verdict older than the maintainer's command must not close the
+// issue now that it carries hive/verified-open.
+func TestVerifyCloseIgnoresVerdictBeforeDecision(t *testing.T) {
+	c, _ := laServer(t, nil)
+	events := []IssueEvent{
+		{Event: "commented", Actor: laHive, Body: "<!-- hive:verification verdict=complete prs=19172 -->"},
+		{Event: "commented", Actor: laWriter, Body: "/hive decision keep working on the redirect"},
+	}
+	var f verifyCloseFacts
+	c.verifyCloseTimelineFacts(events, "org/repo", &f)
+	if !f.NoVerdict || len(f.PRs) != 0 {
+		t.Fatalf("expected the earlier verdict dropped, got %+v", f)
+	}
+
+	f = verifyCloseFacts{}
+	c.verifyCloseTimelineFacts(append(events, events[0]), "org/repo", &f)
+	if f.NoVerdict || f.LatestVerdict != VerificationVerdictComplete || len(f.PRs) != 1 {
+		t.Fatalf("expected the later verdict to count, got %+v", f)
+	}
 }
 
 func TestSweepLabelDrivenDecisionClearsDoneVerdictLabels(t *testing.T) {

@@ -333,6 +333,12 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 					}
 				}
 			}
+		case ev.Event == "commented" && !ev.ActorIsBot && isAcceptedWorkCommand(ev.Body):
+			// A person's `/hive approve` / `/hive decision` sent the issue
+			// back to work, so earlier verdicts no longer stand
+			// (hivecommons/hive#21752). A later note counts again.
+			verdicts, f.PRs, f.VerdictsDisagree = nil, nil, false
+			seen = map[ChildRef]bool{}
 		case ev.Event == "reopened" && !ev.ActorIsBot && ev.Actor != "":
 			f.ReopenedBy = ev.Actor
 		case ev.Event == "unlabeled" && strings.EqualFold(ev.Label, VerifyCloseLabel) && !ev.ActorIsBot && ev.Actor != "":
@@ -352,6 +358,13 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 	// flagged above and still parks.
 	f.LatestVerdict = verdicts[len(verdicts)-1]
 	return linked
+}
+
+// isAcceptedWorkCommand reports whether a comment is `/hive approve` or
+// `/hive decision`.
+func isAcceptedWorkCommand(body string) bool {
+	command, ok := parseUnparkCommand(body)
+	return ok && (command.Kind == unparkCommandApprove || command.Kind == unparkCommandDecision)
 }
 
 // verifyCloseEvidenceHash fingerprints the decision and the PR states so
