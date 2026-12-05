@@ -40,6 +40,14 @@ func TestOwnershipSafetyNetUsesRoutedLane11592(t *testing.T) {
 	checkOwnership11565(t, decideIssueOwnership(staleIssue11592(""), env), notYours11565)
 }
 
+func TestOwnershipSafetyNetSkipsEpics(t *testing.T) {
+	env := ownershipEnv11565(4)
+	for _, label := range []string{"epic", "tracking", "Tracker"} {
+		checkOwnership11565(t, decideIssueOwnership(staleIssue11592("quality", label), env), notYours11565)
+	}
+	checkOwnership11565(t, decideIssueOwnership(staleIssue11592("quality"), env), safetyNet11592)
+}
+
 func TestOwnershipLikelyDoneUsesRoutedLane11592(t *testing.T) {
 	env := ownershipEnv11565(4)
 	closeDone := want11565{OwnershipVerbClose, OwnershipReasonVerifiedDone}

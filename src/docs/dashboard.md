@@ -1103,7 +1103,8 @@ closes → Not yours ("Waits on PR #N, which closes it"); otherwise one that car
 (`person_issue_not_admitted`); (10) for a pull request with a hold, the hold sources decide and no
 later row applies; for any other pull request, the PR rows of the table; (11)
 otherwise Not yours. The safety net then applies
-only to items that came out Not yours. Last, the gate rules apply to items
+only to items that came out Not yours, and never to an issue labelled `epic`,
+`tracking` or `tracker`. Last, the gate rules apply to items
 that came out Not yours or only through the safety net (never to a held PR or
 an item waiting elsewhere): an issue labelled `blocked` is waiting elsewhere
 with an open blocked-by link and, when actionable (the only rows whose links
