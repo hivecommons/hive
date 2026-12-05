@@ -45,7 +45,7 @@ func TestPrefillBodyKeepsBundleLineAndCapsLength(t *testing.T) {
 	}
 
 	short := PrefillBody(Prefill{OpenedBy: "Opened by @a", Description: "hi", Footer: "f", BundleURL: ""})
-	if !strings.Contains(short, "Diagnostic bundle: not stored") || strings.Contains(short, "truncated") {
+	if !strings.Contains(short, "Diagnostic bundle: not stored") || strings.Contains(short, "truncated") || !strings.Contains(short, "attach the diagnostics file") {
 		t.Fatalf("short body = %q", short)
 	}
 }

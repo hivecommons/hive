@@ -1,0 +1,1 @@
+- The feedback dialog now offers a redacted diagnostics download when a self-hosted hive's own GitHub App cannot store the bundle in the Hive repository, and the prefilled issue tells you to attach it (#21550).
