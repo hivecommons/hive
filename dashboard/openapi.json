@@ -24801,7 +24801,19 @@
               "maximum": 1000,
               "default": 5
             },
-            "description": "Sample-size threshold for the ranked list. The server default is HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, or 5 when unset."
+            "description": "Sample-size threshold for the ranked list. The server default is dashboard.effective_models.min_merged_prs, else HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, or 5 when unset."
+          },
+          {
+            "name": "min_runs",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            },
+            "description": "Minimum recorded task runs for the ranked list. The server default is dashboard.effective_models.min_runs, else HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS, or 0 (no minimum) when unset."
           }
         ],
         "responses": {
@@ -24819,6 +24831,9 @@
                       "type": "string"
                     },
                     "min_merged_prs": {
+                      "type": "integer"
+                    },
+                    "min_runs": {
                       "type": "integer"
                     },
                     "ranked": {

@@ -1,1 +1,0 @@
-- Betty: an addressed "what's the latest build on main?" goes to the hive's live status, and the speech-to-text "Maine" is read as the `main` branch in a request about a build, CI or branch (#21585).

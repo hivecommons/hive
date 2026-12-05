@@ -844,6 +844,58 @@ func simScenarios() []simRun {
 			},
 		}},
 		{scenario: simScenario{
+			// hivecommons/hive#21619, realistic correction battery (mtg-adeb7fb30d7b,
+			// 2026-12-05 07:34-07:35 UTC): Alex's replies to Dana's corrections
+			// ("Albany, New York?", "The console repo?", "And which repo are we
+			// talking about?") are the other half of a human-to-human exchange.
+			// The rapid-followup rule captured them as hers; they must be silent.
+			name: "3 People: correction chain - human-to-human replies are silent",
+			steps: []simStep{
+				{desc: "three people", join: []string{"Dana", "Alex", "Sam"}},
+				{desc: "Dana asks Betty and is answered", say: &simSay{who: "Dana", text: "Betty, when does the release ship?", spoken: true},
+					wantSays:  []string{"The release ships Friday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "release ship"}}},
+				{desc: "Dana corrects Alex about the place", advance: 2 * time.Second,
+					say: &simSay{who: "Dana", text: "Alex, the sync is in Albany, New York.", spoken: true}},
+				{desc: "Alex answers Dana with a short place", say: &simSay{who: "Alex", text: "Albany, New York?", spoken: true}},
+				{desc: "Dana corrects the place", say: &simSay{who: "Dana", text: "Albany, California, the one near Berkeley.", spoken: true}},
+				{desc: "Alex asks Dana a continuation-shaped question", say: &simSay{who: "Alex", text: "And which repo are we talking about?", spoken: true}},
+				{desc: "Dana answers with the repo", say: &simSay{who: "Dana", text: "The quorum repo, the meeting notes live there.", spoken: true}},
+				{desc: "Alex asks about the other repo", say: &simSay{who: "Alex", text: "The console repo?", spoken: true}},
+				{desc: "Alex asks a continuation-shaped follow-up", say: &simSay{who: "Alex", text: "And is it the console repo?", spoken: true}},
+				{desc: "a real request keeps the transcript moving", say: &simSay{who: "Dana", text: "Betty, what is the deploy window?"},
+					wantPosts: []string{"The deploy window is Thursday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "deploy window"}}},
+			},
+			mustNotReply: []string{"Albany, New York?", "And which repo are we talking about?", "The console repo?", "And is it the console repo?"},
+			noModelFor:   []string{"Albany, New York?", "And which repo are we talking about?", "The console repo?", "And is it the console repo?"},
+		}},
+		{scenario: simScenario{
+			// hivecommons/hive#21561 legit follow-ups must survive #21619: the
+			// same speaker may continue the exchange, even with a human aside
+			// in between.
+			name: "3 People: legitimate follow-ups from the asker are still answered",
+			steps: []simStep{
+				{desc: "three people", join: []string{"Dana", "Alex", "Sam"}},
+				{desc: "Dana asks the weather", say: &simSay{who: "Dana", text: "Betty, what is the weather in Albany today?", spoken: true},
+					wantSays: []string{"Albany"}},
+				{desc: "the same speaker follows up about tomorrow", advance: 3 * time.Second,
+					say:       &simSay{who: "Dana", text: "And what is the weather in Albany tomorrow?", spoken: true},
+					wantSays:  []string{"Albany"},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "weather in Albany"}}},
+				{desc: "a human aside happens", advance: 3 * time.Second,
+					say: &simSay{who: "Sam", text: "the deploy window is tight", spoken: true}},
+				{desc: "Dana asks the distance by name", say: &simSay{who: "Dana", text: "Betty, how far is Boston from Denver?", spoken: true},
+					wantSays: []string{"miles"}},
+				{desc: "the same speaker follows up with driving time", advance: 3 * time.Second,
+					say:       &simSay{who: "Dana", text: "Yeah, and how long by car.", spoken: true},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "driving time"}}},
+			},
+			mustNotReply: []string{"the deploy window is tight"},
+			noModelFor:   []string{"the deploy window is tight"},
+			wantSearches: []string{"driving time"},
+		}},
+		{scenario: simScenario{
 			// testing-betty conference battery: "Okay Betty, we're good,
 			// bye." got a research ack ("Let me see.") and then the goodbye.
 			name: "3 People: a group farewell gets the fixed goodbye with no ack",
