@@ -1,0 +1,1 @@
+- The dashboard's "What changed" view on a self-hosted hive no longer stops at "Release notes unavailable (hub release notes returned HTTP 401)": when the hub cannot answer (it rejects proofs it did not issue), the spoke falls back to building the notes from the public changelog, as a hive without a hub already does (#21560).
