@@ -504,6 +504,61 @@ func holdSourcesHide(sources []string) bool {
 	return false
 }
 
+// decisionGatePersonHold reports whether a held issue is held only by the
+// hive's decision gate label (governor.labels.decision_needed), with the
+// hold attributed to a person only because Hive's record does not name a
+// source for it. That label means "the hive is blocked on a human
+// decision": the owner has the next move, so it is not a person's own
+// parking (hivecommons/hive#21669: an issue a person labelled
+// needs-human + decision-needed read "Human placed on hold" while the
+// hive's un-park notice asked the owner to decide). A plain hold label, any
+// other hold label beside the gate, or the dashboard pause keeps today's
+// reading.
+func decisionGatePersonHold(labels, sources []string) bool {
+	person := false
+	for _, source := range sources {
+		switch source {
+		case github.HoldSourcePerson:
+			person = true
+		case github.HoldSourceDashboardPause:
+			return false
+		}
+	}
+	if !person {
+		return false
+	}
+	gate := github.DecisionNeededLabelName()
+	found := false
+	var rest []string
+	for _, label := range labels {
+		trimmed := strings.TrimSpace(label)
+		if strings.EqualFold(trimmed, gate) || strings.EqualFold(trimmed, github.DefaultDecisionNeededLabel) {
+			found = true
+			continue
+		}
+		rest = append(rest, label)
+	}
+	return found && !github.HasHoldLabel(rest)
+}
+
+// issueHoldHides is rule (1) for an issue: a held issue whose hold belongs
+// to a person or to the dashboard pause, except a hold that is the decision
+// gate label alone (decisionGatePersonHold).
+func issueHoldHides(held bool, labels, sources []string) bool {
+	return held && holdSourcesHide(sources) && !decisionGatePersonHold(labels, sources)
+}
+
+// decisionGateParking is the parking bucket of an issue held only by the
+// decision gate label (decisionGatePersonHold): the gate asks for a
+// decision, so no parking label or needs-human reads as the decision bucket.
+// Direction and spec parks keep their own verb.
+func decisionGateParking(parking string) string {
+	if parking == "" || parking == config.DefaultNeedsHumanLabel {
+		return config.DefaultNeedsDecisionLabel
+	}
+	return parking
+}
+
 // holdSourcesOwnership maps a held pull request's hold sources to ownership
 // ("Hold sources" in #11507). No sources reads as `unknown`: the detection
 // lists `unknown` for a hold label nothing explains, so an empty list means
@@ -614,8 +669,9 @@ func issueHasOpenLinkedPR(issue github.Issue) bool {
 // came out not your turn.
 func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 	labels := labelSet(in.labels)
-	// (1) a person's hold or the dashboard's pause.
-	if in.held && holdSourcesHide(in.holdSources) {
+	// (1) a person's hold or the dashboard's pause. The decision gate label
+	// alone is not a person's hold: it asks the owner to decide (#21669).
+	if issueHoldHides(in.held, in.labels, in.holdSources) {
 		return waitingElsewhere()
 	}
 	// (2) sentinel-flagged.
@@ -642,6 +698,9 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		}
 	} else {
 		parking = env.parkingBucket(in.labels)
+	}
+	if in.held && decisionGatePersonHold(in.labels, in.holdSources) {
+		parking = decisionGateParking(parking)
 	}
 	if parking != "" {
 		// A decision park that an open hive PR closes waits on that PR:

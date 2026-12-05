@@ -574,7 +574,11 @@ func cardParkingFor(cfg *config.Config) ownershipEnv {
 func cardIssueParking(row cardIssueRow, cfg *config.Config) string {
 	env := cardParkingFor(cfg)
 	if !row.nonActionable {
-		return env.parkingBucket(row.labels())
+		parking := env.parkingBucket(row.labels())
+		if row.held && decisionGatePersonHold(row.labels(), row.holdSources) {
+			parking = decisionGateParking(parking)
+		}
+		return parking
 	}
 	parking := repoWorkIssueParkingBucket(row.work)
 	if parking != "" {

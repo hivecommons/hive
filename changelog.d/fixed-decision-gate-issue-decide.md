@@ -1,0 +1,1 @@
+- The Overview card now puts an issue held only by the `decision-needed` gate label (with no Hive record for the hold) under **Needs a person → Decide** instead of **Human placed on hold**, so an issue the hive asks the owner to decide no longer tells the owner there is nothing to do; a plain `hold` and the dashboard pause still read as a person's hold.

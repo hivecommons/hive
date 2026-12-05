@@ -261,7 +261,7 @@ const (
 // of them matches.
 func cardIssueWaitingCause(row cardIssueRow, parking string, in cardInputs) string {
 	labels := labelSet(row.labels())
-	if row.held && holdSourcesHide(row.holdSources) {
+	if issueHoldHides(row.held, row.labels(), row.holdSources) {
 		return cardWaitHold
 	}
 	if row.bucket() == repoWorkBucketClaimedByPR || (!row.nonActionable && issueHasOpenLinkedPR(row.issue)) {
