@@ -134,6 +134,7 @@ var cardTestBucketTable = []struct {
 	{repoWorkBucketClaimedByPR, "Open external PR #7 covers this issue", cardBandCoveredByPR},
 	{repoWorkBucketReporterTriage, "Awaiting maintainer triage label", cardBandAdmit},
 	{cardBucketPendingRelease, "Unanswered release owner step is parked for the owner", cardBandDecide},
+	{github.ClosesOnNextRunBucket, github.ClosesOnNextRunReason, cardBandWaitingOnItem},
 	{cardBucketActionable, "Contributor claim is advisory", cardBandQueued},
 	{cardBucketOther, forgeUnclassifiedReason, ""},
 	{cardBucketOther, webhookUnclassifiedReason, ""},
@@ -237,6 +238,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		contributorAdmissionReasonIssueClaim:        cardBandWorking,
 		contributorAdmissionReasonMergedClaimStale:  cardBandToClose,
 		contributorAdmissionReasonMergedPRClaim:     cardBandCoveredByPR,
+		contributorAdmissionReasonClosesOnNextRun:   cardBandWaitingOnItem,
 		contributorAdmissionReasonIssueChurn:        cardBandCheckFinished,
 		contributorAdmissionReasonWorkflowBlocked:   cardBandWaitingOnItem,
 		contributorAdmissionReasonLabelSkipped:      cardBandNotWork,
@@ -867,7 +869,7 @@ func TestCardBucketTableCoversEveryRecordedBucket(t *testing.T) {
 		t.Fatal("the scan found no bucket; the patterns no longer match the source")
 	}
 	// The buckets pkg/github names by constant.
-	for _, b := range []string{cardBucketInProgress, cardBucketClaimed, repoWorkBucketClaimedByPR, repoWorkBucketReporterTriage} {
+	for _, b := range []string{cardBucketInProgress, cardBucketClaimed, repoWorkBucketClaimedByPR, repoWorkBucketReporterTriage, github.ClosesOnNextRunBucket} {
 		if !known[b] {
 			t.Errorf("bucket %q has no row in cardTestBucketTable", b)
 		}

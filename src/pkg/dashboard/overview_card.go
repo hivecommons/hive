@@ -695,6 +695,10 @@ func cardIssueBucketBand(row cardIssueRow, in cardInputs) OverviewCardBand {
 		return cardBand(cardBandAdmit, code, "The reporter is not trusted; add an admission label to let agents work on it.")
 	case cardBucketPendingRelease:
 		return cardBand(cardBandDecide, code, "The hive parked it for the owner's release step.")
+	case github.ClosesOnNextRunBucket:
+		// A self-closing workflow issue whose fix merged: the repository's
+		// workflow closes it after its next passing run (#21670).
+		return cardBand(cardBandWaitingOnItem, code, github.ClosesOnNextRunReason)
 	case cardBucketActionable:
 		// The claim guard lists an issue it keeps actionable here as well
 		// as on the actionable list; the first copy wins, so this row is
@@ -864,6 +868,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandCoveredByPR, code, "A merged fix is recorded for it; the issue waits to be closed.")
 	case contributorAdmissionReasonCoveringPRStalled:
 		return cardBand(cardBandCoveredByPR, code, "PR"+cardClaimPRRef(item)+" stalled; its own row asks you to close it or take it over.")
+	case contributorAdmissionReasonClosesOnNextRun:
+		return cardBand(cardBandWaitingOnItem, code, github.ClosesOnNextRunReason)
 	case contributorAdmissionReasonMergedClaimStale:
 		return cardBand(cardBandToClose, code, "A merged PR already fixed it and it is still open; close it or say what remains.")
 	case withheldReasonNoWorkNeeded:

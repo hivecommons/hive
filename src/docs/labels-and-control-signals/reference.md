@@ -724,6 +724,24 @@ An issue is an umbrella when ANY of these holds: a label from `hub.contribute_um
 
 **Configuration and implementation.** `hub.contribute_umbrella` (`src/pkg/config/contribute_umbrella.go`), classifier `src/pkg/gfi/umbrella.go`, offer gate `src/pkg/dashboard/contribute_umbrella.go`, sweep `src/pkg/gfi/gfi.go`
 
+#### `<!-- hive:closes-on-next-run -->` body marker
+
+**Applies to:** Issues opened by a bot or GitHub App account. **Kind:** Workflow signal.
+
+A repository workflow that opens an issue when a scheduled run fails, comments on it while the failure lasts and closes it itself once a later run passes writes `<!-- hive:closes-on-next-run -->` on a line of its own in the issue body ([#21670](https://github.com/hivecommons/hive/issues/21670)). Before a fix merges the issue is ordinary work, and a merged pull request that only references it (`Refs #N`, `Part of #N`) does not count as the fix. An unanswered release owner step is still reported ahead of the wait. Once a merged pull request claims it and the issue's author (the workflow) has not commented since the merge, it waits on the workflow's next run: it is not offered to agents or contributors, it is not put in **Yours to close**, **Check if finished** or the churn guard, and the hive never closes it (`CloseIssue` refuses it). The Overview card and the admin MCP `issues_by_band` rows place it under **Waiting on someone else → Waiting on another item** with the reason "Its workflow closes it after the next run passes." (`card_reason_code` `bucket:closes_on_next_run` from the agent queue's duplicate-PR guard, `verdict:closes_on_next_run` from the contributor queue). A comment from the issue's author after the merge (the workflow's "failed again") makes it work again.
+
+The marker counts only outside fenced code blocks, indented code and inline code spans, and only when the issue's author is a bot or App account (a login ending in `[bot]`), so a person cannot use it to hide an issue.
+
+**Who applies it:** The repository's own workflow.
+
+**Checked by:** Issue enumeration, the duplicate-PR guard, contributor admission, the Overview card, issue close. **When:** Enumeration, admission, close.
+
+**Not the `<!-- hive:tracking -->` marker.** A tracking issue is never work. A closes-on-next-run issue is work until its fix merges and again whenever its workflow reports a new failure.
+
+**Release or override.** Remove the marker; an explicit human close still closes the issue.
+
+**Configuration and implementation.** Marker `src/pkg/gfi/closes_on_next_run.go`, author comment read `src/pkg/github/issue_person_comment.go`, agent queue `src/pkg/github/prclaims.go`, contributor queue `src/pkg/dashboard/contribute_admission.go`, card `src/pkg/dashboard/overview_card.go`
+
 #### `hive-plan`, `hive-design`
 
 **Applies to:** Issues. **Kind:** Gate when enabled.
