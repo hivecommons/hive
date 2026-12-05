@@ -1,1 +1,0 @@
-- Fix policies now fold several checks failing together on the same PRs into one `[shared-ci]` incident instead of opening one issue per check.
