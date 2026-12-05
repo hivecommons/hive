@@ -577,6 +577,9 @@ func cardParkingFor(cfg *config.Config) ownershipEnv {
 // the row (decideIssueOwnership rule 5).
 func cardIssueParking(row cardIssueRow, cfg *config.Config) string {
 	env := cardParkingFor(cfg)
+	if row.held && issueDecisionGateOnly(row.labels(), row.holdSources) {
+		return config.DefaultNeedsDecisionLabel
+	}
 	if !row.nonActionable {
 		return env.parkingBucket(row.labels())
 	}
