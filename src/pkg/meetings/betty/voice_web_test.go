@@ -138,7 +138,7 @@ func TestVoiceReplyAcknowledgesThenAnswers(t *testing.T) {
 
 func TestVoiceWithoutModelAndHello(t *testing.T) {
 	r := newRig(t, testSettings(), nil)
-	r.e.Observe(Line{Who: "Bo", Text: "Betty, what is the date?", Spoken: true})
+	r.e.Observe(Line{Who: "Bo", Text: "Betty, when does the release ship?", Spoken: true})
 	if a := r.reply(); a.Kind != KindVoice || a.Text != fallbackNoModel {
 		t.Fatalf("no model %+v", a)
 	}
