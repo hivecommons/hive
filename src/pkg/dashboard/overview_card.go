@@ -496,7 +496,10 @@ func cardOwnershipBand(o *Ownership, kind string) (OverviewCardBand, bool) {
 // failed required check (bot_pr_review_rerun), which a person re-runs. A PR whose required check
 // GitHub still reports unfinished after its job finished
 // (ci_reporting_stalled) is Other too: a person re-runs the job, there is
-// nothing to review. A verb the card does not
+// nothing to review. A hand merge GitHub blocks until a maintainer approves
+// the workflow runs on its head (hand_merge_runs_awaiting_approval) is Other:
+// the first step is the approval, not the merge. So is one GitHub blocks on a
+// required check that never reported (hand_merge_required_check_missing). A verb the card does not
 // know is Other, never dropped: every your-turn decision is in the Your turn
 // group.
 func cardTurnBand(verb, reasonCode, kind string) string {
@@ -514,7 +517,8 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 				return cardBandHandMerge
 			case OwnershipReasonReviewRequiresHuman:
 				return cardBandDecide
-			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled:
+			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled,
+				OwnershipReasonHandMergeRunsAwaitingApproval, OwnershipReasonHandMergeCheckMissing:
 				return cardBandTurnOther
 			}
 		}
@@ -694,6 +698,10 @@ func cardIssueBucketBand(row cardIssueRow, in cardInputs) OverviewCardBand {
 		return cardBand(cardBandAdmit, code, "The reporter is not trusted; add an admission label to let agents work on it.")
 	case cardBucketPendingRelease:
 		return cardBand(cardBandDecide, code, "The hive parked it for the owner's release step.")
+	case github.ClosesOnNextRunBucket:
+		// A self-closing workflow issue whose fix merged: the repository's
+		// workflow closes it after its next passing run (#21670).
+		return cardBand(cardBandWaitingOnItem, code, github.ClosesOnNextRunReason)
 	case cardBucketActionable:
 		// The claim guard lists an issue it keeps actionable here as well
 		// as on the actionable list; the first copy wins, so this row is
@@ -863,6 +871,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandCoveredByPR, code, "A merged fix is recorded for it; the issue waits to be closed.")
 	case contributorAdmissionReasonCoveringPRStalled:
 		return cardBand(cardBandCoveredByPR, code, "PR"+cardClaimPRRef(item)+" stalled; its own row asks you to close it or take it over.")
+	case contributorAdmissionReasonClosesOnNextRun:
+		return cardBand(cardBandWaitingOnItem, code, github.ClosesOnNextRunReason)
 	case contributorAdmissionReasonMergedClaimStale:
 		return cardBand(cardBandToClose, code, "A merged PR already fixed it and it is still open; close it or say what remains.")
 	case withheldReasonNoWorkNeeded:
@@ -1118,6 +1128,10 @@ func decidePRCard(row cardPRRow, in cardInputs) OverviewCardBand {
 		return band
 	}
 	if band, ok := cardOwnershipBand(o, ownershipKindPR); ok {
+		// A decision-needed hold (#21667) says why and what holds it.
+		if o.ReasonCode == OwnershipReasonParkedNeedsDecision && row.held && prDecisionGateOnly(pr.Labels, pr.HoldSources) {
+			band.Reason = cardText("The hive parked it for an owner's decision. " + heldReason(pr.Labels, pr.HiveAttributed, in.hiveID, pr.HoldSources, pr.ReporterTrustReason))
+		}
 		return band
 	}
 	if pr.Draft || row.sidelinedDraft {
@@ -1177,6 +1191,12 @@ func cardStageCode(stage int, what string) string {
 }
 
 func cardPRWaitingBand(row cardPRRow, o *Ownership) OverviewCardBand {
+	if o.ReasonCode == OwnershipReasonHandMergeNotMergeable {
+		// A hand merge GitHub refuses for a cause its author fixes (a
+		// conflict, a failing required check): the author updates it
+		// first (ownership_hand_merge_blocked.go).
+		return cardBand(cardBandAuthorUpdate, "wait:"+o.ReasonCode, o.Reason)
+	}
 	if kind, ok := hivePRFixDeferredWaiting(o); ok {
 		// A stalled 070 hive PR whose red is deferred to an open shared-CI
 		// incident or to external CI (ownership_hive_fix_stalled.go): the

@@ -26,9 +26,13 @@ func TestDispatchedPriorityFilterMatchesMonitor(t *testing.T) {
 				t.Fatal("no kicks")
 			}
 			for _, kick := range plan.ReviewKicks {
-				_, after, ok := strings.Cut(kick.Message, "--jq '")
+				_, graphql, ok := strings.Cut(kick.Message, "gh api graphql --paginate")
 				if !ok {
-					t.Fatal("missing jq")
+					t.Fatal("missing review-thread query")
+				}
+				_, after, ok := strings.Cut(graphql, "--jq '")
+				if !ok {
+					t.Fatal("missing review-thread jq")
 				}
 				filter, _, ok := strings.Cut(after, "'\n")
 				if !ok {

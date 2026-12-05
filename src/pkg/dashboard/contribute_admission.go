@@ -132,6 +132,22 @@ type contributorAdmissionCandidate struct {
 	author            string
 	authorIsHuman     bool
 	authorAssociation string
+	// closesOnNextRun and authorCommentedAt are the enumerated envelope's
+	// closes_on_next_run and author_commented_at (github.Issue), for the
+	// self-closing workflow wait (hivecommons/hive#21670).
+	closesOnNextRun   bool
+	authorCommentedAt time.Time
+}
+
+// closesOnNextRunFromIssueMap reads the self-closing workflow fields the
+// enumerator puts on an issue envelope.
+func closesOnNextRunFromIssueMap(issue map[string]any) (bool, time.Time) {
+	marked, _ := issue["closes_on_next_run"].(bool)
+	var at time.Time
+	if raw, ok := issue["author_commented_at"].(string); ok {
+		at, _ = time.Parse(time.RFC3339, raw)
+	}
+	return marked, at
 }
 
 // reporterFieldsFromIssueMap reads the reporter fields the enumerator puts
@@ -218,6 +234,14 @@ const (
 	// is SettledClaimStaleAfter old; an unsettled merged claim (an external
 	// author's) keeps this reason until the ledger drops it.
 	contributorAdmissionReasonMergedPRClaim = "merged_pr_claim"
+	// contributorAdmissionReasonClosesOnNextRun: a bot or App account opened
+	// the issue with the closes-on-next-run marker, a merged pull request
+	// claims it, and its author has not commented since the merge
+	// (hivecommons/hive#21670). The repository's workflow closes it after
+	// its next passing run, so it waits on that run: neither an agent's
+	// work nor the owner's to close. Checked before merged_pr_claim,
+	// merged_claim_stale and the churn guard.
+	contributorAdmissionReasonClosesOnNextRun = "closes_on_next_run"
 	// contributorAdmissionReasonIssueChurn: the issue has already consumed
 	// enough pull requests (merged, closed, or both) that what remains is a
 	// maintainer's judgment call rather than dispatchable work (#7995).
@@ -340,6 +364,16 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 	}
 
 	claim, claimed := h.issueClaimedByOpenPR(candidate.repoFull, candidate.repoName, candidate.number)
+	// A self-closing workflow issue (#21670): while its merged fix waits on
+	// the workflow's next run it is nobody's work here; once its author
+	// comments after the merge (the run failed again) the merged claim no
+	// longer stands for it, and it is plain work again.
+	if claimed && candidate.closesOnNextRun && claim.MergedPR {
+		if ghpkg.ClosesOnNextRunWaits(true, candidate.authorCommentedAt, claim) {
+			return contributorAdmissionDecision{reason: contributorAdmissionReasonClosesOnNextRun, claim: claim}
+		}
+		claimed = false
+	}
 	if claimed {
 		reason := contributorAdmissionReasonOpenPRClaim
 		var detail string

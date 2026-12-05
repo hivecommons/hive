@@ -254,3 +254,60 @@ func (c *Client) personCommentMentions(body string) []string {
 	}
 	return out
 }
+
+// latestAuthorCommentAt returns when the issue's own author last commented,
+// for a self-closing workflow issue (gfi.ClosesOnNextRun,
+// hivecommons/hive#21670): the workflow's "failed again" comment. It shares
+// the person-comment cache (under its own key) and the per-repository read
+// budget, and reads only the page the newest comments are on, where a fresh
+// failure comment is. Zero when there is none or it could not be read; a
+// failed or over-budget read keeps the cached answer.
+func (c *Client) latestAuthorCommentAt(ctx context.Context, owner, repo string, issue *gh.Issue, pass *personCommentPass) time.Time {
+	if c == nil || issue == nil {
+		return time.Time{}
+	}
+	author := safeGetLogin(issue.GetUser())
+	count := issue.GetComments()
+	if author == "" || count <= 0 || c.client == nil {
+		return time.Time{}
+	}
+	key := "author:" + owner + "/" + repo + "#" + strconv.Itoa(issue.GetNumber())
+	updatedAt := issue.GetUpdatedAt().Time
+	c.personComments.mu.Lock()
+	entry, hit := c.personComments.entries[key]
+	c.personComments.mu.Unlock()
+	cached := time.Time{}
+	if entry.comment != nil {
+		cached = entry.comment.CreatedAt
+	}
+	if hit && !updatedAt.IsZero() && entry.updatedAt.Equal(updatedAt) && entry.count == count {
+		return cached
+	}
+	if pass != nil {
+		if pass.reads <= 0 {
+			return cached
+		}
+		pass.reads--
+	}
+	comments, cacheable, err := c.lastCommentPage(ctx, owner, repo, issue.GetNumber(), count)
+	if err != nil {
+		if c.logger != nil {
+			c.logger.Warn("closes-on-next-run: comment read failed; the issue keeps its last known author comment this cycle",
+				slog.String("repo", owner+"/"+repo), slog.Int("number", issue.GetNumber()), slog.String("error", err.Error()))
+		}
+		return cached
+	}
+	var newest time.Time
+	for _, comment := range comments {
+		if comment == nil || !strings.EqualFold(safeGetLogin(comment.GetUser()), author) {
+			continue
+		}
+		if at := comment.GetCreatedAt().Time; at.After(newest) {
+			newest = at
+		}
+	}
+	if cacheable {
+		c.storePersonComment(key, issuePersonCommentCacheEntry{updatedAt: updatedAt, count: count, comment: &IssuePersonComment{Login: author, CreatedAt: newest}})
+	}
+	return newest
+}

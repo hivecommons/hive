@@ -112,7 +112,7 @@ func (c *Engine) resolveOwnThreadsAtReady(ctx context.Context, obs stageObservat
 		m.forgetOnce(key)
 	case out.Resolved > 0:
 		c.info("stage labels: resolved the hive's own non-blocking review threads for a person's merge", "repo", obs.Display, "pr", obs.Number, "head", head,
-			"resolved", out.Resolved, "own_author_answered", out.OwnAuthorAnswered, "failed", out.Failed, "remaining", out.Remaining(), "replied", reply)
+			"resolved", out.Resolved, "own_author_answered", out.OwnAuthorAnswered, "own_fixed_blocking", out.OwnFixedBlocking, "failed", out.Failed, "remaining", out.Remaining(), "replied", reply)
 	case out.NeedsPerson():
 		c.info("stage labels: review threads at 090 still need a person", "repo", obs.Display, "pr", obs.Number, "head", head,
 			"unresolved", out.Unresolved, "others", out.Others, "own_answered", out.OwnAnswered, "own_blocking", out.OwnBlocking,

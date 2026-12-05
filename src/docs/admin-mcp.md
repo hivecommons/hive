@@ -555,6 +555,11 @@ Not reachable:
 A test fails when the dashboard serves a new `GET /api/config` route that is
 neither a section nor one of these exclusions.
 
+Access (who may sign in, and with what role) is read-only in the admin MCP.
+On a hub-linked hive it is changed on the hub's **Manage Access** screen, and
+the `authorized_users` section says so in `managed_note` and links to it in
+`manage_access_url`. A standalone hive returns neither.
+
 ### GitHub API usage
 
 `github_api_usage` answers "why does this hive keep running out of GitHub API
