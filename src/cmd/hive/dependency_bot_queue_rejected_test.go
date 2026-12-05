@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -56,13 +57,12 @@ func TestDependencyBotQueueRejectedBehindAsksOncePerHead(t *testing.T) {
 
 	h.untick()
 	h.passAt(depBotT0.Add(time.Minute), pr)
-	h.passAt(depBotT0.Add(depBotRebaseWindow+time.Minute), pr)
-	h.passAt(depBotT0.Add(3*depBotRebaseWindow), pr)
+	h.passAt(depBotT0.Add(depBotRebaseWindow/2), pr)
 	h.assertWrites("later passes on the same head", 1, 0, 0)
 
 	// A restart reloads the record: the head is not asked about again.
 	h.store = loadDepBotConflictStore(h.path)
-	h.passAt(depBotT0.Add(4*depBotRebaseWindow), pr)
+	h.passAt(depBotT0.Add(depBotRebaseWindow-time.Minute), pr)
 	h.assertWrites("after a restart", 1, 0, 0)
 	if h.reader.commitReads != 1 {
 		t.Fatalf("commit reads = %d, want 1 for the one request", h.reader.commitReads)
@@ -111,6 +111,11 @@ func TestDependencyBotQueueRejectedBehindUnmovedHeadGoesToAPerson(t *testing.T) 
 	}
 }
 
+// A head the bot cannot be asked about is not left alone: the lanes hold it
+// at stage 100 and never queue it again, so a person gets it at once
+// (hivecommons/hive#21665). Only a bot's PR is handed off, never Dependabot's
+// (the lanes update that branch themselves), and never a head a lane found up
+// to date with its base.
 func TestDependencyBotQueueRejectedBehindOnlyAsksABotItCanAsk(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -120,6 +125,8 @@ func TestDependencyBotQueueRejectedBehindOnlyAsksABotItCanAsk(t *testing.T) {
 		// rejected is whether the lanes' mark names the head: false is a
 		// rejection whose head a lane found up to date with its base.
 		rejected bool
+		// handoff is whether a person gets the PR instead of the bot.
+		handoff bool
 	}{
 		{
 			name: "a person's PR",
@@ -141,12 +148,14 @@ func TestDependencyBotQueueRejectedBehindOnlyAsksABotItCanAsk(t *testing.T) {
 			commits:  []github.PRCommit{depBotRRCommit("renovate[bot]", "sha-1")},
 			denied:   true,
 			rejected: true,
+			handoff:  true,
 		},
 		{
 			name:     "someone else's commit on the branch",
 			pr:       depBotQRPR("renovate[bot]", "sha-1"),
 			commits:  []github.PRCommit{depBotRRCommit("renovate[bot]", "c1"), depBotRRCommit("alice", "sha-1")},
 			rejected: true,
+			handoff:  true,
 		},
 		{
 			name:    "the rejected head is up to date with its base",
@@ -161,11 +170,91 @@ func TestDependencyBotQueueRejectedBehindOnlyAsksABotItCanAsk(t *testing.T) {
 			for _, at := range []time.Duration{0, time.Minute, depBotRebaseWindow + time.Minute, 3 * depBotRebaseWindow} {
 				h.passAt(depBotT0.Add(at), tc.pr)
 			}
-			h.assertWrites(tc.name, 0, 0, 0)
+			if tc.handoff {
+				h.assertWrites(tc.name, 0, 1, 1)
+				if c := h.writer.comments[0]; !strings.Contains(c, "merge queue removed this") {
+					t.Fatalf("comment = %q, want it to name the merge queue rejection", c)
+				}
+				if rec, ok := h.store.get(depBotKey); !ok || rec.Reason != depBotHandoffQueueRejected {
+					t.Fatalf("record = %+v (ok=%v), want reason %q", rec, ok, depBotHandoffQueueRejected)
+				}
+			} else {
+				h.assertWrites(tc.name, 0, 0, 0)
+			}
 			if st, ok := h.store.rebaseState(depBotKey); ok && !st.RequestedAt.IsZero() {
 				t.Fatalf("state = %+v, want no request recorded", st)
 			}
 		})
+	}
+}
+
+// projectbluefin/utah-packages#1417, 2026-12-05 (hivecommons/hive#21665): the
+// hive queued a mergeraptor bump, GitHub's merge queue removed it with
+// failed_checks because the branch was behind main, and the PR then sat at
+// stage 100 ("In the merge queue. It merges on its own.") for hours. The
+// lanes rightly never queued the rejected head again and left the branch to
+// the bot, but the bot was never asked and no person was told: the queue base
+// reports the PR "blocked", never "behind", so the stranded check never ran.
+// The PR's own checks are green. A person must get it, with the reason, and
+// the hive must still neither update the bot's branch nor queue the head.
+func TestDependencyBotQueueRejectedBehindGoesToAPersonWhenNothingCanAsk(t *testing.T) {
+	const bot = "mergeraptor[bot]"
+	h := newDepBotRebaseHarness(t, "Bumps widget from 1 to 2.\n", depBotRRCommit(bot, "sha-1"))
+	h.reader.queueRejected = map[string]bool{"sha-1": true}
+	pr := depBotPR(bot, "sha-1", func(p *github.PullRequest) { p.MergeableState = "blocked" })
+
+	h.passAt(depBotT0, pr)
+	h.assertWrites("first pass after the rejection", 0, 1, 1)
+	c := h.writer.comments[0]
+	for _, want := range []string{"merge queue removed this mergeraptor PR", "behind `main`", "could not ask the bot"} {
+		if !strings.Contains(c, want) {
+			t.Fatalf("comment = %q, want it to contain %q", c, want)
+		}
+	}
+	if !strings.Contains(h.writer.adds[0], escalation.NeedsHumanLabel) {
+		t.Fatalf("labels = %v, want %s", h.writer.adds, escalation.NeedsHumanLabel)
+	}
+
+	// Later passes on the same head neither post again nor ask the bot.
+	h.passAt(depBotT0.Add(time.Minute), pr)
+	h.passAt(depBotT0.Add(2*depBotRebaseWindow), pr)
+	h.assertWrites("later passes", 0, 1, 1)
+	if st, ok := h.store.rebaseState(depBotKey); ok && !st.RequestedAt.IsZero() {
+		t.Fatalf("state = %+v, want no rebase request", st)
+	}
+
+	// GitHub's merge state is no evidence the branch caught up: a pass that
+	// still reads "blocked" keeps the hand-off. A new head ends it.
+	held := pr
+	held.Labels = []string{escalation.NeedsHumanLabel}
+	h.passAt(depBotT0.Add(3*depBotRebaseWindow), held)
+	if len(h.writer.removes) != 0 {
+		t.Fatalf("removes = %v, want the hand-off kept while the head is unchanged", h.writer.removes)
+	}
+	moved := depBotPR(bot, "sha-2", func(p *github.PullRequest) {
+		p.MergeableState, p.Labels = "blocked", []string{escalation.NeedsHumanLabel}
+	})
+	h.passAt(depBotT0.Add(4*depBotRebaseWindow), moved)
+	if len(h.writer.removes) != 1 {
+		t.Fatalf("removes = %v, want needs-human taken off once the head moved", h.writer.removes)
+	}
+}
+
+// The bot was asked (its rebase box ticked) on a queue base that reports the
+// PR "blocked": the regular stranded check never runs there, so a head the
+// bot has not moved one window later goes to a person from this trigger.
+func TestDependencyBotQueueRejectedBehindAskedButUnmovedGoesToAPerson(t *testing.T) {
+	h := newDepBotRebaseHarness(t, renovateDefaultBody, depBotRRCommit("renovate[bot]", "sha-1"))
+	h.reader.queueRejected = map[string]bool{"sha-1": true}
+	pr := depBotQRPR("renovate[bot]", "sha-1")
+	h.passAt(depBotT0, pr)
+	h.untick()
+	h.passAt(depBotT0.Add(depBotRebaseWindow-time.Minute), pr)
+	h.assertWrites("within the window", 1, 0, 0)
+	h.passAt(depBotT0.Add(depBotRebaseWindow), pr)
+	h.assertWrites("a window after the request", 1, 1, 1)
+	if c := h.writer.comments[0]; !strings.Contains(c, "Hive ticked the rebase/retry box") || !strings.Contains(c, "merge queue removed this") {
+		t.Fatalf("comment = %q, want it to name the rejection and the ticked box", c)
 	}
 }
 
