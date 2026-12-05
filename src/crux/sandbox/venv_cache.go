@@ -208,6 +208,8 @@ func RetainTranscript(root, agent, workspace string, keep int) (string, error) {
 	}
 	stamp := retainedStamp(workspace, slug)
 	dst := filepath.Join(dir, slug+"-"+stamp+".log")
+	// #nosec G703 -- dst is the configured workspace root, a sanitized agent
+	// slug (AgentSlug) and a numeric unixnano stamp; no untrusted component.
 	if err := os.WriteFile(dst, data, 0o660); err != nil {
 		return "", err
 	}
