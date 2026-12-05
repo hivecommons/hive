@@ -194,6 +194,12 @@ func File(store *beads.Store, opts FileOptions, candidates []Candidate) ([]*bead
 		notes := fmt.Sprintf("Repository: %s\nLocation: %s\nComplexity: %d → %d (regression %d); churn: %d; score: %d\nEvidence: %s\n\nDo no harm: preserve observable behavior and existing public interfaces; add or retain focused tests and avoid unrelated changes.", c.Repo, location, c.PreviousComplexity, c.Complexity, c.Regression, c.Churn, c.Score, strings.Join(c.EvidenceIDs, ", "))
 		if err := store.Update(b.ID, func(b *beads.Bead) {
 			b.Notes = notes
+			if b.Metadata == nil {
+				b.Metadata = make(map[string]interface{})
+			}
+			// The hive files this bead under the quality actor; stamp it so
+			// kick outcomes do not count it as the quality agent's work.
+			b.Metadata[beads.HiveFiledKey] = beads.HiveProvenance
 			b.Metadata["evidence_ids"] = append([]string(nil), c.EvidenceIDs...)
 			b.Metadata["repo"] = c.Repo
 			b.Metadata["refactor_score"] = c.Score

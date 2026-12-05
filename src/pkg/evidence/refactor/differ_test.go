@@ -73,3 +73,31 @@ func TestDiffUsesCompleteMeasurementsAndStableTies(t *testing.T) {
 		t.Fatalf("empty complete measurements fell back to hotspots: %+v", got)
 	}
 }
+
+func TestDiffRejectsUnusableSnapshotPairs(t *testing.T) {
+	fs := []complexity.Function{{File: "a.go", Name: "A", Cyclo: 16}}
+	grown := []complexity.Function{{File: "a.go", Name: "A", Cyclo: 30}}
+	valid := func() (complexity.Snapshot, complexity.Snapshot) {
+		return complexity.Snapshot{Repo: "o/r", Month: "2026-01", FunctionMeasurements: fs},
+			complexity.Snapshot{Repo: "o/r", Month: "2026-02", FunctionMeasurements: grown}
+	}
+	if old, cur := valid(); len(Diff(old, cur, nil)) != 1 {
+		t.Fatal("valid pair produced no candidate")
+	}
+	for name, mutate := range map[string]func(old, cur *complexity.Snapshot){
+		"empty repo":         func(old, cur *complexity.Snapshot) { old.Repo, cur.Repo = "", "" },
+		"bad previous month": func(old, _ *complexity.Snapshot) { old.Month = "January" },
+		"bad current month":  func(_, cur *complexity.Snapshot) { cur.Month = "2026-13" },
+		"current not newer":  func(old, cur *complexity.Snapshot) { old.Month, cur.Month = "2026-03", "2026-02" },
+		"unnamed function": func(old, cur *complexity.Snapshot) {
+			cur.FunctionMeasurements = []complexity.Function{{File: "a.go", Cyclo: 30}}
+		},
+		"below set threshold": func(_, cur *complexity.Snapshot) { cur.Threshold = 40 },
+	} {
+		old, cur := valid()
+		mutate(&old, &cur)
+		if got := Diff(old, cur, nil); len(got) != 0 {
+			t.Fatalf("%s: got %+v, want none", name, got)
+		}
+	}
+}
