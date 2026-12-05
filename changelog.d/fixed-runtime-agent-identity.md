@@ -1,0 +1,1 @@
+- fix: agents added at runtime on a UID-isolated install now get their OS user, private group and token cache before launch, and refuse to launch with a restart hint when that cannot be provisioned (#21602)

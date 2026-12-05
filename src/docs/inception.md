@@ -23,6 +23,15 @@ stops at any other screen the header names it and the terminal is yours. See
 `dashboard.sessions.autostart: false` or `HIVE_SESSIONS_AUTOSTART=false` turns
 it off.
 
+Sessions hold no hive credential, so filing a session's RFC on GitHub
+normally needs the person's own `gh auth login` inside the session. A hive
+can opt in to a hive-side publish action instead
+(`dashboard.sessions.publish: true`, off by default): the session's creator
+asks the hive, which files the RFC issue and its child issues in the
+session's own repository with the hive's credential and names the person who
+asked on each issue. See
+[Publishing from a session](api-reference/sessions.md#publishing-from-a-session).
+
 ## Retired: the inception API, watcher and brainstorm inception mode
 
 The old ACMM L1 inception workflow (a fixed `capture → clarify → structure →

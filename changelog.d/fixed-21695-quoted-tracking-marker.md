@@ -1,0 +1,1 @@
+- An issue that only quotes the `<!-- hive:tracking -->` marker or a `<!-- gh-aw-… -->` marker in a code span or fenced block is no longer treated as a tracking issue and silently left out of the work queue ([#21695](https://github.com/hivecommons/hive/issues/21695)).

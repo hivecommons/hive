@@ -49529,6 +49529,160 @@
         ]
       }
     },
+    "/api/sessions/{id}/publish": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "File the session's RFC issue and child issues on GitHub, hive-side (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true. The hive files the RFC issue and then each child issue in the session's own workspace repository (the session record's workspace_repo, never a repository the request chooses), with the hive's own GitHub credential; the session never receives a credential. Only the session's creator may publish (a write role and a signed-in identity are required; owning the hive or sharing the session is not enough). A cross-site request is refused and the body must be application/json. The body is capped at 1 MiB, each title at 200 characters and each body at 48 KiB, with at most 20 children. `repo`, when given, must equal the session's repository. Each new child says `Part of #<rfc>` and is linked as a GitHub sub-issue of the RFC. Every issue carries a `hive:dashboard-actor kind=publish` note naming the person who asked; an open issue the exact-title dedupe reused gets the note as a comment. HTML comment openers in the session's text are escaped so it cannot plant hive markers. Audited as session_publish. Answers 201 {ok, publish: {repo, rfc, children}}.",
+        "responses": {
+          "201": {
+            "description": "The RFC and every child were filed (or reused)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "publish": {
+                      "type": "object",
+                      "properties": {
+                        "repo": {
+                          "type": "string"
+                        },
+                        "rfc": {
+                          "type": "object",
+                          "properties": {
+                            "number": {
+                              "type": "integer"
+                            },
+                            "url": {
+                              "type": "string"
+                            },
+                            "existed": {
+                              "type": "boolean"
+                            },
+                            "linked": {
+                              "type": "boolean"
+                            },
+                            "link_error": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "children": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "number": {
+                                "type": "integer"
+                              },
+                              "url": {
+                                "type": "string"
+                              },
+                              "existed": {
+                                "type": "boolean"
+                              },
+                              "linked": {
+                                "type": "boolean"
+                              },
+                              "link_error": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, unknown field, missing title or body, a title or body over its cap, a repeated title, or more than 20 children"
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, a cross-site request, the read role, a caller who is not the session's creator, or a request naming another repository"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session has no workspace repository, the repository is paused, or a publish from this session is already running"
+          },
+          "413": {
+            "description": "The request body is larger than 1 MiB"
+          },
+          "415": {
+            "description": "The body is not declared application/json"
+          },
+          "502": {
+            "description": "A GitHub write failed; body {ok:false, error, publish} lists what was filed before it"
+          },
+          "503": {
+            "description": "The hive has no GitHub client"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "rfc": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "body": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "children": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string"
+                        },
+                        "body": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/sessions/{id}/resume": {
       "post": {
         "tags": [
