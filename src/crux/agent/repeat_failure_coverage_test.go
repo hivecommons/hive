@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/internal/testutil"
 )
 
 // rfCoverageRow returns backend's row of the coverage table.
@@ -101,6 +104,11 @@ func TestRepeatFailureCoverageRowsAreHonest(t *testing.T) {
 // so a row changed only in the docs fails here.
 func TestRepeatFailureCoverageDocsMatchCode(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/backend-support-tiers.md")
+	if errors.Is(err, fs.ErrNotExist) {
+		// src/docs belongs to the hive tree; absent when the crux module is
+		// built standalone (hivecommons/crux). The parity is hive's to keep.
+		testutil.SkipUnlessRequired(t, "src/docs/backend-support-tiers.md is not part of the crux module (standalone build)")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
