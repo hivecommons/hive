@@ -1,0 +1,1 @@
+- "Let hive decide" no longer offers "Send back for a new commit" as enabled on a stuck PR the hive neither authored nor adopted; it explains why and points to a GitHub changes-requested review.

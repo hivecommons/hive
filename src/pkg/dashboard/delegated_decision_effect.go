@@ -265,16 +265,24 @@ func delegatedStuckOptions(in delegatedecision.Input, d delegatedecision.Decisio
 	if in.Kind == delegatedecision.KindPR {
 		opts = append(opts,
 			StageTrackerDecisionOption{Action: decisionActionCloseSuperseded, Label: "Close as superseded", Enabled: true},
-			StageTrackerDecisionOption{Action: decisionActionDirection, Label: "Send back for a new commit", Enabled: true})
+			// Only a PR the hive authored or adopted has an agent to carry a
+			// direction; anywhere else it is comment-only and re-stalls (#21557).
+			decisionOption(decisionActionDirection, "Send back for a new commit", in.HiveAuthored || in.AdoptedByHive, decisionWhyNoDirectionCarrier))
 	} else {
 		opts = append(opts, StageTrackerDecisionOption{Action: decisionActionDirection, Label: "Give direction", Enabled: true})
 	}
 	return opts
 }
 
+// optionLabels names the options in the toast and follow-up text. A send
+// back the hive cannot carry is named as the GitHub route instead.
 func optionLabels(opts []StageTrackerDecisionOption) []string {
 	out := make([]string, 0, len(opts))
 	for _, o := range opts {
+		if o.Action == decisionActionDirection && !o.Enabled {
+			out = append(out, "Leave a changes-requested review on GitHub")
+			continue
+		}
 		out = append(out, o.Label)
 	}
 	return out
