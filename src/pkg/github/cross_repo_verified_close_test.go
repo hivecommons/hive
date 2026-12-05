@@ -313,3 +313,28 @@ func TestReadVerifyClosePRsMissingSyncMetadata(t *testing.T) {
 		t.Fatal("a bare PR that exists nowhere must be an unreadable-PR error")
 	}
 }
+
+func TestDecideVerifyCloseCrossRepo(t *testing.T) {
+	merged := []verifyClosePR{{Ref: ChildRef{Repo: "hivecommons/hive", Number: 21259}, Cited: true, Merged: true}}
+	f := verifyCloseFacts{
+		LatestVerdict: VerificationVerdictComplete,
+		PRs:           merged,
+		CrossRepo: &CrossRepoCloseFacts{
+			SourceOfTruthRepo:      "hivecommons/hive",
+			TargetDefaultBranch:    "main",
+			PresentOnDefaultBranch: true,
+			SyncSHA:                "03507543",
+		},
+	}
+	if a, why := decideVerifyClose(f); a != verifyCloseClose {
+		t.Fatalf("confirmed synced copy: action=%d (%s), want close", a, why)
+	}
+	comment := verifyCloseComment(merged, "hash", f.CrossRepo)
+	if !strings.Contains(comment, "synced from hivecommons/hive at 03507543") {
+		t.Fatalf("evidence comment = %q", comment)
+	}
+	f.CrossRepo.PresentOnDefaultBranch = false
+	if a, why := decideVerifyClose(f); a != verifyClosePark {
+		t.Fatalf("unconfirmed synced copy: action=%d (%s), want park", a, why)
+	}
+}
