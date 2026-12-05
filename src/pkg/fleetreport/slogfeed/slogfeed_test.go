@@ -1731,6 +1731,39 @@ func TestReviewRetryServerErrorLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+func TestStageLabelGitHubDNSFailureFeedClass(t *testing.T) {
+	const pr = "stage labels: write failed"
+	const issue = "issue stage labels: write failed"
+	const dns = `stage engine: write tuna-os/Tavern#414: Get "https://api.github.com/repos/tuna-os/Tavern/issues/414": dial tcp: lookup api.github.com on 10.89.0.1:53: server misbehaving`
+	for _, tc := range []struct {
+		name, msg, err, class string
+		bound                 bool
+	}{
+		{"pr", pr, dns, fleetreport.ClassGitHubFetchTransient, false},
+		{"issue bound error", issue, dns, fleetreport.ClassGitHubFetchTransient, true},
+		{"other message", "other failure", dns, fleetreport.ClassUnclassifiedRepeated, false},
+		{"other host", pr, strings.ReplaceAll(dns, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated, false},
+		{"other dns failure", pr, strings.Replace(dns, "server misbehaving", "no such host", 1), fleetreport.ClassUnclassifiedRepeated, false},
+		{"other error", issue, "write failed", fleetreport.ClassUnclassifiedRepeated, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			if tc.bound {
+				logger = logger.With("error", tc.err)
+				logger.Warn(tc.msg)
+			} else {
+				logger.Warn(tc.msg, "error", tc.err)
+			}
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), tc.msg) || !strings.Contains((*seen)[0].diagnostics, tc.err) {
+				t.Fatalf("lost error detail: log=%s observation=%+v", out.String(), (*seen)[0])
+			}
+		})
+	}
+}
+
 // #19889 / #19887: a GitHub 5xx on a PR or issue stage-label write is
 // reconciled on the next sweep.
 func TestStageLabelServerErrorLogsWithoutFleetReport(t *testing.T) {
