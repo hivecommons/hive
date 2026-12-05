@@ -653,14 +653,20 @@ var relayCLICredentialFailures = []string{
 // relayEnvironmentFailure reports whether a relay's task_failed blames the
 // contributor's runtime rather than the work: the relay declared
 // failure_kind "environment", or reason shows its agent CLI could not
-// authenticate. The relay sends no kind for a CLI credential failure, hence
-// the reason match. The answer only picks a log level; it never touches
-// retries or cooldowns.
+// authenticate or has exhausted its organization's monthly spend limit.
+// The relay may send no kind for these failures, hence the reason match.
+// The answer only picks a log level; it never touches retries or cooldowns.
 func relayEnvironmentFailure(msg WSMessage, reason string) bool {
 	if NormalizeTaskFailureKind(msg.FailureKind) == TaskFailureKindEnvironment {
 		return true
 	}
 	lower := strings.ToLower(reason)
+	// Match the CLI's own refusal, not a generic mention of a spend limit in
+	// task output. This is the contributor's provider account, not the hub.
+	if strings.Contains(lower, "headless cli exited with error:") &&
+		strings.Contains(lower, "you've hit your org's monthly spend limit") {
+		return true
+	}
 	for _, phrase := range relayCLICredentialFailures {
 		if strings.Contains(lower, phrase) {
 			return true
