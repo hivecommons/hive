@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.448.0)
+
+### Added
+
+- In English Betty answers the clock, simple arithmetic and unit conversions without retrieval or the meetings model: those answers are spoken with `source: direct` in milliseconds and with no acknowledgement in front of them; model answers get a bounded prompt (at most 6 snippets, 1800 characters, duplicates dropped), an optional faster `meetings.llm.fast_model` with `meetings.llm.voice_max_tokens` for spoken replies, a 90 second per-meeting retrieval cache, and `live.persona_latency` now reports p95 beside the median, with `src/scripts/betty-latency-report.sh` reporting p50/p95 to the answer and to first audio.
+
+### Fixed
+
+- fix: tracker-header-geometry accepts deliberate titled ellipsis (#21607)
+- Betty: an addressed "what's the latest build on main?" goes to the hive's live status, and the speech-to-text "Maine" is read as the `main` branch in a request about a build, CI or branch (#21585).
+
 ## 2026-12-05 (v5.447.1)
 
 ### Fixed
