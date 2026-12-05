@@ -13,7 +13,8 @@ func TestDirectionCarrier(t *testing.T) {
 	}{
 		{Input{}, false},
 		{Input{HiveAuthored: true}, true},
-		{Input{AdoptedByHive: true}, true},
+		{Input{AdoptedByHive: true}, false},
+		{Input{AdoptedByHive: true, Labels: []string{"author/clanker"}}, true},
 		{Input{Labels: []string{"author/hive"}}, true},
 		{Input{Labels: []string{"author/clanker"}}, true},
 		{Input{Labels: []string{"author/human"}}, false},

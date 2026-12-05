@@ -1197,8 +1197,8 @@ func TestDelegatedAdvisoryClosesAsCompletedOrKeepsOpen(t *testing.T) {
 }
 
 // TestDelegatedStuckSendBackNeedsACarrier covers hivecommons/hive#21557:
-// send back is enabled only when an agent can carry it (hive, adopted or
-// clanker PR); issues keep Give direction.
+// send back is enabled only when the direction is accepted (hive or clanker
+// PR, not adoption alone); issues keep Give direction.
 func TestDelegatedStuckSendBackNeedsACarrier(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -1208,7 +1208,7 @@ func TestDelegatedStuckSendBackNeedsACarrier(t *testing.T) {
 	}{
 		{"person PR", delegatedecision.Input{Kind: delegatedecision.KindPR}, false, "Send back for a new commit"},
 		{"hive PR", delegatedecision.Input{Kind: delegatedecision.KindPR, HiveAuthored: true}, true, "Send back for a new commit"},
-		{"adopted PR", delegatedecision.Input{Kind: delegatedecision.KindPR, AdoptedByHive: true}, true, "Send back for a new commit"},
+		{"adopted PR", delegatedecision.Input{Kind: delegatedecision.KindPR, AdoptedByHive: true}, false, "Send back for a new commit"},
 		{"clanker PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/clanker"}}, true, "Send back for a new commit"},
 		{"hive-labelled PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/hive"}}, true, "Send back for a new commit"},
 		{"human-labelled PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/human"}}, false, "Send back for a new commit"},
