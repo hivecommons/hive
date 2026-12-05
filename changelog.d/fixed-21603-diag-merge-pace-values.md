@@ -1,0 +1,1 @@
+- The admin MCP effective-configuration read (`config_effective_read`) now shows the values of the `auto_merge` merge-pace settings: `max_merges`, `min_head_age`, `self_authored`, `require_current_base_default`, `native_merge_queue.enabled` and `native_merge_queue.repos` ([#21603](https://github.com/hivecommons/hive/issues/21603)).
