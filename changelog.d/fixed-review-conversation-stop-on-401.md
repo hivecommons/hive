@@ -1,0 +1,1 @@
+- The review-conversation notice pass now stops at the first `401 Bad credentials` instead of repeating the same failing request and warning for every remaining pull request.
