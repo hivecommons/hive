@@ -1084,6 +1084,22 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 		return err
 	}
 
+	// #21602: an agent added at runtime has no hive-<name> user, private
+	// group or readable token cache until something provisions them. Do it
+	// now, or refuse the launch rather than start an agent that cannot read
+	// its token.
+	if err := m.ensureAgentIdentity(ctx, agent); err != nil {
+		m.logger.Error("agent launch refused: OS identity not provisioned", "agent", name, "uid", agent.UID, "error", err)
+		m.audit(AuditAgentStartFailed, name, auditFields(
+			"outcome", "failure",
+			"backend", agent.effectiveBackend(),
+			"model", agent.effectiveModel(),
+			"error", err.Error(),
+			"stage", "agent_identity",
+		))
+		return err
+	}
+
 	m.sanitizeGitRemotes(agent)
 
 	if err := m.ensureTmuxSession(agent); err != nil {
