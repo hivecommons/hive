@@ -44,3 +44,21 @@ func pruneFinishedSandboxWorkspace(workspace string) (string, error) {
 	}
 	return venv, nil
 }
+
+// pruneFinishedKick runs pruneFinishedSandboxWorkspace at the end of runKick
+// and logs the outcome. runKick defers it only once the sandbox has exited on
+// its own, after publish verify (which may still need the virtualenv): a
+// run-stage worktree is removed whole, and a kick that timed out or was
+// cancelled is left to the hourly sweep, so nothing is pruned under a
+// sandbox that may still run.
+func (e *SandboxExecutor) pruneFinishedKick(agent, workspace string) {
+	venv, err := pruneFinishedSandboxWorkspace(workspace)
+	if e.Logger == nil {
+		return
+	}
+	if err != nil {
+		e.Logger.Warn("sandbox workspace: could not remove the finished kick's virtualenv; the hourly sweep removes the workspace later", "agent", agent, "workspace", workspace, "error", err)
+	} else if venv != "" {
+		e.Logger.Info("sandbox workspace: removed the finished kick's virtualenv", "agent", agent, "path", venv)
+	}
+}
