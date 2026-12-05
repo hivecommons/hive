@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/crux/sandbox"
 )
 
 // SandboxMaxConcurrent returns the configured concurrent-workspace cap, or the
@@ -34,16 +36,16 @@ func (a AgentSandboxConfig) SandboxVenvCache() (enabled bool, dir string, maxEnt
 		return false, "", 0, 0
 	}
 	if c == nil {
-		return true, "", DefaultVenvCacheMaxEntries, DefaultVenvCacheMaxBytes
+		return true, "", sandbox.DefaultVenvCacheMaxEntries, sandbox.DefaultVenvCacheMaxBytes
 	}
 	dir = strings.TrimSpace(c.Dir)
 	maxEntries = c.MaxEntries
 	if maxEntries <= 0 {
-		maxEntries = DefaultVenvCacheMaxEntries
+		maxEntries = sandbox.DefaultVenvCacheMaxEntries
 	}
 	maxBytes = c.MaxBytes
 	if maxBytes <= 0 {
-		maxBytes = DefaultVenvCacheMaxBytes
+		maxBytes = sandbox.DefaultVenvCacheMaxBytes
 	}
 	return true, dir, maxEntries, maxBytes
 }
