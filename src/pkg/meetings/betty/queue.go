@@ -2,13 +2,11 @@ package betty
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/meetings"
 	"github.com/hivecommons/hive/pkg/meetings/improve"
-	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
 // Queue thresholds.
@@ -692,7 +690,21 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 	}
 	switch {
 	case a.err != nil:
-		e.recordTurn(classifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
+		// A room question the model could not answer is answered with the
+		// truthful reason, in chat: a model outage is never silence and
+		// never "I'm not sure" (failure.go).
+		f := ClassifyFailure(a.err)
+		e.recordModelFailure(f, now)
+		e.log.Warn("[meetings] room question: model failed; saying so", "kind", string(f.Kind), "error", a.err)
+		rep := Reply{Kind: KindChat, Text: f.line(e.s.Persona.Language), Trigger: TriggerQuestion, Question: p.line.Text,
+			Timing: e.timing(p, true, now)}
+		e.attributeReply(p, &rep, "", now)
+		if e.emit(rep) {
+			e.posts = append(e.posts, now)
+			e.lastPost = now
+			e.total++
+		}
+		e.recordTurn(classifyIntent(p.line.Text), p.line.Text, rep, p, &a, improve.OutcomeTransportFailure, now)
 		e.finish(p, "model_failed")
 		return
 	case text == "" || a.ans.Confidence < e.s.MinConfidence:
@@ -704,6 +716,7 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 		e.finish(p, reason)
 		return
 	}
+	e.recordModelOK(now)
 	rep := Reply{Text: citeSources(e.s.Persona.Language, text, a.ans.Sources, p.snips), Trigger: TriggerQuestion, Question: p.line.Text,
 		NeedsResearch: a.ans.NeedsResearch, Sources: a.ans.Sources, Timing: e.timing(p, false, now)}
 	e.recordGapIfUnanswered(p, Turn{
@@ -769,6 +782,9 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	text := composeAnswer(a.ans, p.trig.VoiceWanted, e.degraded.Load())
 	unsure := false
 	outcome := improve.OutcomeAnswered
+	if a.err == nil && strings.TrimSpace(a.ans.Answer) != "" {
+		e.recordModelOK(e.d.Now())
+	}
 	if a.speech != "" {
 		// Sentences went out while the model was still generating: the
 		// record is the composed answer, or what was said when the JSON
@@ -777,38 +793,31 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 			text = a.speech
 		}
 	} else if a.err != nil || text == "" {
-		var rl *meetllm.RateLimitError
-		if errors.As(a.err, &rl) {
-			// The model is rate-limited, not unsure: say so honestly
-			// instead of "I'm not sure", which blames her knowledge
-			// (hivecommons/hive#21228).
-			attrs := []any{"backend", rl.Backend, "error", a.err}
-			if !rl.ResetAt.IsZero() {
-				attrs = append(attrs, "retry_after", rl.ResetAt.UTC().Format(time.RFC3339))
-			}
-			e.log.Warn("[meetings] meetings LLM backend rate-limited; answering from what she has", attrs...)
-			text = phrasesFor(e.s.Persona.Language).rateLimited
-			// A rate limit is a transport failure, not a knowledge gap: the
-			// improvement loop excludes it from quality clustering.
-			outcome = improve.OutcomeTransportFailure
-		} else {
-			e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
-			text = fallbackUnsure
-			unsure = true
-			if p.design {
-				// A design turn is never answered "I'm not sure": she says
-				// what she can reason from the discussion, or asks for the
-				// constraint that unblocks her (design.go).
-				text = e.designNoAnswer(e.d.Now())
-				unsure = false
-			}
-			if a.err != nil {
-				// A model failure is a transport problem, not ignorance.
-				outcome = improve.OutcomeTransportFailure
-			} else {
-				outcome = improve.OutcomeGap
-			}
+		// The model produced no answer. Say why, truthfully and briefly:
+		// a failed call is never "I'm not sure", which blames what she
+		// knows (hivecommons/hive#21228, live meeting test).
+		f := ClassifyFailure(a.err)
+		if a.err == nil {
+			f = ClassifyFailure(errEmptyAnswer)
 		}
+		e.recordModelFailure(f, e.d.Now())
+		attrs := []any{"kind", string(f.Kind), "error", a.err}
+		if !f.RetryAfter.IsZero() {
+			attrs = append(attrs, "retry_after", f.RetryAfter.UTC().Format(time.RFC3339))
+		}
+		e.log.Warn("[meetings] persona answer unavailable; saying so truthfully", attrs...)
+		switch {
+		case p.design && a.err == nil:
+			// A design turn is never answered "I'm not sure": she says
+			// what she can reason from the discussion, or asks for the
+			// constraint that unblocks her (design.go).
+			text = e.designNoAnswer(e.d.Now())
+		default:
+			text = f.line(e.s.Persona.Language)
+		}
+		// A model failure is a transport problem, not ignorance: the
+		// improvement loop excludes it from quality clustering.
+		outcome = improve.OutcomeTransportFailure
 	}
 	rep := Reply{Kind: replyKind(p.trig), Text: text, Trigger: TriggerAddressed, Question: p.line.Text, VoiceWanted: p.trig.VoiceWanted,
 		NeedsResearch: a.ans.NeedsResearch, Sources: a.ans.Sources}
