@@ -207,6 +207,7 @@ func TestStageTrackerAdvisoryChipAndAction(t *testing.T) {
 		jsConstLine(t, html, "STAGE_TRACKER_ATTENTION_STAGES"),
 		jsConstLine(t, html, "STAGE_TRACKER_HUMAN_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_NEEDS_HUMAN_MODS"),
+		jsConstLine(t, html, "STAGE_TRACKER_NEEDS_HUMAN_WORD"),
 		jsConstLine(t, html, "STAGE_TRACKER_NEEDS_HUMAN_STAGES"),
 		jsConstLine(t, html, "STAGE_TRACKER_NEEDS_HUMAN_AUTHOR_STAGES"),
 		jsConstBlock(t, html, "STAGE_TRACKER_ICONS"),
@@ -226,6 +227,8 @@ func TestStageTrackerAdvisoryChipAndAction(t *testing.T) {
 		jsFunc(t, html, "stageTrackerOpenSince"),
 		jsFunc(t, html, "stageTrackerShortAgo"),
 		jsFunc(t, html, "stageTrackerAdvisoryOf"),
+		jsFunc(t, html, "stageTrackerNeedsHumanWhyOf"),
+		jsFunc(t, html, "stageTrackerOpenNeedsHuman"),
 		jsFunc(t, html, "stageTrackerNewState"),
 		jsFunc(t, html, "stageTrackerNewLines"),
 		jsConstLine(t, html, "STAGE_TRACKER_ACTOR_NONE"),
@@ -282,6 +285,15 @@ const os = stageTrackerSegments(ordinary, stages, now)[0];
 assert.strictEqual(os.short, 'Open · since 3d', os.short);
 assert.ok(os.openSince && os.openSince.stale);
 assert.strictEqual(stageTrackerHeadline(ordinary), 'Open');
+// An issue parked on a person at 010 must not say Actionable on the strip.
+const parked = { repo: 'o/r', number: 3, kind: 'issue', stage: 10, needs_human: true, needs_human_why: { source: 'filed-for-help', reason: 'needs a person' }, modifiers: [] };
+const parkedSegment = stageTrackerSegments(parked, stages, now).find(s => s.state === 'active');
+assert.strictEqual(parkedSegment.short, 'Needs human');
+assert.ok(parkedSegment.needsHuman);
+strip = stageTrackerStripItems(parked, stages, null, now, {});
+assert.ok(strip.includes('ham-open-needs-human') && strip.includes('>Needs human</span>'), strip);
+assert.strictEqual(stageTrackerSegments(Object.assign({}, parked, { needs_human: false }), stages, now).find(s => s.state === 'active').short, 'Actionable');
+assert.strictEqual(stageTrackerSegments(Object.assign({}, parked, { kind: 'pr' }), stages, now).find(s => s.state === 'active').short, 'Actionable');
 
 `)
 	// Row action: Close (read) leads and posts the existing decision path.
