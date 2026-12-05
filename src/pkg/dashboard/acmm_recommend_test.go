@@ -50,7 +50,7 @@ func TestACMMRecommend_MediaWriterCases(t *testing.T) {
 	hive.Reviewer = true
 	hive.StageLabels = true
 	hive.Scanner = true
-	hive.EnabledAgents = 3
+	hive.ActiveAgents = 3
 
 	withQueue := bare
 	withQueue.NativeMergeQueue = true
@@ -100,7 +100,7 @@ func TestACMMRecommend_MediaWriterCases(t *testing.T) {
 		{"labelling", "acmm:auto-label", hive, nil, ACMMRecommendSkip, ACMMRecommendHiveProvides, "labels"},
 		{"ai-fix workflow", "acmm:ai-fix-workflow", hive, nil, ACMMRecommendSkip, ACMMRecommendWouldConflict, "ai-fix-requested"},
 		{"issue generation", "acmm:auto-issue-gen", hive, nil, ACMMRecommendSkip, ACMMRecommendHiveProvides, "scanner"},
-		{"orchestration", "acmm:multi-agent-orchestration", hive, nil, ACMMRecommendSkip, ACMMRecommendHiveProvides, "3 enabled agents"},
+		{"orchestration", "acmm:multi-agent-orchestration", hive, nil, ACMMRecommendSkip, ACMMRecommendHiveProvides, "3 active agents"},
 		{"actions AI", acmmGitHubActionsAIID, hive, nil, ACMMRecommendSkip, ACMMRecommendHiveProvides, "second agent loop"},
 
 		// Other tool not in use.
@@ -150,9 +150,47 @@ func TestACMMRecommend_PassedAndDuplicateNeedsFailingPeer(t *testing.T) {
 	}
 }
 
+// A duplicate never points at a criterion the same run skips.
+func TestACMMRecommend_DuplicateNeverPointsAtSkip(t *testing.T) {
+	bare := acmmRecommendFacts{Paths: map[string]bool{}}
+	failing := acmmAllFailing()
+	for _, c := range universalCriteria {
+		_, kind, reason := acmmRecommendFor(c, false, failing, bare)
+		if kind != ACMMRecommendDuplicate {
+			continue
+		}
+		other, _, ok := acmmDuplicateOf(c, failing, bare)
+		if !ok {
+			t.Fatalf("%s: duplicate without a peer (%q)", c.ID, reason)
+		}
+		if rec, _, _ := acmmRecommendFor(other, false, failing, bare); rec != ACMMRecommend {
+			t.Errorf("%s points at %s, which is %q", c.ID, other.ID, rec)
+		}
+	}
+	// correction-capture is skipped (no Claude Code), so its peer is not a
+	// duplicate of it and something still gets filed.
+	pair := map[string]bool{"acmm:correction-capture": true, "acmm:reflection-log": true}
+	if got, kind, reason := acmmRecommendFor(acmmCriterionByID(t, "acmm:reflection-log"), false, pair, bare); got != ACMMRecommend {
+		t.Errorf("reflection-log = (%q, %q, %q), want recommend", got, kind, reason)
+	}
+}
+
+// Paused, on-demand and replica agents are not hive coverage.
+func TestACMMRecommendFactsFor_InactiveAgents(t *testing.T) {
+	cfg := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{
+		"scanner":   {Enabled: true, Paused: true},
+		"ondemand":  {Enabled: true, OnDemand: true},
+		"quality":   {Enabled: true},
+		"quality-2": {Enabled: true, ReplicaOf: "quality"},
+	}}}
+	if f := acmmRecommendFactsFor(cfg, "o/r", nil); f.Scanner || f.ActiveAgents != 1 {
+		t.Errorf("Scanner = %v, ActiveAgents = %d; want false, 1", f.Scanner, f.ActiveAgents)
+	}
+}
+
 // Nested matches skip vendored trees, and .github/ patterns are root-only.
 func TestACMMRecommend_NestedRules(t *testing.T) {
-	f := acmmRecommendFacts{Tree: acmmPathSet("vendor/x/go.mod", "web/.github/workflows/ci.yml", "a/b/c/d/e/f/g/go.mod")}
+	f := acmmRecommendFacts{Tree: acmmPathSet("vendor/x/go.mod", "web/.github/workflows/ci.yml", "a/b/c/d/e/f/g/go.mod", "testdata/x/go.mod", "examples/demo/go.mod", "pkg/fixtures/go.mod")}
 	for _, p := range []string{"go.mod", ".github/workflows/ci.yml"} {
 		if found, ok := f.nested(p); ok {
 			t.Errorf("nested(%q) = %q, want no match", p, found)
@@ -196,13 +234,13 @@ func TestACMMRecommendFactsFor(t *testing.T) {
 	if !f.Tree["web/go.mod"] || f.Paths[acmmTreeCacheKey+"/web/go.mod"] {
 		t.Errorf("tree slot not mapped to Tree: %+v", f)
 	}
-	if !f.NativeMergeQueue || !f.MergeTrain || !f.StageLabels || !f.Scanner || f.EnabledAgents != 2 {
+	if !f.NativeMergeQueue || !f.MergeTrain || !f.StageLabels || !f.Scanner || f.ActiveAgents != 2 {
 		t.Errorf("config facts = %+v", f)
 	}
 	if other := acmmRecommendFactsFor(cfg, "o/other", dirCache); other.NativeMergeQueue {
 		t.Error("native merge queue leaked to a repo outside auto_merge.native_merge_queue.repos")
 	}
-	if nilCfg := acmmRecommendFactsFor(nil, "o/r", nil); nilCfg.EnabledAgents != 0 || nilCfg.Paths == nil {
+	if nilCfg := acmmRecommendFactsFor(nil, "o/r", nil); nilCfg.ActiveAgents != 0 || nilCfg.Paths == nil {
 		t.Errorf("nil config facts = %+v", nilCfg)
 	}
 }

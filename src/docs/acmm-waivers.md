@@ -145,7 +145,8 @@ run in this order and the first that fires wins:
 
 - `already_there`: a file matching the criterion's patterns exists, either
   at the root (a false gap the recursive tree shows) or per project in
-  subfolders of a monorepo, where a root copy would override them;
+  subfolders of a monorepo, where a root copy would override them (test
+  data, fixtures and examples folders do not count);
 - `equivalent_exists`: the hive hands this repo's PRs to GitHub's native
   merge queue (`auto_merge.native_merge_queue`), so a merge-queue file would
   interfere;
@@ -154,8 +155,10 @@ run in this order and the first that fires wins:
   hive-owned `ai-fix-requested` label;
 - `hive_provides`: the capability is a hive feature that is on: the merge
   train, review-fix loop, stage labels, the scanner agent, orchestration of
-  several agents, or the hive's own agent loop;
-- `duplicate`: an earlier failing criterion is met by the same file, so
+  several agents, or the hive's own agent loop (paused, on-demand and
+  replica agents do not count);
+- `duplicate`: an earlier failing criterion that is itself recommended is
+  met by the same file, so
   filing both creates two issues for one change;
 - `other_tool_unused`: an `other_tool` criterion for Claude Code, Copilot or
   Cursor in a repo that shows no sign of using that tool;
@@ -166,6 +169,9 @@ listings, the recursive tree when the nested test-suite check fetched it)
 and the live config, so they add no GitHub calls. They do not check whether
 the repo has the Actions secret a workflow needs: listing secret names takes
 another API call and the `secrets:read` permission the evaluation lacks.
+Nor do they read the repo's rulesets or branch protection: a merge queue or
+required checks enforced there, without `auto_merge.native_merge_queue`, are
+not detected and the criterion may still be recommended.
 
 The verdict is advice. It changes no score, no level and no default: every
 box in "Open Issues" still starts ticked, and only the "Apply

@@ -80,10 +80,11 @@ type acmmRecommendFacts struct {
 	Reviewer bool
 	// StageLabels: the hive's stage label reconciler is on.
 	StageLabels bool
-	// Scanner: the scanner agent is enabled.
+	// Scanner: the scanner agent is active (see ActiveAgents).
 	Scanner bool
-	// EnabledAgents counts enabled agents.
-	EnabledAgents int
+	// ActiveAgents counts enabled, kick-driven base agents: paused,
+	// on-demand and replica entries do not count.
+	ActiveAgents int
 }
 
 // acmmRecommendFactsFor collects the facts for one repository from the
@@ -115,9 +116,9 @@ func acmmRecommendFactsFor(cfg *config.Config, fullRepo string, dirCache map[str
 	f.MergeTrain = cfg.AutoMerge.MergeTrain.IsEnabled()
 	f.Reviewer = cfg.HasDispatchedReviewer()
 	f.StageLabels = cfg.Governor.Labels.Stage.IsEnabled()
-	enabled := cfg.EnabledAgents()
-	f.EnabledAgents = len(enabled)
-	_, f.Scanner = enabled["scanner"]
+	active := cfg.KickedBaseAgents()
+	f.ActiveAgents = len(active)
+	_, f.Scanner = active["scanner"]
 	return f
 }
 
@@ -144,9 +145,15 @@ func (f acmmRecommendFacts) has(pattern string) (string, bool) {
 	return "", false
 }
 
+// acmmNestedSampleDirs hold test data and samples: a file there is not a
+// project's own setup, so it must not stand in for a root one.
+var acmmNestedSampleDirs = map[string]bool{
+	"testdata": true, "fixtures": true, "__fixtures__": true, "examples": true,
+}
+
 // nested reports a path below the root whose trailing segments equal
 // pattern, for example web/go.mod for go.mod, within the nested depth cap
-// and outside vendored trees. Patterns under .github/ are skipped because
+// and outside vendored, test-data and example trees. Patterns under .github/ are skipped because
 // GitHub reads those only at the root, and globs are skipped like the
 // evaluation's own nested check.
 func (f acmmRecommendFacts) nested(pattern string) (string, bool) {
@@ -165,7 +172,7 @@ func (f acmmRecommendFacts) nested(pattern string) (string, bool) {
 		}
 		excluded := false
 		for _, s := range segs {
-			if acmmNestedExcludedDirs[s] {
+			if acmmNestedExcludedDirs[s] || acmmNestedSampleDirs[s] {
 				excluded = true
 				break
 			}
@@ -255,11 +262,11 @@ func acmmRecommendFor(c ACMMCriterion, passed bool, failing map[string]bool, f a
 			return skip(ACMMRecommendHiveProvides, "the hive provides it: it labels this repo's issues and PRs (governor.labels.stage); a labeling workflow would compete with hive-owned labels")
 		}
 	case "acmm:ai-fix-workflow":
-		if f.EnabledAgents > 0 {
+		if f.ActiveAgents > 0 {
 			return skip(ACMMRecommendWouldConflict, "would conflict: the hive's agents work issues labelled ai-fix-requested on this repo; a workflow would be a second handler for a hive-owned label")
 		}
 	case acmmGitHubActionsAIID:
-		if f.EnabledAgents > 0 {
+		if f.ActiveAgents > 0 {
 			return skip(ACMMRecommendHiveProvides, "the hive provides it: its agents already work this repo's issues and PRs; an AI workflow in Actions would run a second agent loop and needs its own API key secret")
 		}
 	case "acmm:auto-issue-gen":
@@ -267,13 +274,14 @@ func acmmRecommendFor(c ACMMCriterion, passed bool, failing map[string]bool, f a
 			return skip(ACMMRecommendHiveProvides, "the hive provides it: its scanner agent finds and files work on this repo")
 		}
 	case "acmm:multi-agent-orchestration":
-		if f.EnabledAgents > 1 {
-			return skip(ACMMRecommendHiveProvides, "the hive provides it: it orchestrates "+strconv.Itoa(f.EnabledAgents)+" enabled agents on this repo")
+		if f.ActiveAgents > 1 {
+			return skip(ACMMRecommendHiveProvides, "the hive provides it: it orchestrates "+strconv.Itoa(f.ActiveAgents)+" active agents on this repo")
 		}
 	}
 
-	// Duplicate: an earlier failing criterion is met by the same files.
-	if other, shared, ok := acmmDuplicateOf(c, failing); ok {
+	// Duplicate: an earlier failing criterion that is itself recommended is
+	// met by the same files.
+	if other, shared, ok := acmmDuplicateOf(c, failing, f); ok {
 		return skip(ACMMRecommendDuplicate, "duplicate: "+shared+" would also satisfy \""+other.Name+"\" (L"+strconv.Itoa(other.Level)+"); file that one instead")
 	}
 
@@ -304,8 +312,10 @@ func acmmRecommendFor(c ACMMCriterion, passed bool, failing map[string]bool, f a
 }
 
 // acmmDuplicateOf finds the earliest failing criterion before c in the
-// catalogue (lower level first) that shares one of c's patterns.
-func acmmDuplicateOf(c ACMMCriterion, failing map[string]bool) (ACMMCriterion, string, bool) {
+// catalogue (lower level first) that shares one of c's patterns and is
+// itself recommended, so "file that one instead" never points at a skip.
+// The recursion ends because it only looks earlier in the catalogue.
+func acmmDuplicateOf(c ACMMCriterion, failing map[string]bool, f acmmRecommendFacts) (ACMMCriterion, string, bool) {
 	mine := make(map[string]bool, len(c.Patterns))
 	for _, p := range c.Patterns {
 		mine[p] = true
@@ -318,7 +328,10 @@ func acmmDuplicateOf(c ACMMCriterion, failing map[string]bool) (ACMMCriterion, s
 			continue
 		}
 		for _, p := range o.Patterns {
-			if mine[p] {
+			if !mine[p] {
+				continue
+			}
+			if rec, _, _ := acmmRecommendFor(o, false, failing, f); rec == ACMMRecommend {
 				return o, p, true
 			}
 		}
