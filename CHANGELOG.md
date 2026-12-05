@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.446.0)
+
+### Added
+
+- Review evidence bundles now record an advisory complexity delta for each PR head: base vs head over the touched non-test Go files, with the change in max cyclomatic complexity, in functions over the threshold, the touched functions that newly cross it and, when `evidence.complexity.static_analysis` is on, the change in go vet / staticcheck warnings in those files. Reviewer and author kicks show the same numbers so both sides see what a change did to maintainability. It is information only: nothing gates or blocks on it, it follows the existing `evidence.complexity` switches, and it is measured in the background so a kick never waits on it ([#21516](https://github.com/hivecommons/hive/issues/21516), [#21519](https://github.com/hivecommons/hive/issues/21519), [#21523](https://github.com/hivecommons/hive/issues/21523)).
+
+### Fixed
+
+- Share one content-addressed Python `.venv` per repo+lockfile across sandboxed kicks, tear down a successful kick's workspace at kick end, and keep failed workspaces for a configurable debugging TTL, so per-kick trees no longer push `/data` over its file-count guard.
+- **Inception (spek) sessions now start with guidance.** A new session in the hive's spek workspace gets one queued Send from the hive, delivered only once the CLI is at its prompt (and dropped if it is not there by the queue deadline): it tells the agent to walk the person through spec (`spek-new`), plan (`spek-plan`) and handoff, not to implement in the session unless asked, where the spec and plan are kept (under `.spektacular/` on the session's `hive-session/<id>` branch), and that the session holds no hive GitHub credential, so `spektacular publish <name> --dry-run` previews the RFC while filing it or pushing needs the person's own login in the terminal. It is listed in the session's queue and can be cancelled there; sessions without a workspace and resumed sessions get nothing ([#21513](https://github.com/hivecommons/hive/issues/21513)).
+- Activity Monitor: a closed issue's struck-through title no longer collapses into a one-character-wide column that made the row hundreds of pixels tall; the title keeps a 12ch floor and truncates with an ellipsis (hivecommons/hive#21481).
+- Betty now answers a spoken follow-up to her own answer in a group even when it does not say her name, instead of silently dropping it: in rapid conference talk an un-named continuation such as "And what is the weather in Albany tomorrow?" fell to the quiet room-question path (no ack, and no answer when no non-public source matched) ([#21559](https://github.com/hivecommons/hive/issues/21559)). Distance questions are answered from the great-circle distance between two geocoded places, with a bounded driving estimate whose assumption is named, and a driving-time follow-up reuses the pair. A group farewell gets the fixed goodbye with no research ack, and a misheard place inside an active weather exchange ("Caramel, New York.") is repaired to the place in the thread instead of being ignored.
+- meetings: keep each Discord speaker their own identity - bump the bundled Quorum to v0.7.4 (per-connection voice groups; roster includes other bots)
+- Registering a self-hosted hive for a private repo the hub cannot see now shows a clickable link to the Hive GitHub App install page (`install_url` in the 403 body) and says to select the repo, and no longer suggests installing the App when this hub has no App key to check your role with ([#21552](https://github.com/hivecommons/hive/issues/21552), [#21544](https://github.com/hivecommons/hive/issues/21544)).
+
 ## 2026-12-05 (v5.445.0)
 
 ### Added

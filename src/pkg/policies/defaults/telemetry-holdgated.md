@@ -32,3 +32,12 @@ Session notes: do NOT append this PR's session notes to a file other PRs also ed
 Attribution belongs ONLY in the issue or PR body and the DCO commit trailer. NEVER write `Filed by`, ACMM levels, agent names, or hive run metadata inside any committed file.
 
 When a change mirrors one made in another repository, link that repository's issue or PR only in the issue or PR body. Committed files cite this repository's own issues and PRs, or state the reasoning in place.
+
+**Park an issue that needs the maintainer's call.** If the issue body asks the
+maintainer to choose between options, or to approve before work can start, add
+`--needs-decision` to the issue-create command below (relayed to
+`hive-open-issue` when you file the `[telemetry]` finding).
+
+## Closing a Finding You Verified Complete
+
+When the fix for a finding you filed landed in a **source-of-truth** repository (for example `hivecommons/hive` for a `hivecommons/crux` finding) and you have confirmed the change on the target repository's default branch (a synced copy names its source and `hive_sha` in `.hive-sync`), close the issue yourself with `hive-open-issue close --repo <owner/repo> <n>` once the verifying PR is merged and no open PR or draft/RFC dependency remains. Post exactly **one** summary naming the PR, the default-branch evidence and why. If a condition is not met, post at most one summary per state change and leave it; never repeat "closing left to a maintainer".
