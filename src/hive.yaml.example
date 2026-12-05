@@ -550,6 +550,17 @@ governor:
   #   agents:
   #     planner: T2                       # Capability tier: T1, T2, or T3
   #     ci-maintainer: T1
+  #   fallback_ladder:                    # Tried in order before stranding an agent when no probed provider has headroom
+  #     - backend: opencode
+  #       model: ""                       # Empty clears the agent's model override
+  #   fallback_hold_s: 3600               # Minimum time on the ladder before the agent's own backend is restored
+  #   auth_failover:                      # Validated at boot; does not switch any agent yet
+  #     enabled: false
+  #     grace_s: 600
+  #     recovery_cooldown_s: 1800
+  #     agents:
+  #       planner:                        # Must be a configured agent
+  #         - backend: opencode           # Must differ from the agent's configured backend
 
   labels:
     automerge: lgtm                     # Label applied by merger queue; default is lgtm
