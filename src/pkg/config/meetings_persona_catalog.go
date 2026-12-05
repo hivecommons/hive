@@ -182,6 +182,8 @@ func (p MeetingsPersonaConfig) Overrides() map[string]string {
 		set(f.key, f.env, strings.TrimSpace(f.v) != "")
 	}
 	set("weather_slot_s", MeetingsPersonaWeatherSlotEnv, p.WeatherSlotS > 0)
+	set("design_context_turns", MeetingsPersonaDesignContextTurnsEnv, p.DesignContextTurns > 0)
+	set("design_thread_idle_s", MeetingsPersonaDesignThreadIdleEnv, p.DesignThreadIdleS > 0)
 	set("aliases", MeetingsPersonaAliasesEnv, len(p.Aliases) > 0)
 	set("leave_phrases", MeetingsPersonaLeavePhrasesEnv, len(p.LeavePhrases) > 0)
 	u := p.Unprompted

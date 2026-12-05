@@ -137,9 +137,18 @@ func dataVolumeReport(st datajanitor.Status) *spoke.DataVolumeReport {
 		GuardTripped:  st.SizeGuard.Tripped,
 		GuardFiles:    st.SizeGuard.ThresholdFiles,
 		GuardReason:   st.SizeGuard.Reason,
+		GuardStuck:    st.SizeGuard.Stuck,
 		DryRun:        st.DryRun,
 		MeasuredAt:    st.Usage.MeasuredAt.UTC().Format(time.RFC3339),
 		Source:        st.Usage.Source,
+	}
+	if len(st.SizeGuard.TopDirs) > 0 {
+		r.GuardTopDirs = make([]spoke.DataVolumeTopDir, len(st.SizeGuard.TopDirs))
+		for i, dir := range st.SizeGuard.TopDirs {
+			r.GuardTopDirs[i] = spoke.DataVolumeTopDir{
+				Path: dir.Path, Files: dir.Files, Rule: dir.Rule, Partial: dir.Partial,
+			}
+		}
 	}
 	if st.LastRun != nil {
 		r.LastRunFreedBytes = st.LastRun.FreedBytes

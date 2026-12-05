@@ -121,6 +121,10 @@ type GitHubConfig struct {
 	// APIURL is the GitHub API base URL. Defaults to DefaultGitHubAPIURL.
 	// For GitHub Enterprise, set to e.g. "https://github.ibm.com/api/v3".
 	APIURL string `yaml:"api_url"`
+	// UnreachableThreshold is how many consecutive failed governor ticks mark
+	// GitHub unreachable on the dashboard. Zero uses the default (3);
+	// HIVE_GITHUB_UNREACHABLE_THRESHOLD overrides it.
+	UnreachableThreshold int `yaml:"unreachable_threshold,omitempty" json:"unreachable_threshold,omitempty"`
 	// APIReserve is the core REST quota floor where Hive sheds optional work.
 	APIReserve int `yaml:"api_reserve,omitempty"`
 	// APICritical is the lower core REST quota floor where Hive enters critical mode.
