@@ -86,7 +86,9 @@ type acmmRecommendFacts struct {
 	// queue.
 	RulesMergeQueue bool
 	// RulesRequiredChecks are the status checks rulesets on RulesBranch
-	// require before a merge.
+	// require before a merge under the strict policy (the branch must be up
+	// to date). Checks from non-strict rules are left out: they may have
+	// passed against an older base.
 	RulesRequiredChecks []string
 	// MergeTrain: the hive's own merge train is on.
 	MergeTrain bool
@@ -179,7 +181,7 @@ func (s *Server) addACMMBranchRules(ctx context.Context, owner, repo string, f *
 	f.RulesBranch = branch
 	f.RulesMergeQueue = len(rules.MergeQueue) > 0
 	for _, sc := range rules.RequiredStatusChecks {
-		if sc == nil {
+		if sc == nil || !sc.Parameters.StrictRequiredStatusChecksPolicy {
 			continue
 		}
 		for _, ck := range sc.Parameters.RequiredStatusChecks {
@@ -319,7 +321,7 @@ func acmmRecommendFor(c ACMMCriterion, passed bool, failing map[string]bool, f a
 			return skip(ACMMRecommendEquivalentExists, "equivalent exists: a ruleset on "+f.RulesBranch+" requires GitHub's merge queue; a merge-queue file would interfere")
 		}
 		if n := len(f.RulesRequiredChecks); n > 0 {
-			return skip(ACMMRecommendEquivalentExists, "equivalent exists: rulesets on "+f.RulesBranch+" require "+strconv.Itoa(n)+" status checks ("+strings.Join(f.RulesRequiredChecks, ", ")+") before a merge, so nothing merges untested")
+			return skip(ACMMRecommendEquivalentExists, "equivalent exists: rulesets on "+f.RulesBranch+" require "+strconv.Itoa(n)+" status checks ("+strings.Join(f.RulesRequiredChecks, ", ")+") on an up-to-date branch before a merge, so nothing merges untested")
 		}
 		if found, ok := f.has("OWNERS"); ok {
 			return skip(ACMMRecommendWouldConflict, "would conflict: "+found+" marks a Prow repo, where Tide merges from Prow's own config; an in-repo merge-queue or tide file would compete with it")

@@ -94,7 +94,7 @@ func TestACMMRecommend_MediaWriterCases(t *testing.T) {
 		// the hive is configured to hand PRs to.
 		{"merge queue via native queue", "acmm:merge-queue", withQueue, nil, ACMMRecommendSkip, ACMMRecommendEquivalentExists, "native merge queue"},
 		{"merge queue via ruleset", "acmm:merge-queue", rulesetQueue, nil, ACMMRecommendSkip, ACMMRecommendEquivalentExists, "ruleset on main requires GitHub's merge queue"},
-		{"required checks via ruleset", "acmm:merge-queue", rulesetChecks, nil, ACMMRecommendSkip, ACMMRecommendEquivalentExists, "2 status checks (build, test)"},
+		{"required checks via ruleset", "acmm:merge-queue", rulesetChecks, nil, ACMMRecommendSkip, ACMMRecommendEquivalentExists, "2 status checks (build, test) on an up-to-date branch"},
 		{"merge queue in a Prow repo", "acmm:merge-queue", prow, nil, ACMMRecommendSkip, ACMMRecommendWouldConflict, "OWNERS"},
 		{"merge queue via merge train", "acmm:merge-queue", hive, nil, ACMMRecommendSkip, ACMMRecommendHiveProvides, "merge train"},
 
@@ -284,7 +284,9 @@ func TestACMMAddBranchRules(t *testing.T) {
 		{"type":"merge_queue","ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":1,
 		 "parameters":{"check_response_timeout_minutes":60,"grouping_strategy":"ALLGREEN","max_entries_to_build":5,"max_entries_to_merge":5,"merge_method":"SQUASH","min_entries_to_merge":1,"min_entries_to_merge_wait_minutes":5}},
 		{"type":"required_status_checks","ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":1,
-		 "parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"build"},{"context":"test"}]}}
+		 "parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"build"},{"context":"test"}]}},
+		{"type":"required_status_checks","ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":2,
+		 "parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"lint"}]}}
 	]`
 	status := http.StatusOK
 	calls := 0
@@ -310,6 +312,19 @@ func TestACMMAddBranchRules(t *testing.T) {
 	s.addACMMBranchRules(context.Background(), "o", "r", &f)
 	if calls != 1 || f.RulesBranch != "main" || !f.RulesMergeQueue || strings.Join(f.RulesRequiredChecks, ",") != "build,test" {
 		t.Fatalf("calls = %d, facts = %+v; want one read finding main's merge queue and checks", calls, f)
+	}
+
+	// Without the strict policy a check may have passed against an older
+	// base, so it is not an equivalent of the merge queue.
+	rules = `[{"type":"required_status_checks","ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":2,
+		"parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"build"}]}}]`
+	var loose acmmRecommendFacts
+	s.addACMMBranchRules(context.Background(), "o", "r", &loose)
+	if loose.RulesBranch != "main" || loose.RulesRequiredChecks != nil {
+		t.Fatalf("facts for non-strict checks = %+v, want no required checks", loose)
+	}
+	if got, kind, _ := acmmRecommendFor(acmmCriterionByID(t, acmmMergeQueueID), false, acmmAllFailing(), loose); got != ACMMRecommend || kind != ACMMRecommendNoBlocker {
+		t.Fatalf("merge-queue with non-strict checks = (%q, %q), want recommend", got, kind)
 	}
 
 	status = http.StatusInternalServerError

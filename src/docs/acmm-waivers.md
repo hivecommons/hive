@@ -149,8 +149,10 @@ run in this order and the first that fires wins:
   data, fixtures and examples folders do not count);
 - `equivalent_exists`: the hive hands this repo's PRs to GitHub's native
   merge queue (`auto_merge.native_merge_queue`), or a ruleset on the default
-  branch requires the merge queue or status checks before a merge, so a
-  merge-queue file would interfere or adds nothing;
+  branch requires the merge queue, or status checks on an up-to-date branch
+  (the strict policy), before a merge, so a merge-queue file would interfere
+  or adds nothing. Required checks without the strict policy do not count,
+  because they may have passed against an older base;
 - `would_conflict`: the file would compete with something in place, such as
   Tide in a Prow repo (`OWNERS` at the root) or a second handler for the
   hive-owned `ai-fix-requested` label;
