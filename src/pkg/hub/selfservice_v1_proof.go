@@ -32,8 +32,9 @@ package hub
 //   - The v6 /api/hub/selfservice routes never read these headers.
 //
 // The RFC's other methods are not offered here: repo-file is deferred by the
-// owner decision on #18642, and github-app-installation needs the hub's App
-// installation lookup, which is a separate change.
+// owner decision on #18642. There is no separate github-app-installation
+// method: hub-session-token itself asks a hub GitHub App installed on the repo
+// when the stored token cannot see the role (selfservice_app_proof.go, #21468).
 
 import (
 	"context"

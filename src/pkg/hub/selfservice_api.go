@@ -6,7 +6,9 @@ package hub
 //
 // A signed-in hub user registers a hive they run on their own infrastructure,
 // proves they administer every repo it will work on with THEIR OWN stored
-// GitHub token, and receives a random heartbeat key exactly once. They can list
+// GitHub token (or, where that token cannot see the role, through a hub GitHub
+// App installed on the repo, selfservice_app_proof.go), and receives a random
+// heartbeat key exactly once. They can list
 // their own entries, rotate a key, and revoke a hive; a hub admin can revoke
 // anyone's. The whole family sits behind HIVE_HUB_SELFSERVICE_REGISTRATION
 // (default off) and answers 404 when the flag is off so a hub that does not
@@ -614,12 +616,14 @@ func (s *HubServer) selfServiceRegisterCore(w http.ResponseWriter, r *http.Reque
 }
 
 // selfServiceProveOwnership checks that user administers every repo in repos,
-// with the user's OWN stored GitHub token. It is a read (GET /repos/{o}/{r})
-// and nothing else. It writes the refusal and returns false when any repo
-// fails; true means every repo passed.
+// with the user's OWN stored GitHub token. When that token cannot see the role
+// (private or org-restricted repo), the account it belongs to is checked
+// through a hub GitHub App installed on the repo (selfservice_app_proof.go).
+// Every call is a read and nothing else. It writes the refusal and returns
+// false when any repo fails; true means every repo passed.
 func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Request, login, id string, user *SaaSUser, repos []string) bool {
-	// Ownership proof with the user's OWN token, never the hub's App token: the
-	// question is what this person administers, not what the hub can see.
+	// The question is what this person administers, not what the hub can see:
+	// the stored token names the person, and the App is asked only about them.
 	if strings.TrimSpace(user.EncryptedToken) == "" {
 		s.auditSelfServiceRefused(login, id, selfServiceRefusedNoToken)
 		writeJSONError(w, http.StatusForbidden, "no GitHub token is stored for your account; sign out and back in with GitHub, then retry")
@@ -632,6 +636,8 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 		return false
 	}
 	checker := s.ownershipChecker()
+	var appProof *selfServiceAppProof
+	appProofTried := false
 	for _, repo := range repos {
 		owner, name, _ := strings.Cut(repo, "/")
 		res, err := checker.repoAdminDetail(r.Context(), token, owner, name)
@@ -645,6 +651,23 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 			continue
 		}
 		reason, msg := selfServiceStoredTokenRefusal(repo, res)
+		if reason == selfServiceReasonUnverifiable {
+			if !appProofTried {
+				appProof, appProofTried = s.newSelfServiceAppProof(checker, token), true
+			}
+			if appProof != nil {
+				verdict, appID, err := appProof.repoAdmin(r.Context(), owner, name)
+				switch {
+				case err != nil:
+					s.logger.Warn("self-service registration: GitHub App role check failed", "user", login, "hive", id, "repo", repo, "app_id", appID, "error", err)
+				case verdict == selfServiceAppAdmin:
+					s.logger.Info("self-service registration: admin role verified through the hub GitHub App", "user", login, "hive", id, "repo", repo, "app_id", appID)
+					continue
+				case verdict == selfServiceAppNotAdmin:
+					reason, msg = selfServiceReasonNotAdmin, fmt.Sprintf("your GitHub account is not an admin of %s", repo)
+				}
+			}
+		}
 		auditReason := selfServiceRefusedNotAdmin
 		if reason == selfServiceReasonUnverifiable {
 			auditReason = selfServiceRefusedUnverifiable
@@ -672,14 +695,14 @@ func selfServiceStoredTokenRefusal(repo string, res selfServiceRepoAdminResult) 
 	if res.status == http.StatusOK && res.permissionsReported {
 		return selfServiceReasonNotAdmin, fmt.Sprintf("your GitHub account is not an admin of %s", repo)
 	}
-	const fix = "This does not mean you are not an admin. Check the owner/name spelling; for a private repo or an org that restricts or requires SSO for OAuth apps, approve the Hive OAuth app for that org at github.com/settings/applications, then sign out and back in and retry"
+	const fix = "This does not mean you are not an admin. Check the owner/name spelling, then install the Hive GitHub App on the repo so the hub can check your role through it and retry; for an org that restricts OAuth apps you can instead approve the Hive OAuth app for that org at github.com/settings/applications, then sign out and back in and retry"
 	switch {
 	case res.status == http.StatusForbidden && res.ssoRequired:
-		msg = fmt.Sprintf("could not verify your admin role on %s: the org requires SAML single sign-on for your sign-in token. Authorize it for the org, then retry", repo)
+		msg = fmt.Sprintf("could not verify your admin role on %s: the org requires SAML single sign-on for your sign-in token. Authorize it for the org, or install the Hive GitHub App on the repo, then retry", repo)
 	case res.status == http.StatusOK:
 		msg = fmt.Sprintf("could not verify your admin role on %s: GitHub did not report your permissions (the org restricts third-party app access). %s", repo, fix)
 	default:
-		msg = fmt.Sprintf("could not verify your admin role on %s: GitHub did not show this repo to your sign-in token (HTTP %d; a private repo looks missing without the repo scope). %s", repo, res.status, fix)
+		msg = fmt.Sprintf("could not verify your admin role on %s: GitHub did not show this repo to your sign-in token (HTTP %d; a private repo looks missing to it). %s", repo, res.status, fix)
 	}
 	return selfServiceReasonUnverifiable, msg
 }

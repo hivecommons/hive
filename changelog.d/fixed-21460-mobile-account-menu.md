@@ -1,0 +1,1 @@
+- The account and Help menus now open outside the scrolling top bar on phones, making Settings reachable again ([#21460](https://github.com/hivecommons/hive/issues/21460)).
