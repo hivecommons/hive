@@ -1,0 +1,1 @@
+- Betty's hive status brief now states the build on the primary repository's default branch (passing, failing with the failing check names, still running, or unknown), so she can answer what the latest build on main is.

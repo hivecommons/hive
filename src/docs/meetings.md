@@ -182,7 +182,7 @@ A question dropped because the budget ran out is never lost. It is counted, show
 Only the hive owner can send hive to a meeting.
 
 1. Open **Meetings** in the dashboard sidebar. The top of the section shows **Invite by email**: the hive's address, `hive@<dashboard host>`, as a link that opens a new mail, with a **Copy** button. Add it to a calendar invite and hive joins that meeting (see [Inviting Betty by email](#inviting-betty-by-email)), or go on with a link:
-2. Paste a Google Meet, Teams or Zoom link (or open "Discord voice channel instead" and enter the guild and channel IDs), optionally a title, tick **Voice** if hive may speak, and press **Send hive to a meeting**.
+2. Paste a Google Meet, Teams or Zoom link (or open "Discord voice channel instead" and enter the guild and channel IDs), optionally a title, tick **Voice** if hive may speak, and press **Send hive to a meeting**. A Discord voice channel another meeting of this hive already holds (joining, live, or being rejoined after Quorum lost it) is refused with 409 `channel_in_use`, naming that meeting, instead of being joined; approving a `/hive join` request for that channel is refused the same way, and the request stays open.
 3. Admit the bot if the meeting has a lobby. Hive gives up after `meetings.lobby_timeout_s` (600 seconds) in a lobby.
 4. **Open** the meeting to follow the live transcript, notes, research and Spek's intents. Use **Approve research** for items past the cap, **Voice on/off**, and **Leave**.
 

@@ -45,9 +45,17 @@ func (m *Manager) rejoin(ctx context.Context, id string) (Meeting, bool) {
 		return mt, false
 	}
 	if !resumable(mt) {
-		m.markLost(id, false)
+		m.markLost(id, false, nil)
 		return mt, false
 	}
+	// A newer meeting may have taken the channel since Quorum lost this one.
+	release, err := m.claimChannel(mt, nil)
+	if err != nil {
+		m.markLost(id, true, err)
+		mt, _ = m.opts.Store.Get(id)
+		return mt, false
+	}
+	defer release()
 	attempts := m.opts.ResumeAttempts
 	if attempts <= 0 {
 		attempts = DefaultResumeAttempts
@@ -61,6 +69,7 @@ func (m *Manager) rejoin(ctx context.Context, id string) (Meeting, bool) {
 		GuildID: mt.GuildID, ChannelID: mt.ChannelID,
 		Voice: mt.VoiceCapable, VoiceID: m.opts.VoiceID,
 	}
+	var lastErr error
 	for i := 0; i < attempts; i++ {
 		if ctx.Err() != nil {
 			break
@@ -71,6 +80,7 @@ func (m *Manager) rejoin(ctx context.Context, id string) (Meeting, bool) {
 		if err == nil {
 			return m.resumed(mt, res), true
 		}
+		lastErr = err
 		if errors.Is(err, ErrJoinSuperseded) || IsCode(err, CodeBlocked) {
 			break
 		}
@@ -83,7 +93,7 @@ func (m *Manager) rejoin(ctx context.Context, id string) (Meeting, bool) {
 		case <-time.After(backoff << i):
 		}
 	}
-	m.markLost(id, true)
+	m.markLost(id, true, lastErr)
 	mt, _ = m.opts.Store.Get(id)
 	return mt, false
 }
@@ -95,7 +105,7 @@ func (m *Manager) resumed(mt Meeting, res JoinResult) Meeting {
 	out, err := m.update(mt.ID, nil, func(cur *Meeting) {
 		cur.NativeID = res.MeetingID
 		cur.StreamResumed++
-		cur.StateReason = ""
+		cur.StateReason, cur.StateMessage = "", ""
 		cur.Resumable = false
 		// A new Quorum meeting starts a new sequence space and a new
 		// session clock: the old replay cursor and consent fence would
@@ -119,14 +129,19 @@ func (m *Manager) resumed(mt Meeting, res JoinResult) Meeting {
 }
 
 // markLost marks a meeting Quorum lost. Resumable is set when it has a
-// platform identity and a later retry could still rejoin it.
-func (m *Manager) markLost(id string, resumableNow bool) {
+// platform identity and a later retry could still rejoin it; cause, the
+// last rejoin error when there was one, becomes its StateMessage.
+func (m *Manager) markLost(id string, resumableNow bool, cause error) {
 	_, err := m.update(id, nil, func(mt *Meeting) {
 		if mt.State.Terminal() {
 			return
 		}
 		mt.StreamLost++
 		mt.State, mt.StateReason = StateFailed, ReasonQuorumLost
+		mt.StateMessage = ""
+		if cause != nil {
+			mt.StateMessage = stateMessage(cause)
+		}
 		mt.Resumable = resumableNow
 		mt.EndedAt = timePtr(m.opts.Now())
 	})

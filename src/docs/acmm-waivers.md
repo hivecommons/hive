@@ -148,8 +148,11 @@ run in this order and the first that fires wins:
   subfolders of a monorepo, where a root copy would override them (test
   data, fixtures and examples folders do not count);
 - `equivalent_exists`: the hive hands this repo's PRs to GitHub's native
-  merge queue (`auto_merge.native_merge_queue`), so a merge-queue file would
-  interfere;
+  merge queue (`auto_merge.native_merge_queue`), or a ruleset on the default
+  branch requires the merge queue, or status checks on an up-to-date branch
+  (the strict policy), before a merge, so a merge-queue file would interfere
+  or adds nothing. Required checks without the strict policy do not count,
+  because they may have passed against an older base;
 - `would_conflict`: the file would compete with something in place, such as
   Tide in a Prow repo (`OWNERS` at the root) or a second handler for the
   hive-owned `ai-fix-requested` label;
@@ -166,16 +169,21 @@ run in this order and the first that fires wins:
 
 The checks read only what the evaluation already fetched (directory
 listings, the recursive tree when the nested test-suite check fetched it)
-and the live config, so they add no GitHub calls. The per-project check
+and the live config, so they add no GitHub calls, with one exception: when
+the merge-queue criterion fails and `auto_merge.native_merge_queue` does not
+cover the repo, the evaluation reads the default branch's rules once
+(`GET /repos/{owner}/{repo}/rules/branches/{branch}`, which needs only
+metadata read) and caches the answer with the evaluation. If that read
+fails, the verdict is the one the repo would get without it. The per-project check
 therefore runs only when that tree was fetched: when it was not (for example,
 a root `tests/` directory already satisfies the test-suite check) or it came
 back truncated, per-project copies are not seen and the criterion may still be
 recommended. They do not check whether
 the repo has the Actions secret a workflow needs: listing secret names takes
 another API call and the `secrets:read` permission the evaluation lacks.
-Nor do they read the repo's rulesets or branch protection: a merge queue or
-required checks enforced there, without `auto_merge.native_merge_queue`, are
-not detected and the criterion may still be recommended.
+Classic branch protection is not read either: its endpoint needs
+`administration:read`, so a merge queue or required checks set only there
+are not detected and the criterion may still be recommended.
 
 The verdict is advice. It changes no score, no level and no default: every
 box in "Open Issues" still starts ticked, and only the "Apply
