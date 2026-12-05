@@ -67,9 +67,10 @@ The snippets show only the hub-facing variables. Your hive still needs its usual
 
 Older snippets lack the public key. Ask the hub operator for its current SSO
 public key through a trusted channel and set `HIVE_SSO_PUBLIC_KEY` on the
-spoke, or obtain it from a new key-rotation snippet. Do not replace the
-heartbeat key unless rotating it intentionally. Hub signing-key rotations
-require manually updating self-hosted spokes; see the
+spoke. Hub signing-key rotations also require manually refreshing this key:
+the hub cannot update a self-hosted spoke. Alternatively, intentionally rotate
+the heartbeat key to get a new snippet, and update both `HIVE_HEARTBEAT_KEY`
+and `HIVE_SSO_PUBLIC_KEY` on the spoke. See the
 [hub rotation guidance](hub-deployment.md#master-rotation-and-spokes-that-hold-only-derived-keys).
 
 ## Rotate the key
