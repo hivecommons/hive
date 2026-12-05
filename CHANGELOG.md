@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v6.84.1)
+
+### Fixed
+
+- **GitHub @-mention webhooks now reach the hive.** The dashboard proxy no longer answers `401 Unauthorized` to `POST /api/github/mentions/webhook`; it forwards the delivery to the HMAC-verified receiver without any internal-trust headers ([#21458](https://github.com/hivecommons/hive/issues/21458)). With `github.mentions.enabled: true`, the main GitHub App webhook (`/api/webhook/github`) also triggers an early mention poll for verified `issue_comment`, `pull_request_review_comment` and `issues` deliveries, so one App webhook and one secret serve both; unverified deliveries are rejected before the mention pipeline sees them, and summoner authorization, `webhook_min_gap` and dedup still apply. The standalone endpoint and its `webhook_enabled` / `webhook_secret_env` keys keep working ([#21459](https://github.com/hivecommons/hive/issues/21459)).
+
 ## 2026-12-05 (v6.84.0)
 
 ### Added
