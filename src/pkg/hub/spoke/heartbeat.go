@@ -1192,6 +1192,13 @@ type HeartbeatPayload struct {
 	// inputs. nil (old spoke, minimal beat, or bundles unreadable this cycle)
 	// leaves the hub's stored summary untouched.
 	Evidence *HeartbeatEvidence `json:"evidence,omitempty"`
+	// Improve is the spoke's Betty continual-improvement summary: open,
+	// filed and resolved item counts, the newest before/after measurements
+	// and the theme keys it currently reports. The hub sanitizes it
+	// (sanitizeImprove) and aggregates it read-only across the fleet. nil
+	// (old spoke, or the loop is off) leaves the hub's stored summary
+	// untouched.
+	Improve *HeartbeatImprove `json:"improve,omitempty"`
 	// StatsStale is true when this beat carries CACHED collected stats rather
 	// than fresh ones, because collect() timed out this cycle (see
 	// sendHeartbeat / collectWithTimeout). The beat is still a genuine liveness
@@ -1264,6 +1271,25 @@ type HeartbeatCompliancePosture struct {
 	Pass    int    `json:"pass"`
 	Fail    int    `json:"fail"`
 	LastRun string `json:"lastRun,omitempty"`
+}
+
+// HeartbeatImprove is the Betty improvement block of a heartbeat.
+type HeartbeatImprove struct {
+	Open     int                     `json:"open"`
+	Filed    int                     `json:"filed"`
+	Resolved int                     `json:"resolved"`
+	Deltas   []HeartbeatImproveDelta `json:"deltas,omitempty"`
+	Themes   []string                `json:"themes,omitempty"`
+}
+
+// HeartbeatImproveDelta is one filed item's latest before/after measurement.
+// MeasuredAt is RFC3339 UTC; DeltaPts is (RateAfter-RateBefore)*100.
+type HeartbeatImproveDelta struct {
+	Theme      string  `json:"theme"`
+	MeasuredAt string  `json:"measuredAt,omitempty"`
+	RateBefore float64 `json:"rateBefore"`
+	RateAfter  float64 `json:"rateAfter"`
+	DeltaPts   float64 `json:"deltaPts"`
 }
 
 // HeartbeatEvidenceCalibrationBuckets is the number of confidence buckets in

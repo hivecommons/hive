@@ -220,6 +220,7 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"ComponentReach":               mirrorFieldMirrored,
 	"Compliance":                   mirrorFieldMirrored,
 	"Evidence":                     mirrorFieldMirrored,
+	"Improve":                      mirrorFieldMirrored,
 	// Audit-log hash chain head (#19439): a seq and a public SHA-256, no
 	// secret. A mirror holding it is one more copy a spoke-side writer cannot
 	// rewrite.
