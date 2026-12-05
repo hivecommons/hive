@@ -1,1 +1,0 @@
-- When the file-count guard is stuck, the largest-directory list now marks trees the janitor may never remove (config, credentials, agent workspaces it treats as crux state, such as `/data/agents/sandbox`) as `protected` instead of `no rule`, and names the two levers an operator has: shrink the tree or raise `data.janitor.size_guard_files`.

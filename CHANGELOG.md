@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.443.1)
+
+### Changed
+
+- When the file-count guard is stuck, the largest-directory list now marks trees the janitor may never remove (config, credentials, agent workspaces it treats as crux state, such as `/data/agents/sandbox`) as `protected` instead of `no rule`, and names the two levers an operator has: shrink the tree or raise `data.janitor.size_guard_files`.
+
+### Fixed
+
+- Issue stage-label sweeps pause PR issue-link lookups after a DNS failure and retry on the next sweep, avoiding repeated warnings during an outage ([#21507](https://github.com/hivecommons/hive/issues/21507)).
+- Green, merge-eligible PRs that only a maintainer can merge (the contributor lane refuses the merge relay on author trust) are now raised to a person once within 48h of first being listed in `needs_maintainer_merge`, instead of waiting indefinitely where only agents read them (#21367).
+- The proxy refusing a CONNECT or transparent tunnel to a private address is no longer self-reported as a fleet defect. The refusal itself is unchanged, stays in local logs and still counts as a proxy violation. (#21308)
+
 ## 2026-12-05 (v5.443.0)
 
 ### Added
