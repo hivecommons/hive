@@ -192,6 +192,52 @@ func TestPerAgentHomeCaches(t *testing.T) {
 	}
 }
 
+func TestPerAgentCacheParentSwapCannotDeleteProtectedData(t *testing.T) {
+	forceWalk(t)
+	root := t.TempDir()
+	cache := filepath.Join(root, "home", "agents", "quality", ".npm", "_npx")
+	first := filepath.Join(cache, "a")
+	second := filepath.Join(cache, "knowledge")
+	marker := filepath.Join(root, "knowledge", "important")
+	write(t, filepath.Join(first, "old"), "old")
+	write(t, filepath.Join(second, "old"), "old")
+	write(t, marker, "keep")
+	age(t, first, ancient)
+	age(t, second, ancient)
+	age(t, filepath.Dir(marker), ancient)
+
+	s := DefaultSettings(root)
+	s.DeleteBatchFiles = 1
+	s.DeletePause = time.Second
+	swapped := false
+	j := New(s, nil, WithClock(func() time.Time { return testNow }),
+		WithSleep(func(context.Context, time.Duration) {
+			if swapped {
+				return
+			}
+			swapped = true
+			if err := os.Rename(cache, cache+"-moved"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(root, cache); err != nil {
+				t.Fatal(err)
+			}
+		}))
+	rep := j.RunOnce(context.Background(), TriggerSchedule)
+	if !swapped {
+		t.Fatal("janitor did not reach the deletion pause")
+	}
+	if rr := rep.Rules[RuleCaches]; rr == nil || rr.Selected != 2 || rr.Removed != 1 || rr.Failed != 1 {
+		t.Fatalf("cache report = %+v, want one removal and one failed swapped path", rr)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("protected data changed: %v", err)
+	}
+	if !exists(filepath.Join(cache+"-moved", "knowledge", "old")) {
+		t.Fatal("second cache entry was unexpectedly removed")
+	}
+}
+
 func TestDeletionIsThrottled(t *testing.T) {
 	forceWalk(t)
 	f := newFixture(t)
