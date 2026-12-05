@@ -22,7 +22,7 @@ A self-hosted hive is complete on its own. Listing it on a hub is optional and g
 
 ## Snippets
 
-The dialog gives you these three, already filled in. Each sets the same three variables: `HIVE_HUB_URL`, `HIVE_ID` and `HIVE_HEARTBEAT_KEY`. Do not set `HIVE_HUB_SECRET`; a self-service hive never has one.
+The dialog gives you these three, already filled in. Each sets `HIVE_HUB_URL`, `HIVE_ID`, `HIVE_HEARTBEAT_KEY` and `HIVE_SSO_PUBLIC_KEY`. The heartbeat key authenticates the spoke to the hub; the public key verifies signed hub responses. Do not set `HIVE_HUB_SECRET`; a self-service hive never has one.
 
 Docker Compose:
 
@@ -34,6 +34,7 @@ services:
       HIVE_HUB_URL: "https://hive.example.com"
       HIVE_ID: "byo-yourlogin--yourname"
       HIVE_HEARTBEAT_KEY: "<the key shown once>"
+      HIVE_SSO_PUBLIC_KEY: "<hub public key>"
 ```
 
 Podman:
@@ -43,6 +44,7 @@ podman run -d --name hive \
   -e HIVE_HUB_URL="https://hive.example.com" \
   -e HIVE_ID="byo-yourlogin--yourname" \
   -e HIVE_HEARTBEAT_KEY="<the key shown once>" \
+  -e HIVE_SSO_PUBLIC_KEY="<hub public key>" \
   ghcr.io/hivecommons/hive:stable
 ```
 
@@ -58,9 +60,18 @@ stringData:
   HIVE_HUB_URL: "https://hive.example.com"
   HIVE_ID: "byo-yourlogin--yourname"
   HIVE_HEARTBEAT_KEY: "<the key shown once>"
+  HIVE_SSO_PUBLIC_KEY: "<hub public key>"
 ```
 
 The snippets show only the hub-facing variables. Your hive still needs its usual configuration (GitHub token or App, model backend, storage) from the quickstart you followed.
+
+Older snippets lack the public key. Ask the hub operator for its current SSO
+public key through a trusted channel and set `HIVE_SSO_PUBLIC_KEY` on the
+spoke. Hub signing-key rotations also require manually refreshing this key:
+the hub cannot update a self-hosted spoke. Alternatively, intentionally rotate
+the heartbeat key to get a new snippet, and update both `HIVE_HEARTBEAT_KEY`
+and `HIVE_SSO_PUBLIC_KEY` on the spoke. See the
+[hub rotation guidance](hub-deployment.md#master-rotation-and-spokes-that-hold-only-derived-keys).
 
 ## Rotate the key
 
@@ -86,5 +97,6 @@ A registered hive that sends no accepted heartbeat for 24 hours (the hub's defau
 - **The button goes to the self-hosting guide instead of a form.** The hub has self-service registration off. Ask the operator to set `HIVE_HUB_SELFSERVICE_REGISTRATION`.
 - **403 naming a repo.** You do not have admin permission on that repo under the GitHub account you signed in with. Fix the permission or remove the repo from the list.
 - **429.** You are at the per-user cap. Remove an entry you no longer use.
-- **The hive never shows as online.** Check that all three variables are set on the spoke and that `HIVE_ID` matches the registered ID exactly. The spoke logs `hub heartbeat rejected status=401` when the key does not match; rotate and paste the new key.
+- **The hive never shows as online.** Check that `HIVE_HUB_URL`, `HIVE_ID` and `HIVE_HEARTBEAT_KEY` are set on the spoke and that `HIVE_ID` matches the registered ID exactly. The spoke logs `hub heartbeat rejected status=401` when the key does not match; rotate and paste the new key.
+- **Heartbeat response reports `bad-signature`.** Check the hub's `HIVE_SSO_PUBLIC_KEY` on the spoke with the hub operator. The heartbeat bearer is not the response verification key. A mismatch may also indicate tampering; do not disable verification to resolve it.
 - **The entry disappeared.** It expired after the hub's heartbeat window. Register again.
