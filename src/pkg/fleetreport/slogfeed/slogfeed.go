@@ -135,6 +135,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if stageLabelGitHubDNSFailure(r, h.attrs) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"stage labels github dns", r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	if contributorFetchTimeout(r) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+contributorFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
 		return
@@ -824,6 +828,37 @@ func reviewRetryServerError(r slog.Record) bool {
 			return false
 		}
 		return true
+	})
+	return match
+}
+
+// stageLabelGitHubDNSFailure classifies resolver SERVFAIL during the stage
+// sweep's GitHub issue read. The next sweep retries; persistent DNS failures
+// remain visible as GitHub connectivity observations and in the local log.
+func stageLabelGitHubDNSFailure(r slog.Record, bound []slog.Attr) bool {
+	switch strings.TrimSpace(r.Message) {
+	case "stage labels: write failed", "issue stage labels: write failed":
+	default:
+		return false
+	}
+	check := func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return false
+		}
+		e := a.Value.String()
+		return strings.Contains(e, `Get "https://api.github.com/repos/`) &&
+			strings.Contains(e, "lookup api.github.com on ") &&
+			strings.HasSuffix(e, ": server misbehaving")
+	}
+	for _, a := range bound {
+		if check(a) {
+			return true
+		}
+	}
+	match := false
+	r.Attrs(func(a slog.Attr) bool {
+		match = check(a)
+		return !match
 	})
 	return match
 }
