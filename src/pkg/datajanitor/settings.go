@@ -267,8 +267,6 @@ func DefaultSettings(dataRoot string) Settings {
 			{Glob: j("home", ".cache", "yarn", "*", "*")},
 			{Glob: j("home", ".npm", "_npx", "*")},
 			{Glob: j("home", "agents", "*", ".npm", "_npx", "*")},
-			// uv-managed Python installations are reinstalled when missing.
-			{Glob: j("home", "agents", "*", ".local", "share", "uv", "python", "*")},
 			// Extracted Go modules, one directory per module@version; go
 			// extracts again from the download cache or the network.
 			{Glob: j("home", "go", "pkg", "mod", "*", "*@*")},

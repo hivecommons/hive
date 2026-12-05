@@ -249,7 +249,7 @@ func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) 
 			return u, err
 		}
 	}
-	u.RelabelApplies = u.Source == SourceCephFS || (stErr == nil && st.Network)
+	u.RelabelApplies = u.Source == SourceCephFS || (stErr == nil && (st.Network || (!st.Shared && !st.SubdirMount && os.Getenv("KUBERNETES_SERVICE_HOST") != "")))
 	u.CapacityBytes = capacityOverride
 	if u.CapacityBytes <= 0 {
 		if q, ok := xattrInt(root, xattrQuota); ok && q > 0 {
@@ -276,13 +276,16 @@ func countTree(root string, maxFiles int64, budget time.Duration, countBytes boo
 	deadline := time.Now().Add(budget)
 	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil // unreadable entries are skipped, not fatal
+			partial = true
+			return nil // unreadable entries leave a lower-bound measurement
 		}
 		started = true
 		files++
 		if countBytes && d.Type().IsRegular() {
 			if info, err := d.Info(); err == nil {
 				bytes += info.Size()
+			} else {
+				partial = true
 			}
 		}
 		if maxFiles > 0 && files >= maxFiles {
@@ -308,7 +311,8 @@ func walkUsage(root string, maxFiles int64, u *Usage) error {
 	u.Source = SourceWalk
 	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil // unreadable entries are skipped, not fatal
+			u.Partial = true
+			return nil // unreadable entries leave a lower-bound measurement
 		}
 		u.Files++
 		if maxFiles > 0 && u.Files >= maxFiles {
@@ -318,6 +322,8 @@ func walkUsage(root string, maxFiles int64, u *Usage) error {
 		if d.Type().IsRegular() {
 			if info, err := d.Info(); err == nil {
 				u.Bytes += info.Size()
+			} else {
+				u.Partial = true
 			}
 		}
 		return nil

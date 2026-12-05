@@ -36,7 +36,7 @@ func TestMeasureUsageSharedFSCountsDataTree(t *testing.T) {
 	}
 }
 
-// A local mount alone is not proof that pod startup will relabel its files.
+// Subdirectory mounts do not imply Kubernetes relabeling, unlike dedicated volumes.
 func TestRelabelWordingOnlyWhereRelevant(t *testing.T) {
 	root := t.TempDir()
 
@@ -47,8 +47,17 @@ func TestRelabelWordingOnlyWhereRelevant(t *testing.T) {
 	}
 	stubStatfs(t, fsStat{UsedInodes: 1})
 	t.Setenv("KUBERNETES_SERVICE_HOST", "127.0.0.1")
+	if u, _ = MeasureUsage(root, 0, 0, testNow); !u.RelabelApplies {
+		t.Fatalf("dedicated local mount on Kubernetes: %+v", u)
+	}
+	stubStatfs(t, fsStat{UsedInodes: 1, Shared: true, SubdirMount: true})
 	if u, _ = MeasureUsage(root, 0, 0, testNow); u.RelabelApplies {
-		t.Fatalf("local mount on Kubernetes: %+v", u)
+		t.Fatalf("subdirectory mount on Kubernetes: %+v", u)
+	}
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	stubStatfs(t, fsStat{UsedInodes: 1})
+	if u, _ = MeasureUsage(root, 0, 0, testNow); u.RelabelApplies {
+		t.Fatalf("dedicated local mount outside Kubernetes: %+v", u)
 	}
 }
 
