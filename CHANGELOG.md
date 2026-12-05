@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.442.1)
+
+### Fixed
+
+- Contributor automerge PR fetch timeouts are reported as transient GitHub fetch failures rather than merge guard conflicts or unclassified errors.
+
 ## 2026-12-04 (v5.442.0)
 
 ### Added
