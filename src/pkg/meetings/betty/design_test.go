@@ -160,3 +160,111 @@ func TestDesignTurnCreatesNoDraft(t *testing.T) {
 		t.Fatal("nothing may be created")
 	}
 }
+
+// "Summarize the design we just agreed on" after the live design battery
+// (hivecommons/hive#21470, testing-betty 2026-12-04) came back as two notes
+// cut mid-sentence ("chat-message claims need."). The summary names every
+// agreed decision, including the person's own confirmation of her question,
+// and ends on a whole sentence.
+func TestDesignSummaryIsCompleteAndWhole(t *testing.T) {
+	turn := 0
+	llm := &fakeLLM{reply: func(string, string) (string, error) {
+		turn++
+		switch turn {
+		case 1:
+			return `{"answer":"Two options: claim by slash command only, or by slash command and chat.","confidence":0.8,` +
+				`"clarify":"Should contributors be able to claim from both?",` +
+				`"design_notes":"Open question: how to prevent double-claims between Discord and the GitHub UI.\nDecision: support claims from both the slash command and a chat message; chat-message claims need a confirmation step before they assign."}`, nil
+		case 2:
+			return `{"answer":"Then the slash command is primary and chat is the fallback.","confidence":0.8,` +
+				`"clarify":"Who should approve claims on sensitive issues?",` +
+				`"design_notes":"- Decision: the slash command is primary, chat is the fallback.\n- Decision: the bot checks the issue has no assignee before confirming a claim."}`, nil
+		}
+		return `{"answer":"Option B it is.","confidence":0.8,` +
+			`"design_notes":"Decision: a maintainer must approve claims on sensitive issues (option B).\nTesting: unit-test the claim handler, then run a Discord sandbox battery.\nMVP: slash-command claims with the assignee check, no sensitive-issue flow yet."}`, nil
+	}}
+	r := newRig(t, testSettings(), llm)
+	r.e.Observe(Line{Who: "Ana", Text: "Betty, I want to design a feature for hive commons. Let contributors claim issues directly from Discord."})
+	r.reply()
+	r.e.Observe(Line{Who: "Ana", Text: "Betty, yes, they should be able to claim from both."})
+	r.reply()
+	r.e.Observe(Line{Who: "Ana", Text: "Betty, a maintainer should sign off on sensitive ones."})
+	r.reply()
+	r.e.Observe(Line{Who: "Ana", Text: "Betty, summarize the design we just agreed on."})
+	rep := r.reply()
+	for _, want := range []string{"slash", "assignee", "approve", "double-claims", "confirmation step before they assign", "sandbox battery", "MVP", "Agreed: yes they should be able to claim from both"} {
+		if !strings.Contains(rep.Text, want) {
+			t.Errorf("the summary lacks %q: %q", want, rep.Text)
+		}
+	}
+	if !strings.HasSuffix(rep.Text, ".") || strings.HasSuffix(rep.Text, "need.") {
+		t.Fatalf("the summary must end on a whole sentence: %q", rep.Text)
+	}
+	if llm.n() != 3 {
+		t.Fatalf("the summary is from the design notes, no model call: %d calls", llm.n())
+	}
+}
+
+// A design note longer than its bound keeps its whole sentences.
+func TestDesignNoteKeepsWholeSentences(t *testing.T) {
+	var d designState
+	long := "Decision: chat-message claims need a confirmation step before they assign. " + strings.Repeat("The confirmation names the issue and the claimant ", 6) + "and expires."
+	d.addNote(long)
+	if len(d.notes) != 1 || d.notes[0] != "Decision: chat-message claims need a confirmation step before they assign." {
+		t.Fatalf("notes %q", d.notes)
+	}
+	d.addNote("decision: chat-message claims need a confirmation step before they assign.")
+	if len(d.notes) != 1 {
+		t.Fatalf("a repeated note is kept once: %q", d.notes)
+	}
+}
+
+// Asked by voice, the design summary is posted whole in chat and she says
+// so, instead of reading a clipped two-sentence summary aloud.
+func TestDesignSummaryByVoiceGoesToChat(t *testing.T) {
+	llm := &fakeLLM{reply: func(string, string) (string, error) {
+		return `{"answer":"I'd start with the slash command.","confidence":0.8,"design_notes":"Decision: claims start with the slash command.\nDecision: check the issue has no assignee first."}`, nil
+	}}
+	r := newRig(t, testSettings(), llm)
+	r.e.Observe(Line{Who: "Ana", Text: "Betty, design the Discord issue claim feature."})
+	r.reply()
+	r.e.Observe(Line{Who: "Ana", Text: "Betty, summarize the design we just agreed on.", Spoken: true})
+	rep := r.reply()
+	for rep.Trigger != TriggerAddressed {
+		rep = r.reply()
+	}
+	if rep.Kind != KindVoice || rep.Spoken != designSummarySpoken {
+		t.Fatalf("a spoken summary request says the summary is in chat: %+v", rep)
+	}
+	if !strings.Contains(rep.Text, "slash command") || !strings.Contains(rep.Text, "assignee") {
+		t.Fatalf("the chat summary carries every note: %q", rep.Text)
+	}
+}
+
+// After the design thread, an unrelated question (the weather, then a
+// general follow-up) gets no design context or notes (hivecommons/hive#21474):
+// the conversation moved on, so the follow-up is not read as a design turn.
+func TestDesignContextDoesNotLeakAfterTopicChange(t *testing.T) {
+	llm := &fakeLLM{reply: func(string, string) (string, error) {
+		return `{"answer":"I'd start with the slash command.","confidence":0.8,"design_notes":"Decision: claims start with the slash command."}`, nil
+	}}
+	weather := fakeRetriever{hits: []Snippet{{Source: SourceOpenMeteo, Title: "Weather in Boston", Text: "8 celsius and clear."}}}
+	r := newRig(t, testSettings(), llm, weather)
+	r.e.Observe(Line{Who: "Ana", Text: "Betty, design the Discord issue claim feature."})
+	r.reply()
+	r.e.Observe(Line{Who: "Ana", Text: "Betty, what's the weather in Boston?"})
+	r.reply()
+	if p := llm.last().prompt; strings.Contains(p, "Design notes so far") || strings.Contains(p, "Act as a design collaborator") {
+		t.Fatalf("a weather question got the design context:\n%s", p)
+	}
+	r.e.Observe(Line{Who: "Ana", Text: "Betty, how long does the release take?"})
+	r.reply()
+	if p := llm.last().prompt; strings.Contains(p, "Design notes so far") || strings.Contains(p, "Act as a design collaborator") {
+		t.Fatalf("a question after the topic changed got the design context:\n%s", p)
+	}
+	r.e.Observe(Line{Who: "Ana", Text: "Betty, what did we decide about the design?"})
+	rep := r.reply()
+	if p := llm.last().prompt; !strings.Contains(p, "Design notes so far") || hasUnsurePhrase(rep.Text) {
+		t.Fatalf("naming the design again reopens the thread:\n%s", p)
+	}
+}

@@ -2,6 +2,7 @@ package betty
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -25,12 +26,18 @@ const (
 	// outlives the short recent-transcript window, so a long design
 	// conversation still carries its earlier turns).
 	maxDesignLines = 80
-	// maxDesignNotes bounds the running design notes.
-	maxDesignNotes = 12
+	// maxDesignNotes bounds the running design notes. One turn can add
+	// several (one per decision), so an 11-turn design conversation keeps
+	// every decision it reached (hivecommons/hive#21470).
+	maxDesignNotes = 24
 	// maxDesignNoteRunes bounds one design note.
 	maxDesignNoteRunes = 240
-	// designThreadWindow is how long after a design turn a follow-up still
-	// belongs to the design conversation.
+	// maxDesignSummaryRunes bounds the recalled design summary. It is cut
+	// only between whole notes, never mid-sentence, and stays under the
+	// meeting chat's post limit.
+	maxDesignSummaryRunes = 1500
+	// designThreadWindow is the design thread's idle timeout: how long after
+	// a design turn a follow-up still belongs to the design conversation.
 	designThreadWindow = 30 * time.Minute
 	// minDesignLineWords drops acknowledgements ("yeah", "ok") from the
 	// design context.
@@ -43,6 +50,11 @@ type designState struct {
 	lines    []recentLine
 	notes    []string
 	activeAt time.Time
+	// offTopic is set when an addressed turn that was not part of the
+	// design came after the last design turn (the weather, the hive's own
+	// state): the thread no longer continues implicitly until a turn names
+	// the design again (hivecommons/hive#21474).
+	offTopic bool
 }
 
 // observe keeps a transcript line for design context.
@@ -79,16 +91,59 @@ func (d *designState) context(n int) []recentLine {
 	return out
 }
 
-// addNote appends one design note, keeping the notes bounded.
+// designNoteSplit separates the items of one turn's design notes: the
+// model writes one line per decision, sometimes joined by semicolons or as
+// a bulleted list.
+var designNoteSplit = regexp.MustCompile(`\n|;\s+|\s+-\s+`)
+
+// addNote appends a turn's design notes, one note per item, skipping an
+// item already noted and keeping the notes bounded. Each item is kept as
+// whole sentences: joined into one note and cut at a fixed length, a turn
+// with several decisions lost all but the first and ended mid-sentence
+// (hivecommons/hive#21470).
 func (d *designState) addNote(note string) {
-	note = strings.Join(strings.Fields(note), " ")
-	if note == "" {
-		return
+	for _, item := range designNoteSplit.Split(note, -1) {
+		item = strings.TrimLeft(strings.Join(strings.Fields(item), " "), "-*• ")
+		if item == "" {
+			continue
+		}
+		item = clipNote(item)
+		if d.noted(item) {
+			continue
+		}
+		d.notes = append(d.notes, item)
 	}
-	d.notes = append(d.notes, clipWords(note, maxDesignNoteRunes))
 	if len(d.notes) > maxDesignNotes {
 		d.notes = d.notes[len(d.notes)-maxDesignNotes:]
 	}
+}
+
+// noted reports whether item is already a design note.
+func (d *designState) noted(item string) bool {
+	for _, n := range d.notes {
+		if strings.EqualFold(n, item) {
+			return true
+		}
+	}
+	return false
+}
+
+// clipNote bounds one design note as complete sentences ending in
+// punctuation: over the limit it keeps the sentences that fit, and only a
+// first sentence longer than the limit is cut at a word boundary.
+func clipNote(item string) string {
+	if r := []rune(item); len(r) > maxDesignNoteRunes {
+		head := string(r[:maxDesignNoteRunes])
+		if i := strings.LastIndexAny(head, ".!?"); i > 0 {
+			item = head[:i+1]
+		} else {
+			item = clipWords(item, maxDesignNoteRunes)
+		}
+	}
+	if !strings.ContainsAny(item[len(item)-1:], ".!?") {
+		item += "."
+	}
+	return item
 }
 
 // hasNotes reports whether anything has been agreed or recorded yet.
@@ -145,13 +200,20 @@ func (e *Engine) designTurn(p *pending, now time.Time) bool {
 	if !p.addressed || p.trig.Intro {
 		return false
 	}
-	if IsHiveStatusQuestion(p.trig.Rest) || weatherNeedsPlace(p.trig.Rest) {
+	if IsHiveStatusQuestion(p.trig.Rest) {
+		return false
+	}
+	if _, weather := weatherPlace(cleanQuery(p.trig.Rest).Query); weather {
+		// Any weather question, with a place or without, or a follow-up
+		// rewritten to one ("what about the weekend?").
 		return false
 	}
 	if designIntent(p.line.Text) {
 		return true
 	}
-	if !e.design.active(now) {
+	if !e.design.active(now) || e.design.offTopic {
+		// The thread idled out, or the conversation moved on to something
+		// else: a follow-up continues that, not the design.
 		return false
 	}
 	// Mid-thread: a question, or a short statement answering the question
@@ -194,16 +256,25 @@ func (e *Engine) designPromptNote() string {
 	return b.String()
 }
 
+// designSummaryLead opens the recalled design summary.
+const designSummaryLead = "Here's the design so far: "
+
+// designSummarySpoken is said when the design summary is asked for by
+// voice: the full summary is too long to say and goes to chat.
+const designSummarySpoken = "I've put the design summary in chat."
+
 // designSummary is the agreed design in the persona's voice, from the
 // running notes: the deterministic answer to "summarize what we agreed",
-// so it never depends on a lookup that has nothing to find.
-func (e *Engine) designSummary(voice bool) string {
-	notes := append([]string(nil), e.design.notes...)
-	text := "Here's the design so far: " + strings.Join(notes, " ")
-	if voice {
-		return ClipVoice(text)
+// so it never depends on a lookup that has nothing to find. It carries
+// every note that fits maxRunes, dropping the oldest whole notes first, so
+// it is never cut mid-sentence (hivecommons/hive#21470: the chat clip of
+// three sentences dropped most decisions and cut the last one mid-word).
+func (e *Engine) designSummary(maxRunes int) string {
+	notes := e.design.notes
+	for len(notes) > 1 && len([]rune(designSummaryLead+strings.Join(notes, " "))) > maxRunes {
+		notes = notes[1:]
 	}
-	return ClipChat(text)
+	return designSummaryLead + strings.Join(notes, " ")
 }
 
 // designNoAnswer is the design turn's line when the model gave no answer:
@@ -212,7 +283,7 @@ func (e *Engine) designSummary(voice bool) string {
 func (e *Engine) designNoAnswer(now time.Time) string {
 	e.design.activeAt = now
 	if e.design.hasNotes() {
-		return e.designSummary(false)
+		return e.designSummary(ChatMaxChars)
 	}
 	return "I don't have an answer from a model right now, but I can still help: tell me the constraints and I'll lay out the options."
 }
@@ -223,10 +294,16 @@ func (e *Engine) recordDesignTurn(p *pending, a answered, text string, now time.
 	if !p.design {
 		return
 	}
-	e.design.activeAt = now
+	e.design.activeAt, e.design.offTopic = now, false
 	if a.err != nil {
 		// A failed turn records no design note.
 		return
+	}
+	if p.confirms && strings.TrimSpace(p.trig.Rest) != "" {
+		// The person answered her design question ("Yes, they should be
+		// able to claim from both"): that answer is a decision, noted even
+		// when the model's own notes leave it out (hivecommons/hive#21470).
+		e.design.addNote("Agreed: " + strings.TrimSpace(p.trig.Rest))
 	}
 	if n := strings.TrimSpace(a.ans.DesignNotes); n != "" {
 		e.design.addNote(n)

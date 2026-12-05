@@ -56,8 +56,11 @@ type pending struct {
 	overlapped bool
 	// stages are the request's stage marks (timing.go).
 	stages stageTimes
-	// design marks a turn of the design conversation (design.go).
-	design bool
+	// design marks a turn of the design conversation (design.go);
+	// confirms marks a design turn that answers the question she asked
+	// back, a decision the design notes keep.
+	design   bool
+	confirms bool
 }
 
 type retrieval struct {
@@ -241,13 +244,15 @@ func (e *Engine) onLine(l Line) {
 		return
 	}
 	if trig.Addressed && !trig.Intro {
-		if e.weatherFill(l, &trig, now) {
+		if e.weatherFill(l, &trig, now) || e.weatherFollow(l, &trig, now) {
 			// This line filled the city slot of the weather question she
-			// just asked; answer it as that question (direct_weather.go).
+			// just asked, or follows up the last one ("what about the
+			// weekend?"); answer it as that question (direct_weather.go).
 			l.Text = trig.Rest
 		} else if weatherNeedsPlace(trig.Rest) {
 			e.rememberWeatherSlot(l.Who, now)
 		}
+		e.rememberWeatherThread(l.Who, trig.Rest, now)
 	}
 	switch {
 	case trig.Intro:
@@ -303,8 +308,14 @@ func (e *Engine) addressed(l Line, trig Trigger, now time.Time) {
 	if designRecall(trig.Rest) && e.design.hasNotes() {
 		// "Summarize the design we agreed on" is answered from the running
 		// design notes, never from a lookup that has nothing to find.
-		e.emit(Reply{Kind: replyKind(trig), Text: e.designSummary(trig.VoiceWanted), Trigger: TriggerAddressed,
-			Question: l.Text, VoiceWanted: trig.VoiceWanted, Timing: fixedTiming(now)})
+		// The summary is posted whole; asked by voice, she says that it is
+		// in chat rather than reading every decision aloud (design.go).
+		rep := Reply{Kind: replyKind(trig), Text: e.designSummary(maxDesignSummaryRunes), Trigger: TriggerAddressed,
+			Question: l.Text, VoiceWanted: trig.VoiceWanted, Timing: fixedTiming(now)}
+		if rep.Kind == KindVoice {
+			rep.Spoken = designSummarySpoken
+		}
+		e.emit(rep)
 		return
 	}
 	if q := trig.Clarify; q != "" {
@@ -626,6 +637,11 @@ func (e *Engine) proceed(p *pending) {
 	p.design = p.addressed && e.designTurn(p, now)
 	if p.design {
 		recent = e.design.context(e.s.DesignTurns)
+		p.confirms = !e.isQuestion(p) && !e.askedBackAt.IsZero() && now.Sub(e.askedBackAt) <= clarifyWindow
+	} else if p.addressed && !e.design.activeAt.IsZero() {
+		// The conversation moved on: a later follow-up continues this turn,
+		// not the design (design.go).
+		e.design.offTopic = true
 	}
 	system := e.systemPrompt()
 	var extra []string

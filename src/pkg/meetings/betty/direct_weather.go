@@ -36,7 +36,10 @@ const (
 	weatherCurrentFields = "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m"
 	weatherDailyFields   = "temperature_2m_max,temperature_2m_min"
 	// weatherForecastDays covers today and tomorrow.
-	weatherForecastDays = "2"
+	weatherForecastDays = 2
+	// maxWeatherForecastDays bounds a multi-day forecast ("what about the
+	// weekend?"): a week ahead always reaches the coming weekend.
+	maxWeatherForecastDays = 7
 	// coordinatePrecision is the decimals sent for a latitude or longitude.
 	coordinatePrecision = 4
 	// temperaturePrecision is the decimals shown for a temperature.
@@ -57,7 +60,10 @@ var (
 	// weatherLead is what may come before "<place> weather".
 	weatherLead = regexp.MustCompile(`(?i)^(?:what(?:'s|s| is| will)|how(?:'s|s| is| will))?\s*(?:the\s+)?(?:current\s+|today's\s+|todays\s+)?`)
 	// weatherTail are closing words that are not part of the place.
-	weatherTail = regexp.MustCompile(`(?i)(?:^|\s+)(?:right now|now|today|tonight|tomorrow|currently|at the moment|this (?:morning|afternoon|evening|week|weekend)|outside|like|be like|going to be|looking)$`)
+	weatherTail = regexp.MustCompile(`(?i)(?:^|\s+)(?:right now|now|today|tonight|tomorrow|currently|at the moment|this (?:morning|afternoon|evening)|(?:(?:on|over|for|during|this|next|the|coming)\s+)*(?:weekend|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|outside|like|be like|going to be|looking)$`)
+	// weatherMultiDay marks a question about days past tomorrow: it gets
+	// the multi-day forecast.
+	weatherMultiDay = regexp.MustCompile(`(?i)\b(?:weekend|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next few days|coming days)\b`)
 	// weatherNoPlace are "places" only the speaker knows.
 	weatherNoPlace = regexp.MustCompile(`(?i)^(?:here|home|town|area|city|office|me|us|there|(?:my|our|this|where)\b.*)$`)
 )
@@ -164,6 +170,105 @@ func (e *Engine) weatherFill(l Line, trig *Trigger, now time.Time) bool {
 	return true
 }
 
+// Weather follow-ups (hivecommons/hive#21475, live weather battery,
+// 2026-12-04): after "What is the weather in Carmel, New York tomorrow?" was
+// answered, "What about the weekend?" named no weather and no place, so it
+// reached no weather source; and "Actually make that Carmel, New York." right
+// after a Raleigh answer filled no pending slot (the Raleigh question had
+// named its place) and went to web search. The last weather question that
+// named a place is now kept as the thread a follow-up continues: the same
+// speaker's "what about <day or place>?" or "make that <place>" within the
+// window is rewritten to the full weather question.
+
+// weatherThreadWindow is how long after a weather answer a follow-up from
+// the same speaker still continues it.
+const weatherThreadWindow = 5 * time.Minute
+
+// weatherThread is the last weather question that named a place.
+type weatherThread struct {
+	who, place string
+	at         time.Time
+}
+
+var (
+	// weatherFollowLead opens a weather follow-up or correction; the
+	// subject (a day or a place) follows it.
+	weatherFollowLead = regexp.MustCompile(`(?i)^(?:(?:and|so|ok|okay)\s+)?(?:(?:what|how)\s+about|(?:actually\s+)?(?:make that|change that to)|and\s+(?:in|at|for))\s+(.+)$`)
+	// weatherWhen is a follow-up subject that names only a day.
+	weatherWhen = regexp.MustCompile(`(?i)^(?:(?:on|over|for|during|this|next|the|coming)\s+)*(?:weekend|week|today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next few days|coming days)$`)
+)
+
+// weatherNotPlaceLeads open a "what about ..." subject that is a thing, not
+// a place ("what about the risks?", "what about our tests?").
+var weatherNotPlaceLeads = map[string]bool{
+	"the": true, "a": true, "an": true, "my": true, "our": true, "your": true, "their": true,
+	"his": true, "her": true, "its": true, "it": true, "that": true, "this": true,
+	"them": true, "those": true, "these": true,
+	"i": true, "we": true, "you": true, "he": true, "she": true, "they": true,
+}
+
+// rememberWeatherThread records a weather question that named a place, so
+// the same speaker's next follow-up continues it.
+func (e *Engine) rememberWeatherThread(who, rest string, now time.Time) {
+	if place, ok := weatherPlace(cleanQuery(rest).Query); ok && place != "" {
+		e.weatherLast = weatherThread{who: who, place: place, at: now}
+	}
+}
+
+// weatherFollow reads rest as a follow-up of the weather thread, if one from
+// this speaker is live: a day ("what about the weekend?") keeps the place, a
+// place ("actually make that Carmel, New York.") replaces it, and a weather
+// question that names no place ("and the weather on Saturday?") takes the
+// thread's. It rewrites trig's Rest to the full weather question so the
+// direct weather source answers it.
+func (e *Engine) weatherFollow(l Line, trig *Trigger, now time.Time) bool {
+	t := e.weatherLast
+	if t.who == "" || now.Sub(t.at) > weatherThreadWindow || !sameSpeaker(t.who, l.Who) {
+		return false
+	}
+	rest := strings.Join(words(trig.Rest), " ")
+	if weatherNeedsPlace(rest) {
+		trig.Rest = weatherQueryPrefix + t.place
+		if day := weatherMultiDay.FindString(rest); day != "" {
+			trig.Rest += " " + day
+		}
+		return true
+	}
+	if weatherIntent.MatchString(rest) {
+		return false
+	}
+	m := weatherFollowLead.FindStringSubmatch(rest)
+	if m == nil {
+		return false
+	}
+	subject := strings.TrimSpace(m[1])
+	if weatherWhen.MatchString(subject) {
+		trig.Rest = weatherQueryPrefix + t.place + " " + subject
+		return true
+	}
+	w := words(subject)
+	if len(w) == 0 || len(w) > weatherSlotMaxWords || weatherNotPlaceLeads[w[0]] {
+		return false
+	}
+	for _, x := range w {
+		x = strings.Trim(x, "'")
+		if interrogatives[x] || requestStarters[x] {
+			return false
+		}
+	}
+	trig.Rest = weatherQueryPrefix + placeFromSlot(subject)
+	return true
+}
+
+// weatherDays is how many forecast days a weather query needs: today and
+// tomorrow, or the bounded multi-day forecast when it asks past tomorrow.
+func weatherDays(q string) int {
+	if weatherMultiDay.MatchString(q) {
+		return maxWeatherForecastDays
+	}
+	return weatherForecastDays
+}
+
 // weatherNeedsPlace reports whether q is a weather question that names a
 // usable place. Cleaning the framing first matches what the retriever sees
 // ("And what's the weather in..." is "what's the weather in").
@@ -234,8 +339,10 @@ type forecastResponse struct {
 		Humidity    float64 `json:"relative_humidity_2m"`
 	} `json:"current"`
 	Daily struct {
-		Max []float64 `json:"temperature_2m_max"`
-		Min []float64 `json:"temperature_2m_min"`
+		// Time is each day's local date ("2026-12-05").
+		Time []string  `json:"time"`
+		Max  []float64 `json:"temperature_2m_max"`
+		Min  []float64 `json:"temperature_2m_min"`
 	} `json:"daily"`
 }
 
@@ -414,11 +521,13 @@ func (d DirectRetriever) nwsLocal(u string) string {
 	return u
 }
 
-// weather is the current weather and the day's range for a place. For a
-// US place the nearest station's reading is the "now"; the forecast model
-// supplies the day's range, and stands in for "now" (marked as a model
-// estimate) when no fresh reading exists.
-func (d DirectRetriever) weather(ctx context.Context, place string) []Snippet {
+// weather is the current weather and the daily ranges for a place, for
+// days forecast days (today and tomorrow, or up to maxWeatherForecastDays for
+// a question past tomorrow). For a US place the nearest station's reading is
+// the "now"; the forecast model supplies the daily ranges, and stands in for
+// "now" (marked as a model estimate) when no fresh reading exists.
+func (d DirectRetriever) weather(ctx context.Context, place string, days int) []Snippet {
+	days = max(weatherForecastDays, min(days, maxWeatherForecastDays))
 	at, ok := d.geocode(ctx, place)
 	if !ok {
 		return nil
@@ -440,7 +549,7 @@ func (d DirectRetriever) weather(ctx context.Context, place string) []Snippet {
 	q.Set("longitude", strconv.FormatFloat(at.Longitude, 'f', coordinatePrecision, 64))
 	q.Set("current", weatherCurrentFields)
 	q.Set("daily", weatherDailyFields)
-	q.Set("forecast_days", weatherForecastDays)
+	q.Set("forecast_days", strconv.Itoa(days))
 	q.Set("timezone", "auto")
 	var f forecastResponse
 	haveF := d.getJSON(ctx, base(d.ForecastURL, defaultForecastURL)+"/v1/forecast?"+q.Encode(), &f) && f.Current != nil
@@ -472,10 +581,8 @@ func (d DirectRetriever) weather(ctx context.Context, place string) []Snippet {
 		b.WriteString(", wind " + strconv.FormatFloat(f.Current.Wind, 'f', 0, 64) + " km/h, humidity " + strconv.FormatFloat(f.Current.Humidity, 'f', 0, 64) + "%.")
 	}
 	if haveF {
-		for i, day := range []string{"Today", "Tomorrow"} {
-			if i < len(f.Daily.Max) && i < len(f.Daily.Min) {
-				b.WriteString(" " + day + " (forecast): high " + degrees(f.Daily.Max[i]) + ", low " + degrees(f.Daily.Min[i]) + ".")
-			}
+		for i := 0; i < days && i < len(f.Daily.Max) && i < len(f.Daily.Min); i++ {
+			b.WriteString(" " + forecastDayLabel(i, f.Daily.Time) + " (forecast): high " + degrees(f.Daily.Max[i]) + ", low " + degrees(f.Daily.Min[i]) + ".")
 		}
 	}
 	if !haveO && haveF && f.Current.Time != "" {
@@ -488,4 +595,31 @@ func (d DirectRetriever) weather(ctx context.Context, place string) []Snippet {
 			"&lon=" + strconv.FormatFloat(at.Longitude, 'f', coordinatePrecision, 64)
 	}
 	return []Snippet{{Source: source, Title: "Weather in " + clip(stripHTML(name), maxSnippetRunes), Text: b.String(), URL: link}}
+}
+
+// forecastDayLabel names forecast day i: "Today" and "Tomorrow", each
+// with its weekday and date when Open-Meteo gave one ("Tomorrow, Saturday
+// 2026-12-05"), and the later days by weekday and date, so a weekend
+// question finds its days.
+func forecastDayLabel(i int, dates []string) string {
+	label := ""
+	switch i {
+	case 0:
+		label = "Today"
+	case 1:
+		label = "Tomorrow"
+	}
+	if i < len(dates) {
+		if t, err := time.Parse(time.DateOnly, dates[i]); err == nil {
+			day := t.Weekday().String() + " " + dates[i]
+			if label == "" {
+				return day
+			}
+			return label + ", " + day
+		}
+	}
+	if label == "" {
+		label = "In " + strconv.Itoa(i) + " days"
+	}
+	return label
 }

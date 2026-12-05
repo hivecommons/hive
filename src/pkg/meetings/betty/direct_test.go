@@ -469,6 +469,14 @@ func nwsWeb(t *testing.T, obsTime string, obsTemp string) *httptest.Server {
 			http.Error(w, "wrong place", http.StatusBadRequest)
 			return
 		}
+		if r.URL.Query().Get("forecast_days") == "7" {
+			// A multi-day forecast starting on a Friday, so the weekend is
+			// days 1 and 2.
+			write(w, `{"current":{"time":"2026-12-04T18:45","temperature_2m":3.9,"apparent_temperature":1,"weather_code":0,"wind_speed_10m":5,"relative_humidity_2m":70},
+				"daily":{"time":["2026-12-04","2026-12-05","2026-12-06","2026-12-07","2026-12-08","2026-12-09","2026-12-10"],
+				"temperature_2m_max":[17,12,4.5,6,7,8,9],"temperature_2m_min":[3.9,5,-2.5,0,1,2,3]}}`)
+			return
+		}
 		write(w, `{"current":{"time":"2026-11-18T07:15","temperature_2m":3.9,"apparent_temperature":1,"weather_code":0,"wind_speed_10m":5,"relative_humidity_2m":70},
 			"daily":{"temperature_2m_max":[17,12],"temperature_2m_min":[3.9,5]}}`)
 	})
@@ -490,7 +498,7 @@ func TestWeatherCityWithStateUsesStationReading(t *testing.T) {
 	now := time.Date(2026, 11, 18, 12, 16, 0, 0, time.UTC)
 	srv := nwsWeb(t, "2026-11-18T11:51:00+00:00", "9.4")
 	d := DirectRetriever{Client: srv.Client(), GeocodeURL: srv.URL, ForecastURL: srv.URL, NWSURL: srv.URL, Now: func() time.Time { return now }}
-	got := d.weather(context.Background(), "carmel new york")
+	got := d.weather(context.Background(), "carmel new york", weatherForecastDays)
 	if len(got) != 1 || got[0].Source != SourceNWS || got[0].Title != "Weather in Carmel, New York, United States" {
 		t.Fatalf("got %+v", got)
 	}
@@ -504,11 +512,11 @@ func TestWeatherCityWithStateUsesStationReading(t *testing.T) {
 		t.Errorf("model value stated as current: %s", got[0].Text)
 	}
 	// "carmel, ny" is the same place.
-	if got = d.weather(context.Background(), "carmel, ny"); len(got) != 1 || !strings.Contains(got[0].Title, "New York") {
+	if got = d.weather(context.Background(), "carmel, ny", weatherForecastDays); len(got) != 1 || !strings.Contains(got[0].Title, "New York") {
 		t.Fatalf("postal code %+v", got)
 	}
 	// A state no match carries is a miss, not another state's weather.
-	if got = d.weather(context.Background(), "carmel texas"); got != nil {
+	if got = d.weather(context.Background(), "carmel texas", weatherForecastDays); got != nil {
 		t.Fatalf("wrong state answered: %+v", got)
 	}
 }
@@ -517,7 +525,7 @@ func TestWeatherStaleStationReadingFallsBackToLabelledModel(t *testing.T) {
 	now := time.Date(2026, 11, 18, 12, 16, 0, 0, time.UTC)
 	srv := nwsWeb(t, "2026-11-18T06:00:00+00:00", "9.4")
 	d := DirectRetriever{Client: srv.Client(), GeocodeURL: srv.URL, ForecastURL: srv.URL, NWSURL: srv.URL, Now: func() time.Time { return now }}
-	got := d.weather(context.Background(), "carmel new york")
+	got := d.weather(context.Background(), "carmel new york", weatherForecastDays)
 	if len(got) != 1 || got[0].Source != SourceOpenMeteo || !strings.Contains(got[0].Text, "forecast-model estimate, not a station reading") ||
 		strings.Contains(got[0].Text, "KPOU") {
 		t.Fatalf("got %+v", got)

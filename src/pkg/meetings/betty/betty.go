@@ -346,6 +346,9 @@ type Engine struct {
 	// weather is the pending weather question waiting for its place
 	// (direct_weather.go).
 	weather weatherSlot
+	// weatherLast is the last weather question that named a place, the
+	// thread a follow-up continues (direct_weather.go).
+	weatherLast weatherThread
 	// design is the meeting's design conversation: its recent turns and
 	// running notes (design.go).
 	design designState
