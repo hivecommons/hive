@@ -581,6 +581,12 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 | `HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE` | No | `0.75` | Model confidence (0 to 1) an unprompted answer needs. |
 | `HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH` | No | `3` | Room questions waiting for an answer at once. |
 | `HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S` | No | `60` | Seconds after which a waiting room question is dropped. |
+| `HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S` | No | `60` | Seconds a weather question that named no place waits for the city (`meetings.persona.weather_slot_s`). |
+| `HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS` | No | `12` | Recent substantive turns a design request sees (`meetings.persona.design_context_turns`). |
+| `HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S` | No | `180` | Seconds after a design turn that a follow-up still belongs to the design conversation (`meetings.persona.design_thread_idle_s`). |
+| `HIVE_MEETINGS_PERSONA_GAPS_ENABLED` | No | `true` | Files unanswered meeting questions as GitHub issues; see [meetings.md](meetings.md#unanswered-questions) (`meetings.persona.gaps.enabled`). |
+| `HIVE_MEETINGS_PERSONA_GAPS_MAX_ROWS` | No | `500` | Most gaps kept in `gaps.json` (`meetings.persona.gaps.max_rows`). |
+| `HIVE_MEETINGS_PERSONA_GAPS_ISSUE_REPO` | No | meetings action default repo | `owner/repo` gap issues are filed in (`meetings.persona.gaps.issue_repo`). |
 | `HIVE_MEETINGS_PERSONA_ACTIONS_ENABLED` | No | `true` | Lets people ask the persona in a meeting to draft issues, RFCs, Spek sessions and knowledge notes; every draft waits for approval in the dashboard. |
 | `HIVE_MEETINGS_PERSONA_ACTIONS_TYPES` | No | `issue,rfc,spek,knowledge` | Comma-separated action types the persona may draft. |
 | `HIVE_MEETINGS_PERSONA_ACTIONS_DEFAULT_REPO` | No | `inbox.spek.repo`, then `project.primary_repo` | `owner/repo` a draft targets when the request names no monitored repo. |
