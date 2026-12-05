@@ -90,13 +90,18 @@ func TestWeatherCitySlotCarryover(t *testing.T) {
 
 // "Bye-bye.", "Sorry.", "Hello." and "Thanks." are social, not requests: even
 // named to her they get no acknowledgement, no research and no model call
-// (and so no "I'm not sure, but ..." apology). A real question still answers.
+// (and so no "I'm not sure, but ..." apology). A farewell gets the one fixed
+// goodbye in a group too, never an ack. A real question still answers.
 func TestChitChatGetsNoAckOrAnswer(t *testing.T) {
 	llm := &fakeLLM{}
 	r := newRig(t, testSettings(), llm)
 	r.e.ObserveParticipants([]string{"andy", "james"})
 	for _, text := range []string{"Betty, bye-bye.", "Betty, sorry.", "Betty, hello.", "Betty, thanks."} {
 		r.e.Observe(Line{Who: "andy", Text: text, Spoken: true})
+	}
+	rep := r.reply()
+	if rep.Trigger != TriggerAddressed || rep.Text != phrasesFor("en").goodbyeLine() {
+		t.Fatalf("the group farewell must be the fixed goodbye, not an ack: %+v", rep)
 	}
 	r.none(3 * testWait)
 	if llm.n() != 0 {
@@ -107,7 +112,7 @@ func TestChitChatGetsNoAckOrAnswer(t *testing.T) {
 	if rep := r.reply(); rep.Trigger != TriggerAck {
 		t.Fatalf("a real question still gets its ack: %+v", rep)
 	}
-	rep := r.reply()
+	rep = r.reply()
 	if rep.Trigger != TriggerAddressed || !strings.Contains(rep.Text, "ships Friday") {
 		t.Fatalf("a real question still gets its answer: %+v", rep)
 	}

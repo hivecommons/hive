@@ -145,6 +145,9 @@ func (d DirectRetriever) RetrieveOutcome(ctx context.Context, query string, _ []
 // directApplies reports whether a cleaned query names one of the direct
 // sources; when none does, the source is skipped rather than missed.
 func directApplies(c cleanedQuery) bool {
+	if _, _, ok := travelPlaces(c.Query); ok {
+		return true
+	}
 	if _, ok := weatherPlace(c.Query); ok {
 		return true
 	}
@@ -168,7 +171,9 @@ func (d DirectRetriever) answer(ctx context.Context, c cleanedQuery) []Snippet {
 		source string
 		out    []Snippet
 	)
-	if place, ok := weatherPlace(c.Query); ok {
+	if from, to, ok := travelPlaces(c.Query); ok {
+		source, out = SourceDistance, d.distanceAnswer(ctx, from, to)
+	} else if place, ok := weatherPlace(c.Query); ok {
 		if place == "" {
 			// She cannot know where the speaker is: no call is made.
 			return []Snippet{needsPlaceSnippet()}

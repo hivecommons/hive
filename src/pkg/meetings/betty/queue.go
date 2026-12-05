@@ -171,6 +171,18 @@ func (e *Engine) onLine(l Line) {
 			trig.Addressed, trig.ByName, trig.Rest = true, true, rest
 		}
 	}
+	if !trig.Addressed && !trig.Intro && l.Spoken && !e.oneOnOne {
+		// A spoken question that continues her answer, or a place named
+		// inside the active weather exchange, is hers even in a group
+		// without her name (followup.go, direct_weather.go). It is not a
+		// room question: the room-question path is quiet and would drop
+		// it with no ack when no non-public source answers.
+		if e.weatherPlaceContinuation(corrected, now) || e.followsHerAnswer(corrected, now) {
+			t := e.match.MatchDirect(corrected, true)
+			t.FollowUp = true
+			trig = t
+		}
+	}
 	if trig.Addressed || trig.Intro {
 		l.Text = corrected
 	}
@@ -185,14 +197,18 @@ func (e *Engine) onLine(l Line) {
 	if !trig.Intro {
 		// A line that is only a farewell, apology, greeting or small
 		// acknowledgement is social, not a request: no ack, no research
-		// (chitchat.go). A farewell in a 1:1 gets one light goodbye.
+		// (chitchat.go). A farewell gets one light goodbye.
 		subject := l.Text
 		if trig.Addressed {
 			subject = trig.Rest
 		}
 		if kind := e.chitChatKindOf(subject); kind != chitNone {
 			e.remember(l, now)
-			if kind == chitFarewell && trig.Addressed && e.oneOnOne {
+			if kind == chitFarewell && trig.Addressed {
+				// A farewell gets the one fixed goodbye, in a 1:1 and in a
+				// group alike: never a research ack first (testing-betty
+				// conference battery: "Okay Betty, we're good, bye." opened
+				// with "Let me see.").
 				e.emit(Reply{Kind: replyKind(trig), Text: phrasesFor(e.s.Persona.Language).goodbyeLine(),
 					Trigger: TriggerAddressed, Question: l.Text, VoiceWanted: trig.VoiceWanted})
 				return
@@ -246,18 +262,32 @@ func (e *Engine) onLine(l Line) {
 		return
 	}
 	if trig.Addressed && !trig.Intro {
-		if e.weatherFill(l, &trig, now) {
+		switch {
+		case e.travelFollow(&trig, now):
+			// "Yeah, and how long by car." after a distance answer reuses
+			// the two places and asks the direct source for a bounded
+			// driving estimate (direct_distance.go).
+			l.Text = trig.Rest
+		case e.weatherFill(l, &trig, now):
 			// This line filled the city slot of the weather question she
 			// just asked; answer it as that question (direct_weather.go).
 			l.Text = trig.Rest
-		} else if e.weatherFollow(l, &trig, now) {
+		case e.weatherFollow(l, &trig, now):
 			// A weather follow-up ("what about the weekend") or a place
 			// correction ("actually make that Carmel, New York") reuses the
 			// weather thread's place and answers from the direct weather
 			// source (direct_weather.go).
 			l.Text = trig.Rest
-		} else if weatherNeedsPlace(trig.Rest) {
+		case e.weatherPlaceFollow(l.Who, &trig, now):
+			// A place named inside the active weather exchange, or a
+			// misheard spelling of the place already in it ("Caramel, New
+			// York." for "Carmel"), becomes the weather question's place.
+			l.Text = trig.Rest
+		case weatherNeedsPlace(trig.Rest):
 			e.rememberWeatherSlot(l.Who, now)
+		}
+		if from, to, ok := travelPlaces(cleanQuery(trig.Rest).Query); ok {
+			e.rememberTravelThread(from, to, now)
 		}
 		if place, ok := weatherPlace(cleanQuery(trig.Rest).Query); ok && place != "" {
 			e.rememberWeatherThread(l.Who, place, now)
