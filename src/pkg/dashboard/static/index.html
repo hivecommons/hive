@@ -11382,9 +11382,21 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       html += '<input id="feedback-prefill-url" class="feedback-prefill-url" type="text" readonly value="' + escapeHtml(prefill) + '">';
       if (data.bundle_url) html += '<p>Diagnostic bundle (stored by the hive\u2019s GitHub App, linked from the issue): <a target="_blank" rel="noopener noreferrer" href="' + escapeHtml(String(data.bundle_url)) + '">' + escapeHtml(String(data.bundle_url)) + '</a></p>';
       if (data.warning) html += '<p class="feedback-option-extra">' + escapeHtml(String(data.warning)) + '</p>';
+      window._feedbackBundleMarkdown = data.bundle_url ? '' : String(data.bundle_markdown || '');
+      if (window._feedbackBundleMarkdown) {
+        html += '<p><button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyFeedbackDiagnostics">Copy diagnostics</button></p>';
+        html += '<textarea id="feedback-diagnostics-text" class="feedback-prefill-url" rows="8" readonly>' + escapeHtml(window._feedbackBundleMarkdown) + '</textarea>';
+        html += '<p class="feedback-option-extra">Paste the diagnostics into the GitHub issue (or attach them as a file). They are already redacted.</p>';
+      }
       html += '</div>';
       result.innerHTML = html;
       showToast(blocked ? 'Popup blocked — use the link to open the issue' : 'Prefilled issue opened on GitHub', blocked ? 'error' : 'success');
+    }
+    function copyFeedbackDiagnostics() {
+      const text = window._feedbackBundleMarkdown || ''; if (!text) return;
+      const done = function() { showToast('Diagnostics copied', 'success'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function() { showToast('Copy failed — use Download instead', 'error'); });
+      else showToast('Copy not available — use Download instead', 'error');
     }
     function copyFeedbackPrefillURL() {
       const input = document.getElementById('feedback-prefill-url'); if (!input) return;
