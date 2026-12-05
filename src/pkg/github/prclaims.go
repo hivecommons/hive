@@ -297,6 +297,36 @@ func (c IssueClaim) ReopenedAfterMerge() bool {
 	return c.MergedPR && !c.ReopenedAt.IsZero()
 }
 
+// ClosesOnNextRunBucket is the work-detail bucket of a self-closing workflow
+// issue that waits on its workflow's next run (ClosesOnNextRunWaits,
+// hivecommons/hive#21670). The duplicate-PR guard takes it off the agent
+// queue under this bucket; the dashboard places it as waiting on another
+// item.
+const ClosesOnNextRunBucket = "closes_on_next_run"
+
+// ClosesOnNextRunReason is the plain-words reason for ClosesOnNextRunBucket.
+const ClosesOnNextRunReason = "Its workflow closes it after the next run passes."
+
+// ClosesOnNextRunWaits reports whether a self-closing workflow issue
+// (Issue.ClosesOnNextRun) waits on its workflow's next run: claim is a
+// merged pull request and the issue's author has not commented since it
+// merged. An author comment after the merge is the workflow saying the run
+// failed again, so the issue is work again. The merge instant falls back on
+// when the claim was first seen for a claim that does not record it.
+func ClosesOnNextRunWaits(closesOnNextRun bool, authorCommentedAt time.Time, claim IssueClaim) bool {
+	if !closesOnNextRun || !claim.MergedPR {
+		return false
+	}
+	at := claim.MergedAt
+	if at.IsZero() {
+		at = claim.FirstObservedAt
+	}
+	if at.IsZero() {
+		at = claim.ObservedAt
+	}
+	return !authorCommentedAt.After(at)
+}
+
 // ClaimDecisionReopenedAfterMerge is the IssueClaimContext.Decision an
 // actionable issue carries when its merged closing PR did not stick: a person
 // reopened the issue after the merge, so the kick must say "implement the
@@ -2345,6 +2375,18 @@ func filterClaimedIssues(result *ActionableResult, ledger *ClaimLedger, redStale
 		// SyncIssuePRClaimLabels and are therefore NOT verification outcomes (#9691
 		// follow-up: treating them as such froze verified issues indefinitely).
 		if claim.MergedPR {
+			// A self-closing workflow issue whose fix merged waits on the
+			// workflow's next run, not on an agent's verification
+			// (hivecommons/hive#21670).
+			if ClosesOnNextRunWaits(issue.ClosesOnNextRun, issue.AuthorCommentedAt, claim) {
+				suppressed++
+				appendRepoWorkIssueDetail(result, issue, ClosesOnNextRunBucket, ClosesOnNextRunReason)
+				if logger != nil {
+					logger.Info("parking issue: its workflow closes it after the next run passes",
+						"repo", issue.Repo, "issue", issue.Number, "claimed_by_pr", claim.PRNumber, "merged_at", claim.MergedAt)
+				}
+				continue
+			}
 			if _, parked := pendingReleases[claimKey(issue.Repo, issue.Number)]; parked {
 				suppressed++
 				appendRepoWorkIssueDetail(result, issue, "pending_release_owner_step", "Unanswered release owner step is parked for the owner")

@@ -85,6 +85,7 @@ var withheldReasonLabels = map[string]string{
 	contributorAdmissionReasonIssueClaim:        "Someone has claimed this issue; the claim expires on its own",
 	contributorAdmissionReasonMergedClaimStale:  "Fixed by a merged pull request; the issue is still open — close it or say what remains",
 	contributorAdmissionReasonMergedPRClaim:     "Fixed by a merged pull request; waiting for the issue to be closed",
+	contributorAdmissionReasonClosesOnNextRun:   "Fixed by a merged pull request; the repository's workflow closes it after its next passing run",
 	contributorAdmissionReasonIssueChurn:        "Too many pull requests on one issue — needs maintainer triage",
 	contributorAdmissionReasonWorkflowBlocked:   "Workflow label: blocked",
 	contributorAdmissionReasonLabelSkipped:      "Contribute skip label",
@@ -135,6 +136,7 @@ var withheldReasonTags = map[string]string{
 	contributorAdmissionReasonIssueClaim:        "Claimed by someone",
 	contributorAdmissionReasonMergedClaimStale:  "Fixed, still open",
 	contributorAdmissionReasonMergedPRClaim:     "Merged PR covers it",
+	contributorAdmissionReasonClosesOnNextRun:   "Workflow closes it",
 	contributorAdmissionReasonIssueChurn:        "Several PRs merged",
 	contributorAdmissionReasonWorkflowBlocked:   "Blocked",
 	contributorAdmissionReasonLabelSkipped:      "Skip label",
@@ -257,6 +259,7 @@ func isConvergenceWithheldReason(reason string) bool {
 		contributorAdmissionReasonIssueClaim,
 		contributorAdmissionReasonMergedClaimStale,
 		contributorAdmissionReasonMergedPRClaim,
+		contributorAdmissionReasonClosesOnNextRun,
 		contributorAdmissionReasonIssueChurn,
 		contributorAdmissionReasonOwnerGrace,
 		contributorAdmissionReasonCoveringPRStalled,
@@ -500,6 +503,12 @@ func withheldFromAdmissionDecision(c withheldCandidate, d contributorAdmissionDe
 		item.ClaimURL = d.claim.PRURL
 		item.ClaimAuthor = d.claim.PRAuthor
 		item.Detail = mergedPRClaimDetail(d.claim, time.Now())
+		return item
+	case contributorAdmissionReasonClosesOnNextRun:
+		item := newWithheldItem(c, d.reason)
+		item.ClaimURL = d.claim.PRURL
+		item.ClaimAuthor = d.claim.PRAuthor
+		item.Detail = "Fixed by " + mergedClaimBy(d.claim) + "; its workflow closes it after the next run passes"
 		return item
 	case contributorAdmissionReasonCoveringPRStalled:
 		// The covering PR came from the ledger (claim) or the live link
