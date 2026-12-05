@@ -76,11 +76,16 @@ work-list prohibition on listing PRs/issues; they must not be used to select new
 work.
 
 One outage is one incident, even when it turns several checks red on the same
-PRs at the same time. Before creating an incident issue, reuse the open
-`[shared-ci]` issue for this repository whose affected PRs overlap the PRs this
-check is failing on, and add this check's name and evidence to it instead of
-opening a second issue. List every failing check in that one issue, and never
-offer a per-check duplicate to a contributor.
+PRs at the same time. Before creating an incident issue, you may list the open
+`[shared-ci]` issues for this repository to find the incident to reuse. That
+listing is a further exception to the work-list prohibition: use it only to
+find an existing incident, never to select new work. An open incident overlaps
+when its affected-PR list shares at least one PR number with the PRs this
+check is failing on; with no shared PR number there is no overlap, however
+similar the check names look, so open a separate incident. When one overlaps,
+comment on it with this check's name and evidence instead of opening a second
+issue, and never retitle it. List every failing check in that one issue, and
+never offer a per-check duplicate to a contributor.
 
 When you reference the incident on an affected PR, that one comment is also the
 durable record of which PRs the incident broke: end it with the hidden marker

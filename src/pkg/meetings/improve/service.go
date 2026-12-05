@@ -39,7 +39,7 @@ func (s *Service) Interval() time.Duration { return s.interval }
 func (s *Service) RunPass(ctx context.Context) {
 	res := s.pass.Run(ctx)
 	s.mu.Lock()
-	s.lastAt = s.pass.opts.Now()
+	s.lastAt = time.Now()
 	if len(res.Errors) > 0 {
 		s.lastErr = res.Errors[0]
 	} else {
