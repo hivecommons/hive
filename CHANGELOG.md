@@ -12,6 +12,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 ## Unreleased
 
 ## 2026-12-04 (v6.83.0)
+## 2026-12-05 (v5.442.1)
+
+### Fixed
+
+- Contributor automerge PR fetch timeouts are reported as transient GitHub fetch failures rather than merge guard conflicts or unclassified errors.
+
+## 2026-12-04 (v5.442.0)
+
+### Added
+
+- Betty now holds a real design conversation when asked to design a Hive Commons feature. Design requests ("design a feature ...", "help me think it through", "what are the risks", "what should we build first", "summarize the design we agreed") reason with the recent discussion instead of answering from retrieval with "I'm not sure": a design turn sees a bounded window of the last turns (`meetings.persona.design_context_turns`, default 12, `HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS`), proposes options with trade-offs and a recommendation, states assumptions, and keeps a running design notes block that updates each turn and answers "what did we agree". A design request no longer creates a Spektacular session or action draft unless the person explicitly asks for one ("start a spek session", "draft a design"). Spoken answers clip at a word boundary instead of mid-word ("so permissio…"), and a farewell that mixes thanks with "that's enough for today" is small talk, with no acknowledgement and no model call (live 1:1 design battery, 2026-12-04).
+
+### Changed
+
+- refactor: collapse betty small-talk classifiers into one (#21439)
+
+## 2026-12-04 (v5.441.6)
+
+### Fixed
+
+- The semantic prompt-injection classifier no longer files a new advisory bead every time it blocks the same input ([#21456](https://github.com/hivecommons/hive/issues/21456), [#21457](https://github.com/hivecommons/hive/pull/21457)). Identical blocks (same rule, action, source thread and text hash) now update the open advisory's occurrence count and last-seen time; the advisory names its source thread and carries notes, detail and an `external_ref`, so a closed one is still usable knowledge instead of drowning the closed-bead pool; and an identical text that was already blocked is not re-scored for an hour. The block itself is unchanged.
+- Required-check activity (`ci_activity`) now ignores a newer same-name run from a foreign check suite, so a PR with a red required check is no longer promoted to stage 090 (#21002).
+- Permissions watcher: chown EPERM failures beyond a small per-path budget are folded into the per-tick summary and not retried, ending thousands of WARN lines under .gemini/antigravity-cli/log (#21429).
+- Self-hosted hive registration no longer tells an org owner they are not an admin when GitHub simply hid the repo from their sign-in token (private or org-restricted repos). The dashboard now says it could not verify the role and what to do, and keeps "not an admin" for a real GitHub verdict.
+
+## 2026-12-04 (v5.441.5)
+
+### Fixed
+
+- meetings: suppress room noise before speech-to-text - bump the bundled Quorum to v0.7.2 (speech gate after Opus decode, optional RNNoise; noise-only audio never reaches STT)
+
+## 2026-12-04 (v5.441.4)
 
 ### Added
 

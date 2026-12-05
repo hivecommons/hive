@@ -645,6 +645,9 @@ func runEvalCycle(
 		enumCtx, enumSpan := tracing.StartSpan(ctx, "governor.enumerate_actionable")
 		fresh, err := enumerateActionableForCycle(github.WithRESTCaller(enumCtx, "hive:enumerate_actionable"), cfg, ghClient, logger)
 		enumSpan.End()
+		if !cfg.AllReposOffGitHub() {
+			dashSrv.ObserveGitHubEnumerate(err)
+		}
 		var ok bool
 		actionable, ok = actionableAfterGitHubEnumerate(cfg, fresh, err, logger)
 		if !ok {

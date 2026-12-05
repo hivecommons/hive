@@ -85,8 +85,10 @@ type recentLine struct {
 	Text string
 }
 
-// answerPrompt is the user prompt for one answer.
-func answerPrompt(mode, who, question string, snips []Snippet, recent []recentLine, spoken bool) string {
+// answerPrompt is the user prompt for one answer. extra blocks (a design
+// turn's instructions and notes, design.go) are added before the JSON
+// schema the reply must follow.
+func answerPrompt(mode, who, question string, snips []Snippet, recent []recentLine, spoken bool, extra ...string) string {
 	var b strings.Builder
 	switch mode {
 	case modeAddressed:
@@ -143,6 +145,9 @@ func answerPrompt(mode, who, question string, snips []Snippet, recent []recentLi
 		}
 	}
 	b.WriteString(dataClose + "\n\n")
+	for _, e := range extra {
+		b.WriteString(e)
+	}
 	b.WriteString(`Reply with only a JSON object: {"answer": "<your reply>", "clarify": "<when the request could mean more than one thing, the one short question that would tell the readings apart, else empty>", "confidence": <0 to 1>, "needs_research": <true if answering well needs research beyond this context>, "sources": ["<context numbers you used>"], "topic": "<2 to 5 words naming what was asked, such as open PRs>"}`)
 	return b.String()
 }

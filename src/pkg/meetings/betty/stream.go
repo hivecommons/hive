@@ -289,7 +289,10 @@ func (e *Engine) completeStreaming(ctx context.Context, system, prompt string) (
 			}
 			say := s
 			if remain := VoiceMaxChars - chars; utf8.RuneCountInString(say) > remain {
-				say = clip(say, remain)
+				// Never cut a spoken sentence mid-word: clip at a word
+				// boundary and close it with a period (design.go's live
+				// test spoke "permissio…" and "react to po…").
+				say = clipWords(say, remain)
 				truncated, stopped = true, true
 			}
 			// Speak on the engine's context, not the model call's: the say
@@ -401,6 +404,7 @@ func (e *Engine) onStreamedAnswer(p *pending, a answered, rep Reply, text string
 	// The intent is read before emit: emit may remember this reply's own
 	// question back for the next turn.
 	intent := e.turnIntent(p, e.d.Now())
+	e.recordDesignTurn(p, a, text, e.d.Now())
 	e.emit(rep)
 	e.recordTurn(intent, p.line.Text, rep, p, &a, improve.OutcomeAnswered, e.d.Now())
 	e.rememberTopic(p.topic)
