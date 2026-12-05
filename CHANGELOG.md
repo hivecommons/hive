@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.454.1)
+
+### Fixed
+
+- Contributor role task prompts no longer tell agents to run the in-pod `hive-open-pr` tool anywhere in role policy text, including operator overrides, and now say that the other in-pod hive relay commands are not installed in contributor containers.
+- The contributor relay no longer reports a codex model from an old session: it reads only the newest rollout written since the relay started (up to 1 MiB back for its last turn), otherwise uses `config.toml`, and reports codex's reasoning effort from the same sources (#21736).
+
 ## 2026-12-05 (v5.454.0)
 
 ### Added
