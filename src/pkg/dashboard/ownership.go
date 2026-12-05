@@ -504,6 +504,30 @@ func holdSourcesHide(sources []string) bool {
 	return false
 }
 
+// issueHeldOnlyByDecisionGate reports an issue whose only hold labels are the
+// decision-needed gate label and whose hold the dashboard's pause did not set
+// (#21669). The label says the hive is blocked on a human decision, so an
+// unattributed (`person`) source does not make it that person's own parking.
+func issueHeldOnlyByDecisionGate(labels, sources []string) bool {
+	for _, source := range sources {
+		if source == github.HoldSourceDashboardPause {
+			return false
+		}
+	}
+	for _, label := range labels {
+		if strings.HasPrefix(strings.ToLower(label), github.HiveHoldLabelPrefix) {
+			return false
+		}
+	}
+	held := holdLabels(labels, "")
+	for _, label := range held {
+		if !strings.EqualFold(label, github.DecisionNeededLabelName()) && !strings.EqualFold(label, github.DefaultDecisionNeededLabel) {
+			return false
+		}
+	}
+	return len(held) > 0
+}
+
 // holdSourcesOwnership maps a held pull request's hold sources to ownership
 // ("Hold sources" in #11507). No sources reads as `unknown`: the detection
 // lists `unknown` for a hold label nothing explains, so an empty list means
@@ -614,8 +638,10 @@ func issueHasOpenLinkedPR(issue github.Issue) bool {
 // came out not your turn.
 func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 	labels := labelSet(in.labels)
-	// (1) a person's hold or the dashboard's pause.
-	if in.held && holdSourcesHide(in.holdSources) {
+	// (1) a person's hold or the dashboard's pause. The decision gate label
+	// alone is neither: it asks a person to decide (rule 5).
+	decisionGate := in.held && issueHeldOnlyByDecisionGate(in.labels, in.holdSources)
+	if in.held && !decisionGate && holdSourcesHide(in.holdSources) {
 		return waitingElsewhere()
 	}
 	// (2) sentinel-flagged.
@@ -642,6 +668,11 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		}
 	} else {
 		parking = env.parkingBucket(in.labels)
+	}
+	// The decision gate asks for a decision, also beside needs-human or with
+	// no parking label. A direction or spec park keeps its own ask.
+	if decisionGate && (parking == "" || parking == config.DefaultNeedsHumanLabel) {
+		parking = config.DefaultNeedsDecisionLabel
 	}
 	if parking != "" {
 		// A decision park that an open hive PR closes waits on that PR:
@@ -832,9 +863,13 @@ func ownershipVerifiedDone(in issueOwnershipInput, labels map[string]bool, env o
 // unheld actionable issue in the Unclaimed or Claimed band, or an actionable
 // hive/likely-done issue (hive/verified-open cancels likely-done), whose
 // routed lane may open PRs and which no lane has claimed (label, live claim or
-// unexpired task lease).
+// unexpired task lease). An epic or tracking issue stays open on purpose and is
+// never covered (#21679).
 func issueSafetyNetCovers(in issueOwnershipInput, labels map[string]bool, env ownershipEnv) bool {
 	if !in.actionable || in.held || !env.laneCanOpenPRFor(in.lane, in.repo) {
+		return false
+	}
+	if labels["epic"] || labels["tracking"] || labels["tracker"] {
 		return false
 	}
 	if issueClaimed(in.labels) || in.liveClaim || env.leasedFor(in.repo, in.number) {

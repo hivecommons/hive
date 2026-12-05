@@ -1,0 +1,1 @@
+- The dashboard now asks you to decide on an issue held only by the `decision-needed` label, instead of showing it as a person's hold (#21669).

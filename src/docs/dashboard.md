@@ -1103,7 +1103,8 @@ closes → Not yours ("Waits on PR #N, which closes it"); otherwise one that car
 (`person_issue_not_admitted`); (10) for a pull request with a hold, the hold sources decide and no
 later row applies; for any other pull request, the PR rows of the table; (11)
 otherwise Not yours. The safety net then applies
-only to items that came out Not yours. Last, the gate rules apply to items
+only to items that came out Not yours, and never to an issue labelled `epic`,
+`tracking` or `tracker`. Last, the gate rules apply to items
 that came out Not yours or only through the safety net (never to a held PR or
 an item waiting elsewhere): an issue labelled `blocked` is waiting elsewhere
 with an open blocked-by link and, when actionable (the only rows whose links
@@ -1148,7 +1149,11 @@ with `outreach_hold`; any other set including `unknown` is `REVIEW` with
 hold" is offered only when `level_gate` is the hold's only source, and an
 `unknown` source never hides a PR and never offers it. A held issue is decided
 by precedence rules 1 to 8 and is otherwise Not yours; a hold Hive's own record
-does not attribute to a Hive source counts as `person`.
+does not attribute to a Hive source counts as `person`. An issue whose only
+hold label is the `decision-needed` gate label (`governor.labels.decision_needed`)
+and has no `dashboard_pause` source is not a person's hold: it is `DECIDE`
+(`parked_needs_decision`), also beside `needs-human`, unless an earlier rule
+decides or a direction or spec park asks for something else.
 
 **Adjudicator wait rule.** A hive-authored `needs-human` PR on a hive whose
 hive-wide level is L5 or L6 is your turn immediately, with `reviewer_unavailable`,
