@@ -110,7 +110,9 @@ func (h *ContributeWSHub) roleKickPrompt(role string) string {
 	// The spoke kick is written for an in-pod agent; contributors have no
 	// hive-open-pr (hivecommons/hive#21713).
 	sched := h.server.deps.Scheduler
-	return agentsmd.ForContributor(sched.ForContributor(sched.BuildAgentMessageFromLastActionable(role)))
+	// agentsmd runs first: it matches its clause by the tool name the scheduler
+	// rewrite replaces everywhere.
+	return sched.ForContributor(agentsmd.ForContributor(sched.BuildAgentMessageFromLastActionable(role)))
 }
 
 // buildRoleTaskPromptForContributor wraps the ordinary assignment prompt in the
