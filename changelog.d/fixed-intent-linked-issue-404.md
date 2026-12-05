@@ -1,1 +1,0 @@
-- Intent verification now skips a linked issue that GitHub reports as missing or inaccessible (404/410) instead of dropping the evidence of every later linked issue and warning on each pass ([#21642](https://github.com/hivecommons/hive/issues/21642)).
