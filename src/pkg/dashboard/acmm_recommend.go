@@ -20,7 +20,8 @@ import (
 // Every input is data the evaluation already holds: the directory listings
 // and the recursive tree it fetched (acmmTreeCacheKey, present when the
 // nested test-suite check ran), and the live hive config. Computing a
-// recommendation makes no GitHub call.
+// recommendation makes no GitHub call, so without that tree the per-project
+// check does not run.
 //
 // Not checked: whether the repository has the Actions secret a criterion's
 // workflow needs. Listing secret names takes a separate API call and the

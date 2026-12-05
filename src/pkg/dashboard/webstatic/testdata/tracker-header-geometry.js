@@ -180,11 +180,7 @@
         if (!visible(child)) continue;
         const box = rect(child);
         assert(box.left >= bounds.left - tolerance && box.right <= bounds.right + tolerance, name + child.className + ' within its header slot');
-        // The issue title is one line with a deliberate ellipsis, its full text
-        // in title= (hivecommons/hive#21481); any other clipping still fails.
-        const style = getComputedStyle(child);
-        const ellipsized = child.matches('.ham-title') && style.textOverflow === 'ellipsis' && style.overflowX === 'hidden' && !!child.title;
-        if (child.clientWidth && !ellipsized) assert(child.scrollWidth <= child.clientWidth + tolerance, name + child.className + ' no horizontal clipping');
+        if (child.clientWidth) assert(child.scrollWidth <= child.clientWidth + tolerance, name + child.className + ' no horizontal clipping');
       }
     }
     if (badges) {

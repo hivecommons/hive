@@ -166,7 +166,11 @@ run in this order and the first that fires wins:
 
 The checks read only what the evaluation already fetched (directory
 listings, the recursive tree when the nested test-suite check fetched it)
-and the live config, so they add no GitHub calls. They do not check whether
+and the live config, so they add no GitHub calls. The per-project check
+therefore runs only when that tree was fetched: when it was not (for example,
+a root `tests/` directory already satisfies the test-suite check) or it came
+back truncated, per-project copies are not seen and the criterion may still be
+recommended. They do not check whether
 the repo has the Actions secret a workflow needs: listing secret names takes
 another API call and the `secrets:read` permission the evaluation lacks.
 Nor do they read the repo's rulesets or branch protection: a merge queue or
