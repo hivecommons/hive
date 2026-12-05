@@ -714,7 +714,10 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 		// author's trust tier) has learnt nothing new. Without this each
 		// pass applied its own stage and the PR flipped between 060, 072
 		// and 085 (hivecommons/hive#21584).
-		if !unclearableBlockerStands(obs, verdict) {
+		// A maintainer's approval of this head releases it even when the
+		// reviewer verdict never asked for a human.
+		approved := strings.TrimSpace(d.HumanApprover) != "" && strings.EqualFold(strings.TrimSpace(d.HumanApprovalHead), head)
+		if approved || !unclearableBlockerStands(obs, verdict) {
 			return stageVerdict{}, false
 		}
 		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: prev.Reason}, true
