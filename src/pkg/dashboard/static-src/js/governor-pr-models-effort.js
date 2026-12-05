@@ -35,7 +35,7 @@
           merged: e.merged || 0,
           open: e.open || 0,
           closed_unmerged: e.closed_unmerged || 0,
-          rework: {
+          rework: e.rework || {
             sample_prs: e.sample_prs || 0,
             first_pass_merged: e.first_pass_merged || 0,
             first_pass_merge_rate: e.first_pass_merge_rate || 0,

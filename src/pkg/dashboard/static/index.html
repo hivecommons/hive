@@ -34980,7 +34980,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           merged: e.merged || 0,
           open: e.open || 0,
           closed_unmerged: e.closed_unmerged || 0,
-          rework: {
+          rework: e.rework || {
             sample_prs: e.sample_prs || 0,
             first_pass_merged: e.first_pass_merged || 0,
             first_pass_merge_rate: e.first_pass_merge_rate || 0,
@@ -35272,7 +35272,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'first_pass': return [num(rw.first_pass_merge_rate)];
         case 'review_rounds': return [num(rw.avg_review_rounds), num(rw.worst_review_rounds)];
         case 'fix_attempts': return [num(rw.avg_fix_attempts), num(rw.worst_fix_attempts)];
-        case 'follow_up_commits': return [num(rw.avg_follow_up_commits)];
+        case 'follow_up_commits': return rw.avg_follow_up_commits == null ? null : [num(rw.avg_follow_up_commits)];
         case 'median_merge': return num(rw.median_time_to_merge_minutes) > 0 ? [num(rw.median_time_to_merge_minutes)] : null;
         case 'sample': return [num(rw.sample_prs)];
         default: return null;
@@ -35281,11 +35281,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // Rows with sample 0 go last in both directions, then rows with no value.
     function governorPRModelReworkRows(data) {
-      const rows = [...(data?.buckets || [])];
+      const rows = govPRModelsSplitEffort ? governorPRModelEffortRows(data?.buckets) : [...(data?.buckets || [])];
       const { key, dir } = govPRModelReworkSort;
       if (!GOV_PR_REWORK_COLUMNS.some(([k]) => k === key)) return rows;
       const sign = dir === 'asc' ? 1 : -1;
-      const byName = (a, b) => String(a.model || 'unknown').localeCompare(String(b.model || 'unknown')) || String(a.backend || '').localeCompare(String(b.backend || ''));
+      const byName = (a, b) => String(a.model || 'unknown').localeCompare(String(b.model || 'unknown')) || String(a.backend || '').localeCompare(String(b.backend || '')) || String(a.effort || '').localeCompare(String(b.effort || ''));
       return rows.sort((a, b) => {
         const aEmpty = !a.rework?.sample_prs, bEmpty = !b.rework?.sample_prs;
         if (aEmpty !== bEmpty) return aEmpty ? 1 : -1;
@@ -35309,19 +35309,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     function governorPRModelReworkTableHtml(data) {
-      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Rework by model. Click a column to sort. This table keeps its own sort: the controls for the model rows above do not change it. Rows with sample 0 stay last.</div>
+      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Rework by model${govPRModelsSplitEffort ? ' and effort' : ''}. Click a column to sort. This table keeps its own sort: the controls for the model rows above do not change it. Rows with sample 0 stay last. Unranked rows do not meet the card's minimum sample requirements.</div>
       <table class="gov-pr-model-table" aria-label="PR rework by model">
         <thead><tr>${GOV_PR_REWORK_COLUMNS.map(governorPRModelReworkHeadHtml).join('')}</tr></thead>
         <tbody>${governorPRModelReworkRows(data).map(b => {
           const rw = b.rework || {};
           // Sample 0 means nothing was measured: show a dash, not a zero.
           const measured = value => rw.sample_prs ? value() : '—';
+          const unranked = b.effectiveness && !b.effectiveness.rank && !governorPRModelUnattributed(b);
+          const effort = b.effort ? `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded">${escapeHtml(b.effort)}</span>` : '';
           return `<tr>
-            <td>${escapeHtml(b.model || 'unknown')}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
+            <td>${escapeHtml(b.model || 'unknown')}${effort}${unranked ? ' <span class="gov-pr-model-sub">unranked</span>' : ''}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
             <td>${measured(() => `${((rw.first_pass_merge_rate || 0) * 100).toFixed(0)}%`)}</td>
-            <td>${measured(() => `${(rw.avg_review_rounds || 0).toFixed(1)} / ${rw.worst_review_rounds || 0}`)}</td>
-            <td>${measured(() => `${(rw.avg_fix_attempts || 0).toFixed(1)} / ${rw.worst_fix_attempts || 0}`)}</td>
-            <td>${measured(() => (rw.avg_follow_up_commits || 0).toFixed(1))}</td>
+            <td>${measured(() => `${(rw.avg_review_rounds || 0).toFixed(1)} / ${rw.worst_review_rounds ?? '—'}`)}</td>
+            <td>${measured(() => `${(rw.avg_fix_attempts || 0).toFixed(1)} / ${rw.worst_fix_attempts ?? '—'}`)}</td>
+            <td>${measured(() => rw.avg_follow_up_commits == null ? '—' : rw.avg_follow_up_commits.toFixed(1))}</td>
             <td>${formatFixTime(rw.median_time_to_merge_minutes || 0)}</td>
             <td>${rw.sample_prs || 0}</td>
           </tr>`;

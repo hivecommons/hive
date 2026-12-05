@@ -164,6 +164,7 @@ type governorPRModelEffort struct {
 	PRs    int    `json:"prs"`
 	Merged int    `json:"merged"`
 	governorPRModelSliceStats
+	Rework        governorPRModelRework         `json:"rework"`
 	Effectiveness *governorPRModelEffectiveness `json:"effectiveness,omitempty"`
 }
 
@@ -500,7 +501,7 @@ func governorPRModelEffortKey(effort string) string {
 func finishGovernorPRModelEfforts(m map[string]*governorPRModelSliceState) []governorPRModelEffort {
 	out := make([]governorPRModelEffort, 0, len(m))
 	for effort, st := range m {
-		out = append(out, governorPRModelEffort{Effort: effort, PRs: st.prs, Merged: st.merged, governorPRModelSliceStats: st.finish()})
+		out = append(out, governorPRModelEffort{Effort: effort, PRs: st.prs, Merged: st.merged, governorPRModelSliceStats: st.finish(), Rework: st.rework.finish()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].PRs != out[j].PRs {
