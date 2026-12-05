@@ -1,0 +1,118 @@
+name: Greetings (fork PRs)
+
+# Welcome comment for first-time authors of fork-headed pull requests (#21489).
+#
+# A `pull_request` run from a fork gets a read-only token and no repository
+# secrets, so greetings.yml cannot comment there (an App private key would not
+# reach it either). This workflow runs after it, from the default branch's copy
+# of this file, with a GITHUB_TOKEN that can comment. Same-repository heads and
+# issues are greeted by greetings.yml itself.
+#
+# SAFETY: the write token is acceptable only because nothing from the pull
+# request is executed. There is no checkout and no artifact download, and every
+# event field is untrusted data: it is read through `context` and never
+# expanded into script text. Keep it that way.
+#
+# Both activity types are listed because a run held for maintainer approval may
+# not report `completed` until it is approved. The hidden marker keeps the
+# second delivery from posting again.
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] - no checkout, no artifact, no PR code; event fields are read as data only
+    workflows: ['Greetings']
+    types: [requested, completed]
+
+permissions: {}
+
+concurrency:
+  group: greetings-fork-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  greet:
+    name: Greet fork PR author
+    # No filter on the triggering run's conclusion: its greet job is skipped
+    # for fork heads, and a held run concludes `action_required`.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Greet first-time contributor
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            const headRepo = run.head_repository?.full_name;
+            const headOwner = run.head_repository?.owner?.login;
+            if (!headRepo || !headOwner || !run.head_branch || !run.head_sha) {
+              core.info('Triggering run has no usable head; nothing to do.');
+              return;
+            }
+
+            // workflow_run.pull_requests is empty for forks, so look the PR up
+            // by head owner and branch, then require the exact head commit.
+            const candidates = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', head: `${headOwner}:${run.head_branch}`, per_page: 100,
+            });
+            const matches = candidates
+              .filter(pr => pr.head.sha === run.head_sha && pr.head.repo?.full_name === headRepo)
+              .sort((a, b) => a.number - b.number);
+            if (matches.length === 0) {
+              core.info('No open pull request matches the triggering head.');
+              return;
+            }
+            const pr = matches[0];
+            const author = pr.user?.login;
+            if (!author || pr.user.type === 'Bot' || author.endsWith('[bot]') ||
+                author === 'dependabot' || author === 'github-actions') {
+              core.info('Author is missing or a bot; skipping.');
+              return;
+            }
+
+            // First time only: no earlier pull request by this author. Numbers
+            // are compared, not counted, so a delayed (approval-held) run still
+            // greets the first PR after a second one has been opened.
+            const { data: found } = await github.rest.search.issuesAndPullRequests({
+              q: `repo:${owner}/${repo} author:${author} type:pr`,
+              sort: 'created', order: 'asc', per_page: 1,
+            });
+            if (found.items.length > 0 && found.items[0].number < pr.number) {
+              core.info(`#${pr.number} is not this author's first pull request; skipping.`);
+              return;
+            }
+
+            // Exactly once: only this token's own comments count. The sentence
+            // check covers greetings posted by the reusable workflow, which
+            // carry no marker.
+            const marker = '<!-- hive-greeting:first-pr -->';
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: pr.number, per_page: 100,
+            });
+            const greeted = comments.some(c => c.user?.login === 'github-actions[bot]' &&
+              (c.body?.includes(marker) || c.body?.includes('Thanks for opening your first PR here!')));
+            if (greeted) {
+              core.info(`#${pr.number} already has a greeting.`);
+              return;
+            }
+
+            // Keep in step with pr_message in hivecommons/infra
+            // reusable-greetings.yml at the SHA pinned in greetings.yml.
+            const body = [
+              'Welcome to the Hive Commons community!',
+              '',
+              "Thanks for opening your first PR here! We're excited to have you contributing.",
+              '',
+              '**Before merge, please ensure:**',
+              '- **DCO Sign-off**: All commits signed with `git commit -s` ([DCO](https://developercertificate.org/))',
+              '- **PR Title**: Starts with an emoji: ✨ feature | 🐛 bug fix | 📖 docs | 🌱 infra/tests | ⚠️ breaking',
+              '',
+              'A maintainer will review your PR soon. Hope you have a great time here!',
+              '',
+              marker,
+            ].join('\n');
+            await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
+            core.info(`Greeted #${pr.number}.`);
