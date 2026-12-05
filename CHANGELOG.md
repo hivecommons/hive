@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.9)
+
+### Fixed
+
+- Review backlog: a finding filed beside a same-file open issue is now parked `blocked` on the open PR that closes that issue when the PR changes the cited file, instead of going straight to `stage/010-actionable` for a second contributor to fix in parallel; the existing block sweep lifts it when that PR merges or closes (#21651).
+
 ## 2026-12-05 (v5.451.8)
 
 ### Fixed
