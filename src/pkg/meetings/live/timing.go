@@ -106,7 +106,10 @@ type PersonaLatency struct {
 	Answers    int   `json:"answers"`
 	OverBudget int   `json:"over_budget"`
 	P50MS      int64 `json:"p50_ms"`
-	MaxMS      int64 `json:"max_ms"`
+	// P95MS and MaxMS are the near-worst and worst answers kept, so a tail
+	// that misses the voice target is visible beside the median.
+	P95MS int64 `json:"p95_ms"`
+	MaxMS int64 `json:"max_ms"`
 	// LastAckSayMS is how long the last spoken acknowledgement took to be
 	// accepted.
 	LastAckSayMS int64 `json:"last_ack_say_ms,omitempty"`
@@ -273,7 +276,18 @@ func (s *session) sumLatency(pt PersonaTiming) {
 		return
 	}
 	slices.Sort(totals)
-	l.P50MS, l.MaxMS = totals[len(totals)/2], totals[len(totals)-1]
+	l.P50MS, l.P95MS, l.MaxMS = totals[len(totals)/2], totals[percentileIndex(len(totals), 95)], totals[len(totals)-1]
+}
+
+// percentileIndex is the index of the p-th percentile in a sorted slice,
+// rounded up to the nearest answer so a handful of answers still shows the
+// slow end.
+func percentileIndex(n, p int) int {
+	if n <= 1 {
+		return 0
+	}
+	i := (n*p + 99) / 100
+	return min(max(i, 0), n-1)
 }
 
 func (s *session) latency() *PersonaLatency {
