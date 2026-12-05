@@ -104,6 +104,18 @@
         ' title="Recommended practice, listed for reference. It does not count toward any level.">practice, not scored</span>';
     }
 
+    // acmmHiveUseChip marks whether the hive reads the criterion's files
+    // (#21514): "used by the hive", "other tool" or "informational", with
+    // the server's note naming the reader as the tooltip. Information only:
+    // it changes no score and no selection.
+    const ACMM_HIVE_USE_LABELS = { used: 'used by the hive', other_tool: 'other tool', informational: 'informational' };
+    function acmmHiveUseChip(c) {
+      const label = ACMM_HIVE_USE_LABELS[c.hive_use];
+      if (!label) return '';
+      return '<span class="acmm-hive-use acmm-hive-use-' + escapeHtml(c.hive_use) + '"' +
+        ' title="' + escapeHtml(c.hive_use_note || label) + '">' + label + '</span>';
+    }
+
     function acmmCriterionRow(c, repoName) {
       const icon = c.passed ? '✅' : '❌';
       const tip = ACMM_CRITERION_TIPS[c.id] || '';
@@ -139,6 +151,7 @@
         '<span style="font-size:var(--fs-base);font-weight:500;flex:1">' + escapeHtml(c.name) + '</span>' +
         waivedChip +
         acmmUnscoredChip(c) +
+        acmmHiveUseChip(c) +
         issueBtn +
         '</div>' +
         '<div id="' + rowId + '" style="display:none;margin-top:var(--sp-3);padding-top:var(--sp-3);border-top:1px solid var(--border)">' +
@@ -257,9 +270,9 @@
         for (const c of criteria) {
           const opened = _acmmOpenedIssues[(targetRepo || '') + ':' + c.id];
           if (opened) {
-            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0);color:var(--muted)">✅ ' + escapeHtml(c.name) + ' <a href="' + escapeHtml(opened.url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a></div>';
+            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0);color:var(--muted)">✅ ' + escapeHtml(c.name) + ' <a href="' + escapeHtml(opened.url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a> ' + acmmHiveUseChip(c) + '</div>';
           } else {
-            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0)">❌ ' + escapeHtml(c.name) + '</div>';
+            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0)">❌ ' + escapeHtml(c.name) + ' ' + acmmHiveUseChip(c) + '</div>';
           }
         }
         html += '</div>';
@@ -553,6 +566,7 @@
             '<span>' + escapeHtml(c.name) + '</span>' +
             (c.waived ? '<span class="fs-2xs text-success" title="' + escapeHtml('Satisfied by ' + (c.waiver_satisfied_by || '.acmm.yml') + ', not by a file in this repo') + '">⌾ waived</span>' : '') +
             acmmUnscoredChip(c) +
+            acmmHiveUseChip(c) +
             '</div>';
         }
         html += '</div>';
