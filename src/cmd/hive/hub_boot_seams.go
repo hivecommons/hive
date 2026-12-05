@@ -144,10 +144,17 @@ func runHubWithDeps(ctx context.Context, logger *slog.Logger, configPath string,
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
-	go shutdownHubOnSignal(sigCh, hubSrv, logger)
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		shutdownHubOnSignal(sigCh, hubSrv, logger)
+	}()
 
-	if err := deps.serve(hubSrv, port); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err := deps.serve(hubSrv, port)
+	signal.Stop(sigCh)
+	close(sigCh)
+	<-shutdownDone
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("hub server failed", "error", err)
 		deps.fatal(1)
 		return
