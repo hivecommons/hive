@@ -69,9 +69,8 @@ func selectVenv(t *testing.T, sel *selector) []string {
 func TestVenvCacheLRUEvictsOnlyAboveEntryCap(t *testing.T) {
 	s := venvSettings(t, 3, 0, 0)
 	base := time.Now().Add(-time.Hour)
-	var paths []string
 	for i := 0; i < 5; i++ {
-		paths = append(paths, makeVenvEntry(t, s.VenvCacheDir, "e"+itoaTest(i), base.Add(time.Duration(i)*time.Minute)))
+		makeVenvEntry(t, s.VenvCacheDir, "e"+itoaTest(i), base.Add(time.Duration(i)*time.Minute))
 	}
 	got := selectVenv(t, newVenvSelector(t, s))
 	if len(got) != 2 || got[0] != "e0" || got[1] != "e1" {
