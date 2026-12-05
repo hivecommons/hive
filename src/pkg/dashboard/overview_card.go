@@ -1119,6 +1119,10 @@ func decidePRCard(row cardPRRow, in cardInputs) OverviewCardBand {
 		return band
 	}
 	if band, ok := cardOwnershipBand(o, ownershipKindPR); ok {
+		// A decision-needed hold (#21667) says why and what holds it.
+		if o.ReasonCode == OwnershipReasonParkedNeedsDecision && row.held && prDecisionGateOnly(pr.Labels, pr.HoldSources) {
+			band.Reason = cardText("The hive parked it for an owner's decision. " + heldReason(pr.Labels, pr.HiveAttributed, in.hiveID, pr.HoldSources, pr.ReporterTrustReason))
+		}
 		return band
 	}
 	if pr.Draft || row.sidelinedDraft {
