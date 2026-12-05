@@ -432,6 +432,8 @@ func sweepDependencyBotHandoffs(
 				reason, ok = depBotHandoffStranded, true
 			case depBotStrandedStaleRedHandoff:
 				reason, ok = depBotHandoffStaleRed, true
+			case depBotStrandedQueueRejectedHandoff:
+				reason, ok = depBotHandoffQueueRejected, true
 			case depBotStrandedHold:
 				holdHandoff = true
 				waiting[key] = true
@@ -522,6 +524,10 @@ func sweepDependencyBotHandoffs(
 		case depBotHandoffStaleRed:
 			st, _ := store.rebaseState(key)
 			comment = dependencyBotStaleRedComment(pr, st, rebaseAfter)
+		case depBotHandoffQueueRejected:
+			st, _ := store.rebaseState(key)
+			facts, known := store.branchFactsFor(key, pr.HeadSHA)
+			comment = dependencyBotQueueRejectedComment(pr, st, facts, known, rebaseAfter)
 		}
 		if !depBotWritebackAllowed(ctx, reader, repo, pr.Number, writeback.KindNeedsDecisionComment, comment, logger) {
 			continue

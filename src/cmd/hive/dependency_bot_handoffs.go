@@ -120,6 +120,10 @@ func depBotHandoffResolved(rec depBotConflictRecord, pr github.PullRequest) bool
 	case depBotHandoffStranded:
 		// The bot (or a person) moved the head, or the PR caught up.
 		return (pr.HeadSHA != "" && pr.HeadSHA != rec.HeadSHA) || depBotStuckResolved(pr)
+	case depBotHandoffQueueRejected:
+		// The bot (or a person) moved the head. Not GitHub's merge state:
+		// a queue base reports the behind PR "blocked".
+		return pr.HeadSHA != "" && pr.HeadSHA != rec.HeadSHA
 	case depBotHandoffStaleRed:
 		// The bot (or a person) moved the head, or the red cleared. Not
 		// GitHub's merge state: it says "behind" only where the base
