@@ -1,0 +1,1 @@
+- Keep the Copilot usage gauge (Overview and mini gauges) after every agent is switched off the copilot backend: a provider with a signed-in account and a real usage reading keeps its row, labelled "No agents use Copilot right now", and the bulk backend switch now refreshes the gauges immediately.
