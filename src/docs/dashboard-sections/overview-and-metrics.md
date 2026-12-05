@@ -104,8 +104,10 @@ Which AI models wrote the pull requests Hive opened, how well each model's work 
 - **PR runs** is the share of recorded task runs (from the contributor run log) that ended with a verified pull request.
 - **Fail** is the share of recorded task runs that failed: crashed, timed out, or exited non-zero.
 - **No ship** is the share of recorded task runs that completed but opened no pull request.
-- **Rank** orders models by a score that combines those columns and penalises small samples: `score = Wilson 95% lower bound(1st-pass merged ÷ merged) × (1 − Fail) × (1 − No ship)`. The Wilson lower bound is the pessimistic end of the confidence interval for the first-pass rate, so 5 of 5 (lower bound 0.57) scores below 21 of 22 (0.78) and well below 203 of 313 (0.60 after the bound, but with no failures). A model with no recorded runs keeps its bound as the score.
-- A model gets a rank only after it has at least 5 merged pull requests in the window. With fewer, the sample is too small to compare and the row is listed without a rank.
+- **Runs** is the number of recorded task runs the three run columns rest on; a dash means none were recorded.
+- **Rank** orders models by a score that combines those columns and penalises small samples: `score = Wilson 95% lower bound(1st-pass merged ÷ merged) × (1 − Wilson 95% upper bound of Fail) × (1 − Wilson 95% upper bound of No ship)`. The Wilson lower bound is the pessimistic end of the confidence interval for the first-pass rate, so 5 of 5 (lower bound 0.57) scores below 21 of 22 (0.78) and well below 203 of 313 (0.60 after the bound, but with no failures). The run factors are pessimistic the same way: 0 failures in 3 runs gives a factor of 0.44, while 2 failures in 100 runs gives 0.93, so a few clean runs cannot lift a model above one with a long record. A model with no recorded runs keeps its first-pass bound as the score.
+- A model gets a rank only after it has at least 5 merged pull requests in the window (and, when an operator sets one, a minimum number of runs). With fewer, the sample is too small to compare and the row is listed without a rank.
+- **split by effort** gives each model and reasoning effort its own row (`claude-opus-5.5` with a `high` chip, and again with `medium`), for every backend. Each row has its own numbers and its own rank under the same minimum sample, and its run columns count only the runs recorded at that effort. Effort values are shown exactly as recorded; **unknown** means none was recorded. The choice is remembered in your browser. The API returns each pair's rank and figures as `effectiveness` on each entry of `efforts[]`.
 - Rows whose pull requests carry no model id are shown last, muted, as **unattributed**. They are counted but never ranked.
 - You can show the last 7 days, the last 30 days, or all time. You can sort by rank or by count.
 - The rework table under the model rows sorts by any column: click a header, and click it again to reverse. It keeps its own sort, separate from the controls for the model rows, and the choice is remembered in your browser. Review rounds and fix attempts sort by the average, then the worst value. Rows with sample 0 show — for first pass and the averages and stay last in either direction.
@@ -113,11 +115,11 @@ Which AI models wrote the pull requests Hive opened, how well each model's work 
 
 **What it is good for.** Use it when choosing which model a worker should use. A model with a low first-pass rate or a high failure rate costs more review and retry time; the rank already weighs both.
 
-**Example.** Model A has 40 merged pull requests, 28 of them first pass, and 2% failed runs. Model B has 5 merged pull requests, all first pass, and 51% failed runs. A scores about 0.54 and B about 0.28, so A ranks higher even though B shows 100% first pass.
+**Example.** Model A has 40 merged pull requests, 28 of them first pass, and 2 failed runs out of 100. Model B has 5 merged pull requests, all first pass, and 51 failed runs out of 100. A scores about 0.51 and B about 0.22, so A ranks higher even though B shows 100% first pass.
 
 **When it appears.** Inside the Governor section, so at autonomy level L2 and above.
 
-**Settings that change it.** No settings change this section. The minimum sample of 5 merged pull requests comes from `HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS`.
+**Settings that change it.** Settings > Dashboard > **Model effectiveness rank** sets the minimum sample: minimum merged pull requests (`dashboard.effective_models.min_merged_prs`, default 5) and minimum runs (`dashboard.effective_models.min_runs`, default 0, no minimum). A saved value of 0 falls back to `HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS` and `HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS`. Hive-agent pull requests never have contributor runs, so a minimum number of runs leaves their rows unranked. The same minimums apply to Operations > Most effective models.
 
 ## Advisory
 
