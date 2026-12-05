@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/crux/sandbox"
 )
 
 // Rule names, used as keys in Report.Rules and in log lines.
@@ -471,6 +473,114 @@ func (sel *selector) selectIdleClones(ctx context.Context, emit func(candidate))
 	}
 }
 
+// selectVenvCache evicts shared sandbox venv entries by last use. The
+// executor touches an entry's directory mtime every time a kick links to it,
+// so mtime is the LRU stamp. Entries used by a running kick are never
+// selected. Removal happens when an entry is idle past the retention, or while
+// the cache is over max_entries or max_bytes (oldest first).
+func (sel *selector) selectVenvCache(ctx context.Context, emit func(candidate)) {
+	root := strings.TrimSpace(sel.s.VenvCacheDir)
+	if root == "" {
+		return
+	}
+	// Refuse a cache root reached through a symlink, like every other rule
+	// root: a link could redirect removal outside the data root or into a
+	// protected tree.
+	if _, err := os.Stat(root); err != nil || !sel.noLinksBelowRoot(root) {
+		return
+	}
+	dirEntries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	type entry struct {
+		path string
+		mod  time.Time
+		size int64
+	}
+	all := make([]entry, 0, len(dirEntries))
+	for _, de := range dirEntries {
+		if ctx.Err() != nil {
+			return
+		}
+		if !de.IsDir() {
+			continue
+		}
+		p := filepath.Join(root, de.Name())
+		info, err := de.Info()
+		if err != nil {
+			continue // unreadable: keep
+		}
+		all = append(all, entry{path: p, mod: info.ModTime(), size: treeBytes(p)})
+	}
+	// Oldest (least recently used) first.
+	sort.Slice(all, func(i, j int) bool { return all[i].mod.Before(all[j].mod) })
+
+	cutoff := time.Time{}
+	if sel.s.VenvCacheRetention > 0 {
+		cutoff = sel.now.Add(-sel.s.VenvCacheRetention)
+	}
+	emitted := map[string]bool{}
+	totalEntries := 0
+	var totalBytes int64
+	for _, e := range all {
+		if sandbox.PathActive(e.path) {
+			// A live kick owns this entry; it counts toward the cache size but
+			// cannot be evicted.
+			totalEntries++
+			totalBytes += e.size
+			continue
+		}
+		if !cutoff.IsZero() && e.mod.Before(cutoff) {
+			emit(candidate{rule: RuleCaches, path: e.path})
+			emitted[e.path] = true
+			continue
+		}
+		totalEntries++
+		totalBytes += e.size
+	}
+
+	// Cap enforcement over the survivors, oldest first.
+	survivors := make([]entry, 0, len(all))
+	for _, e := range all {
+		if emitted[e.path] || sandbox.PathActive(e.path) {
+			continue
+		}
+		survivors = append(survivors, e)
+	}
+	for len(survivors) > 0 {
+		overEntries := sel.s.VenvCacheMaxEntries > 0 && totalEntries > sel.s.VenvCacheMaxEntries
+		overBytes := sel.s.VenvCacheMaxBytes > 0 && totalBytes > sel.s.VenvCacheMaxBytes
+		if !overEntries && !overBytes {
+			return
+		}
+		e := survivors[0]
+		survivors = survivors[1:]
+		emit(candidate{rule: RuleCaches, path: e.path})
+		totalEntries--
+		totalBytes -= e.size
+	}
+}
+
+// treeBytes sums the size of regular files below path. Errors leave what was
+// counted; the caller only uses the number for a size cap.
+func treeBytes(path string) int64 {
+	var total int64
+	_ = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
 // selectAll runs every enabled rule in a fixed order.
 func (sel *selector) selectAll(ctx context.Context, emit func(candidate)) {
 	sel.selectWorktrees(ctx, emit)
@@ -479,6 +589,7 @@ func (sel *selector) selectAll(ctx context.Context, emit func(candidate)) {
 		sel.selectOldFiles(ctx, sel.s.CacheDirs, RuleCaches, cutoff, nil, emit)
 		sel.selectCacheUnits(ctx, cutoff, emit)
 	}
+	sel.selectVenvCache(ctx, emit)
 	if sel.s.TmpRetention > 0 {
 		sel.selectOldFiles(ctx, sel.s.TmpDirs, RuleTmp, sel.now.Add(-sel.s.TmpRetention), nil, emit)
 	}
@@ -525,7 +636,7 @@ func (sel *selector) removeEmptyDirs(roots []string, cutoff time.Time, g guard) 
 				continue
 			}
 			// Remove fails on a non-empty directory, which is the point.
-			if os.Remove(dirs[i]) == nil {
+			if withParent(sel.s.DataRoot, dirs[i], removeEmptyAnchored) == nil {
 				removed++
 			}
 		}

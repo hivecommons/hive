@@ -35,6 +35,8 @@ func qaWeatherWeb(t *testing.T) *httptest.Server {
 			write(w, `{"results":[
 				{"name":"Carmel","admin1":"Indiana","country":"United States","country_code":"US","latitude":39.978,"longitude":-86.118},
 				{"name":"Carmel","admin1":"New York","country":"United States","country_code":"US","latitude":41.4301,"longitude":-73.6801}]}`)
+		case "albany":
+			write(w, `{"results":[{"name":"Albany","admin1":"New York","country":"United States","country_code":"US","latitude":42.6526,"longitude":-73.7562}]}`)
 		default:
 			write(w, `{"generationtime_ms":0.1}`)
 		}

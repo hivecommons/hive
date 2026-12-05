@@ -23,6 +23,11 @@ type VolumeMount struct {
 	Claim     string `json:"claim"`
 	MountPath string `json:"mount_path"`
 	ReadOnly  bool   `json:"read_only,omitempty"`
+	// SubPath mounts only a subtree of the claim. Added for the shared venv
+	// cache (hivecommons/hive#21499), which lives beside the sandbox tree on
+	// the same data PVC and must be visible at the same absolute path inside
+	// the Job without exposing the rest of /data.
+	SubPath string `json:"sub_path,omitempty"`
 }
 
 // Network modes, Options.Network.

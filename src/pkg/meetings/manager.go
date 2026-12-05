@@ -22,6 +22,24 @@ type ConfirmingChat interface {
 	ChatPostConfirmed(ctx context.Context, nativeID, text string) (bool, error)
 }
 
+// IdentifiedChat is a Quorum whose chat.post reports the platform's
+// message id (chat.edit in the contract). The real Client implements it;
+// the live progress line animates it. A Quorum without it posts the line
+// and the caller keeps the static "Looking." line.
+type IdentifiedChat interface {
+	ChatPostWithID(ctx context.Context, nativeID, text string) (string, error)
+}
+
+// ChatEditing is a Quorum that can edit a chat line it posted (chat.edit).
+// The real Client implements it; the live progress animation uses it.
+type ChatEditing interface {
+	ChatEdit(ctx context.Context, nativeID, messageID, text string) error
+}
+
+// ErrChatEditUnsupported is returned when this hive's Quorum does not
+// implement chat.edit.
+var ErrChatEditUnsupported = errors.New("meetings: this quorum cannot edit a chat line")
+
 // TranscriptCursor is a Quorum that can say how far its transcript has got
 // (transcript.read next_seq). The real Client implements it; the manager
 // reads it once the consent notice is delivered, so a final segment Quorum
@@ -92,6 +110,9 @@ const (
 	// ReasonQuorumLost is the state reason when Quorum no longer knows the
 	// meeting (it restarted).
 	ReasonQuorumLost = "quorum_lost_meeting"
+	// maxResumesPerFollow bounds how often one event follower rejoins a
+	// meeting Quorum loses again and again.
+	maxResumesPerFollow = 2
 )
 
 // DefaultLeavePhrases is the leave phrase without a persona.
@@ -196,6 +217,10 @@ type Options struct {
 	// ConsentAttempts bounds consent tries after transient failures; zero
 	// means DefaultConsentAttempts.
 	ConsentAttempts int
+	// ResumeAttempts and ResumeBackoff bound the rejoin after Quorum loses
+	// the meeting (resume.go); zero means the defaults.
+	ResumeAttempts int
+	ResumeBackoff  time.Duration
 	// VoiceOnAddress starts every bot able to speak (meetings.voice_on_address),
 	// so voice can be turned on later in the meeting; whether hive actually
 	// speaks is still the meeting's voice toggle.
@@ -266,6 +291,14 @@ type Manager struct {
 	tails companionTails
 	// discloseMu makes the companion AI disclosure go out once.
 	discloseMu sync.Mutex
+	// joinMu makes the occupied-channel check and claiming the channel
+	// one step, so two joins to one channel cannot both pass it.
+	joinMu sync.Mutex
+	// joining holds the meetings with a meeting.join in flight (a new
+	// join, an approved request or a rejoin), which hold their channel
+	// whatever their stored state; guarded by mu. It is in memory, so a
+	// record a crash left mid-join does not hold the channel afterwards.
+	joining map[string]bool
 }
 
 // ErrInvalidRequest wraps a rejected JoinRequest.
@@ -277,6 +310,12 @@ var ErrConsentPending = errors.New("meetings: consent notice not posted yet")
 
 // ErrNotLive is returned for an action that needs a live meeting.
 var ErrNotLive = errors.New("meetings: meeting is not live")
+
+// ErrChannelInUse refuses a join to a Discord voice channel another meeting
+// of this hive already holds (joining, live, or being rejoined). Quorum would
+// hand the new meeting the other one's connection, so it would fail with
+// that meeting's opaque upstream_error instead (#21623).
+var ErrChannelInUse = errors.New("meetings: channel_in_use: hive is already in that voice channel")
 
 // NewManager builds a manager. Call Resume to re-attach to meetings that
 // were live before a restart, and Close on shutdown.
@@ -314,6 +353,7 @@ func NewManager(opts Options) (*Manager, error) {
 		consentTries: map[string]int{},
 		lobby:        map[string]*time.Timer{},
 		listeners:    map[int]func(Update){},
+		joining:      map[string]bool{},
 		ctx:          ctx, cancel: cancel,
 	}, nil
 }
@@ -400,9 +440,11 @@ func (m *Manager) Join(ctx context.Context, req JoinRequest) (Meeting, error) {
 // blocked) and returns the error.
 func (m *Manager) start(ctx context.Context, mt Meeting, args JoinArgs) (Meeting, error) {
 	now := mt.CreatedAt
-	if err := m.opts.Store.Save(mt); err != nil {
+	release, err := m.claimChannel(mt, func() error { return m.opts.Store.Save(mt) })
+	if err != nil {
 		return Meeting{}, err
 	}
+	defer release()
 	res, err := m.opts.Quorum.Join(ctx, args)
 	if errors.Is(err, ErrJoinSuperseded) {
 		if removeErr := m.opts.Store.Remove(mt.ID); removeErr != nil {
@@ -411,7 +453,7 @@ func (m *Manager) start(ctx context.Context, mt Meeting, args JoinArgs) (Meeting
 		return Meeting{}, err
 	}
 	if err != nil {
-		mt.State, mt.StateReason = StateFailed, err.Error()
+		mt.State, mt.StateReason, mt.StateMessage = StateFailed, err.Error(), stateMessage(err)
 		if IsCode(err, CodeBlocked) {
 			mt.State = StateBlocked
 		}
@@ -436,6 +478,66 @@ func (m *Manager) start(ctx context.Context, mt Meeting, args JoinArgs) (Meeting
 	m.emit(Update{Meeting: mt})
 	m.watch(mt)
 	return mt, nil
+}
+
+// claimChannel refuses mt with ErrChannelInUse when another meeting holds
+// its Discord voice channel. Otherwise it runs save (when set) and marks mt
+// joining, so it holds the channel until release is called once its
+// meeting.join has returned and the outcome is stored.
+func (m *Manager) claimChannel(mt Meeting, save func() error) (release func(), err error) {
+	m.joinMu.Lock()
+	defer m.joinMu.Unlock()
+	if other, busy := m.channelHolder(mt); busy {
+		return nil, fmt.Errorf("%w (meeting %s)", ErrChannelInUse, other.ID)
+	}
+	if save != nil {
+		if err := save(); err != nil {
+			return nil, err
+		}
+	}
+	m.mu.Lock()
+	m.joining[mt.ID] = true
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		delete(m.joining, mt.ID)
+		m.mu.Unlock()
+	}, nil
+}
+
+// channelHolder returns another meeting that holds mt's Discord voice
+// channel: one with a meeting.join in flight, or one not over yet that is
+// not still requested (a pending platform request, or a record a crash left
+// before its meeting.join returned).
+func (m *Manager) channelHolder(mt Meeting) (Meeting, bool) {
+	if mt.Platform != PlatformDiscord || mt.GuildID == "" || mt.ChannelID == "" {
+		return Meeting{}, false
+	}
+	list, err := m.opts.Store.List()
+	if err != nil {
+		return Meeting{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, o := range list {
+		if o.ID == mt.ID || o.GuildID != mt.GuildID || o.ChannelID != mt.ChannelID {
+			continue
+		}
+		if (!o.State.Terminal() && o.State != StateRequested) || m.joining[o.ID] {
+			return o, true
+		}
+	}
+	return Meeting{}, false
+}
+
+// stateMessage is the human-readable cause of err for StateMessage: a
+// Quorum tool error's message, else the error text.
+func stateMessage(err error) string {
+	var te *ToolError
+	if errors.As(err, &te) && te.Message != "" {
+		return te.Message
+	}
+	return err.Error()
 }
 
 // Get returns one meeting.
@@ -495,6 +597,10 @@ func (m *Manager) finish(id string, st State, reason string, ev *Event) (Meeting
 			return
 		}
 		mt.State, mt.StateReason = st, reason
+		mt.StateMessage = ""
+		if ev != nil {
+			mt.StateMessage = ev.Message
+		}
 		mt.LobbySince = nil
 		mt.EndedAt = timePtr(m.opts.Now())
 	})
@@ -514,6 +620,48 @@ func (m *Manager) PostChat(ctx context.Context, id, text string) error {
 		return ErrConsentPending
 	}
 	return m.opts.Quorum.ChatPost(ctx, mt.NativeID, text)
+}
+
+// PostChatWithID posts text into a live meeting's chat and reports the
+// platform's message id when Quorum has one (chat.post message_id, quorum
+// with chat.edit). Like PostChat it refuses until the consent notice is
+// posted. A Quorum without the id posts the line and returns "".
+func (m *Manager) PostChatWithID(ctx context.Context, id, text string) (string, error) {
+	mt, err := m.opts.Store.Get(id)
+	if err != nil {
+		return "", err
+	}
+	if mt.State != StateLive {
+		return "", ErrNotLive
+	}
+	if mt.ConsentPostedAt == nil {
+		return "", ErrConsentPending
+	}
+	cq, ok := m.opts.Quorum.(IdentifiedChat)
+	if !ok {
+		return "", m.opts.Quorum.ChatPost(ctx, mt.NativeID, text)
+	}
+	return cq.ChatPostWithID(ctx, mt.NativeID, text)
+}
+
+// ChatEdit edits a line this meeting posted, by its message id (chat.edit).
+// It refuses like PostChat until the meeting is live and recorded.
+func (m *Manager) ChatEdit(ctx context.Context, id, messageID, text string) error {
+	mt, err := m.opts.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	if mt.State != StateLive {
+		return ErrNotLive
+	}
+	if mt.ConsentPostedAt == nil {
+		return ErrConsentPending
+	}
+	cq, ok := m.opts.Quorum.(ChatEditing)
+	if !ok {
+		return ErrChatEditUnsupported
+	}
+	return cq.ChatEdit(ctx, mt.NativeID, messageID, text)
 }
 
 // statusLister is a Quorum that answers meeting.status (the Client does).
@@ -554,6 +702,20 @@ func (m *Manager) Resume() int {
 	}
 	n := 0
 	for _, mt := range list {
+		if mt.State == StateFailed && mt.Resumable {
+			// Quorum lost the meeting before the restart: try to put hive
+			// back in the same platform meeting, off the startup path
+			// (resume.go).
+			n++
+			m.wg.Add(1)
+			go func(id string) {
+				defer m.wg.Done()
+				if rt, ok := m.rejoin(m.ctx, id); ok {
+					m.watch(rt)
+				}
+			}(mt.ID)
+			continue
+		}
 		if mt.State.Terminal() || mt.NativeID == "" || (mt.State == StateRequested && mt.RequestedBy != nil) {
 			continue
 		}
@@ -611,6 +773,10 @@ func (m *Manager) stopWatch(id string) {
 // already seen are skipped.
 func (m *Manager) follow(ctx context.Context, id, nativeID string, lastSeq int64) {
 	backoff := m.opts.ReconnectMin
+	// resumes bounds how often one follow rebuilds a meeting Quorum keeps
+	// losing: a loop that reconnects and loses again forever is worse than
+	// a failed meeting.
+	resumes := 0
 	for ctx.Err() == nil {
 		done := false
 		err := m.opts.Quorum.Events(ctx, nativeID, m.replayFrom(id, lastSeq), func(ev Event) bool {
@@ -630,7 +796,20 @@ func (m *Manager) follow(ctx context.Context, id, nativeID string, lastSeq int64
 			return
 		}
 		if errors.Is(err, ErrStreamGone) {
-			_, _ = m.finish(id, StateFailed, ReasonQuorumLost, nil)
+			// Quorum restarted and forgot the meeting. Rejoin the same
+			// platform meeting (bounded); when that fails, mark it failed
+			// and resumable rather than simply over (resume.go).
+			if resumes < maxResumesPerFollow {
+				if rt, ok := m.rejoin(ctx, id); ok {
+					resumes++
+					nativeID, lastSeq = rt.NativeID, 0
+					backoff = m.opts.ReconnectMin
+					continue
+				}
+			} else {
+				mt, _ := m.opts.Store.Get(id)
+				m.markLost(id, resumable(mt), nil)
+			}
 			return
 		}
 		m.log.Warn("[meetings] event stream dropped; reconnecting", "meeting", id, "error", err, "backoff", backoff.String())
@@ -682,7 +861,7 @@ func (m *Manager) handleState(ctx context.Context, id string, ev Event) bool {
 		if mt.State.Terminal() {
 			return
 		}
-		mt.State, mt.StateReason = ev.State, ev.Reason
+		mt.State, mt.StateReason, mt.StateMessage = ev.State, ev.Reason, ev.Message
 		if ev.State == StateLobby {
 			if mt.LobbySince == nil {
 				mt.LobbySince = timePtr(now)

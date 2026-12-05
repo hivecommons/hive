@@ -330,7 +330,7 @@ func TestConversationNoFillerInStockLines(t *testing.T) {
 		"one-on-one enter": ph.oneOnOneEnter,
 		"one-on-one leave": ph.oneOnOneLeave,
 		"paused":           ph.pausedAck,
-		"dig in":           ph.digIn,
+		"dig in":           ph.digInAt(0),
 		"still":            ph.still,
 	}
 	banned := []string{"great question", "good question", "good point", "interesting", "certainly", "absolutely", "of course", "sure,"}

@@ -2709,7 +2709,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// Monthly per-repo complexity/static-analysis snapshot (RFC #12062,
 	// #12363). Report-only: it writes evidence files and never touches merge
 	// eligibility.
-	b.startComplexityRunner(newComplexityRunner(b.cfg, b.currentGitHubClient, b.logger))
+	b.startComplexityRunner(b.withRefactorBeads(newComplexityRunner(b.cfg, b.currentGitHubClient, b.logger)))
 
 	// Wire ioscan input enforcement (opt-in via ioscan.enabled) to the dashboard
 	// audit log so a blocked/redacted issue title surfaces in the existing
@@ -3472,6 +3472,10 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 		}
 	})
 
+	// The sweep keeps a failed sandbox kick's workspace for this long
+	// (agent_sandbox.failed_workspace_retention_s); successful kicks are torn
+	// down by the executor.
+	dashboard.SetWorkspaceFailedMaxAge(b.cfg.AgentSandbox.SandboxFailedWorkspaceRetention())
 	deps.startWorkspaceCleanup(b.ctx, b.logger, b.dashSrv.GetAudit())
 
 	deps.ensureNousDirs(b.logger)

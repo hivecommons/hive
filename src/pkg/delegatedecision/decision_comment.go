@@ -53,7 +53,7 @@ func ExpectedEffect(d Decision, kind Kind) Effect {
 	case d.Verdict == VerdictAdoptSupersede:
 		return Effect{Waits: true,
 			What:  "the hive closes this PR and opens a fresh hive-authored PR with the same commits and sign-off, then finishes that one",
-			IfNot: "A maintainer can merge this PR by hand, re-run the decision, close it as superseded, or send it back for a new commit."}
+			IfNot: "A maintainer can merge this PR by hand, re-run the decision, close it as superseded, or send it back for a new commit. Where the hive cannot direct the PR, leave a changes-requested review on GitHub instead of sending it back."}
 	case d.Verdict == VerdictCloseDuplicate, d.Verdict == VerdictCloseSuperseded:
 		return Effect{Waits: true, What: "this item is closed", IfNot: "Close it by hand on GitHub."}
 	case d.Verdict == VerdictDirection:
@@ -64,7 +64,7 @@ func ExpectedEffect(d Decision, kind Kind) Effect {
 			IfNot: "Re-run the decision, or remove the park label by hand."}
 	default:
 		return Effect{Waits: true, What: "the merge queue merges this PR once its checks are green",
-			IfNot: "A maintainer can merge it by hand or send it back for a new commit; approving again does not help."}
+			IfNot: "A maintainer can merge it by hand or send it back for a new commit; approving again does not help. Where the hive cannot direct the PR, leave a changes-requested review on GitHub instead of sending it back."}
 	}
 }
 
