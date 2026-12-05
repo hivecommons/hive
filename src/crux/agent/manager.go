@@ -1084,6 +1084,10 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 		return err
 	}
 
+	if err := m.ensureAgentIdentityForStart(ctx, name, agent); err != nil {
+		return err
+	}
+
 	m.sanitizeGitRemotes(agent)
 
 	if err := m.ensureTmuxSession(agent); err != nil {
