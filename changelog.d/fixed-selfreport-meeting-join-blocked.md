@@ -1,1 +1,0 @@
-- A platform refusing a meeting join request (for example a missing Discord channel permission) is no longer filed as an unclassified runtime error by the fleet self-report; the warning stays in local logs and the request stays pending for another approval.

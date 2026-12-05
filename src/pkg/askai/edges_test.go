@@ -130,7 +130,7 @@ func TestLimiterPrunesIdleCounters(t *testing.T) {
 		l.persons[k] = &personState{hour: window{start: old}}
 		l.hives[k] = &window{start: old}
 	}
-	if d := l.reserve(now, "alice", "hive"); !d.ok {
+	if d := l.reserve(now, "alice", "hive", 0); !d.ok {
 		t.Fatal("reserve")
 	}
 	if len(l.persons) > 1 || len(l.hives) > 1 {

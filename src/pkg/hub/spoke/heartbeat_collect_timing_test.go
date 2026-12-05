@@ -153,19 +153,17 @@ func TestCollectWithTimeout_LateCompletionPopulatesLastGood(t *testing.T) {
 	}
 
 	release := make(chan struct{})
-	stored := make(chan struct{})
 	collect := func() *HeartbeatPayload {
 		<-release
 		return &HeartbeatPayload{HiveID: "slow-hive", Org: "org", Agents: []AgentSummary{{Name: "a"}}}
 	}
-	// Wrap so the test can observe when the goroutine has finished its
-	// post-collect work (the store happens before the buffered send).
-	wrapped := func() *HeartbeatPayload {
-		defer close(stored)
-		return collect()
-	}
+	// The goroutine stores the payload, then publishes the identity, then logs.
+	// Waiting for the log line observes both writes; polling the cache alone
+	// can run between them.
+	logged := &signalWriter{want: "cached as last-good", seen: make(chan struct{})}
+	logger := slog.New(slog.NewTextHandler(logged, nil))
 
-	if got := collectWithTimeout(context.Background(), wrapped, 20*time.Millisecond, nil2Logger()); got != nil {
+	if got := collectWithTimeout(context.Background(), collect, 20*time.Millisecond, logger); got != nil {
 		t.Fatalf("expected nil on timeout, got %+v", got)
 	}
 	if loadLastGoodPayload() != nil {
@@ -174,29 +172,31 @@ func TestCollectWithTimeout_LateCompletionPopulatesLastGood(t *testing.T) {
 
 	close(release)
 	select {
-	case <-stored:
+	case <-logged.seen:
 	case <-time.After(2 * time.Second):
-		t.Fatal("late collect never completed")
+		t.Fatal("late collect's payload was never cached as last-good; the next beat would be MINIMAL again")
 	}
-	// The store runs after collect() returns inside the goroutine; wait for
-	// it to become visible rather than sleeping.
-	deadline := time.After(2 * time.Second)
-	for {
-		if cached := loadLastGoodPayload(); cached != nil {
-			if cached.HiveID != "slow-hive" || len(cached.Agents) != 1 {
-				t.Fatalf("cached payload = %+v, want the late collect's full payload", cached)
-			}
-			if id := minimalLivenessPayload(); id == nil || id.HiveID != "slow-hive" {
-				t.Fatalf("identity = %+v, want published from the late payload", id)
-			}
-			return
-		}
-		select {
-		case <-deadline:
-			t.Fatal("late collect's payload was never cached as last-good — the next beat would be MINIMAL again")
-		default:
-		}
+	cached := loadLastGoodPayload()
+	if cached == nil || cached.HiveID != "slow-hive" || len(cached.Agents) != 1 {
+		t.Fatalf("cached payload = %+v, want the late collect's full payload", cached)
 	}
+	if id := minimalLivenessPayload(); id == nil || id.HiveID != "slow-hive" {
+		t.Fatalf("identity = %+v, want published from the late payload", id)
+	}
+}
+
+// signalWriter closes seen on the first write that contains want.
+type signalWriter struct {
+	want string
+	seen chan struct{}
+	once sync.Once
+}
+
+func (w *signalWriter) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), w.want) {
+		w.once.Do(func() { close(w.seen) })
+	}
+	return len(p), nil
 }
 
 // TestCollectWithTimeout_InTimeCompletionDoesNotDoubleStore: a collect that
