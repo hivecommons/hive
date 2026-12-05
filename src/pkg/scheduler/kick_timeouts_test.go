@@ -68,3 +68,26 @@ func TestKickTimeoutPostmortemSkipsOtherAgents(t *testing.T) {
 		t.Fatalf("own timeout missing:\n%s", got)
 	}
 }
+
+// TestKickTimeoutPostmortemRepoScopedKick covers #21436: a repo-scoped
+// cadence kick names its target by short name (or a non-primary repo), while
+// every sandbox run records the primary repo as org/repo. The lookup below
+// filters by exact repo the way crux.RecentSandboxTimeouts does, so scoping
+// the postmortem to the cadence target would drop the section.
+func TestKickTimeoutPostmortemRepoScopedKick(t *testing.T) {
+	s := workTrackerScheduler(t, "linear", "BODY")
+	s.SetTimeoutLookup(func(agent, repo string) []TimeoutRecord {
+		if repo != "" && repo != "acme/widget" {
+			return nil
+		}
+		return []TimeoutRecord{
+			{Agent: "deps", Repo: "acme/widget", Phase: "running agent", Elapsed: 45 * time.Minute},
+		}
+	})
+	for _, target := range []string{"widget", "gadget", "acme/gadget"} {
+		msg, _ := s.buildAgentMessageFor("deps", target, false, nil, &github.ActionableResult{})
+		if !strings.Contains(msg, TimeoutPostmortemKickHeader) || !strings.Contains(msg, "timed out after 45m0s") {
+			t.Errorf("repo-scoped kick for %q dropped the timeout postmortem:\n%s", target, msg)
+		}
+	}
+}

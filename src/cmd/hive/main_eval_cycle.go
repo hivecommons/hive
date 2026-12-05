@@ -755,6 +755,9 @@ func runEvalCycle(
 	// painted from the sweep's own classification rather than a looser
 	// reading of GitHub's mergeable flag (hivecommons/hive#7478).
 	mergeVerdicts := writeMergeEligible(actionable, actionable.Hold, cfg.Project.Org, escalatedPRs, cfg.Intent.Enforce, intentVerdicts, cfg.Review.RequireApproval, requiredCheckSet, holdDriftPRs, cfg, logger)
+	// A green PR only a maintainer can merge reaches a person within 48h
+	// (hivecommons/hive#21367).
+	runMaintainerMergeSLA(readNeedsMaintainerMerge(mergeEligiblePath), getMaintainerMergeSLAStore(), staleHoldNotifierSend(notifier), time.Time{}, logger)
 
 	// Review-bot threads (hivecommons/hive#7360): list every unresolved
 	// external-review-bot thread on an open hive-authored PR into
@@ -1091,6 +1094,9 @@ func runEvalCycle(
 			logger.Info("review swarm kick suppressed by governor gate", "agent", k.Agent, "pr", k.PRRef)
 			continue
 		}
+		// Advisory complexity delta for the head (hivecommons/hive#21516):
+		// both the reviewer and the author kick show it. Never blocks a kick.
+		k.Message = scheduler.PrimeComplexityDelta(k.Message, ghClient.ReviewComplexityDelta(k.Repo, k.Number, k.HeadSHA))
 		messages = append(messages, scheduler.KickMessage{Agent: k.Agent, Message: k.Message, IssueRefs: []string{k.PRRef}})
 		reviewKickByMessage[k.Agent+"\x00"+k.Message] = k
 	}

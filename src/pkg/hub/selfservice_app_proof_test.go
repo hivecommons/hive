@@ -200,3 +200,33 @@ func TestSelfServiceAppProofTriesNextKey(t *testing.T) {
 		t.Fatalf("installation lookups = %d, want 2", st.installLookups)
 	}
 }
+
+func TestSelfServiceRefusalInstallLink(t *testing.T) {
+	const wantURL = "https://github.com/apps/hivecommons-hive/installations/new"
+	for _, withKey := range []bool{true, false} {
+		st := &selfServiceAppStub{installed: map[string]bool{}}
+		env := newSelfServiceAppEnv(t, st, withKey)
+		rec := env.register(t, selfServiceTestUser, `{"name":"lab","org":"acme","repos":["acme/private"]}`)
+		body := decodeError(t, rec)
+		if rec.Code != http.StatusForbidden || body["reason"] != selfServiceReasonUnverifiable {
+			t.Fatalf("withKey=%v: %d %v", withKey, rec.Code, body)
+		}
+		hasLink := strings.Contains(body["error"], wantURL+" and select acme/private")
+		if withKey && (body["install_url"] != wantURL || !hasLink) {
+			t.Fatalf("install link missing: %v", body)
+		}
+		// A hub with no App key cannot check through an install, so it must not ask for one.
+		if !withKey && (body["install_url"] != "" || strings.Contains(body["error"], "install the Hive GitHub App")) {
+			t.Fatalf("hub without an App key offered an install: %v", body)
+		}
+	}
+}
+
+func TestSelfServiceNotAdminCarriesNoInstallLink(t *testing.T) {
+	st := &selfServiceAppStub{installed: map[string]bool{"acme/private": true}, permission: "write"}
+	env := newSelfServiceAppEnv(t, st, true)
+	rec := env.register(t, selfServiceTestUser, `{"name":"lab","org":"acme","repos":["acme/private"]}`)
+	if body := decodeError(t, rec); body["reason"] != selfServiceReasonNotAdmin || body["install_url"] != "" {
+		t.Fatalf("body = %v", body)
+	}
+}

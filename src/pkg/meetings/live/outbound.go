@@ -51,6 +51,18 @@ const (
 	sayFailedPrefix = "(I couldn't say this out loud.) "
 )
 
+// sayFailedChatPrefix is the note before a reply that went to chat because
+// speech failed: the persona's language when she has one, else the fixed
+// English line.
+func (s *session) sayFailedChatPrefix() string {
+	if s.persona != nil {
+		if l := betty.ChatFallbackLine(s.persona.Language()); l != "" {
+			return l
+		}
+	}
+	return sayFailedPrefix
+}
+
 // Chat rate classes for an outbound line.
 const (
 	// The zero value: hive's own follow-through lines (a research summary,
@@ -314,6 +326,7 @@ func (s *session) send(ctx context.Context, l *line) bool {
 		switch {
 		case res.ok:
 			s.reached()
+			s.markTTS(true)
 			s.finish(ctx, l, outcome{channel: betty.KindVoice, text: res.text, res: res})
 			if l.alsoChat {
 				cp := &line{rep: l.rep, text: l.text, rate: l.rate, quiet: true}
@@ -326,7 +339,11 @@ func (s *session) send(ctx context.Context, l *line) bool {
 			s.log().Info("[meetings] not speaking; answering in chat instead", "reason", res.reason, "error", res.err)
 			text := l.text
 			if res.hard {
-				text = sayFailedPrefix + text
+				// Speech itself failed (synthesis or playback): the answer
+				// goes to chat, prefixed by one short note that it did, and
+				// the panel shows TTS as degraded (health.go).
+				s.markTTS(false)
+				text = s.sayFailedChatPrefix() + text
 			}
 			s.sendChat(ctx, l, text, false)
 		}

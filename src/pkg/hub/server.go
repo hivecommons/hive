@@ -1819,7 +1819,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("GET /api/hub/leaderboard", s.handleLeaderboard)
 	s.mux.HandleFunc("GET /api/hub/stats", s.handleStats)
 	s.mux.HandleFunc("GET /api/fleet-stats", s.handleFleetStats)
-	s.mux.HandleFunc("GET "+complianceRollupPath, s.requireAdmin(s.handleComplianceRollup))
+	s.registerRollupRoutes() // compliance and Betty improve exports (admin only)
 	s.mux.HandleFunc("GET "+evidencePath, s.requireAdmin(s.handleEvidence))
 	// Hub-wide activity (#15951): any signed-in user, scoped per hive inside
 	// the handler; read-only.

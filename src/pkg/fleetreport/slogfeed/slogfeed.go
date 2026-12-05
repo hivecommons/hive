@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -133,6 +133,10 @@ func (h *Handler) feed(r slog.Record) {
 		fleetreport.LogFedClass(msg) != fleetreport.ClassGitHubFetchTransient
 	if !ownedByClass && githubBadCredentials(r, h.attrs) {
 		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
+	if stageLabelGitHubDNSFailure(r, h.attrs) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"stage labels github dns", r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	if contributorFetchTimeout(r) {
@@ -330,6 +334,35 @@ func inferenceProxyUIDClaimRefused(r slog.Record) bool {
 		return false
 	})
 	return claim
+}
+
+// privateTunnelRefused is the proxy's destination guard refusing a CONNECT or
+// transparent tunnel to a private address (class=private, for example an agent
+// dialling the cluster's API service). The refusal is the designed boundary
+// (#16785): hive code cannot change it without loosening the guard, so filing
+// it upstream was noise (hivecommons/hive#21308). The WARN stays in local logs
+// and the proxy still counts the violation. Other address classes (link-local,
+// which covers cloud metadata, among them) stay reportable. Messages and the
+// "class" value come from src/crux/proxy/github_proxy_connect.go and
+// plain_forward_guard.go; keep them in sync.
+func privateTunnelRefused(r slog.Record) bool {
+	if r.Level != slog.LevelWarn {
+		return false
+	}
+	// Prefixes stop before the dash in the proxy's message.
+	msg := strings.TrimSpace(r.Message)
+	if !strings.HasPrefix(msg, "proxy: CONNECT refused ") && !strings.HasPrefix(msg, "proxy: transparent tunnel refused ") {
+		return false
+	}
+	private := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "class" {
+			return true
+		}
+		private = a.Value.String() == "private"
+		return false
+	})
+	return private
 }
 
 // unauthorizedLoginRejected is the dashboard refusing a GitHub user who is not
@@ -752,6 +785,30 @@ func quorumStreamRefused(r slog.Record) bool {
 	return refused
 }
 
+// meetingJoinBlocked reports whether r is a join-request approval that Quorum
+// answered with its "blocked" tool code: the platform refused the bot, for
+// example a Discord channel missing View Channel. The operator has to fix it,
+// the request stays pending with the reason on it for another approval, and a
+// code change cannot grant the permission (hivecommons/hive#21438). The WARN
+// stays in local logs; other join failures stay reportable. Keep the messages
+// in sync with src/pkg/meetings/requests.go.
+func meetingJoinBlocked(r slog.Record) bool {
+	switch strings.TrimSpace(r.Message) {
+	case "[meetings] approving a platform join request failed", "[meetings] auto-approving join request":
+	default:
+		return false
+	}
+	blocked := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return true
+		}
+		blocked = strings.HasPrefix(a.Value.String(), "quorum meeting.join: blocked: ")
+		return false
+	})
+	return blocked
+}
+
 // reviewRetryServerError reports whether r is the review-request watcher's
 // "review failed, will retry with backoff" warning caused by a GitHub 5xx on
 // the review POST. The retry with backoff is the designed behaviour and the
@@ -771,6 +828,37 @@ func reviewRetryServerError(r slog.Record) bool {
 			return false
 		}
 		return true
+	})
+	return match
+}
+
+// stageLabelGitHubDNSFailure classifies resolver SERVFAIL during the stage
+// sweep's GitHub issue read. The next sweep retries; persistent DNS failures
+// remain visible as GitHub connectivity observations and in the local log.
+func stageLabelGitHubDNSFailure(r slog.Record, bound []slog.Attr) bool {
+	switch strings.TrimSpace(r.Message) {
+	case "stage labels: write failed", "issue stage labels: write failed":
+	default:
+		return false
+	}
+	check := func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return false
+		}
+		e := a.Value.String()
+		return strings.Contains(e, `Get "https://api.github.com/repos/`) &&
+			strings.Contains(e, "lookup api.github.com on ") &&
+			strings.HasSuffix(e, ": server misbehaving")
+	}
+	for _, a := range bound {
+		if check(a) {
+			return true
+		}
+	}
+	match := false
+	r.Attrs(func(a slog.Attr) bool {
+		match = check(a)
+		return !match
 	})
 	return match
 }

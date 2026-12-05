@@ -84,6 +84,9 @@ type Request struct {
 	Question     string `json:"question"`
 	Section      string `json:"section,omitempty"`
 	Conversation string `json:"conversation,omitempty"`
+	// HiveHourlyCap lowers the hourly cap for HiveID when positive. Only the
+	// hub sets it (registered self-hosted hives); never read from a body.
+	HiveHourlyCap int `json:"-"`
 }
 
 // Result is what the page receives. Answer is plain text; Sources passed the
@@ -220,7 +223,7 @@ func (s *Service) ask(ctx context.Context, req Request, checkConsent bool) Resul
 		r.RetryAfterSeconds = seconds(wait)
 		return s.finish(req, r, questionLen, start)
 	}
-	decision := s.limiter.reserve(start, req.Person, req.HiveID)
+	decision := s.limiter.reserve(start, req.Person, req.HiveID, req.HiveHourlyCap)
 	if !decision.ok {
 		s.breaker.cancelTrial()
 		if decision.dailySpent {

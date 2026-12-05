@@ -32,13 +32,20 @@ const (
 
 // phrases holds the persona's fixed lines in one language.
 type phrases struct {
-	acks   []string
-	digIn  string
+	acks []string
+	// digIns are the short acknowledgements of a deep dive ("Looking."),
+	// rotated for variety like acks; digged opens its eventual answer.
+	digIns []string
 	digged string
 	// failed reports a deep dive that could not run or finish ("%s" is
-	// the reason); still is the progress note while it runs long.
+	// the reason); still is the short progress note while it runs long.
 	failed string
 	still  string
+	// progress is the base of the live chat indicator's line ("Looking",
+	// dots appended while the research runs); done replaces it when the
+	// answer is spoken or the dive fails.
+	progress string
+	done     string
 	// unsourced is said instead of a research figure that names no source;
 	// empty falls back to English.
 	unsourced string
@@ -47,14 +54,85 @@ type phrases struct {
 	oneOnOneEnter, oneOnOneLeave string
 	// pausedAck is the one line she says when asked to pause (pause.go).
 	pausedAck string
+	// modeAutoAck confirms "go back to automatic mode" (mode.go); forcing a
+	// 1:1 or group reuses oneOnOneEnter/oneOnOneLeave.
+	modeAutoAck string
 	// rateLimited is said when the meetings model refuses the call because
 	// its account-wide rate limit is spent (no answer can be made up): the
 	// truthful line instead of the generic unsure one (fallback.go).
 	rateLimited string
+	// modelDown is said when the model cannot be reached (a provider error,
+	// a transport outage): the truthful line, never "I'm not sure".
+	modelDown string
+	// modelTimeout is said when the model call ran past its deadline.
+	modelTimeout string
+	// truncated is said when the model answered with nothing usable.
+	truncated string
+	// sttDown is the one-line notice when transcription stopped mid-meeting.
+	sttDown string
+	// ttsChat is the short note when a spoken answer had to be posted in
+	// chat instead (empty falls back to English).
+	ttsChat string
 	// goodbye is the one light line for a farewell in a 1:1 meeting
 	// (chitchat.go). Empty falls back to English.
 	goodbye string
 }
+
+// rateLimitedLine is the rate-limit line, in the persona's language.
+func (p phrases) rateLimitedLine() string {
+	if p.rateLimited != "" {
+		return p.rateLimited
+	}
+	return localized["en"].rateLimited
+}
+
+// modelTimeoutLine is the took-too-long line, in the persona's language.
+func (p phrases) modelTimeoutLine() string {
+	if p.modelTimeout != "" {
+		return p.modelTimeout
+	}
+	return localized["en"].modelTimeout
+}
+
+// modelDownLine is the can't-reach-the-model line, in the persona's language.
+func (p phrases) modelDownLine() string {
+	if p.modelDown != "" {
+		return p.modelDown
+	}
+	return localized["en"].modelDown
+}
+
+// truncatedLine is the no-usable-answer line, in the persona's language.
+func (p phrases) truncatedLine() string {
+	if p.truncated != "" {
+		return p.truncated
+	}
+	return localized["en"].truncated
+}
+
+// sttDownLine is the transcription-outage notice, in the persona's language.
+func (p phrases) sttDownLine() string {
+	if p.sttDown != "" {
+		return p.sttDown
+	}
+	return localized["en"].sttDown
+}
+
+// ttsChatLine is the spoken-to-chat note, in the persona's language.
+func (p phrases) ttsChatLine() string {
+	if p.ttsChat != "" {
+		return p.ttsChat
+	}
+	return localized["en"].ttsChat
+}
+
+// ChatFallbackLine is the short note a spoken answer carries when it had to
+// go to chat instead (the meeting's persona language, English otherwise).
+func ChatFallbackLine(lang string) string { return phrasesFor(lang).ttsChatLine() }
+
+// TranscribeNoticeLine is the once-per-meeting notice that transcription
+// stopped (the meeting's persona language, English otherwise).
+func TranscribeNoticeLine(lang string) string { return phrasesFor(lang).sttDownLine() }
 
 // goodbyeLine is the light farewell, in the persona's language.
 func (p phrases) goodbyeLine() string {
@@ -72,6 +150,37 @@ func (p phrases) unsourcedText() string {
 	return localized["en"].unsourced
 }
 
+// digInAt is the n-th short deep-dive acknowledgement; n wraps.
+func (p phrases) digInAt(n int) string {
+	if len(p.digIns) == 0 {
+		return localized["en"].digIns[0]
+	}
+	return p.digIns[(n%len(p.digIns)+len(p.digIns))%len(p.digIns)]
+}
+
+// progressText is the live chat indicator's line with dots (1 to 3).
+func (p phrases) progressText(dots int) string {
+	base := p.progress
+	if base == "" {
+		base = localized["en"].progress
+	}
+	if dots < 1 {
+		dots = 1
+	}
+	if dots > 3 {
+		dots = 3
+	}
+	return base + strings.Repeat(".", dots)
+}
+
+// doneText replaces the indicator when the answer is spoken or the dive fails.
+func (p phrases) doneText() string {
+	if p.done == "" {
+		return localized["en"].done
+	}
+	return p.done
+}
+
 // localized phrases by primary language subtag; English is the fallback.
 var localized = map[string]phrases{
 	"en": {
@@ -87,74 +196,112 @@ var localized = map[string]phrases{
 			"Hmm, let me look.",
 			"Good one - looking it up.",
 		},
-		digIn:         "I'll dig into that and report back.",
+		digIns:        []string{"Looking.", "On it.", "Checking."},
 		digged:        "I dug into %q: %s",
 		failed:        "I couldn't look that up: %s.",
-		still:         "Still looking into that; I'll report back as soon as I have it.",
+		still:         "Still looking.",
+		progress:      "Looking",
+		done:          "Done.",
 		unsourced:     "I'm not sure: what I found gave a number but no source for it, so I won't state it.",
 		oneOnOneEnter: "It's just us now - I'll respond directly.",
 		oneOnOneLeave: "Others have joined - say my name when you need me.",
 		pausedAck:     "Got it, I'm listening.",
+		modeAutoAck:   "Back to automatic mode.",
 		rateLimited:   "My model access is rate-limited for a few minutes, let me use what I have.",
+		modelDown:     "I can't reach the model right now - give me a minute and try again.",
+		modelTimeout:  "That took too long to look up - ask me again in a moment.",
+		truncated:     "I only got part of that - ask me again and I'll keep it short.",
+		sttDown:       "I've stopped getting the audio transcript, so type in chat if you need me.",
+		ttsChat:       "(I couldn't say this out loud, so here it is in chat.) ",
 		goodbye:       "Bye for now!",
 	},
 	"es": {
 		acks:          []string{"Déjame revisarlo.", "Un segundo.", "Lo averiguo.", "A ver."},
-		digIn:         "Lo investigo y les cuento.",
+		digIns:        []string{"Mirando.", "En eso.", "Revisando."},
 		digged:        "Investigué %q: %s",
 		failed:        "No pude investigarlo: %s.",
-		still:         "Sigo investigándolo; les cuento en cuanto lo tenga.",
+		still:         "Sigo mirando.",
+		progress:      "Mirando",
+		done:          "Listo.",
 		oneOnOneEnter: "Ya estamos solos; respondo directamente.",
 		oneOnOneLeave: "Se ha unido más gente; di mi nombre cuando me necesites.",
 		pausedAck:     "De acuerdo, estoy escuchando.",
+		modeAutoAck:   "Vuelvo al modo automático.",
 		rateLimited:   "Mi acceso al modelo está limitado por unos minutos; usaré lo que tengo.",
+		modelDown:     "No consigo llegar al modelo ahora mismo; dame un minuto e inténtalo de nuevo.",
+		modelTimeout:  "Tardó demasiado en buscarlo; pregúntame otra vez en un rato.",
+		truncated:     "Solo recibí parte de la respuesta; pregúntame de nuevo y seré breve.",
+		sttDown:       "He dejado de recibir la transcripción de audio; escríbeme en el chat si me necesitas.",
+		ttsChat:       "(No he podido decirlo en voz alta, así que lo pongo en el chat.) ",
 		goodbye:       "¡Hasta luego!",
 	},
 	"fr": {
 		acks:          []string{"Je vérifie.", "Un instant.", "Je vais voir.", "Voyons voir."},
-		digIn:         "Je creuse la question et je reviens vers vous.",
+		digIns:        []string{"Je regarde.", "Un instant.", "Je vérifie."},
 		digged:        "J'ai creusé %q : %s",
 		failed:        "Je n'ai pas pu faire la recherche : %s.",
-		still:         "Je cherche encore ; je reviens vers vous dès que j'ai la réponse.",
+		still:         "Je regarde encore.",
+		progress:      "Je regarde",
+		done:          "Terminé.",
 		oneOnOneEnter: "Nous sommes seuls maintenant ; je réponds directement.",
 		oneOnOneLeave: "D'autres personnes sont arrivées ; dites mon nom quand vous avez besoin de moi.",
 		pausedAck:     "C'est bon, j'écoute.",
+		modeAutoAck:   "De retour au mode automatique.",
 		rateLimited:   "Mon accès au modèle est limité pendant quelques minutes ; je vais utiliser ce que j'ai.",
+		modelDown:     "Je n'arrive pas à joindre le modèle pour l'instant ; redonnez-moi une minute et réessayez.",
+		modelTimeout:  "La recherche a pris trop de temps ; reposez la question dans un instant.",
+		truncated:     "Je n'ai reçu qu'une partie de la réponse ; reposez la question et je resterai brève.",
+		sttDown:       "Je ne reçois plus la transcription audio ; écrivez dans le chat si vous avez besoin de moi.",
+		ttsChat:       "(Je n'ai pas pu le dire à voix haute, donc je l'écris dans le chat.) ",
 		goodbye:       "À bientôt !",
 	},
 	"de": {
 		acks:          []string{"Ich schaue kurz nach.", "Einen Moment.", "Ich finde es heraus.", "Mal sehen."},
-		digIn:         "Ich recherchiere das und melde mich.",
+		digIns:        []string{"Ich schaue.", "Bin dran.", "Ich suche."},
 		digged:        "Ich habe zu %q recherchiert: %s",
 		failed:        "Ich konnte das nicht nachschlagen: %s.",
-		still:         "Ich recherchiere noch und melde mich, sobald ich es habe.",
+		still:         "Ich schaue noch.",
+		progress:      "Ich schaue",
+		done:          "Fertig.",
 		oneOnOneEnter: "Wir sind jetzt unter uns; ich antworte direkt.",
 		oneOnOneLeave: "Weitere Personen sind dazugekommen; sag meinen Namen, wenn du mich brauchst.",
 		pausedAck:     "Alles klar, ich höre zu.",
+		modeAutoAck:   "Zurück zum automatischen Modus.",
 		rateLimited:   "Mein Modellzugang ist für ein paar Minuten limitiert; ich nutze, was ich habe.",
+		modelDown:     "Ich erreiche das Modell gerade nicht; gib mir eine Minute und frag noch einmal.",
+		modelTimeout:  "Das hat zu lange gedauert; frag mich gleich noch einmal.",
+		truncated:     "Ich habe nur einen Teil bekommen; frag noch einmal und ich halte es kurz.",
+		sttDown:       "Ich bekomme das gesprochene Wort nicht mehr mit; schreib im Chat, wenn du mich brauchst.",
+		ttsChat:       "(Ich konnte das nicht laut sagen, deshalb steht es im Chat.) ",
 		goodbye:       "Bis bald!",
 	},
 	"pt": {
 		acks:          []string{"Deixa eu verificar.", "Só um instante.", "Vou descobrir.", "Vamos ver."},
-		digIn:         "Vou pesquisar e já volto com a resposta.",
+		digIns:        []string{"Olhando.", "Já vou.", "Verificando."},
 		digged:        "Pesquisei %q: %s",
 		failed:        "Não consegui pesquisar isso: %s.",
-		still:         "Ainda estou pesquisando; aviso assim que tiver a resposta.",
+		still:         "Ainda olhando.",
+		progress:      "Olhando",
+		done:          "Pronto.",
 		oneOnOneEnter: "Agora somos só nós; respondo diretamente.",
 		oneOnOneLeave: "Outras pessoas entraram; diga meu nome quando precisar de mim.",
 		pausedAck:     "Tudo bem, estou ouvindo.",
+		modeAutoAck:   "De volta ao modo automático.",
 		rateLimited:   "Meu acesso ao modelo está limitado por alguns minutos; vou usar o que tenho.",
 		goodbye:       "Até logo!",
 	},
 	"it": {
 		acks:          []string{"Controllo subito.", "Un attimo.", "Lo scopro.", "Vediamo."},
-		digIn:         "Approfondisco e vi faccio sapere.",
+		digIns:        []string{"Cerco.", "Subito.", "Controllo."},
 		digged:        "Ho approfondito %q: %s",
 		failed:        "Non sono riuscita a cercarlo: %s.",
-		still:         "Sto ancora cercando; vi faccio sapere appena ho la risposta.",
+		still:         "Sto ancora cercando.",
+		progress:      "Cerco",
+		done:          "Fatto.",
 		oneOnOneEnter: "Ora siamo solo noi; rispondo direttamente.",
 		oneOnOneLeave: "Sono arrivate altre persone; chiamami per nome quando ti servo.",
 		pausedAck:     "Va bene, sto ascoltando.",
+		modeAutoAck:   "Torno alla modalità automatica.",
 		rateLimited:   "Il mio accesso al modello ha un limite per qualche minuto; userò quello che ho.",
 		goodbye:       "A presto!",
 	},

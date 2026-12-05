@@ -7,6 +7,8 @@
     .hive-dialog-overlay { z-index: 20000; }
     .acmm-dialog-overlay { z-index: 10000; } /* JS toggles inline display flex/none */
     .acmm-dialog { padding: var(--sp-7); max-width: 600px; width: 92%; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow-y: auto; }
+    .acmm-hive-use { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border-radius: var(--r); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+    .acmm-hive-use-used { border-color: var(--green); color: var(--green); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); } /* modal panel recipe */
     .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
     .tabbed-modal-strip { flex:0 0 auto; }

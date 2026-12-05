@@ -17,23 +17,30 @@ import (
 // silence, a crash, or a guess stated as fact.
 
 func TestFallbackSuiteModelFailures(t *testing.T) {
+	ph := phrasesFor("en")
 	cases := []struct {
 		name string
 		llm  *fakeLLM
+		want string
 	}{
-		{"model error", &fakeLLM{reply: func(string, string) (string, error) { return "", errors.New("timeout") }}},
-		{"model timeout", &fakeLLM{reply: func(string, string) (string, error) { return "", context.DeadlineExceeded }}},
-		{"model not JSON", suiteAnswerLLM("I think it ships Friday")},
-		{"model empty JSON", suiteAnswerLLM(`{}`)},
-		{"model empty answer", suiteAnswerLLM(`{"answer":"   ","confidence":0.9}`)},
+		{"model error", &fakeLLM{reply: func(string, string) (string, error) { return "", errors.New("timeout") }}, ph.modelTimeout},
+		{"model timeout", &fakeLLM{reply: func(string, string) (string, error) { return "", context.DeadlineExceeded }}, ph.modelTimeout},
+		{"model not JSON", suiteAnswerLLM("I think it ships Friday"), ph.modelDown},
+		{"model empty JSON", suiteAnswerLLM(`{}`), ph.truncated},
+		{"model empty answer", suiteAnswerLLM(`{"answer":"   ","confidence":0.9}`), ph.truncated},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, testSettings(), c.llm)
 			r.e.Observe(Line{Who: "Bo", Text: "Betty, when does the release ship?"})
 			rep := r.reply()
-			if rep.Trigger != TriggerAddressed || rep.Text != fallbackUnsure {
-				t.Fatalf("a failed answer is an honest unsure reply, not silence: %+v", rep)
+			// A failed model call is never "I'm not sure": she says what
+			// happened, truthfully and briefly, and never stays silent.
+			if rep.Trigger != TriggerAddressed || rep.Text != c.want {
+				t.Fatalf("a failed answer says what happened, not unsure: %+v (want %q)", rep, c.want)
+			}
+			if rep.Text == fallbackUnsure || hasUnsurePhrase(rep.Text) {
+				t.Fatalf("a model failure must not blame her knowledge: %q", rep.Text)
 			}
 		})
 	}

@@ -60,6 +60,10 @@ type Reply struct {
 	StreamRest bool `json:"stream_rest,omitempty"`
 	// Question is the line the reply answers, when there is one.
 	Question string `json:"question,omitempty"`
+	// Mode is set on an explicit mode command's confirmation (mode.go): the
+	// sticky manual mode to persist (ModeOneOnOne, ModeGroup, ModeAuto). Auto
+	// transitions leave it empty.
+	Mode string `json:"mode,omitempty"`
 	// VoiceWanted records that the request was spoken or asked for a
 	// spoken answer (phase B).
 	VoiceWanted   bool     `json:"voice_wanted,omitempty"`
@@ -72,6 +76,13 @@ type Reply struct {
 	// query through the meeting's research path and to report back with
 	// FollowUp when it completes.
 	Research string `json:"research,omitempty"`
+	// AckOnly marks a deep-dive reply that is only the short "Looking."
+	// acknowledgement: the session lets the live chat progress line stand
+	// in for it, so the room sees one line that becomes the answer.
+	AckOnly bool `json:"ack_only,omitempty"`
+	// RID names the research item a follow-up reports, so the session can
+	// replace that dive's progress line with the answer.
+	RID string `json:"rid,omitempty"`
 	// Timing is the reply's stage timings (timing.go). Every reply has
 	// one: a model answer carries its stages, any other line when the
 	// request was heard (or the line produced) and its source.
@@ -317,6 +328,9 @@ type Engine struct {
 	// the session's queued say; set before Start by the live session. Nil
 	// disables streaming.
 	onSpeakStream func(context.Context, string) bool
+	// health is the model path's health for the live panel (health.go): the
+	// last failure's kind and when, updated from answer workers.
+	health healthState
 
 	startOnce sync.Once
 	closeOnce sync.Once
@@ -333,6 +347,9 @@ type Engine struct {
 	lastPost time.Time
 	total    int
 	acks     int
+	// digs rotates the short deep-dive acknowledgements ("Looking."),
+	// like acks.
+	digs int
 	// earlyAck is when each speaker was acknowledged from a partial
 	// transcript; their final line then gets no second ack.
 	earlyAck map[string]time.Time
@@ -355,6 +372,10 @@ type Engine struct {
 	roster       map[string]bool
 	oneOnOne     bool
 	modeSwitchAt time.Time
+	// manualMode is a sticky explicit mode command (mode.go): ModeOneOnOne or
+	// ModeGroup while the user keeps it, empty in automatic mode. It outranks
+	// the participant count and is persisted by the live session.
+	manualMode string
 	// weather is the pending weather question waiting for its place
 	// (direct_weather.go).
 	weather weatherSlot
@@ -363,6 +384,10 @@ type Engine struct {
 	// that Carmel, New York") is answered for the same place
 	// (direct_weather.go).
 	weatherThread weatherThread
+	// travel is the pair of places of the distance exchange in progress,
+	// so "yeah, and how long by car" is answered for the same pair
+	// (direct_distance.go).
+	travel travelThread
 	// design is the meeting's design conversation: its recent turns and
 	// running notes (design.go).
 	design designState
@@ -527,7 +552,7 @@ func (e *Engine) Skip(text string) bool {
 	if _, ok := e.actionAddress(text); ok {
 		return true
 	}
-	if e.parsePause(text) || e.parseResume(text) {
+	if e.parsePause(text) || e.parseResume(text) || parseModeCommand(text) != "" {
 		return true
 	}
 	return e.leave.Match(text) || e.match.Match(text, false).Addressed
@@ -586,6 +611,17 @@ type ResearchResult struct {
 // result, so a summary it flagged as truncated is classified as such without
 // relying on the summary's text.
 func (e *Engine) FollowUpResult(query string, res ResearchResult, voice bool, latency time.Duration) {
+	e.followUpResult("", query, res, voice, latency)
+}
+
+// FollowUpResultFor is FollowUpResult for a named deep dive: the reply
+// carries the RID, so the session can replace that dive's live progress
+// line with the answer instead of posting a second line.
+func (e *Engine) FollowUpResultFor(rid, query string, res ResearchResult, voice bool, latency time.Duration) {
+	e.followUpResult(rid, query, res, voice, latency)
+}
+
+func (e *Engine) followUpResult(rid, query string, res ResearchResult, voice bool, latency time.Duration) {
 	summary := res.Summary
 	// A research follow-up that carried no usable answer is a gap of its
 	// own: a truncated summary is a pipeline defect, a "found nothing"
@@ -624,7 +660,7 @@ func (e *Engine) FollowUpResult(query string, res ResearchResult, voice bool, la
 			return
 		}
 		select {
-		case e.out <- Reply{Kind: kind, Text: text, Trigger: TriggerFollowUp, Question: query, VoiceWanted: voice,
+		case e.out <- Reply{Kind: kind, Text: text, Trigger: TriggerFollowUp, Question: query, VoiceWanted: voice, RID: rid,
 			Timing: &Timing{HeardAt: e.d.Now(), Source: SourceResearch}}:
 		case <-ctx.Done():
 		}
@@ -654,10 +690,32 @@ func shortReason(reason string) string {
 	return strings.TrimRight(clip(strings.TrimSpace(reason), maxFailReason), ". …")
 }
 
-// ResearchProgressText is the one progress note for a deep dive that runs
-// long.
+// ResearchProgressText is the short spoken progress note for a deep dive
+// that runs long.
 func (e *Engine) ResearchProgressText() string {
 	return phrasesFor(e.s.Persona.Language).still
+}
+
+// ProgressText is the live chat indicator's line with dots (1 to 3): the
+// session edits one "Looking." line while the research runs, then the
+// answer replaces it.
+func (e *Engine) ProgressText(dots int) string {
+	return phrasesFor(e.s.Persona.Language).progressText(dots)
+}
+
+// ProgressDoneText replaces the indicator when the answer is spoken or the
+// dive fails.
+func (e *Engine) ProgressDoneText() string {
+	return phrasesFor(e.s.Persona.Language).doneText()
+}
+
+// digIn is the next short deep-dive acknowledgement, rotating through the
+// persona language's list.
+func (e *Engine) digIn() string {
+	p := phrasesFor(e.s.Persona.Language)
+	line := p.digInAt(e.digs)
+	e.digs++
+	return line
 }
 
 // maxFailReason bounds the reason quoted in a failure notice.
