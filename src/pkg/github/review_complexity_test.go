@@ -1,6 +1,9 @@
 package github
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"fmt"
 	"log/slog"
@@ -175,6 +178,58 @@ func TestMeasureReviewComplexityRenameAndFetchErrors(t *testing.T) {
 				if d != nil {
 					t.Fatalf("delta = %+v, want nil on a failed read", d)
 				}
+			}
+		})
+	}
+}
+
+// With static analysis on, both trees are downloaded and a renamed file is
+// still compared with its old path; a missing tree abandons the measurement.
+func TestMeasureReviewComplexityStaticAnalysisTrees(t *testing.T) {
+	// No analyzer binaries: only the tree handling is under test.
+	t.Setenv("PATH", t.TempDir())
+	src := "package a\n\nfunc F() {}\n"
+	archive := func(name string) []byte {
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(zw)
+		_ = tw.WriteHeader(&tar.Header{Name: "o-r-sha/", Typeflag: tar.TypeDir, Mode: 0o755})
+		_ = tw.WriteHeader(&tar.Header{Name: "o-r-sha/" + name, Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(src))})
+		_, _ = tw.Write([]byte(src))
+		_ = tw.Close()
+		_ = zw.Close()
+		return buf.Bytes()
+	}
+	for name, missing := range map[string]string{"both": "", "no base": "base1", "no head": "h1"} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.Contains(r.URL.Path, "/pulls/"):
+					fmt.Fprint(w, `{"number":7,"base":{"sha":"base1"}}`)
+				case strings.Contains(r.URL.Path, "/compare/"):
+					fmt.Fprint(w, `{"merge_base_commit":{"sha":"base1"},"files":[{"filename":"new.go","previous_filename":"old.go"}]}`)
+				case missing != "" && strings.HasSuffix(r.URL.Path, "/tarball/"+missing):
+					w.WriteHeader(http.StatusNotFound)
+				case strings.HasSuffix(r.URL.Path, "/tarball/base1"):
+					_, _ = w.Write(archive("old.go"))
+				default:
+					_, _ = w.Write(archive("new.go"))
+				}
+			}))
+			defer srv.Close()
+			api := gh.NewClient(nil)
+			api.BaseURL, _ = url.Parse(srv.URL + "/")
+			c := &Client{client: api, logger: slog.New(slog.DiscardHandler)}
+
+			d, _ := c.measureReviewComplexity("o/r", 7, "h1", true)
+			if missing != "" {
+				if d != nil {
+					t.Fatalf("delta = %+v, want nil without both trees", d)
+				}
+				return
+			}
+			if d == nil || d.BaseMaxCyclo != 1 || d.HeadMaxCyclo != 1 {
+				t.Fatalf("delta = %+v, want both sides measured", d)
 			}
 		})
 	}

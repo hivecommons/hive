@@ -2,6 +2,7 @@ package complexity
 
 import (
 	"context"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -166,6 +167,37 @@ func TestUntrustedToolEnvWithholdsHostEnvironment(t *testing.T) {
 	for _, want := range []string{"\nHOME=" + home + "\n", "\nGOPROXY=https://proxy.example\n", "\nGOWORK=off\n"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("environment missing %q", want)
+		}
+	}
+}
+
+// UntrustedAnalyzers runs the same tools as DefaultAnalyzers, and its
+// environment falls back to default Go paths under the host's HOME, never
+// under the empty one.
+func TestUntrustedAnalyzers(t *testing.T) {
+	host := t.TempDir()
+	t.Setenv("HOME", host)
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("GOPATH", "")
+	t.Setenv("GOMODCACHE", "")
+	t.Setenv("GOCACHE", "")
+	home := t.TempDir()
+	env := strings.Join(untrustedToolEnv(home), "\n")
+	if want := "GOPATH=" + filepath.Join(host, "go"); !strings.Contains(env, want) {
+		t.Errorf("environment missing %q:\n%s", want, env)
+	}
+
+	analyzers := UntrustedAnalyzers(home)
+	if len(analyzers) != len(DefaultAnalyzers()) {
+		t.Fatalf("analyzers = %d, want %d", len(analyzers), len(DefaultAnalyzers()))
+	}
+	for i, a := range analyzers {
+		if a.Tool != DefaultAnalyzers()[i].Tool {
+			t.Errorf("tool %d = %q", i, a.Tool)
+		}
+		// A checkout without a go.mod (or a missing binary) is an error.
+		if _, err := a.Run(context.Background(), t.TempDir()); err == nil {
+			t.Errorf("%s: want an error on an empty checkout", a.Tool)
 		}
 	}
 }
