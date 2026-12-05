@@ -52,6 +52,19 @@ const (
 	// question must add to be recorded as a decision ("Yes, both paths" is
 	// too thin to be a decision on its own).
 	minDesignConfirmationWords = 3
+	// designDecisionPrefix marks a note captured as a decision the person
+	// made, from their own answer rather than the model's summary. The
+	// summary states every decision note first, then anything still open
+	// (hivecommons/hive#21470: the battery's summary carried one open
+	// question and no decision).
+	designDecisionPrefix = "Decision: "
+	// designOpenPrefix marks a note recording something the discussion has
+	// not settled yet.
+	designOpenPrefix = "Open question:"
+	// minDesignStatementWords is the least an answer to her question must
+	// have to be recorded as a decision when it is not a confirmation or an
+	// option pick ("yes" alone decides nothing worth recording).
+	minDesignStatementWords = 2
 )
 
 // designState is the meeting's design conversation: its recent lines and
@@ -255,6 +268,41 @@ func designConfirmation(text string) (rest string, ok bool) {
 	return "", false
 }
 
+// designOrdinals are the words that pick one of the options she laid out
+// ("B", "the second one, slash first").
+var designOrdinals = map[string]bool{
+	"first": true, "second": true, "third": true, "fourth": true, "last": true,
+	"1st": true, "2nd": true, "3rd": true, "4th": true,
+	"1": true, "2": true, "3": true, "4": true,
+}
+
+// designOptionPick reports whether text picks one of the options she
+// offered, and returns the pick in the person's own words. A short line
+// naming a letter ("B", "option B", "B please") or an ordinal ("the second
+// one, slash first") is a decision, whether or not it repeats her keywords.
+func designOptionPick(text string) (pick string, ok bool) {
+	t := strings.TrimSpace(text)
+	w := words(t)
+	if len(w) == 0 {
+		return "", false
+	}
+	// A bare letter pick, only in a short line so a word that happens to be
+	// one letter ("a") elsewhere is not read as an option.
+	if len(w) <= 3 {
+		for _, x := range w {
+			if len(x) == 1 && x[0] >= 'a' && x[0] <= 'd' {
+				return strings.ToUpper(x), true
+			}
+		}
+	}
+	for _, x := range w {
+		if designOrdinals[x] {
+			return t, true
+		}
+	}
+	return "", false
+}
+
 // designRecall reports whether a request asks for the agreed design back.
 func designRecall(text string) bool {
 	low := strings.ToLower(text)
@@ -290,29 +338,77 @@ func (e *Engine) designPromptNote() string {
 	return b.String()
 }
 
-// designSummary is the agreed design in the persona's voice, from the
-// running notes: the deterministic answer to "summarize what we agreed",
-// so it never depends on a lookup that has nothing to find. Every note is
-// stated and the text ends on a whole sentence (the battery's summary cut
-// at "... chat-message claims need." after two notes).
-func (e *Engine) designSummary(voice bool) string {
+// designSummaryText is the agreed design from the running notes: the
+// deterministic answer to "summarize what we agreed", so it never depends
+// on a lookup that has nothing to find. Decisions come first, each stated
+// as a whole sentence, then the rest of the discussion, then what is still
+// open: the battery's summary carried one open question and none of the
+// four decisions the meeting had made (hivecommons/hive#21470).
+func (e *Engine) designSummaryText() string {
+	return clipSummary(e.designSummaryBody(), maxDesignSummarySentences, maxDesignSummaryChars)
+}
+
+// designSummaryVoice is the spoken form of the summary: the same order
+// (decisions first), clipped to whole sentences inside the spoken caps. The
+// session posts the full text in chat beside it, so the rest is genuinely
+// in chat when it says so.
+func (e *Engine) designSummaryVoice() string {
+	return clipSummary(speakable(e.designSummaryBody()), VoiceMaxSentences, VoiceMaxChars)
+}
+
+// designSummaryBody is every note as a sentence, decisions first, then the
+// rest of the discussion, then what is still open.
+func (e *Engine) designSummaryBody() string {
+	decisions, statements, open := e.design.designSummaryGroups()
 	var b strings.Builder
 	b.WriteString("Here's the design so far: ")
-	for i, n := range e.design.notes {
-		n = ensureSentence(n)
-		if n == "" {
-			continue
+	first := true
+	for _, group := range [][]string{decisions, statements, open} {
+		for _, n := range group {
+			n = ensureSentence(n)
+			if n == "" {
+				continue
+			}
+			if !first {
+				b.WriteString(" ")
+			}
+			b.WriteString(n)
+			first = false
 		}
-		if i > 0 && b.Len() > 0 {
-			b.WriteString(" ")
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// designSummaryGroups splits the running notes into decisions, other
+// statements and open questions, each in the order it was recorded.
+func (e *designState) designSummaryGroups() (decisions, statements, open []string) {
+	for _, n := range e.notes {
+		switch {
+		case designIsDecision(n):
+			decisions = append(decisions, n)
+		case designIsOpen(n):
+			open = append(open, n)
+		default:
+			statements = append(statements, n)
 		}
-		b.WriteString(n)
 	}
-	text := strings.TrimSpace(b.String())
-	if voice {
-		return clipSummary(speakable(text), VoiceMaxSentences, VoiceMaxChars)
+	return decisions, statements, open
+}
+
+// designIsDecision reports whether a note records a decision the person
+// made.
+func designIsDecision(note string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(note)), strings.ToLower(designDecisionPrefix))
+}
+
+// designIsOpen reports whether a note records something still open: her
+// model notes prefix it, and a note ending in a question is open too.
+func designIsOpen(note string) bool {
+	n := strings.TrimSpace(note)
+	if strings.HasPrefix(strings.ToLower(n), strings.ToLower(designOpenPrefix)) {
+		return true
 	}
-	return clipSummary(text, maxDesignSummarySentences, maxDesignSummaryChars)
+	return strings.HasSuffix(n, "?")
 }
 
 // ensureSentence closes a note that has no terminal punctuation with a
@@ -371,13 +467,14 @@ func clipSummary(text string, maxSentences, maxChars int) string {
 func (e *Engine) designNoAnswer(now time.Time) string {
 	e.design.activeAt = now
 	if e.design.hasNotes() {
-		return e.designSummary(false)
+		return e.designSummaryText()
 	}
 	return "I don't have an answer from a model right now, but I can still help: tell me the constraints and I'll lay out the options."
 }
 
 // recordDesignTurn updates the running design notes after a design answer:
-// the model's own note when it gave one, else the turn as a short Q/A line.
+// the decision the person made this turn (in their own words), then the
+// model's own note when it gave one, else the turn as a short Q/A line.
 func (e *Engine) recordDesignTurn(p *pending, a answered, text string, now time.Time) {
 	if !p.design {
 		return
@@ -387,11 +484,14 @@ func (e *Engine) recordDesignTurn(p *pending, a answered, text string, now time.
 		// A failed turn records no design note.
 		return
 	}
-	// A confirmation of her question is a decision the person made, whether
-	// or not the model also wrote a note: it is recorded first, in their
-	// words, so a later summary names it.
-	if rest, ok := designConfirmation(p.line.Text); ok && len(words(rest)) >= minDesignConfirmationWords {
-		e.design.addNote("Decision: " + rest)
+	// A decision the person made this turn is recorded in their words,
+	// whether or not the model also wrote a note, so a later summary names
+	// it. It is a confirmation of what she proposed, a pick among the
+	// options she laid out, or a statement answering the question she just
+	// asked (hivecommons/hive#21470: "Yes, they should be able to claim
+	// from a slash command and from a chat message" was lost).
+	if d := designDecisionFrom(p); d != "" {
+		e.design.addNote(designDecisionPrefix + d)
 	}
 	if n := strings.TrimSpace(a.ans.DesignNotes); n != "" {
 		e.design.addNote(n)
@@ -405,6 +505,54 @@ func (e *Engine) recordDesignTurn(p *pending, a answered, text string, now time.
 		q = strings.TrimSpace(p.line.Text)
 	}
 	e.design.addNote(fmt.Sprintf("%s: %s", trimDesignNote(q, maxDesignNoteRunes/3), text))
+}
+
+// designDecisionFrom is the decision the person made this turn, in their
+// own words, or "" when the turn decided nothing. A confirmation of her
+// proposal, a pick among her options, or a statement that answers the
+// question she just asked is a decision even when it repeats none of her
+// keywords.
+func designDecisionFrom(p *pending) string {
+	text := designAnswerText(p)
+	if rest, ok := designConfirmation(text); ok && len(words(rest)) >= minDesignConfirmationWords {
+		return rest
+	}
+	if IsQuestion(text) {
+		return ""
+	}
+	if pick, ok := designOptionPick(text); ok {
+		if len(words(pick)) == 1 {
+			return "picked " + pick
+		}
+		return pick
+	}
+	if p.answerToQuestion && len(words(text)) >= minDesignStatementWords {
+		return text
+	}
+	return ""
+}
+
+// designAnswerText is the person's answer in their own words, with the name
+// she was addressed by dropped and the line's punctuation kept ("Betty, the
+// second one, slash first" is the same pick as "the second one, slash
+// first").
+func designAnswerText(p *pending) string {
+	raw := strings.TrimSpace(p.line.Text)
+	rest := strings.TrimSpace(p.trig.Rest)
+	if rest == "" {
+		return raw
+	}
+	same := func(a, b string) bool {
+		return strings.EqualFold(strings.Join(words(a), " "), strings.Join(words(b), " "))
+	}
+	// Drop a single-word address prefix ("Betty, ").
+	if i := strings.Index(raw, ","); i > 0 && len(words(raw[:i])) == 1 && same(raw[i+1:], rest) {
+		return strings.TrimSpace(raw[i+1:])
+	}
+	if same(raw, rest) {
+		return raw
+	}
+	return rest
 }
 
 // designDraftLeads are the request verbs that, opening an addressed
