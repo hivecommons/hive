@@ -80,8 +80,10 @@ type WallModelStats struct {
 	// ended as they did, from data the run log already holds. Scenarios uses
 	// deriveScenario's closed vocabulary — the same keys as run-stats'
 	// backends[].scenarios — and sums to Runs. FailureKinds splits the runs
-	// behind FailureRate (outcome "failed" only) and sums to that count;
-	// abandonments stay out of it exactly as they stay out of FailureRate.
+	// of outcome "failed"; FailureRate counts only its task and unspecified
+	// runs, since an environment failure is the contributor's runtime or AI
+	// account refusing the run, not the model failing (#21751). Abandonments
+	// stay out of both.
 	Abandoned    int                   `json:"abandoned"`
 	Scenarios    map[string]int        `json:"scenarios"`
 	FailureKinds WallModelFailureKinds `json:"failure_kinds"`
@@ -131,6 +133,19 @@ func (m *WallModelStats) addRunCause(rec TaskRunRecord) {
 			m.FailureKinds.Unspecified++
 		}
 	}
+}
+
+// taskRunEnvironmentFailure reports whether rec is a failed run its
+// contributor's own runtime refused, classified as addRunCause does.
+func taskRunEnvironmentFailure(rec TaskRunRecord) bool {
+	if rec.Outcome != outcomeFailed {
+		return false
+	}
+	sc := rec.Scenario
+	if sc == "" {
+		sc = deriveScenario(rec.Outcome, rec.CompletionSignal, rec.FailureKind, rec.AbandonCause)
+	}
+	return sc == scenarioEnvFailure
 }
 
 type wallContext struct {
@@ -680,7 +695,7 @@ func readTaskRunModelStats(path string, window time.Duration) (map[string]WallMo
 		if rec.PRVerified {
 			a.verified++
 		}
-		if rec.Outcome == outcomeFailed {
+		if rec.Outcome == outcomeFailed && !taskRunEnvironmentFailure(rec) {
 			a.failed++
 		}
 	}

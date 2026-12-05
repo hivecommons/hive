@@ -655,7 +655,8 @@ var relayCLICredentialFailures = []string{
 // failure_kind "environment", or reason shows its agent CLI could not
 // authenticate or has exhausted its organization's monthly spend limit.
 // The relay may send no kind for these failures, hence the reason match.
-// The answer only picks a log level; it never touches retries or cooldowns.
+// The answer picks a log level and the run record's failure kind
+// (recordedTaskFailureKind); it never touches retries or cooldowns.
 func relayEnvironmentFailure(msg WSMessage, reason string) bool {
 	if NormalizeTaskFailureKind(msg.FailureKind) == TaskFailureKindEnvironment {
 		return true
@@ -673,6 +674,18 @@ func relayEnvironmentFailure(msg WSMessage, reason string) bool {
 		}
 	}
 	return false
+}
+
+// recordedTaskFailureKind is the failure kind a task_failed is recorded with.
+// A relay that sent no usable kind but whose reason shows its own AI account
+// refused the run (spend limit, login) is recorded as environment, so model
+// stats do not charge the account's refusal to the model (#21751).
+func recordedTaskFailureKind(msg WSMessage) string {
+	kind := NormalizeTaskFailureKind(msg.FailureKind)
+	if kind == TaskFailureKindUnspecified && relayEnvironmentFailure(msg, relayFailureReason(msg)) {
+		return TaskFailureKindEnvironment
+	}
+	return kind
 }
 
 // beginFixWait registers a Nudge waiting to learn whether its dispatch is
