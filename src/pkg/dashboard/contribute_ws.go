@@ -2995,7 +2995,10 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 
 	if allowed, floor := h.checkEffortAllowed(msg.CLIBackend, msg.ReasoningEffort); !allowed {
 		reason := fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s)", msg.ReasoningEffort, floor)
-		if msg.ReasoningEffort == "" {
+		// "default" is the relay saying no effort was set and the backend
+		// runs at its own default (#21723): for the floor that is a missing
+		// effort, not an unrecognised level.
+		if msg.ReasoningEffort == "" || strings.EqualFold(strings.TrimSpace(msg.ReasoningEffort), "default") {
 			reason = fmt.Sprintf("No reasoning effort specified — this hive requires at least %q", floor)
 		} else if _, known := config.ReasoningEffortMeetsFloor(msg.CLIBackend, msg.ReasoningEffort, floor); !known {
 			reason = fmt.Sprintf("Reasoning effort %q is not recognised for backend %q — this hive requires at least %q", msg.ReasoningEffort, msg.CLIBackend, floor)
