@@ -228,6 +228,11 @@ func TestRetainTranscript(t *testing.T) {
 	if err != nil || path == "" {
 		t.Fatalf("RetainTranscript = %q, %v", path, err)
 	}
+	// Teardown removes the live workspace; the retained copy is then the one
+	// the dashboard finds.
+	if err := os.Remove(filepath.Join(ws, filepath.FromSlash(TranscriptRelPath))); err != nil {
+		t.Fatal(err)
+	}
 	if got, ok := LatestTranscript(root, agent); !ok || got != path {
 		t.Fatalf("LatestTranscript = %q, %v; want %q", got, ok, path)
 	}
