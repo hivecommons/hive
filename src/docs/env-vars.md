@@ -597,6 +597,8 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 | `HIVE_MEETINGS_LLM_RATE_LIMIT_COOLDOWN_S` | No | `300` | Seconds the primary backend is passed over after a rate-limit failure that named no reset time. |
 | `HIVE_MEETINGS_LLM_TIMEOUT_MS` | No | `2500` | Per-call model timeout. |
 | `HIVE_MEETINGS_LLM_MAX_IN_FLIGHT` | No | `4` | Concurrent model calls across all meetings. |
+| `HIVE_MEETINGS_LLM_FAST_MODEL` | No | none | Faster model for short spoken answers (`meetings.llm.fast_model`). The endpoint must serve it; unset keeps every answer on the normal model. |
+| `HIVE_MEETINGS_LLM_VOICE_MAX_TOKENS` | No | `160` | Reply token cap for a spoken answer (`meetings.llm.voice_max_tokens`), bounded by the two-sentence voice limits anyway. |
 
 ### Mail receiver (`hive-mx`)
 

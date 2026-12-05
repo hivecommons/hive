@@ -158,3 +158,68 @@ test('Governor PRs by model tooltip lists repos and weekly trend when present (#
 
   assert.ok(indexHtml.includes("${sliceDetail ? '\\n\\n' + sliceDetail : ''}"), 'tooltip appends the slice detail');
 });
+
+function reworkHarness(stored = {}) {
+  const vm = require('node:vm');
+  const columns = /const GOV_PR_REWORK_COLUMNS = \[[\s\S]*?\n    \];/.exec(indexHtml);
+  assert.ok(columns, 'index.html does not define GOV_PR_REWORK_COLUMNS');
+  const sandbox = {
+    escapeHtml: s => String(s),
+    formatFixTime: m => (m > 0 ? `${m}m` : '—'),
+    renderGovernorFromLastStatus: () => {},
+    localStorage: { getItem: k => stored[k] ?? null, setItem: (k, v) => { stored[k] = v; } },
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext([
+    columns[0],
+    ...['loadGovernorPRModelReworkSort', 'setGovernorPRModelReworkSort', 'governorPRModelReworkValues', 'governorPRModelReworkRows', 'governorPRModelReworkHeadHtml', 'governorPRModelReworkTableHtml'].map(extractFunction),
+    'let govPRModelReworkSort = loadGovernorPRModelReworkSort();',
+    'this.api = { sort: setGovernorPRModelReworkSort, rows: governorPRModelReworkRows, table: governorPRModelReworkTableHtml };',
+  ].join('\n'), sandbox);
+  return sandbox.api;
+}
+
+const reworkBucket = (model, sample, avg, worst) => ({
+  model,
+  backend: 'claude',
+  rework: { sample_prs: sample, avg_fix_attempts: avg, worst_fix_attempts: worst, median_time_to_merge_minutes: sample ? 10 : 0 },
+});
+const reworkData = {
+  buckets: [
+    reworkBucket('b-mid', 4, 0.5, 1),
+    reworkBucket('z-empty', 0, 0, 0),
+    reworkBucket('a-high', 3, 2, 4),
+    reworkBucket('c-mid-worse', 5, 0.5, 3),
+    reworkBucket('d-low', 2, 0.1, 1),
+  ],
+};
+const order = api => Array.from(api.rows(reworkData), b => b.model);
+
+test('PRs by model rework table sorts by fix attempts and reverses, sample 0 last (#21608)', () => {
+  const stored = {};
+  const api = reworkHarness(stored);
+  assert.deepEqual(order(api), ['b-mid', 'z-empty', 'a-high', 'c-mid-worse', 'd-low'], 'server order until a header is clicked');
+  api.sort('fix_attempts');
+  assert.deepEqual(order(api), ['a-high', 'c-mid-worse', 'b-mid', 'd-low', 'z-empty']);
+  api.sort('fix_attempts');
+  assert.deepEqual(order(api), ['d-low', 'b-mid', 'c-mid-worse', 'a-high', 'z-empty']);
+  api.sort('model');
+  assert.deepEqual(order(api), ['a-high', 'b-mid', 'c-mid-worse', 'd-low', 'z-empty']);
+  api.sort('model');
+  assert.deepEqual(order(api), ['d-low', 'c-mid-worse', 'b-mid', 'a-high', 'z-empty']);
+  assert.deepEqual(order(reworkHarness(stored)), order(api), 'the choice is remembered');
+});
+
+test('PRs by model rework table headers are buttons and sample 0 shows a dash (#21608)', () => {
+  const api = reworkHarness();
+  const html = api.table(reworkData);
+  for (const key of ['model', 'first_pass', 'review_rounds', 'fix_attempts', 'follow_up_commits', 'median_merge', 'sample']) {
+    assert.ok(html.includes(`data-action="setGovernorPRModelReworkSort" data-arg0="${key}"`), key);
+  }
+  assert.match(html, /keeps its own sort/);
+  const empty = /<tr>\s*<td>z-empty[\s\S]*?<\/tr>/.exec(html)[0];
+  assert.equal((empty.match(/<td>—<\/td>/g) || []).length, 5, empty);
+  assert.ok(!empty.includes('0%'), empty);
+  assert.match(empty, /<td>0<\/td>/, 'sample still reads 0');
+});

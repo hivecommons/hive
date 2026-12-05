@@ -1932,8 +1932,8 @@
        work — muted, never stale-tinted, read then close. */
     .ham-seg.active.ham-open-advisory { background: var(--surface-2); color: var(--muted); }
     .ham-seg.active.ham-open-advisory .ham-seg-t::before { content: 'ⓘ'; margin-right: var(--sp-1); }
-    /* Needs human (an Open issue only a person can move, such as one an agent
-       filed for outside help): calm attention tint, not red, and the later
+    /* Needs human (an Open issue only a person can move, such as one with
+       an owner-action blocker): calm attention tint, not red, and the later
        stages are not applicable rather than a stalled strip. */
     .ham-seg.active.ham-open-needs-human { background: color-mix(in srgb, var(--status-attention) 22%, var(--surface-2)); color: var(--text); }
     .ham-seg.active.ham-open-needs-human .ham-seg-t::before { content: '\1F64B'; margin-right: var(--sp-1); }
@@ -2958,6 +2958,10 @@
     .gov-pr-model-table th, .gov-pr-model-table td { padding:5px 6px; border-bottom:1px solid var(--border); text-align:right; font-variant-numeric:tabular-nums; }
     .gov-pr-model-table th:first-child, .gov-pr-model-table td:first-child { text-align:left; }
     .gov-pr-model-table th { color:var(--muted); font-size:0.64rem; text-transform:uppercase; letter-spacing:0.08em; }
+    .gov-pr-model-sort { appearance:none; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; text-transform:inherit; letter-spacing:inherit; text-align:inherit; white-space:normal; cursor:pointer; }
+    .gov-pr-model-sort:hover, .gov-pr-model-sort.active { color:var(--text); }
+    .gov-pr-model-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .gov-pr-model-sort-arrow { display:inline-block; margin-left:var(--sp-1); }
     .gov-pr-model-reworked { margin-top:var(--sp-5); padding-top:10px; border-top:1px solid var(--border); }
     .gov-pr-model-reworked-title { color:var(--amber); font-size:var(--fs-xs); font-weight:800; letter-spacing:0.1em; text-transform:uppercase; margin-bottom:var(--sp-3); }
     .gov-pr-model-reworked ol { margin:var(--sp-0); padding-left:18px; color:var(--muted); font-size:0.74rem; }
@@ -4757,6 +4761,10 @@
     .acmm-dialog { padding: var(--sp-7); max-width: 600px; width: 92%; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow-y: auto; }
     .acmm-hive-use { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border-radius: var(--r); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
     .acmm-hive-use-used { border-color: var(--green); color: var(--green); }
+    .acmm-recommend { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border-radius: var(--r); border: 1px solid var(--border); white-space: nowrap; }
+    .acmm-recommend-yes { border-color: var(--green); color: var(--green); }
+    .acmm-recommend-skip { color: var(--muted); }
+    .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); } /* modal panel recipe */
     .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
     .tabbed-modal-strip { flex:0 0 auto; }
@@ -18445,7 +18453,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_NEEDS_HUMAN_STAGES = [15, 45, 85, 90];
     const STAGE_TRACKER_NEEDS_HUMAN_AUTHOR_STAGES = [71, 72];
     const STAGE_TRACKER_NEEDS_HUMAN_MODS = ['needs-human', 'needs-decision', 'unauthorized'];
-    const STAGE_TRACKER_NEEDS_HUMAN_TIP = 'Only a person can move these: triage needed, needs decision, human author must act, human merge, a needs-human / hive-bot-lacks-permission pill, an issue filed for outside help, or a PR held for a maintainer by a hive gate';
+    const STAGE_TRACKER_NEEDS_HUMAN_TIP = 'Only a person can move these: triage needed, needs decision, human author must act, human merge, a needs-human / hive-bot-lacks-permission pill, or a PR held for a maintainer by a hive gate';
     const STAGE_TRACKER_ON_HOLD_TIP = 'Paused on purpose with a hold label — waiting on nobody; remove the hold to resume';
     // Label families a chip row is built from, in display order; other
     // labels follow when at least two items carry them.
@@ -18502,7 +18510,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (mods.indexOf('regressed') >= 0 && !stageTrackerRegressionHandled(item)) return 'Sent back';
       // Advisory (hivecommons/hive#15381): the chip is the headline.
       if (n === 0 && item.kind !== 'pr' && item.advisory && typeof item.advisory === 'object') return item.advisory.chip || 'Advisory · read & close';
-      // One state for a row a person must move (filed for help, gated by the hive).
+      // One state for a row a person must move (gated by the hive and the like).
       if (typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item)) return STAGE_TRACKER_NEEDS_HUMAN_WORD + ' · ' + String(item.needs_human_why.reason || '').trim();
       if (n === 0 && mods.indexOf('hold') >= 0) return 'Open · on hold' + (holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
       if (n === 0 && mods.indexOf('blocked') >= 0) return 'Open · blocked';
@@ -19811,7 +19819,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (state === 'active' && !detour && n > 0 && n < 80 && item.rebase && item.rebase.text && !(typeof stageTrackerTrain === 'function' && stageTrackerTrain(item))) word = String(item.rebase.text);
         if (state === 'active' && n === 30 && code && code.state === 'fixing') word = codeCaption;
         const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
-        // An issue a person must move (filed for help, held by a hive gate)
+        // An issue a person must move (held by a hive gate, for one)
         // reads "Needs human" in the Open column and shows the later stages
         // as not applicable, never as a stalled strip.
         const openNeedsHuman = n === 0 && state === 'active' && !detour && typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item);
@@ -23769,7 +23777,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // hold, …) never qualify a row. A held row is paused, not waiting.
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
-      // The server names every wait on a person (filed for help, a hive
+      // The server names every wait on a person (a hive
       // gate, a decision, an approval) in needs_human_why; it outranks a
       // hold the hive itself placed.
       if (item.needs_human_why && typeof item.needs_human_why === 'object') return true;
@@ -34943,6 +34951,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     let govPRModelsWindow = '7d';
     let govPRModelsSort = 'effectiveness';
+    let govPRModelReworkSort = loadGovernorPRModelReworkSort();
     let govPRModelsLoading = false;
     let govPRModelsData = null;
     let reviewerAccuracyLoading = false;
@@ -35168,6 +35177,108 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (cov.backend_unsupported_usd != null) gaps.push(`${fmtUSD(cov.backend_unsupported_usd)} from backends without a usage timeline`);
       return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced gov-pr-models-hive-cost">Hive review cost (hover a row) is an estimate over the ${escapeHtml(span)} of launch records${gaps.length ? '; not tied to any PR: ' + gaps.join(', ') : ''}. ${escapeHtml(cov.disclaimer || '')}</div>`;
     }
+    // Rework table sort. It is separate from the sort on the model rows above
+    // and is remembered per viewer. An empty key keeps the server's order.
+    const GOV_PR_REWORK_COLUMNS = [
+      ['model', 'Model'],
+      ['first_pass', 'First-pass'],
+      ['review_rounds', 'Review rounds'],
+      ['fix_attempts', 'Fix attempts'],
+      ['follow_up_commits', 'Follow-up commits'],
+      ['median_merge', 'Median merge'],
+      ['sample', 'Sample'],
+    ];
+
+    function loadGovernorPRModelReworkSort() {
+      try {
+        const [key, dir] = String(localStorage.getItem('hive-gov-pr-model-rework-sort') || '').split(':');
+        if (key && (dir === 'asc' || dir === 'desc')) return { key, dir };
+      } catch (_) { /* storage unavailable: use the server order */ }
+      return { key: '', dir: 'desc' };
+    }
+
+    // A new column sorts most to least first (Model A to Z); clicking the
+    // active column again flips the direction.
+    function setGovernorPRModelReworkSort(key) {
+      if (!GOV_PR_REWORK_COLUMNS.some(([k]) => k === key)) return;
+      govPRModelReworkSort = govPRModelReworkSort.key === key
+        ? { key, dir: govPRModelReworkSort.dir === 'desc' ? 'asc' : 'desc' }
+        : { key, dir: key === 'model' ? 'asc' : 'desc' };
+      try {
+        localStorage.setItem('hive-gov-pr-model-rework-sort', `${govPRModelReworkSort.key}:${govPRModelReworkSort.dir}`);
+      } catch (_) { /* storage unavailable: keep the choice for this page only */ }
+      renderGovernorFromLastStatus();
+      // The card re-renders from scratch; keep keyboard focus on the header.
+      if (typeof document !== 'undefined') document.querySelector(`.gov-pr-model-table .gov-pr-model-sort[data-arg0="${key}"]`)?.focus();
+    }
+    window.setGovernorPRModelReworkSort = setGovernorPRModelReworkSort;
+
+    // The values a column sorts on, compared in turn. Review rounds and fix
+    // attempts compare the average, then the worst. null means nothing to sort on.
+    function governorPRModelReworkValues(b, key) {
+      const rw = b?.rework || {};
+      const num = v => Number(v) || 0;
+      switch (key) {
+        case 'first_pass': return [num(rw.first_pass_merge_rate)];
+        case 'review_rounds': return [num(rw.avg_review_rounds), num(rw.worst_review_rounds)];
+        case 'fix_attempts': return [num(rw.avg_fix_attempts), num(rw.worst_fix_attempts)];
+        case 'follow_up_commits': return [num(rw.avg_follow_up_commits)];
+        case 'median_merge': return num(rw.median_time_to_merge_minutes) > 0 ? [num(rw.median_time_to_merge_minutes)] : null;
+        case 'sample': return [num(rw.sample_prs)];
+        default: return null;
+      }
+    }
+
+    // Rows with sample 0 go last in both directions, then rows with no value.
+    function governorPRModelReworkRows(data) {
+      const rows = [...(data?.buckets || [])];
+      const { key, dir } = govPRModelReworkSort;
+      if (!GOV_PR_REWORK_COLUMNS.some(([k]) => k === key)) return rows;
+      const sign = dir === 'asc' ? 1 : -1;
+      const byName = (a, b) => String(a.model || 'unknown').localeCompare(String(b.model || 'unknown')) || String(a.backend || '').localeCompare(String(b.backend || ''));
+      return rows.sort((a, b) => {
+        const aEmpty = !a.rework?.sample_prs, bEmpty = !b.rework?.sample_prs;
+        if (aEmpty !== bEmpty) return aEmpty ? 1 : -1;
+        if (key === 'model') return sign * byName(a, b);
+        const av = governorPRModelReworkValues(a, key), bv = governorPRModelReworkValues(b, key);
+        if ((av === null) !== (bv === null)) return av === null ? 1 : -1;
+        const diff = av ? av.map((v, i) => v - bv[i]).find(d => d !== 0) : 0;
+        return diff ? sign * diff : byName(a, b);
+      });
+    }
+
+    // Same accessible header button as the sortable column headers elsewhere on
+    // the card: a real button whose aria-label carries the sort state.
+    function governorPRModelReworkHeadHtml([key, label]) {
+      const active = govPRModelReworkSort.key === key;
+      const asc = govPRModelReworkSort.dir === 'asc';
+      const order = key === 'model' ? (asc ? 'A to Z' : 'Z to A') : (asc ? 'least to most' : 'most to least');
+      const ariaLabel = active ? `${label}, sorted ${order}. Activate to reverse.` : `Sort by ${label}`;
+      const arrow = active ? `<span class="gov-pr-model-sort-arrow" aria-hidden="true">${asc ? '▴' : '▾'}</span>` : '';
+      return `<th><button type="button" class="gov-pr-model-sort${active ? ' active' : ''}" data-action="setGovernorPRModelReworkSort" data-arg0="${key}" aria-label="${escapeHtml(ariaLabel)}">${label}${arrow}</button></th>`;
+    }
+
+    function governorPRModelReworkTableHtml(data) {
+      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Rework by model. Click a column to sort. This table keeps its own sort: the controls for the model rows above do not change it. Rows with sample 0 stay last.</div>
+      <table class="gov-pr-model-table" aria-label="PR rework by model">
+        <thead><tr>${GOV_PR_REWORK_COLUMNS.map(governorPRModelReworkHeadHtml).join('')}</tr></thead>
+        <tbody>${governorPRModelReworkRows(data).map(b => {
+          const rw = b.rework || {};
+          // Sample 0 means nothing was measured: show a dash, not a zero.
+          const measured = value => rw.sample_prs ? value() : '—';
+          return `<tr>
+            <td>${escapeHtml(b.model || 'unknown')}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
+            <td>${measured(() => `${((rw.first_pass_merge_rate || 0) * 100).toFixed(0)}%`)}</td>
+            <td>${measured(() => `${(rw.avg_review_rounds || 0).toFixed(1)} / ${rw.worst_review_rounds || 0}`)}</td>
+            <td>${measured(() => `${(rw.avg_fix_attempts || 0).toFixed(1)} / ${rw.worst_fix_attempts || 0}`)}</td>
+            <td>${measured(() => (rw.avg_follow_up_commits || 0).toFixed(1))}</td>
+            <td>${formatFixTime(rw.median_time_to_merge_minutes || 0)}</td>
+            <td>${rw.sample_prs || 0}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table>`;
+    }
+
     function renderGovernorPRModelsTile() {
       const data = govPRModelsData && govPRModelsData.window === govPRModelsWindow ? govPRModelsData : null;
       const total = data?.total || 0;
@@ -35228,21 +35339,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 <div class="gov-pr-model-share">${prs} · ${share.toFixed(1)}%</div>
               </div>${governorPRModelPRListHtml(b.model || 'unknown')}`;
             }).join('');
-      const reworkTable = data && total > 0 ? `<table class="gov-pr-model-table" aria-label="PR rework by model">
-        <thead><tr><th>Model</th><th>First-pass</th><th>Review rounds</th><th>Fix attempts</th><th>Follow-up commits</th><th>Median merge</th><th>Sample</th></tr></thead>
-        <tbody>${(data.buckets || []).map(b => {
-          const rw = b.rework || {};
-          return `<tr>
-            <td>${escapeHtml(b.model || 'unknown')}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
-            <td>${((rw.first_pass_merge_rate || 0) * 100).toFixed(0)}%</td>
-            <td>${(rw.avg_review_rounds || 0).toFixed(1)} / ${rw.worst_review_rounds || 0}</td>
-            <td>${(rw.avg_fix_attempts || 0).toFixed(1)} / ${rw.worst_fix_attempts || 0}</td>
-            <td>${(rw.avg_follow_up_commits || 0).toFixed(1)}</td>
-            <td>${formatFixTime(rw.median_time_to_merge_minutes || 0)}</td>
-            <td>${rw.sample_prs || 0}</td>
-          </tr>`;
-        }).join('')}</tbody>
-      </table>` : '';
+      const reworkTable = data && total > 0 ? governorPRModelReworkTableHtml(data) : '';
       const mostReworked = data && (data.most_reworked || []).length ? `<div class="gov-pr-model-reworked">
         <div class="gov-pr-model-reworked-title">Most reworked PRs</div>
         <ol>${(data.most_reworked || []).map(pr => {
@@ -53468,6 +53565,7 @@ function burnAreaChart() {
       if (/^unreachable$/.test(raw)) return 'Left: none of its replies could be delivered to the meeting, in chat or by voice.';
       if (/consent_undelivered/.test(raw)) return 'Left: the consent notice could not be delivered' + (m.consent_error ? ' (' + m.consent_error + ')' : '') + '.';
       if (/lobby_timeout/.test(raw)) return 'Nobody admitted hive from the lobby in time.';
+      if (/quorum_lost_meeting/.test(raw)) return m.resumable ? 'The meeting service lost this meeting; hive can rejoin it.' : 'The meeting service restarted and lost this meeting.';
       if (/platform_unavailable/.test(raw)) return 'This meeting platform is not available on this hive right now.';
       if (/invalid_argument/.test(raw)) return 'The meeting service did not accept this meeting link.';
       if (/upstream_error|Vexa|answered 5\d\d/.test(raw)) return 'The meeting service could not start the bot.';
@@ -53792,6 +53890,7 @@ function burnAreaChart() {
         case 'budget': meetingsRefreshLive(o.id); break;
         case 'dropped': meetingsRefreshLive(o.id); break;
         case 'reach': meetingsRefreshLive(o.id); break;
+        case 'health': meetingsRefreshLive(o.id); break;
         case 'spek': meetingsRefreshLive(o.id); break;
         default: break;
       }
@@ -53840,7 +53939,8 @@ function burnAreaChart() {
         (live.spek_mode ? '<p class="meetings-notice-line">Spektacular: ' + escapeHtml(live.spek_mode) + '</p>' : '');
       const ledger = meetingsLedgerText(_meetingsLedger);
       const sect = (label, body) => '<section class="meetings-section"><h4 class="section-label meetings-section-label">' + label + '</h4>' + body + '</section>';
-      const head = spek + meetingsBudgetHtml(_meetingsBudget[o.id]) + (ledger ? '<p class="meetings-hivewide">Hive-wide: ' + escapeHtml(ledger) + '</p>' : '') + meetingsReachHtml(live);
+      const health = (live.health && live.health.note) ? '<p class="meetings-notice-line">' + escapeHtml(live.health.note) + '</p>' : '';
+      const head = spek + health + meetingsBudgetHtml(_meetingsBudget[o.id]) + (ledger ? '<p class="meetings-hivewide">Hive-wide: ' + escapeHtml(ledger) + '</p>' : '') + meetingsReachHtml(live);
       host.innerHTML = (head ? '<div class="meetings-details-head">' + head + '</div>' : '') + '<div class="meetings-live">' +
         sect('Transcript' + (o.ws ? '' : ' (disconnected)'), '<div class="meetings-transcript">' + (lines || '<p class="meetings-empty">Waiting for the first words…</p>') + '</div>') +
         '<div class="meetings-side">' + sect('Notes', notesHtml) +
@@ -64166,6 +64266,26 @@ function burnAreaChart() {
         ' title="' + escapeHtml(c.hive_use_note || label) + '">' + label + '</span>';
     }
 
+    // acmmRecommendChip shows the advisory "hive recommends" verdict for a
+    // failing criterion (#21515): a tick or a cross, then the server's
+    // one-line reason. Advice only: it ticks and unticks nothing; the
+    // picker's "Apply recommendations" button is the only thing that does.
+    function acmmRecommendChip(c) {
+      if (c.recommend !== 'recommend' && c.recommend !== 'skip') return '';
+      const skip = c.recommend === 'skip';
+      return '<span class="acmm-recommend acmm-recommend-' + (skip ? 'skip' : 'yes') + '"' +
+        ' title="' + escapeHtml(c.recommend_reason || '') + '">hive recommends ' + (skip ? '✗' : '✓') + '</span>' +
+        (c.recommend_reason ? ' <span class="acmm-recommend-reason">' + escapeHtml(c.recommend_reason) + '</span>' : '');
+    }
+
+    // acmmRecommendRank orders the picker: recommended criteria the hive
+    // uses first, then other recommended ones, then the skips.
+    function acmmRecommendRank(c) {
+      if (c.recommend === 'skip') return 3;
+      if (c.hive_use === 'used') return 0;
+      return c.hive_use === 'other_tool' ? 1 : 2;
+    }
+
     function acmmCriterionRow(c, repoName) {
       const icon = c.passed ? '✅' : '❌';
       const tip = ACMM_CRITERION_TIPS[c.id] || '';
@@ -64305,6 +64425,15 @@ function burnAreaChart() {
       acmmUpdatePickCount();
     }
 
+    // acmmApplyRecommendations ticks what the hive recommends and unticks
+    // what it would skip (#21515). Only this click changes the selection.
+    function acmmApplyRecommendations() {
+      for (const box of document.querySelectorAll('input.acmm-pick')) {
+        box.checked = box.dataset.recommend !== 'skip';
+      }
+      acmmUpdatePickCount();
+    }
+
     function acmmUpdatePickCount() {
       const btn = document.getElementById('acmm-pick-create');
       if (!btn) return;
@@ -64322,6 +64451,8 @@ function burnAreaChart() {
       const active = acmmGetActiveData();
       const criteria = (active.criteria_results || active.CriteriaResults || []).filter(c => c.level === level && !c.passed);
       if (criteria.length === 0) return;
+      // Stable sort: the catalogue order holds within each rank (#21515).
+      criteria.sort((a, b) => acmmRecommendRank(a) - acmmRecommendRank(b));
       const repos = (_acmmEvalData.repo_results || []);
       const hasMultiRepo = repos.length > 1;
       const targetRepo = _acmmSelectedRepo || (repos.length === 1 ? repos[0].repo : null);
@@ -64342,16 +64473,17 @@ function burnAreaChart() {
           '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="all">Select all</button>' +
           '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="used">Only used by the hive</button>' +
           '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="no_informational">Exclude informational</button>' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmApplyRecommendations" title="Tick what the hive recommends and untick what it would skip">Apply recommendations</button>' +
           '</div>';
         html += '<div style="max-height:200px;overflow-y:auto;margin-bottom:var(--sp-5)">';
         for (const c of criteria) {
           const opened = _acmmOpenedIssues[(targetRepo || '') + ':' + c.id];
           if (opened) {
-            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0);color:var(--muted)">✅ ' + escapeHtml(c.name) + ' <a href="' + escapeHtml(opened.url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a> ' + acmmHiveUseChip(c) + '</div>';
+            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0);color:var(--muted)">✅ ' + escapeHtml(c.name) + ' <a href="' + escapeHtml(opened.url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a> ' + acmmHiveUseChip(c) + ' ' + acmmRecommendChip(c) + '</div>';
           } else {
             html += '<label style="display:block;font-size:0.78rem;padding:var(--sp-1) var(--sp-0)">' +
-              '<input type="checkbox" class="acmm-pick" checked value="' + escapeHtml(c.id) + '" data-hive-use="' + escapeHtml(c.hive_use || '') + '" data-change-action="acmmUpdatePickCount"> ' +
-              escapeHtml(c.name) + ' ' + acmmHiveUseChip(c) + '</label>';
+              '<input type="checkbox" class="acmm-pick" checked value="' + escapeHtml(c.id) + '" data-hive-use="' + escapeHtml(c.hive_use || '') + '" data-recommend="' + escapeHtml(c.recommend || '') + '" data-change-action="acmmUpdatePickCount"> ' +
+              escapeHtml(c.name) + ' ' + acmmHiveUseChip(c) + ' ' + acmmRecommendChip(c) + '</label>';
           }
         }
         html += '</div>';

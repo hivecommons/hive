@@ -107,6 +107,13 @@ type session struct {
 	heard []heardLine
 	// leaveTried is when leaving an unreachable meeting was last tried.
 	leaveTried time.Time
+	// Health signals (health.go): voiceOK and ttsFailing track the last
+	// spoken delivery, sawSegment/lastSegmentAt track transcription, and
+	// sttNoticed/sttNoticeSent gate the one-line transcription notice.
+	voiceOK, ttsFailing       bool
+	sawSegment                bool
+	lastSegmentAt             time.Time
+	sttNoticed, sttNoticeSent bool
 	// spekQueue keeps Spek's asks and chat offers in order while an ask is
 	// being restyled by the persona off the session goroutine; restyled
 	// carries the results back.
@@ -128,6 +135,13 @@ type session struct {
 	// participantsAt throttles the fetch.
 	participants   chan []meetings.Person
 	participantsAt time.Time
+
+	// ctx is the run loop's context: the deep dive progress animation
+	// stops with it, so no line is edited after the meeting ends
+	// (progress.go). progress maps a persona deep dive's RID to its live
+	// chat line.
+	ctx      context.Context
+	progress map[string]*researchProgress
 
 	updates  chan meetings.Update
 	signals  chan ResearchSignal
@@ -152,6 +166,7 @@ func (r *Runner) newSession(m meetings.Meeting, spek Spek) *session {
 		skipWake:     make(chan struct{}, 1),
 		outDone:      make(chan outDone, sessionInbox),
 		participants: make(chan []meetings.Person, 1),
+		progress:     map[string]*researchProgress{},
 		ended:        make(chan struct{}),
 		done:         make(chan struct{}),
 	}
@@ -220,6 +235,7 @@ func (s *session) save() {
 // run is the session goroutine.
 func (s *session) run(ctx context.Context) {
 	defer close(s.done)
+	s.ctx = ctx
 	lines := s.spek.Lines()
 	ending := false
 	if spekUnsupported(s.spek) {
@@ -251,6 +267,8 @@ func (s *session) run(ctx context.Context) {
 					s.checkDeepDives(ctx)
 					s.warmResearch(ctx)
 					s.refreshParticipants(ctx)
+					s.checkTranscribeSilence()
+					s.refreshHealth(ctx)
 				}
 				s.checkReach(ctx)
 			}
@@ -416,6 +434,9 @@ func (s *session) onUpdate(ctx context.Context, u meetings.Update) {
 	}
 	switch {
 	case ev.Type == meetings.EventSegment && ev.Final, ev.Type == meetings.EventChat:
+		if ev.Type == meetings.EventSegment {
+			s.noteSegment()
+		}
 	case ev.Type == meetings.EventSegment:
 		// A partial transcript only lets the persona acknowledge a
 		// request early; Spek and open asks wait for the final line.
@@ -799,6 +820,9 @@ func (s *session) dispatch(ctx context.Context, it *ResearchItem) {
 	it.Waiting = busy
 	s.r.registerKick(kick, s.id)
 	s.update(it, ResearchQueued, "")
+	// The live chat indicator starts with the research: one "Looking."
+	// line whose dots advance until the answer replaces it (progress.go).
+	s.startProgress(ctx, it)
 	if busy && it.Betty && s.persona != nil {
 		// Every research agent has work: the request waits its turn, and
 		// she says so rather than fail it or leave the room guessing.
@@ -874,7 +898,9 @@ func (s *session) onSignal(ctx context.Context, sig ResearchSignal) {
 				if it.HeardAt != nil {
 					latency = s.now().Sub(*it.HeardAt)
 				}
-				s.persona.FollowUpResult(it.Query, res, it.Voice, latency)
+				// The RID lets the session replace this dive's live
+				// progress line with the answer (progress.go).
+				s.persona.FollowUpResultFor(it.RID, it.Query, res, it.Voice, latency)
 			} else {
 				text := fmt.Sprintf("Research on %q: %s", it.Query, summary)
 				s.send(ctx, &line{rep: own(TriggerResearch, betty.KindChat, text, betty.SourceResearch), text: text})
@@ -986,6 +1012,22 @@ func (s *session) onPersonaReply(ctx context.Context, rep betty.Reply) {
 		// In the channel the question was asked in: spoken when it was
 		// spoken and the meeting can hear her, else chat.
 		s.followUpTiming(&rep)
+		if rep.RID != "" {
+			if s.progress[rep.RID] != nil {
+				if !voice && s.replaceProgress(ctx, rep.RID, text) {
+					// The live "Looking." line became the answer: no
+					// second line, and the reply is recorded as delivered
+					// so timing and the panel stay truthful.
+					s.record(rep, outcome{channel: betty.KindChat, text: text})
+					s.state.PersonaReplies++
+					s.save()
+					return
+				}
+				// A spoken answer (or an edit that did not land) means the
+				// line is left as "Done." and the answer goes out normally.
+				s.stopProgress(rep.RID)
+			}
+		}
 		s.sendReply(ctx, &line{rep: rep, text: text, voice: voice})
 		s.save()
 		return
@@ -1000,6 +1042,31 @@ func (s *session) onPersonaReply(ctx context.Context, rep betty.Reply) {
 		if rep.Question != "" && (rep.Trigger == betty.TriggerAddressed || rep.Trigger == betty.TriggerQuestion) {
 			s.queueSkip(rep.Asker, rep.Question, rep.Trigger == betty.TriggerAddressed)
 		}
+		s.save()
+		return
+	}
+	// A deep dive whose reply is only the short "Looking." ack: when the
+	// meeting has a live progress line (chat.post message id + chat.edit),
+	// that line stands in for the ack, so the room sees one line that
+	// becomes the answer rather than a line and an indicator.
+	if rep.AckOnly && strings.TrimSpace(rep.Research) != "" && !voice && s.progressCapable() {
+		s.cancelAcks()
+		// The model answer made the deep dive, so it is charged like any
+		// other persona reply even though its short ack is the live line.
+		s.account(ctx, intent{Type: intentPersona})
+		it := s.deepDive(ctx, rep, voice || rep.VoiceWanted)
+		if it != nil && it.Status != ResearchFailed && s.progress[it.RID] != nil {
+			s.save()
+			return
+		}
+		if it != nil && it.Status == ResearchFailed {
+			// The failure notice already went out; no "Looking." after it.
+			s.save()
+			return
+		}
+		// No live line (over the meeting's research cap, or the platform
+		// cannot edit): fall back to posting the short ack.
+		s.sendReply(ctx, &line{rep: rep, text: text, rate: rateAnswer})
 		s.save()
 		return
 	}
@@ -1033,10 +1100,10 @@ const bettyRIDPrefix = "betty-"
 // deepDive starts the persona's research on an addressed question through
 // the meeting's research path (same cap and approval as Spek's research),
 // marked betty=1.
-func (s *session) deepDive(ctx context.Context, rep betty.Reply, voice bool) {
+func (s *session) deepDive(ctx context.Context, rep betty.Reply, voice bool) *ResearchItem {
 	if s.state.BudgetDegraded {
 		s.drop("budget_degraded")
-		return
+		return nil
 	}
 	query := rep.Research
 	n := 1
@@ -1058,9 +1125,20 @@ func (s *session) deepDive(ctx context.Context, rep betty.Reply, voice bool) {
 	}
 	if overCap {
 		s.update(it, ResearchPendingApproval, "")
-		return
+		return it
 	}
 	s.dispatch(ctx, it)
+	return it
+}
+
+// progressCapable reports whether the meeting can post a line whose id it
+// knows and edit it later (Quorum's chat.post message_id and chat.edit).
+func (s *session) progressCapable() bool {
+	if _, ok := s.r.opts.Meetings.(ProgressPoster); !ok {
+		return false
+	}
+	_, ok := s.r.opts.Meetings.(ChatEditor)
+	return ok
 }
 
 // researchFailReason is the sayable cause of a dispatch failure: the
@@ -1086,6 +1164,9 @@ func (s *session) deepDiveFailed(ctx context.Context, it *ResearchItem, reason s
 		return
 	}
 	it.Posted = true
+	// The live line stops being an animation before the failure notice
+	// goes out; it is left as "Done." rather than a stale "Looking.".
+	s.stopProgress(it.RID)
 	s.sayLine(ctx, TriggerResearchFailed, it.Voice, s.persona.ResearchFailedText(reason))
 }
 
@@ -1121,7 +1202,12 @@ func (s *session) checkDeepDives(ctx context.Context) {
 			changed = true
 		case age >= s.r.opts.ResearchProgressAfter && !it.ProgressSent:
 			it.ProgressSent = true
-			s.sayLine(ctx, TriggerProgress, it.Voice, s.persona.ResearchProgressText())
+			// A voice question still gets the short spoken "Still
+			// looking."; a chat question already has the live indicator,
+			// so a second chat line would only add noise.
+			if it.Voice {
+				s.sayLine(ctx, TriggerProgress, true, s.persona.ResearchProgressText())
+			}
 			changed = true
 		}
 	}

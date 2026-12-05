@@ -26,6 +26,9 @@ const (
 	// SourceFixed: a stock line that needs no model: the intro, a hello,
 	// an acknowledgement, a queue note.
 	SourceFixed = "fixed"
+	// SourceDirect: answered from the hive's own clock or arithmetic, with
+	// no retrieval and no model call (direct_answer.go).
+	SourceDirect = "direct"
 )
 
 // Answer budgets: the time from hearing a request to having its answer.
@@ -54,6 +57,14 @@ type Timing struct {
 	BudgetMS int64  `json:"budget_ms"`
 	// OverBudget reports AnswerMS above BudgetMS.
 	OverBudget bool `json:"over_budget,omitempty"`
+	// PromptBytes is the size of the prompt the answer was asked with, and
+	// SnippetCount the context snippets it carried: what a slow prefill is
+	// paid for.
+	PromptBytes  int `json:"prompt_bytes,omitempty"`
+	SnippetCount int `json:"snippet_count,omitempty"`
+	// CacheHit reports that retrieval was served from the meeting's cache
+	// instead of the retrievers.
+	CacheHit bool `json:"cache_hit,omitempty"`
 }
 
 // stageTimes are a pending request's stage marks.
@@ -83,16 +94,21 @@ func since(a, b time.Time) int64 {
 // timing is p's stage timings for an answer ready at now.
 func (e *Engine) timing(p *pending, failed bool, now time.Time) *Timing {
 	t := &Timing{
-		HeardAt:    p.created,
-		EarlyAck:   p.stages.earlyAck,
-		RetrieveMS: since(p.created, p.stages.retrievedAt),
-		ModelMS:    since(p.stages.modelStart, p.stages.modelDone),
-		AnswerMS:   since(p.created, now),
+		HeardAt:      p.created,
+		EarlyAck:     p.stages.earlyAck,
+		RetrieveMS:   since(p.created, p.stages.retrievedAt),
+		ModelMS:      since(p.stages.modelStart, p.stages.modelDone),
+		AnswerMS:     since(p.created, now),
+		PromptBytes:  p.promptBytes,
+		SnippetCount: p.promptSnippets,
+		CacheHit:     p.cacheHit,
 	}
 	if !p.stages.earlyAck {
 		t.AckMS = since(p.created, p.stages.ackAt)
 	}
 	switch {
+	case p.direct != nil:
+		t.Source = SourceDirect
 	case failed:
 		t.Source = SourceFallback
 	case hasHiveStatus(p.snips):
@@ -105,8 +121,11 @@ func (e *Engine) timing(p *pending, failed bool, now time.Time) *Timing {
 		t.Source = SourceModel
 	}
 	budget := AnswerBudget
-	if t.Source == SourceHiveStatus {
+	switch t.Source {
+	case SourceHiveStatus:
 		budget = HiveStatusBudget
+	case SourceDirect:
+		budget = DirectBudget
 	}
 	t.BudgetMS = budget.Milliseconds()
 	t.OverBudget = t.AnswerMS > t.BudgetMS

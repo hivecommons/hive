@@ -33,8 +33,9 @@ ones to:
    reads to the agent as "this is the complete list".
 2. **Truncation must preserve the prioritization signal, not cut an arbitrary slice.**
    This holds today and is easy to assume backwards:
-   - Issues are sorted by actionable rank tier, then **oldest first** within each tier before any cap is applied
-     (`RankActionableIssues`, `src/pkg/github/client.go:5608-5622`, descending `AgeMinutes` within each tier).
+   - Issues are sorted by actionable rank tier, then (inside tier 0) by `governor.labels.priority_order`, then
+     **oldest first**, before any cap is applied
+     (`RankActionableIssues`, `src/pkg/github/client.go:5687-5705`, descending `AgeMinutes` as the final key).
    - PRs are sorted by **review class then oldest-first within class**
      (`SortPullRequestsForReview`, `src/pkg/github/review_priority.go:334`;
      fixes → refactors/docs → tests).

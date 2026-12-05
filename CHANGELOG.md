@@ -11,6 +11,55 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.448.0)
+
+### Added
+
+- In English Betty answers the clock, simple arithmetic and unit conversions without retrieval or the meetings model: those answers are spoken with `source: direct` in milliseconds and with no acknowledgement in front of them; model answers get a bounded prompt (at most 6 snippets, 1800 characters, duplicates dropped), an optional faster `meetings.llm.fast_model` with `meetings.llm.voice_max_tokens` for spoken replies, a 90 second per-meeting retrieval cache, and `live.persona_latency` now reports p95 beside the median, with `src/scripts/betty-latency-report.sh` reporting p50/p95 to the answer and to first audio.
+
+### Fixed
+
+- fix: tracker-header-geometry accepts deliberate titled ellipsis (#21607)
+- Betty: an addressed "what's the latest build on main?" goes to the hive's live status, and the speech-to-text "Maine" is read as the `main` branch in a request about a build, CI or branch (#21585).
+
+## 2026-12-05 (v5.447.1)
+
+### Fixed
+
+- A "Branch not protected" answer from the required-checks lookup is now cached for `HIVE_REQUIRED_CHECKS_FORBIDDEN_TTL` (default 1h), so ruleset-only repositories no longer spend a billed API call on it every pass. Classic protection added afterwards is seen once the entry expires; the hive's webhook does not subscribe to `branch_protection_rule`, so only a hook that an owner has set to deliver that event drops it earlier.
+- A fork PR parked at `stage/085-needs-decision` on a fork guard (`fork-guard:<checks>`) or a step the App may not take (`unauthorized:<step>`) now stays at 085 with the same reason on an unchanged head, instead of flipping to 060 or 072 each time another pass routed it by the red guarded check or the author's trust tier. A new push, a maintainer's action, the head going green, a red check the fork guard does not name, or author work other than red CI still moves it.
+
+## 2026-12-05 (v5.447.0)
+
+### Added
+
+- Meetings: Betty's deep-dive acknowledgement is now one short "Looking." (localized, with a few variants) instead of a long "I'll dig into that and report back" sentence, and while the research runs one chat line shows "Looking." with its dots advancing every 2 seconds, then becomes the answer (or is left as "Done." for a spoken answer or a failure). Platforms that cannot edit a posted line keep the static line, and a failed edit posts the answer normally.
+
+### Changed
+
+- Have the data janitor own the shared sandbox venv cache: evict least-recently-used entries above the configured entry/byte caps or after the cache retention, and never reap an entry a running kick is using.
+
+### Fixed
+
+- Meetings survive degraded speech, transcription and Quorum. A spoken answer whose synthesis or playback fails goes to chat with one short note that it did, and one-line transcription-outage notice goes out once per meeting when segments stop arriving after transcription had worked (never pretending the room is silent). Each live meeting now reports per-component health (model, speech, transcription, Quorum) with a plain-language note on the dashboard when anything is degraded. When a Quorum restart loses the meeting, hive rejoins the same platform meeting (bounded retries, one line to the room, new native id) and carries on; if the rejoin fails the record is marked `quorum_lost_meeting` and `resumable`, and the panel says hive can rejoin it.
+- Betty now says what actually happened when a meeting answer fails: a model rate limit, a timeout, a provider error (including the copilot-cli 403 and litellm 429 classes), a transport outage or a cut-off reply each gets its own short, localized line instead of the generic "I'm not sure", and a room question the model could not answer is answered that way in chat instead of being dropped silently. The lines reuse the gap loop's failure classes, so the improvement loop sees the same reason the room heard. A transient model failure gets one bounded retry with backoff (honouring `Retry-After`) around the configured primary/fallback chain, never past the answer's own deadline, so a spent budget still ends in the truthful line rather than silence.
+- Agents now close an issue they verified complete, including one filed in a different repository from where the fix landed, instead of parking it for a maintainer. The scanner and telemetry policies state the four conditions a close needs (the verifying PR is merged; the change is confirmed on the target repository's default branch; no open PR references the issue; no draft or RFC dependency is pending) and require exactly one summary comment that cites the PR, the default-branch evidence and why. For a synced copy such as `hivecommons/crux`, whose fix lands in hive's `src/crux` and is published through `crux-sync`, the copy's `.hive-sync` names the source repository and the synced `hive_sha`, and the close cites both; a bare PR number in the verification resolves against the source repository. A close now strips stale `has-open-pr`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`, `stage/stalled` and other `stage/*` labels while keeping provenance labels, so a finished issue no longer keeps contradictory state or receives repeated "verified complete, closing left to a maintainer" notes ([hivecommons/crux#175](https://github.com/hivecommons/crux/issues/175), [#21259](https://github.com/hivecommons/hive/pull/21259)).
+
+## 2026-12-05 (v5.446.0)
+
+### Added
+
+- Review evidence bundles now record an advisory complexity delta for each PR head: base vs head over the touched non-test Go files, with the change in max cyclomatic complexity, in functions over the threshold, the touched functions that newly cross it and, when `evidence.complexity.static_analysis` is on, the change in go vet / staticcheck warnings in those files. Reviewer and author kicks show the same numbers so both sides see what a change did to maintainability. It is information only: nothing gates or blocks on it, it follows the existing `evidence.complexity` switches, and it is measured in the background so a kick never waits on it ([#21516](https://github.com/hivecommons/hive/issues/21516), [#21519](https://github.com/hivecommons/hive/issues/21519), [#21523](https://github.com/hivecommons/hive/issues/21523)).
+
+### Fixed
+
+- Share one content-addressed Python `.venv` per repo+lockfile across sandboxed kicks, tear down a successful kick's workspace at kick end, and keep failed workspaces for a configurable debugging TTL, so per-kick trees no longer push `/data` over its file-count guard.
+- **Inception (spek) sessions now start with guidance.** A new session in the hive's spek workspace gets one queued Send from the hive, delivered only once the CLI is at its prompt (and dropped if it is not there by the queue deadline): it tells the agent to walk the person through spec (`spek-new`), plan (`spek-plan`) and handoff, not to implement in the session unless asked, where the spec and plan are kept (under `.spektacular/` on the session's `hive-session/<id>` branch), and that the session holds no hive GitHub credential, so `spektacular publish <name> --dry-run` previews the RFC while filing it or pushing needs the person's own login in the terminal. It is listed in the session's queue and can be cancelled there; sessions without a workspace and resumed sessions get nothing ([#21513](https://github.com/hivecommons/hive/issues/21513)).
+- Activity Monitor: a closed issue's struck-through title no longer collapses into a one-character-wide column that made the row hundreds of pixels tall; the title keeps a 12ch floor and truncates with an ellipsis (hivecommons/hive#21481).
+- Betty now answers a spoken follow-up to her own answer in a group even when it does not say her name, instead of silently dropping it: in rapid conference talk an un-named continuation such as "And what is the weather in Albany tomorrow?" fell to the quiet room-question path (no ack, and no answer when no non-public source matched) ([#21559](https://github.com/hivecommons/hive/issues/21559)). Distance questions are answered from the great-circle distance between two geocoded places, with a bounded driving estimate whose assumption is named, and a driving-time follow-up reuses the pair. A group farewell gets the fixed goodbye with no research ack, and a misheard place inside an active weather exchange ("Caramel, New York.") is repaired to the place in the thread instead of being ignored.
+- meetings: keep each Discord speaker their own identity - bump the bundled Quorum to v0.7.4 (per-connection voice groups; roster includes other bots)
+- Registering a self-hosted hive for a private repo the hub cannot see now shows a clickable link to the Hive GitHub App install page (`install_url` in the 403 body) and says to select the repo, and no longer suggests installing the App when this hub has no App key to check your role with ([#21552](https://github.com/hivecommons/hive/issues/21552), [#21544](https://github.com/hivecommons/hive/issues/21544)).
+
 ## 2026-12-05 (v5.445.0)
 
 ### Added

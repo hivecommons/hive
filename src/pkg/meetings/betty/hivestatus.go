@@ -145,6 +145,26 @@ var (
 	hiveNames = []string{"hive", "the repo", "this repo", "our repo"}
 )
 
+// hiveBuildWords name a build or its checks; hiveBranchWords name the
+// default branch. A build question needs one of each, so "what's the
+// latest build of Chrome" is not one. A hive name can stand in for the
+// branch only with one of hiveBuildStateWords, since "build" is also a verb
+// ("how the hive should build images").
+var (
+	hiveBuildWords = []string{
+		"build", "builds", "ci", "checks", "build status", "ci status", "tests passing", "tests failing",
+	}
+	hiveBranchWords = []string{
+		"on main", "of main", "for main", "in main", "main branch", "main green", "main red",
+		"main broken", "main is green", "main is red", "main is broken", "default branch",
+		"on master", "of master", "master branch", "on trunk", "on v5", "of v5",
+	}
+	hiveBuildStateWords = []string{
+		"status", "latest", "last", "current", "green", "red", "broken",
+		"passing", "passed", "failing", "failed",
+	}
+)
+
 // hiveRepoWords name the repositories; hiveManageWords ask which ones the
 // hive works. A repos question needs one of each (or a hive name beside a
 // repo word), so "how does a Git repository work" is not one.
@@ -233,6 +253,11 @@ func IsHiveStatusQuestion(text string) bool {
 		return false
 	}
 	if has(hiveStrongWords) {
+		return true
+	}
+	// "what's the latest build on main?" (hivecommons/hive#21585): the
+	// hive's own branch and CI, not the meeting's other topics.
+	if has(hiveBuildWords) && (has(hiveBranchWords) || has(hiveNames) && has(hiveBuildStateWords)) {
 		return true
 	}
 	// "are there any issues that need my attention": about the hive's own
