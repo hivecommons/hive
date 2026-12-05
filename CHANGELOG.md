@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.447.0)
+
+### Added
+
+- Meetings: Betty's deep-dive acknowledgement is now one short "Looking." (localized, with a few variants) instead of a long "I'll dig into that and report back" sentence, and while the research runs one chat line shows "Looking." with its dots advancing every 2 seconds, then becomes the answer (or is left as "Done." for a spoken answer or a failure). Platforms that cannot edit a posted line keep the static line, and a failed edit posts the answer normally.
+
+### Changed
+
+- Have the data janitor own the shared sandbox venv cache: evict least-recently-used entries above the configured entry/byte caps or after the cache retention, and never reap an entry a running kick is using.
+
+### Fixed
+
+- Meetings survive degraded speech, transcription and Quorum. A spoken answer whose synthesis or playback fails goes to chat with one short note that it did, and one-line transcription-outage notice goes out once per meeting when segments stop arriving after transcription had worked (never pretending the room is silent). Each live meeting now reports per-component health (model, speech, transcription, Quorum) with a plain-language note on the dashboard when anything is degraded. When a Quorum restart loses the meeting, hive rejoins the same platform meeting (bounded retries, one line to the room, new native id) and carries on; if the rejoin fails the record is marked `quorum_lost_meeting` and `resumable`, and the panel says hive can rejoin it.
+- Betty now says what actually happened when a meeting answer fails: a model rate limit, a timeout, a provider error (including the copilot-cli 403 and litellm 429 classes), a transport outage or a cut-off reply each gets its own short, localized line instead of the generic "I'm not sure", and a room question the model could not answer is answered that way in chat instead of being dropped silently. The lines reuse the gap loop's failure classes, so the improvement loop sees the same reason the room heard. A transient model failure gets one bounded retry with backoff (honouring `Retry-After`) around the configured primary/fallback chain, never past the answer's own deadline, so a spent budget still ends in the truthful line rather than silence.
+- Agents now close an issue they verified complete, including one filed in a different repository from where the fix landed, instead of parking it for a maintainer. The scanner and telemetry policies state the four conditions a close needs (the verifying PR is merged; the change is confirmed on the target repository's default branch; no open PR references the issue; no draft or RFC dependency is pending) and require exactly one summary comment that cites the PR, the default-branch evidence and why. For a synced copy such as `hivecommons/crux`, whose fix lands in hive's `src/crux` and is published through `crux-sync`, the copy's `.hive-sync` names the source repository and the synced `hive_sha`, and the close cites both; a bare PR number in the verification resolves against the source repository. A close now strips stale `has-open-pr`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`, `stage/stalled` and other `stage/*` labels while keeping provenance labels, so a finished issue no longer keeps contradictory state or receives repeated "verified complete, closing left to a maintainer" notes ([hivecommons/crux#175](https://github.com/hivecommons/crux/issues/175), [#21259](https://github.com/hivecommons/hive/pull/21259)).
+
 ## 2026-12-05 (v5.446.0)
 
 ### Added
