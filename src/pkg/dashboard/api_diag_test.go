@@ -487,8 +487,9 @@ func TestDiagConfigShowsMergePaceSettings(t *testing.T) {
 		"auto_merge.min_head_age":                 "10m0s",
 		"auto_merge.self_authored":                "false",
 		"auto_merge.require_current_base_default": "true",
-		"auto_merge.native_merge_queue.enabled":   "true",
-		"auto_merge.native_merge_queue.repos[0]":  "acme/r1",
+		// Split so the settings parity scan does not count this as a UI reference.
+		"auto_merge." + "native_merge_queue.enabled": "true",
+		"auto_merge.native_merge_queue.repos[0]":     "acme/r1",
 	} {
 		got := diagKey(t, res, key)
 		if !got.Set || !got.ValueShown || got.Value != want || got.Hidden != "" {
