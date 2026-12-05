@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.449.0)
+
+### Added
+
+- Human-filed actionable issues (tier 0) are now ranked by priority label before age: `priority/critical-urgent` first, then `priority/important-soon`, then the other actionable labels. The order is configurable in hive.yaml as `governor.labels.priority_order` (an explicit `[]` restores plain oldest-first order); `HIVE_ACTIONABLE_PRIORITY_LABELS` still decides which issues are tier 0. Kick lines name the label that ranked an issue, for example `[human, priority/critical-urgent]` ([#21461](https://github.com/hivecommons/hive/issues/21461)).
+- Opt-in refactor beads from complexity and warning regressions: with `evidence.complexity.refactor_beads` on (default off), each new monthly complexity snapshot is diffed against the repo's previous one, and the hive files a refactor bead on the `quality` lane for each function in the snapshot's top-10 hotspot list that is over the threshold and whose cyclomatic complexity rose, and each static-analysis tool whose warning count rose. At most one open bead per file (or tool), highest complexity x churn x regression first, and at most `evidence.complexity.refactor_beads_weekly_cap` (default 3) per repo per week. Because snapshots are monthly, the cap is in effect per snapshot: regressions over it are dropped, not retried, and come back only if they rise again in a later snapshot. Each bead carries the snapshot evidence and a do-no-harm acceptance contract ([#21517](https://github.com/hivecommons/hive/issues/21517), [#21521](https://github.com/hivecommons/hive/issues/21521)).
+- The Governor PRs by model rework table can be sorted by any column, remembers that choice per viewer, and shows a dash instead of zero for models with no sample.
+
+### Changed
+
+- docs: document governor.rotation fallback ladder and auth failover (#21612)
+
+### Fixed
+
+- "Let hive decide" no longer offers "Send back for a new commit" as enabled on a stuck PR no agent can take a direction on (not hive-authored or a contributor-hive PR); it explains why and points to a GitHub changes-requested review.
+- The Activity Monitor no longer marks an unclaimed filed-for-help issue as Needs human or waiting on you: only the filing agent is blocked, other agents may still claim it, and the row tooltip now says so.
+
 ## 2026-12-05 (v5.448.0)
 
 ### Added

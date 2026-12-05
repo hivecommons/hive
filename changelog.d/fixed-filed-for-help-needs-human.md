@@ -1,1 +1,0 @@
-- The Activity Monitor no longer marks an unclaimed filed-for-help issue as Needs human or waiting on you: only the filing agent is blocked, other agents may still claim it, and the row tooltip now says so.
