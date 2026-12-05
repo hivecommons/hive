@@ -1078,9 +1078,10 @@ means the situation cannot occur at that level.
 
 **Precedence.** When an item matches more than one row, the first matching rule
 decides: (1) a hold whose sources include `person` or `dashboard_pause` → Not
-yours, except a person-attributed issue or pull request held only by the
-decision-needed gate (including its configured name) proceeds to the rules
-below; a dashboard pause or another hold label still takes precedence;
+yours, except a person-attributed issue held only by the decision-needed gate
+(including its configured name) proceeds to the rules below; a dashboard pause
+or another hold label still takes precedence. For pull requests held only by
+the decision gate, see "Decision gate on a pull request" below;
 (2) sentinel-flagged → `INSPECT`; (3) a pull request the supersession
 sweep detected as superseded by a merged PR, without `hive/keep-open` →
 `CLOSE` (`superseded_recommended_close`), or `REVIEW`
