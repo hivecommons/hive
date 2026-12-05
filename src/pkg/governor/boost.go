@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 const (
@@ -129,12 +131,13 @@ func (g *Governor) boostSelectorExistsLocked(selector string) bool {
 }
 
 func (g *Governor) boostSelectsLocked(agentName string) bool {
-	boost := g.state.Boost
-	if boost == nil || !g.now().Before(boost.ExpiresAt) {
-		return false
-	}
 	ac, ok := g.agents[agentName]
-	if !ok {
+	return ok && g.state.Boost.Selects(agentName, ac, g.now())
+}
+
+// Selects reports whether an unexpired boost targets an agent, its base, or its role.
+func (boost *BoostState) Selects(agentName string, ac config.AgentConfig, now time.Time) bool {
+	if boost == nil || !now.Before(boost.ExpiresAt) {
 		return false
 	}
 	base := agentName

@@ -1,1 +1,1 @@
-- Add temporary governor boosts that run selected agents continuously until the boost expires.
+- Add governor groundwork for temporary boosts that run selected agents continuously until expiry; an operator control is planned separately.
