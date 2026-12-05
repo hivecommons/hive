@@ -43,6 +43,7 @@ func TestRoleKickPromptPrecedenceOmitsInPodPRTool(t *testing.T) {
 		"never bypass a write gate or the PR-opening path this assignment specifies",
 		"never act as another agent",
 		"Run make verify.",
+		"Your mode cannot push or open PRs",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("contributor role prompt is missing %q: %q", want, got)
