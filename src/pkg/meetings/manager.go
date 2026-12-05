@@ -22,6 +22,24 @@ type ConfirmingChat interface {
 	ChatPostConfirmed(ctx context.Context, nativeID, text string) (bool, error)
 }
 
+// IdentifiedChat is a Quorum whose chat.post reports the platform's
+// message id (chat.edit in the contract). The real Client implements it;
+// the live progress line animates it. A Quorum without it posts the line
+// and the caller keeps the static "Looking." line.
+type IdentifiedChat interface {
+	ChatPostWithID(ctx context.Context, nativeID, text string) (string, error)
+}
+
+// ChatEditing is a Quorum that can edit a chat line it posted (chat.edit).
+// The real Client implements it; the live progress animation uses it.
+type ChatEditing interface {
+	ChatEdit(ctx context.Context, nativeID, messageID, text string) error
+}
+
+// ErrChatEditUnsupported is returned when this hive's Quorum does not
+// implement chat.edit.
+var ErrChatEditUnsupported = errors.New("meetings: this quorum cannot edit a chat line")
+
 // TranscriptCursor is a Quorum that can say how far its transcript has got
 // (transcript.read next_seq). The real Client implements it; the manager
 // reads it once the consent notice is delivered, so a final segment Quorum
@@ -514,6 +532,48 @@ func (m *Manager) PostChat(ctx context.Context, id, text string) error {
 		return ErrConsentPending
 	}
 	return m.opts.Quorum.ChatPost(ctx, mt.NativeID, text)
+}
+
+// PostChatWithID posts text into a live meeting's chat and reports the
+// platform's message id when Quorum has one (chat.post message_id, quorum
+// with chat.edit). Like PostChat it refuses until the consent notice is
+// posted. A Quorum without the id posts the line and returns "".
+func (m *Manager) PostChatWithID(ctx context.Context, id, text string) (string, error) {
+	mt, err := m.opts.Store.Get(id)
+	if err != nil {
+		return "", err
+	}
+	if mt.State != StateLive {
+		return "", ErrNotLive
+	}
+	if mt.ConsentPostedAt == nil {
+		return "", ErrConsentPending
+	}
+	cq, ok := m.opts.Quorum.(IdentifiedChat)
+	if !ok {
+		return "", m.opts.Quorum.ChatPost(ctx, mt.NativeID, text)
+	}
+	return cq.ChatPostWithID(ctx, mt.NativeID, text)
+}
+
+// ChatEdit edits a line this meeting posted, by its message id (chat.edit).
+// It refuses like PostChat until the meeting is live and recorded.
+func (m *Manager) ChatEdit(ctx context.Context, id, messageID, text string) error {
+	mt, err := m.opts.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	if mt.State != StateLive {
+		return ErrNotLive
+	}
+	if mt.ConsentPostedAt == nil {
+		return ErrConsentPending
+	}
+	cq, ok := m.opts.Quorum.(ChatEditing)
+	if !ok {
+		return ErrChatEditUnsupported
+	}
+	return cq.ChatEdit(ctx, mt.NativeID, messageID, text)
 }
 
 // statusLister is a Quorum that answers meeting.status (the Client does).

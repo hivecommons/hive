@@ -68,7 +68,7 @@ func TestAckSuiteLanguages(t *testing.T) {
 			seen[a] = true
 		}
 		for name, line := range map[string]string{
-			"digIn": ph.digIn, "digged": ph.digged, "failed": ph.failed, "still": ph.still,
+			"digIn": ph.digInAt(0), "digged": ph.digged, "failed": ph.failed, "still": ph.still,
 			"oneOnOneEnter": ph.oneOnOneEnter, "oneOnOneLeave": ph.oneOnOneLeave, "pausedAck": ph.pausedAck,
 		} {
 			if strings.TrimSpace(line) == "" {
@@ -108,8 +108,10 @@ func TestAckSuitePrewarmList(t *testing.T) {
 			t.Errorf("prewarm list is missing ack %q", a)
 		}
 	}
-	for _, want := range []string{p.SpokenIntro(), ph.digIn, ph.still, ph.oneOnOneEnter, ph.oneOnOneLeave, ph.pausedAck,
-		fallbackHello, fallbackUnsure, fallbackNoModel} {
+	fixed := []string{p.SpokenIntro(), ph.still, ph.oneOnOneEnter, ph.oneOnOneLeave, ph.pausedAck}
+	fixed = append(fixed, ph.digIns...)
+	fixed = append(fixed, fallbackHello, fallbackUnsure, fallbackNoModel)
+	for _, want := range fixed {
 		if !seen[want] {
 			t.Errorf("prewarm list is missing %q", want)
 		}

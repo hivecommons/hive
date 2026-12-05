@@ -77,7 +77,7 @@ func TestFlowPauseDuringDeepDive(t *testing.T) {
 	r := newRigWith(t, testSettings(), llm, func(d *Deps) { d.CanResearch = true })
 	r.e.Observe(Line{Who: "Bo", Text: "Betty, what rotates the signing keys?"})
 	dig := r.reply()
-	if dig.Trigger != TriggerAddressed || dig.Research == "" || !strings.Contains(dig.Text, phrasesFor("en").digIn) {
+	if dig.Trigger != TriggerAddressed || dig.Research == "" || !strings.Contains(dig.Text, phrasesFor("en").digInAt(0)) {
 		t.Fatalf("deep dive starts: %+v", dig)
 	}
 	r.e.Observe(Line{Who: "Bo", Text: "pause", Spoken: false})
