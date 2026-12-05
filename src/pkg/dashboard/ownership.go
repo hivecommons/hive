@@ -832,9 +832,13 @@ func ownershipVerifiedDone(in issueOwnershipInput, labels map[string]bool, env o
 // unheld actionable issue in the Unclaimed or Claimed band, or an actionable
 // hive/likely-done issue (hive/verified-open cancels likely-done), whose
 // routed lane may open PRs and which no lane has claimed (label, live claim or
-// unexpired task lease).
+// unexpired task lease). An epic or tracking issue stays open on purpose and is
+// never covered (#21679).
 func issueSafetyNetCovers(in issueOwnershipInput, labels map[string]bool, env ownershipEnv) bool {
 	if !in.actionable || in.held || !env.laneCanOpenPRFor(in.lane, in.repo) {
+		return false
+	}
+	if labels["epic"] || labels["tracking"] || labels["tracker"] {
 		return false
 	}
 	if issueClaimed(in.labels) || in.liveClaim || env.leasedFor(in.repo, in.number) {
