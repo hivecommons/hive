@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v6.85.1)
+
+### Fixed
+
+- The Overview card now lists a pull request held only by the hive's own `decision-needed` label under "Needs a person, Decide", instead of saying a person put a hold on it (#21667).
+- The dashboard's stale-issue safety net no longer puts epics and tracking issues under Needs a person, Review (#21679).
+
 ## 2026-12-05 (v6.85.0)
 
 ### Added

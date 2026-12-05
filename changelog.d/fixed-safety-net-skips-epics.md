@@ -1,1 +1,0 @@
-- The dashboard's stale-issue safety net no longer puts epics and tracking issues under Needs a person, Review (#21679).
