@@ -1,0 +1,13 @@
+# Warning-budget ratchet baseline (hivecommons/hive#21518).
+#
+# One "<count> <tool>" entry per line: the absolute number of warnings the tool
+# may report over the whole repository. Checked by
+# scripts/check-warning-budget-ratchet.sh
+# (.github/workflows/warning-budget-ratchet.yml), which is report-only: it
+# never fails CI.
+#
+# Tools: go-vet, staticcheck. A tool with no entry is measured and reported,
+# with the line to add here. Auto-tightening is a follow-up.
+#
+# go-vet is 0 because v2-ci.yml already requires a clean `go vet`.
+0 go-vet
