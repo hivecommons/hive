@@ -504,6 +504,29 @@ func holdSourcesHide(sources []string) bool {
 	return false
 }
 
+// issueDecisionGateOnly distinguishes a decision request from a person's
+// separate hold. A dashboard pause always remains a hands-off signal.
+func issueDecisionGateOnly(labels, sources []string) bool {
+	person, decision := false, false
+	for _, source := range sources {
+		if source == github.HoldSourceDashboardPause {
+			return false
+		}
+		if source == github.HoldSourcePerson {
+			person = true
+		}
+	}
+	for _, label := range labels {
+		if strings.EqualFold(strings.TrimSpace(label), github.DecisionNeededLabelName()) ||
+			strings.EqualFold(strings.TrimSpace(label), github.DefaultDecisionNeededLabel) {
+			decision = true
+		} else if github.HasHoldLabel([]string{label}) {
+			return false
+		}
+	}
+	return person && decision
+}
+
 // holdSourcesOwnership maps a held pull request's hold sources to ownership
 // ("Hold sources" in #11507). No sources reads as `unknown`: the detection
 // lists `unknown` for a hold label nothing explains, so an empty list means
@@ -615,7 +638,8 @@ func issueHasOpenLinkedPR(issue github.Issue) bool {
 func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 	labels := labelSet(in.labels)
 	// (1) a person's hold or the dashboard's pause.
-	if in.held && holdSourcesHide(in.holdSources) {
+	decisionGate := in.held && issueDecisionGateOnly(in.labels, in.holdSources)
+	if in.held && holdSourcesHide(in.holdSources) && !decisionGate {
 		return waitingElsewhere()
 	}
 	// (2) sentinel-flagged.
@@ -642,6 +666,9 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 		}
 	} else {
 		parking = env.parkingBucket(in.labels)
+	}
+	if decisionGate {
+		parking = config.DefaultNeedsDecisionLabel
 	}
 	if parking != "" {
 		// A decision park that an open hive PR closes waits on that PR:

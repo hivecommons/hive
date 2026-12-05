@@ -1,0 +1,1 @@
+- Issues awaiting a decision now appear under **Decide** on the Overview card when their only hold is the decision gate; a person's hold or dashboard pause still waits elsewhere.
