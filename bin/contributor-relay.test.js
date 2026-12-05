@@ -2514,18 +2514,21 @@ test('#19993 headless progress and terminal reports refresh codex rollout models
   const dir = path.join(root, 'sessions', '2026', '11', '26');
   fs.mkdirSync(dir, { recursive: true });
   const rollout = (name, model) => fs.writeFileSync(path.join(dir, `rollout-${name}.jsonl`), JSON.stringify({ type: 'turn_context', payload: { model } }) + '\n');
+  // #21736: only rollouts modified after the relay started count.
+  const touch = (name) => fs.utimesSync(path.join(dir, `rollout-${name}.jsonl`), new Date(Date.now() + 60000), new Date(Date.now() + 60000));
+  const write = (name, model) => { rollout(name, model); touch(name); };
   try {
     for (const outcome of ['complete', 'failed']) {
-      rollout('01', 'gpt-old');
+      write('01', 'gpt-old');
       const relay = loadRelay({ backend: 'codex', mode: 'headless', env: { CODEX_HOME: root }, execFileResult: { defer: true } });
       try {
         const task = { task_id: `codex-${outcome}`, task_gen: 2, kind: 'issue', repo: 'x/y', number: 1 };
         relay.setCurrentTask(task);
         relay.runHeadlessTask(task);
-        rollout('02', 'gpt-progress');
+        write('02', 'gpt-progress');
         relay.headlessProgressTick(task);
         assert.strictEqual(headlessProgressFrames(relay, task.task_id).pop().model, 'gpt-progress');
-        rollout('03', 'gpt-terminal');
+        write('03', 'gpt-terminal');
         relay.__completeDeferredExecFile(outcome === 'failed' ? Object.assign(new Error('failed'), { code: 1 }) : null);
         const terminal = relay.__sent.find(m => m.type === `task_${outcome}`);
         assert.strictEqual(terminal.model, 'gpt-terminal');
@@ -6558,7 +6561,8 @@ test('#4117: unsupported backends detect nothing and degrade to today\'s behavio
   fs.rmSync(fx.root, { recursive: true, force: true });
 });
 
-function makeCodexHome(files, config) {
+// mtime defaults to just after any relay this test loads has started (#21736).
+function makeCodexHome(files, config, mtime = new Date(Date.now() + 60000)) {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratchRoot, 'codex-detect-'));
@@ -6566,6 +6570,7 @@ function makeCodexHome(files, config) {
     const file = path.join(root, 'sessions', rel);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, lines.map(l => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') + '\n');
+    fs.utimesSync(file, mtime, mtime);
   }
   if (config !== undefined) fs.writeFileSync(path.join(root, 'config.toml'), config);
   return root;
@@ -6611,6 +6616,94 @@ test('#18714: explicit AGENT_MODEL means the codex detector is not used', () => 
     teardown(relay);
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// #21736: only the newest rollout written since the relay started is read.
+const codexFiller = (bytes) => Array.from({ length: Math.ceil(bytes / 1024) },
+  () => ({ type: 'response_item', payload: { type: 'function_call_output', output: 'x'.repeat(1024) } }));
+
+function withCodexRelay(root, opts, fn) {
+  const relay = loadRelay({ backend: 'codex', model: '', ...opts, env: { CODEX_HOME: root } });
+  try { fn(relay); } finally {
+    teardown(relay);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('#21736: codex finds the model before the tail of the newest rollout', () => {
+  const root = makeCodexHome({
+    '2026/11/16/rollout-2026-11-16T10-00-00-aaa.jsonl': [codexTurn('old-model')],
+    '2026/11/17/rollout-2026-11-17T10-00-00-bbb.jsonl': [codexTurn('new-model'), ...codexFiller(200 * 1024)],
+  });
+  withCodexRelay(root, {}, (relay) => {
+    assert.strictEqual(relay.refreshDetectedModel(), 'new-model');
+  });
+});
+
+test('#21736: codex never takes the model from an older rollout', () => {
+  const root = makeCodexHome({
+    '2026/11/16/rollout-2026-11-16T10-00-00-aaa.jsonl': [codexTurn('old-model')],
+    '2026/11/17/rollout-2026-11-17T10-00-00-bbb.jsonl': codexFiller(1024),
+  }, 'model = "cfg-model"\n');
+  withCodexRelay(root, {}, (relay) => {
+    assert.strictEqual(relay.refreshDetectedModel(), 'cfg-model');
+  });
+});
+
+test('#21736: codex ignores rollouts older than the relay and says it used config.toml', () => {
+  const root = makeCodexHome({
+    '2026/09/19/rollout-2026-09-19T06-01-08-aaa.jsonl': [codexTurn('old-model')],
+  }, 'model = "cfg-model"\n', new Date(Date.now() - 3600000));
+  withCodexRelay(root, {}, (relay) => {
+    const logs = [];
+    const origLog = console.log;
+    console.log = (...args) => logs.push(args.join(' '));
+    try {
+      assert.strictEqual(relay.refreshDetectedModel(), 'cfg-model');
+    } finally {
+      console.log = origLog;
+    }
+    assert.ok(logs.some(l => l.includes('codex config.toml (no session transcript yet): cfg-model')), logs.join('\n'));
+  });
+});
+
+test('#21736: codex effort comes from turn_context, then config.toml, and the env var wins', () => {
+  const turn = { type: 'turn_context', payload: { model: 'm', effort: 'high' } };
+  const config = 'model = "cfg-model"\nmodel_reasoning_effort = "max"\n';
+  const rel = '2026/11/17/rollout-x.jsonl';
+  for (const [files, reasoningEffort, want] of [
+    [{ [rel]: [turn] }, '', 'high'],
+    [{}, '', 'max'],
+    [{ [rel]: [turn] }, 'low', 'low'],
+  ]) {
+    withCodexRelay(makeCodexHome(files, config), { reasoningEffort }, (relay) => {
+      relay.refreshDetectedModel();
+      assert.strictEqual(relay.progressModelFields().reasoning_effort, want);
+    });
+  }
+});
+
+test('#21736: codex reads at most the cap from a rollout, then falls back to config.toml', () => {
+  const cap = 1024 * 1024;
+  const root = makeCodexHome({
+    '2026/11/17/rollout-x.jsonl': [codexTurn('beyond-cap'), ...codexFiller(2 * cap)],
+  }, 'model = "cfg-model"\n');
+  withCodexRelay(root, {}, (relay) => {
+    const rolloutIno = fs.statSync(path.join(root, 'sessions', '2026/11/17/rollout-x.jsonl')).ino;
+    const origRead = fs.readSync;
+    let bytes = 0;
+    fs.readSync = (fd, ...args) => {
+      const n = origRead(fd, ...args);
+      if (fs.fstatSync(fd).ino === rolloutIno) bytes += n;
+      return n;
+    };
+    try {
+      assert.strictEqual(relay.detectRunningModel(), 'cfg-model');
+    } finally {
+      fs.readSync = origRead;
+    }
+    assert.strictEqual(bytes, cap);
+  });
 });
 
 test('#4117: detection failure (missing log root) is silent and reports no model', () => {
