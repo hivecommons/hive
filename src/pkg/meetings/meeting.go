@@ -72,6 +72,11 @@ type Meeting struct {
 	State        State  `json:"state"`
 	StateReason  string `json:"state_reason,omitempty"`
 	VoiceEnabled bool   `json:"voice_enabled"`
+	// StateMessage is the human-readable cause behind StateReason when one
+	// is known (a Quorum error's message, for example "the voice connection
+	// did not become ready in time"), so an upstream outage can be told
+	// from a channel conflict.
+	StateMessage string `json:"state_message,omitempty"`
 	// VoiceCapable records that the bot was started able to speak. Vexa
 	// fixes this at join time: turning voice on later for a bot joined
 	// without it downgrades every spoken reply to chat.
@@ -154,6 +159,9 @@ type Event struct {
 	At        json.RawMessage `json:"at,omitempty"`
 	State     State           `json:"state,omitempty"`
 	Reason    string          `json:"reason,omitempty"`
+	// Message is the human-readable cause a state event may carry beside
+	// its reason code; it is kept as the meeting's state_message.
+	Message string `json:"message,omitempty"`
 	// Platform, GuildID, ChannelID and RequestedBy are set on a `requested`
 	// state event raised from the platform (Discord `/hive join`).
 	Platform    string  `json:"platform,omitempty"`

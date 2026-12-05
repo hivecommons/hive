@@ -175,8 +175,8 @@ func TestRejoinBounds(t *testing.T) {
 	}
 
 	// Marking an ended or unknown meeting lost changes nothing.
-	m.markLost(ended.ID, true)
-	m.markLost("mtg-000000000000", true)
+	m.markLost(ended.ID, true, nil)
+	m.markLost("mtg-000000000000", true, nil)
 	if cur, _ := m.Get(ended.ID); cur.State != StateEnded || cur.Resumable {
 		t.Fatalf("ended meeting changed: %+v", cur)
 	}
