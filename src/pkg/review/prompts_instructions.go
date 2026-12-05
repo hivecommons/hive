@@ -28,6 +28,16 @@ func buildHeadRecordOnlyInstruction(pr PullRequest, head string) string {
 	return b.String()
 }
 
+// buildRecordOnlyInstruction delivers verdicts without publishing a PR comment.
+func buildRecordOnlyInstruction(pr PullRequest) string {
+	var b strings.Builder
+	b.WriteString("\nRECORD YOUR VERDICT WITHOUT POSTING A COMMENT.\n")
+	b.WriteString("Put every finding, its file:line evidence and proposed fix in the verdict JSON. Write the JSON to a file and record it:\n")
+	fmt.Fprintf(&b, "  hive-review %d --repo %s --record-verdict --verdict-file <verdict>\n", pr.Number, pr.Repo)
+	b.WriteString("Printing the JSON to your terminal does not deliver it; the relay is the only path. Do not post a comment or review, approve, request changes, merge, close, or label the PR.\n")
+	return b.String()
+}
+
 // buildProposeOnlyInstruction is the fix half of a review the hive may not
 // act on itself. It is written for the reviewer of a PR the hive did not
 // open: the fix kick that would normally follow a changes_requested verdict
@@ -40,7 +50,7 @@ func buildProposeOnlyInstruction(pr PullRequest, opts PromptOptions) string {
 	var b strings.Builder
 	b.WriteString("\nPROPOSE FIXES, DO NOT PUSH THEM.\n")
 	fmt.Fprintf(&b, "PR %s#%d was opened by someone this hive does not speak for, so NO agent will push to its branch after your review, whatever review.fix_human_prs says: a commit signed off by the hive instead of the PR author fails the squash sign-off gate, and only the author could clear it. Do not check out, commit to, or push to this PR's branch yourself, and do not open a replacement PR.\n", pr.Repo, pr.Number)
-	if strings.TrimSpace(opts.HeadRecordOnly) != "" {
+	if strings.TrimSpace(opts.HeadRecordOnly) != "" || !opts.PostComments {
 		// A head posts nothing, so its proposed fixes travel in the verdict
 		// for whoever publishes the reconciled review.
 		b.WriteString("For every finding you would have asked an agent to fix, put the concrete fix in that finding in the verdict JSON: the exact replacement lines for a small change at one location, or a unified diff for anything larger. A finding without a concrete fix is a request for the author's time; a finding with one is an offer of yours.\n")
