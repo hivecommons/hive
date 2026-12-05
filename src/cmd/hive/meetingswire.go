@@ -452,6 +452,13 @@ func meetingPersonaFactory(cfg *config.Config, persona config.ResolvedMeetingsPe
 				}
 			}
 		}
+		if model != nil {
+			// One bounded retry with backoff around the whole chain (a
+			// provider 5xx or a timeout is often gone a moment later); the
+			// answer's own deadline is the ceiling, so a spent budget still
+			// ends in the truthful line within it (betty/retry.go).
+			model = &betty.RetryLLM{Inner: model, Logger: logger}
+		}
 		applyMeetingCLITimeouts(&settings, clis...)
 		// A nil *GapStore must not become a non-nil interface: build the
 		// sink only when the store exists.

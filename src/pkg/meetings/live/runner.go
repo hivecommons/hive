@@ -77,11 +77,20 @@ type Options struct {
 	// ResearchQueueWait is the extra time a deep dive queued behind another
 	// question gets; zero means DefaultResearchQueueWait.
 	ResearchQueueWait time.Duration
+	// ProgressEditEvery is how often the live chat indicator advances its
+	// dots, ProgressMaxDuration how long it keeps doing so; zero means the
+	// defaults. Edits are never closer than ProgressEditEvery (2 s).
+	ProgressEditEvery   time.Duration
+	ProgressMaxDuration time.Duration
 	// UnreachableWarnAfter and UnreachableLeaveAfter time the meeting
 	// being marked unreachable and the bot leaving it when no reply gets
 	// out (reach.go); zero means the defaults.
 	UnreachableWarnAfter  time.Duration
 	UnreachableLeaveAfter time.Duration
+	// TranscribeSilence is how long transcription may stay silent after a
+	// segment was heard before the meeting is told it looks down
+	// (health.go); zero means DefaultTranscribeSilence.
+	TranscribeSilence time.Duration
 }
 
 // Runner starts a live session when a meeting goes live and ends it when
@@ -132,11 +141,20 @@ func NewRunner(opts Options) (*Runner, error) {
 	if opts.ResearchQueueWait <= 0 {
 		opts.ResearchQueueWait = DefaultResearchQueueWait
 	}
+	if opts.ProgressEditEvery <= 0 {
+		opts.ProgressEditEvery = DefaultProgressEditEvery
+	}
+	if opts.ProgressMaxDuration <= 0 {
+		opts.ProgressMaxDuration = DefaultProgressMaxDuration
+	}
 	if opts.UnreachableWarnAfter <= 0 {
 		opts.UnreachableWarnAfter = DefaultUnreachableWarnAfter
 	}
 	if opts.UnreachableLeaveAfter <= 0 {
 		opts.UnreachableLeaveAfter = DefaultUnreachableLeaveAfter
+	}
+	if opts.TranscribeSilence <= 0 {
+		opts.TranscribeSilence = DefaultTranscribeSilence
 	}
 	if opts.JamPoll <= 0 {
 		opts.JamPoll = DefaultJamPoll
