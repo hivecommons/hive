@@ -1024,6 +1024,13 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		if err == nil {
 			resp.OK = true
 			resp.Number = req.Number
+			if !closedPR {
+				// A close that leaves has-open-pr, hive/partially-addressed,
+				// hive/verified-open or stage state behind contradicts the
+				// closed issue (hivecommons/crux#175). Provenance labels
+				// (agent/*, kind/*) stay.
+				c.stripStaleVerifiedCloseLabels(ctx, req.Repo, req.Number)
+			}
 		}
 	default: // "issue"
 		var res CreateIssueResult

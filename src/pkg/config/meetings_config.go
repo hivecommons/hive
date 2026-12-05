@@ -353,6 +353,13 @@ type MeetingsLLMConfig struct {
 	// persona answers several requests at once (#18590); it never exceeds
 	// MaxInFlight. Zero means DefaultMeetingsLLMPerMeetingInFlight.
 	PerMeetingInFlight int `yaml:"per_meeting_in_flight,omitempty" json:"per_meeting_in_flight,omitempty"`
+	// FastModel answers short spoken replies when the endpoint serves a
+	// faster model (the voice latency path). Empty keeps every answer on
+	// Model.
+	FastModel string `yaml:"fast_model,omitempty" json:"fast_model,omitempty"`
+	// VoiceMaxTokens caps a spoken answer's reply tokens. Zero means
+	// DefaultMeetingsVoiceMaxTokens.
+	VoiceMaxTokens int `yaml:"voice_max_tokens,omitempty" json:"voice_max_tokens,omitempty"`
 }
 
 // Meetings LLM modes and defaults.
@@ -380,6 +387,9 @@ const (
 	// keystore-sealed secret files.
 	DefaultMeetingsLLMKeyFile       = WritableSecretsDir + "/meetings_llm_api_key"
 	DefaultMeetingsAnthropicKeyFile = WritableSecretsDir + "/meetings_anthropic_api_key"
+	// DefaultMeetingsVoiceMaxTokens bounds a short spoken answer's reply: the
+	// JSON envelope plus two sentences of about 200 characters.
+	DefaultMeetingsVoiceMaxTokens = 160
 	// DefaultMeetingsPersonaAnthropicModel is the model the meeting persona
 	// answers with on the Anthropic path when meetings.llm.model is unset:
 	// a fast model, since answers must arrive within seconds.
@@ -393,6 +403,8 @@ const (
 	MeetingsLLMModeEnv          = "HIVE_MEETINGS_LLM_MODE"
 	MeetingsLLMEndpointEnv      = "HIVE_MEETINGS_LLM_ENDPOINT"
 	MeetingsLLMModelEnv         = "HIVE_MEETINGS_LLM_MODEL"
+	MeetingsLLMFastModelEnv     = "HIVE_MEETINGS_LLM_FAST_MODEL"
+	MeetingsLLMVoiceReplyCapEnv = "HIVE_MEETINGS_LLM_VOICE_MAX_TOKENS"
 	MeetingsLLMAPIKeyEnv        = "HIVE_MEETINGS_LLM_API_KEY"
 	MeetingsLLMAPIKeyFileEnv    = "HIVE_MEETINGS_LLM_API_KEY_FILE"
 	MeetingsAnthropicKeyEnv     = "HIVE_MEETINGS_ANTHROPIC_API_KEY"
@@ -427,6 +439,10 @@ type ResolvedMeetingsLLM struct {
 	// PerMeetingInFlight is one meeting's concurrent model calls, at most
 	// MaxInFlight.
 	PerMeetingInFlight int
+	// FastModel answers short spoken replies when set.
+	FastModel string
+	// VoiceMaxTokens caps a spoken answer's reply tokens.
+	VoiceMaxTokens int
 	// Reason explains Backend none.
 	Reason string
 	// AgentBackend is the agent backend (claude, ...) on the agent-backend
@@ -485,6 +501,8 @@ func (c *Config) ResolveMeetingsLLM(ctx context.Context) ResolvedMeetingsLLM {
 		TimeoutMS:      meetingsEnvInt(MeetingsLLMTimeoutEnv, l.TimeoutMS, DefaultMeetingsLLMTimeoutMS),
 		MaxInFlight:    meetingsEnvInt(MeetingsLLMMaxInFlightEnv, l.MaxInFlight, DefaultMeetingsLLMMaxInFlight),
 		AnthropicModel: meetingsEnvString(MeetingsAnthropicModelEnv, l.AnthropicModel, ""),
+		FastModel:      meetingsEnvString(MeetingsLLMFastModelEnv, l.FastModel, ""),
+		VoiceMaxTokens: meetingsEnvInt(MeetingsLLMVoiceReplyCapEnv, l.VoiceMaxTokens, DefaultMeetingsVoiceMaxTokens),
 	}
 	r.PerMeetingInFlight = min(r.MaxInFlight,
 		meetingsEnvInt(MeetingsLLMPerMeetingInFlightEnv, l.PerMeetingInFlight, DefaultMeetingsLLMPerMeetingInFlight))

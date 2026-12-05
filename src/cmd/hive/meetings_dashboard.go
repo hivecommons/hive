@@ -33,7 +33,7 @@ func meetingsDashboardError(err error) error {
 	case errors.Is(err, meetings.ErrInvalidRequest), errors.Is(err, meetings.ErrTrustInvalid), errors.Is(err, meetings.ErrTrustLimit), meetings.IsCode(err, meetings.CodeInvalidArgument):
 		return fmt.Errorf("%w: %v", dashboard.ErrMeetingInvalid, err)
 	case errors.Is(err, live.ErrNotPending), errors.Is(err, live.ErrSessionEnded), errors.Is(err, meetings.ErrNotLive), errors.Is(err, meetings.ErrNotRequested),
-		errors.Is(err, meetings.ErrStillRunning):
+		errors.Is(err, meetings.ErrStillRunning), errors.Is(err, meetings.ErrChannelInUse):
 		return fmt.Errorf("%w: %v", dashboard.ErrMeetingConflict, err)
 	default:
 		return err

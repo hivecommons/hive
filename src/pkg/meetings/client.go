@@ -420,6 +420,33 @@ func (c *Client) ChatPostConfirmed(ctx context.Context, nativeID, text string) (
 	return r.Delivery == DeliveryConfirmed, nil
 }
 
+// ChatPostWithID calls chat.post without waiting for delivery and returns
+// the platform's message id for the line, when it reports one (quorum with
+// chat.edit). An older Quorum posts the line and reports no id, so the
+// caller keeps its static line; a nil error means the line was accepted.
+func (c *Client) ChatPostWithID(ctx context.Context, nativeID, text string) (string, error) {
+	var r struct {
+		MessageID string `json:"message_id"`
+	}
+	if err := c.Call(ctx, "chat.post", confirmArgs{nativeID, text, false}, &r); err != nil {
+		return "", err
+	}
+	return r.MessageID, nil
+}
+
+// chatEditArgs is chat.edit's arguments (quorum with chat.edit).
+type chatEditArgs struct {
+	MeetingID string `json:"meeting_id"`
+	MessageID string `json:"message_id"`
+	Text      string `json:"text"`
+}
+
+// ChatEdit calls chat.edit: it replaces a line chat.post posted, by the
+// message id chat.post returned.
+func (c *Client) ChatEdit(ctx context.Context, nativeID, messageID, text string) error {
+	return c.Call(ctx, "chat.edit", chatEditArgs{nativeID, messageID, text}, nil)
+}
+
 // Say calls say.
 func (c *Client) Say(ctx context.Context, nativeID, text string) error {
 	_, err := c.SayTimed(ctx, nativeID, text)
