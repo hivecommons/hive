@@ -71,7 +71,7 @@
         if (state === 'active' && !detour && n > 0 && n < 80 && item.rebase && item.rebase.text && !(typeof stageTrackerTrain === 'function' && stageTrackerTrain(item))) word = String(item.rebase.text);
         if (state === 'active' && n === 30 && code && code.state === 'fixing') word = codeCaption;
         const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
-        // An issue a person must move (filed for help, held by a hive gate)
+        // An issue a person must move (held by a hive gate, for one)
         // reads "Needs human" in the Open column and shows the later stages
         // as not applicable, never as a stalled strip.
         const openNeedsHuman = n === 0 && state === 'active' && !detour && typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item);
