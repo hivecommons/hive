@@ -1,11 +1,13 @@
 package dashboard
 
 import (
+	"context"
 	pathpkg "path"
 	"strconv"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // ACMM "hive recommends" (#21515): for each criterion a repository fails, a
@@ -21,7 +23,9 @@ import (
 // and the recursive tree it fetched (acmmTreeCacheKey, present when the
 // nested test-suite check ran), and the live hive config. Computing a
 // recommendation makes no GitHub call, so without that tree the per-project
-// check does not run.
+// check does not run. The one exception is addACMMBranchRules: a single
+// read of the default branch's rules, made only when the merge-queue
+// criterion fails and the native queue does not already answer it.
 //
 // Not checked: whether the repository has the Actions secret a criterion's
 // workflow needs. Listing secret names takes a separate API call and the
@@ -75,6 +79,17 @@ type acmmRecommendFacts struct {
 	// NativeMergeQueue: auto_merge.native_merge_queue hands this
 	// repository's PRs to GitHub's merge queue.
 	NativeMergeQueue bool
+	// RulesBranch is the default branch whose rules addACMMBranchRules
+	// read; empty when they were not read or the read failed.
+	RulesBranch string
+	// RulesMergeQueue: a ruleset on RulesBranch requires GitHub's merge
+	// queue.
+	RulesMergeQueue bool
+	// RulesRequiredChecks are the status checks rulesets on RulesBranch
+	// require before a merge under the strict policy (the branch must be up
+	// to date). Checks from non-strict rules are left out: they may have
+	// passed against an older base.
+	RulesRequiredChecks []string
 	// MergeTrain: the hive's own merge train is on.
 	MergeTrain bool
 	// Reviewer: at least one enabled agent receives review kicks.
@@ -121,6 +136,60 @@ func acmmRecommendFactsFor(cfg *config.Config, fullRepo string, dirCache map[str
 	f.ActiveAgents = len(active)
 	_, f.Scanner = active["scanner"]
 	return f
+}
+
+// acmmMergeQueueID is the criterion the branch rules can answer.
+const acmmMergeQueueID = "acmm:merge-queue"
+
+// acmmNeedsBranchRules reports whether reading the branch rules can change
+// a verdict: the merge-queue criterion fails and the native queue does not
+// already answer it. Every other repository costs no extra call.
+func acmmNeedsBranchRules(results []CriterionResult, f acmmRecommendFacts) bool {
+	if f.NativeMergeQueue {
+		return false
+	}
+	for _, r := range results {
+		if r.ID == acmmMergeQueueID && !r.Passed {
+			return true
+		}
+	}
+	return false
+}
+
+// addACMMBranchRules reads the rules GitHub enforces on the default branch
+// (GET /repos/{o}/{r}/rules/branches/{b}, metadata read only) into f. It
+// sees rulesets, including organisation ones, but not classic branch
+// protection, whose endpoint needs administration:read. The default branch
+// comes from the client's process-wide cache. On any error f is left as it
+// was, so the verdict is the one the repo would get without this read.
+func (s *Server) addACMMBranchRules(ctx context.Context, owner, repo string, f *acmmRecommendFacts) {
+	if s.deps == nil || s.deps.GHClient == nil {
+		return
+	}
+	ghClient := s.deps.GHClient.GoGitHub()
+	if ghClient == nil {
+		return
+	}
+	branch, err := s.deps.GHClient.DefaultBranch(ctx, owner, repo)
+	if err != nil {
+		return
+	}
+	rules, _, err := ghClient.Repositories.GetRulesForBranch(github.WithRESTCaller(ctx, "hive:acmm_rules"), owner, repo, branch, nil)
+	if err != nil || rules == nil {
+		return
+	}
+	f.RulesBranch = branch
+	f.RulesMergeQueue = len(rules.MergeQueue) > 0
+	for _, sc := range rules.RequiredStatusChecks {
+		if sc == nil || !sc.Parameters.StrictRequiredStatusChecksPolicy {
+			continue
+		}
+		for _, ck := range sc.Parameters.RequiredStatusChecks {
+			if ck != nil && ck.Context != "" {
+				f.RulesRequiredChecks = append(f.RulesRequiredChecks, ck.Context)
+			}
+		}
+	}
 }
 
 // has reports whether a known path matches pattern. A trailing "/" marks a
@@ -244,9 +313,15 @@ func acmmRecommendFor(c ACMMCriterion, passed bool, failing map[string]bool, f a
 
 	// Equivalents, hive features and conflicts, per criterion.
 	switch c.ID {
-	case "acmm:merge-queue":
+	case acmmMergeQueueID:
 		if f.NativeMergeQueue {
 			return skip(ACMMRecommendEquivalentExists, "equivalent exists: the hive hands this repo's PRs to GitHub's native merge queue (auto_merge.native_merge_queue); a merge-queue file would interfere")
+		}
+		if f.RulesMergeQueue {
+			return skip(ACMMRecommendEquivalentExists, "equivalent exists: a ruleset on "+f.RulesBranch+" requires GitHub's merge queue; a merge-queue file would interfere")
+		}
+		if n := len(f.RulesRequiredChecks); n > 0 {
+			return skip(ACMMRecommendEquivalentExists, "equivalent exists: rulesets on "+f.RulesBranch+" require "+strconv.Itoa(n)+" status checks ("+strings.Join(f.RulesRequiredChecks, ", ")+") on an up-to-date branch before a merge, so nothing merges untested")
 		}
 		if found, ok := f.has("OWNERS"); ok {
 			return skip(ACMMRecommendWouldConflict, "would conflict: "+found+" marks a Prow repo, where Tide merges from Prow's own config; an in-repo merge-queue or tide file would compete with it")
