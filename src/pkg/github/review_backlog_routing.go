@@ -610,8 +610,9 @@ func (c *Client) reviewBacklogReRaiseComment(req ReviewRequest, p review.Perspec
 
 // reviewBacklogFoldedComment carries a whole finding onto an existing open
 // item the sink reused instead of creating one (hivecommons/hive#13604). The
-// GitHub sink reuses a twin only on the same subject, or on the same file
-// with a matching symbol or nearby line and the same category (#13906); the
+// GitHub sink reuses a twin on the same title or on a
+// reviewBacklogFoldMatches match, which differs for categorised and
+// uncategorised twins (#13906, #21651); the
 // whole finding is still carried so nothing is lost if the match was wrong
 // and the twin closes. The hive:review-backlog-link marker keyed on the
 // finding key is kept so the ledger and comment dedup are unchanged.
@@ -622,7 +623,7 @@ func (c *Client) reviewBacklogFoldedComment(req ReviewRequest, p review.Perspect
 	file := strings.TrimSpace(f.File)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s -->\n", reviewBacklogLinkMarker, key)
-	fmt.Fprintf(&b, "**Additional finding (folded in — same finding area and category).** Raised in the Hive review of PR #%d (%s) and folded into this issue because it is a %s finding at the same symbol or lines of `%s` as this issue. Address it together with this issue; if it turns out to be a different problem, file it separately before closing.\n\n", req.Number, reviewPRURL(owner, repoName, req.Number), p, file)
+	fmt.Fprintf(&b, "**Additional finding (folded in — matched to this issue).** Raised in the Hive review of PR #%d (%s) and folded into this issue because this %s finding on `%s` matched it. Address it together with this issue; if it turns out to be a different problem, file it separately before closing.\n\n", req.Number, reviewPRURL(owner, repoName, req.Number), p, file)
 	fmt.Fprintf(&b, "### %s\n\n", reviewBacklogIssueTitle(p, f))
 	fmt.Fprintf(&b, "- [ ] %s (`%s:%d`)\n\n", strings.TrimSpace(f.Title), file, f.Line)
 	fmt.Fprintf(&b, "Perspective: %s\n", p)

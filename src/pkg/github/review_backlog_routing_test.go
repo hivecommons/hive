@@ -768,8 +768,8 @@ func TestReviewBacklogFoldedTwinKeepsFullFinding(t *testing.T) {
 		t.Fatalf("folded comment does not start with the link marker for the finding key:\n%s", got.comment)
 	}
 	for _, want := range []string{
-		"**Additional finding (folded in — same finding area and category).**",
-		"it is a correctness finding at the same symbol or lines of `pkg/a.go`",
+		"**Additional finding (folded in — matched to this issue).**",
+		"this correctness finding on `pkg/a.go` matched it",
 		"PR #5 (https://github.com/o/r/pull/5)",
 		"### [reviewer] Review backlog (correctness): unused variable",
 		"- [ ] unused variable (`pkg/a.go:7`)",
