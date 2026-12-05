@@ -111,6 +111,8 @@ func TestReviewBacklogSplitEligible(t *testing.T) {
 		{"not_planned unrelated splits", unchecked, "not_planned", unrelatedTitle, unrelatedBody, true},
 		{"duplicate related stays", unchecked, "DUPLICATE", relatedTitle, relatedBody, false},
 		{"duplicate unrelated splits", unchecked, "duplicate", unrelatedTitle, unrelatedBody, true},
+		{"not_planned uncategorised nearby line only splits", unchecked, "not_planned", "unchecked Close error", "`pkg/a.go:5` drops it", true},
+		{"not_planned uncategorised same subject stays", unchecked, "not_planned", "unused variable in the loader", "See `pkg/a.go:300`.", false},
 		{"not_planned checked stays", checked, "not_planned", unrelatedTitle, unrelatedBody, false},
 	}
 	for _, tc := range cases {

@@ -222,6 +222,12 @@ func reviewBacklogUncategorisedTwinMatches(f outputschema.Finding, title, body s
 	if !reviewBacklogCitesFile(f, text) {
 		return false
 	}
+	return reviewBacklogSameSubject(f, title)
+}
+
+// reviewBacklogSameSubject reports whether title names a symbol the
+// finding's title names or strongly overlaps it.
+func reviewBacklogSameSubject(f outputschema.Finding, title string) bool {
 	return reviewBacklogSharesSymbol(f.Title, title) ||
 		subjectTokensOverlap(issueSubjectTokens(f.Title), issueSubjectTokens(title))
 }
