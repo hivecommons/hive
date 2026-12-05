@@ -18,6 +18,15 @@ type EvidenceConfig struct {
 	// Complexity controls the monthly, report-only complexity snapshot of
 	// each managed repo's default branch (RFC #12062, hivecommons/hive#12363).
 	Complexity ComplexityConfig `yaml:"complexity,omitempty" json:"complexity,omitempty"`
+	// Refactor enables filing quality-lane work from monthly regressions.
+	Refactor RefactorConfig `yaml:"refactor,omitempty" json:"refactor,omitempty"`
+}
+
+// RefactorConfig controls opt-in quality work generated from complexity trends.
+type RefactorConfig struct {
+	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// WeeklyCap limits new beads per repository and week; zero means 3.
+	WeeklyCap int `yaml:"weekly_cap,omitempty" json:"weekly_cap,omitempty"`
 }
 
 // ComplexityConfig (`evidence.complexity:`) gates the monthly complexity
