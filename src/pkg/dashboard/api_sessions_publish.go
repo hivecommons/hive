@@ -359,8 +359,12 @@ func (s *Server) publishSessionIssues(ctx context.Context, gh sessionPublishClie
 // publishSessionIssue files one issue (or reuses an open one with the same
 // title, which then gets the requested-by note as a comment).
 func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClient, repo, title, body, entry string) (sessionPublishedIssue, error) {
+	// SkipSharedPathFold keeps the dedupe to the exact title: sibling
+	// children share a title stem and paths, and a fold would leave one
+	// unfiled while the publish reported success.
 	created, err := gh.CreateIssue(ctx, github.CreateIssueRequest{
 		Repo: repo, Title: title, Body: body, Origin: config.OriginSourceDashboard,
+		SkipSharedPathFold: true,
 	})
 	if err != nil {
 		return sessionPublishedIssue{}, err

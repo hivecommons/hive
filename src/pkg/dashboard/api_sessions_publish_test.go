@@ -320,6 +320,9 @@ func TestSessionPublishFilesRFCAndChildrenForTheCreator(t *testing.T) {
 		if c.Repo != publishTestRepo || c.Origin != config.OriginSourceDashboard {
 			t.Errorf("create %d = repo %q origin %q, want %s from the dashboard", i, c.Repo, c.Origin, publishTestRepo)
 		}
+		if !c.SkipSharedPathFold {
+			t.Errorf("create %d allows a shared-stem or shared-path fold; siblings would be dropped", i)
+		}
 		if !strings.Contains(c.Body, marker) || !strings.Contains(c.Body, "from the Hive dashboard by @rita") || !strings.Contains(c.Body, "session `"+id+"`") {
 			t.Errorf("create %d body = %q, want the publish note naming the creator and the session", i, c.Body)
 		}
