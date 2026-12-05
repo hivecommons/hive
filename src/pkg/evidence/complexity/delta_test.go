@@ -151,3 +151,21 @@ func TestCountFindingsIn(t *testing.T) {
 		t.Fatalf("CountFindingsIn = %d, want 2", got)
 	}
 }
+
+func TestUntrustedToolEnvWithholdsHostEnvironment(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "secret")
+	t.Setenv("HTTPS_PROXY", "http://user:pw@proxy.example")
+	t.Setenv("GOPROXY", "https://proxy.example")
+	home := t.TempDir()
+	env := "\n" + strings.Join(untrustedToolEnv(home), "\n") + "\n"
+	for _, banned := range []string{"GITHUB_TOKEN", "secret", "user:pw"} {
+		if strings.Contains(env, banned) {
+			t.Errorf("environment leaks %q", banned)
+		}
+	}
+	for _, want := range []string{"\nHOME=" + home + "\n", "\nGOPROXY=https://proxy.example\n", "\nGOWORK=off\n"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("environment missing %q", want)
+		}
+	}
+}

@@ -3,7 +3,9 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +46,11 @@ var reviewComplexityState = struct {
 	done    map[string]*evidence.ComplexityDelta
 	running map[string]bool
 }{done: map[string]*evidence.ComplexityDelta{}, running: map[string]bool{}}
+
+// reviewComplexitySlot admits one measurement at a time: a cycle with many
+// review kicks must not fetch many trees, or run many analyzer builds, at
+// once.
+var reviewComplexitySlot = make(chan struct{}, 1)
 
 // reviewComplexityMeasure and reviewComplexityGo are vars so tests can stub
 // the forge measurement and run it synchronously.
@@ -87,6 +94,8 @@ func (c *Client) ReviewComplexityDelta(repo string, number int, head string) *co
 		return complexityDeltaFromEvidence(b.ComplexityDelta)
 	}
 	reviewComplexityGo(func() {
+		reviewComplexitySlot <- struct{}{}
+		defer func() { <-reviewComplexitySlot }()
 		d, pr := reviewComplexityMeasure(c, repo, number, head, settings.StaticAnalysis)
 		// A failed measurement is cached as nil so it is not retried every
 		// cycle; the kick simply goes without the section.
@@ -151,11 +160,7 @@ func (c *Client) measureReviewComplexity(repo string, number int, head string, s
 	if base == "" {
 		base = pr.GetBase().GetSHA()
 	}
-	paths := make([]string, 0, len(cmp.Files))
-	for _, f := range cmp.Files {
-		paths = append(paths, f.GetFilename())
-	}
-	touched := complexity.TouchedGoFiles(paths)
+	touched, renamedFrom := reviewComplexityPaths(cmp.Files)
 	truncated := len(cmp.Files) >= reviewComplexityCompareLimit || len(touched) > reviewComplexityMaxFiles
 	if len(touched) > reviewComplexityMaxFiles {
 		touched = touched[:reviewComplexityMaxFiles]
@@ -178,7 +183,15 @@ func (c *Client) measureReviewComplexity(repo string, number int, head string, s
 			return nil, pr
 		}
 		defer headCo.Cleanup()
-		d = complexity.ComputeDelta(ctx, baseCo.Dir, headCo.Dir, touched, 0, complexity.DefaultAnalyzers())
+		// The head is unmerged, possibly from a fork: the analyzers get
+		// a scrubbed environment and an empty HOME.
+		home, err := os.MkdirTemp("", "hive-review-complexity-home-")
+		if err != nil {
+			warn("temp home", err)
+			return nil, pr
+		}
+		defer os.RemoveAll(home)
+		d = complexity.ComputeRenamedDelta(ctx, baseCo.Dir, headCo.Dir, touched, renamedFrom, 0, complexity.UntrustedAnalyzers(home))
 	} else {
 		dir, err := os.MkdirTemp("", "hive-review-complexity-")
 		if err != nil {
@@ -190,27 +203,61 @@ func (c *Client) measureReviewComplexity(repo string, number int, head string, s
 		for _, p := range touched {
 			// A file missing on one side (added or removed by the PR)
 			// simply measures as empty there.
-			c.writeRefFile(ctx, owner, name, p, base, baseDir)
-			c.writeRefFile(ctx, owner, name, p, head, headDir)
+			basePath := p
+			if old := renamedFrom[p]; old != "" {
+				basePath = old
+			}
+			if err := c.writeRefFile(ctx, owner, name, basePath, base, baseDir); err != nil {
+				warn("base file", err)
+				return nil, pr
+			}
+			if err := c.writeRefFile(ctx, owner, name, p, head, headDir); err != nil {
+				warn("head file", err)
+				return nil, pr
+			}
 		}
-		d = complexity.ComputeDelta(ctx, baseDir, headDir, touched, 0, nil)
+		d = complexity.ComputeRenamedDelta(ctx, baseDir, headDir, touched, renamedFrom, 0, nil)
 	}
 	d.Truncated = truncated
 	return complexityDeltaToEvidence(d), pr
 }
 
-// writeRefFile writes owner/name:p at ref under dir; a fetch failure leaves
-// the file absent.
-func (c *Client) writeRefFile(ctx context.Context, owner, name, p, ref, dir string) {
+// reviewComplexityPaths returns the touched Go files of a compare's files
+// and, for renames, each head path's base path. A file renamed away from a
+// measured path (to a test file, say) counts as removed from it.
+func reviewComplexityPaths(files []*gh.CommitFile) ([]string, map[string]string) {
+	paths := make([]string, 0, len(files))
+	renamedFrom := map[string]string{}
+	for _, f := range files {
+		name, old := f.GetFilename(), f.GetPreviousFilename()
+		if len(complexity.TouchedGoFiles([]string{old})) == 0 {
+			paths = append(paths, name)
+		} else if len(complexity.TouchedGoFiles([]string{name})) == 0 {
+			paths = append(paths, old)
+		} else {
+			paths = append(paths, name)
+			renamedFrom[name] = old
+		}
+	}
+	return complexity.TouchedGoFiles(paths), renamedFrom
+}
+
+// writeRefFile writes owner/name:p at ref under dir. A 404 leaves the file
+// absent; any other failure is returned.
+func (c *Client) writeRefFile(ctx context.Context, owner, name, p, ref, dir string) error {
 	content, err := c.GetFileContentRef(ctx, owner, name, p, ref)
 	if err != nil {
-		return
+		var apiErr *gh.ErrorResponse
+		if errors.As(err, &apiErr) && apiErr.Response != nil && apiErr.Response.StatusCode == http.StatusNotFound {
+			return nil
+		}
+		return err
 	}
 	dst := filepath.Join(dir, filepath.FromSlash(p))
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return
+		return err
 	}
-	_ = os.WriteFile(dst, []byte(content), 0o600)
+	return os.WriteFile(dst, []byte(content), 0o600)
 }
 
 // complexity.Delta and evidence.ComplexityDelta share one JSON shape (both

@@ -34,7 +34,10 @@ type ComplexityConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// StaticAnalysis also runs go vet and, when installed, staticcheck over
 	// the checkout and records their finding counts. Off by default: it
-	// compiles the repo and downloads modules on the spoke.
+	// compiles the repo and downloads modules on the spoke. It also runs the
+	// analyzers on PR heads, forks included, with a scrubbed environment but
+	// no sandbox: the PR's go.mod chooses what is downloaded and can replace
+	// modules with host paths.
 	StaticAnalysis bool `yaml:"static_analysis,omitempty" json:"static_analysis,omitempty"`
 }
 

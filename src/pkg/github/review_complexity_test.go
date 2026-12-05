@@ -1,6 +1,13 @@
 package github
 
 import (
+	"encoding/base64"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	gh "github.com/google/go-github/v72/github"
@@ -116,5 +123,59 @@ func TestReviewComplexityDeltaFailureNotRetried(t *testing.T) {
 	}
 	if _, err := LoadReviewEvidence(ReviewEvidencePath(root, "o/r", 7, "h1")); err == nil {
 		t.Fatal("a failed measurement started a bundle")
+	}
+}
+
+// A renamed file is read at its old path on the base side, so an unchanged
+// function over threshold is not reported as newly crossed; a 404 is an
+// absent file, and any other read failure abandons the measurement.
+func TestMeasureReviewComplexityRenameAndFetchErrors(t *testing.T) {
+	src := "package a\n\nfunc F(x int) {\n" + strings.Repeat("\tif x > 0 {\n\t}\n", 20) + "}\n"
+	for name, baseStatus := range map[string]int{"renamed": http.StatusOK, "absent": http.StatusNotFound, "server error": http.StatusBadGateway} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.Contains(r.URL.Path, "/pulls/"):
+					fmt.Fprint(w, `{"number":7,"base":{"sha":"base1"}}`)
+				case strings.Contains(r.URL.Path, "/compare/"):
+					fmt.Fprint(w, `{"merge_base_commit":{"sha":"base1"},"files":[{"filename":"new.go","previous_filename":"old.go","status":"renamed"}]}`)
+				default:
+					base := r.URL.Query().Get("ref") == "base1"
+					want := "/new.go"
+					if base {
+						want = "/old.go"
+					}
+					if !strings.HasSuffix(r.URL.Path, want) {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					if base && baseStatus != http.StatusOK {
+						w.WriteHeader(baseStatus)
+						return
+					}
+					fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q}`, base64.StdEncoding.EncodeToString([]byte(src)))
+				}
+			}))
+			defer srv.Close()
+			api := gh.NewClient(nil)
+			api.BaseURL, _ = url.Parse(srv.URL + "/")
+			c := &Client{client: api, logger: slog.New(slog.DiscardHandler)}
+
+			d, _ := c.measureReviewComplexity("o/r", 7, "h1", false)
+			switch baseStatus {
+			case http.StatusOK:
+				if d == nil || d.OverThresholdDelta != 0 || len(d.Crossed) != 0 {
+					t.Fatalf("delta = %+v, want no change across a rename", d)
+				}
+			case http.StatusNotFound:
+				if d == nil || d.OverThresholdDelta != 1 {
+					t.Fatalf("delta = %+v, want the file counted as new", d)
+				}
+			default:
+				if d != nil {
+					t.Fatalf("delta = %+v, want nil on a failed read", d)
+				}
+			}
+		})
 	}
 }

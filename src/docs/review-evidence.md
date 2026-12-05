@@ -503,7 +503,8 @@ panel and the study.
   `evidence.complexity.static_analysis` is off because `go vet` / `staticcheck`
   compile the repo and download its modules; turn it on where that cost is
   acceptable. Analyzer failures are logged and the snapshot is still written
-  without that tool's count.
+  without that tool's count. The same switch covers the per-PR
+  `complexity_delta`. On PR heads (forks included) the analyzers run with an allowlisted environment and an empty `HOME`, but this is not a sandbox: they run as hive's user on the host with its Go caches, and the PR's `go.mod` chooses which modules are downloaded and can `replace` them with host paths.
 - **Retention:** the newest 24 monthly files are kept per repo; older ones are
   removed after a new month is written. `GET /api/evidence/summary` returns
   the newest 12 per repo as `complexity_by_repo` (hotspot lists are left on

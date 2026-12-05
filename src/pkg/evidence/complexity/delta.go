@@ -108,16 +108,31 @@ func CountFindingsIn(out string, files []string) int {
 	return n
 }
 
-// ComputeDelta measures touched in baseDir and headDir and returns the
-// change. Each analyzer runs over both trees and only its findings in the
+// ComputeDelta is ComputeRenamedDelta for a diff with no renames.
+func ComputeDelta(ctx context.Context, baseDir, headDir string, touched []string, threshold int, analyzers []Analyzer) Delta {
+	return ComputeRenamedDelta(ctx, baseDir, headDir, touched, nil, threshold, analyzers)
+}
+
+// ComputeRenamedDelta measures touched in baseDir and headDir and returns
+// the change. renamedFrom maps a touched head path to its path at base; a
+// path not in it is the same on both sides. Each analyzer runs over both trees and only its findings in the
 // touched files count; a tool that is unavailable or fails on either side
 // is left out, and WarningsDelta stays nil when none ran.
-func ComputeDelta(ctx context.Context, baseDir, headDir string, touched []string, threshold int, analyzers []Analyzer) Delta {
+func ComputeRenamedDelta(ctx context.Context, baseDir, headDir string, touched []string, renamedFrom map[string]string, threshold int, analyzers []Analyzer) Delta {
 	if threshold <= 0 {
 		threshold = DefaultThreshold
 	}
 	d := Delta{Threshold: threshold, Files: len(touched)}
-	base := MeasureFiles(baseDir, touched)
+	baseFiles := make([]string, len(touched))
+	headPath := map[string]string{}
+	for i, p := range touched {
+		baseFiles[i] = p
+		if old := renamedFrom[p]; old != "" {
+			baseFiles[i] = old
+			headPath[old] = p
+		}
+	}
+	base := MeasureFiles(baseDir, baseFiles)
 	head := MeasureFiles(headDir, touched)
 	baseCyclo := map[string]int{}
 	for _, f := range base {
@@ -127,7 +142,11 @@ func ComputeDelta(ctx context.Context, baseDir, headDir string, touched []string
 		if f.Cyclo > threshold {
 			d.OverThresholdDelta--
 		}
-		key := f.File + "\x00" + f.Name
+		file := f.File
+		if p, ok := headPath[file]; ok {
+			file = p
+		}
+		key := file + "\x00" + f.Name
 		if f.Cyclo > baseCyclo[key] {
 			baseCyclo[key] = f.Cyclo
 		}
@@ -172,7 +191,7 @@ func ComputeDelta(ctx context.Context, baseDir, headDir string, touched []string
 			d.WarningsDeltaByTool = map[string]int{}
 			d.WarningsDelta = new(int)
 		}
-		n := CountFindingsIn(headOut, touched) - CountFindingsIn(baseOut, touched)
+		n := CountFindingsIn(headOut, touched) - CountFindingsIn(baseOut, baseFiles)
 		d.WarningsDeltaByTool[a.Tool] += n
 		*d.WarningsDelta += n
 	}
