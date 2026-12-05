@@ -224,8 +224,7 @@ func groundingSectionWithBudget(pr PullRequest, budget int, scope string) string
 	return b.String()
 }
 
-// BuildPerspectivePrompt builds the per-PR review kick without the publish
-// step, preserving the original behavior for callers that have not opted in.
+// BuildPerspectivePrompt builds the per-PR review kick with record-only delivery.
 func BuildPerspectivePrompt(p Perspective, pr PullRequest) string {
 	return BuildPerspectivePromptOpts(p, pr, false)
 }
@@ -234,10 +233,8 @@ func BuildPerspectivePrompt(p Perspective, pr PullRequest) string {
 // appends the instruction to publish the verdict on the PR through the
 // `hive-review` relay.
 //
-// Without that step a reviewer's product is a JSON aggregate consumed only by
-// the merge gate. On a hive that does not auto-merge, nothing consumes it: the
-// review is performed, serialized, and discarded. Publishing is what turns it
-// into help for the human who actually has to decide.
+// Without publication the verdict is recorded for the merge gate, but is not
+// posted as a comment for humans reviewing the PR.
 //
 // Deliberately comment-only. approve/request_changes set a review state that
 // influences merge, and that authority is not this agent's to exercise — the
@@ -357,6 +354,8 @@ func BuildPerspectivePromptWith(p Perspective, pr PullRequest, opts PromptOption
 		b.WriteString(buildHeadRecordOnlyInstruction(pr, head))
 	} else if opts.PostComments {
 		b.WriteString(buildPublishInstruction(pr, opts.AcknowledgeNoFindings, opts.Revise))
+	} else {
+		b.WriteString(buildRecordOnlyInstruction(pr))
 	}
 	b.WriteString(buildProposeOnlyInstruction(pr, opts))
 	return b.String()

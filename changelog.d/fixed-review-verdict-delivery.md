@@ -1,0 +1,1 @@
+- Record review swarm verdicts when review comments are disabled, preventing reviews from expiring without reaching the merge gate.
