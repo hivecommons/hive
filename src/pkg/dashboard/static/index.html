@@ -64331,7 +64331,7 @@ function burnAreaChart() {
         html += '<div class="row-end">' +
           '<button data-action="acmmCloseDialog" class="dialog-btn">Close</button></div>';
       } else {
-        html += '<p class="dialog-note">This will create ' + newCriteria.length + ' ' + acmmTrackerName(acmmEffectiveTracker()) + ' issue(s) for failing criteria at L' + level + '.' +
+        html += '<p class="dialog-note">One ' + acmmTrackerName(acmmEffectiveTracker()) + ' issue is created for each ticked failing criterion at L' + level + '.' +
           (alreadyOpened > 0 ? ' (' + alreadyOpened + ' already opened, will be skipped)' : '') + '</p>';
         if (hasMultiRepo && !_acmmSelectedRepo) {
           html += '<p class="dialog-note">Select a target repo first, or issues will be created for each repo where the criterion fails.</p>';
