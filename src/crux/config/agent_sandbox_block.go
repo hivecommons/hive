@@ -63,7 +63,7 @@ func ValidateVenvCacheDir(dir string) error {
 	clean := filepath.ToSlash(filepath.Clean(dir))
 	// The shared cache must not be inside the protected sandbox tree, or the
 	// janitor could never reclaim an evicted entry.
-	if clean == "/agents/sandbox" || strings.Contains(clean, "/agents/sandbox/") {
+	if strings.HasSuffix(clean, "/agents/sandbox") || strings.Contains(clean, "/agents/sandbox/") {
 		return fmt.Errorf("agent_sandbox.venv_cache.dir must not be inside the protected sandbox workspace tree, got %q", dir)
 	}
 	return nil

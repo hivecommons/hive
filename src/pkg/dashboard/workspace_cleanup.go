@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -67,11 +68,31 @@ func workspaceMaxAge() time.Duration {
 	return durationFromEnv(workspaceMaxAgeEnv, workspaceMaxAgeDefault)
 }
 
+// workspaceFailedMaxAgeCfg carries agent_sandbox.failed_workspace_retention_s
+// from boot config into the sweep. The env var still wins when set.
+var workspaceFailedMaxAgeCfg atomic.Int64 // nanoseconds
+
+// SetWorkspaceFailedMaxAge wires the configured failed-kick debugging window.
+// Zero or negative leaves the env/default in charge.
+func SetWorkspaceFailedMaxAge(d time.Duration) {
+	if d > 0 {
+		workspaceFailedMaxAgeCfg.Store(int64(d))
+	}
+}
+
 // workspaceFailedMaxAge is the debugging window for a failed sandbox kick's
 // workspace. Successful workspaces never reach this path: the executor removes
 // them at kick end.
 func workspaceFailedMaxAge() time.Duration {
-	return durationFromEnv(workspaceFailedMaxAgeEnv, workspaceFailedMaxAgeDefault)
+	if raw := strings.TrimSpace(os.Getenv(workspaceFailedMaxAgeEnv)); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d
+		}
+	}
+	if v := workspaceFailedMaxAgeCfg.Load(); v > 0 {
+		return time.Duration(v)
+	}
+	return workspaceFailedMaxAgeDefault
 }
 
 // durationFromEnv parses a Go duration from the named env var, falling back

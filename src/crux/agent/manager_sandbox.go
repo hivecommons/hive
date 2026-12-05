@@ -235,6 +235,10 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) er
 			if err := config.ValidateVenvCacheDir(cacheDir); err != nil {
 				return err
 			}
+			// The data janitor can only evict entries under its data root.
+			if rel, err := filepath.Rel(filepath.Dir(filepath.Clean(m.workDir)), cacheDir); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("agent_sandbox.venv_cache.dir %q must be under the hive data root so the janitor can evict it", cacheDir)
+			}
 		}
 		if runtime == config.SandboxRuntimeJob && cacheDir != "" {
 			// The Job can only see the cache if it lives on the workspace
@@ -318,10 +322,9 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) er
 			withSetup(launcher, agent.Config.SandboxSetup(m.sandboxConfig)),
 		SetupConfigured: agent.Config.SandboxSetup(m.sandboxConfig).Enabled(),
 		// Cleanup is driven by the kick's end: a success is torn down at
-		// once, a failure is kept for the configured debugging window.
-		TeardownOnSuccess:        true,
-		FailedWorkspaceRetention: m.sandboxConfig.SandboxFailedWorkspaceRetention(),
-		VenvCacheDir:             cacheDir,
+		// once, a failure is left for the sweep's debugging window.
+		TeardownOnSuccess: true,
+		VenvCacheDir:      cacheDir,
 	}
 	if m.project.AppAuthoredPRs {
 		spec.appBotUserID = m.project.AppBotUserID

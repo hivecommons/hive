@@ -79,11 +79,9 @@ type SandboxKickSpec struct {
 	NetworkMode  string
 	Timeout      time.Duration
 	// TeardownOnSuccess removes the per-kick workspace as soon as the kick's
-	// artifacts are collected. Failed workspaces are kept for debugging until
-	// FailedWorkspaceRetention (the workspace sweep reaps them).
+	// artifacts are collected. Failed workspaces are left for the workspace
+	// sweep, which keeps them for the configured debugging TTL.
 	TeardownOnSuccess bool
-	// FailedWorkspaceRetention is how long a failed workspace is kept.
-	FailedWorkspaceRetention time.Duration
 	// VenvCacheDir is the shared, content-addressed venv cache root. Empty
 	// disables the shared cache for this kick (the runtime cannot mount it).
 	VenvCacheDir string

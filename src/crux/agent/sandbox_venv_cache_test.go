@@ -86,17 +86,16 @@ func countFiles(t *testing.T, root string) int {
 
 func venvKickSpec(root, cache string, teardown bool) SandboxKickSpec {
 	return SandboxKickSpec{
-		Agent:                    "deps-quality",
-		AgentConfig:              configSnapshot{Backend: "claude"},
-		Message:                  "install deps",
-		Org:                      "hivecommons",
-		Repo:                     "python-app",
-		Branch:                   "hive/deps-quality/20261204120000",
-		WorkspaceDir:             root,
-		Image:                    "agent-image",
-		TeardownOnSuccess:        teardown,
-		FailedWorkspaceRetention: 48 * time.Hour,
-		VenvCacheDir:             cache,
+		Agent:             "deps-quality",
+		AgentConfig:       configSnapshot{Backend: "claude"},
+		Message:           "install deps",
+		Org:               "hivecommons",
+		Repo:              "python-app",
+		Branch:            "hive/deps-quality/20261204120000",
+		WorkspaceDir:      root,
+		Image:             "agent-image",
+		TeardownOnSuccess: teardown,
+		VenvCacheDir:      cache,
 	}
 }
 
