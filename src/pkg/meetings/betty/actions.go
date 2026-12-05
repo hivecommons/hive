@@ -88,12 +88,11 @@ type actionAsk struct {
 	line    Line
 	at      time.Time
 	context []recentLine
-	// question is the text asked, and terms the content words an answer
-	// should answer with ("the open PRs, agent count, Joe Rund"). A question
-	// with no options (the fixed "what should it be about?") has no terms,
-	// so any short statement counts as an answer.
-	question string
-	terms    []string
+	// terms are the content words an answer should answer with ("the open
+	// PRs, agent count, Joe Rund"). A question with no options (the fixed
+	// "what should it be about?") has no terms, so any short statement counts
+	// as an answer.
+	terms []string
 }
 
 // SetActions turns action requests on with a sink; call it before Start.
@@ -512,7 +511,7 @@ func (e *Engine) onActionLine(l Line, trig Trigger, now time.Time) bool {
 func (e *Engine) askClarify(t actions.Type, l Line, ctxLines []recentLine, now time.Time) Reply {
 	text := fmt.Sprintf(actionClarify, t.WithArticle())
 	e.act.mu.Lock()
-	e.act.ask = &actionAsk{typ: t, line: l, at: now, context: ctxLines, question: text}
+	e.act.ask = &actionAsk{typ: t, line: l, at: now, context: ctxLines}
 	e.act.mu.Unlock()
 	return Reply{Text: text, Trigger: TriggerActionClarify, Question: l.Text}
 }
@@ -547,7 +546,7 @@ func (e *Engine) startDraft(t actions.Type, req Line, subject string, ctxLines [
 				if allowAsk && dr.Clear != nil && !*dr.Clear && strings.TrimSpace(dr.Question) != "" {
 					q := ClipChat(dr.Question)
 					e.act.mu.Lock()
-					e.act.ask = &actionAsk{typ: t, line: req, at: at, context: ctxLines, question: q, terms: clarifyTerms(q)}
+					e.act.ask = &actionAsk{typ: t, line: req, at: at, context: ctxLines, terms: clarifyTerms(q)}
 					e.act.mu.Unlock()
 					e.send(Reply{Text: q, Trigger: TriggerActionClarify, Question: req.Text})
 					return
