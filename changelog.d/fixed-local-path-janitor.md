@@ -1,1 +1,1 @@
-- Fix data janitor file counts on local-path bind mounts and clean regenerable caches in per-agent homes.
+- Fix data janitor file counts on local-path bind mounts. Per-agent Go and npm caches are cleaned only where the janitor can read the agent home; private (`0700`) homes are not cleaned.

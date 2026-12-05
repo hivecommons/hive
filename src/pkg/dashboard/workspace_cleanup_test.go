@@ -145,6 +145,21 @@ func TestRemoveTreeAsOwnerReadOnlySymlink(t *testing.T) {
 	if err != nil || string(data) != "keep" {
 		t.Fatalf("symlink target contents = %q, err = %v", data, err)
 	}
+	link := filepath.Join(root, "root-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeTreeAsOwner(link, "test-owner"); err != nil {
+		t.Fatalf("owner removal of symlink failed: %v", err)
+	}
+	info, err = os.Stat(outside)
+	if err != nil || info.Mode().Perm() != 0o555 {
+		t.Fatalf("root symlink target permissions changed: info = %v, err = %v", info, err)
+	}
+	commands, err = os.ReadFile(logPath)
+	if err != nil || string(commands) != "chmod\nrm\nrm\n" {
+		t.Fatalf("owner commands = %q, err = %v; want no chmod for root symlink", commands, err)
+	}
 }
 
 func TestFileOwnerName(t *testing.T) {

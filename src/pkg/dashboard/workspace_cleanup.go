@@ -379,7 +379,9 @@ func removeTree(path string) error {
 // Recursive chmod does not follow symlinks encountered in the tree. Attempt
 // removal even if chmod fails: some entries may already be removable.
 func removeTreeAsOwner(path, ownerName string) error {
-	_ = exec.Command("su-exec", ownerName, "chmod", "-R", "u+w", "--", path).Run()
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink == 0 {
+		_ = exec.Command("su-exec", ownerName, "chmod", "-R", "u+w", "--", path).Run()
+	}
 	return exec.Command("su-exec", ownerName, "rm", "-rf", "--", path).Run()
 }
 
