@@ -28,6 +28,8 @@ type dashboardSettingsPayload struct {
 	IssueBands              dashboardIssueBandsPayload   `json:"issue_bands"`
 	StageTracker            dashboardStageTrackerPayload `json:"stage_tracker"`
 	Sessions                dashboardSessionsPayload     `json:"sessions"`
+	// EffectiveModels is dashboard.effective_models (#21606).
+	EffectiveModels dashboardEffectiveModelsPayload `json:"effective_models"`
 }
 
 type dashboardIssueBandsPayload struct {
@@ -133,8 +135,9 @@ func dashboardSettingsResponse(cfg *config.Config) dashboardSettingsPayload {
 			DoneLabels:    append([]string{}, d.IssueBands.DoneLabels...),
 			StaleDays:     d.IssueBands.StaleDays,
 		},
-		StageTracker: dashboardStageTrackerPayload{ToastInfoS: &toastInfo, ToastErrorS: &toastError},
-		Sessions:     dashboardSessionsResponse(cfg),
+		StageTracker:    dashboardStageTrackerPayload{ToastInfoS: &toastInfo, ToastErrorS: &toastError},
+		Sessions:        dashboardSessionsResponse(cfg),
+		EffectiveModels: dashboardEffectiveModelsResponse(cfg),
 	}
 }
 
@@ -150,19 +153,20 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var body struct {
-		Port                    *int                          `json:"port"`
-		AgentPollIntervalS      *int                          `json:"agent_poll_interval_s"`
-		ExperimentLab           *bool                         `json:"experiment_lab"`
-		StrategyLab             *bool                         `json:"strategy_lab"`
-		SubscriptionGaugeHeader *bool                         `json:"subscription_gauge_header"`
-		AuthToken               *string                       `json:"auth_token"`
-		AuthorizedUsers         []string                      `json:"authorized_users"`
-		AuthorizedUserNames     map[string]string             `json:"authorized_user_names"`
-		HubProxied              *bool                         `json:"hub_proxied"`
-		GitHubSignIn            *bool                         `json:"github_sign_in"`
-		IssueBands              *dashboardIssueBandsPayload   `json:"issue_bands"`
-		StageTracker            *dashboardStageTrackerPayload `json:"stage_tracker"`
-		Sessions                *dashboardSessionsPayload     `json:"sessions"`
+		Port                    *int                             `json:"port"`
+		AgentPollIntervalS      *int                             `json:"agent_poll_interval_s"`
+		ExperimentLab           *bool                            `json:"experiment_lab"`
+		StrategyLab             *bool                            `json:"strategy_lab"`
+		SubscriptionGaugeHeader *bool                            `json:"subscription_gauge_header"`
+		AuthToken               *string                          `json:"auth_token"`
+		AuthorizedUsers         []string                         `json:"authorized_users"`
+		AuthorizedUserNames     map[string]string                `json:"authorized_user_names"`
+		HubProxied              *bool                            `json:"hub_proxied"`
+		GitHubSignIn            *bool                            `json:"github_sign_in"`
+		IssueBands              *dashboardIssueBandsPayload      `json:"issue_bands"`
+		StageTracker            *dashboardStageTrackerPayload    `json:"stage_tracker"`
+		Sessions                *dashboardSessionsPayload        `json:"sessions"`
+		EffectiveModels         *dashboardEffectiveModelsPayload `json:"effective_models"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
@@ -245,6 +249,10 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := applyDashboardSessionsSettings(&next, body.Sessions); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := applyDashboardEffectiveModelsSettings(&next, body.EffectiveModels); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}

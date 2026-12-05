@@ -39,6 +39,26 @@ type ComplexityConfig struct {
 	// no sandbox: the PR's go.mod chooses what is downloaded and can replace
 	// modules with host paths.
 	StaticAnalysis bool `yaml:"static_analysis,omitempty" json:"static_analysis,omitempty"`
+	// RefactorBeads files refactor beads on the quality lane for complexity
+	// and warning regressions between consecutive snapshots
+	// (hivecommons/hive#21517). Off by default.
+	RefactorBeads bool `yaml:"refactor_beads,omitempty" json:"refactor_beads,omitempty"`
+	// RefactorBeadsWeeklyCap caps refactor beads filed per repo per rolling
+	// week; <=0 means DefaultRefactorBeadsWeeklyCap. Snapshots are monthly,
+	// so this is in effect the cap per snapshot; regressions over it are
+	// dropped, not retried.
+	RefactorBeadsWeeklyCap int `yaml:"refactor_beads_weekly_cap,omitempty" json:"refactor_beads_weekly_cap,omitempty"`
+}
+
+// DefaultRefactorBeadsWeeklyCap is the per-repo weekly refactor bead cap.
+const DefaultRefactorBeadsWeeklyCap = 3
+
+// RefactorBeadsWeeklyCapOrDefault resolves refactor_beads_weekly_cap.
+func (c ComplexityConfig) RefactorBeadsWeeklyCapOrDefault() int {
+	if c.RefactorBeadsWeeklyCap > 0 {
+		return c.RefactorBeadsWeeklyCap
+	}
+	return DefaultRefactorBeadsWeeklyCap
 }
 
 // IsEnabled reports whether the monthly complexity snapshot runs (default on).

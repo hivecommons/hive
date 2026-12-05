@@ -18,6 +18,7 @@ function pick(re, what) {
 }
 
 const src = [
+  'const window = {}; const localStorage = { getItem: () => null, setItem: () => {} };',
   'let govPRModelsSort = "effectiveness"; let govPRModelsWindow = "7d"; let govPRModelsData = null;',
   'const escapeHtml = s => String(s).replace(/[&<>"\']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;","\'":"&#39;"}[c]));',
   'const dashboardSectionHelpMark = () => "";',
@@ -29,15 +30,21 @@ const src = [
   pick(/function governorPRModelSliceDetail\(b\) \{[\s\S]*?\n    \}\n/, 'governorPRModelSliceDetail'),
   pick(/const GOV_PR_MODEL_COLUMNS = \[[\s\S]*?\n    \];\n/, 'GOV_PR_MODEL_COLUMNS'),
   pick(/function governorPRModelRows\(data\) \{[\s\S]*?\n    \}\n/, 'governorPRModelRows'),
+  // Split by effort (#21605).
+  'let govPRModelsSplitEffort = false;',
+  pick(/function governorPRModelsSplitEffortButton\(\) \{[\s\S]*?\n    \}\n/, 'governorPRModelsSplitEffortButton'),
+  pick(/function governorPRModelEffortRows\(buckets\) \{[\s\S]*?\n    \}\n/, 'governorPRModelEffortRows'),
   // Per-model PR list (#18722): rows render a PRs toggle and, when open, the list.
   'let govPRModelPRsOpen = ""; const govPRModelPRsCache = {}; const loadGovernorPRModelPRs = () => {};',
   pick(/function normalizeGovernorPRModelsWindowName\(windowName\) \{[\s\S]*?\n    \}\n/, 'normalizeGovernorPRModelsWindowName'),
   pick(/function governorPRModelPRsKey\(windowName, model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRsKey'),
   pick(/function governorPRModelPRsToggleHtml\(model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRsToggleHtml'),
   pick(/function governorPRModelPRListHtml\(model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRListHtml'),
+  'let govPRModelReworkSort = { key: "", dir: "desc" };',
+  pick(/const GOV_PR_REWORK_COLUMNS = \[[\s\S]*?(?=\n    function renderGovernorPRModelsTile\()/, 'rework table'),
   pick(/function renderGovernorPRModelsTile\(\) \{[\s\S]*?\n    \}\n\n    function renderGovernor\(/, 'renderGovernorPRModelsTile').replace(/\n\n    function renderGovernor\($/, ''),
 ].join('\n');
-const lifted = new Function(src + '; return { render: data => { govPRModelsData = data; return renderGovernorPRModelsTile(); }, rows: governorPRModelRows, columns: GOV_PR_MODEL_COLUMNS };')();
+const lifted = new Function(src + '; return { render: data => { govPRModelsData = data; return renderGovernorPRModelsTile(); }, rows: governorPRModelRows, columns: GOV_PR_MODEL_COLUMNS, split: on => { govPRModelsSplitEffort = on; } };')();
 
 const bucket = (model, backend, prs, merged, eff) => ({
   model, backend, backends: backend.split(', '), prs, merged, open: 0, closed_unmerged: prs - merged,
@@ -121,4 +128,38 @@ test('per-repository and weekly lines surface in the row tooltip when present (#
   assert.ok(out.includes('2026-11-09: 22 PRs (22 merged, first-pass 95%, avg fix 0.1)'), 'weekly line rendered');
   assert.strictEqual((out.match(/By repository:/g) || []).length, 2, 'only the bucket with repos gets the block (title + aria-label)');
   assert.ok(!lifted.render(data).includes('By repository:'), 'no slice block for buckets without repos/weeks');
+});
+
+test('split by effort renders one ranked row per (model, effort) with its own numbers (#21605)', () => {
+  const effortEff = (rank, merged, firstPass, runs) => ({ rank, eligible: !!rank, merged_prs: merged, first_pass_merged: firstPass, first_pass_merge_rate: merged ? firstPass / merged : 0, runs, failure_rate: 0.25, verified_pr_run_rate: 0.5, nothing_to_ship_rate: 0.25 });
+  const split = {
+    window: '7d', total: 32, min_merged_prs: 5, min_runs: 3,
+    buckets: [{
+      ...bucket('claude-opus-5.5', 'claude', 32, 30, { rank: 1, score: 0.8, first_pass_merged: 27, first_pass_merge_rate: 0.9 }),
+      efforts: [
+        { effort: 'high', prs: 20, merged: 20, open: 0, closed_unmerged: 0, sample_prs: 20, first_pass_merged: 19, first_pass_merge_rate: 0.95, effectiveness: effortEff(1, 20, 19, 8) },
+        { effort: 'medium', prs: 10, merged: 9, open: 0, closed_unmerged: 1, sample_prs: 9, first_pass_merged: 6, first_pass_merge_rate: 6 / 9, effectiveness: effortEff(2, 9, 6, 4) },
+        { effort: 'unknown', prs: 2, merged: 1, open: 1, closed_unmerged: 0, sample_prs: 1, first_pass_merged: 1, first_pass_merge_rate: 1, effectiveness: effortEff(0, 1, 1, 0) },
+      ],
+    }],
+  };
+  try {
+    lifted.split(true);
+    const rows = lifted.rows(split);
+    assert.deepStrictEqual(rows.map(r => r.effort), ['high', 'medium', 'unknown'], 'one row per effort, ranked first');
+    const out = lifted.render(split);
+    assert.strictEqual((out.match(/data-label="1st pass"/g) || []).length, 3, 'three data rows');
+    assert.ok(out.includes('<span class="gov-pr-model-rank">#1</span>claude-opus-5.5<span class="gov-pr-model-effort"'), 'high ranked #1 with an effort chip');
+    assert.ok(out.includes('<span class="gov-pr-model-rank">#2</span>claude-opus-5.5<span class="gov-pr-model-effort"'), 'medium ranked #2');
+    assert.ok(out.includes('>unknown</span>'), 'absent effort shows as unknown');
+    assert.ok(out.includes('<div class="gov-pr-model-metric" data-label="Merged">20</div><div class="gov-pr-model-metric" data-label="1st pass">95%</div>'), 'high row shows its own merged and first-pass');
+    assert.ok(out.includes('<div class="gov-pr-model-metric" data-label="Merged">9</div><div class="gov-pr-model-metric" data-label="1st pass">67%</div>'), 'medium row shows its own merged and first-pass');
+    assert.ok(out.includes('data-label="Runs">8</div>') && out.includes('data-label="Runs">\u2014</div>'), 'run count per row, dash when none');
+    assert.ok(out.includes('rank requires 5 merged and 3 runs'), 'subtitle names the run minimum');
+    assert.ok(out.includes('data-action="setGovernorPRModelsSplitEffort"') && out.includes('aria-pressed="true"'), 'split toggle rendered and pressed');
+    assert.ok(!out.includes('data-action="toggleGovernorPRModelPRs"'), 'split rows carry no per-model PR list toggle');
+  } finally {
+    lifted.split(false);
+  }
+  assert.strictEqual(lifted.rows(split).length, 1, 'split off: one row per model');
 });
