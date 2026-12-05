@@ -475,8 +475,10 @@ func (c depBotRebaseCheck) queueRejectedStep(ctx context.Context, repo, key stri
 		// Asked once on this head already, by this trigger or another. A
 		// base that reports the PR behind or conflicting keeps the regular
 		// stranded check; on any other the head waits one window for the
-		// bot, then goes to a person.
-		if st.Trigger != "" || depBotStuck(pr) || !c.queueRejectedBehind(repo, pr.Number, pr.HeadSHA) {
+		// bot, then goes to a person. That includes a stale-red request
+		// (Trigger): staleRedStep decides first and only passes the head on
+		// once it is no longer red.
+		if depBotStuck(pr) || !c.queueRejectedBehind(repo, pr.Number, pr.HeadSHA) {
 			return depBotStrandedNone, false
 		}
 		if c.now.Sub(st.RequestedAt) < c.window {
@@ -661,7 +663,7 @@ func dependencyBotQueueRejectedComment(pr github.PullRequest, st depBotRebaseSta
 	fmt.Fprintf(&b, "GitHub's merge queue removed this %s PR without merging it, and its branch is behind %s. "+
 		"Hive does not queue the same head again, and it leaves updating a dependency bot's branch to the bot. ", name, depBotBaseTarget(pr.BaseRef))
 	fix := "update the branch by hand or have the bot rebase it, or close the PR so the bot can open a fresh one. Hive picks the PR up again on its own once the head changes."
-	asked := st.Trigger == "" && strings.EqualFold(st.HeadSHA, pr.HeadSHA) && !st.RequestedAt.IsZero()
+	asked := strings.EqualFold(st.HeadSHA, pr.HeadSHA) && !st.RequestedAt.IsZero()
 	switch {
 	case asked && st.Via == depBotViaRenovateCheckbox:
 		fmt.Fprintf(&b, "Hive ticked the rebase/retry box %s ago and the branch has not moved since. ", depBotHours(window))

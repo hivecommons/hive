@@ -258,6 +258,27 @@ func TestDependencyBotQueueRejectedBehindAskedButUnmovedGoesToAPerson(t *testing
 	}
 }
 
+// The stale-red pass asked first, then the head turned green, was queued and
+// was rejected as behind: staleRedStep declines a green head, so this trigger
+// must hand it to a person.
+func TestDependencyBotQueueRejectedBehindAfterStaleRedAskGoesToAPerson(t *testing.T) {
+	h := newDepBotRebaseHarness(t, renovateDefaultBody, depBotRRCommit("renovate[bot]", "sha-1"))
+	h.store.markStaleRedRebaseRequested(depBotKey, "sha-1", "base-1", staleRedBotTriggerBaseClears, depBotViaRenovateCheckbox, []string{"build"}, depBotT0)
+	h.reader.queueRejected = map[string]bool{"sha-1": true}
+	pr := depBotQRPR("renovate[bot]", "sha-1")
+
+	h.passAt(depBotT0.Add(depBotRebaseWindow-time.Minute), pr)
+	h.assertWrites("within the window", 0, 0, 0)
+	h.passAt(depBotT0.Add(depBotRebaseWindow), pr)
+	h.assertWrites("a window after the request", 0, 1, 1)
+	if c := h.writer.comments[0]; !strings.Contains(c, "Hive ticked the rebase/retry box") || !strings.Contains(c, "merge queue removed this") {
+		t.Fatalf("comment = %q, want it to name the rejection and the ticked box", c)
+	}
+	if rec, ok := h.store.get(depBotKey); !ok || rec.Reason != depBotHandoffQueueRejected {
+		t.Fatalf("record = %+v (ok=%v), want reason %q", rec, ok, depBotHandoffQueueRejected)
+	}
+}
+
 // The sweep's production reader is the hive's client: the question goes to
 // an auto-merge engine over that client, which shares the lanes' memory. A
 // reader that is neither the client nor answers itself turns it off.
