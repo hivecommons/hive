@@ -39290,7 +39290,7 @@
           "System"
         ],
         "summary": "Restart the hive on its current image",
-        "description": "Files one restart request for the Podman/Quadlet host bridge, which restarts hive.service without changing the image. The request is accepted, not completed, when this returns. Requires owner role.",
+        "description": "Files one restart request for the Podman/Quadlet host bridge, which restarts hive.service without changing the image. The request is accepted, not completed, when this returns. A host helper installed before restart support rejects it; refresh existing installs with bin/hive-podman-update.sh reconcile apply. Requires owner role.",
         "responses": {
           "200": {
             "description": "Restart request accepted for the host bridge",

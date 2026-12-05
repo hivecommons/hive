@@ -65,6 +65,10 @@ func TestSelfRestartWritesOneImagelessRequestAndAuditsOnce(t *testing.T) {
 				t.Fatalf("response claims completion: %v", response)
 			}
 
+			if want := "reconcile apply --" + mode; !strings.Contains(response["message"].(string), want) {
+				t.Fatalf("response does not say how to refresh the host helper (%q): %v", want, response)
+			}
+
 			entries, err := os.ReadDir(dir)
 			if err != nil || len(entries) != 1 {
 				t.Fatalf("request dir = %v, %v; want exactly one request file", entries, err)

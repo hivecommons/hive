@@ -42,6 +42,14 @@ func podmanHostRestartCommand(mode string) string {
 	return "systemctl --user restart hive.service"
 }
 
+// Reinstalls the host's copy of hive-upgrade-request.sh from a checkout.
+func podmanHostBridgeRefreshCommand(mode string) string {
+	if mode == podmanModeRootful {
+		return "bin/hive-podman-update.sh reconcile apply --rootful"
+	}
+	return "bin/hive-podman-update.sh reconcile apply --rootless"
+}
+
 // Registered from the end of registerRoutes so the api-reference citations
 // above it stay put.
 func (s *Server) registerHiveRestartRoutes() {
@@ -80,9 +88,13 @@ func (s *Server) handleSelfRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditFromRequest(r, hiveRestartAudit, deployment.Runtime, "")
+	// The host script is a separately installed copy and the container cannot
+	// see its version, so acceptance has to say what an older copy will do.
 	jsonResponse(w, map[string]any{
 		"status":  "accepted",
 		"runtime": deployment.Runtime,
-		"message": "restart request accepted for the host bridge; hive has not restarted yet",
+		"message": "restart request accepted for the host bridge; hive has not restarted yet. " +
+			"A host helper installed before restart support rejects this request: refresh it on the host with `" +
+			podmanHostBridgeRefreshCommand(deployment.PodmanMode) + "`",
 	})
 }
