@@ -196,6 +196,12 @@
       markDirty('review', 'contributor_prs', { base_sync: isOn });
     }
 
+    function toggleOwnThreadsResolveFixedBlocking(el) {
+      if (!el || el.classList.contains('disabled') || el.dataset.disabled === 'true') return;
+      const isOn = el.classList.toggle('on');
+      markDirty('review', 'own_threads', { resolve_fixed_blocking: isOn });
+    }
+
     // markDirtyRecommendations reads the three Recommendations controls and
     // stages them as one object, because the server takes review
     // recommendations as a whole sub-object (an absent key there means "leave

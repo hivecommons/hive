@@ -66,6 +66,7 @@ func BuildCombinedPrompt(pr PullRequest, perspectives []Perspective, opts Prompt
 	b.WriteString(buildReadInstruction(pr))
 	b.WriteString(deltaSection(pr, opts.Delta))
 	b.WriteString(buildReviewBotFindingsInstruction(pr, opts.ReviewBotLogins, opts.ReviewBotMinPriority))
+	b.WriteString(buildOwnBlockingNotesInstruction(pr, opts.VerifyOwnBlockingNotes))
 	b.WriteString(groundingSectionWithBudget(pr, combinedGroundingBudget(len(perspectives)), fmt.Sprintf("this whole review, across all %d perspectives", len(perspectives))))
 	b.WriteString(preflightSection(pr))
 	for _, p := range perspectives {

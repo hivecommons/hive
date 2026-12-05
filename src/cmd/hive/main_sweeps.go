@@ -3228,6 +3228,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, pr := range prs {
 		recordedTargets = append(recordedTargets, review.PullRequest{Repo: fullRepoName(pr.Repo, cfg.Project.Org), Number: pr.Number})
 	}
+	// Read before any prompt is built, so a review asked for at or after the
+	// switch's since time carries the request to re-check the hive's open
+	// blocking notes (own_threads_fixed_blocking.go).
+	verifyOwnBlockingNotes := fixedBlockingNotes.on(cfg)
 	plan := review.PlanDispatch(prs, artifact, state, review.DispatchOptions{
 		RecordedReports:      review.RecordedReportsFor("", recordedTargets),
 		RequireApproval:      cfg.Review.RequireApproval,
@@ -3275,6 +3279,8 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		DeltaRereview:         cfg.Review.DeltaRereviewEnabled(),
 		DeltaTrivialLines:     cfg.Review.EffectiveDeltaTrivialLines(),
 		DeltaMaxAge:           cfg.Review.EffectiveDeltaMaxAge(),
+		// review.own_threads.resolve_fixed_blocking (#21694).
+		VerifyOwnBlockingNotes: verifyOwnBlockingNotes,
 	})
 	for _, k := range plan.FixKicks {
 		if k.WorkflowsRouted {

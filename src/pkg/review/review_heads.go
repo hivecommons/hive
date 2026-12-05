@@ -199,17 +199,18 @@ func (p *DispatchPlan) dispatchHeads(pr PullRequest, reviewers []AgentCapability
 			continue
 		}
 		msg := BuildPerspectivePromptWith(m.Perspective, pr, PromptOptions{
-			HeadRecordOnly:        m.Head,
-			Revise:                revisiting,
-			Perspectives:          opts.Perspectives,
-			ProposeFixesOnly:      !fixPushAllowed(pr, opts),
-			ProposeFixesBotAuthor: proposeFixesBotAuthor(pr, opts),
-			WritingGuideSection:   opts.WritingGuideSection,
-			ReviewBotLogins:       opts.ReviewBotLogins,
-			ReviewBotMinPriority:  opts.ReviewBotMinPriority,
-			ReviewBackend:         reviewer.Backend,
-			ReviewModel:           reviewer.Model,
-			Delta:                 deltaFor(delta, m.Perspective),
+			HeadRecordOnly:         m.Head,
+			Revise:                 revisiting,
+			Perspectives:           opts.Perspectives,
+			ProposeFixesOnly:       !fixPushAllowed(pr, opts),
+			ProposeFixesBotAuthor:  proposeFixesBotAuthor(pr, opts),
+			WritingGuideSection:    opts.WritingGuideSection,
+			ReviewBotLogins:        opts.ReviewBotLogins,
+			ReviewBotMinPriority:   opts.ReviewBotMinPriority,
+			VerifyOwnBlockingNotes: opts.VerifyOwnBlockingNotes,
+			ReviewBackend:          reviewer.Backend,
+			ReviewModel:            reviewer.Model,
+			Delta:                  deltaFor(delta, m.Perspective),
 		})
 		p.ReviewKicks = append(p.ReviewKicks, DispatchKick{Agent: reviewer.Name, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: m.Perspective, Head: m.Head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: reviewer.Backend, ReviewModel: reviewer.Model, DeltaPreviousHead: deltaPreviousHead(deltaFor(delta, m.Perspective)), Priority: pr.Priority})
 		p.State.Pending = append(p.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: m.Perspective, Agent: reviewer.Name, Head: m.Head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: strings.TrimSpace(reviewer.Model), DeltaPreviousHead: deltaPreviousHead(deltaFor(delta, m.Perspective)), Dispatched: now})
@@ -240,17 +241,18 @@ func (p *DispatchPlan) dispatchCombinedHeads(pr PullRequest, keys []string, grou
 		}
 		kickDelta := deltaFor(delta, perspectives...)
 		msg := BuildCombinedPrompt(pr, perspectives, PromptOptions{
-			HeadRecordOnly:        head,
-			Revise:                revisiting,
-			Perspectives:          opts.Perspectives,
-			ProposeFixesOnly:      !fixPushAllowed(pr, opts),
-			ProposeFixesBotAuthor: proposeFixesBotAuthor(pr, opts),
-			WritingGuideSection:   opts.WritingGuideSection,
-			ReviewBotLogins:       opts.ReviewBotLogins,
-			ReviewBotMinPriority:  opts.ReviewBotMinPriority,
-			ReviewBackend:         reviewer.Backend,
-			ReviewModel:           reviewer.Model,
-			Delta:                 kickDelta,
+			HeadRecordOnly:         head,
+			Revise:                 revisiting,
+			Perspectives:           opts.Perspectives,
+			ProposeFixesOnly:       !fixPushAllowed(pr, opts),
+			ProposeFixesBotAuthor:  proposeFixesBotAuthor(pr, opts),
+			WritingGuideSection:    opts.WritingGuideSection,
+			ReviewBotLogins:        opts.ReviewBotLogins,
+			ReviewBotMinPriority:   opts.ReviewBotMinPriority,
+			VerifyOwnBlockingNotes: opts.VerifyOwnBlockingNotes,
+			ReviewBackend:          reviewer.Backend,
+			ReviewModel:            reviewer.Model,
+			Delta:                  kickDelta,
 		})
 		p.ReviewKicks = append(p.ReviewKicks, DispatchKick{Agent: reviewer.Name, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspectives[0], Perspectives: perspectives, Head: head, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: reviewer.Backend, ReviewModel: reviewer.Model, DeltaPreviousHead: deltaPreviousHead(kickDelta), Priority: pr.Priority})
 		for _, persp := range perspectives {
