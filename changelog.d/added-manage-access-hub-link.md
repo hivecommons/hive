@@ -1,0 +1,1 @@
+- On a hub-linked hive, the dashboard's Access view now says access is changed on the hub and gives owners a "Manage access on the hub" link; the admin MCP's `settings_read` section `authorized_users` returns the same note and link.
