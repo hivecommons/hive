@@ -930,6 +930,20 @@ explicitly not to.
   from who the caller is, not from the owner role, and there is no owner override. A
   credential carrying no personal identity gets 401. Every other contributor operation is an
   ordinary `requireOwnerRole` write and is in scope.
+- **`access.update`** (granting, changing or revoking a hive user's role). The admin MCP has
+  no operation that changes who may sign in to a hive, or with what role. On a hub-linked
+  hive that list is stored on the hub, whose Manage Access endpoints accept only a signed-in
+  hub user who owns the hive, not the hive itself; the hive holds a copy that the hub sends
+  by heartbeat, so change access on the hub's Manage Access screen (the settings_read
+  section authorized_users returns the link in manage_access_url). On a standalone hive the
+  list is the hive's own dashboard.authorized_users, which an owner changes under Access
+  allowlist in the dashboard settings. What would have to change: for a
+  hub-linked hive, a hub route that accepts an access change from the hive on behalf of an owner
+  the hive verified, or a hub-issued credential scoped to access changes on one hive; for a
+  standalone hive, a registered write operation for `dashboard.authorized_users`. Any of these
+  would cap grants at `merger` and leave owner grants, changes to the caller's own role and
+  removal of the last owner to those screens
+  ([#21660](https://github.com/hivecommons/hive/issues/21660)).
 - **Fan-out across hives.** Exactly one hive is active at a time by design, so an all-hives
   mode would contradict the surface rather than extend it.
 

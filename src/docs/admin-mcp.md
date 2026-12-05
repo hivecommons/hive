@@ -558,7 +558,11 @@ neither a section nor one of these exclusions.
 Access (who may sign in, and with what role) is read-only in the admin MCP.
 On a hub-linked hive it is changed on the hub's **Manage Access** screen, and
 the `authorized_users` section says so in `managed_note` and links to it in
-`manage_access_url`. A standalone hive returns neither.
+`manage_access_url`. A standalone hive returns neither; an owner changes its
+`dashboard.authorized_users` under **Access allowlist** in the dashboard
+settings. There is no write
+operation for access: `exclusion_catalogue` lists `access.update` and says why,
+and `refuse_operation` with `operation: "access.update"` returns the same reason.
 
 ### GitHub API usage
 
