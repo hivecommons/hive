@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.443.0)
+
+### Added
+
+- Hub fleet rollup for Betty's continual-improvement loop: each spoke with `meetings.persona.improve` on now reports its open, filed and resolved improvement counts, newest before/after measurement deltas and theme keys on the hub heartbeat, and the hub aggregates them read-only into fleet totals, per-hive rows and recent deltas, surfacing each repeated theme once with the hives that reported it. The summary is owner/admin only and never appears on the public registry ([#21377](https://github.com/hivecommons/hive/issues/21377), [#21378](https://github.com/hivecommons/hive/issues/21378)).
+- Hub admins can now see the fleet-wide Betty improvement rollup (per-hive counts, recent before/after deltas and repeated themes) through `GET /api/hub/improve` and on the hub Fleet page.
+- The dashboard shows a "GitHub unreachable, scans paused" banner (and `/api/status` a `githubReachability` object with host, classification, sanitized last error and timestamps) after `github.unreachable_threshold` (default 3, `HIVE_GITHUB_UNREACHABLE_THRESHOLD`) consecutive governor ticks fail to reach GitHub or mint an installation token, replacing the opaque "waiting for the first governor scan".
+
+### Fixed
+
+- The account and Help menus now open outside the scrolling top bar on phones, making Settings reachable again ([#21460](https://github.com/hivecommons/hive/issues/21460)).
+- Self-hosted hive registration on the hub now succeeds for an admin or org owner of a private or org-restricted repo: when the scopeless sign-in token cannot see the role, the hub checks the signed-in account's `admin` permission through a hub GitHub App installed on the repo (read-only, a one-repo `metadata: read` installation token that is never stored), and the "could not verify" refusal now says to install the Hive GitHub App. Feedback issues whose diagnostic bundle could not be saved no longer claim the hive "had no GitHub App installation token", which read as "your GitHub App is not connected" when the App was fine ([#21468](https://github.com/hivecommons/hive/issues/21468)).
+- Betty's design conversation no longer leaks into unrelated turns, and her weather follow-ups and design summary work. After a design exchange ends, the design context and running notes are only attached while a design turn is recent (`meetings.persona.design_thread_idle_s`, `HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S`, default 180 seconds), so a later weather question is answered from the weather thread instead of "it's unrelated to the claim-feature design we just closed out" ([#21474](https://github.com/hivecommons/hive/issues/21474)). Weather follow-ups keep the place of the exchange: "what about the weekend?" fetches a bounded multi-day forecast for the same place (`forecast_days`, default 2, at most 7) with the units spoken, and "actually make that Carmel, New York." reuses the direct weather source for the corrected place instead of falling back to web search ([#21475](https://github.com/hivecommons/hive/issues/21475)). Design notes now record the person's confirmations of her questions as decisions, trim at a sentence or word boundary instead of mid-sentence, and "summarize the design we agreed" states every agreed item and ends on a whole sentence instead of cutting at "... chat-message claims need." ([#21470](https://github.com/hivecommons/hive/issues/21470)).
+- Keep the Copilot usage gauge (Overview and mini gauges) after every agent is switched off the copilot backend: a provider with a signed-in account and a real usage reading keeps its row, labelled "No agents use Copilot right now", and the bulk backend switch now refreshes the gauges immediately.
+- A needs-decision item whose action is a one-shot owner write (repo or org settings) now carries an owner-action marker and is re-nudged every `decisions.owner_action_nudge_interval` (default 72h) instead of being held for the full cooldown (#21368).
+- A platform refusing a meeting join request (for example a missing Discord channel permission) is no longer filed as an unclassified runtime error by the fleet self-report; the warning stays in local logs and the request stays pending for another approval.
+- Fix policies now fold several checks failing together on the same PRs into one `[shared-ci]` incident instead of opening one issue per check.
+- Repo-scoped cadence kicks (`cadence_scope: per_repo`) now carry the "RECENT TIMED-OUT RUNS TO INVESTIGATE" section. The lookup was scoped to the cadence target name, which never matched the `org/repo` primary repo a sandbox run records, so every timeout was filtered out; the postmortem now lists the agent's own recent timeouts on every kick ([#21436](https://github.com/hivecommons/hive/issues/21436)).
+
 ## 2026-12-05 (v5.442.2)
 
 ### Changed

@@ -1,1 +1,0 @@
-- Hub admins can now see the fleet-wide Betty improvement rollup (per-hive counts, recent before/after deltas and repeated themes) through `GET /api/hub/improve` and on the hub Fleet page.
