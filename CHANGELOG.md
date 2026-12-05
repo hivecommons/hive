@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.445.0)
+
+### Added
+
+- The ACMM evaluation now marks each criterion with whether the hive reads its files: `used by the hive`, `other tool` (CI, an editor, Claude Code, Copilot, Cursor, a policy engine) or `informational` (documentation nothing in the hive reads). The marker appears on each criterion row, in the all-criteria dialog and in the per-level "Open Issues" list, with a tooltip naming where the hive reads the file or which tool does; `GET /api/acmm/evaluation` returns it as `hive_use` and `hive_use_note` on every criterion result, and each filed ACMM gap issue carries a matching "Used by the hive" / "For another tool" / "Informational" line. The "Open Issues" list now has a checkbox per criterion (all ticked by default) with "Select all", "Only used by the hive" and "Exclude informational" buttons. Scoring, levels and the default selection are unchanged ([#21514](https://github.com/hivecommons/hive/issues/21514)).
+- The meeting persona (Betty) now accepts explicit spoken or chat mode commands. "Go one-on-one", "solo mode please" or "just you and me" force a 1:1 and say the existing localized 1:1 line; "back to group mode", "listen to the room" or "listen to everyone" force group addressing and say the leave line; "go back to automatic mode" returns to participant-count detection with a localized confirmation. The requested mode is sticky: it outranks automatic participant-count changes (and the unreliable roster from quorum bugs), survives a reconnect in the same meeting, and clears when the meeting ends. Addressedness safety is unchanged: a forced 1:1 treats every unnamed line as hers, while a forced group still requires her name; pause and resume are unaffected, and the commands are read before any question or room-question handling. The new confirmation line is prewarmed with the other fixed spoken lines in all six persona languages.
+
+### Fixed
+
+- GitHub DNS resolver failures during stage-label reconciliation are reported as GitHub connectivity errors instead of unclassified runtime failures; the original warning remains in local logs.
+
 ## 2026-12-05 (v5.444.0)
 
 ### Added

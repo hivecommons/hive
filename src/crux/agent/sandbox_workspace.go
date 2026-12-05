@@ -225,6 +225,47 @@ func (e *SandboxExecutor) cloneAuthArgs(ctx context.Context, base, repo, dir str
 	return []string{"-c", "credential.helper=store --file=" + path}, cleanup, nil
 }
 
+// prepareVenvForKick links the workspace's .venv to its shared,
+// content-addressed cache entry (#21499). Failure is logged and ignored: a
+// cache miss must never fail the kick, it only costs the per-kick build.
+func (e *SandboxExecutor) prepareVenvForKick(spec *SandboxKickSpec, workspace string) {
+	if strings.TrimSpace(spec.VenvCacheDir) == "" {
+		return
+	}
+	dir, linked, err := sandbox.PrepareVenv(workspace, spec.VenvCacheDir, spec.Org+"/"+spec.Repo, e.now())
+	if err != nil {
+		if e.Logger != nil {
+			e.Logger.Warn("sandbox venv cache unavailable; the kick will build its own .venv",
+				"agent", spec.Agent, "workspace", workspace, "error", err)
+		}
+		return
+	}
+	if linked {
+		spec.venvDir = dir
+	}
+}
+
+// teardownWorkspace removes a successful kick's workspace once its artifacts
+// have been collected. The transcript is moved to the retained-transcript
+// directory first so the dashboard's job-terminal pane can still show it.
+func (e *SandboxExecutor) teardownWorkspace(spec SandboxKickSpec, res SandboxKickResult) {
+	if strings.TrimSpace(res.Workspace) == "" {
+		return
+	}
+	if _, err := sandbox.RetainTranscript(spec.WorkspaceDir, spec.Agent, res.Workspace, 0); err != nil && e.Logger != nil {
+		e.Logger.Warn("sandbox workspace teardown: could not retain transcript",
+			"agent", spec.Agent, "workspace", res.Workspace, "error", err)
+	}
+	if err := sandbox.RemoveWorkspaceTree(res.Workspace); err != nil {
+		// Leave it to the liveness-aware workspace sweep, which knows how to
+		// remove a tree owned by another UID.
+		if e.Logger != nil {
+			e.Logger.Warn("sandbox workspace teardown failed; the sweep will retry",
+				"agent", spec.Agent, "workspace", res.Workspace, "error", err)
+		}
+	}
+}
+
 func (e *SandboxExecutor) commitsSince(ctx context.Context, workspace, baseSHA string) (string, int, error) {
 	head, err := e.runner().Run(ctx, workspace, pushbroker.PushEnv(os.Environ()), "git", "rev-parse", "HEAD")
 	if err != nil {

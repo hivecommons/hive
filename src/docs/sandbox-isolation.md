@@ -342,6 +342,23 @@ agents:
 - **Output and trust.** The commands come from configuration only, never from a kick message. They are in the Job manifest; their output is in the pod log, the kick transcript and the kick log, scrubbed of token shapes like the rest of the kick output. A setup block for a runtime other than `job` is logged and ignored, and only agent kicks run it (the `publish.verify` Jobs do not).
 - **The agent is told.** When the kick gets the `[hive:sandbox-environment]` section (a Job requesting a device), it also says how many setup commands and health checks ran before the agent started, so the agent does not repeat the install.
 
+**Shared Python virtualenv and per-kick workspace lifetime (#21499).** A Python repo that installs its dependencies inside the workspace leaves a `.venv` of roughly 50k files and several GiB in every per-kick clone. Before these controls existed, two concurrent kicks were enough to put `/data` over its file-count guard, and the sandbox root is protected from the data janitor. Two things bound it now:
+
+- **One venv per repo+lockfile.** For the `podman` and `job` runtimes, workspace prep hashes the repo's lockfiles (`uv.lock`, `poetry.lock`, `Pipfile.lock`, `requirements.txt`, `pyproject.toml`) and links `/workspace/.venv` to `<data-root>/cache/sandbox-venvs/<hash>`. The cache is mounted at the same absolute path inside the sandbox, so the link resolves without exposing the rest of `/data`. `UV_PROJECT_ENVIRONMENT` is set to the same path. The data janitor evicts entries least-recently-used first and never touches an entry a running kick is using. A repository that ships its own real `.venv` is left alone.
+- **Teardown at kick end.** A successful kick removes its workspace as soon as the report, commits, PR and transcript have been collected; the transcript is copied to `<workspace-root>/.hive-transcripts/` (five per agent) so the dashboard's job-terminal pane still shows the last run. A failed kick keeps its workspace for `failed_workspace_retention_s` (default 48 hours) for debugging. Both the executor and the hourly sweep consult an in-process liveness registry, so an age threshold can never delete a long-running kick's tree.
+- **Backpressure.** `max_concurrent` (default 4) caps how many sandbox workspaces a hive runs at once; a kick over the cap is queued in the agent's kick queue and starts when a slot frees.
+
+```yaml
+agent_sandbox:
+  max_concurrent: 4                 # workspaces; extra kicks queue
+  failed_workspace_retention_s: 172800  # failed-kick debugging window (48h)
+  venv_cache:
+    enabled: true                   # default: on for podman and job runtimes
+    dir: /data/cache/sandbox-venvs  # default; must be outside /data/agents/sandbox
+    max_entries: 8                  # LRU cap enforced by the data janitor
+    max_bytes: 17179869184          # 16 GiB
+```
+
 **By default the workspace transport is a shared claim.** (`workspace_transport: copy`, below, copies it instead.) The Job mounts `workspace_claim` with a `subPath` pointing at the per-kick workspace, at the same `/workspace` mount the Podman launcher uses. The sandbox `workspace_dir` must therefore live under `workspace_claim_mount` (it does by default: `/data/agents/sandbox`). When the Job is scheduled onto a different node than hive, which is the whole point of a node selector, the claim must be **ReadWriteMany**. Hive cannot check the access mode from inside its pod; a Job that fails to start with a multi-attach error is the symptom.
 
 **Copy transport for clusters without ReadWriteMany storage (#19621).** Opt in with `workspace_transport: copy` under `agent_sandbox.job` (or an agent's `sandbox.job`; a per-agent block without it inherits the global value). The Job then never mounts hive's data claim, and `workspace_claim` is not needed:
