@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v6.88.1)
+
+### Changed
+
+- **The admin MCP now says why it cannot change access, and where to do it instead.** `exclusion_catalogue` lists `access.update`, and `refuse_operation` for it says where access is changed: on a hub-linked hive, the hub's Manage Access screen (the `manage_access_url` that `settings_read` section `authorized_users` returns); on a standalone hive, its own `dashboard.authorized_users`, under Access allowlist in the dashboard settings. It also records what a later grant or revoke operation would need, capped at `merger`, with owner grants, self-changes and removing the last owner left to those screens. No access behaviour changes. Completes [#21660](https://github.com/hivecommons/hive/issues/21660) after [#21671](https://github.com/hivecommons/hive/pull/21671).
+
 ## 2026-12-05 (v6.88.0)
 
 ### Added
