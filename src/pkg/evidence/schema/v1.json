@@ -87,6 +87,31 @@
         "intent": {"$ref": "#/$defs/shadow_intent"}
       }
     },
+    "complexity_delta": {
+      "type": "object",
+      "required": ["threshold", "files", "base_max_cyclomatic", "head_max_cyclomatic", "max_cyclomatic_delta", "functions_over_threshold_delta"],
+      "additionalProperties": false,
+      "properties": {
+        "threshold": {"type": "integer", "minimum": 1},
+        "files": {"type": "integer", "minimum": 0},
+        "truncated": {"type": "boolean"},
+        "base_max_cyclomatic": {"type": "integer", "minimum": 0},
+        "head_max_cyclomatic": {"type": "integer", "minimum": 0},
+        "max_cyclomatic_delta": {"type": "integer"},
+        "functions_over_threshold_delta": {"type": "integer"},
+        "static_warnings_delta": {"type": "integer"},
+        "static_warnings_delta_by_tool": {"type": "object"},
+        "crossed_threshold": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["file", "name", "cyclomatic"],
+          "properties": {
+            "file": {"type": "string", "minLength": 1},
+            "name": {"type": "string", "minLength": 1},
+            "cyclomatic": {"type": "integer", "minimum": 1}
+          }
+        }}
+      }
+    },
     "control_window": {"enum": ["on", "off"]},
     "backfilled": {"type": "boolean"},
     "backfill": {

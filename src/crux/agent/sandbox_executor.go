@@ -78,6 +78,16 @@ type SandboxKickSpec struct {
 	EnvAllowlist []string
 	NetworkMode  string
 	Timeout      time.Duration
+	// TeardownOnSuccess removes the per-kick workspace as soon as the kick's
+	// artifacts are collected. Failed workspaces are left for the workspace
+	// sweep, which keeps them for the configured debugging TTL.
+	TeardownOnSuccess bool
+	// VenvCacheDir is the shared, content-addressed venv cache root. Empty
+	// disables the shared cache for this kick (the runtime cannot mount it).
+	VenvCacheDir string
+	// venvDir is the cache entry this kick's .venv links to, set by workspace
+	// prep. Unexported: it is derived, never configured.
+	venvDir string
 	// PidsLimit is passed to every launch (agent run and publish.verify);
 	// zero keeps sandbox.DefaultPidsLimit (config agent_sandbox.pids_limit).
 	PidsLimit int
@@ -232,8 +242,7 @@ type SandboxExecutor struct {
 	InferenceRelay SandboxInferenceRelay
 }
 
-func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, brokerState *substrateBrokerState) (SandboxKickResult, error) {
-	var res SandboxKickResult
+func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, brokerState *substrateBrokerState) (res SandboxKickResult, runErr error) {
 	if spec.Timeout <= 0 {
 		spec.Timeout = DefaultSandboxKickTimeout
 	}
@@ -255,6 +264,36 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		return res, err
 	}
 	res.Workspace, res.Branch, res.BaseSHA = workspace, spec.Branch, baseSHA
+	// Share one content-addressed .venv across kicks for the same
+	// repo+lockfile instead of building ~53k files per kick (#21499). A
+	// failure here only loses the cache: the kick still runs.
+	if strings.TrimSpace(spec.Stage) == "" {
+		e.prepareVenvForKick(&spec, workspace)
+	}
+	// One writer per cache entry: concurrent kicks for the same repo+lockfile
+	// must not populate the same venv at once.
+	if spec.venvDir != "" {
+		releaseVenv := sandbox.LockVenv(spec.venvDir)
+		defer releaseVenv()
+	}
+	// Keep the workspace and its cache entry out of both reapers while the
+	// kick runs. A long kick must never be deleted by an age-based sweep.
+	sandbox.MarkActive(workspace)
+	defer sandbox.ClearActive(workspace)
+	if spec.venvDir != "" {
+		sandbox.MarkActive(spec.venvDir)
+		defer sandbox.ClearActive(spec.venvDir)
+	}
+	// Teardown is driven by the kick's own end, not by mtime guessing. It is
+	// registered after the liveness defers so it runs BEFORE they release the
+	// paths (defers are LIFO), keeping the tree protected through removal.
+	if spec.TeardownOnSuccess && strings.TrimSpace(spec.Stage) == "" {
+		defer func() {
+			if runErr == nil {
+				e.teardownWorkspace(spec, res)
+			}
+		}()
+	}
 	if strings.TrimSpace(spec.Stage) != "" {
 		source := runStageSourceRepo(spec)
 		defer func() {
@@ -306,23 +345,32 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 	brokerLaunch := e.brokerLaunch(spec, workspace, baseSHA, brokerState)
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()
+	launchEnv := mergeSandboxEnv(mergeSandboxEnv(mergeSandboxEnv(spool.sandboxEnv(), inferenceEnv), relayEnv), sandboxGitIdentityEnv(spec))
+	launchEnv = mergeSandboxEnv(launchEnv, sandboxVenvEnv(spec))
 	sres, runErr := e.launcher().Run(runCtx, sandbox.LaunchSpec{
 		Broker:         brokerLaunch,
 		Image:          spec.Image,
 		Name:           sandbox.LaunchName(spec.Agent),
 		Workspace:      workspace,
 		WorkspaceMount: sandbox.DefaultWorkspaceMount,
-		WorkDir:        sandbox.DefaultWorkspaceMount,
-		Command:        command,
-		Env:            mergeSandboxEnv(mergeSandboxEnv(mergeSandboxEnv(spool.sandboxEnv(), inferenceEnv), relayEnv), sandboxGitIdentityEnv(spec)),
-		EnvAllowlist:   spec.EnvAllowlist,
-		NetworkMode:    spec.NetworkMode,
-		PidsLimit:      spec.PidsLimit,
-		ClineProvider:  provider,
+		// The cache is bind-mounted at the same absolute path in the sandbox
+		// so the workspace's .venv symlink resolves there.
+		VenvCacheDir:  spec.VenvCacheDir,
+		WorkDir:       sandbox.DefaultWorkspaceMount,
+		Command:       command,
+		Env:           launchEnv,
+		EnvAllowlist:  spec.EnvAllowlist,
+		NetworkMode:   spec.NetworkMode,
+		PidsLimit:     spec.PidsLimit,
+		ClineProvider: provider,
 		// hive-review and the other sandbox-safe relays come from hive, not
 		// the project image (#18512).
 		Relays: true,
 	})
+	// Deferred so publish verify below still sees the venv (#21499).
+	if strings.TrimSpace(spec.Stage) == "" && runCtx.Err() == nil && ctx.Err() == nil {
+		defer e.pruneFinishedKick(spec.Agent, workspace)
+	}
 	if provider != nil {
 		sres.Stdout = provider.Redact(sres.Stdout)
 		sres.Stderr = provider.Redact(sres.Stderr)
@@ -579,146 +627,6 @@ func writeTranscript(path string, res sandbox.Result) error {
 // can tell "the agent said its run failed" from an infrastructure error.
 var ErrSandboxRunReportedFailure = errors.New("sandbox run reported failure")
 
-// sandboxPublishWithheld returns why the run's commits must not be published,
-// or "" when the gate is open. The order matters for the message an operator
-// reads: the agent's own words first, the exit code second.
-const (
-	// sandboxVerifyTailMax bounds the verify output quoted on the card and in
-	// the audit record; the full output lands in the kick log archive.
-	sandboxVerifyTailMax = 600
-	// sandboxVerifyOutputMax bounds what one verify command's combined output
-	// keeps in memory and in the kick log.
-	sandboxVerifyOutputMax      = 64 << 10
-	defaultSandboxVerifyTimeout = 15 * time.Minute
-)
-
-// runPublishVerify runs spec.PublishVerify in order and returns the
-// withhold reason for the first failure, or "" when every command passed
-// (or none were declared). Results are appended to res.Verify either way.
-func (e *SandboxExecutor) runPublishVerify(ctx context.Context, spec SandboxKickSpec, workspace, baseSHA string, res *SandboxKickResult) string {
-	if len(spec.PublishVerify) == 0 {
-		return ""
-	}
-	changed := e.changedFiles(ctx, workspace, baseSHA)
-	env := map[string]string{
-		"HIVE_CHANGED_FILES": strings.Join(changed, "\n"),
-		"HIVE_CHANGED_TESTS": strings.Join(changedTestFiles(changed), "\n"),
-		"HIVE_BASE_SHA":      baseSHA,
-	}
-	timeout := spec.VerifyTimeout
-	if timeout <= 0 {
-		timeout = defaultSandboxVerifyTimeout
-	}
-	for i, cmd := range spec.PublishVerify {
-		cmd = strings.TrimSpace(cmd)
-		if cmd == "" {
-			continue
-		}
-		vres := SandboxVerifyResult{Command: cmd}
-		vctx, cancel := context.WithTimeout(ctx, timeout)
-		sres, err := e.launcher().Run(vctx, sandbox.LaunchSpec{
-			Image:          spec.Image,
-			Name:           "hive-" + sanitizeBranchPart(spec.Agent) + "-verify",
-			Workspace:      workspace,
-			WorkspaceMount: sandbox.DefaultWorkspaceMount,
-			WorkDir:        sandbox.DefaultWorkspaceMount,
-			Command:        []string{"sh", "-lc", cmd},
-			Env:            env,
-			EnvAllowlist:   spec.EnvAllowlist,
-			NetworkMode:    spec.NetworkMode,
-			PidsLimit:      spec.PidsLimit,
-		})
-		vres.TimedOut = errors.Is(vctx.Err(), context.DeadlineExceeded)
-		cancel()
-		out := logscrub.ScrubString(sres.Stdout, logscrub.WithMarkers())
-		if sres.Stderr != "" {
-			out += "\n" + logscrub.ScrubString(sres.Stderr, logscrub.WithMarkers())
-		}
-		vres.Output = tailRunes(strings.TrimSpace(out), sandboxVerifyOutputMax)
-		vres.ExitCode = sres.ExitCode
-		if err != nil {
-			vres.Err = err.Error()
-		}
-		res.Verify = append(res.Verify, vres)
-		if vres.Passed() {
-			continue
-		}
-		reason := fmt.Sprintf("verify failed (%d/%d): %s", i+1, len(spec.PublishVerify), cmd)
-		switch {
-		case vres.TimedOut:
-			reason += fmt.Sprintf(" timed out after %s", timeout)
-		case vres.Err != "":
-			reason += ": " + vres.Err
-		default:
-			reason += fmt.Sprintf(" (exit %d)", vres.ExitCode)
-		}
-		if tail := tailRunes(vres.Output, sandboxVerifyTailMax); tail != "" {
-			reason += "\n" + tail
-		}
-		return reason
-	}
-	return ""
-}
-
-// changedFiles lists paths touched by the run's commits (base..HEAD). An
-// error yields nil so the verify commands still run, with empty env.
-func (e *SandboxExecutor) changedFiles(ctx context.Context, workspace, baseSHA string) []string {
-	out, err := e.runner().Run(ctx, workspace, pushbroker.PushEnv(os.Environ()), "git", "diff", "--name-only", "--diff-filter=AMR", baseSHA, "HEAD")
-	if err != nil {
-		return nil
-	}
-	var files []string
-	for _, line := range strings.Split(string(out), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			files = append(files, line)
-		}
-	}
-	return files
-}
-
-// changedTestFiles keeps the pytest/go/js-style test files out of a changed
-// list so a verify command can run exactly the tests the run added.
-func changedTestFiles(files []string) []string {
-	var tests []string
-	for _, f := range files {
-		base := filepath.Base(f)
-		switch {
-		case strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"),
-			strings.HasSuffix(base, "_test.py"),
-			strings.HasSuffix(base, "_test.go"),
-			strings.HasSuffix(base, ".test.js"), strings.HasSuffix(base, ".test.ts"),
-			strings.HasSuffix(base, ".spec.js"), strings.HasSuffix(base, ".spec.ts"):
-			tests = append(tests, f)
-		}
-	}
-	return tests
-}
-
-// tailRunes keeps the last max runes of s.
-func tailRunes(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return "…" + string(r[len(r)-max:])
-}
-
-func sandboxPublishWithheld(res SandboxKickResult) string {
-	if res.ReportStatus.PublishBlocked() {
-		reason := "agent report status=" + string(res.ReportStatus)
-		if res.Report != nil && strings.TrimSpace(res.Report.Summary) != "" {
-			reason += ": " + truncateRunes(strings.TrimSpace(res.Report.Summary), sandboxWithheldReasonMax)
-		}
-		return reason
-	}
-	// A completed Job whose pod could not be read has no exit code; that is
-	// not a failure, and the guessed 0 it used to carry was not a fact either.
-	if code := res.Sandbox.ExitCode; code != 0 && code != kubejob.ExitCodeUnknown {
-		return fmt.Sprintf("sandbox exited %d", res.Sandbox.ExitCode)
-	}
-	return ""
-}
-
 // collectAgentReport finds the agent's report in the workspace. The third
 // value is the report's status: from the validated report when it parses,
 // else read straight from the JSON so an agent that wrote
@@ -758,6 +666,15 @@ func collectAgentReport(workspace string) (string, *outputschema.AgentReport, ou
 		}
 	}
 	return "", nil, ""
+}
+
+// sandboxVenvEnv points uv at the shared cache entry even if a setup command
+// replaces the .venv symlink (#21499).
+func sandboxVenvEnv(spec SandboxKickSpec) map[string]string {
+	if spec.venvDir == "" {
+		return nil
+	}
+	return map[string]string{sandbox.VenvProjectEnvironmentEnv: spec.venvDir}
 }
 
 func (e *SandboxExecutor) launcher() sandbox.Launcher {

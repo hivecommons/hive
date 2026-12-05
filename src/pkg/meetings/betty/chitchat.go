@@ -64,6 +64,13 @@ var chitPhrases = map[string]chitChat{
 	"that's all i needed": chitThanks, "that's all": chitThanks, "that's it": chitThanks,
 	"that will be all": chitThanks, "i'm done": chitThanks, "we're done": chitThanks,
 	"nothing else": chitThanks,
+	// "Okay Betty, we're good, bye." mixes a closing remark, her name and
+	// a farewell; without these it read as a request and got an ack before
+	// the goodbye (testing-betty conference battery, 2026-12-05).
+	"we're good": chitThanks, "we are good": chitThanks, "we're all good": chitThanks,
+	"we are all good": chitThanks, "all good": chitThanks, "we're okay": chitThanks,
+	"we are okay": chitThanks, "we're done here": chitThanks, "we are done here": chitThanks,
+	"that's all we needed": chitThanks,
 	// "Thanks Betty, that's enough for today. Goodbye." (live 1:1 design
 	// battery, 2026-12-04) mixed a closing remark the single-phrase
 	// classifier did not know with thanks and a farewell, so it was acked

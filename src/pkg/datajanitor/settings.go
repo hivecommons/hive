@@ -19,6 +19,8 @@ package datajanitor
 import (
 	"path/filepath"
 	"time"
+
+	"github.com/hivecommons/hive/crux/sandbox"
 )
 
 // Defaults. Each one is the fallback for a config knob of the same name under
@@ -110,6 +112,12 @@ const (
 
 	// DefaultDataRoot is the hive's persistent volume mount.
 	DefaultDataRoot = "/data"
+
+	// DefaultVenvCacheRetentionDays is how long an unused shared sandbox venv
+	// entry is kept before the LRU rule removes it. It matches the general
+	// cache retention: a venv is cheap to rebuild, but keeping a warm one for
+	// an active repo avoids a 53k-file install.
+	DefaultVenvCacheRetentionDays = 14
 )
 
 // Settings is the resolved janitor configuration. Retention values of zero or
@@ -152,6 +160,18 @@ type Settings struct {
 	// "use statfs".
 	CapacityBytes int64
 	WalkMaxFiles  int64
+
+	// VenvCacheDir is the shared, content-addressed sandbox venv cache
+	// (hivecommons/hive#21499). Empty disables the rule. The executor writes
+	// entries; this rule evicts them by last use.
+	VenvCacheDir string
+	// VenvCacheMaxEntries and VenvCacheMaxBytes cap the cache. Zero or less
+	// disables that cap.
+	VenvCacheMaxEntries int
+	VenvCacheMaxBytes   int64
+	// VenvCacheRetention removes entries nothing has used for this long.
+	// Zero or less leaves eviction purely to the caps.
+	VenvCacheRetention time.Duration
 
 	// Rule inputs. Paths are absolute.
 	RepoGlobs        []string    // directories that may hold a git clone with worktrees
@@ -214,6 +234,12 @@ func DefaultSettings(dataRoot string) Settings {
 		SizeGuardCheckInterval:   DefaultSizeGuardCheckInterval,
 		SizeGuardCooldown:        DefaultSizeGuardCooldown,
 		WalkMaxFiles:             DefaultWalkMaxFiles,
+		// Shared sandbox venvs live outside the protected sandbox tree so
+		// this rule can reclaim them by last use (#21499).
+		VenvCacheDir:        filepath.Join(dataRoot, filepath.FromSlash(sandbox.VenvCacheSubdir)),
+		VenvCacheMaxEntries: sandbox.DefaultVenvCacheMaxEntries,
+		VenvCacheMaxBytes:   sandbox.DefaultVenvCacheMaxBytes,
+		VenvCacheRetention:  Days(DefaultVenvCacheRetentionDays),
 		// Shared clones live directly under the shared HOME; per-agent
 		// workspaces may hold their own clone one level down.
 		RepoGlobs: []string{j("home", "*"), j("agents", "*", "*")},

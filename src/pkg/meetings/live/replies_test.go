@@ -163,7 +163,7 @@ func TestVoiceFailureFallsBackToChat(t *testing.T) {
 	h.mt.fail(nil, errors.New("tts down"))
 	s.send(context.Background(), &line{rep: voiceReply("It ships Friday."), text: "It ships Friday.", voice: true, rate: rateAnswer})
 	posts, says := h.mt.got()
-	if len(says) != 0 || len(posts) != 1 || posts[0] != sayFailedPrefix+"It ships Friday." {
+	if len(says) != 0 || len(posts) != 1 || posts[0] != betty.ChatFallbackLine("")+"It ships Friday." {
 		t.Fatalf("posts %q says %q", posts, says)
 	}
 	ev := h.replies()
@@ -366,7 +366,7 @@ func TestBusyResearchPoolQueuesAndSaysSo(t *testing.T) {
 		r := h.state().Research[0]
 		return r.Status == ResearchDone && !r.Waiting && r.StartedAt != nil
 	})
-	h.eventually("follow up", h.posted("Update: cert-manager renews it nightly."))
+	h.eventually("follow up replaces the line", h.edited("Update: cert-manager renews it nightly."))
 	if h.countPosts("I couldn't look that up") != 0 {
 		t.Fatal("a queued request is answered, not failed")
 	}

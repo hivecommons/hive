@@ -370,7 +370,7 @@ func complete(ctx context.Context, c Config, hc *http.Client, prompt string) (st
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		base := fmt.Errorf("meeting-llm: model returned %d", resp.StatusCode)
+		base := &StatusError{Code: resp.StatusCode}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			// A 429 names the reset in Retry-After or X-RateLimit-Reset;
 			// the body sometimes repeats the provider's sentence.

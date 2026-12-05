@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/crux/sandbox"
 )
 
 func TestIsSkippedEntry(t *testing.T) {
@@ -412,4 +414,64 @@ func TestLogRemoveFailureWarnsOncePerPermError(t *testing.T) {
 
 func fmtWrapPerm(err error) error {
 	return errors.Join(err, os.ErrPermission)
+}
+
+// TestSweepSkipsLiveSandboxWorkspace is the #21499 liveness guard: a kick that
+// has run longer than the sweep threshold must not lose its workspace.
+func TestSweepSkipsLiveSandboxWorkspace(t *testing.T) {
+	root := t.TempDir()
+	setAgentWorkspaceRootForTest(t, root)
+	ws := filepath.Join(root, sandboxWorkspaceDirName, "deps-quality-1700000000000000000")
+	if err := os.MkdirAll(ws, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-3 * workspaceFailedMaxAge())
+	if err := os.Chtimes(ws, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	sandbox.MarkActive(ws)
+	sweepWorkspaces(sweepTestLogger(), nil)
+	sandbox.ClearActive(ws)
+
+	if _, err := os.Stat(ws); err != nil {
+		t.Fatalf("live workspace was removed by the sweep: %v", err)
+	}
+
+	// Once the kick ends, the same tree is stale and reaped.
+	if err := os.Chtimes(ws, old, old); err != nil {
+		t.Fatal(err)
+	}
+	sweepWorkspaces(sweepTestLogger(), nil)
+	if _, err := os.Stat(ws); !os.IsNotExist(err) {
+		t.Fatalf("idle stale workspace was not removed: %v", err)
+	}
+}
+
+// TestSweepUsesFailedTTLForSandboxRoot pins the split: sandbox workspaces get
+// the long failed-kick TTL, other agent scratch still uses the short one.
+func TestSweepUsesFailedTTLForSandboxRoot(t *testing.T) {
+	root := t.TempDir()
+	setAgentWorkspaceRootForTest(t, root)
+	threeHoursAgo := time.Now().Add(-3 * time.Hour)
+
+	sandboxWS := filepath.Join(root, sandboxWorkspaceDirName, "deps-quality-1700000000000000000")
+	scratch := filepath.Join(root, "scanner", "scratch-dir")
+	for _, p := range []string{sandboxWS, scratch} {
+		if err := os.MkdirAll(p, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, threeHoursAgo, threeHoursAgo); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sweepWorkspaces(sweepTestLogger(), nil)
+
+	if _, err := os.Stat(sandboxWS); err != nil {
+		t.Fatalf("3h-old failed sandbox workspace should survive the 48h TTL: %v", err)
+	}
+	if _, err := os.Stat(scratch); !os.IsNotExist(err) {
+		t.Fatalf("3h-old scratch dir should be swept at the 2h default: %v", err)
+	}
 }

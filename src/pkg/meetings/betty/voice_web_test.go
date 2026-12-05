@@ -89,12 +89,12 @@ func TestClipVoiceAndPhrases(t *testing.T) {
 	if long := ClipVoice(strings.Repeat("word ", 100)); len([]rune(long)) > VoiceMaxChars {
 		t.Fatalf("chars %d", len([]rune(long)))
 	}
-	if phrasesFor("es-MX").digIn == phrasesFor("en-US").digIn || phrasesFor("xx").digIn != phrasesFor("en").digIn ||
+	if phrasesFor("es-MX").digInAt(0) == phrasesFor("en-US").digInAt(0) || phrasesFor("xx").digInAt(0) != phrasesFor("en").digInAt(0) ||
 		phrasesFor(" DE ").acks[0] != localized["de"].acks[0] {
 		t.Fatal("phrasesFor")
 	}
 	for lang, p := range localized {
-		if len(p.acks) == 0 || p.digIn == "" || strings.Count(p.digged, "%") != 2 {
+		if len(p.acks) == 0 || len(p.digIns) == 0 || p.progress == "" || p.done == "" || strings.Count(p.digged, "%") != 2 {
 			t.Errorf("phrases %s incomplete", lang)
 		}
 	}
@@ -177,7 +177,7 @@ func TestDeepDiveAndFollowUp(t *testing.T) {
 	r := newRigWith(t, testSettings(), llm, func(d *Deps) { d.CanResearch = true })
 	r.e.Observe(Line{Who: "Bo", Text: "Betty, how does the cert rotation work?"})
 	a := r.reply()
-	if a.Research != "Betty, how does the cert rotation work?" || a.Text != localized["en"].digIn || !a.NeedsResearch {
+	if a.Research != "Betty, how does the cert rotation work?" || a.Text != localized["en"].digInAt(0) || !a.NeedsResearch || !a.AckOnly {
 		t.Fatalf("deep dive %+v", a)
 	}
 	r.e.FollowUp(a.Research, "Cert-manager renews it every night at 02:00.")
@@ -195,7 +195,7 @@ func TestDeepDiveAndFollowUp(t *testing.T) {
 	}
 	llm.mu.Unlock()
 	r.e.Observe(Line{Who: "Bo", Text: "Betty, what rotates the signing keys?"})
-	if a := r.reply(); a.Text != "It rotates nightly. "+localized["en"].digIn || a.Research == "" {
+	if a := r.reply(); a.Text != "It rotates nightly. "+localized["en"].digInAt(1) || a.Research == "" || a.AckOnly {
 		t.Fatalf("answer plus dig-in %+v", a)
 	}
 	// A failed restyle posts the summary as is.
@@ -332,5 +332,51 @@ func TestWebRetrieverTimeout(t *testing.T) {
 func TestStripHTML(t *testing.T) {
 	if got := stripHTML("<p>a &amp;&nbsp;b</p> &lt;b&gt;c&lt;/b&gt; >>>"); got != "a & b c" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// The live progress line and the RID a follow-up carries (operator request:
+// Betty says "Looking." and shows a moving indicator rather than a long
+// sentence). These helpers sit in the persona's package, so they are tested
+// here even though the session drives them.
+func TestProgressLinesAndFollowUpRID(t *testing.T) {
+	for lang, p := range localized {
+		if got := p.progressText(1); got != p.progress+"." {
+			t.Errorf("%s progress(1) = %q", lang, got)
+		}
+		if got := p.progressText(0); got != p.progress+"." {
+			t.Errorf("%s progress(0) = %q, want one dot", lang, got)
+		}
+		if got := p.progressText(9); got != p.progress+"..." {
+			t.Errorf("%s progress(9) = %q, want three dots", lang, got)
+		}
+		if got := p.doneText(); got != p.done {
+			t.Errorf("%s done = %q", lang, got)
+		}
+		if got := p.digInAt(-1); got != p.digIns[len(p.digIns)-1] {
+			t.Errorf("%s digInAt(-1) = %q", lang, got)
+		}
+	}
+	// An empty phrase set falls back to English rather than a blank line.
+	var empty phrases
+	if empty.progressText(1) != "Looking." || empty.doneText() != "Done." ||
+		empty.digInAt(0) != localized["en"].digIns[0] {
+		t.Fatalf("English fallbacks: %q %q %q", empty.progressText(1), empty.doneText(), empty.digInAt(0))
+	}
+
+	llm := &fakeLLM{reply: func(string, string) (string, error) {
+		return "Good news: it renews nightly.", nil
+	}}
+	r := newRigWith(t, testSettings(), llm, func(d *Deps) { d.CanResearch = true })
+	if got := r.e.ProgressText(2); got != "Looking.." {
+		t.Fatalf("ProgressText = %q", got)
+	}
+	if got := r.e.ProgressDoneText(); got != "Done." {
+		t.Fatalf("ProgressDoneText = %q", got)
+	}
+	r.e.FollowUpResultFor("betty-7", "how does the cert rotate?", ResearchResult{Summary: "cert-manager renews it nightly"}, false, 0)
+	f := r.reply()
+	if f.Trigger != TriggerFollowUp || f.RID != "betty-7" {
+		t.Fatalf("follow-up RID %+v", f)
 	}
 }

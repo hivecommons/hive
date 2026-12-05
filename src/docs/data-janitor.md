@@ -37,6 +37,15 @@ tool caches `.cache/ms-playwright/*` and `.cache/puppeteer/*/*` (the two newest 
 (`go/pkg/mod/**/<module>@<version>`). Go and the browser tools fetch them again when needed.
 Module directories are read-only, so removal relies on the hive's privileged remover.
 
+The same rule owns the shared sandbox venv cache
+(`/data/cache/sandbox-venvs/<hash>`, see
+[sandbox-isolation.md](sandbox-isolation.md#workspace-setup-before-the-agent)). One entry
+is shared by every kick for the same repo+lockfile; its directory mtime is the last-use
+stamp. An entry is selected when nothing has used it for the cache retention, or while the
+cache is over `agent_sandbox.venv_cache.max_entries` or `max_bytes`, oldest first. An entry
+a running kick has linked is never selected: the executor registers it in the same
+liveness registry the workspace sweep consults ([#21499](https://github.com/hivecommons/hive/issues/21499)).
+
 The janitor also runs the older session-state and agent-home prunes
 (`src/pkg/sessionprune`) on the same schedule. Before this change those prunes
 ran once at startup only, because their loop stopped as soon as it was wired.
