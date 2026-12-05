@@ -95,10 +95,8 @@ func LatestTranscript(root, agent string) (path string, ok bool) {
 		return "", false
 	}
 	// Torn-down workspaces leave their transcript under <root>/.hive-transcripts.
-	retained, err := filepath.Glob(filepath.Join(RetainedTranscriptDir(root), slug+"-*.log"))
-	if err != nil {
-		retained = nil
-	}
+	// A malformed pattern simply yields no retained candidates.
+	retained, _ := filepath.Glob(filepath.Join(RetainedTranscriptDir(root), slug+"-*.log"))
 	if len(matches) == 0 && len(retained) == 0 {
 		return "", false
 	}

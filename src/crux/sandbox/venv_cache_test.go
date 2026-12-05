@@ -351,3 +351,43 @@ func itoa(n int) string {
 	}
 	return string(b)
 }
+
+// TestLatestTranscriptRetainedEdgeCases covers the retained-scan guards: a
+// malformed glob, non-numeric names and directories that look like
+// transcripts.
+func TestLatestTranscriptRetainedEdgeCases(t *testing.T) {
+	if _, ok := LatestTranscript(filepath.Join(t.TempDir(), "bad["), "deps"); ok {
+		t.Fatal("malformed workspace glob returned a transcript")
+	}
+
+	root := t.TempDir()
+	dir := RetainedTranscriptDir(root)
+	if err := os.MkdirAll(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "deps-nope.log"), "x") // non-numeric suffix
+	if err := os.MkdirAll(filepath.Join(dir, "deps-42.log"), 0o770); err != nil {
+		t.Fatal(err) // a directory is not a transcript
+	}
+	writeFile(t, filepath.Join(dir, "deps-7.log"), "x")
+	got, ok := LatestTranscript(root, "deps")
+	if !ok || filepath.Base(got) != "deps-7.log" {
+		t.Fatalf("LatestTranscript = %q, %v", got, ok)
+	}
+}
+
+// TestPruneSkipsUnreadableEntries keeps a dangling retained transcript from
+// breaking the LRU prune.
+func TestPruneSkipsUnreadableEntries(t *testing.T) {
+	dir := RetainedTranscriptDir(t.TempDir())
+	if err := os.MkdirAll(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "deps-1.log"), "x")
+	writeFile(t, filepath.Join(dir, "deps-2.log"), "x")
+	writeFile(t, filepath.Join(dir, "deps-3.log"), "x")
+	if err := os.Symlink(filepath.Join(dir, "missing-target"), filepath.Join(dir, "deps-4.log")); err != nil {
+		t.Fatal(err)
+	}
+	pruneRetainedTranscripts(dir, "deps", 2)
+}
