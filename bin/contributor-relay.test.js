@@ -14468,6 +14468,21 @@ test('#12436 preempt: the interactive primary is told to park, fix and resume; t
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#21712 a fix-pr running as the primary interactive task is asked for HIVE_VERDICT', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    hub.ws = { readyState: 1, send: () => {} };
+    relay.setCliReady(true);
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-solo')), hub);
+    assert.strictEqual(relay.getCurrentTask().task_id, 'fix-solo', 'with no task running the fix is the primary task');
+    const typed = relay.__tmuxSends().slice(sendsBefore).join('\n');
+    assert.ok(typed.includes('HIVE_VERDICT: complete - <short reason>'), `primary fix prompt must ask for the verdict: ${typed}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#12436 headless primary: a preempt fix is deferred and runs before the next ready', () => {
   const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};
