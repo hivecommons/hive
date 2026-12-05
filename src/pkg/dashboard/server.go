@@ -517,6 +517,13 @@ type Server struct {
 	// background start delivers each once its session is running
 	// (api_sessions_seed.go). Guarded by sessionsMu.
 	sessionSeeds map[string]*sessionSeed
+	// sessionPublishing holds the ids with a publish in flight
+	// (api_sessions_publish.go), so a double click cannot file twice.
+	// Guarded by sessionsMu.
+	sessionPublishing map[string]bool
+	// sessionPublishGH overrides the GitHub writer of the publish action
+	// (tests); nil means deps.GHClient.
+	sessionPublishGH sessionPublishClient
 	// sessionAttaches are the live terminal websockets of user sessions
 	// (presence and the keyboard lease, api_sessions_keyboard.go); keyed by
 	// attach id, guarded by sessionAttachMu.
