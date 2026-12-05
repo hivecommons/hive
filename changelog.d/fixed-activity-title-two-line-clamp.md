@@ -1,0 +1,1 @@
+- Activity Monitor: long issue titles now wrap to at most two lines before truncating with an ellipsis, instead of being cut off on one line; the 12ch width floor is unchanged (hivecommons/hive#21579).
