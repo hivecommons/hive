@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.453.2)
+
+### Fixed
+
+- A `fix-pr` task that runs as the primary interactive task is now asked to print `HIVE_VERDICT`, so it no longer always completes on the idle-pane fallback.
+- The review-conversation notice pass now stops at the first `401 Bad credentials` instead of repeating the same failing request and warning for every remaining pull request.
+
+## 2026-12-05 (v5.453.1)
+
+### Fixed
+
+- Refactor beads from `evidence.complexity.refactor_beads` are no longer refiled for the same file (or tool) and snapshot pair after the bead is closed or archived.
+
+## 2026-12-05 (v5.453.0)
+
+### Added
+
+- The dashboard restart (`POST /api/self-restart`) now works on Kubernetes: after the self-upgrade RBAC precheck it patches only the `kubectl.kubernetes.io/restartedAt` annotation on its own `deployment/hive`, leaving the image unchanged, and falls back to the `kubectl rollout restart` command when the precheck fails (#21691).
+
+## 2026-12-05 (v5.452.0)
+
+### Added
+
+- A Podman/Quadlet hive can now be restarted on the image it already runs without a shell ([#21690](https://github.com/hivecommons/hive/issues/21690), part of [#21686](https://github.com/hivecommons/hive/issues/21686)). The owner-only `POST /api/self-restart` endpoint writes a `{"action":"restart","requester","requested_at"}` request (mode `0644`, no image field) for the host upgrade bridge and audits `hive_restart_requested`; it refuses when the request directory is not configured. `bin/hive-upgrade-request.sh apply` handles that request by running `systemctl --user restart hive.service` (or `systemctl restart hive.service` on a rootful host) with fixed argv, under the same staleness, archive and no-replay rules as upgrades, and refuses a restart request that carries an image ref, an extra field or a duplicated key. Upgrade requests are handled exactly as before.
+
 ## 2026-12-05 (v5.451.9)
 
 ### Fixed

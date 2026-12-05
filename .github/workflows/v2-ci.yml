@@ -357,6 +357,8 @@ jobs:
       # private token group and readable token cache.
       - name: Entrypoint replica agent names (#13166)
         run: bash deploy/test_entrypoint_replica_names.sh
+      - name: Entrypoint reserved agent names (#21648)
+        run: bash deploy/test_entrypoint_reserved_agent_names.sh
 
       # #6287: the token-access audit log (GET /api/token-access) was
       # dev:node 0664 while every agent UID is in group node, so the audited

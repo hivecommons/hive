@@ -22,8 +22,11 @@
 //                           (--effort low|medium|high), by muse
 //                           (--reasoning-effort) and by claude
 //                           (--effort low|medium|high|xhigh|max, #8377);
-//                           ignored elsewhere.
-//   HIVE_AGENT_ROLE        — optional spoke agent role to claim (scanner,
+//                           ignored elsewhere. When unset, the relay
+//                           reports the effort the CLI records (omp's
+//                           `:level`, codex's config.toml
+//                           model_reasoning_effort), else "default" (#21723).
+//   HIVE_AGENT_ROLE       — optional spoke agent role to claim (scanner,
 //                           quality, outreach, etc.; hub-enforced)
 //   HIVE_AGENT_SESSION     — tmux session name for the agent (default: contributor)
 //   HIVE_CONTRIBUTOR_TEAM_METADATA — opt in to sending privacy-bounded OS/distro/
@@ -1545,6 +1548,10 @@ const FIX_PR_KIND = 'fix-pr';
 // Every follow-up commit must be signed off or the PR bounces to no-dco
 // (hivecommons/hive#14605).
 const FIX_PR_SIGNOFF_REQUIREMENT = 'REQUIRED: every follow-up commit MUST carry a Signed-off-by trailer — commit with `git commit -s`, and run `git rebase --signoff` before pushing if any new commit lacks one.';
+// A fix-pr running as the primary interactive task completes like an issue
+// task, so it needs the same sentinel (hivecommons/hive#21712). Parallel and
+// preempt fixes settle on the exit code or the markers below instead.
+const FIX_PR_PRIMARY_VERDICT_REQUIREMENT = "If an external dependency blocks the work, print 'HIVE_VERDICT: blocked - <reason>'. Otherwise, after pushing the fix, print 'HIVE_VERDICT: complete - <short reason>' as the final line. Stop all background jobs before the verdict; do not wait for CI or review.";
 const FIX_PR_MAX_PARALLEL = Math.max(0, Math.min(16, Number(process.env.HIVE_MAX_PARALLEL_FIXES || 1) || 0));
 const FIX_PR_DONE_MARKER = 'HIVE_FIX_PR_DONE';
 const FIX_PR_FAILED_MARKER = 'HIVE_FIX_PR_FAILED';
@@ -3704,8 +3711,9 @@ function setPiInvocationState(state) {
 //     when AGENT_REASONING_EFFORT is unset or is a value agy rejects (codex's
 //     vocabulary is wider), so the raw env var is the wrong answer there too.
 //
-// Returns '' when nothing is in effect; auth_response omits the field entirely
-// in that case rather than sending an empty string.
+// Returns '' when nothing is in effect; the hub is then told
+// REASONING_EFFORT_DEFAULT through reportedReasoningEffort() (#21723), which
+// never feeds a launch flag.
 // Muse Code's own accepted effort values (`--reasoning-effort
 // none|minimal|low|medium|high|xhigh|max|ultra`, default high). muse exits 2
 // on anything else, so an unrecognised contributor value is dropped rather
@@ -3885,6 +3893,34 @@ function detectCodexModel() {
     if (t.startsWith('[')) break; // top-level keys only
     const mm = /^model\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(t);
     if (mm) return looksLikeModelName(mm[1] || mm[2]) ? (mm[1] || mm[2]) : '';
+  }
+  return '';
+}
+
+// Codex's documented `model_reasoning_effort` values, mirroring
+// config.ReasoningEffortsByBackend["codex"] hub-side. Anything else in the
+// file is not reported: better `default` than a value codex would refuse.
+const CODEX_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+
+// detectCodexEffort: the reasoning effort codex runs at when the relay passes
+// no `-c model_reasoning_effort` (AGENT_REASONING_EFFORT unset, #21723). Read
+// from the top-level `model_reasoning_effort = "..."` in
+// $CODEX_HOME/config.toml, the same key the relay's `-c` flag overrides and
+// the same file detectCodexModel falls back to. Codex's rollout records carry
+// no effort field the relay can point to (the turn_context records the token
+// scanner and the model detector read hold only the model), so the config is
+// the only source. '' when the key is absent or not a codex level.
+function detectCodexEffort() {
+  let cfg = '';
+  try { cfg = readFileTail(path.join(CODEX_HOME_DIR, 'config.toml'), MODEL_DETECT_TAIL_BYTES); } catch (_) { return ''; }
+  for (const line of cfg.split('\n')) {
+    const t = line.trim();
+    if (t.startsWith('[')) break; // top-level keys only
+    const mm = /^model_reasoning_effort\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(t);
+    if (mm) {
+      const v = (mm[1] || mm[2] || '').trim().toLowerCase();
+      return CODEX_EFFORTS.includes(v) ? v : '';
+    }
   }
   return '';
 }
@@ -4223,6 +4259,20 @@ const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel
 // effectiveReasoningEffort() / advisorFields() below.
 const SELECTION_DETECTORS = { omp: detectOmpSelection };
 
+// Backends with no selection detector whose own config records the effort
+// they run at when AGENT_REASONING_EFFORT is unset (#21723). Only sources the
+// relay can point to are read: codex's documented config.toml key. claude,
+// copilot and bob record no effort in the transcripts the model detectors
+// read, so they, and every other backend, report REASONING_EFFORT_DEFAULT.
+const EFFORT_DETECTORS = { codex: detectCodexEffort };
+
+// REASONING_EFFORT_DEFAULT is what the relay reports when no effort was set
+// and the CLI records none: the backend runs at its own default. It is a
+// report only, never a launch value: buildLaunchCommand() and
+// buildHeadlessArgv() take their flags from effectiveReasoningEffort() and
+// REASONING_EFFORT, which never return it (#21723).
+const REASONING_EFFORT_DEFAULT = 'default';
+
 // The last model detected from the transcript. Refreshed at auth and on every
 // progress tick, so a mid-session `/model` switch is reflected within one
 // PROGRESS_REPORT_INTERVAL_MS.
@@ -4307,6 +4357,16 @@ function refreshDetectedModel() {
         console.log(`Detected ${BACKEND} prewalk: ${label(pw.plannerModel, pw.plannerEffort)} -> ${label(pw.executorModel, pw.executorEffort)}`);
       }
     }
+  } else {
+    // #21723: the env var wins, as AGENT_MODEL does, so there is nothing to
+    // detect when it is set; otherwise read the CLI's own config.
+    const detector = REASONING_EFFORT ? null : EFFORT_DETECTORS[BACKEND];
+    let e = '';
+    if (detector) {
+      try { e = sanitizeDeclaredValue(detector() || ''); } catch (_) { e = ''; }
+    }
+    if (e && e !== detectedEffort) console.log(`Detected ${BACKEND} reasoning effort from its config: ${e}`);
+    detectedEffort = e;
   }
   return effectiveModel();
 }
@@ -4341,15 +4401,26 @@ function effectiveModel() {
   return MODEL || detectedModel || '';
 }
 
+// reportedReasoningEffort is the effort sent to the hub (auth_response and
+// task_progress), as distinct from the effort put on the command line. It is
+// effectiveReasoningEffort() when that names one (the env var, agy's paired
+// effort, or the effort the CLI's own config records), else
+// REASONING_EFFORT_DEFAULT, so the stats can tell "not set, backend default"
+// apart from a relay that reported nothing (#21723). Never used to build a
+// launch flag.
+function reportedReasoningEffort() {
+  return effectiveReasoningEffort() || REASONING_EFFORT_DEFAULT;
+}
+
 // progressModelFields returns the optional model/effort fields piggybacked on
 // periodic task_progress reports, so the hub can track a mid-session model
-// switch. Empty values are omitted entirely (an older hub ignores the fields).
+// switch. An empty model is omitted entirely (an older hub ignores the
+// fields); the effort is always reported, as `default` when none is known.
 function progressModelFields() {
   const out = {};
   const model = effectiveModel();
-  const effort = effectiveReasoningEffort();
   if (model) out.model = model;
-  if (effort) out.reasoning_effort = effort;
+  out.reasoning_effort = reportedReasoningEffort();
   Object.assign(out, advisorFields(), prewalkFields());
   return out;
 }
@@ -9610,7 +9681,8 @@ function handleMessage(data, hub) {
         // own session transcript, else '' (today's degrade for backends with
         // no known transcript format).
         model: refreshDetectedModel(),
-        reasoning_effort: effectiveReasoningEffort() || undefined,
+        // #21723: `default` when no effort is set or recorded by the CLI.
+        reasoning_effort: reportedReasoningEffort(),
         // #7760: the second model that reviews this contributor's work, when
         // its CLI runs one. Optional and additive; an older hub ignores it.
         ...advisorFields(),
@@ -9958,7 +10030,8 @@ function handleMessage(data, hub) {
           // tmux, no pane scraping, no watchdog waiting on an invisible prompt.
           runHeadlessTask(msg);
         } else {
-          const taskPrompt = resolveTaskPrompt(msg);
+          let taskPrompt = resolveTaskPrompt(msg);
+          if (msg.kind === FIX_PR_KIND) taskPrompt = `${taskPrompt}\n\n${FIX_PR_PRIMARY_VERDICT_REQUIREMENT}`;
           // tmuxSendKeys() itself queues when the CLI is not confirmed ready, so
           // there is a single gate rather than two that can disagree.
           tmuxSendKeys(taskPrompt);
@@ -10628,6 +10701,11 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     NO_MODEL_FLAG_BACKENDS,
     headlessChildEnv,
     effectiveReasoningEffort,
+    // Reported effort with the `default` fallback (hivecommons/hive#21723).
+    reportedReasoningEffort,
+    detectCodexEffort,
+    EFFORT_DETECTORS,
+    REASONING_EFFORT_DEFAULT,
     // Model auto-detection from the CLI session transcript (#4117).
     detectRunningModel,
     refreshDetectedModel,
