@@ -77,6 +77,10 @@ var gateReasons = map[string]gateReason{
 	"run_stale_plan":                {"runs with a stale plan", "re-plan, approve or abandon the stale runs"},
 	"run_stage_exhausted":           {"runs whose stage used up its retries", "reset or abandon the stuck runs"},
 	"approval_pending":              {"waiting in Approvals", "approve or reject what waits in Approvals"},
+
+	// A hand merge GitHub blocks until a maintainer approves the head's
+	// workflow runs (hivecommons/hive#21668).
+	"hand_merge_runs_awaiting_approval": {"that only a person can merge, with workflow runs waiting for approval", "approve the waiting workflow runs, then merge the PRs by hand in %s"},
 }
 
 // review_decision_required splits by the rule GitHub is waiting on

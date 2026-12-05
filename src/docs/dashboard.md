@@ -1021,6 +1021,7 @@ so the reason text can change without breaking them.
 | `review_decision_required` | `REVIEW` |
 | `pr_gate_label` | `REVIEW` |
 | `hand_merge_required` | `REVIEW` |
+| `hand_merge_runs_awaiting_approval` | `REVIEW` |
 | `ci_reporting_stalled` | `REVIEW` |
 | `hive_pr_fix_stalled` | `DECIDE` |
 
