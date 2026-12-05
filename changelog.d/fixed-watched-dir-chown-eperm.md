@@ -1,1 +1,0 @@
-- Stop the permissions watcher warning at startup when it cannot hand a watched directory it owns to the node group; the condition is logged at debug with the operator hint.

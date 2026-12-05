@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v6.84.0)
+
+### Added
+
+- The dashboard shows a "GitHub unreachable, scans paused" banner (and `/api/status` a `githubReachability` object with host, classification, sanitized last error and timestamps) after `github.unreachable_threshold` (default 3, `HIVE_GITHUB_UNREACHABLE_THRESHOLD`) consecutive governor ticks fail to reach GitHub or mint an installation token, replacing the opaque "waiting for the first governor scan".
+
+### Changed
+
+- Show the largest data directories when the file-count guard triggers but the janitor cannot substantially reduce the count.
+
+### Fixed
+
+- Betty's design conversation no longer leaks into unrelated turns, and her weather follow-ups and design summary work. After a design exchange ends, the design context and running notes are only attached while a design turn is recent (`meetings.persona.design_thread_idle_s`, `HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S`, default 180 seconds), so a later weather question is answered from the weather thread instead of "it's unrelated to the claim-feature design we just closed out" ([#21474](https://github.com/hivecommons/hive/issues/21474)). Weather follow-ups keep the place of the exchange: "what about the weekend?" fetches a bounded multi-day forecast for the same place (`forecast_days`, default 2, at most 7) with the units spoken, and "actually make that Carmel, New York." reuses the direct weather source for the corrected place instead of falling back to web search ([#21475](https://github.com/hivecommons/hive/issues/21475)). Design notes now record the person's confirmations of her questions as decisions, trim at a sentence or word boundary instead of mid-sentence, and "summarize the design we agreed" states every agreed item and ends on a whole sentence instead of cutting at "... chat-message claims need." ([#21470](https://github.com/hivecommons/hive/issues/21470)).
+- Stop the permissions watcher warning at startup when it cannot hand a watched directory it owns to the node group; the condition is logged at debug with the operator hint.
+
 ## 2026-12-04 (v6.83.0)
 ## 2026-12-05 (v5.442.1)
 
