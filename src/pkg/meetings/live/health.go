@@ -40,6 +40,7 @@ func healthNote(h Health) string {
 func (s *session) refreshHealth(ctx context.Context) {
 	h := s.computeHealth()
 	note := healthNote(h)
+	h.Note = note
 	prev := ""
 	if s.state.Health != nil {
 		prev = s.state.Health.Note

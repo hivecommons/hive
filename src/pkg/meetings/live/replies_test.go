@@ -163,7 +163,7 @@ func TestVoiceFailureFallsBackToChat(t *testing.T) {
 	h.mt.fail(nil, errors.New("tts down"))
 	s.send(context.Background(), &line{rep: voiceReply("It ships Friday."), text: "It ships Friday.", voice: true, rate: rateAnswer})
 	posts, says := h.mt.got()
-	if len(says) != 0 || len(posts) != 1 || posts[0] != sayFailedPrefix+"It ships Friday." {
+	if len(says) != 0 || len(posts) != 1 || posts[0] != betty.ChatFallbackLine("")+"It ships Friday." {
 		t.Fatalf("posts %q says %q", posts, says)
 	}
 	ev := h.replies()
