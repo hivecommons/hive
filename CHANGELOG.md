@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.8)
+
+### Fixed
+
+- Review backlog: a finding now folds into an open issue a person filed by hand (no `Review backlog (<category>):` title or `Perspective:` line) when that issue cites the same set of files (files named only inside URLs are not counted) or its title subject matches, and it also cites the finding's file with the same lines, a shared symbol or a strongly overlapping title, instead of filing a duplicate for a second agent to fix (#21651).
+
 ## 2026-12-05 (v5.451.7)
 
 ### Fixed
