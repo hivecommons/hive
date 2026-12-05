@@ -1,0 +1,1 @@
+- The Activity monitor labels issues waiting on a person as Needs human instead of Actionable ([#21569](https://github.com/hivecommons/hive/issues/21569)).

@@ -34,6 +34,8 @@ type fakeQuorum struct {
 	joins     []JoinArgs
 	deletes   []string
 	deleteErr error
+	// joinGate, when set, holds every Join until it is closed.
+	joinGate chan struct{}
 }
 
 func newFakeQuorum() *fakeQuorum {
@@ -56,8 +58,14 @@ func (f *fakeQuorum) stream(id string) chan Event {
 
 func (f *fakeQuorum) Join(_ context.Context, a JoinArgs) (JoinResult, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.joins = append(f.joins, a)
+	gate := f.joinGate
+	f.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.joinRes, f.joinErr
 }
 
@@ -747,5 +755,134 @@ func TestManagerStatus(t *testing.T) {
 	defer plain.Close()
 	if _, err := plain.Status(context.Background(), "mtg-live"); !errors.Is(err, ErrStatusUnsupported) {
 		t.Fatalf("quorum without meeting.status: %v", err)
+	}
+}
+
+// TestJoinRefusesOccupiedDiscordChannel: a second join to a voice channel
+// another meeting holds is refused with ErrChannelInUse instead of sharing
+// that meeting's Quorum connection and failing with its upstream_error, and
+// the failed meeting keeps the human-readable cause (#21623).
+func TestJoinRefusesOccupiedDiscordChannel(t *testing.T) {
+	q := newFakeQuorum()
+	q.joinRes = JoinResult{MeetingID: "q-d", Platform: PlatformDiscord, State: StateJoining}
+	m := newTestManager(t, q, 0)
+	req := JoinRequest{Platform: PlatformDiscord, GuildID: "g", ChannelID: "c"}
+	first, err := m.Join(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Join(context.Background(), req); !errors.Is(err, ErrChannelInUse) || !strings.Contains(err.Error(), first.ID) {
+		t.Fatalf("second join = %v, want ErrChannelInUse naming %s", err, first.ID)
+	}
+	if list, _ := m.List(); len(list) != 1 || len(q.joins) != 1 {
+		t.Fatalf("refused join must not be stored or sent: %d meetings, %d joins", len(list), len(q.joins))
+	}
+
+	// A meeting being rejoined after Quorum lost it still holds the channel.
+	m.mu.Lock()
+	m.joining[first.ID] = true
+	m.mu.Unlock()
+	q.stream("q-d") <- Event{Type: EventState, MeetingID: "q-d", State: StateFailed, Reason: CodeUpstreamError,
+		Message: "the voice connection did not become ready in time"}
+	eventually(t, "failed", stateIs(m, first.ID, StateFailed))
+	got, _ := m.Get(first.ID)
+	if got.StateReason != CodeUpstreamError || got.StateMessage != "the voice connection did not become ready in time" {
+		t.Fatalf("failed record %+v", got)
+	}
+	if _, err := m.Join(context.Background(), req); !errors.Is(err, ErrChannelInUse) {
+		t.Fatalf("join during rejoin = %v, want ErrChannelInUse", err)
+	}
+	m.mu.Lock()
+	delete(m.joining, first.ID)
+	m.mu.Unlock()
+
+	q.joinRes.MeetingID = "q-d2"
+	if _, err := m.Join(context.Background(), req); err != nil {
+		t.Fatalf("join after the channel is free = %v", err)
+	}
+}
+
+// TestJoinRefusedWhileFirstJoinInFlight: a meeting is stored requested
+// until its meeting.join returns; a second join, an approved platform
+// request or a rejoin to the same channel in that window is refused too
+// (#21623).
+func TestJoinRefusedWhileFirstJoinInFlight(t *testing.T) {
+	q := newFakeQuorum()
+	q.joinRes = JoinResult{MeetingID: "q-d", Platform: PlatformDiscord, State: StateJoining}
+	gate := make(chan struct{})
+	q.joinGate = gate
+	m := newTestManager(t, q, 0)
+	req := JoinRequest{Platform: PlatformDiscord, GuildID: "g", ChannelID: "c"}
+	type joined struct {
+		mt  Meeting
+		err error
+	}
+	done := make(chan joined, 1)
+	go func() {
+		mt, err := m.Join(context.Background(), req)
+		done <- joined{mt, err}
+	}()
+	joins := func() int {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		return len(q.joins)
+	}
+	eventually(t, "first join in flight", func() bool { return joins() == 1 })
+	list, _ := m.List()
+	if len(list) != 1 || list[0].State != StateRequested {
+		t.Fatalf("first meeting while its join is in flight: %+v", list)
+	}
+	if _, err := m.Join(context.Background(), req); !errors.Is(err, ErrChannelInUse) || !strings.Contains(err.Error(), list[0].ID) {
+		t.Fatalf("second join during the first = %v, want ErrChannelInUse naming %s", err, list[0].ID)
+	}
+
+	// A pending platform request for the channel is refused on approval and
+	// stays open with the reason.
+	pending := savedMeeting(t, m, Meeting{Platform: PlatformDiscord, GuildID: "g", ChannelID: "c", NativeID: "q-r",
+		State: StateRequested, RequestedBy: &Person{ID: "u1", Name: "Ana"}})
+	if got, err := m.ApproveRequest(context.Background(), pending.ID, false); !errors.Is(err, ErrChannelInUse) ||
+		got.State != StateRequested || !strings.Contains(got.StateReason, "channel_in_use") {
+		t.Fatalf("approve during the first join = %+v, %v", got, err)
+	}
+
+	// A lost meeting in the channel is not rejoined while it is taken.
+	lost := savedMeeting(t, m, Meeting{Platform: PlatformDiscord, GuildID: "g", ChannelID: "c", State: StateFailed, Resumable: true})
+	if got, ok := m.rejoin(context.Background(), lost.ID); ok || !got.Resumable {
+		t.Fatalf("rejoin during the first join = %+v, %v", got, ok)
+	}
+	if n := joins(); n != 1 {
+		t.Fatalf("refused joins must not reach quorum: %d joins", n)
+	}
+
+	close(gate)
+	first := <-done
+	if first.err != nil || first.mt.State != StateJoining {
+		t.Fatalf("first join = %+v, %v", first.mt, first.err)
+	}
+	m.mu.Lock()
+	inFlight := len(m.joining)
+	m.mu.Unlock()
+	if inFlight != 0 {
+		t.Fatalf("joining not released: %d", inFlight)
+	}
+
+	// A record a crash left requested (no join in flight) does not hold the
+	// channel.
+	m2 := newTestManager(t, newFakeQuorum(), 0)
+	savedMeeting(t, m2, Meeting{Platform: PlatformDiscord, GuildID: "g", ChannelID: "c", State: StateRequested})
+	if _, err := m2.Join(context.Background(), req); err != nil {
+		t.Fatalf("join past a stale requested record = %v", err)
+	}
+}
+
+// TestJoinFailureKeepsMessage: a refused meeting.join keeps the tool
+// error's message as state_message.
+func TestJoinFailureKeepsMessage(t *testing.T) {
+	q := newFakeQuorum()
+	q.joinErr = &ToolError{Tool: "meeting.join", Code: CodeUpstreamError, Message: "the voice connection did not become ready in time"}
+	m := newTestManager(t, q, 0)
+	mt, err := m.Join(context.Background(), JoinRequest{Platform: PlatformDiscord, GuildID: "g", ChannelID: "c"})
+	if err == nil || mt.State != StateFailed || mt.StateMessage != "the voice connection did not become ready in time" {
+		t.Fatalf("Join = %+v, %v", mt, err)
 	}
 }

@@ -757,8 +757,12 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 				}
 			}
 		}
+		facts := acmmRecommendFactsFor(s.deps.Config, owner+"/"+repo, dirCache)
+		if acmmNeedsBranchRules(results, facts) {
+			s.addACMMBranchRules(ctx, owner, repo, &facts)
+		}
 		cancel()
-		annotateACMMRecommendations(results, acmmRecommendFactsFor(s.deps.Config, owner+"/"+repo, dirCache))
+		annotateACMMRecommendations(results, facts)
 
 		scored := s.scoreResults(results)
 		repoEvals = append(repoEvals, RepoEvaluation{

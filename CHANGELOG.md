@@ -11,6 +11,44 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.1)
+
+### Fixed
+
+- The Governor PRs by model rework table follows the effort split and identifies unranked low-sample rows, with per-effort rework statistics.
+
+### Security
+
+- Harden data janitor cleanup against agent-writable paths being replaced with symlinks during removal.
+
+## 2026-12-05 (v5.451.0)
+
+### Added
+
+- ACMM "hive recommends": the merge-queue criterion is now skipped as "equivalent exists" when a GitHub ruleset on the default branch already requires the merge queue, or status checks on an up-to-date branch (the strict policy), before a merge, found with one metadata-read call per repo made only when that criterion fails and cached with the evaluation; if the read fails the verdict is unchanged, and scores, levels and the default selection stay as they were ([#21515](https://github.com/hivecommons/hive/issues/21515)).
+
+### Fixed
+
+- Betty's hive status brief now states the build on the primary repository's default branch (passing, failing with the failing check names, still running, or unknown), so she can answer what the latest build on main is.
+- Meetings: a Discord join to a voice channel another meeting already holds (live, joining or being rejoined) is refused as `channel_in_use` (as are approving a `/hive join` request for it and rejoining a lost meeting there) instead of failing with an opaque `upstream_error`, and `meeting.json` keeps the human-readable cause of a failure as `state_message` (#21623).
+
+## 2026-12-05 (v5.450.0)
+
+### Added
+
+- ACMM "Open Issues" picker: each failing criterion now shows an advisory "hive recommends" tick or cross with a one-line reason (already there, equivalent exists, hive provides it, would conflict, duplicate, other tool not in use), the evaluation API returns `recommend`, `recommend_kind` and `recommend_reason`, and an "Apply recommendations" button ticks to match; scores, levels and the default selection are unchanged ([#21515](https://github.com/hivecommons/hive/issues/21515)).
+
+### Changed
+
+- Governor PRs by model can split rows by reasoning effort, so each (model, effort) pair, for every backend, has its own numbers, run columns and rank under the same minimum sample ([#21605](https://github.com/hivecommons/hive/issues/21605)), and the model effectiveness rank now scores the failure and nothing-to-ship factors by their upper Wilson bound, so a model with a few clean runs no longer outranks one with ten times the data. The card shows a Runs column, and Settings > Dashboard sets the minimum merged PRs and an optional minimum runs (`dashboard.effective_models`) for PRs by model and Most effective models ([#21606](https://github.com/hivecommons/hive/issues/21606)).
+
+### Fixed
+
+- The dashboard's "What changed" view on a self-hosted hive no longer stops at "Release notes unavailable (hub release notes returned HTTP 401)": when the hub cannot answer (it rejects proofs it did not issue), the spoke falls back to building the notes from the public changelog, as a hive without a hub already does (#21560).
+- Meetings: a deep dive answer that replaced the live "Looking." line is no longer sometimes posted a second time.
+- Betty no longer treats the other half of a human-to-human exchange as her follow-up in a group call ([#21619](https://github.com/hivecommons/hive/issues/21619)). A rapid correction chain ("Alex, the sync is in Albany, New York.", "Albany, New York?", "And which repo are we talking about?") used to look like a continuation of her last answer, so she acknowledged and answered questions that were really for another person. An un-addressed, continuation-shaped line is now read as hers only when it comes from the speaker who asked the previous question, continues her own last reply (a bounded topic match), or no one else has spoken since that reply; a human-to-human reply is left to the room, silently. The legitimate follow-ups from #21561 ("And what is the weather in Albany tomorrow?", "Yeah, and how long by car.") still get answered.
+- The meeting attendee no longer files a knowledge gap for "are you seeing this" style checks, or for spoken remarks that never named it and ask nothing.
+
 ## 2026-12-05 (v5.449.0)
 
 ### Added

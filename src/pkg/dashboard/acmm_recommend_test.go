@@ -1,6 +1,9 @@
 package dashboard
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // #21515: for each criterion a repository fails, the evaluation says whether
@@ -64,6 +68,16 @@ func TestACMMRecommend_MediaWriterCases(t *testing.T) {
 	prow := bare
 	prow.Paths = acmmPathSet("OWNERS")
 
+	// The 2026-12-04 run: main's ruleset requires GitHub's merge queue, but
+	// the hive was not configured to enqueue, so it recommended filing one.
+	rulesetQueue := bare
+	rulesetQueue.RulesBranch = "main"
+	rulesetQueue.RulesMergeQueue = true
+
+	rulesetChecks := bare
+	rulesetChecks.RulesBranch = "main"
+	rulesetChecks.RulesRequiredChecks = []string{"build", "test"}
+
 	claudeUser := bare
 	claudeUser.Paths = acmmPathSet("CLAUDE.md")
 
@@ -79,6 +93,8 @@ func TestACMMRecommend_MediaWriterCases(t *testing.T) {
 		// Equivalent exists (#53): the merge queue is enforced by a ruleset
 		// the hive is configured to hand PRs to.
 		{"merge queue via native queue", "acmm:merge-queue", withQueue, nil, ACMMRecommendSkip, ACMMRecommendEquivalentExists, "native merge queue"},
+		{"merge queue via ruleset", "acmm:merge-queue", rulesetQueue, nil, ACMMRecommendSkip, ACMMRecommendEquivalentExists, "ruleset on main requires GitHub's merge queue"},
+		{"required checks via ruleset", "acmm:merge-queue", rulesetChecks, nil, ACMMRecommendSkip, ACMMRecommendEquivalentExists, "2 status checks (build, test) on an up-to-date branch"},
 		{"merge queue in a Prow repo", "acmm:merge-queue", prow, nil, ACMMRecommendSkip, ACMMRecommendWouldConflict, "OWNERS"},
 		{"merge queue via merge train", "acmm:merge-queue", hive, nil, ACMMRecommendSkip, ACMMRecommendHiveProvides, "merge train"},
 
@@ -242,6 +258,88 @@ func TestACMMRecommendFactsFor(t *testing.T) {
 	}
 	if nilCfg := acmmRecommendFactsFor(nil, "o/r", nil); nilCfg.ActiveAgents != 0 || nilCfg.Paths == nil {
 		t.Errorf("nil config facts = %+v", nilCfg)
+	}
+}
+
+// The rules read runs only when it can change a verdict: the merge-queue
+// criterion fails and the native queue does not already answer it.
+func TestACMMNeedsBranchRules(t *testing.T) {
+	failing := []CriterionResult{{ID: acmmMergeQueueID}}
+	passing := []CriterionResult{{ID: acmmMergeQueueID, Passed: true}}
+	bare := acmmRecommendFacts{}
+	queued := acmmRecommendFacts{NativeMergeQueue: true}
+	if !acmmNeedsBranchRules(failing, bare) {
+		t.Error("failing merge-queue criterion did not ask for the rules read")
+	}
+	if acmmNeedsBranchRules(passing, bare) || acmmNeedsBranchRules(failing, queued) || acmmNeedsBranchRules(nil, bare) {
+		t.Error("rules read asked for when it cannot change the verdict")
+	}
+}
+
+// One read of the default branch's rules (metadata read is enough) fills
+// the facts; any API error leaves them as they were, so the verdict falls
+// back to the pre-rules behaviour.
+func TestACMMAddBranchRules(t *testing.T) {
+	rules := `[
+		{"type":"merge_queue","ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":1,
+		 "parameters":{"check_response_timeout_minutes":60,"grouping_strategy":"ALLGREEN","max_entries_to_build":5,"max_entries_to_merge":5,"merge_method":"SQUASH","min_entries_to_merge":1,"min_entries_to_merge_wait_minutes":5}},
+		{"type":"required_status_checks","ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":1,
+		 "parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"build"},{"context":"test"}]}},
+		{"type":"required_status_checks","ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":2,
+		 "parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"lint"}]}}
+	]`
+	status := http.StatusOK
+	calls := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/o/r", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"r","default_branch":"main"}`))
+	})
+	mux.HandleFunc("/repos/o/r/rules/branches/main", func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if status != http.StatusOK {
+			http.Error(w, `{"message":"boom"}`, status)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(rules))
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	s := &Server{deps: &Dependencies{GHClient: ghpkg.NewClientForTest(ts.URL, "o", []string{"r"}, covBLogger())}}
+
+	var f acmmRecommendFacts
+	s.addACMMBranchRules(context.Background(), "o", "r", &f)
+	if calls != 1 || f.RulesBranch != "main" || !f.RulesMergeQueue || strings.Join(f.RulesRequiredChecks, ",") != "build,test" {
+		t.Fatalf("calls = %d, facts = %+v; want one read finding main's merge queue and checks", calls, f)
+	}
+
+	// Without the strict policy a check may have passed against an older
+	// base, so it is not an equivalent of the merge queue.
+	rules = `[{"type":"required_status_checks","ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":2,
+		"parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"build"}]}}]`
+	var loose acmmRecommendFacts
+	s.addACMMBranchRules(context.Background(), "o", "r", &loose)
+	if loose.RulesBranch != "main" || loose.RulesRequiredChecks != nil {
+		t.Fatalf("facts for non-strict checks = %+v, want no required checks", loose)
+	}
+	if got, kind, _ := acmmRecommendFor(acmmCriterionByID(t, acmmMergeQueueID), false, acmmAllFailing(), loose); got != ACMMRecommend || kind != ACMMRecommendNoBlocker {
+		t.Fatalf("merge-queue with non-strict checks = (%q, %q), want recommend", got, kind)
+	}
+
+	status = http.StatusInternalServerError
+	var failed acmmRecommendFacts
+	s.addACMMBranchRules(context.Background(), "o", "r", &failed)
+	if failed.RulesBranch != "" || failed.RulesMergeQueue || failed.RulesRequiredChecks != nil {
+		t.Fatalf("facts after an API error = %+v, want unchanged", failed)
+	}
+	if got, kind, _ := acmmRecommendFor(acmmCriterionByID(t, acmmMergeQueueID), false, acmmAllFailing(), failed); got != ACMMRecommend || kind != ACMMRecommendNoBlocker {
+		t.Fatalf("merge-queue after an API error = (%q, %q), want the pre-rules recommend", got, kind)
+	}
+
+	(&Server{}).addACMMBranchRules(context.Background(), "o", "r", &failed)
+	if failed.RulesBranch != "" {
+		t.Fatal("a server without a GitHub client set facts")
 	}
 }
 

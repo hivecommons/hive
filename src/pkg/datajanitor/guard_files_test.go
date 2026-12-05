@@ -2,6 +2,7 @@ package datajanitor
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -126,7 +127,7 @@ func TestDeletionIsThrottled(t *testing.T) {
 	var removedAtSleep []int
 	count := 0
 	j := New(s, nil, WithGit(f.git), WithClock(func() time.Time { return testNow }), WithAgents(fixtureAgents),
-		WithRemover(func(string) error { count++; return nil }),
+		WithRemover(func(*os.File, string) error { count++; return nil }),
 		WithSleep(func(_ context.Context, d time.Duration) {
 			sleeps = append(sleeps, d)
 			removedAtSleep = append(removedAtSleep, count)
