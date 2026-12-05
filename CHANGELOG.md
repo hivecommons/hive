@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.3)
+
+### Fixed
+
+- Fixed a flaky OpenCode model discovery test by passing the probe in as an argument instead of swapping a shared package variable; runtime behavior is unchanged ([#21504](https://github.com/hivecommons/hive/issues/21504)).
+
 ## 2026-12-05 (v5.451.2)
 
 ### Fixed
