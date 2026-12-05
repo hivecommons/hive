@@ -61,10 +61,78 @@ type phrases struct {
 	// its account-wide rate limit is spent (no answer can be made up): the
 	// truthful line instead of the generic unsure one (fallback.go).
 	rateLimited string
+	// modelDown is said when the model cannot be reached (a provider error,
+	// a transport outage): the truthful line, never "I'm not sure".
+	modelDown string
+	// modelTimeout is said when the model call ran past its deadline.
+	modelTimeout string
+	// truncated is said when the model answered with nothing usable.
+	truncated string
+	// sttDown is the one-line notice when transcription stopped mid-meeting.
+	sttDown string
+	// ttsChat is the short note when a spoken answer had to be posted in
+	// chat instead (empty falls back to English).
+	ttsChat string
 	// goodbye is the one light line for a farewell in a 1:1 meeting
 	// (chitchat.go). Empty falls back to English.
 	goodbye string
 }
+
+// rateLimitedLine is the rate-limit line, in the persona's language.
+func (p phrases) rateLimitedLine() string {
+	if p.rateLimited != "" {
+		return p.rateLimited
+	}
+	return localized["en"].rateLimited
+}
+
+// modelTimeoutLine is the took-too-long line, in the persona's language.
+func (p phrases) modelTimeoutLine() string {
+	if p.modelTimeout != "" {
+		return p.modelTimeout
+	}
+	return localized["en"].modelTimeout
+}
+
+// modelDownLine is the can't-reach-the-model line, in the persona's language.
+func (p phrases) modelDownLine() string {
+	if p.modelDown != "" {
+		return p.modelDown
+	}
+	return localized["en"].modelDown
+}
+
+// truncatedLine is the no-usable-answer line, in the persona's language.
+func (p phrases) truncatedLine() string {
+	if p.truncated != "" {
+		return p.truncated
+	}
+	return localized["en"].truncated
+}
+
+// sttDownLine is the transcription-outage notice, in the persona's language.
+func (p phrases) sttDownLine() string {
+	if p.sttDown != "" {
+		return p.sttDown
+	}
+	return localized["en"].sttDown
+}
+
+// ttsChatLine is the spoken-to-chat note, in the persona's language.
+func (p phrases) ttsChatLine() string {
+	if p.ttsChat != "" {
+		return p.ttsChat
+	}
+	return localized["en"].ttsChat
+}
+
+// ChatFallbackLine is the short note a spoken answer carries when it had to
+// go to chat instead (the meeting's persona language, English otherwise).
+func ChatFallbackLine(lang string) string { return phrasesFor(lang).ttsChatLine() }
+
+// TranscribeNoticeLine is the once-per-meeting notice that transcription
+// stopped (the meeting's persona language, English otherwise).
+func TranscribeNoticeLine(lang string) string { return phrasesFor(lang).sttDownLine() }
 
 // goodbyeLine is the light farewell, in the persona's language.
 func (p phrases) goodbyeLine() string {
@@ -140,6 +208,11 @@ var localized = map[string]phrases{
 		pausedAck:     "Got it, I'm listening.",
 		modeAutoAck:   "Back to automatic mode.",
 		rateLimited:   "My model access is rate-limited for a few minutes, let me use what I have.",
+		modelDown:     "I can't reach the model right now - give me a minute and try again.",
+		modelTimeout:  "That took too long to look up - ask me again in a moment.",
+		truncated:     "I only got part of that - ask me again and I'll keep it short.",
+		sttDown:       "I've stopped getting the audio transcript, so type in chat if you need me.",
+		ttsChat:       "(I couldn't say this out loud, so here it is in chat.) ",
 		goodbye:       "Bye for now!",
 	},
 	"es": {
@@ -155,6 +228,11 @@ var localized = map[string]phrases{
 		pausedAck:     "De acuerdo, estoy escuchando.",
 		modeAutoAck:   "Vuelvo al modo automático.",
 		rateLimited:   "Mi acceso al modelo está limitado por unos minutos; usaré lo que tengo.",
+		modelDown:     "No consigo llegar al modelo ahora mismo; dame un minuto e inténtalo de nuevo.",
+		modelTimeout:  "Tardó demasiado en buscarlo; pregúntame otra vez en un rato.",
+		truncated:     "Solo recibí parte de la respuesta; pregúntame de nuevo y seré breve.",
+		sttDown:       "He dejado de recibir la transcripción de audio; escríbeme en el chat si me necesitas.",
+		ttsChat:       "(No he podido decirlo en voz alta, así que lo pongo en el chat.) ",
 		goodbye:       "¡Hasta luego!",
 	},
 	"fr": {
@@ -170,6 +248,11 @@ var localized = map[string]phrases{
 		pausedAck:     "C'est bon, j'écoute.",
 		modeAutoAck:   "De retour au mode automatique.",
 		rateLimited:   "Mon accès au modèle est limité pendant quelques minutes ; je vais utiliser ce que j'ai.",
+		modelDown:     "Je n'arrive pas à joindre le modèle pour l'instant ; redonnez-moi une minute et réessayez.",
+		modelTimeout:  "La recherche a pris trop de temps ; reposez la question dans un instant.",
+		truncated:     "Je n'ai reçu qu'une partie de la réponse ; reposez la question et je resterai brève.",
+		sttDown:       "Je ne reçois plus la transcription audio ; écrivez dans le chat si vous avez besoin de moi.",
+		ttsChat:       "(Je n'ai pas pu le dire à voix haute, donc je l'écris dans le chat.) ",
 		goodbye:       "À bientôt !",
 	},
 	"de": {
@@ -185,6 +268,11 @@ var localized = map[string]phrases{
 		pausedAck:     "Alles klar, ich höre zu.",
 		modeAutoAck:   "Zurück zum automatischen Modus.",
 		rateLimited:   "Mein Modellzugang ist für ein paar Minuten limitiert; ich nutze, was ich habe.",
+		modelDown:     "Ich erreiche das Modell gerade nicht; gib mir eine Minute und frag noch einmal.",
+		modelTimeout:  "Das hat zu lange gedauert; frag mich gleich noch einmal.",
+		truncated:     "Ich habe nur einen Teil bekommen; frag noch einmal und ich halte es kurz.",
+		sttDown:       "Ich bekomme das gesprochene Wort nicht mehr mit; schreib im Chat, wenn du mich brauchst.",
+		ttsChat:       "(Ich konnte das nicht laut sagen, deshalb steht es im Chat.) ",
 		goodbye:       "Bis bald!",
 	},
 	"pt": {

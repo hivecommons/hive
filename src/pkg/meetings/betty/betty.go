@@ -328,6 +328,9 @@ type Engine struct {
 	// the session's queued say; set before Start by the live session. Nil
 	// disables streaming.
 	onSpeakStream func(context.Context, string) bool
+	// health is the model path's health for the live panel (health.go): the
+	// last failure's kind and when, updated from answer workers.
+	health healthState
 
 	startOnce sync.Once
 	closeOnce sync.Once

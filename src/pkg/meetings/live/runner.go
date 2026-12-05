@@ -87,6 +87,10 @@ type Options struct {
 	// out (reach.go); zero means the defaults.
 	UnreachableWarnAfter  time.Duration
 	UnreachableLeaveAfter time.Duration
+	// TranscribeSilence is how long transcription may stay silent after a
+	// segment was heard before the meeting is told it looks down
+	// (health.go); zero means DefaultTranscribeSilence.
+	TranscribeSilence time.Duration
 }
 
 // Runner starts a live session when a meeting goes live and ends it when
@@ -148,6 +152,9 @@ func NewRunner(opts Options) (*Runner, error) {
 	}
 	if opts.UnreachableLeaveAfter <= 0 {
 		opts.UnreachableLeaveAfter = DefaultUnreachableLeaveAfter
+	}
+	if opts.TranscribeSilence <= 0 {
+		opts.TranscribeSilence = DefaultTranscribeSilence
 	}
 	if opts.JamPoll <= 0 {
 		opts.JamPoll = DefaultJamPoll

@@ -334,8 +334,8 @@ func TestEngineAddressedAnswer(t *testing.T) {
 	llm.reply = func(string, string) (string, error) { return "", errors.New("timeout") }
 	llm.mu.Unlock()
 	r.e.Observe(Line{Who: "Bo", Text: "betty, what about the deploy window?"})
-	if rep := r.reply(); rep.Text != fallbackUnsure {
-		t.Fatalf("unsure %+v", rep)
+	if rep := r.reply(); rep.Text != phrasesFor("en").modelTimeout {
+		t.Fatalf("a failed model call says so truthfully, not unsure: %+v", rep)
 	}
 }
 

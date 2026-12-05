@@ -107,6 +107,13 @@ type session struct {
 	heard []heardLine
 	// leaveTried is when leaving an unreachable meeting was last tried.
 	leaveTried time.Time
+	// Health signals (health.go): voiceOK and ttsFailing track the last
+	// spoken delivery, sawSegment/lastSegmentAt track transcription, and
+	// sttNoticed/sttNoticeSent gate the one-line transcription notice.
+	voiceOK, ttsFailing       bool
+	sawSegment                bool
+	lastSegmentAt             time.Time
+	sttNoticed, sttNoticeSent bool
 	// spekQueue keeps Spek's asks and chat offers in order while an ask is
 	// being restyled by the persona off the session goroutine; restyled
 	// carries the results back.
@@ -260,6 +267,8 @@ func (s *session) run(ctx context.Context) {
 					s.checkDeepDives(ctx)
 					s.warmResearch(ctx)
 					s.refreshParticipants(ctx)
+					s.checkTranscribeSilence()
+					s.refreshHealth(ctx)
 				}
 				s.checkReach(ctx)
 			}
@@ -425,6 +434,9 @@ func (s *session) onUpdate(ctx context.Context, u meetings.Update) {
 	}
 	switch {
 	case ev.Type == meetings.EventSegment && ev.Final, ev.Type == meetings.EventChat:
+		if ev.Type == meetings.EventSegment {
+			s.noteSegment()
+		}
 	case ev.Type == meetings.EventSegment:
 		// A partial transcript only lets the persona acknowledge a
 		// request early; Spek and open asks wait for the final line.
