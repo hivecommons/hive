@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -330,6 +330,36 @@ func inferenceProxyUIDClaimRefused(r slog.Record) bool {
 		return false
 	})
 	return claim
+}
+
+// privateTunnelRefused is the proxy's destination guard refusing a CONNECT or
+// transparent tunnel to a private address (class=private, for example an agent
+// dialling the cluster's API service). The refusal is the designed boundary
+// (#16785): hive code cannot change it without loosening the guard, so filing
+// it upstream was noise (hivecommons/hive#21308). The WARN stays in local logs
+// and the proxy still counts the violation. Other address classes (link-local,
+// which covers cloud metadata, among them) stay reportable. Messages and the
+// "class" value come from src/crux/proxy/github_proxy_connect.go and
+// plain_forward_guard.go; keep them in sync.
+func privateTunnelRefused(r slog.Record) bool {
+	if r.Level != slog.LevelWarn {
+		return false
+	}
+	switch strings.TrimSpace(r.Message) {
+	case "proxy: CONNECT refused — destination is not globally routable",
+		"proxy: transparent tunnel refused — destination is not globally routable":
+	default:
+		return false
+	}
+	private := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "class" {
+			return true
+		}
+		private = a.Value.String() == "private"
+		return false
+	})
+	return private
 }
 
 // unauthorizedLoginRejected is the dashboard refusing a GitHub user who is not
