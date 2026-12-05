@@ -517,10 +517,11 @@ func issueDecisionGateOnly(labels, sources []string) bool {
 		}
 	}
 	for _, label := range labels {
-		if strings.EqualFold(strings.TrimSpace(label), github.DecisionNeededLabelName()) ||
-			strings.EqualFold(strings.TrimSpace(label), github.DefaultDecisionNeededLabel) {
+		name := strings.ToLower(strings.TrimSpace(label))
+		if strings.EqualFold(name, github.DecisionNeededLabelName()) ||
+			strings.EqualFold(name, github.DefaultDecisionNeededLabel) {
 			decision = true
-		} else if github.HasHoldLabel([]string{label}) {
+		} else if github.HasHoldLabel([]string{label}) || name == "do-not-merge" || strings.HasPrefix(name, "do-not-merge/") {
 			return false
 		}
 	}

@@ -18,6 +18,8 @@ func TestIssueDecisionGateOwnershipAndCard(t *testing.T) {
 		{"renamed gate", []string{"needs-human", "owner-choice"}, []string{github.HoldSourcePerson}, OwnershipVerbDecide, cardBandDecide},
 		{"plain hold", []string{"hold"}, []string{github.HoldSourcePerson}, "", cardBandHumanHold},
 		{"hold and decision", []string{"hold", "needs-human", "owner-choice"}, []string{github.HoldSourcePerson}, "", cardBandHumanHold},
+		{"do not merge and decision", []string{"do-not-merge", "needs-human", "owner-choice"}, []string{github.HoldSourcePerson}, "", cardBandHumanHold},
+		{"do not merge sublabel and decision", []string{"DO-NOT-MERGE/review", "needs-human", "owner-choice"}, []string{github.HoldSourcePerson}, "", cardBandHumanHold},
 		{"dashboard pause", []string{"needs-human", "owner-choice"}, []string{github.HoldSourcePerson, github.HoldSourceDashboardPause}, "", cardBandHumanHold},
 	}
 	for _, tc := range cases {
