@@ -1,0 +1,1 @@
+- Scanner and reviewer autoscaling can now be enabled at runtime without leaving replicas unable to read their GitHub tokens; missing replica identities block scaling with a restart-required reason ([#21682](https://github.com/hivecommons/hive/issues/21682)).

@@ -34,3 +34,24 @@ func TestScannerAutoscaleStatusBlock(t *testing.T) {
 		t.Fatalf("disabled lane must omit the block: %+v", out.ScannerAutoscale)
 	}
 }
+
+func TestAutoscaleRestartReasonStatus(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{
+		ScannerAutoscaleStatus: func() autoscale.Status {
+			return autoscale.Status{Enabled: true, RestartRequired: true, RestartReason: "scanner-2 requires restart"}
+		},
+		ReviewerAutoscaleStatus: func() autoscale.Status {
+			return autoscale.Status{Enabled: true, RestartRequired: true, RestartReason: "reviewer-2 requires restart"}
+		},
+	}
+	payload, err := json.Marshal(s.statusWithOverviewBands(&StatusPayload{}, time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"restartRequired":true`, `"restartReason":"scanner-2 requires restart"`, `"restartReason":"reviewer-2 requires restart"`} {
+		if !strings.Contains(string(payload), want) {
+			t.Errorf("status missing %s: %s", want, payload)
+		}
+	}
+}

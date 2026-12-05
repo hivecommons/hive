@@ -478,18 +478,14 @@ hive_ensure_agent_user() {
 # `alias` or a slug of <backend>-<model>. head_names mirrors
 # config.ReviewHeadAgentName / reviewHeadSlug / ReviewHead.EffectiveAlias.
 #
-# Reviewer autoscale (#14685): review.reviewers.autoscale grows the lane's
-# base agent up to `max` replicas at runtime, so those names are pre-created
-# here too. autoscale_lane mirrors config.ReviewerAutoscaleAgent (the
-# configured agent, else the first name-sorted enabled role:reviewer agent,
-# else review.reviewer_agents[0]) and the default/ceiling mirror
-# DefaultReviewerAutoscaleMax / MaxAgentReplicas.
+# Autoscale lanes may be enabled or their maximum raised at runtime, so
+# provision up to MaxAgentReplicas regardless of the current configuration.
+# Lane selection mirrors the config helpers.
 hive_collect_agent_names() {
   HIVE_COLLECT_CONFIG="$1" python3 - <<'PY'
 import glob, json, os, yaml
 
 MAX_REPLICAS = 5  # config.MaxAgentReplicas
-AUTOSCALE_DEFAULT_MAX = 4  # config.DefaultReviewerAutoscaleMax
 
 def replica_names(name, spec, floor=0):
     if not isinstance(spec, dict):
@@ -504,16 +500,8 @@ def replica_names(name, spec, floor=0):
     return ['%s-%d' % (name, i) for i in range(2, n + 1)]
 
 def scanner_autoscale_lane(cfg, agent_specs):
-    # #21236: mirror config.ScannerAutoscaleAgent / ScannerAutoscaleConfig.
-    sc = cfg.get('scanner') if isinstance(cfg.get('scanner'), dict) else {}
-    auto = sc.get('autoscale') if isinstance(sc.get('autoscale'), dict) else {}
-    if not auto.get('enabled'):
-        return None, 0
-    try:
-        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
-    except (TypeError, ValueError):
-        mx = AUTOSCALE_DEFAULT_MAX
-    mx = min(mx, MAX_REPLICAS)
+    # #21236: mirror config.ScannerAutoscaleAgent.
+    mx = MAX_REPLICAS
     if 'scanner' in agent_specs:
         return 'scanner', mx
     for name in sorted(agent_specs):
@@ -526,13 +514,7 @@ def autoscale_lane(cfg, agent_specs):
     review = cfg.get('review') if isinstance(cfg.get('review'), dict) else {}
     reviewers = review.get('reviewers') if isinstance(review.get('reviewers'), dict) else {}
     auto = reviewers.get('autoscale') if isinstance(reviewers.get('autoscale'), dict) else {}
-    if not auto.get('enabled'):
-        return None, 0
-    try:
-        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
-    except (TypeError, ValueError):
-        mx = AUTOSCALE_DEFAULT_MAX
-    mx = min(mx, MAX_REPLICAS)
+    mx = MAX_REPLICAS
     lane = str(auto.get('agent') or '').strip()
     if lane:
         return (lane if lane in agent_specs else None), mx

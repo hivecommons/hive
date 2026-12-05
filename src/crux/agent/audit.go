@@ -51,6 +51,12 @@ type AuditSink = crux.AuditSink
 // non-dashboard embedding of the manager get.
 func (m *Manager) SetAuditSink(sink AuditSink) {
 	m.auditSink.Store(&sink)
+	if sink != nil {
+		m.replicaIdentityEvents.Range(func(key, value any) bool {
+			m.auditReplicaIdentity(key.(string), value.(string))
+			return true
+		})
+	}
 }
 
 // audit records a lifecycle event to the durable audit store, if one is

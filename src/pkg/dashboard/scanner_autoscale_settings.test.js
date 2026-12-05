@@ -89,3 +89,10 @@ test('live line reflects current, target, draining and last decision', () => {
   assert.match(h, /2→3 scale-up scanner-3/);
   assert.match(h, /backlog 7/);
 });
+
+test('restart reason is displayed safely', () => {
+  win._hiveRole = 'owner';
+  win._lastStatus = { scannerAutoscale: { enabled: true, restartRequired: true, restartReason: 'scanner-2 <missing>: restart required' } };
+  const h = api.renderScannerAutoscale(scannerCfg);
+  assert.match(h, /scanner-2 &lt;missing>: restart required/);
+});
