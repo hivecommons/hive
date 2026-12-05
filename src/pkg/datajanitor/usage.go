@@ -47,6 +47,9 @@ const WalkBudget = 20 * time.Second
 // walkClockEvery is how many entries pass between time-budget checks.
 const walkClockEvery = 1024
 
+// inKubernetes is a seam for tests.
+var inKubernetes = func() bool { return os.Getenv("KUBERNETES_SERVICE_HOST") != "" }
+
 // Usage sources.
 const (
 	SourceCephFS = "cephfs"
@@ -249,7 +252,7 @@ func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) 
 			return u, err
 		}
 	}
-	u.RelabelApplies = u.Source == SourceCephFS || (stErr == nil && (st.Network || (!st.Shared && !st.SubdirMount && os.Getenv("KUBERNETES_SERVICE_HOST") != "")))
+	u.RelabelApplies = u.Source == SourceCephFS || (stErr == nil && (st.Network || (!st.Shared && !st.SubdirMount && inKubernetes())))
 	u.CapacityBytes = capacityOverride
 	if u.CapacityBytes <= 0 {
 		if q, ok := xattrInt(root, xattrQuota); ok && q > 0 {
