@@ -1875,3 +1875,33 @@ func TestPRRequestPolicyRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
 		t.Fatalf("error-level records must remain reportable: %+v", *seen)
 	}
 }
+
+// hivecommons/hive#21438: a platform refusing the bot's join (a missing Discord
+// permission) is the operator's to fix and must not file an issue, while other
+// join failures keep reporting.
+func TestMeetingJoinBlockedStaysInLogs(t *testing.T) {
+	now := time.Date(2026, 12, 4, 20, 24, 0, 0, time.UTC)
+	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+	var out bytes.Buffer
+	logger := slog.New(NewWithObserver(slog.NewJSONHandler(&out, nil), tr.Observe))
+	messages := []string{"[meetings] approving a platform join request failed", "[meetings] auto-approving join request"}
+	for _, msg := range messages {
+		for i := 0; i < 10; i++ {
+			logger.Warn(msg, "error", errors.New("quorum meeting.join: blocked: the bot has no permission to connect to that voice channel: missing View Channel"))
+			now = now.Add(time.Second)
+		}
+	}
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("blocked join produced evidence: %+v", ev)
+	}
+	if !strings.Contains(out.String(), "missing View Channel") {
+		t.Fatalf("blocked join warning missing from local log: %s", out.String())
+	}
+	for i := 0; i < 10; i++ {
+		logger.Warn(messages[0], "error", errors.New("quorum meeting.join: upstream_error: tool reported failure without an error"))
+		now = now.Add(time.Second)
+	}
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("other join failures = %+v", ev)
+	}
+}
