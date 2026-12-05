@@ -83,21 +83,13 @@ func TestPreparationCompletedOwnerYieldsAndSurvivesRestart(t *testing.T) {
 	}
 }
 
-// dropProtectionCache stands in for the branch_protection_rule webhook GitHub
-// sends when a fixture's protection changes under a cached answer.
+// dropProtectionCache drops the cached "Branch not protected" answer when a
+// fixture changes its protection under it. It goes through the
+// branch_protection_rule webhook path; the client must list acme/widget or the
+// delivery is ignored.
 func dropProtectionCache(t *testing.T, c *Engine) {
 	t.Helper()
-	client := hgithub.NewClientForTest("http://127.0.0.1", "acme", nil, c.logger)
-	if _, err := client.HandleWebhookEvent("branch_protection_rule", []byte(`{"repository":{"full_name":"acme/widget"}}`)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// dropProtectionCache stands in for the branch_protection_rule webhook GitHub
-// sends when a fixture's protection changes under a cached answer.
-func dropProtectionCache(t *testing.T, c *Engine) {
-	t.Helper()
-	client := hgithub.NewClientForTest("http://127.0.0.1", "acme", nil, c.logger)
+	client := hgithub.NewClientForTest("http://127.0.0.1", "acme", []string{"acme/widget"}, c.logger)
 	if _, err := client.HandleWebhookEvent("branch_protection_rule", []byte(`{"repository":{"full_name":"acme/widget"}}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +110,6 @@ func TestPreparationReadinessDistinguishesObservedPendingFromMissing(t *testing.
 	}
 	api.missing["refreshed1"] = false
 	api.requirementsError = true
-	dropProtectionCache(t, c)
 	dropProtectionCache(t, c)
 	if ready, known := c.preparationReadiness(context.Background(), "acme", "widget", api.prs[1], stageLaneSelf); ready || known {
 		t.Fatalf("configuration fallback was mistaken for authoritative requirements: ready=%v known=%v", ready, known)
@@ -241,7 +232,6 @@ func TestPreparationCannotYieldOnUnsafeOrMissingEvidence(t *testing.T) {
 				api.stale["refreshed1"] = true
 			case "required-ci-missing":
 				api.requiredContexts = []string{"build", "unreported"}
-				dropProtectionCache(t, c)
 				dropProtectionCache(t, c)
 				if ready, known := c.preparationReadiness(context.Background(), "acme", "widget", api.prs[2], stageLaneSelf); !ready || !known {
 					t.Fatalf("missing-owner-evidence test blocked the candidate instead: ready=%v known=%v", ready, known)

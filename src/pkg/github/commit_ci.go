@@ -34,7 +34,9 @@ var sharedRequiredChecksForbiddenCache = newRequiredChecksForbiddenCache()
 // sharedBranchNotProtectedCache remembers the protection endpoint's "Branch
 // not protected" 404, which GitHub bills, so a ruleset-only repository is not
 // asked again on every pass (hivecommons/hive#21580). Same TTL and env knob as
-// the forbidden cache; a branch_protection_rule webhook drops it early.
+// the forbidden cache. A branch_protection_rule webhook drops it early, but
+// that event is not in WebhookEvents, so a hook set up the documented way
+// never delivers it and newly added classic protection is seen after the TTL.
 var sharedBranchNotProtectedCache = newRequiredChecksForbiddenCache()
 
 func newRequiredChecksForbiddenCache() *requiredChecksForbiddenCache {
