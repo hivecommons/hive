@@ -41,6 +41,31 @@ func TestLatestCheckRunsForPRForeignSuite(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#21753: the PR's red run and a newer green run from a
+// foreign suite (a workflow_dispatch on another branch) must give the same
+// answer in whichever order GitHub lists them. Listed newest first, the
+// foreign green became the fold's start and the older red never replaced it.
+func TestLatestCheckRunsForPRForeignSuiteOrderIndependent21753(t *testing.T) {
+	red, green := suiteRun(1, 100, "failure"), suiteRun(2, 200, "success")
+	for _, runs := range [][]*gh.CheckRun{{red, green}, {green, red}} {
+		got := latestCheckRunsForPR(runs, 7)
+		if len(got) != 1 || got[0].GetConclusion() != "failure" {
+			t.Fatalf("order %d,%d: got %v, want the PR's red run", runs[0].GetID(), runs[1].GetID(), got)
+		}
+		act := activityCheckRunsForPR(runs, 7)
+		if len(act) != 1 || act[0].GetConclusion() != "failure" {
+			t.Fatalf("order %d,%d: ci_activity got %v, want the PR's red run", runs[0].GetID(), runs[1].GetID(), act)
+		}
+	}
+	// A re-run in the PR's own suite still supersedes, in either order.
+	rerun := suiteRun(3, 100, "success")
+	for _, runs := range [][]*gh.CheckRun{{red, green, rerun}, {rerun, green, red}} {
+		if got := latestCheckRunsForPR(runs, 7); len(got) != 1 || got[0].GetID() != 3 {
+			t.Fatalf("got %v, want the same-suite re-run", got)
+		}
+	}
+}
+
 func TestActivityCheckRunsForPRForeignSuite(t *testing.T) {
 	runs := []*gh.CheckRun{suiteRun(1, 100, "failure", 7), suiteRun(2, 200, "success")}
 	got := activityCheckRunsForPR(runs, 7)

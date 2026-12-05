@@ -1169,6 +1169,11 @@ func latestCheckRunsForPR(checks []*gh.CheckRun, prNumber int) []*gh.CheckRun {
 	groups := groupedCheckRuns(checks)
 	var out []*gh.CheckRun
 	for _, group := range groups {
+		// Fold oldest first: the foreign-suite rule only stops a newer run
+		// replacing a red one, so a newer foreign green listed before the
+		// PR's red run would otherwise win, and the answer would follow the
+		// order GitHub listed the runs in (hivecommons/hive#21753).
+		sort.SliceStable(group, func(i, j int) bool { return checkRunIsNewer(group[j], group[i]) })
 		knownIDs := true
 		for _, check := range group {
 			knownIDs = knownIDs && check.GetID() > 0
