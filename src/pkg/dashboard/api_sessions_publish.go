@@ -52,6 +52,14 @@ import (
 // title dedupe reused gets the same note as an edited-in-place comment.
 // Every publish that passes the ownership check is audited as
 // session_publish with its outcome.
+//
+// With "push": true (#21732) the same request, behind the same checks, also
+// has the hive push the session's own hive-session/<id> branch, never forced,
+// to that same repository (sessionBranchPusher, implemented by
+// crux/agent.UserSessionRuntime). The branch is derived from the session id,
+// never from the request, and authorizeSessionPublish checks it. The push
+// runs before any issue is filed, so a failed push files nothing; a body may
+// carry only "push" to push without filing issues.
 const (
 	// sessionPublishMaxChildren bounds the child issues of one publish.
 	sessionPublishMaxChildren = 20
@@ -67,6 +75,9 @@ const (
 	// writes are not tied to the request, so a closed tab does not stop a
 	// publish half way through.
 	sessionPublishTimeout = 2 * time.Minute
+	// sessionPublishPushTimeout replaces it for a publish that also pushes
+	// the session's branch (bundle, fetch and push of a whole branch).
+	sessionPublishPushTimeout = 10 * time.Minute
 
 	auditSessionPublish = "session_publish"
 
@@ -84,6 +95,20 @@ type sessionPublishClient interface {
 	EditOperatorMarkerComment(ctx context.Context, repo string, number int, marker string, render func(previous string) string) (github.IssueMarkerCommentResult, error)
 }
 
+// sessionBranchPusher pushes session id's own hive-session/<id> branch of
+// its workspace clone to repo with a short-lived hive token that never
+// reaches the session, and returns the commit pushed. The SessionRuntime
+// implements it when the hive can push (crux/agent.UserSessionRuntime).
+type sessionBranchPusher interface {
+	PushSessionBranch(ctx context.Context, id, repo string) (string, error)
+}
+
+// sessionPushedBranch is the branch a publish pushed.
+type sessionPushedBranch struct {
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
+}
+
 // sessionPublishIssue is one issue of the request: a title and a markdown
 // body.
 type sessionPublishIssue struct {
@@ -93,9 +118,11 @@ type sessionPublishIssue struct {
 
 // sessionPublishBody is the body of POST /api/sessions/{id}/publish.
 // Repo is optional and only ever checked: when set it must be the session's
-// own workspace repository.
+// own workspace repository. Push asks the hive to push the session's own
+// branch too; the request cannot name the branch.
 type sessionPublishBody struct {
 	Repo     string                `json:"repo"`
+	Push     bool                  `json:"push"`
 	RFC      sessionPublishIssue   `json:"rfc"`
 	Children []sessionPublishIssue `json:"children"`
 }
@@ -118,6 +145,7 @@ type sessionPublishedIssue struct {
 // sessionPublishResult is what one publish filed.
 type sessionPublishResult struct {
 	Repo     string                  `json:"repo"`
+	Push     *sessionPushedBranch    `json:"push,omitempty"`
 	RFC      *sessionPublishedIssue  `json:"rfc,omitempty"`
 	Children []sessionPublishedIssue `json:"children"`
 }
@@ -142,7 +170,7 @@ func (s *Server) sessionPublishEnabled() bool {
 // handleSessionPublish is POST /api/sessions/{id}/publish (see the top of
 // this file for the boundary it enforces).
 func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
-	_, st, ok := s.sessionsGate(w)
+	rt, st, ok := s.sessionsGate(w)
 	if !ok {
 		return
 	}
@@ -189,24 +217,43 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "a session publishes only to its own repository ("+repo+")", http.StatusForbidden)
 		return
 	}
-	if err := authorizeSessionPublish(s.deps.Config, &rec, actor, sessionPublishRequest{Repo: repo}); err != nil {
+	req := sessionPublishRequest{Repo: repo}
+	if body.Push {
+		req.Branch = sessionBranch(rec.ID)
+	}
+	if err := authorizeSessionPublish(s.deps.Config, &rec, actor, req); err != nil {
 		s.auditSession(user, auditSessionPublish, auditDetail("session", rec.ID, "repo", repo, "outcome", sessionPublishOutcomeRefused))
 		jsonError(w, err.Error(), http.StatusForbidden)
 		return
 	}
-	rfc, children, err := validateSessionPublish(body)
-	if err != nil {
-		jsonError(w, err.Error(), http.StatusBadRequest)
-		return
+	// A body with only "push" pushes the branch and files no issue.
+	fileIssues := !body.Push || body.RFC != (sessionPublishIssue{}) || len(body.Children) > 0
+	var rfc sessionPublishIssue
+	var children []sessionPublishIssue
+	if fileIssues {
+		var err error
+		if rfc, children, err = validateSessionPublish(body); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	if detail, paused := s.repoWritesPaused(repo); paused {
 		jsonError(w, "publishing refused: repo paused: "+detail, http.StatusConflict)
 		return
 	}
-	gh := s.sessionPublishClientOrNil()
-	if gh == nil {
-		jsonError(w, "this hive has no GitHub client to publish with", http.StatusServiceUnavailable)
-		return
+	var pusher sessionBranchPusher
+	if body.Push {
+		if pusher, ok = rt.(sessionBranchPusher); !ok {
+			jsonError(w, "this hive cannot push a session's branch", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	var gh sessionPublishClient
+	if fileIssues {
+		if gh = s.sessionPublishClientOrNil(); gh == nil {
+			jsonError(w, "this hive has no GitHub client to publish with", http.StatusServiceUnavailable)
+			return
+		}
 	}
 	if !s.beginSessionPublish(rec.ID) {
 		jsonError(w, "a publish from this session is already running", http.StatusConflict)
@@ -214,9 +261,28 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.endSessionPublish(rec.ID)
 
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sessionPublishTimeout)
+	timeout := sessionPublishTimeout
+	if body.Push {
+		timeout = sessionPublishPushTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
 	defer cancel()
-	res, err := s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children)
+	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
+	var err error
+	if body.Push {
+		branch := sessionBranch(rec.ID)
+		var commit string
+		if commit, err = pusher.PushSessionBranch(ctx, rec.ID, repo); err == nil {
+			res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
+		} else {
+			err = fmt.Errorf("pushing %s: %w", branch, err)
+		}
+	}
+	if err == nil && fileIssues {
+		pushed := res.Push
+		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children)
+		res.Push = pushed
+	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)
 	if err != nil {
 		if s.logger != nil {
@@ -392,9 +458,9 @@ func (s *Server) publishSessionIssue(ctx context.Context, gh sessionPublishClien
 }
 
 // auditSessionPublishResult writes the session_publish entry of a publish
-// that ran: the repository, the issues filed and the outcome (published,
-// partial when the RFC or some children were filed before an error, failed
-// when nothing was).
+// that ran: the repository, the branch and commit pushed, the issues filed
+// and the outcome (published, partial when the branch, the RFC or some
+// children were published before an error, failed when nothing was).
 func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPublishResult, err error) {
 	rfc := ""
 	if res.RFC != nil {
@@ -406,9 +472,12 @@ func (s *Server) auditSessionPublishResult(user, sessionID string, res sessionPu
 	}
 	outcome := sessionPublishOutcomePublished
 	detail := []string{"session", sessionID, "repo", res.Repo, "rfc", rfc, "children", strings.Join(nums, " ")}
+	if res.Push != nil {
+		detail = append(detail, "branch", res.Push.Branch, "commit", res.Push.Commit)
+	}
 	if err != nil {
 		outcome = sessionPublishOutcomeFailed
-		if res.RFC != nil {
+		if res.RFC != nil || res.Push != nil {
 			outcome = sessionPublishOutcomePartial
 		}
 		detail = append(detail, "error", redactTokens(err.Error()))
