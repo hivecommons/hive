@@ -22,7 +22,8 @@ func TestActivityRegistryRefCounting(t *testing.T) {
 	if PathActive(ws) {
 		t.Fatal("released path still active")
 	}
-	ClearActive(ws) // extra release is a no-op
+	ClearActive("", "   ") // empty paths are ignored
+	ClearActive(ws)        // extra release is a no-op
 	if len(ActivePaths()) != 0 {
 		t.Fatalf("ActivePaths = %v", ActivePaths())
 	}

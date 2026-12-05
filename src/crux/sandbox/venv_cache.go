@@ -128,10 +128,9 @@ func PrepareVenv(workspace, cacheRoot, repo string, now time.Time) (string, bool
 		now = time.Now()
 	}
 	// The entry's mtime is its LRU stamp. Touch it on every use, including a
-	// hit, so the janitor evicts the least recently used environment.
-	if err := os.Chtimes(dir, now, now); err != nil {
-		return "", false, fmt.Errorf("sandbox venv cache: touch %s: %w", dir, err)
-	}
+	// hit, so the janitor evicts the least recently used environment. A
+	// failed touch only costs eviction order; it must not fail the kick.
+	_ = os.Chtimes(dir, now, now)
 
 	link := filepath.Join(workspace, VenvDirName)
 	if st, err := os.Lstat(link); err == nil {

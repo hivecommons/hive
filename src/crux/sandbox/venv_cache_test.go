@@ -390,4 +390,19 @@ func TestPruneSkipsUnreadableEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	pruneRetainedTranscripts(dir, "deps", 2)
+	pruneRetainedTranscripts(dir, "deps", 0) // zero keeps the default
+}
+
+// TestPrepareVenvNoLockfileAndZeroNow covers the two short-circuits in
+// PrepareVenv and the zero-time LRU stamp.
+func TestPrepareVenvNoLockfileAndZeroNow(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "venvs")
+	if dir, ok, err := PrepareVenv(t.TempDir(), cache, "o/r", time.Now()); err != nil || ok || dir != "" {
+		t.Fatalf("no-lockfile PrepareVenv = %q, %v, %v", dir, ok, err)
+	}
+	ws := t.TempDir()
+	writeFile(t, filepath.Join(ws, "uv.lock"), "v=1\n")
+	if _, ok, err := PrepareVenv(ws, cache, "o/r", time.Time{}); err != nil || !ok {
+		t.Fatalf("zero-time PrepareVenv ok=%v err=%v", ok, err)
+	}
 }
