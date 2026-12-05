@@ -394,6 +394,12 @@ type Dependencies struct {
 	// MentionWebhook is the public GitHub mention webhook accelerator. It is
 	// HMAC-verified by pkg/mention and only triggers a poll cycle.
 	MentionWebhook http.Handler
+	// MentionEvent receives every delivery to the main GitHub App webhook
+	// that passed signature verification and names a managed repo, so one
+	// App webhook also drives the mention pipeline (hivecommons/hive#21459).
+	// It reports whether a mention poll was scheduled. Never called with an
+	// unverified payload. Nil installs no receiver.
+	MentionEvent func(event string, body []byte) bool
 	// MentionStore is shared by GitHub mention polling and Actions dispatch so
 	// run_id/run_attempt dedupe is transport-independent.
 	MentionStore *mention.Store

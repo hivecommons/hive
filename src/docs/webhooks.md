@@ -75,6 +75,18 @@ The payload URL comes from `dashboard.public_url`; if the section shows no URL
 or the wrong one, set that key (or the hub-reported dashboard URL) to the
 address GitHub can reach.
 
+**@-mentions ride the same webhook.** With `github.mentions.enabled: true`,
+every delivery to `/api/webhook/github` that passes signature verification and
+is an `issue_comment` or `pull_request_review_comment` (`created`) or an
+`issues` (`opened`) event for a managed repo also triggers an early mention
+poll of that repo (hivecommons/hive#21459). The poll applies the mention
+pipeline's usual summoner authorization, rate limits and dedup, and webhook
+polls of one repo are spaced by `github.mentions.webhook_min_gap`, so no second
+webhook or secret is needed. A delivery that fails verification is rejected
+before it reaches the mention pipeline. The standalone
+`/api/github/mentions/webhook` endpoint (`github.mentions.webhook_enabled` and
+`webhook_secret_env`) keeps working for a separate repo or org webhook.
+
 ### Troubleshooting
 
 | Symptom (GitHub → Settings → Webhooks → Recent deliveries) | Cause | Fix |
