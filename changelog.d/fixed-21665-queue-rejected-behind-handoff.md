@@ -1,1 +1,0 @@
-- Native merge queue: a dependency-bot PR the merge queue removed as behind its base no longer sits at stage 100 as "merges on its own" when the bot cannot be asked to rebase it, or was asked and did not; the dependency-bot sweep hands it to a person with the reason (#21665).
