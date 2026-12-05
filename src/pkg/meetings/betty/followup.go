@@ -31,6 +31,10 @@ const (
 	// followUpMaxLeadWords bounds the fillers peeled before the first
 	// question word ("yeah, and, so ...").
 	followUpMaxLeadWords = 4
+	// followUpTopicMatch is the Jaccard similarity between a follow-up's
+	// content words and her last reply at which the line counts as
+	// continuing that reply rather than a human-to-human aside.
+	followUpTopicMatch = 0.34
 )
 
 // followUpCues open a line that continues the previous exchange. They are
@@ -101,4 +105,61 @@ func (e *Engine) followsHerAnswer(text string, now time.Time) bool {
 		return false
 	}
 	return true
+}
+
+// followUpAllowed guards the un-named capture in a group (hivecommons/hive
+// #21619). A human-to-human exchange can look exactly like a rapid follow-up:
+// after Dana corrects Alex, Alex's "And which repo are we talking about?"
+// lands inside the window with a continuation cue, but it answers Dana, not
+// her. An un-addressed line is hers only when at least one holds:
+//
+//	(a) it comes from the speaker who asked her the previous question;
+//	(b) its content continues her own last reply (a bounded topic match);
+//	(c) no human-to-human adjacency has happened since her last answer.
+//
+// Adjacency is any other person having spoken since her last answer: the
+// conversation has then moved to a human-to-human exchange, and this speaker
+// may be replying to them rather than to her.
+// Past the follow-up window the other threads (the weather place thread) keep
+// their own, longer windows, so the guard does not apply there.
+func (e *Engine) followUpAllowed(who, text string, now time.Time) bool {
+	if e.lastAnswerAt.IsZero() || now.Sub(e.lastAnswerAt) > followUpWindow {
+		return true
+	}
+	if e.lastAskedWho != "" && sameSpeaker(e.lastAskedWho, who) {
+		return true
+	}
+	if e.continuesHerLastReply(text) {
+		return true
+	}
+	return !e.humanTurnSinceAnswer(who)
+}
+
+// continuesHerLastReply reports whether text shares enough of its content
+// with her own last utterance to read as a continuation of it.
+func (e *Engine) continuesHerLastReply(text string) bool {
+	if strings.TrimSpace(e.lastAnswerText) == "" {
+		return false
+	}
+	return Jaccard(TopicKey(text), TopicKey(e.lastAnswerText)) >= followUpTopicMatch
+}
+
+// humanTurnSinceAnswer reports whether anyone other than this speaker has
+// spoken since her last answer. When they have, the conversation has moved
+// to a human-to-human exchange: this speaker may be replying to them, not to
+// her. It is not enough to look only at the immediately previous line, since
+// the same speaker can say two lines in a row ("Albany, New York?" then "And
+// which repo are we talking about?") with the other person's turn before
+// both.
+func (e *Engine) humanTurnSinceAnswer(who string) bool {
+	for i := len(e.recent) - 1; i >= 0; i-- {
+		l := e.recent[i]
+		if !l.at.After(e.lastAnswerAt) {
+			break
+		}
+		if !sameSpeaker(l.Who, who) {
+			return true
+		}
+	}
+	return false
 }

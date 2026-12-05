@@ -144,7 +144,7 @@ func stageTrackerWaitingOnHuman(items []StageTrackerItem) StageTrackerWaitingOnH
 		}
 		kind, who := stageTrackerWaitKind(*it)
 		if kind == "" && it.NeedsHumanWhy != nil && it.Advisory == nil && it.Decided == nil {
-			// Filed-for-help, level-gate and hive-hold waits: a person
+			// Level-gate and hive-hold waits, among others: a person
 			// owes the next move though no stage names it.
 			kind, who = waitKindOther, waitWhoOperator
 		}
