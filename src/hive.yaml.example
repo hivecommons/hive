@@ -1451,7 +1451,7 @@ data:
   #   delete_pause_ms: 200            # ... for this long (0 = no throttling)
   #   size_guard_check_minutes: 15
   #   size_guard_cooldown_minutes: 60
-  #   capacity_bytes: 0               # 0 reads the CephFS quota, then statfs
+  #   capacity_bytes: 0               # 0 reads CephFS quota, then statfs (not on bind-mounted subdirectories; set this to enable the byte guard)
   #   extra_cache_dirs: []
   #   extra_tmp_dirs: []
   #   extra_protected_paths: []

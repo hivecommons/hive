@@ -271,6 +271,10 @@ func DefaultSettings(dataRoot string) Settings {
 			// extracts again from the download cache or the network.
 			{Glob: j("home", "go", "pkg", "mod", "*", "*@*")},
 			{Glob: j("home", "go", "pkg", "mod", "*", "*", "*@*")},
+			{Glob: j("home", "go", "pkg", "mod", "*", "*", "*", "*@*")},
+			{Glob: j("home", "go", "pkg", "mod", "*", "*", "*", "*", "*@*")},
+			{Glob: j("home", "go", "pkg", "mod", "*", "*", "*", "*", "*", "*@*")},
+			{Glob: j("home", "go", "pkg", "mod", "*", "*", "*", "*", "*", "*", "*@*")},
 			{Glob: j("home", "agents", "*", "go", "pkg", "mod", "*", "*@*")},
 			{Glob: j("home", "agents", "*", "go", "pkg", "mod", "*", "*", "*@*")},
 			{Glob: j("home", "agents", "*", "go", "pkg", "mod", "*", "*", "*", "*@*")},

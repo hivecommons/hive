@@ -96,7 +96,7 @@ func RemoveTree(parent *os.File, name string) error {
 // makeAnchoredTreeWritable pins the selected directory without following a
 // final symlink, so a replacement cannot redirect chmod to another tree.
 func makeAnchoredTreeWritable(parent *os.File, name, owner string) {
-	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(int(parent.Fd()), name, anchorOpenFlag|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return
 	}

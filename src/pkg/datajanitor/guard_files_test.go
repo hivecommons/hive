@@ -116,6 +116,28 @@ func TestCacheUnitsAreRemovedWhole(t *testing.T) {
 		t.Fatalf("copilot versions: previous exists=%v, newest exists=%v", exists(prev), exists(cur))
 	}
 }
+func TestSharedHomeDeepGoModules(t *testing.T) {
+	forceWalk(t)
+	f := newFixture(t)
+	mod := filepath.Join(f.root, "home", "go", "pkg", "mod")
+	units := []string{
+		filepath.Join(mod, "github.com", "org", "repo", "v2@v2.0.0"),
+		filepath.Join(mod, "github.com", "aws", "sdk", "service", "s3@v1.0.0"),
+		filepath.Join(mod, "example.com", "a", "b", "c", "d", "module@v1.0.0"),
+		filepath.Join(mod, "example.com", "a", "b", "c", "d", "e", "module@v1.0.0"),
+	}
+	for _, p := range units {
+		write(t, filepath.Join(p, "old"), "old")
+		age(t, p, ancient)
+	}
+	f.janitor(f.settings()).RunOnce(context.Background(), TriggerSchedule)
+	for _, p := range units {
+		if exists(p) {
+			t.Errorf("idle module kept: %s", p)
+		}
+	}
+}
+
 
 func TestPerAgentHomeCaches(t *testing.T) {
 	forceWalk(t)
