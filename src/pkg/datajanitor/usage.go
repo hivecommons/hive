@@ -277,6 +277,11 @@ var errWalkCap = errors.New("walk cap reached")
 func countTree(root string, maxFiles int64, budget time.Duration, countBytes bool) (bytes, files int64, partial, ok bool) {
 	started := false
 	deadline := time.Now().Add(budget)
+	type inodeKey struct {
+		dev uint64
+		ino uint64
+	}
+	var seen map[inodeKey]struct{}
 	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			partial = true
@@ -285,12 +290,29 @@ func countTree(root string, maxFiles int64, budget time.Duration, countBytes boo
 		started = true
 		files++
 		if countBytes && d.Type().IsRegular() {
-			if info, err := d.Info(); err == nil {
-				bytes += info.Size()
+			info, err := d.Info()
+			if err != nil {
+				partial = true
+			} else if st, ok := info.Sys().(*syscall.Stat_t); ok {
+				duplicate := false
+				if st.Nlink > 1 {
+					key := inodeKey{dev: uint64(st.Dev), ino: st.Ino}
+					_, duplicate = seen[key]
+					if !duplicate {
+						if seen == nil {
+							seen = make(map[inodeKey]struct{})
+						}
+						seen[key] = struct{}{}
+					}
+				}
+				if !duplicate {
+					bytes += st.Blocks * 512
+				}
 			} else {
 				partial = true
 			}
 		}
+		// Entry limits apply even when a hard link contributed no bytes.
 		if maxFiles > 0 && files >= maxFiles {
 			partial = true
 			return errWalkCap

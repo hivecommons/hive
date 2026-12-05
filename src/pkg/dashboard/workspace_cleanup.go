@@ -310,7 +310,8 @@ func logRemoveFailure(logger *slog.Logger, path string, err error, msg string, a
 // unprivileged user (dev/UID 1001) while agent workspaces are owned by
 // per-agent UIDs (hive-scanner, hive-architect, etc.). Strategy:
 //  1. Try os.RemoveAll directly (works when group-writable or same owner).
-//  2. On EPERM, use su-exec (SUID binary) to run rm -rf as the file owner.
+//  2. On EPERM, use su-exec (SUID binary) to make the tree owner-writable
+//     and remove it as the file owner.
 //  3. chmod the tree writable and retry (works when current user owns the files).
 //  4. As last resort, shell out to rm -rf as the current user.
 func removeTree(path string) error {
@@ -326,8 +327,7 @@ func removeTree(path string) error {
 	// so the unprivileged dev user can switch to agent UIDs.
 	ownerName, lookupErr := fileOwnerName(path)
 	if lookupErr == nil && ownerName != "" {
-		cmd := exec.Command("su-exec", ownerName, "rm", "-rf", path)
-		if suErr := cmd.Run(); suErr == nil {
+		if suErr := removeTreeAsOwner(path, ownerName); suErr == nil {
 			return nil
 		}
 	}
@@ -373,6 +373,14 @@ func removeTree(path string) error {
 			err, ownerName, lookupErr, chmodErr, shellErr)
 	}
 	return nil
+}
+
+// removeTreeAsOwner makes read-only module directories writable before removal.
+// Recursive chmod does not follow symlinks encountered in the tree. Attempt
+// removal even if chmod fails: some entries may already be removable.
+func removeTreeAsOwner(path, ownerName string) error {
+	_ = exec.Command("su-exec", ownerName, "chmod", "-R", "u+w", "--", path).Run()
+	return exec.Command("su-exec", ownerName, "rm", "-rf", "--", path).Run()
 }
 
 // isGitClone reports whether dir is the root of a git checkout: it contains a

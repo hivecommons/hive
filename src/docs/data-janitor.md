@@ -41,6 +41,10 @@ The `caches` rule also covers per-agent homes under `/data/home/agents/*`: files
 in `.npm/_cacache` and `go/pkg/mod/cache/download`, and idle whole entries in
 `.npm/_npx/*` and extracted Go modules. It does not remove uv-managed Python
 installations, which virtual environments may still reference.
+These cache rules require the janitor to traverse the homes. Agent-owned homes
+with mode `0700` are inaccessible to the `dev` user, so their caches cannot be
+cleaned by a janitor running as `dev`. A usage walk that encounters such a home
+is marked partial.
 
 The same rule owns the shared sandbox venv cache
 (`/data/cache/sandbox-venvs/<hash>`, see
@@ -116,8 +120,10 @@ reads. On a dedicated local filesystem mounted at its root it uses statfs
 (NFS or SMB), it takes bytes from statfs but counts the `/data` tree with a
 bounded walk, because statfs inodes describe the wider filesystem. A
 bind-mounted subdirectory, such as a local-path volume, instead uses the walk
-for both files and bytes (the sum of regular file sizes): statfs describes the
-backing disk rather than the mounted subtree. The walk is bounded by 2,000,000
+for both files and bytes: it sums allocated blocks of regular files, counting
+hard-linked inodes once and excluding unallocated sparse ranges. Entry counts
+still include each link and directory. statfs describes the backing disk rather
+than the mounted subtree. The walk is bounded by 2,000,000
 entries and a 20-second budget; `usage.partial` marks a lower bound, including
 when entries cannot be read. If a shared or subdirectory tree cannot be
 walked at all, the file guard is skipped and `usage.file_guard` reads

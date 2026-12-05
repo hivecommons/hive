@@ -273,6 +273,8 @@ func DefaultSettings(dataRoot string) Settings {
 			{Glob: j("home", "go", "pkg", "mod", "*", "*", "*@*")},
 			{Glob: j("home", "agents", "*", "go", "pkg", "mod", "*", "*@*")},
 			{Glob: j("home", "agents", "*", "go", "pkg", "mod", "*", "*", "*@*")},
+			{Glob: j("home", "agents", "*", "go", "pkg", "mod", "*", "*", "*", "*@*")},
+			{Glob: j("home", "agents", "*", "go", "pkg", "mod", "*", "*", "*", "*", "*@*")},
 		},
 		TmpDirs:          []string{j("tmp"), j("home", "tmp"), j("home", ".bob", "tmp")},
 		LogDirs:          []string{j("logs")},

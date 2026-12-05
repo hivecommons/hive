@@ -133,6 +133,8 @@ func TestPerAgentHomeCaches(t *testing.T) {
 		filepath.Join(home, ".npm", "_npx", "abc"),
 		filepath.Join(home, "go", "pkg", "mod", "example.com", "mod@v1.0.0"),
 		filepath.Join(home, "go", "pkg", "mod", "example.com", "org", "mod@v1.0.0"),
+		filepath.Join(home, "go", "pkg", "mod", "github.com", "org", "repo", "v2@v2.0.0"),
+		filepath.Join(home, "go", "pkg", "mod", "github.com", "aws", "aws-sdk-go-v2", "service", "s3@v1.0.0"),
 	}
 	for _, p := range units {
 		write(t, filepath.Join(p, "old"), "old")
