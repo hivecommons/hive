@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.4)
+
+### Fixed
+
+- The feedback dialog now shows a redacted diagnostics copy box when a self-hosted hive's own GitHub App cannot store the bundle in the Hive repository, and the prefilled issue tells you to attach it (#21550).
+- Contributor CLI organization spend-limit failures no longer trigger misleading fleet self-reports when fix-PR relay delivery gives up.
+- Intent verification now skips a linked issue that GitHub reports as missing or inaccessible (404/410) instead of dropping the evidence of every later linked issue and warning on each pass ([#21642](https://github.com/hivecommons/hive/issues/21642)).
+
 ## 2026-12-05 (v5.451.3)
 
 ### Fixed
