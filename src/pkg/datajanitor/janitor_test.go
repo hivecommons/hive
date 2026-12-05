@@ -385,7 +385,7 @@ func TestRemoveFailureIsCountedNotFatal(t *testing.T) {
 	f := newFixture(t)
 	j := New(f.settings(), nil, WithGit(f.git), WithClock(func() time.Time { return testNow }),
 		WithAgents(fixtureAgents),
-		WithRemover(func(string) error { return errors.New("EACCES") }))
+		WithRemover(func(*os.File, string) error { return errors.New("EACCES") }))
 	rep := j.RunOnce(context.Background(), TriggerManual)
 	if rep.Failed == 0 || rep.FreedBytes != 0 {
 		t.Fatalf("failures must be counted and free nothing: %+v", rep)
