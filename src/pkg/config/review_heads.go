@@ -149,6 +149,14 @@ func (c *Config) dispatchedReviewerBases() []string {
 	return bases
 }
 
+// HasDispatchedReviewer reports whether any enabled agent receives review
+// kicks, by the same filter as dispatchedReviewerBases. The ACMM "hive
+// recommends" check reads it to tell whether the hive's own review-fix loop
+// covers a repository (hivecommons/hive#21515). Nil-safe.
+func (c *Config) HasDispatchedReviewer() bool {
+	return c != nil && len(c.dispatchedReviewerBases()) > 0
+}
+
 // ExpectedReviewHeads lists every head key the swarm dispatches each
 // perspective to: the review_heads of every enabled base agent the
 // dispatcher admits as a reviewer, sorted, with split and combined
