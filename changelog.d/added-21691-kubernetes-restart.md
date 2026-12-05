@@ -1,0 +1,1 @@
+- The dashboard restart (`POST /api/self-restart`) now works on Kubernetes: after the self-upgrade RBAC precheck it patches only the `kubectl.kubernetes.io/restartedAt` annotation on its own `deployment/hive`, leaving the image unchanged, and falls back to the `kubectl rollout restart` command when the precheck fails (#21691).
