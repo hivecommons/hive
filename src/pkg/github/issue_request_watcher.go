@@ -1397,6 +1397,12 @@ func hiveDecisionDowngradeNote(question string) string {
 // the create call; the stage engine owns them from the first sweep on.
 func (c *Client) issueCreateLabels(req IssueRequest, body string) (labels []string, createBody string, d issueDecisionDowngrade) {
 	labels, createBody = req.Labels, body
+	if !req.NeedsDecision && hiveIssueRequestActor(req.Agent, req.Labels) && summaryAsksMaintainerDecision(body) {
+		// A hive-filed issue whose Summary asks a maintainer to decide,
+		// confirm or accept is parked as if --needs-decision was passed
+		// (hivecommons/hive#21747).
+		req.NeedsDecision = true
+	}
 	if !req.NeedsDecision {
 		return labels, createBody, d
 	}
