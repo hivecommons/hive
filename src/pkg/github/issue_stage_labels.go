@@ -59,6 +59,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"sort"
@@ -577,11 +578,11 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 	legacyCarriers := map[string]int{}
 	reposSeen := map[string]bool{}
 	var pending []issueStagePending
-	linkRateLimited := false
+	linkPaused := false
 	linkSkipped := 0
 	defer func() {
-		if linkRateLimited && logger != nil {
-			logger.Info("issue stage labels: PR issue-link safeguard paused for this sweep, GitHub rate limit exceeded; retrying next sweep", "skipped_pairs", linkSkipped)
+		if linkPaused && logger != nil {
+			logger.Info("issue stage labels: PR issue-link safeguard paused for this sweep; retrying next sweep", "skipped_pairs", linkSkipped)
 		}
 	}()
 	for _, in := range IssueStageInputs(result) {
@@ -680,10 +681,10 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		}
 		if stage == stagelabels.PRInProgress || stage == stagelabels.CoveredByPR {
 			var edited, commented bool
-			if linkRateLimited {
+			if linkPaused {
 				linkSkipped++
 			} else {
-				edited, commented, linkRateLimited = ensureIssueStagePRLink(ctx, client, in, store, key, logger)
+				edited, commented, linkPaused = ensureIssueStagePRLink(ctx, client, in, store, key, logger)
 			}
 			if edited {
 				res.PRBodiesEdited++
@@ -926,7 +927,7 @@ func handleMergedPRIssueStage(ctx context.Context, client *Client, in IssueStage
 	return true, commented
 }
 
-func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) (edited, commented, rateLimited bool) {
+func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) (edited, commented, paused bool) {
 	if client == nil || client.client == nil || in.Claim == nil || in.Claim.PRNumber <= 0 {
 		return false, false, false
 	}
@@ -949,6 +950,14 @@ func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageIn
 		if isSearchRateLimit(err) {
 			// The client short-circuits locally while limited; every
 			// further pair would fail identically. Stop for this sweep.
+			return false, false, true
+		}
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) {
+			// DNS failure affects all GitHub lookups, not just this pair.
+			if logger != nil {
+				logger.Info("issue stage labels: PR issue-link safeguard DNS lookup failed", "error", err)
+			}
 			return false, false, true
 		}
 		if logger != nil {

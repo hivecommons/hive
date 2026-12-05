@@ -424,7 +424,11 @@ Ask AI help is an optional docs-help backend for the hub dashboard (design:
 off by default. Hosted hives default to Ask on in hub mode (**Ask Hive** in
 their Settings and Help menu), so turning it on here serves every hosted hive
 whose owner has not switched it off; `HIVE_ASK_RELAY_DISABLED_HIVES` refuses
-single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. With it off,
+single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. To also serve
+self-hosted hives registered with this hub, set `HIVE_ASK_RELAY_HIVES=registered`;
+they opt in on their side and get a lower hourly cap (see
+[A self-hosted hive on the hub relay](ask-ai-help.md#a-self-hosted-hive-on-the-hub-relay)).
+With it off,
 or switched on but missing a value, the hub registers no
 Ask route, reads no key and sends nothing. The hub calls the Kapa.ai Chat API
 itself, server side; the browser only ever talks to the hub, and no
@@ -493,7 +497,11 @@ Ask AI help is an optional docs-help backend for the hub dashboard (design:
 off by default. Hosted hives default to Ask on in hub mode (**Ask Hive** in
 their Settings and Help menu), so turning it on here serves every hosted hive
 whose owner has not switched it off; `HIVE_ASK_RELAY_DISABLED_HIVES` refuses
-single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. With it off,
+single hives and `HIVE_ASK_RELAY_HIVES=none` refuses all of them. To also serve
+self-hosted hives registered with this hub, set `HIVE_ASK_RELAY_HIVES=registered`;
+they opt in on their side and get a lower hourly cap (see
+[A self-hosted hive on the hub relay](ask-ai-help.md#a-self-hosted-hive-on-the-hub-relay)).
+With it off,
 or switched on but missing a value, the hub registers no
 Ask route, reads no key and sends nothing. The hub calls the Kapa.ai Chat API
 itself, server side; the browser only ever talks to the hub, and no
@@ -557,13 +565,15 @@ shown as "no cited answer" with a docs link.
 
 Hosted hives ask through the hub: with Ask on, the hub also serves
 `POST /api/hub/ask/relay`, authenticated with each hive's per-hive heartbeat
-bearer, so the key stays on the hub. It serves hosted hives only in this round
+bearer, so the key stays on the hub. It serves hosted hives by default
 (`HIVE_ASK_RELAY_HIVES`, default `hosted`; `none` turns the relay off;
-`registered` is accepted and treated as `hosted` until self-hosted hives are
-approved), refuses hives listed in `HIVE_ASK_RELAY_DISABLED_HIVES`, and charges
-each hive at most 60 relayed questions an hour (`HIVE_ASK_LIMIT_HIVE_PER_HOUR`)
-inside the hub-wide limits. See [Ask AI help](ask-ai-help.md) for the hive
-side.
+`registered` also serves self-hosted hives registered with this hub, which opt
+in on their side with `ask.enabled: true` and `ask.mode: hub`), refuses hives
+listed in `HIVE_ASK_RELAY_DISABLED_HIVES`, and charges each hive at most 60
+relayed questions an hour (`HIVE_ASK_LIMIT_HIVE_PER_HOUR`), or 20 for a
+registered self-hosted hive (`HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR`), inside
+the hub-wide limits. Each relayed request is audit-logged by hive id. See
+[Ask AI help](ask-ai-help.md) for the hive side.
 
 Limits (env overrides in [Environment variables](env-vars.md)): per person 3 a
 minute, 20 an hour and one in flight; hub-wide 4 a minute (a fifth of the

@@ -1,1 +1,0 @@
-- A needs-decision item whose action is a one-shot owner write (repo or org settings) now carries an owner-action marker and is re-nudged every `decisions.owner_action_nudge_interval` (default 72h) instead of being held for the full cooldown (#21368).

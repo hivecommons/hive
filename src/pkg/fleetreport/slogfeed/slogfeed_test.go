@@ -1566,6 +1566,37 @@ func TestInferenceProxyUIDClaimRefusalNotReported(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#21308: the destination guard refusing a tunnel to a private
+// address is designed policy and must not file a fleet issue, while refusals of
+// other address classes keep reporting.
+func TestPrivateTunnelRefusalNotReported(t *testing.T) {
+	for _, msg := range []string{
+		"proxy: CONNECT refused — destination is not globally routable",
+		"proxy: transparent tunnel refused — destination is not globally routable",
+	} {
+		now := time.Date(2026, 12, 4, 4, 40, 0, 0, time.UTC)
+		tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+		var out bytes.Buffer
+		logger := slog.New(NewWithObserver(slog.NewJSONHandler(&out, nil), tr.Observe))
+		for i := 0; i < 10; i++ {
+			logger.Warn(msg, "agent", "scanner", "host", "172.30.0.1:443", "target", "172.30.0.1:443", "class", "private")
+			now = now.Add(time.Second)
+		}
+		if ev := tr.Evidence(); len(ev) != 0 {
+			t.Fatalf("%q: private refusal produced evidence: %+v", msg, ev)
+		}
+		if n := strings.Count(out.String(), "\n"); n != 10 {
+			t.Fatalf("%q: wrapped handler saw %d records, want 10", msg, n)
+		}
+		for i := 0; i < 5; i++ {
+			logger.Warn(msg, "agent", "scanner", "host", "169.254.169.254:80", "target", "169.254.169.254:80", "class", "link-local")
+		}
+		if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassProxyTunnelRefused || ev[0].Count != 5 {
+			t.Fatalf("%q: link-local refusals = %+v", msg, ev)
+		}
+	}
+}
+
 // #15333: keep repeated translator identity refusals visible under their own
 // gateway class, without treating them as backend credential failures.
 func TestInferenceCallerUnidentifiedFeedThresholdAndClear(t *testing.T) {
