@@ -498,7 +498,8 @@ func cardOwnershipBand(o *Ownership, kind string) (OverviewCardBand, bool) {
 // (ci_reporting_stalled) is Other too: a person re-runs the job, there is
 // nothing to review. A hand merge GitHub blocks until a maintainer approves
 // the workflow runs on its head (hand_merge_runs_awaiting_approval) is Other:
-// the first step is the approval, not the merge. A verb the card does not
+// the first step is the approval, not the merge. So is one GitHub blocks on a
+// required check that never reported (hand_merge_required_check_missing). A verb the card does not
 // know is Other, never dropped: every your-turn decision is in the Your turn
 // group.
 func cardTurnBand(verb, reasonCode, kind string) string {
@@ -517,7 +518,7 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 			case OwnershipReasonReviewRequiresHuman:
 				return cardBandDecide
 			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled,
-				OwnershipReasonHandMergeRunsAwaitingApproval:
+				OwnershipReasonHandMergeRunsAwaitingApproval, OwnershipReasonHandMergeCheckMissing:
 				return cardBandTurnOther
 			}
 		}

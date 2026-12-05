@@ -81,6 +81,8 @@ var gateReasons = map[string]gateReason{
 	// A hand merge GitHub blocks until a maintainer approves the head's
 	// workflow runs (hivecommons/hive#21668).
 	"hand_merge_runs_awaiting_approval": {"that only a person can merge, with workflow runs waiting for approval", "approve the waiting workflow runs, then merge the PRs by hand in %s"},
+	// The same, with a required check that never reported.
+	"hand_merge_required_check_missing": {"that only a person can merge, with a required check not reported", "find out why the required checks have not reported in %s"},
 }
 
 // review_decision_required splits by the rule GitHub is waiting on

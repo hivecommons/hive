@@ -12,14 +12,21 @@ import (
 // already holds GitHub's mergeability and the workflow runs on the head that
 // wait for a maintainer's approval, so the row now reads them: a PR GitHub
 // would merge, or whose mergeability is unknown, keeps today's wording; one
-// whose runs wait for approval asks for that first; one with a conflict or a
-// failing required check waits on its author. Display only: the hive
-// approves nothing here and no gate or verdict reads it.
+// with a conflict or a failing required check waits on its author, since
+// approving runs fixes neither; else one whose runs wait for approval asks
+// for that first; else one with an unreported required check says so.
+// Display only: the hive approves nothing here and no gate or verdict reads
+// it.
 
 // OwnershipReasonHandMergeRunsAwaitingApproval: a hand-merge PR GitHub
 // reports not mergeable while workflow runs on its current head wait for a
 // maintainer to approve them.
 const OwnershipReasonHandMergeRunsAwaitingApproval = "hand_merge_runs_awaiting_approval"
+
+// OwnershipReasonHandMergeCheckMissing: a hand-merge PR GitHub reports
+// blocked while a required check has not reported on its head and no runs
+// were seen waiting for approval.
+const OwnershipReasonHandMergeCheckMissing = "hand_merge_required_check_missing"
 
 // OwnershipReasonHandMergeNotMergeable marks the waiting decision of a
 // hand-merge PR GitHub reports not mergeable for a cause its author fixes (a
@@ -28,6 +35,7 @@ const OwnershipReasonHandMergeNotMergeable = "hand_merge_not_mergeable"
 
 func init() {
 	ownershipReasonVerbs[OwnershipReasonHandMergeRunsAwaitingApproval] = OwnershipVerbReview
+	ownershipReasonVerbs[OwnershipReasonHandMergeCheckMissing] = OwnershipVerbReview
 }
 
 // handMergeOwnership is the decision for a PR no Hive lane will merge, with
@@ -36,15 +44,29 @@ func handMergeOwnership(pr github.PullRequest, reason string) Ownership {
 	if pr.Mergeable != github.MergeableNo {
 		return yourTurn(OwnershipReasonHandMerge, reason)
 	}
-	if n := prRunsAwaitingApproval(pr); n > 0 {
-		return yourTurn(OwnershipReasonHandMergeRunsAwaitingApproval,
-			fmt.Sprintf("Approve the waiting workflow runs (%d), then merge it by hand; GitHub blocks the merge until they run. %s", n, reason))
-	}
 	if cause := handMergeBlockedCause(pr); cause != "" {
 		return Ownership{WaitingElsewhere: true, ReasonCode: OwnershipReasonHandMergeNotMergeable,
 			Reason: "Not mergeable: " + cause + "; it waits until its author updates the PR."}
 	}
+	if n := prRunsAwaitingApproval(pr); n > 0 {
+		return yourTurn(OwnershipReasonHandMergeRunsAwaitingApproval,
+			fmt.Sprintf("Approve the waiting workflow runs (%d), then merge it by hand; GitHub blocks the merge until they run. %s", n, reason))
+	}
+	if missing := handMergeMissingChecks(pr); len(missing) > 0 {
+		return yourTurn(OwnershipReasonHandMergeCheckMissing,
+			"Not mergeable: required check "+strings.Join(missing, ", ")+" not reported; find out why it has not run. Hive will not merge this PR either.")
+	}
 	return yourTurn(OwnershipReasonHandMerge, reason)
+}
+
+// handMergeMissingChecks lists the required checks with no report on the
+// head of a PR GitHub reports blocked; nil when the required set is unknown.
+func handMergeMissingChecks(pr github.PullRequest) []string {
+	f := pr.Protection
+	if f == nil || !f.RequiredChecksKnown || !strings.EqualFold(pr.MergeableState, "blocked") {
+		return nil
+	}
+	return f.MissingRequiredChecks
 }
 
 // prRunsAwaitingApproval counts the workflow runs on pr's current head that
@@ -67,11 +89,11 @@ func handMergeBlockedCause(pr github.PullRequest) string {
 	if cardConflictMergeState(pr) {
 		return "it has a merge conflict"
 	}
-	if pr.HasFailingRequiredCheck() {
-		if f := pr.Protection; f != nil && len(f.FailingRequiredChecks) > 0 {
-			return "required check " + strings.Join(f.FailingRequiredChecks, ", ") + " failing"
-		}
-		return "a required check is failing"
+	// Only a red check the base is known to require: HasFailingRequiredCheck
+	// fails closed on a partial or unknown required set, which would claim
+	// more than the snapshot says.
+	if f := pr.Protection; f != nil && f.RequiredChecksKnown && len(f.FailingRequiredChecks) > 0 {
+		return "required check " + strings.Join(f.FailingRequiredChecks, ", ") + " failing"
 	}
 	return ""
 }

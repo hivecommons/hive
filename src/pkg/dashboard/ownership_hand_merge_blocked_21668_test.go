@@ -32,6 +32,13 @@ func TestHandMergeRowReadsGitHubBlock21668(t *testing.T) {
 	redRequired.FailingChecks = []string{"build"}
 	redRequired.Protection = &github.ProtectionFacts{RequiredChecksKnown: true, FailingRequiredChecks: []string{"build"}}
 
+	dirtyHeld := awaiting(pr(github.MergeableNo, "dirty"), head, 2)
+	unknownRequired := pr(github.MergeableNo, "blocked")
+	unknownRequired.CIStatus = "failure"
+	unknownRequired.FailingChecks = []string{"lint"}
+	missingRequired := pr(github.MergeableNo, "blocked")
+	missingRequired.Protection = &github.ProtectionFacts{RequiredChecksKnown: true, MissingRequiredChecks: []string{"e2e"}}
+
 	cases := []struct {
 		name       string
 		pr         github.PullRequest
@@ -45,6 +52,9 @@ func TestHandMergeRowReadsGitHubBlock21668(t *testing.T) {
 		{"mergeable is unchanged", awaiting(pr(github.MergeableYes, "clean"), head, 2), true, OwnershipReasonHandMerge, cardBandHandMerge, "Hive will not merge this PR: " + verdictReason, "Approve", false},
 		{"runs awaiting approval", awaiting(pr(github.MergeableNo, "blocked"), head, 37), true, OwnershipReasonHandMergeRunsAwaitingApproval, cardBandTurnOther, "Approve the waiting workflow runs (37)", "", false},
 		{"conflict", pr(github.MergeableNo, "dirty"), false, OwnershipReasonHandMergeNotMergeable, cardBandAuthorUpdate, "merge conflict", "merges it", true},
+		{"conflict with held runs", dirtyHeld, false, OwnershipReasonHandMergeNotMergeable, cardBandAuthorUpdate, "merge conflict", "Approve", true},
+		{"red with unknown required set", unknownRequired, true, OwnershipReasonHandMerge, cardBandHandMerge, verdictReason, "required check", false},
+		{"missing required check", missingRequired, true, OwnershipReasonHandMergeCheckMissing, cardBandTurnOther, "required check e2e not reported", "merges it", false},
 		{"failing required check", redRequired, false, OwnershipReasonHandMergeNotMergeable, cardBandAuthorUpdate, "required check build failing", "merges it", true},
 		{"mergeability unknown keeps today's text", awaiting(pr(github.MergeableUnknown, ""), head, 3), true, OwnershipReasonHandMerge, cardBandHandMerge, "Hive will not merge this PR: " + verdictReason, "Approve", false},
 		{"runs awaiting on another head", awaiting(pr(github.MergeableNo, "blocked"), "old", 3), true, OwnershipReasonHandMerge, cardBandHandMerge, "Hive will not merge this PR: " + verdictReason, "Approve", false},
