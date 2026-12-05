@@ -18,6 +18,7 @@ function pick(re, what) {
 }
 
 const src = [
+  'const window = {}; const localStorage = { getItem: () => null, setItem: () => {} };',
   'let govPRModelsSort = "effectiveness"; let govPRModelsWindow = "7d"; let govPRModelsData = null;',
   'const escapeHtml = s => String(s).replace(/[&<>"\']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;","\'":"&#39;"}[c]));',
   'const dashboardSectionHelpMark = () => "";',
@@ -35,6 +36,8 @@ const src = [
   pick(/function governorPRModelPRsKey\(windowName, model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRsKey'),
   pick(/function governorPRModelPRsToggleHtml\(model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRsToggleHtml'),
   pick(/function governorPRModelPRListHtml\(model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRListHtml'),
+  'let govPRModelReworkSort = { key: "", dir: "desc" };',
+  pick(/const GOV_PR_REWORK_COLUMNS = \[[\s\S]*?(?=\n    function renderGovernorPRModelsTile\()/, 'rework table'),
   pick(/function renderGovernorPRModelsTile\(\) \{[\s\S]*?\n    \}\n\n    function renderGovernor\(/, 'renderGovernorPRModelsTile').replace(/\n\n    function renderGovernor\($/, ''),
 ].join('\n');
 const lifted = new Function(src + '; return { render: data => { govPRModelsData = data; return renderGovernorPRModelsTile(); }, rows: governorPRModelRows, columns: GOV_PR_MODEL_COLUMNS };')();
