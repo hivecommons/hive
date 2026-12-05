@@ -208,6 +208,18 @@ type CriterionResult struct {
 	// practice, can still be filed as a gap issue, and counts toward no
 	// level total, CriteriaTotal or CriteriaPassed (#20125).
 	Unscored bool `json:"unscored,omitempty"`
+	// HiveUse and HiveUseNote mirror ACMMCriterion.HiveUse (#21514):
+	// whether the hive reads the criterion's files ("used"), another tool
+	// does ("other_tool"), or they are for people ("informational"), and
+	// where. They are information only and change no score.
+	HiveUse     ACMMHiveUse `json:"hive_use"`
+	HiveUseNote string      `json:"hive_use_note,omitempty"`
+	// Recommend, RecommendKind and RecommendReason are the advisory "hive
+	// recommends" verdict for a failing row (#21515, acmm_recommend.go).
+	// Empty on passed rows; they change no score and no selection.
+	Recommend       ACMMRecommendation `json:"recommend,omitempty"`
+	RecommendKind   ACMMRecommendKind  `json:"recommend_kind,omitempty"`
+	RecommendReason string             `json:"recommend_reason,omitempty"`
 }
 
 // ACMMIssueRequest is the payload for creating an ACMM gap issue.
@@ -517,7 +529,8 @@ func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
 	body = fmt.Sprintf("## ACMM Gap: %s\n\n"+
 		"**Level:** L%d %s\n"+
 		"**Category:** %s\n"+
-		"**Criterion ID:** `%s`\n\n"+
+		"**Criterion ID:** `%s`\n"+
+		"%s\n\n"+
 		"### What's needed\n\n"+
 		"This repository is missing one of the following files or directories:\n\n"+
 		"%s\n"+
@@ -532,6 +545,7 @@ func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
 		criterion.Level, levelName,
 		criterion.Category,
 		criterion.ID,
+		acmmHiveUseIssueLine(criterion),
 		patternsStr.String(),
 		advance,
 		acmmCriterionWhyItMatters(criterion.Level, criterion.Category),
@@ -681,6 +695,7 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 				Repo:     repo,
 				Unscored: c.Unscored,
 			}
+			res.HiveUse, res.HiveUseNote = c.HiveUse()
 			// A waiver is only consulted when detection failed, so a repo
 			// that later adds the real file stops depending on it silently
 			// and the declaration becomes a no-op rather than a lie.
@@ -742,7 +757,12 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 				}
 			}
 		}
+		facts := acmmRecommendFactsFor(s.deps.Config, owner+"/"+repo, dirCache)
+		if acmmNeedsBranchRules(results, facts) {
+			s.addACMMBranchRules(ctx, owner, repo, &facts)
+		}
 		cancel()
+		annotateACMMRecommendations(results, facts)
 
 		scored := s.scoreResults(results)
 		repoEvals = append(repoEvals, RepoEvaluation{
@@ -769,6 +789,7 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 			Passed:   aggPassed[c.ID],
 			Unscored: c.Unscored,
 		}
+		row.HiveUse, row.HiveUseNote = c.HiveUse()
 		// Mark the aggregate waived only when no repo detected the real
 		// thing. One repo holding the file makes the fleet-wide claim true
 		// on its own, and a waiver elsewhere should not dilute that.
@@ -787,6 +808,7 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 		aggResults = append(aggResults, row)
 	}
 
+	annotateACMMAggregateRecommendations(aggResults, repoEvals)
 	eval := s.scoreResults(aggResults)
 	eval.RepoResults = repoEvals
 	return eval

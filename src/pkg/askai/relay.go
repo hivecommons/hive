@@ -131,7 +131,7 @@ func (a *RelayAsker) ask(ctx context.Context, req Request, start time.Time) Resu
 	if outcome == OutcomeRefusedSecretShape {
 		return a.result(OutcomeRefusedSecretShape, msgRefused)
 	}
-	decision := a.limiter.reserve(start, req.Person, "")
+	decision := a.limiter.reserve(start, req.Person, "", 0)
 	if !decision.ok {
 		r := a.result(OutcomeRateLimited, busyMessage(decision.retryAfter))
 		r.RetryAfterSeconds = seconds(decision.retryAfter)

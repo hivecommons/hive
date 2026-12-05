@@ -176,8 +176,9 @@ test('the issue title sits inline after its chips on the first line, not on a li
   assert.match(container, /flex-wrap: wrap/, 'chips may still wrap when a line is genuinely full');
   const t = rule('.ham-head-main > .ham-title');
   assert.match(t, /flex: 1 1 0/, 'a zero flex-basis keeps the title on the chip line and fills the rest of it (a max-content basis drops the whole title to line 2)');
-  assert.match(t, /min-width: 0/);
-  assert.match(t, /white-space: normal/, 'the title wraps its own words only when there is no room');
+  assert.match(t, /min-width: 12ch/, 'a readable floor makes the chip line wrap below the title instead of squeezing it (hivecommons/hive#21481)');
+  assert.match(t, /white-space: nowrap; overflow: hidden; text-overflow: ellipsis/, 'one line with an ellipsis keeps the row height bounded');
+  assert.doesNotMatch(t, /overflow-wrap: anywhere/);
   const prRef = rule('.ham-head-cols .ham-seg.ham-head-pr > .ham-pr-ref, .ham-head-cols .ham-seg.ham-head-pr > .ham-pr-line');
   assert.match(prRef, /flex: 1 1 0; min-width: min\(100%, 20em\)/, 'the PR ref shares its line with the right-anchored pills');
   assert.match(rule('.ham-head-pr .ham-pr-title'), /flex: 1 1 0/);
@@ -189,7 +190,7 @@ test('long metadata wraps in bounded slots and the narrow layout resets both gri
   assert.match(rule('.ham-head-cols .ham-seg.ham-head-pr > .ham-badges'), /max-width: 100%/);
   assert.match(rule('.ham-head-cols .ham-seg.ham-head-pr > .ham-badges'), /justify-content: flex-end/);
   assert.match(rule('.ham-head-cols .ham-badge'), /white-space: normal; overflow-wrap: anywhere/);
-  assert.match(html, /\.ham-head-main > \.ham-title \{ flex: 1 1 0; min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; \}/);
+  assert.match(html, /\.ham-head-main > \.ham-title \{ flex: 1 1 0; min-width: 12ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
   assert.match(html, /\.ham-head-pr \.ham-pr-title \{ flex: 1 1 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; \}/);
   assert.match(html, /@media \(max-width: 1100px\) \{[\s\S]*?\.ham-head-cols \.ham-strip > \.ham-seg \{ grid-column: 1 \/ -1; grid-row: auto; padding: 0; \}/);
   assert.doesNotMatch(html, /\.ham-strip:not\(\.ham-head-cols\)/, 'the old ancestor/element selector mistake must not return');

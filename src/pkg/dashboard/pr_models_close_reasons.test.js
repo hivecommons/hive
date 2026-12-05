@@ -16,6 +16,7 @@ function pick(re, what) {
 }
 
 const src = [
+  'const window = {}; const localStorage = { getItem: () => null, setItem: () => {} };',
   'let govPRModelsSort = "effectiveness"; let govPRModelsWindow = "7d"; let govPRModelsData = null;',
   'const escapeHtml = s => String(s).replace(/[&<>"\']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;","\'":"&#39;"}[c]));',
   'const dashboardSectionHelpMark = () => "";',
@@ -27,12 +28,18 @@ const src = [
   pick(/function governorPRModelSliceDetail\(b\) \{[\s\S]*?\n    \}\n/, 'governorPRModelSliceDetail'),
   pick(/const GOV_PR_MODEL_COLUMNS = \[[\s\S]*?\n    \];\n/, 'GOV_PR_MODEL_COLUMNS'),
   pick(/function governorPRModelRows\(data\) \{[\s\S]*?\n    \}\n/, 'governorPRModelRows'),
+  // Split by effort (#21605).
+  'let govPRModelsSplitEffort = false;',
+  pick(/function governorPRModelsSplitEffortButton\(\) \{[\s\S]*?\n    \}\n/, 'governorPRModelsSplitEffortButton'),
+  pick(/function governorPRModelEffortRows\(buckets\) \{[\s\S]*?\n    \}\n/, 'governorPRModelEffortRows'),
   // Per-model PR list (#18722): rows render a PRs toggle and, when open, the list.
   'let govPRModelPRsOpen = ""; const govPRModelPRsCache = {}; const loadGovernorPRModelPRs = () => {};',
   pick(/function normalizeGovernorPRModelsWindowName\(windowName\) \{[\s\S]*?\n    \}\n/, 'normalizeGovernorPRModelsWindowName'),
   pick(/function governorPRModelPRsKey\(windowName, model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRsKey'),
   pick(/function governorPRModelPRsToggleHtml\(model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRsToggleHtml'),
   pick(/function governorPRModelPRListHtml\(model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRListHtml'),
+  'let govPRModelReworkSort = { key: "", dir: "desc" };',
+  pick(/const GOV_PR_REWORK_COLUMNS = \[[\s\S]*?(?=\n    function renderGovernorPRModelsTile\()/, 'rework table'),
   pick(/function renderGovernorPRModelsTile\(\) \{[\s\S]*?\n    \}\n\n    function renderGovernor\(/, 'renderGovernorPRModelsTile').replace(/\n\n    function renderGovernor\($/, ''),
 ].join('\n');
 const lifted = new Function(src + '; return { render: data => { govPRModelsData = data; return renderGovernorPRModelsTile(); } };')();

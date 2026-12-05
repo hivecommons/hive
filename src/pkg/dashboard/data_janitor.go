@@ -1,5 +1,11 @@
 package dashboard
 
+import (
+	"fmt"
+	"os"
+	"os/exec"
+)
+
 // dataJanitorAlertID is the system alert raised while the /data size guard is
 // tripped (hivecommons/hive#20927).
 const dataJanitorAlertID = "data-janitor-size-guard"
@@ -64,10 +70,25 @@ func (s *Server) reconcileDataJanitorAlert() {
 	s.AddSystemAlert(dataJanitorAlertID, dataJanitorAlertSeverity, msg)
 }
 
-// RemoveTree deletes a file or tree, falling back to the per-agent UID when
-// the hive process cannot delete it directly (see removeTree). The data
-// janitor uses it so trees owned by agent UIDs are reclaimable.
-func RemoveTree(path string) error { return removeTree(path) }
+// RemoveTree removes name relative to an already validated parent, falling
+// back to the file owner's UID. Never pass an unanchored path to a fallback.
+func RemoveTree(parent *os.File, name string) error {
+	path := fmt.Sprintf("/dev/fd/%d/%s", parent.Fd(), name)
+	err := os.RemoveAll(path)
+	if err == nil || !isPermError(err) {
+		return err
+	}
+	owner, lookupErr := fileOwnerName(path)
+	if lookupErr != nil {
+		return fmt.Errorf("remove: %w; owner lookup: %v", err, lookupErr)
+	}
+	cmd := exec.Command("su-exec", owner, "rm", "-rf", "--", "/dev/fd/3/"+name)
+	cmd.ExtraFiles = []*os.File{parent}
+	if suErr := cmd.Run(); suErr != nil {
+		return fmt.Errorf("remove: %w; su-exec rm: %v", err, suErr)
+	}
+	return nil
+}
 
 // WithAgentConfigLock runs fn while holding the lock the agent config
 // writers hold, so a reader can range over cfg.Agents (which those writers

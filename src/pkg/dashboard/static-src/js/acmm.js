@@ -104,6 +104,38 @@
         ' title="Recommended practice, listed for reference. It does not count toward any level.">practice, not scored</span>';
     }
 
+    // acmmHiveUseChip marks whether the hive reads the criterion's files
+    // (#21514): "used by the hive", "other tool" or "informational", with
+    // the server's note naming the reader as the tooltip. Information only:
+    // it changes no score and no selection.
+    const ACMM_HIVE_USE_LABELS = { used: 'used by the hive', other_tool: 'other tool', informational: 'informational' };
+    function acmmHiveUseChip(c) {
+      const label = ACMM_HIVE_USE_LABELS[c.hive_use];
+      if (!label) return '';
+      return '<span class="acmm-hive-use acmm-hive-use-' + escapeHtml(c.hive_use) + '"' +
+        ' title="' + escapeHtml(c.hive_use_note || label) + '">' + label + '</span>';
+    }
+
+    // acmmRecommendChip shows the advisory "hive recommends" verdict for a
+    // failing criterion (#21515): a tick or a cross, then the server's
+    // one-line reason. Advice only: it ticks and unticks nothing; the
+    // picker's "Apply recommendations" button is the only thing that does.
+    function acmmRecommendChip(c) {
+      if (c.recommend !== 'recommend' && c.recommend !== 'skip') return '';
+      const skip = c.recommend === 'skip';
+      return '<span class="acmm-recommend acmm-recommend-' + (skip ? 'skip' : 'yes') + '"' +
+        ' title="' + escapeHtml(c.recommend_reason || '') + '">hive recommends ' + (skip ? '✗' : '✓') + '</span>' +
+        (c.recommend_reason ? ' <span class="acmm-recommend-reason">' + escapeHtml(c.recommend_reason) + '</span>' : '');
+    }
+
+    // acmmRecommendRank orders the picker: recommended criteria the hive
+    // uses first, then other recommended ones, then the skips.
+    function acmmRecommendRank(c) {
+      if (c.recommend === 'skip') return 3;
+      if (c.hive_use === 'used') return 0;
+      return c.hive_use === 'other_tool' ? 1 : 2;
+    }
+
     function acmmCriterionRow(c, repoName) {
       const icon = c.passed ? '✅' : '❌';
       const tip = ACMM_CRITERION_TIPS[c.id] || '';
@@ -139,6 +171,7 @@
         '<span style="font-size:var(--fs-base);font-weight:500;flex:1">' + escapeHtml(c.name) + '</span>' +
         waivedChip +
         acmmUnscoredChip(c) +
+        acmmHiveUseChip(c) +
         issueBtn +
         '</div>' +
         '<div id="' + rowId + '" style="display:none;margin-top:var(--sp-3);padding-top:var(--sp-3);border-top:1px solid var(--border)">' +
@@ -232,11 +265,44 @@
       }
     }
 
+    // The per-level picker's marker filter (#21514). Every box starts ticked,
+    // so what a level creates changes only when the operator unticks.
+    function acmmPickByHiveUse(mode) {
+      for (const box of document.querySelectorAll('input.acmm-pick')) {
+        const use = box.dataset.hiveUse;
+        box.checked = mode === 'used' ? use === 'used' : mode === 'no_informational' ? use !== 'informational' : true;
+      }
+      acmmUpdatePickCount();
+    }
+
+    // acmmApplyRecommendations ticks what the hive recommends and unticks
+    // what it would skip (#21515). Only this click changes the selection.
+    function acmmApplyRecommendations() {
+      for (const box of document.querySelectorAll('input.acmm-pick')) {
+        box.checked = box.dataset.recommend !== 'skip';
+      }
+      acmmUpdatePickCount();
+    }
+
+    function acmmUpdatePickCount() {
+      const btn = document.getElementById('acmm-pick-create');
+      if (!btn) return;
+      const n = Array.from(document.querySelectorAll('input.acmm-pick')).filter(b => b.checked).length;
+      btn.textContent = 'Create ' + n + ' Issue(s)';
+      btn.disabled = n === 0;
+    }
+
+    function acmmUntickedCriteria() {
+      return new Set(Array.from(document.querySelectorAll('input.acmm-pick')).filter(b => !b.checked).map(b => b.value));
+    }
+
     function acmmOpenAllIssuesForLevel(level) {
       if (!_acmmEvalData) return;
       const active = acmmGetActiveData();
       const criteria = (active.criteria_results || active.CriteriaResults || []).filter(c => c.level === level && !c.passed);
       if (criteria.length === 0) return;
+      // Stable sort: the catalogue order holds within each rank (#21515).
+      criteria.sort((a, b) => acmmRecommendRank(a) - acmmRecommendRank(b));
       const repos = (_acmmEvalData.repo_results || []);
       const hasMultiRepo = repos.length > 1;
       const targetRepo = _acmmSelectedRepo || (repos.length === 1 ? repos[0].repo : null);
@@ -248,31 +314,41 @@
         html += '<div class="row-end">' +
           '<button data-action="acmmCloseDialog" class="dialog-btn">Close</button></div>';
       } else {
-        html += '<p class="dialog-note">This will create ' + newCriteria.length + ' ' + acmmTrackerName(acmmEffectiveTracker()) + ' issue(s) for failing criteria at L' + level + '.' +
+        html += '<p class="dialog-note">One ' + acmmTrackerName(acmmEffectiveTracker()) + ' issue is created for each ticked failing criterion at L' + level + '.' +
           (alreadyOpened > 0 ? ' (' + alreadyOpened + ' already opened, will be skipped)' : '') + '</p>';
         if (hasMultiRepo && !_acmmSelectedRepo) {
           html += '<p class="dialog-note">Select a target repo first, or issues will be created for each repo where the criterion fails.</p>';
         }
+        html += '<div class="mb-5">' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="all">Select all</button>' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="used">Only used by the hive</button>' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="no_informational">Exclude informational</button>' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmApplyRecommendations" title="Tick what the hive recommends and untick what it would skip">Apply recommendations</button>' +
+          '</div>';
         html += '<div style="max-height:200px;overflow-y:auto;margin-bottom:var(--sp-5)">';
         for (const c of criteria) {
           const opened = _acmmOpenedIssues[(targetRepo || '') + ':' + c.id];
           if (opened) {
-            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0);color:var(--muted)">✅ ' + escapeHtml(c.name) + ' <a href="' + escapeHtml(opened.url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a></div>';
+            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0);color:var(--muted)">✅ ' + escapeHtml(c.name) + ' <a href="' + escapeHtml(opened.url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a> ' + acmmHiveUseChip(c) + ' ' + acmmRecommendChip(c) + '</div>';
           } else {
-            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0)">❌ ' + escapeHtml(c.name) + '</div>';
+            html += '<label style="display:block;font-size:0.78rem;padding:var(--sp-1) var(--sp-0)">' +
+              '<input type="checkbox" class="acmm-pick" checked value="' + escapeHtml(c.id) + '" data-hive-use="' + escapeHtml(c.hive_use || '') + '" data-recommend="' + escapeHtml(c.recommend || '') + '" data-change-action="acmmUpdatePickCount"> ' +
+              escapeHtml(c.name) + ' ' + acmmHiveUseChip(c) + ' ' + acmmRecommendChip(c) + '</label>';
           }
         }
         html += '</div>';
         html += '<div class="row-end">' +
           '<button data-action="acmmCloseDialog" class="dialog-btn">Cancel</button>' +
-          '<button class="hv-btn btn-primary btn-sm" data-action="acmmBatchCreateIssues" data-arg0="' + level + '" data-arg-types="j">Create ' + newCriteria.length + ' Issue(s)</button></div>';
+          '<button class="hv-btn btn-primary btn-sm" id="acmm-pick-create" data-action="acmmBatchCreateIssues" data-arg0="' + level + '" data-arg-types="j">Create ' + newCriteria.length + ' Issue(s)</button></div>';
       }
       acmmShowDialog('Open Issues for L' + level + ' ' + (ACMM_LEVEL_NAMES[level] || ''), html);
     }
 
     async function acmmBatchCreateIssues(level) {
       const active = acmmGetActiveData();
-      const criteria = (active.criteria_results || []).filter(c => c.level === level && !c.passed);
+      // Read the ticks before the progress dialog replaces the picker.
+      const unticked = acmmUntickedCriteria();
+      const criteria = (active.criteria_results || []).filter(c => c.level === level && !c.passed && !unticked.has(c.id));
       const repos = (_acmmEvalData.repo_results || []);
       const targetRepo = _acmmSelectedRepo || (repos.length === 1 ? repos[0].repo : null);
 
@@ -553,6 +629,7 @@
             '<span>' + escapeHtml(c.name) + '</span>' +
             (c.waived ? '<span class="fs-2xs text-success" title="' + escapeHtml('Satisfied by ' + (c.waiver_satisfied_by || '.acmm.yml') + ', not by a file in this repo') + '">⌾ waived</span>' : '') +
             acmmUnscoredChip(c) +
+            acmmHiveUseChip(c) +
             '</div>';
         }
         html += '</div>';

@@ -192,7 +192,7 @@ func TestHiveStatusAnsweredInProcess(t *testing.T) {
 		d.Retrievers = []Retriever{HiveStatusRetriever{Brief: brief}}
 	})
 	start := time.Now()
-	r.e.Observe(Line{Who: "Andy", Text: "Betty, how many open issues does Hive have right now?"})
+	r.e.Observe(Line{Who: "Andy", Text: "Betty, what is the board pressure right now?"})
 	a := r.reply()
 	if a.Research != "" || a.Text != "There are 40 open issues and 12 open PRs." {
 		t.Fatalf("answered from live data, no deep dive: %+v", a)

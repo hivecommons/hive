@@ -39,6 +39,7 @@ import (
 const (
 	simModeEnter  = "It's just us now - I'll respond directly."
 	simModeLeave  = "Others have joined - say my name when you need me."
+	simModeAuto   = "Back to automatic mode."
 	simPausedAck  = "Got it, I'm listening."
 	simGoodbye    = "Bye for now!"
 	simQueueNote  = "I have 2 questions; answering each as it's ready."
@@ -127,6 +128,10 @@ func simAnswerBody(question string) string {
 	switch {
 	case strings.Contains(q, "carmel"):
 		return simJSONAnswer("It is 12 degrees Celsius in Carmel, New York.")
+	case strings.Contains(q, "albany"):
+		return simJSONAnswer("It is 5 degrees Celsius in Albany.")
+	case strings.Contains(q, "how far"), strings.Contains(q, "driving time"), strings.Contains(q, "distance"):
+		return simJSONAnswer("It is about 68 miles (109 km) from Carmel to Albany; driving is roughly 1 hour 30 minutes to 2 hours.")
 	case strings.Contains(q, "weather"):
 		return simJSONAnswer("Which city or town do you mean?")
 	case strings.Contains(q, "release ship"):
@@ -180,14 +185,6 @@ func newSimRetriever() *simRetriever {
 		return betty.Snippet{Source: "knowledge", Title: title, Text: text}
 	}
 	return &simRetriever{rules: []simRetrieverRule{
-		{contains: "carmel", snippets: []betty.Snippet{{
-			Source: "weather", Title: "Carmel, New York",
-			Text: "Current conditions in Carmel, New York: 12 degrees Celsius and clear.",
-		}}},
-		{contains: "weather", snippets: []betty.Snippet{{
-			Source: betty.WeatherNeedsPlaceSource, Title: "No place was named",
-			Text: "No forecast was fetched: ask which city or town they mean. Nothing here needs research.",
-		}}},
 		{contains: "release", snippets: []betty.Snippet{knowledge("Release plan", "The release ships Friday.")}},
 		{contains: "deploy window", snippets: []betty.Snippet{knowledge("Deploy window", "The deploy window is Thursday.")}},
 		{contains: "deploy pipeline", snippets: []betty.Snippet{knowledge("Deploy ownership", "The platform team owns the deploy pipeline.")}},
@@ -223,6 +220,61 @@ func (r *simRetriever) retrieve(query string) ([]betty.Snippet, betty.Outcome) {
 }
 
 func (r *simRetriever) searched(sub string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, q := range r.queries {
+		if strings.Contains(q, strings.ToLower(sub)) {
+			return true
+		}
+	}
+	return false
+}
+
+// simPublicRetriever stands in for the production public-web retrievers
+// (the direct weather and distance sources, which implement PublicRetriever).
+// The engine strips public retrievers from room questions nobody addressed
+// to her, which is why an un-named follow-up used to reach no source at all
+// and was dropped with no notice.
+type simPublicRetriever struct {
+	mu      sync.Mutex
+	queries []string
+}
+
+func (*simPublicRetriever) Name() string { return "public" }
+
+func (*simPublicRetriever) Public() bool { return true }
+
+func (r *simPublicRetriever) Retrieve(ctx context.Context, query string, terms []string, limit int) []betty.Snippet {
+	hits, _ := r.RetrieveOutcome(ctx, query, terms, limit)
+	return hits
+}
+
+func (r *simPublicRetriever) RetrieveOutcome(_ context.Context, query string, _ []string, _ int) ([]betty.Snippet, betty.Outcome) {
+	low := strings.ToLower(query)
+	r.mu.Lock()
+	r.queries = append(r.queries, low)
+	r.mu.Unlock()
+	switch {
+	case strings.Contains(low, "carmel"), strings.Contains(low, "albany"):
+		return []betty.Snippet{{
+			Source: "weather", Title: "Weather",
+			Text: "Current conditions: 12 degrees Celsius and clear.",
+		}}, betty.OutcomeHit
+	case strings.Contains(low, "weather"):
+		return []betty.Snippet{{
+			Source: betty.WeatherNeedsPlaceSource, Title: "No place was named",
+			Text: "No forecast was fetched: ask which city or town they mean. Nothing here needs research.",
+		}}, betty.OutcomeHit
+	case strings.Contains(low, "how far"), strings.Contains(low, "driving time"), strings.Contains(low, "distance"):
+		return []betty.Snippet{{
+			Source: betty.SourceDistance, Title: "Distance",
+			Text: "The straight-line distance is about 68 miles (109 km). A drive is roughly 1 hour 30 minutes to 2 hours, an estimate with no live traffic.",
+		}}, betty.OutcomeHit
+	}
+	return nil, betty.OutcomeMiss
+}
+
+func (r *simPublicRetriever) searched(sub string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, q := range r.queries {
@@ -285,6 +337,7 @@ type sim struct {
 	clk   *simClock
 	llm   *simLLM
 	ret   *simRetriever
+	pub   *simPublicRetriever
 	gaps  *simGaps
 	turns *simTurns
 	eng   *betty.Engine
@@ -303,6 +356,7 @@ func newSim(t *testing.T, mutate func(*betty.Settings)) *sim {
 		clk:   &simClock{now: time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)},
 		llm:   newSimLLM(),
 		ret:   newSimRetriever(),
+		pub:   &simPublicRetriever{},
 		gaps:  &simGaps{},
 		turns: &simTurns{},
 	}
@@ -324,7 +378,7 @@ func newSim(t *testing.T, mutate func(*betty.Settings)) *sim {
 		o.Persona = func(meetings.Meeting) *betty.Engine {
 			s.eng = betty.New(settings, betty.Deps{
 				LLM:        s.llm,
-				Retrievers: []betty.Retriever{s.ret},
+				Retrievers: []betty.Retriever{s.ret, s.pub},
 				Now:        s.clk.Now,
 				Turns:      s.turns,
 				Gaps:       s.gaps,
@@ -372,6 +426,8 @@ type simScenario struct {
 	// mustNotReply are lines no persona reply (answer, ack or goodbye) may
 	// answer; checked after the last step.
 	mustNotReply []string
+	// mustNotAck are lines no acknowledgement may be spoken for.
+	mustNotAck []string
 	// noModelFor are lines that must not have spent a model call.
 	noModelFor []string
 	// wantSearches are fragments the retriever must have searched for.
@@ -457,6 +513,7 @@ func (s *sim) play(sc simScenario) {
 	}
 
 	s.checkSilent(sc)
+	s.checkNoAck(sc)
 	s.checkSearches(sc)
 	s.checkSignals(sc)
 	s.checkTiming(sc)
@@ -526,11 +583,23 @@ func (s *sim) checkSilent(sc simScenario) {
 	}
 }
 
+// checkNoAck asserts no acknowledgement was spoken for the listed lines.
+func (s *sim) checkNoAck(sc simScenario) {
+	s.t.Helper()
+	for _, line := range sc.mustNotAck {
+		for _, r := range s.replies() {
+			if r.trigger == betty.TriggerAck && strings.Contains(r.rep.Question, line) {
+				s.t.Fatalf("an acknowledgement was spoken for %q that must get none: %q", line, r.rep.Text)
+			}
+		}
+	}
+}
+
 func (s *sim) checkSearches(sc simScenario) {
 	s.t.Helper()
 	for _, sub := range sc.wantSearches {
-		if !s.ret.searched(sub) {
-			s.t.Fatalf("the retriever never searched for %q; queries: %v", sub, s.ret.queries)
+		if !s.ret.searched(sub) && !s.pub.searched(sub) {
+			s.t.Fatalf("the retrievers never searched for %q; queries: %v %v", sub, s.ret.queries, s.pub.queries)
 		}
 	}
 }
@@ -675,6 +744,49 @@ func simScenarios() []simRun {
 			noModelFor:   []string{"the deploy window is tight", "Ana, the release is Friday", "thanks"},
 		}},
 		{scenario: simScenario{
+			name: "Mode command: forced one-on-one (voice) answers unnamed lines and ignores a count change",
+			steps: []simStep{
+				{desc: "three people, automatic group", join: []string{"Ana", "Bo", "Cyr"}},
+				{desc: "Ana asks for one-on-one out loud", say: &simSay{who: "Ana", text: "Betty, go into one on one", spoken: true},
+					wantSays: []string{simModeEnter}},
+				{desc: "the roster changes but the manual mode holds", advance: 31 * time.Second, join: []string{"Ana", "Bo"}},
+				{desc: "an unnamed question is still hers in the forced 1:1", say: &simSay{who: "Ana", text: "what is the deploy window?"},
+					wantPosts: []string{"The deploy window is Thursday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "deploy window"}}},
+			},
+		}},
+		{scenario: simScenario{
+			name: "Mode command: forced group (chat) still requires her name",
+			steps: []simStep{
+				{desc: "Ana alone is an automatic 1:1", join: []string{"Ana"}, wantSays: []string{simModeEnter}},
+				{desc: "Ana switches to group mode by chat", say: &simSay{who: "Ana", text: "back to group mode"},
+					wantSays: []string{simModeLeave}},
+				{desc: "an unnamed statement is not hers", say: &simSay{who: "Ana", text: "the deploy window is tight"}},
+				{desc: "named, it is answered", say: &simSay{who: "Ana", text: "Betty, what is the deploy window?"},
+					wantPosts: []string{"The deploy window is Thursday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "deploy window"}}},
+			},
+			mustNotReply: []string{"the deploy window is tight"},
+			noModelFor:   []string{"the deploy window is tight"},
+		}},
+		{scenario: simScenario{
+			name: "Mode command: reset returns to automatic participant detection",
+			steps: []simStep{
+				{desc: "Ana alone is an automatic 1:1", join: []string{"Ana"}, wantSays: []string{simModeEnter}},
+				{desc: "force group by chat", say: &simSay{who: "Ana", text: "listen to the room"},
+					wantSays: []string{simModeLeave}},
+				{desc: "a count change alone does not switch back", advance: 31 * time.Second, join: []string{"Ana"}},
+				{desc: "an unnamed statement is still not hers", say: &simSay{who: "Ana", text: "the deploy window is tight"}},
+				{desc: "reset to automatic out loud", say: &simSay{who: "Ana", text: "go back to automatic mode", spoken: true},
+					wantSays: []string{simModeAuto}},
+				{desc: "automatic detection makes the single person a 1:1 again", say: &simSay{who: "Ana", text: "what is the deploy window?"},
+					wantPosts: []string{"The deploy window is Thursday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "deploy window"}}},
+			},
+			mustNotReply: []string{"the deploy window is tight"},
+			noModelFor:   []string{"the deploy window is tight"},
+		}},
+		{scenario: simScenario{
 			name: "2 People: pause silences the room and her name resumes",
 			steps: []simStep{
 				{desc: "Ana alone", join: []string{"Ana"}, wantSays: []string{simModeEnter}},
@@ -710,6 +822,92 @@ func simScenarios() []simRun {
 				},
 				// Neither line was addressed to anyone else; no small talk here.
 			}},
+		{scenario: simScenario{
+			// testing-betty conference-cadence battery, 2026-12-05: Dana and
+			// Bo ask a second apart, then Dana follows up without her name
+			// ("And what is the weather in Albany tomorrow?"), which the
+			// transcript shows was dropped with no ack and no answer.
+			name: "3 People: rapid conference talk - two speakers and an un-named follow-up are all answered",
+			steps: []simStep{
+				{desc: "three people", join: []string{"Ana", "Bo", "Cyr"}},
+				{desc: "Ana asks and is answered", say: &simSay{who: "Ana", text: "Betty, when does the release ship?", spoken: true},
+					wantSays:  []string{"The release ships Friday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "release ship"}}},
+				{desc: "Bo asks a second question a second later", advance: time.Second,
+					say:       &simSay{who: "Bo", text: "Betty, what is the deploy window?", spoken: true},
+					wantSays:  []string{"The deploy window is Thursday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "deploy window"}}},
+				{desc: "Ana follows up without her name two seconds later", advance: 2 * time.Second,
+					say:       &simSay{who: "Ana", text: "And what is the weather in Albany tomorrow?", spoken: true},
+					wantSays:  []string{"Albany"},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "weather in Albany"}}},
+			},
+		}},
+		{scenario: simScenario{
+			// hivecommons/hive#21619, realistic correction battery (mtg-adeb7fb30d7b,
+			// 2026-12-05 07:34-07:35 UTC): Alex's replies to Dana's corrections
+			// ("Albany, New York?", "The console repo?", "And which repo are we
+			// talking about?") are the other half of a human-to-human exchange.
+			// The rapid-followup rule captured them as hers; they must be silent.
+			name: "3 People: correction chain - human-to-human replies are silent",
+			steps: []simStep{
+				{desc: "three people", join: []string{"Dana", "Alex", "Sam"}},
+				{desc: "Dana asks Betty and is answered", say: &simSay{who: "Dana", text: "Betty, when does the release ship?", spoken: true},
+					wantSays:  []string{"The release ships Friday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "release ship"}}},
+				{desc: "Dana corrects Alex about the place", advance: 2 * time.Second,
+					say: &simSay{who: "Dana", text: "Alex, the sync is in Albany, New York.", spoken: true}},
+				{desc: "Alex answers Dana with a short place", say: &simSay{who: "Alex", text: "Albany, New York?", spoken: true}},
+				{desc: "Dana corrects the place", say: &simSay{who: "Dana", text: "Albany, California, the one near Berkeley.", spoken: true}},
+				{desc: "Alex asks Dana a continuation-shaped question", say: &simSay{who: "Alex", text: "And which repo are we talking about?", spoken: true}},
+				{desc: "Dana answers with the repo", say: &simSay{who: "Dana", text: "The quorum repo, the meeting notes live there.", spoken: true}},
+				{desc: "Alex asks about the other repo", say: &simSay{who: "Alex", text: "The console repo?", spoken: true}},
+				{desc: "Alex asks a continuation-shaped follow-up", say: &simSay{who: "Alex", text: "And is it the console repo?", spoken: true}},
+				{desc: "a real request keeps the transcript moving", say: &simSay{who: "Dana", text: "Betty, what is the deploy window?"},
+					wantPosts: []string{"The deploy window is Thursday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "deploy window"}}},
+			},
+			mustNotReply: []string{"Albany, New York?", "And which repo are we talking about?", "The console repo?", "And is it the console repo?"},
+			noModelFor:   []string{"Albany, New York?", "And which repo are we talking about?", "The console repo?", "And is it the console repo?"},
+		}},
+		{scenario: simScenario{
+			// hivecommons/hive#21561 legit follow-ups must survive #21619: the
+			// same speaker may continue the exchange, even with a human aside
+			// in between.
+			name: "3 People: legitimate follow-ups from the asker are still answered",
+			steps: []simStep{
+				{desc: "three people", join: []string{"Dana", "Alex", "Sam"}},
+				{desc: "Dana asks the weather", say: &simSay{who: "Dana", text: "Betty, what is the weather in Albany today?", spoken: true},
+					wantSays: []string{"Albany"}},
+				{desc: "the same speaker follows up about tomorrow", advance: 3 * time.Second,
+					say:       &simSay{who: "Dana", text: "And what is the weather in Albany tomorrow?", spoken: true},
+					wantSays:  []string{"Albany"},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "weather in Albany"}}},
+				{desc: "a human aside happens", advance: 3 * time.Second,
+					say: &simSay{who: "Sam", text: "the deploy window is tight", spoken: true}},
+				{desc: "Dana asks the distance by name", say: &simSay{who: "Dana", text: "Betty, how far is Boston from Denver?", spoken: true},
+					wantSays: []string{"miles"}},
+				{desc: "the same speaker follows up with driving time", advance: 3 * time.Second,
+					say:       &simSay{who: "Dana", text: "Yeah, and how long by car.", spoken: true},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "driving time"}}},
+			},
+			mustNotReply: []string{"the deploy window is tight"},
+			noModelFor:   []string{"the deploy window is tight"},
+			wantSearches: []string{"driving time"},
+		}},
+		{scenario: simScenario{
+			// testing-betty conference battery: "Okay Betty, we're good,
+			// bye." got a research ack ("Let me see.") and then the goodbye.
+			name: "3 People: a group farewell gets the fixed goodbye with no ack",
+			steps: []simStep{
+				{desc: "three people", join: []string{"Ana", "Bo", "Cyr"}},
+				{desc: "a farewell in the group", say: &simSay{who: "Ana", text: "Okay Betty, we're good, bye.", spoken: true},
+					wantSays:  []string{simGoodbye},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "we're good"}}},
+			},
+			mustNotAck: []string{"we're good"},
+			noModelFor: []string{"we're good"},
+		}},
 		{scenario: simScenario{
 			name: "3 People: a question to the room is answered by her, a question to her by name is answered as addressed",
 			steps: []simStep{
@@ -770,8 +968,9 @@ func simScenarios() []simRun {
 }
 
 // simChitChatScenarios is the chit-chat matrix: the same pleasantries in a 1:1
-// and in a group. In both they get no ack, no research answer and no gap; only
-// a farewell in a 1:1 gets the one fixed goodbye.
+// and in a group. In both they get no ack, no research answer and no gap. An
+// addressed farewell gets the one fixed goodbye, never an ack; an un-addressed
+// one in a group is silent (the named group farewell has its own scenario).
 func simChitChatScenarios() []simRun {
 	phrases := []struct {
 		text    string

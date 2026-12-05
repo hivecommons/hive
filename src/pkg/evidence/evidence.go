@@ -75,6 +75,9 @@ type Bundle struct {
 	IssueReopens     []IssueReopen     `json:"issue_reopens,omitempty"`
 	IssueClosures    []IssueClosure    `json:"issue_closures,omitempty"`
 	Shadow           *Shadow           `json:"shadow,omitempty"`
+	// ComplexityDelta is the advisory complexity and static-warning change
+	// over the PR's touched Go files at this head; nil when not measured.
+	ComplexityDelta *ComplexityDelta `json:"complexity_delta,omitempty"`
 	// ControlWindow is the prospectively assigned dispatch arm at PR open
 	// time: on = Hive dispatch enabled, off = scheduled control window.
 	// Empty means unassigned/unknown, never an inferred on-arm observation.
@@ -87,6 +90,31 @@ type Bundle struct {
 	Signed        bool      `json:"signed"`
 	Hash          string    `json:"hash,omitempty"`
 	Signature     string    `json:"signature,omitempty"`
+}
+
+// ComplexityDelta is the base-to-head change in cyclomatic complexity and
+// static warnings over the Go files a PR touches (hivecommons/hive#21516),
+// as pkg/evidence/complexity computes it (complexity.Delta has the same JSON
+// shape). Advisory only: nothing gates on it. WarningsDelta is nil when no
+// static analyzer ran.
+type ComplexityDelta struct {
+	Threshold           int                  `json:"threshold"`
+	Files               int                  `json:"files"`
+	Truncated           bool                 `json:"truncated,omitempty"`
+	BaseMaxCyclo        int                  `json:"base_max_cyclomatic"`
+	HeadMaxCyclo        int                  `json:"head_max_cyclomatic"`
+	MaxCycloDelta       int                  `json:"max_cyclomatic_delta"`
+	OverThresholdDelta  int                  `json:"functions_over_threshold_delta"`
+	WarningsDelta       *int                 `json:"static_warnings_delta,omitempty"`
+	WarningsDeltaByTool map[string]int       `json:"static_warnings_delta_by_tool,omitempty"`
+	Crossed             []ComplexityFunction `json:"crossed_threshold,omitempty"`
+}
+
+// ComplexityFunction is one function's cyclomatic complexity.
+type ComplexityFunction struct {
+	File  string `json:"file"`
+	Name  string `json:"name"`
+	Cyclo int    `json:"cyclomatic"`
 }
 
 // Author identifies the PR author. Kind is one of human, agent or bot. For

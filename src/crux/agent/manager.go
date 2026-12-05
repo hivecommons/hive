@@ -800,6 +800,11 @@ type Manager struct {
 	oomKillFilesOverride []string
 	sandboxConfig        config.AgentSandboxConfig
 	sandboxLauncher      sandbox.Launcher
+	// sandboxActive counts sandbox kicks whose workspace currently exists.
+	// Guarded by m.mu. It drives agent_sandbox.max_concurrent: a kick that
+	// would exceed the cap is queued instead of stacking another tree on
+	// /data (hivecommons/hive#21499).
+	sandboxActive int
 	// sandboxJobLauncherFactory builds the Kubernetes Job launcher for an
 	// agent on sandbox.runtime: job (#6311). Nil means the real in-cluster
 	// launcher; tests inject a fake through setSandboxJobLauncherFactoryForTest.
