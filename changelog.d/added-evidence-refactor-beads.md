@@ -1,0 +1,1 @@
+- Added opt-in quality-lane refactor beads for complexity regressions, with a configurable per-repository weekly limit.

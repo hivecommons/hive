@@ -829,6 +829,9 @@ func runEvalCycle(
 		runHotspotAdvisor(ctx, cfg, ghClient, githubPRView(cfg, actionable), logger)
 	}
 
+	// Revisit snapshot pairs so an enabled-later or failed filing is retried.
+	runRefactorFiler(ctx, cfg, beadStores, logger)
+
 	if !budgetDecision.SkipUnstick {
 		enforceSHAHoldForCycle(ctx, cfg, ghClient, logger)
 		runHardSuppressReconcile(ctx, cfg, ghClient, logger)

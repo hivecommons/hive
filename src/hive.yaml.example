@@ -236,6 +236,13 @@ project:
 #       pr_labels: [bug, security]     # empty = all merged PRs
 #       max_issues_per_run: 5          # omit = no cap
 #       label: upstream/port           # default upstream/port
+# Optional advisory refactor beads from monthly complexity regressions.
+# Disabled by default; requires the quality agent and its bead store.
+# evidence:
+#   refactor:
+#     enabled: false
+#     weekly_cap: 3          # maximum new beads per repository per UTC week
+
 
 ioscan:
   enabled: true                           # default: true; scans untrusted text before agent kicks
@@ -1514,3 +1521,9 @@ data:
 #       enabled: false
 #       listen_addr: ":18446"                                   # required when enabled; no default
 #       endpoint: https://hive-inference.hive-system.svc:18446  # how Job pods reach hive; required when enabled
+
+# Optional quality-lane work from monthly complexity regressions.
+# evidence:
+#   refactor:
+#     enabled: false
+#     weekly_cap: 3  # maximum new beads per repository per week
