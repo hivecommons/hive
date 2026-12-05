@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	gh "github.com/google/go-github/v72/github"
 )
 
 // projectbluefin/chairlift#963, 2026-12-04 (hivecommons/hive#21529): a
@@ -25,6 +27,7 @@ func TestNativeQueuePersonEnqueuedHeadRejectedIsNotRequeuedAfterPromotion(t *tes
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, f, pr, claim := nativeQueueEngine()
+			pr.Head = &gh.PullRequestBranch{SHA: gh.Ptr("sha7")}
 			enableNativeQueue(c, NativeMergeQueuePolicy{Enabled: true, SkipCurrentBaseGate: true})
 			// A person queued the head while the PR was still theirs to
 			// merge; no hive lane looked at it.
