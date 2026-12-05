@@ -35,12 +35,15 @@
           merged: e.merged || 0,
           open: e.open || 0,
           closed_unmerged: e.closed_unmerged || 0,
+          // e.rework adds the worst values, follow-up commits and median
+          // merge the rework table shows (#21616); older servers lack it.
           rework: {
             sample_prs: e.sample_prs || 0,
             first_pass_merged: e.first_pass_merged || 0,
             first_pass_merge_rate: e.first_pass_merge_rate || 0,
             avg_review_rounds: e.avg_review_rounds || 0,
             avg_fix_attempts: e.avg_fix_attempts || 0,
+            ...(e.rework || {}),
           },
           effectiveness: e.effectiveness || {},
         }));

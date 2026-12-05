@@ -173,9 +173,10 @@ function reworkHarness(stored = {}) {
   vm.createContext(sandbox);
   vm.runInContext([
     columns[0],
-    ...['loadGovernorPRModelReworkSort', 'setGovernorPRModelReworkSort', 'governorPRModelReworkValues', 'governorPRModelReworkRows', 'governorPRModelReworkHeadHtml', 'governorPRModelReworkTableHtml'].map(extractFunction),
+    'let govPRModelsSplitEffort = false;',
+    ...['loadGovernorPRModelReworkSort', 'setGovernorPRModelReworkSort', 'governorPRModelReworkValues', 'governorPRModelReworkUnranked', 'governorPRModelReworkRows', 'governorPRModelReworkHeadHtml', 'governorPRModelReworkTableHtml', 'governorPRModelEffortRows', 'governorPRModelUnattributed'].map(extractFunction),
     'let govPRModelReworkSort = loadGovernorPRModelReworkSort();',
-    'this.api = { sort: setGovernorPRModelReworkSort, rows: governorPRModelReworkRows, table: governorPRModelReworkTableHtml };',
+    'this.api = { sort: setGovernorPRModelReworkSort, rows: governorPRModelReworkRows, table: governorPRModelReworkTableHtml, split: on => { govPRModelsSplitEffort = on; } };',
   ].join('\n'), sandbox);
   return sandbox.api;
 }
@@ -268,4 +269,61 @@ test('Split by effort gives each (model, effort) pair its own row, rank and numb
 
   api.toggle();
   assert.equal(stored['hive-gov-pr-models-split-effort'], '0');
+});
+
+test('PRs by model rework table follows split by effort and the minimum sample rule of the model rows (#21616)', () => {
+  const api = reworkHarness();
+  const eff = (rank, extra = {}) => ({ rank, eligible: !!rank, ...extra });
+  const data = {
+    min_merged_prs: 5,
+    min_runs: 3,
+    buckets: [
+      {
+        model: 'claude-opus-5.5', backend: 'claude', effectiveness: eff(1),
+        rework: { sample_prs: 13, avg_fix_attempts: 0.5, worst_fix_attempts: 3 },
+        efforts: [
+          { effort: 'high', prs: 10, merged: 10, sample_prs: 10, avg_fix_attempts: 0.2, effectiveness: eff(1),
+            rework: { sample_prs: 10, avg_fix_attempts: 0.2, worst_fix_attempts: 1, avg_follow_up_commits: 0.4, median_time_to_merge_minutes: 30 } },
+          { effort: 'medium', prs: 3, merged: 3, sample_prs: 3, avg_fix_attempts: 1.5, effectiveness: eff(0),
+            rework: { sample_prs: 3, avg_fix_attempts: 1.5, worst_fix_attempts: 3, median_time_to_merge_minutes: 90 } },
+          { effort: 'unknown', prs: 1, merged: 0, sample_prs: 0, effectiveness: eff(0) },
+        ],
+      },
+      { model: 'gpt-6.1-terra', backend: 'omp', effectiveness: eff(0), rework: { sample_prs: 4, avg_fix_attempts: 2, worst_fix_attempts: 4 } },
+      { model: 'minimax-m3.1', backend: 'pi', effectiveness: eff(2), rework: { sample_prs: 9, avg_fix_attempts: 1, worst_fix_attempts: 2 } },
+    ],
+  };
+  const keys = () => Array.from(api.rows(data), r => `${r.model}${r.effort ? '@' + r.effort : ''}`);
+
+  // Split off: one row per model; the unranked gpt row sorts after ranked rows
+  // although its fix attempts are the highest.
+  api.sort('fix_attempts');
+  assert.deepEqual(keys(), ['minimax-m3.1', 'claude-opus-5.5', 'gpt-6.1-terra']);
+  api.sort('fix_attempts');
+  assert.deepEqual(keys(), ['claude-opus-5.5', 'minimax-m3.1', 'gpt-6.1-terra'], 'unranked rows stay after ranked rows in either direction');
+
+  // Split on: the same toggle as the model rows gives one row per (model, effort).
+  api.split(true);
+  try {
+    assert.deepEqual(keys(), ['claude-opus-5.5@high', 'minimax-m3.1', 'claude-opus-5.5@medium', 'gpt-6.1-terra', 'claude-opus-5.5@unknown']);
+    const high = api.rows(data).find(r => r.effort === 'high');
+    assert.equal(high.rework.worst_fix_attempts, 1, 'effort row uses its own worst value');
+    assert.equal(high.rework.median_time_to_merge_minutes, 30, 'effort row uses its own median merge');
+
+    const html = api.table(data);
+    assert.match(html, /Rework by model and effort/);
+    assert.match(html, /keeps its own sort/);
+    assert.match(html, /fewer than 5 merged PRs or 3 runs/);
+    const row = name => new RegExp(`<tr[^>]*>\\s*<td>claude-opus-5\\.5<span class="gov-pr-model-effort"[^>]*>${name}</span>[\\s\\S]*?</tr>`).exec(html)?.[0] || '';
+    const highRow = row('high'), mediumRow = row('medium');
+    assert.ok(highRow.startsWith('<tr>'), highRow);
+    assert.ok(!highRow.includes('low sample'), 'ranked pair is not marked');
+    assert.match(highRow, /<td>0\.2 \/ 1<\/td>/, 'fix attempts average / worst for the pair');
+    assert.match(highRow, /<td>30m<\/td>/, 'median merge for the pair');
+    assert.ok(mediumRow.startsWith('<tr class="gov-pr-model-rework-unranked">'), mediumRow);
+    assert.match(mediumRow, />low sample<\/span>/, 'pair under the minimum is marked');
+    assert.match(mediumRow, /<td>1\.5 \/ 3<\/td>/);
+  } finally {
+    api.split(false);
+  }
 });

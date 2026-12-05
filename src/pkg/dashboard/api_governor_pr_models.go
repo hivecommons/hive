@@ -158,13 +158,17 @@ type governorPRModelSource struct {
 
 // governorPRModelEffort is one effort= value within a bucket. Effectiveness
 // ranks the (model, effort) pair on its own, with run stats from run records
-// at that effort, under the same sample rule as the bucket (#21605).
+// at that effort, under the same sample rule as the bucket (#21605). Rework
+// carries the full rework figures for the pair (worst values, follow-up
+// commits, median merge), so the split rework table matches the bucket's
+// (#21616).
 type governorPRModelEffort struct {
 	Effort string `json:"effort"`
 	PRs    int    `json:"prs"`
 	Merged int    `json:"merged"`
 	governorPRModelSliceStats
 	Effectiveness *governorPRModelEffectiveness `json:"effectiveness,omitempty"`
+	Rework        *governorPRModelRework        `json:"rework,omitempty"`
 }
 
 // governorPRModelSliceStats are the outcome and rework figures shared by a
@@ -500,7 +504,8 @@ func governorPRModelEffortKey(effort string) string {
 func finishGovernorPRModelEfforts(m map[string]*governorPRModelSliceState) []governorPRModelEffort {
 	out := make([]governorPRModelEffort, 0, len(m))
 	for effort, st := range m {
-		out = append(out, governorPRModelEffort{Effort: effort, PRs: st.prs, Merged: st.merged, governorPRModelSliceStats: st.finish()})
+		rework := st.rework.finish()
+		out = append(out, governorPRModelEffort{Effort: effort, PRs: st.prs, Merged: st.merged, governorPRModelSliceStats: st.finish(), Rework: &rework})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].PRs != out[j].PRs {

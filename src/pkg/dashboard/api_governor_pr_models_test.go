@@ -260,9 +260,23 @@ func TestAggregateGovernorPRModelsPerSourceAndEffortRework(t *testing.T) {
 	if len(b.Efforts) != len(want) {
 		t.Fatalf("efforts = %+v, want %+v", b.Efforts, want)
 	}
+	// Each effort also carries the full rework figures (#21616).
+	wantRework := []governorPRModelRework{
+		{SamplePRs: 2, FirstPassMerged: 1, WorstReviewRounds: 1, WorstFixAttempts: 1},
+		{SamplePRs: 1, WorstReviewRounds: 2, WorstFixAttempts: 2},
+		{},
+	}
 	for i := range want {
-		if b.Efforts[i] != want[i] {
-			t.Fatalf("efforts[%d] = %+v, want %+v", i, b.Efforts[i], want[i])
+		got := b.Efforts[i]
+		rw := got.Rework
+		got.Rework = nil
+		if got != want[i] {
+			t.Fatalf("efforts[%d] = %+v, want %+v", i, got, want[i])
+		}
+		if rw == nil || rw.SamplePRs != wantRework[i].SamplePRs || rw.FirstPassMerged != wantRework[i].FirstPassMerged ||
+			rw.WorstReviewRounds != wantRework[i].WorstReviewRounds || rw.WorstFixAttempts != wantRework[i].WorstFixAttempts ||
+			rw.AvgFixAttempts != want[i].AvgFixAttempts {
+			t.Fatalf("efforts[%d].rework = %+v, want %+v", i, rw, wantRework[i])
 		}
 	}
 

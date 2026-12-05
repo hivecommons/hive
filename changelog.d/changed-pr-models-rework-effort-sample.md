@@ -1,0 +1,1 @@
+- Governor PRs by model: the rework table now follows the split by effort toggle and the minimum sample rule of the model rows, so both tables list the same rows; rows the card does not rank are marked and sort after ranked rows, and each `efforts[]` entry of `/api/governor/pr-models` gains a `rework` object ([#21616](https://github.com/hivecommons/hive/issues/21616)).

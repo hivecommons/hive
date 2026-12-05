@@ -236,6 +236,8 @@
     }
     // Rework table sort. It is separate from the sort on the model rows above
     // and is remembered per viewer. An empty key keeps the server's order.
+    // The split by effort toggle and the minimum sample rule are shared with
+    // the model rows, so both tables list the same rows (#21616).
     const GOV_PR_REWORK_COLUMNS = [
       ['model', 'Model'],
       ['first_pass', 'First-pass'],
@@ -286,16 +288,26 @@
       }
     }
 
-    // Rows with sample 0 go last in both directions, then rows with no value.
+    // The model rows' sample rule (#21606): a row under the minimum merged PRs
+    // or runs, or with no model recorded, is listed but not ranked. Older
+    // servers send no effectiveness, so nothing is marked.
+    function governorPRModelReworkUnranked(b) {
+      const eff = b?.effectiveness;
+      return !!eff && 'eligible' in eff && !eff.eligible;
+    }
+
+    // Ranked rows first, then unranked rows, then rows with sample 0, in both
+    // directions; within a group, rows with no value go last.
     function governorPRModelReworkRows(data) {
-      const rows = [...(data?.buckets || [])];
+      const rows = govPRModelsSplitEffort ? governorPRModelEffortRows(data?.buckets) : [...(data?.buckets || [])];
       const { key, dir } = govPRModelReworkSort;
       if (!GOV_PR_REWORK_COLUMNS.some(([k]) => k === key)) return rows;
       const sign = dir === 'asc' ? 1 : -1;
-      const byName = (a, b) => String(a.model || 'unknown').localeCompare(String(b.model || 'unknown')) || String(a.backend || '').localeCompare(String(b.backend || ''));
+      const byName = (a, b) => String(a.model || 'unknown').localeCompare(String(b.model || 'unknown')) || String(a.backend || '').localeCompare(String(b.backend || '')) || String(a.effort || '').localeCompare(String(b.effort || ''));
+      const group = r => (!r.rework?.sample_prs ? 2 : governorPRModelReworkUnranked(r) ? 1 : 0);
       return rows.sort((a, b) => {
-        const aEmpty = !a.rework?.sample_prs, bEmpty = !b.rework?.sample_prs;
-        if (aEmpty !== bEmpty) return aEmpty ? 1 : -1;
+        const ag = group(a), bg = group(b);
+        if (ag !== bg) return ag - bg;
         if (key === 'model') return sign * byName(a, b);
         const av = governorPRModelReworkValues(a, key), bv = governorPRModelReworkValues(b, key);
         if ((av === null) !== (bv === null)) return av === null ? 1 : -1;
@@ -316,15 +328,24 @@
     }
 
     function governorPRModelReworkTableHtml(data) {
-      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Rework by model. Click a column to sort. This table keeps its own sort: the controls for the model rows above do not change it. Rows with sample 0 stay last.</div>
-      <table class="gov-pr-model-table" aria-label="PR rework by model">
+      const minRuns = data?.min_runs || 0;
+      const minimum = `${data?.min_merged_prs || 5} merged PRs${minRuns ? ` or ${minRuns} runs` : ''}`;
+      const split = govPRModelsSplitEffort ? ' Split by effort applies here too: one row per model and effort.' : '';
+      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Rework by ${govPRModelsSplitEffort ? 'model and effort' : 'model'}. Click a column to sort. This table keeps its own sort: the rank and PR count controls for the model rows above do not change it.${split} Rows the model rows do not rank (fewer than ${minimum}, or no model recorded) are marked and sort after ranked rows; rows with sample 0 stay last.</div>
+      <table class="gov-pr-model-table" aria-label="PR rework by ${govPRModelsSplitEffort ? 'model and effort' : 'model'}">
         <thead><tr>${GOV_PR_REWORK_COLUMNS.map(governorPRModelReworkHeadHtml).join('')}</tr></thead>
         <tbody>${governorPRModelReworkRows(data).map(b => {
           const rw = b.rework || {};
           // Sample 0 means nothing was measured: show a dash, not a zero.
           const measured = value => rw.sample_prs ? value() : '—';
-          return `<tr>
-            <td>${escapeHtml(b.model || 'unknown')}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
+          const effortChip = b.effort ? `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded">${escapeHtml(b.effort)}</span>` : '';
+          const unranked = governorPRModelReworkUnranked(b);
+          const unrankedChip = !unranked ? ''
+            : governorPRModelUnattributed(b)
+              ? '<span class="gov-pr-model-effort gov-pr-model-unranked" title="No model recorded on these PRs; listed but not ranked">unattributed</span>'
+              : `<span class="gov-pr-model-effort gov-pr-model-unranked" title="Unranked: fewer than ${escapeHtml(minimum)}">low sample</span>`;
+          return `<tr${unranked ? ' class="gov-pr-model-rework-unranked"' : ''}>
+            <td>${escapeHtml(b.model || 'unknown')}${effortChip}${unrankedChip}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
             <td>${measured(() => `${((rw.first_pass_merge_rate || 0) * 100).toFixed(0)}%`)}</td>
             <td>${measured(() => `${(rw.avg_review_rounds || 0).toFixed(1)} / ${rw.worst_review_rounds || 0}`)}</td>
             <td>${measured(() => `${(rw.avg_fix_attempts || 0).toFixed(1)} / ${rw.worst_fix_attempts || 0}`)}</td>
