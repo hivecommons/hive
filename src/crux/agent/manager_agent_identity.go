@@ -40,6 +40,10 @@ const agentIdentityTimeout = 30 * time.Second
 // useradd accepts there are allowed.
 var agentIdentityNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,26}$`)
 
+// agentIdentityReservedName would map to hive-launch, the image's group that
+// gates the setuid-root su-exec helper (see the Dockerfile).
+const agentIdentityReservedName = "launch"
+
 // Seams for tests: the root runner, the token cache dir and the probe.
 var (
 	agentIdentityPrivRun  privRunFunc = execUserSessionPriv
@@ -52,6 +56,8 @@ var (
 // token cache pre-creation). Unlike the boot path it never deletes or renumbers
 // an existing user: a UID or name that already belongs to someone else is an
 // error, so the launch fails closed rather than touching another identity.
+// An existing hive-<name> group is adopted only if it is private to this agent:
+// no other member and no other account's primary group.
 //
 // $1 agent name, $2 agent uid, $3 owner uid for the cache (the hive's own),
 // $4 token cache path.
@@ -61,6 +67,18 @@ u="hive-$name"
 holder="$(getent passwd "$uid" | cut -d: -f1 || true)"
 if [ -n "$holder" ] && [ "$holder" != "$u" ]; then
   echo "uid $uid already belongs to $holder" >&2; exit 1
+fi
+if entry="$(getent group "$u")"; then
+  gid="$(printf '%s\n' "$entry" | cut -d: -f3)"
+  members="$(printf '%s\n' "$entry" | cut -d: -f4)"
+  if [ -n "$members" ] && [ "$members" != "$u" ]; then
+    echo "group $u is not private: members $members" >&2; exit 1
+  fi
+  accounts="$(getent passwd)"
+  others="$(printf '%s\n' "$accounts" | awk -F: -v g="$gid" -v u="$u" '$4 == g && $1 != u {print $1}')"
+  if [ -n "$others" ]; then
+    echo "group $u is the primary group of $others" >&2; exit 1
+  fi
 fi
 if id -u "$u" >/dev/null 2>&1; then
   cur="$(id -u "$u")"
@@ -92,6 +110,11 @@ func (m *Manager) agentIdentityRequired(agent *AgentProcess) bool {
 func (m *Manager) ensureAgentIdentity(ctx context.Context, agent *AgentProcess) error {
 	if !m.agentIdentityRequired(agent) {
 		return nil
+	}
+	// Checked before the probe: a hive-launch user that already looks complete
+	// must not launch either.
+	if agent.Name == agentIdentityReservedName {
+		return fmt.Errorf("agent %s cannot launch: the name is reserved because hive-%s is a system group; rename the agent", agent.Name, agent.Name)
 	}
 	cachePath := crux.AgentTokenCachePath(agentIdentityCacheDir, agent.Name)
 	owner := os.Getuid()

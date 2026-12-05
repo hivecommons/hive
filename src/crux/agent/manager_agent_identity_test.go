@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -159,5 +161,59 @@ func TestAgentIdentityScriptNeverRemovesUsers(t *testing.T) {
 		if strings.Contains(agentIdentityProvisionScript, forbidden) {
 			t.Fatalf("runtime provisioning script contains %q; it must only add the agent's own identity", forbidden)
 		}
+	}
+}
+
+func TestEnsureAgentIdentityRejectsReservedName(t *testing.T) {
+	for _, provisioned := range []bool{false, true} {
+		f := &identityFakes{provisioned: provisioned}
+		installIdentityFakes(t, f)
+		m, agent := identityTestManager(t, "launch", true)
+
+		if err := m.ensureAgentIdentity(context.Background(), agent); err == nil {
+			t.Fatalf("ensureAgentIdentity() accepted reserved name (provisioned=%v)", provisioned)
+		}
+		if len(f.runs) != 0 {
+			t.Fatalf("root helper ran for a reserved name: %q", f.runs)
+		}
+	}
+}
+
+// Runs the real script against stubbed system tools.
+func TestAgentIdentityScriptAdoptsOnlyPrivateGroup(t *testing.T) {
+	cases := []struct {
+		name, group, passwd string
+		ok                  bool
+	}{
+		{"no members", "hive-x:x:900:", "", true},
+		{"only the agent", "hive-x:x:900:hive-x", "", true},
+		{"other member", "hive-x:x:900:dev", "", false},
+		{"agent and other member", "hive-x:x:900:hive-x,dev", "", false},
+		{"another primary group", "hive-x:x:900:", "svc:x:50:900::/:/bin/sh", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			log := filepath.Join(bin, "mutations")
+			stub := func(name, body string) {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stub("getent", `case "$1:${2-}" in group:*) echo "$FAKE_GROUP";; passwd:) echo "$FAKE_PASSWD";; *) exit 2;; esac`)
+			stub("id", "exit 1")
+			for _, c := range []string{"useradd", "groupadd", "usermod", "chown", "chmod"} {
+				stub(c, "echo "+c+` >> "$FAKE_LOG"`)
+			}
+			cmd := exec.Command("sh", "-c", agentIdentityProvisionScript, "sh", "x", "2000", "1001", filepath.Join(bin, "cache"))
+			cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "FAKE_GROUP=" + tc.group, "FAKE_PASSWD=" + tc.passwd, "FAKE_LOG=" + log}
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.ok {
+				t.Fatalf("script error = %v (%s), want success=%v", err, out, tc.ok)
+			}
+			if _, statErr := os.Stat(log); !tc.ok && !os.IsNotExist(statErr) {
+				t.Fatal("script changed the system before refusing the group")
+			}
+		})
 	}
 }
