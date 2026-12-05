@@ -1,0 +1,1 @@
+- Fixed intermittent OpenCode model discovery failures caused by concurrent probes.
