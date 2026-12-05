@@ -176,11 +176,11 @@ func TestACMMRecommend_ToolSignsNameOtherToolCriteria(t *testing.T) {
 // The facts come from the evaluation's directory cache and the config, with
 // no API call: listings become paths, the tree slot becomes Tree.
 func TestACMMRecommendFactsFor(t *testing.T) {
-	cfg := &config.Config{Agents: map[string]config.AgentConfig{
+	cfg := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{
 		"scanner": {Enabled: true},
 		"quality": {Enabled: true},
 		"paused":  {Enabled: false},
-	}}
+	}}}
 	cfg.AutoMerge.NativeMergeQueue = config.NativeMergeQueueAutoMergeConfig{Enabled: true, Repos: []string{"o/queued"}}
 	dirCache := map[string]map[string]bool{
 		"":                  {"AGENTS.md": true, ".claude": true, ".claude/": true},
