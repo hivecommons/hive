@@ -11,9 +11,15 @@ import (
 
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/forgestate"
+	"github.com/hivecommons/hive/pkg/gfi"
 )
 
 var ErrReporterConfirmationRequired = errors.New("reporter confirmation required before closing human-filed bug issue")
+
+// ErrClosesOnNextRun is returned by CloseIssue for a self-closing workflow
+// issue (gfi.ClosesOnNextRun) unless the caller set
+// IssueCloseOptions.AllowTrackingIssue.
+var ErrClosesOnNextRun = errors.New("a bot or App opened this issue with the <!-- hive:closes-on-next-run --> marker; its workflow closes it after the next run passes, so the hive does not close it")
 
 type IssueCloseOptions struct {
 	OverrideReason          string
@@ -22,9 +28,10 @@ type IssueCloseOptions struct {
 	// "not_planned"). Empty leaves GitHub's default.
 	StateReason string
 	// AllowTrackingIssue lets an explicit human decision close a
-	// tracking/archive issue (hivecommons/hive#14613). Every automated
+	// tracking/archive issue (hivecommons/hive#14613) or a self-closing
+	// workflow issue (ErrClosesOnNextRun). Every automated
 	// path (close-on-merge, already-done, stale and advisory sweeps) leaves
-	// it unset and gets ErrTrackingIssue instead.
+	// it unset and gets ErrTrackingIssue (or ErrClosesOnNextRun) instead.
 	AllowTrackingIssue bool
 }
 
@@ -76,6 +83,14 @@ func (c *Client) closeIssue(ctx context.Context, repo string, number int, opts I
 		c.logger.Info("issue close refused: tracking/archive issue",
 			"repo", owner+"/"+repoName, "issue", number, "why", why)
 		return false, fmt.Errorf("closing issue %s/%s#%d: %w", owner, repoName, number, ErrTrackingIssue)
+	}
+	// A self-closing workflow issue is closed by the repository's own
+	// workflow after its next passing run, never by the hive
+	// (hivecommons/hive#21670). An explicit human close still may.
+	if !isPR && !opts.AllowTrackingIssue && gfi.ClosesOnNextRun(safeGetLogin(issue.GetUser()), issue.GetBody()) {
+		c.logger.Info("issue close refused: its workflow closes it after the next run passes",
+			"repo", owner+"/"+repoName, "issue", number)
+		return false, fmt.Errorf("closing issue %s/%s#%d: %w", owner, repoName, number, ErrClosesOnNextRun)
 	}
 	reason := c.reporterConfirmationCloseGateReason(issue)
 	overrideReason := strings.TrimSpace(opts.OverrideReason)

@@ -488,6 +488,7 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 			labels := stringSliceFromAny(issue["labels"])
 			issueClaim, claimed := h.claimFromIssueMap(issue, time.Now())
 			reporter, reporterHuman, reporterAssociation := reporterFieldsFromIssueMap(issue)
+			closesOnNextRun, authorCommentedAt := closesOnNextRunFromIssueMap(issue)
 			decision := h.evaluateContributorNeutralAdmission(sweep, contributorAdmissionCandidate{
 				repoFull:   repo.Full,
 				repoName:   repo.Name,
@@ -505,6 +506,8 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 				author:            reporter,
 				authorIsHuman:     reporterHuman,
 				authorAssociation: reporterAssociation,
+				closesOnNextRun:   closesOnNextRun,
+				authorCommentedAt: authorCommentedAt,
 			})
 			if !decision.admitted {
 				// #4246 retained the convergence Decision behind this refusal

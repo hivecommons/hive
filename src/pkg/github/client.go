@@ -26,6 +26,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/effects"
 	"github.com/hivecommons/hive/pkg/forgestate"
+	"github.com/hivecommons/hive/pkg/gfi"
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/issueclaim"
 	"github.com/hivecommons/hive/pkg/prgate"
@@ -1174,6 +1175,17 @@ type Issue struct {
 	// starvation guard (hivecommons/hive#13579). It names the reason; the
 	// issue stays actionable and hive agents may claim it.
 	ClaimAdvisory string `json:"claim_advisory,omitempty"`
+	// ClosesOnNextRun is set when a bot or GitHub App account opened the
+	// issue and its body carries gfi.ClosesOnNextRunMarker: the repository's
+	// own workflow closes it after its next passing run
+	// (hivecommons/hive#21670). Once a merged fix claims it, the issue waits
+	// on that run (ClosesOnNextRunWaits).
+	ClosesOnNextRun bool `json:"closes_on_next_run,omitempty"`
+	// AuthorCommentedAt is when the issue's own author last commented,
+	// read only for a ClosesOnNextRun issue. A comment after the fix merged
+	// is the workflow saying the run failed again, so the issue is work
+	// again. Zero when there is none or it could not be read.
+	AuthorCommentedAt time.Time `json:"author_commented_at,omitzero"`
 }
 
 // IssueDependency is the transport form of a source-aware work dependency.
@@ -2448,6 +2460,12 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			}
 		}
 
+		closesOnNextRun := gfi.ClosesOnNextRun(safeGetLogin(issue.GetUser()), issue.GetBody())
+		var authorCommentedAt time.Time
+		if closesOnNextRun {
+			authorCommentedAt = c.latestAuthorCommentAt(ctx, owner, repoName, issue, personCommentBudget)
+		}
+
 		breakdown.Actionable++
 		actionable = append(actionable, Issue{
 			Repo:              repo,
@@ -2472,6 +2490,8 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			DependsOn:         dependsOn,
 
 			ReporterConfirmationGate: c.reporterConfirmationGateApplies(issue),
+			ClosesOnNextRun:          closesOnNextRun,
+			AuthorCommentedAt:        authorCommentedAt,
 		})
 	}
 	dropMutualBlocks(actionable, c.logger)
