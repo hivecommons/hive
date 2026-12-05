@@ -1955,6 +1955,11 @@ type GovernorConfig struct {
 	// "Webhook-driven CI failure reaction".
 	CIFailureWebhookKick   *bool `yaml:"ci_failure_webhook_kick,omitempty"`
 	CIFailureKickCooldownS int   `yaml:"ci_failure_kick_cooldown_s,omitempty"`
+	// MaxOpenHivePRs (hivecommons/hive#21371) withholds the governor kicks of
+	// non-reviewer agents while the open hive-authored PR count is at or above
+	// it, so filing converges on the review lane's merge rate. 0 or unset
+	// (the default) turns the gate off.
+	MaxOpenHivePRs int `yaml:"max_open_hive_prs,omitempty" json:"max_open_hive_prs,omitempty"`
 	// ReleaseFeeds is the release-feed watcher (hivecommons/hive#18494): per
 	// agent, the upstream feeds whose new versions kick that agent with a
 	// ${NEW_RELEASES} block. Nil (the default) means off. See
@@ -4109,6 +4114,10 @@ type GitHubConfig struct {
 	// APIURL is the GitHub API base URL. Defaults to DefaultGitHubAPIURL.
 	// For GitHub Enterprise, set to e.g. "https://github.ibm.com/api/v3".
 	APIURL string `yaml:"api_url"`
+	// UnreachableThreshold is how many consecutive failed governor ticks mark
+	// GitHub unreachable on the dashboard. Zero uses the default (3);
+	// HIVE_GITHUB_UNREACHABLE_THRESHOLD overrides it.
+	UnreachableThreshold int `yaml:"unreachable_threshold,omitempty" json:"unreachable_threshold,omitempty"`
 	// APIReserve is the core REST quota floor where Hive sheds optional work.
 	APIReserve int `yaml:"api_reserve,omitempty"`
 	// APICritical is the lower core REST quota floor where Hive enters critical mode.

@@ -44,7 +44,7 @@ const sandboxPreflightBodyKey = "sandboxPreflight"
 const sandboxSetupBodyKey = "sandboxSetup"
 
 // sandboxEditKeys are the body keys that change an agent's sandbox block.
-var sandboxEditKeys = []string{"sandboxImage", "sandboxRuntime", sandboxJobBodyKey, sandboxPreflightBodyKey, sandboxSetupBodyKey}
+var sandboxEditKeys = []string{"sandboxImage", "sandboxRuntime", "sandboxTimeoutS", sandboxJobBodyKey, sandboxPreflightBodyKey, sandboxSetupBodyKey}
 
 // secretNameRE is a Kubernetes object name (DNS-1123 subdomain). env_from_secrets
 // holds names only, so anything else, a KEY=value pair most of all, is refused.
@@ -79,6 +79,10 @@ func agentSandboxFieldsView(a config.AgentConfig, global config.AgentSandboxConf
 		"sandboxRuntime":          own.Runtime,
 		"sandboxImageEffective":   a.SandboxImage(global),
 		"sandboxRuntimeEffective": a.SandboxRuntime(global),
+		// sandbox.timeout_s: the agent's own run deadline (0 inherits) and the
+		// value actually in effect, default included (#21425).
+		"sandboxTimeoutS":         own.TimeoutS,
+		"sandboxTimeoutEffective": a.EffectiveSandboxTimeoutS(global),
 		"sandboxJob": map[string]interface{}{
 			"workspaceClaim":      job.WorkspaceClaim,
 			"workspaceClaimMount": job.WorkspaceClaimMount,
@@ -131,6 +135,16 @@ func applySandboxEdits(agentCfg *config.AgentConfig, body map[string]interface{}
 				config.SandboxRuntimePodman, config.SandboxRuntimeJob, config.SandboxRuntimeOpenShell, config.SandboxRuntimeSubstrate)
 		}
 		next.Runtime = rt
+	}
+	if v, ok := body["sandboxTimeoutS"]; ok {
+		n, isNum := v.(float64)
+		if !isNum || n != float64(int(n)) {
+			return fmt.Errorf("sandbox.timeout_s must be a whole number of seconds")
+		}
+		if err := config.ValidateSandboxTimeoutS(int(n)); err != nil {
+			return fmt.Errorf("sandbox.%w", err)
+		}
+		next.TimeoutS = int(n)
 	}
 	if v, ok := body[sandboxJobBodyKey]; ok {
 		m, isObj := v.(map[string]interface{})

@@ -154,9 +154,19 @@ func (e *Engine) gapRecord(question string, reason GapReason, sources []SourceOu
 // so a failed answer becomes a gap. An addressed request that is not phrased
 // as a question ("tell me what hive is all about") still counts when it
 // carries a real ask; a one-word hello does not.
+//
+// A line nobody addressed to her is overheard conversation between people,
+// not a question asked of her: it is never a gap, however it reads (in a
+// multi-person meeting "Hey James, how are you?" contains a "?" but is not
+// for her). A line that is greeting, apology, farewell, acknowledgement or
+// other small talk is not a gap either, even when it was misheard as
+// addressed or carries a rhetorical question mark.
 func (e *Engine) gapWorthy(p *pending) bool {
 	if !p.addressed {
-		return e.isQuestion(p)
+		return false
+	}
+	if isSmallTalk(p.line.Text) || isSmallTalk(gapQuestion(p)) {
+		return false
 	}
 	return len(words(p.trig.Rest)) >= minQuestionWords || e.isQuestion(p)
 }

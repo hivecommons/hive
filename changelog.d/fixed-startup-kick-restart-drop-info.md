@@ -1,1 +1,0 @@
-- Stopped or restarted agents no longer log the expected "startup kick dropped: agent restarted or stopped while waiting" drop at WARN, so it stops self-reporting as `startup_kick_interrupted` (#21323).

@@ -961,6 +961,9 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 		// scrubbed here alongside the other per-row gates.
 		if h.Role != "owner" && !isAdmin {
 			result[i].Compliance = nil
+			// Betty improvement themes derive from attendee questions; same
+			// owner/admin-only gate as Compliance.
+			result[i].Improve = nil
 		}
 		// Who-has-access is shown only to owners (and admin), matching
 		// handleAccessList's rule (AccessRole, so a self-registered spoke's

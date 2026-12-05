@@ -1,0 +1,39 @@
+    // Ask Hive on a self-hosted hive with no hub link (ask_needs_hub): the Help
+    // items open this explainer instead of the panel. Kept out of ask.js, whose
+    // loader carries no innerHTML (api_ask_panel_test.go).
+    // askOpenHubSettings opens Settings at the Hub tab, where the hive is
+    // registered with the Hive Commons hub.
+    function askOpenHubSettings() {
+      const dlg = document.getElementById('ask-needs-hub-overlay');
+      if (dlg && dlg.hiveDialogClose) dlg.hiveDialogClose();
+      openConfigDialog('governor', null, 'Hub');
+    }
+
+    // askOpenOwnKeySettings opens Settings at Features, where the Ask Hive
+    // section explains the bring-your-own-key (direct mode) configuration.
+    function askOpenOwnKeySettings() {
+      const dlg = document.getElementById('ask-needs-hub-overlay');
+      if (dlg && dlg.hiveDialogClose) dlg.hiveDialogClose();
+      openConfigDialog('governor', null, 'Features', 'Ask Hive');
+    }
+
+    function askOpenNeedsHubModal() {
+      if (document.getElementById('ask-needs-hub-overlay')) return;
+      const overlay = document.createElement('div');
+      overlay.id = 'ask-needs-hub-overlay';
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      const docs = dashboardDocsHref('hub-deployment', 'registering-spokes-to-your-hub');
+      overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-needs-hub-title">
+        <div id="ask-needs-hub-title" class="hive-dialog-title">Ask Hive needs the hub</div>
+        <div class="hive-dialog-body long modal-scroll">
+          <p>To use Ask Hive, register this hive with the Hive Commons hub. Questions go through the hub, which keeps the Kapa.ai key: no key is distributed to, or stored on, this hive.</p>
+          <p class="config-help">Bringing your own Kapa.ai project? <a href="#" data-action="askOpenOwnKeySettings" data-prevent="1">Use your own key</a> (set in hive.yaml; see the Ask Hive section in Settings, Features).</p>
+        </div>
+        <div class="hive-dialog-buttons">
+          <a class="hv-btn btn-secondary hive-dialog-btn" href="${docs}" target="_blank" rel="noopener noreferrer">Read the docs</a>
+          <button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="askOpenHubSettings" data-initial-focus>Register with the hub</button>
+        </div></div>`;
+      document.body.appendChild(overlay);
+      hiveWireDialog(overlay, () => {}, undefined, '.nonexistent', null, close => close(), false);
+    }

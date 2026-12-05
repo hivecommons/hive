@@ -146,9 +146,10 @@ type Server struct {
 	nativeQueueTracker  nativeQueueTrackerRuntime
 	ask                 askRuntime // Ask AI help asker, built on first use (#19183)
 	integration         integrationRuntime
-	webhookNoSecretOnce sync.Once               // warn once per process about a missing webhook secret (#13666)
-	prGateOnce          sync.Once               // builds the PR gate on first use (#19038)
-	prGate              *github.PRGate          // nil until built, and when no GitHub client is configured
+	webhookNoSecretOnce sync.Once      // warn once per process about a missing webhook secret (#13666)
+	prGateOnce          sync.Once      // builds the PR gate on first use (#19038)
+	prGate              *github.PRGate // nil until built, and when no GitHub client is configured
+	githubReach         atomic.Pointer[github.ReachabilityTracker]
 	webhookRelaySeen    webhookRelayReplayCache // hub-relayed delivery IDs already accepted (#17911)
 
 	feedbackRefreshBackoff feedbackBackoff
@@ -861,6 +862,9 @@ type StatusPayload struct {
 	// PRGate is the PR-contents gate's state while auto_merge.pr_gate is
 	// configured for any repository (hivecommons/hive#19038); absent otherwise.
 	PRGate *github.PRGateHealth `json:"prGate,omitempty"`
+	// GitHubReachability is set only while GitHub cannot be reached for N
+	// consecutive governor ticks (egress blocked, token mint failing).
+	GitHubReachability *github.ReachabilityStatus `json:"githubReachability,omitempty"`
 	// GitHubAppInstallMissing is CONFIG TRUTH, independent of any auth probe
 	// or classification: a real App is named (app_id set, not the placeholder)
 	// but installation_id is 0. That state alone means every token is a
@@ -3151,6 +3155,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	status.GitHubAppState = s.githubAppState
 	s.githubAppMu.RUnlock()
 	status.PRGate = s.PRGateHealth()
+	status.GitHubReachability = s.githubReachabilityStatus()
 
 	// CONFIG-TRUTH OVERRIDE, applied last so no probe-derived field can veto
 	// it: a real App with installation_id 0 must light the install banner the

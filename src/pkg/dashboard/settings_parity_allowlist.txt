@@ -169,7 +169,6 @@ agents.<key>.sandbox.openshell.tolerations[].value # TODO #17645 (OpenShell runt
 agents.<key>.sandbox.openshell.workspace_claim # TODO #17645 (OpenShell runtime; Settings control pending)
 agents.<key>.sandbox.openshell.workspace_claim_mount # TODO #17645 (OpenShell runtime; Settings control pending)
 agents.<key>.sandbox.runtime # TODO #11854
-agents.<key>.sandbox.timeout_s # TODO #11854
 agents.<key>.sandbox.publish.verify[] # TODO #14999 (policy-file knob; Settings control pending)
 agents.<key>.sandbox.publish.verify_timeout_s # TODO #14999 (policy-file knob; Settings control pending)
 agents.<key>.cli_memory.auto_memory # TODO #11854
@@ -265,6 +264,9 @@ data.janitor.extra_protected_paths[] # data janitor knob set in hive.yaml (docs/
 data.janitor.extra_tmp_dirs[] # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.interval_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.log_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.node_modules_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.codex_session_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+data.janitor.idle_clone_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.orphan_agent_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.orphan_max_fraction_percent # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.size_guard_check_minutes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
@@ -274,6 +276,7 @@ data.janitor.size_guard_percent # data janitor knob set in hive.yaml (docs/data-
 data.janitor.tmp_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.transcript_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.worktree_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot owner writes (#21368)
 debug.pprof_addr # loopback-only pprof bind address, operator/debug knob, not a Settings control (#14681)
 dedupe.advisory_autoclose # advisory-checklist sweep; yaml-only (#15754)
 deployment.runtime # set via HIVE_DEPLOYMENT_RUNTIME env var or auto-detected, not a Settings control (#14072)
@@ -310,10 +313,12 @@ github.notifications.attention_pilot # opt-in attention-pilot issue status card;
 github.notifications.claim_ledger # one per-issue claim-ledger comment edited in place; yaml-only, see operator-reference (#16433)
 github.notifications.mode # quiet|normal PR notification mode; yaml-only, see operator-reference.md
 github.shared_uid_read_token # shared-UID App read-token opt-in; yaml-only, restart required (#14778)
+github.unreachable_threshold # consecutive failed ticks before the GitHub-unreachable banner; yaml/env only, see docs/env-vars.md (#21469)
 good_first_issue.exclude_labels[] # advanced scorer tuning; yaml-only (#12185)
 good_first_issue.repos[] # advanced scorer tuning; yaml-only (#12185)
 governor.first_timer_welcome.enabled # first-time contributor welcome; yaml-only
 governor.first_timer_welcome.template_path # first-time contributor welcome; yaml-only
+governor.max_open_hive_prs # open-PR backpressure limit; yaml-only
 governor.backup.key_env # TODO #11854
 governor.backup.key_file # TODO #11854
 governor.backup.key_name # TODO #11854
@@ -844,3 +849,6 @@ tokens.wire_ledger.enabled # TODO #21093 (ADR-0027 P1 observation ledger: operat
 meetings.llm.backend_fallback # config/env-only until a Settings control lands; rate-limit fallback hardening (hivecommons/hive#21249)
 meetings.llm.rate_limit_cooldown_s # see meetings.llm.backend_fallback
 meetings.persona.improve.enabled # config/env-only: turns Betty's continual-improvement loop on or off in hive.yaml or HIVE_MEETINGS_PERSONA_IMPROVE_ENABLED; its knobs are edited in Settings, Meeting attendee (#21359)
+meetings.persona.weather_slot_s # config/env-only: how long a weather question waits for its city (HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S); a per-meeting timing detail, edited in hive.yaml, not a Settings control
+meetings.persona.design_context_turns # config/env-only: how many recent turns a design conversation sees (HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS); edited in hive.yaml, not a Settings control yet
+meetings.persona.design_thread_idle_s # config/env-only: how long after a design turn the thread still counts as active (HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S); edited in hive.yaml, not a Settings control yet

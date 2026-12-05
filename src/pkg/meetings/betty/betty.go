@@ -137,9 +137,21 @@ type Settings struct {
 	// OneOnOne is the 1:1 mode (oneonone.go): auto, always or never. Empty
 	// is auto.
 	OneOnOne string
+	// WeatherSlot is how long a weather question that named no place waits
+	// for the speaker's next line to fill in the city
+	// (meetings.persona.weather_slot_s).
+	WeatherSlot time.Duration
 	// Companion marks a desktop companion meeting (the host's own mic): in
 	// auto mode it is always a 1:1.
 	Companion bool
+	// DesignTurns is how many recent substantive turns a design request
+	// sees (meetings.persona.design_context_turns).
+	DesignTurns int
+	// DesignThreadIdle is how long after a design turn the conversation
+	// still counts as the active design thread
+	// (meetings.persona.design_thread_idle_s). Past it, a later question is
+	// a new request and stale design notes are never cited.
+	DesignThreadIdle time.Duration
 }
 
 // Engine timing defaults beyond the persona config.
@@ -179,6 +191,9 @@ func SettingsFrom(p config.ResolvedMeetingsPersona) Settings {
 		RecentWindow:      DefaultRecentWindow,
 		AckDelay:          DefaultAckDelay,
 		OneOnOne:          p.OneOnOne,
+		WeatherSlot:       time.Duration(p.WeatherSlotS) * time.Second,
+		DesignTurns:       p.DesignContextTurns,
+		DesignThreadIdle:  time.Duration(p.DesignThreadIdleS) * time.Second,
 	}
 }
 
@@ -212,6 +227,21 @@ func (s Settings) withDefaults() Settings {
 	}
 	if s.RecentWindow <= 0 {
 		s.RecentWindow = d.RecentWindow
+	}
+	if s.WeatherSlot <= 0 {
+		s.WeatherSlot = d.WeatherSlot
+	}
+	if s.DesignTurns <= 0 {
+		s.DesignTurns = d.DesignTurns
+	}
+	if s.DesignTurns <= 0 {
+		s.DesignTurns = DefaultDesignContextTurns
+	}
+	if s.DesignThreadIdle <= 0 {
+		s.DesignThreadIdle = d.DesignThreadIdle
+	}
+	if s.DesignThreadIdle <= 0 {
+		s.DesignThreadIdle = DefaultDesignThreadIdle
 	}
 	return s
 }
@@ -313,6 +343,10 @@ type Engine struct {
 	// lastAnswerAt is when she last answered anything (attribution.go).
 	queueNoteAt  time.Time
 	lastAnswerAt time.Time
+	// askedBackAt is when her last non-stock reply ended with a question, so
+	// the next short, non-small-talk line is read as its answer for intent
+	// classification (signal.go turnIntent).
+	askedBackAt time.Time
 	// lastToneAt is when the last listening tone was asked for (tone.go).
 	lastToneAt time.Time
 	// roster is the meeting's current non-bot participants by name
@@ -321,6 +355,17 @@ type Engine struct {
 	roster       map[string]bool
 	oneOnOne     bool
 	modeSwitchAt time.Time
+	// weather is the pending weather question waiting for its place
+	// (direct_weather.go).
+	weather weatherSlot
+	// weatherThread is the place of the weather exchange in progress, so a
+	// follow-up ("what about the weekend") or a correction ("actually make
+	// that Carmel, New York") is answered for the same place
+	// (direct_weather.go).
+	weatherThread weatherThread
+	// design is the meeting's design conversation: its recent turns and
+	// running notes (design.go).
+	design designState
 }
 
 type timedLine struct {
@@ -655,6 +700,12 @@ func (e *Engine) emit(r Reply) bool {
 	case e.out <- r:
 		if !stockTrigger(r.Trigger) {
 			e.lastAnswerAt = e.d.Now()
+			if strings.HasSuffix(strings.TrimSpace(r.Text), "?") {
+				// She asked the person a question: the next short, non-small-talk
+				// line is its answer, part of the same question turn
+				// (signal.go turnIntent).
+				e.askedBackAt = e.d.Now()
+			}
 		}
 		return true
 	default:

@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) || meetingJoinBlocked(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -133,6 +133,10 @@ func (h *Handler) feed(r slog.Record) {
 		fleetreport.LogFedClass(msg) != fleetreport.ClassGitHubFetchTransient
 	if !ownedByClass && githubBadCredentials(r, h.attrs) {
 		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
+	if contributorFetchTimeout(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+contributorFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	class := fleetreport.ClassUnclassifiedRepeated
@@ -306,6 +310,28 @@ func unidentifiedWriterDeploymentShape(r slog.Record) bool {
 	return shape
 }
 
+// inferenceProxyUIDClaimRefused is the inference translator refusing a caller
+// at the shared proxy UID that asserts the name of an agent owning its own UID
+// (reason=proxy_uid_claims_isolated_agent). The refusal is the designed
+// defence against borrowing that agent's inference route (#18115) and the
+// caller is a misconfigured or hostile process, not a gateway defect, so
+// filing it upstream was noise (hivecommons/hive#21335). The WARN stays in
+// local logs. Other identification failures stay reportable.
+func inferenceProxyUIDClaimRefused(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != "inference request from unidentified caller refused" {
+		return false
+	}
+	claim := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "reason" {
+			return true
+		}
+		claim = a.Value.String() == "proxy_uid_claims_isolated_agent"
+		return false
+	})
+	return claim
+}
+
 // unauthorizedLoginRejected is the dashboard refusing a GitHub user who is not
 // on the hive's allowlist (device-flow login or SSO handoff). The denial is
 // the designed, user-caused outcome and is already recorded in the audit log
@@ -345,8 +371,7 @@ func ghcrTransientTimeout(r slog.Record) bool {
 			return true
 		}
 		text := a.Value.String()
-		if strings.Contains(text, "ghcr.io/token") &&
-			(strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")) {
+		if strings.Contains(text, "ghcr.io/token") && isTimeoutText(text) {
 			timedOut = true
 			return false
 		}
@@ -377,7 +402,7 @@ func appTokenRefreshTimeoutFallback(r slog.Record) bool {
 			return true
 		}
 		text := a.Value.String()
-		timedOut = strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+		timedOut = isTimeoutText(text)
 		return false
 	})
 	return timedOut
@@ -404,10 +429,14 @@ func trajectoryReviewTimeout(r slog.Record) bool {
 			return true
 		}
 		text := a.Value.String()
-		timedOut = strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+		timedOut = isTimeoutText(text)
 		return false
 	})
 	return timedOut
+}
+
+func isTimeoutText(text string) bool {
+	return strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
 }
 
 // canceledError applies the existing cancellation exclusion to structured
@@ -576,6 +605,27 @@ func stageDampenerSuppression(r slog.Record) bool {
 	return false
 }
 
+const contributorFetchTimeoutKey = "contributor lane fetch timeout"
+
+// contributorFetchTimeout keeps repeated timed-out contributor lane reads
+// visible as transient fetch failures instead of unclassified runtime errors.
+func contributorFetchTimeout(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "contributor-lane automerge sweep skipped PR" {
+		return false
+	}
+	reason, err := "", ""
+	r.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case "reason":
+			reason = a.Value.String()
+		case "error":
+			err = a.Value.String()
+		}
+		return true
+	})
+	return reason == "fetch-pr" && isTimeoutText(err)
+}
+
 // automergeMergeGuardSkip reports whether r is an automerge sweep lane
 // (queued, self-authored, trusted-author or contributor) declining to refresh
 // a PR's base while a merge to that destination is already in flight (reason
@@ -700,6 +750,30 @@ func quorumStreamRefused(r slog.Record) bool {
 		return false
 	})
 	return refused
+}
+
+// meetingJoinBlocked reports whether r is a join-request approval that Quorum
+// answered with its "blocked" tool code: the platform refused the bot, for
+// example a Discord channel missing View Channel. The operator has to fix it,
+// the request stays pending with the reason on it for another approval, and a
+// code change cannot grant the permission (hivecommons/hive#21438). The WARN
+// stays in local logs; other join failures stay reportable. Keep the messages
+// in sync with src/pkg/meetings/requests.go.
+func meetingJoinBlocked(r slog.Record) bool {
+	switch strings.TrimSpace(r.Message) {
+	case "[meetings] approving a platform join request failed", "[meetings] auto-approving join request":
+	default:
+		return false
+	}
+	blocked := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return true
+		}
+		blocked = strings.HasPrefix(a.Value.String(), "quorum meeting.join: blocked: ")
+		return false
+	})
+	return blocked
 }
 
 // reviewRetryServerError reports whether r is the review-request watcher's

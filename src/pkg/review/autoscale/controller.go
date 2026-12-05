@@ -158,6 +158,11 @@ type Observation struct {
 	// ProviderHeadroomPct is the lowest remaining quota across providers;
 	// negative when unknown.
 	ProviderHeadroomPct float64
+	// ExcludedPREvidence is how many candidate issues this cycle were left
+	// out of WaitingKeys because an open PR already covers them (#21427).
+	// It is reported in the decision reason so an operator can see why the
+	// lane did not grow; zero leaves the reason unchanged.
+	ExcludedPREvidence int
 }
 
 // Decision is the controller's answer for one cycle.
@@ -219,6 +224,7 @@ type Controller struct {
 	last       *Decision
 	backlog    int
 	oldest     time.Duration
+	excluded   int
 	current    int
 	target     int
 }
@@ -310,6 +316,7 @@ func (c *Controller) Observe(obs Observation) Decision {
 
 func (c *Controller) observe(obs Observation) Decision {
 	c.ageBacklog(obs)
+	c.excluded = obs.ExcludedPREvidence
 	active := len(obs.Reviewers)
 	c.current = active
 	c.pruneDraining(obs.Reviewers)
@@ -415,10 +422,16 @@ func (c *Controller) behind(serving int, dwell time.Duration) bool {
 }
 
 func (c *Controller) reason() string {
+	reason := fmt.Sprintf("backlog=%d", c.backlog)
 	if c.oldest > 0 {
-		return fmt.Sprintf("backlog=%d oldest=%s", c.backlog, c.oldest.Round(time.Second))
+		reason = fmt.Sprintf("backlog=%d oldest=%s", c.backlog, c.oldest.Round(time.Second))
 	}
-	return fmt.Sprintf("backlog=%d", c.backlog)
+	// #21427: name the issues dropped from the demand signal because an open
+	// PR already covers them, so an operator can see why the lane stayed put.
+	if c.excluded > 0 {
+		reason += fmt.Sprintf(" (%d covered by PRs)", c.excluded)
+	}
+	return reason
 }
 
 func (c *Controller) scaleUpGuard(obs Observation, active, serving, max int) string {

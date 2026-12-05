@@ -36,6 +36,7 @@ import (
 //	15. guide flow line                      dynamic (guide only)
 //	16. in-flight note                       dynamic (session claims)
 //	16a. maintainer notes                    dynamic (dashboard notes on listed items)
+//	16b. recent timed-out runs               dynamic (agent's own timeout postmortem)
 //	17. question answer contract             dynamic (scanner only)
 //	18. in-progress claim rule               static, present whenever the kick lists issues
 //	19. closing instruction                  static, always last
@@ -122,6 +123,11 @@ func (s *Scheduler) assembleKick(a kickAssembly, message string) string {
 	message = s.addInflightNote(message, a.issues)
 	message = s.addMaintainerNotes(message, a.issues)
 	message = s.addCustomerContext(message, a.issues)
+	// Not scoped to a.repo (#21436): a sandbox run records the hive's primary
+	// repo as org/repo whatever the kick targeted, while a.repo is the cadence
+	// target as configured (often a short name), so a repo filter would drop
+	// every timeout from a repo-scoped kick.
+	message = s.addTimeoutPostmortem(a.agent, "", message)
 	message = s.addQuestionAnswerContract(a.agent, message, a.issues)
 	message = addInProgressClaimRuleText(message, a.issues, s.inProgressClaimRuleFor(a.agent))
 	if a.idleReason == "" {

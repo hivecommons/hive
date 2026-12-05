@@ -118,6 +118,16 @@ func dataVolumeAlerts(isPlaceholder bool, dv *spoke.DataVolumeReport) []dataVolu
 			reason = fmt.Sprintf("/data holds %d files, over its %d-file guard (pod starts relabel every file); the janitor's last run freed %d files",
 				dv.Files, dv.GuardFiles, dv.LastRunFreedFiles)
 		}
+		if dv.GuardStuck {
+			reason += "; the file guard is stuck"
+			for _, dir := range dv.GuardTopDirs {
+				partial := ""
+				if dir.Partial {
+					partial = ", partial count"
+				}
+				reason += fmt.Sprintf("; %s: %d files (rule: %s%s)", dir.Path, dir.Files, dir.Rule, partial)
+			}
+		}
 		out = append(out, dataVolumeAlert{
 			Type:     AlertTypeDataVolumeFull,
 			Severity: AlertSeverityWarning,

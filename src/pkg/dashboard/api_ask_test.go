@@ -415,3 +415,29 @@ func TestHiveAskSettingsShowsTheHostedDefault(t *testing.T) {
 		t.Fatalf("env off features GET %v", r)
 	}
 }
+
+// TestAskNeedsHubAndHubFields: a self-hosted hive with no hub link shows the
+// Help item in a needs-hub state; hosted, linked and Ask-on hives do not.
+func TestAskNeedsHubAndHubFields(t *testing.T) {
+	selfHosted, _ := askTestServer(t, config.AskConfig{}, config.HubConfig{}, "")
+	if !askNeedsHub(selfHosted.deps.Config) {
+		t.Error("self-hosted hive with no hub link should need the hub")
+	}
+	got := featuresAskResponse(selfHosted.deps.Config)
+	if got["askHubLinked"] != false || got["askHubAvailable"] != false || got["askHubProblem"] == "" {
+		t.Errorf("hub fields for an unlinked hive = %v", got)
+	}
+
+	hosted, _ := askTestServer(t, config.AskConfig{}, config.HubConfig{URL: "https://hub.example", HiveType: config.HiveTypeHosted}, "")
+	if askNeedsHub(hosted.deps.Config) {
+		t.Error("hosted hive must not need the hub")
+	}
+	if got := featuresAskResponse(hosted.deps.Config); got["askHubLinked"] != true || got["askHubAvailable"] != true {
+		t.Errorf("hub fields for a hosted hive = %v", got)
+	}
+
+	on, _ := askTestServer(t, askDirect, config.HubConfig{}, "")
+	if askNeedsHub(on.deps.Config) {
+		t.Error("a hive with Ask on must not need the hub")
+	}
+}

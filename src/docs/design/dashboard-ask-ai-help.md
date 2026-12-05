@@ -602,6 +602,32 @@ requested and on, in hub mode (`Config.AskHostedDefault`, `resolveAsk` in
   no hive id gets no default either; switched on in hub mode it stays off with
   "ask.mode hub needs a hub link (hub.url) and a hive id".
 
+## Settings controls and the self-hosted Help item
+
+Settings, Features, **Ask Hive** holds the switch (`ask.enabled`), the mode
+select (`ask.mode`) and the section-label switch. When the hive has a hub link
+(`hub.url` and `hive_id`), `hub` is labelled recommended: the hub holds the
+Kapa.ai key, so no key is stored on the hive. The section shows the effective
+state and, when Ask is requested but off, the `askEffective` problem text. It
+also shows whether hub mode is available (`askHubAvailable`, `askHubProblem`,
+computed by running `askEffective` on a hub-mode probe, so it follows whichever
+hives the hub serves). Switch and mode apply live through the existing
+fingerprint rebuild in `askAsker`; no restart.
+
+The dashboard has no key entry. Direct mode (an operator's own Kapa.ai project)
+stays in `hive.yaml` (`ask.kapa.*`) or `HIVE_ASK_KAPA_*` env, and Settings only
+shows a read-only note saying so. Hive does not distribute its own Kapa key to
+hives.
+
+A self-hosted hive with Ask off and no hub link still shows **Ask Hive** in the
+top bar Help menu and the sidebar Help group. `GET /api/config` carries
+`ask_needs_hub` (`askNeedsHub`: not hosted, Ask not on, no hub link), so the
+page needs no Ask endpoint, which stay 404 while Ask is off. Choosing the item
+opens an overlay: register the hive with the hub to use Ask Hive (primary
+button: Settings, Hub; secondary link: the hub registration docs) and a small
+"use your own key" link to Settings, Features for operators on direct mode.
+Serving registered self-hosted hives on the relay is separate work (#19177).
+
 ## Open questions
 
 The recommended defaults are stated; the operator may overrule any.

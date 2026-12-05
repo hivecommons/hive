@@ -1,0 +1,21 @@
+    /* ── Meeting drafts (hivecommons/hive#18406) ──
+       Pending drafts from meetings render in the Inception space and on the
+       open meeting's detail view. The rows reuse the calendar-row system;
+       only the approval callout and header badge are new. */
+    .meeting-drafts-panel { display: flex; flex-direction: column; gap: var(--sp-4); }
+    .meeting-drafts-section { display: flex; flex-direction: column; gap: var(--sp-3); }
+    .meeting-drafts-hint { max-width: 80ch; line-height: 1.5; }
+    .meeting-drafts-callout {
+      display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2);
+      padding: var(--sp-4) var(--sp-5);
+      border: 1px solid var(--yellow); border-left-width: 3px; border-radius: var(--r);
+      background: color-mix(in srgb, var(--yellow) 10%, var(--surface));
+      font-size: var(--fs-sm); line-height: 1.5;
+    }
+    .meeting-drafts-callout strong { color: var(--text); font-weight: var(--fw-semibold); }
+    .meeting-drafts-badge {
+      font-size: var(--fs-xs); font-weight: var(--fw-semibold);
+      padding: var(--sp-1) var(--sp-4); margin-left: var(--sp-4);
+      border: 1px solid var(--yellow); border-radius: var(--r-pill);
+      color: var(--yellow); white-space: nowrap;
+    }

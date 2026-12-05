@@ -1172,6 +1172,29 @@ func TestCheckRunsTransportDropLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+func TestContributorFetchTimeoutFeedClass(t *testing.T) {
+	const msg = "contributor-lane automerge sweep skipped PR"
+	for _, tc := range []struct {
+		reason string
+		err    string
+		class  string
+	}{
+		{"fetch-pr", `Get "https://api.github.com/repos/o/r/pulls/219": net/http: request canceled (Client.Timeout exceeded while awaiting headers)`, fleetreport.ClassGitHubFetchTransient},
+		{"fetch-pr", "context deadline exceeded", fleetreport.ClassGitHubFetchTransient},
+		{"fetch-pr", "connection refused", fleetreport.ClassUnclassifiedRepeated},
+		{"merge-failed", "context deadline exceeded", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		logger, seen, out := newFeed(t)
+		logger.Warn(msg, "reason", tc.reason, "error", tc.err)
+		if len(*seen) != 1 || (*seen)[0].class != tc.class {
+			t.Errorf("reason=%q error=%q: observations=%+v, want %s", tc.reason, tc.err, *seen, tc.class)
+		}
+		if !strings.Contains(out.String(), msg) {
+			t.Errorf("local log lost warning: %s", out.String())
+		}
+	}
+}
+
 // #15785, #15786, #16778: fail-closed gates hitting a GitHub 500 on the status read
 // are expected and retried, so they are not reported as unclassified.
 func TestFailClosedStatus500LogsWithoutFleetReport(t *testing.T) {
@@ -1520,6 +1543,29 @@ func TestReviewThreadMonitorFetchFailureFeedClass(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#21335: a proxy-UID caller claiming a UID-isolated agent is a
+// designed refusal and must not file a gateway issue, while other refusal
+// reasons keep reporting.
+func TestInferenceProxyUIDClaimRefusalNotReported(t *testing.T) {
+	now := time.Date(2026, 12, 4, 11, 10, 0, 0, time.UTC)
+	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+	logger := slog.New(NewWithObserver(slog.NewJSONHandler(&bytes.Buffer{}, nil), tr.Observe))
+	const msg = "inference request from unidentified caller refused"
+	for i := 0; i < 10; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:44102", "method", "POST", "path", "/v1/messages", "reason", "proxy_uid_claims_isolated_agent", "uid", 1001, "claimed", "reviewer", "has_api_key", true)
+		now = now.Add(time.Second)
+	}
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("designed proxy-uid claim refusal produced evidence: %+v", ev)
+	}
+	for i := 0; i < 5; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:44102", "method", "POST", "path", "/v1/messages", "reason", "uid_not_mapped", "uid", 1001, "has_api_key", true)
+	}
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassInferenceCallerUnknown {
+		t.Fatalf("uid_not_mapped refusals = %+v", ev)
+	}
+}
+
 // #15333: keep repeated translator identity refusals visible under their own
 // gateway class, without treating them as backend credential failures.
 func TestInferenceCallerUnidentifiedFeedThresholdAndClear(t *testing.T) {
@@ -1827,5 +1873,35 @@ func TestPRRequestPolicyRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
 	logger.Error(msg, "gate", "claim")
 	if len(*seen) != 1 {
 		t.Fatalf("error-level records must remain reportable: %+v", *seen)
+	}
+}
+
+// hivecommons/hive#21438: a platform refusing the bot's join (a missing Discord
+// permission) is the operator's to fix and must not file an issue, while other
+// join failures keep reporting.
+func TestMeetingJoinBlockedStaysInLogs(t *testing.T) {
+	now := time.Date(2026, 12, 4, 20, 24, 0, 0, time.UTC)
+	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+	var out bytes.Buffer
+	logger := slog.New(NewWithObserver(slog.NewJSONHandler(&out, nil), tr.Observe))
+	messages := []string{"[meetings] approving a platform join request failed", "[meetings] auto-approving join request"}
+	for _, msg := range messages {
+		for i := 0; i < 10; i++ {
+			logger.Warn(msg, "error", errors.New("quorum meeting.join: blocked: the bot has no permission to connect to that voice channel: missing View Channel"))
+			now = now.Add(time.Second)
+		}
+	}
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("blocked join produced evidence: %+v", ev)
+	}
+	if !strings.Contains(out.String(), "missing View Channel") {
+		t.Fatalf("blocked join warning missing from local log: %s", out.String())
+	}
+	for i := 0; i < 10; i++ {
+		logger.Warn(messages[0], "error", errors.New("quorum meeting.join: upstream_error: tool reported failure without an error"))
+		now = now.Add(time.Second)
+	}
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("other join failures = %+v", ev)
 	}
 }
