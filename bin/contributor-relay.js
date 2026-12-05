@@ -15,7 +15,8 @@
 //   AGENT_MODEL            — model override (optional). When unset, the relay
 //                           auto-detects the running model from the CLI's own
 //                           session transcript for claude/copilot/bob/omp (#4117)
-//                           and codex (rollout files, then config.toml);
+//                           and codex (newest rollout written since the relay
+//                           started, then config.toml);
 //                           other backends report no model, as before.
 //   AGENT_REASONING_EFFORT — reasoning effort override (optional). Consumed by
 //                           codex (-c model_reasoning_effort), by agy
@@ -24,7 +25,7 @@
 //                           (--effort low|medium|high|xhigh|max, #8377);
 //                           ignored elsewhere. When unset, the relay
 //                           reports the effort the CLI records (omp's
-//                           `:level`, codex's config.toml
+//                           `:level`, codex's turn_context effort or config.toml
 //                           model_reasoning_effort), else "default" (#21723).
 //   HIVE_AGENT_ROLE       — optional spoke agent role to claim (scanner,
 //                           quality, outreach, etc.; hub-enforced)
@@ -3759,6 +3760,8 @@ function effectiveReasoningEffort() {
 // Privacy: transcripts contain the task prompt and file contents. Detection
 // reads only the TAIL bytes needed to find the latest turn's model field,
 // extracts that single field, and never logs or transmits anything else.
+// codex reads further back in its one rollout, up to CODEX_ROLLOUT_MAX_BYTES,
+// to locate the last turn_context, and takes only its model and effort.
 const MODEL_DETECT_HOME = process.env.HOME || require('os').homedir() || '';
 // Tail window per read. A transcript line is one JSON turn; 64 KiB comfortably
 // covers the last few turns of every observed format without pulling a whole
@@ -3864,65 +3867,122 @@ function sortedNames(dir, re) {
   try { return fs.readdirSync(dir).filter(n => re.test(n)).sort().reverse(); } catch (_) { return []; }
 }
 
-// detectCodexModel: the model codex is actually running, read without starting
-// codex or touching the network. Primary: newest
-// $CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl, latest record naming a
-// model (turn_context carries payload.model). Fallback: top-level
-// `model = "..."` in $CODEX_HOME/config.toml.
-function detectCodexModel() {
+// A codex turn_context is written once per turn, so large tool output after it
+// can push it out of the tail (#21736). This bounds how far back in one rollout
+// the relay reads to find it.
+const CODEX_ROLLOUT_MAX_BYTES = 1048576; // 1 MiB
+
+// newestCodexRollout: the newest (by name) rollout modified since this relay
+// started, or null. CODEX_HOME can hold the machine's own older sessions, which
+// say nothing about the model this contributor is running (#21736).
+function newestCodexRollout() {
+  const startedMs = Date.parse(relayStartedAt);
   const root = path.join(CODEX_HOME_DIR, 'sessions');
   for (const y of sortedNames(root, /^\d{4}$/)) {
     for (const m of sortedNames(path.join(root, y), /^\d{2}$/)) {
       for (const d of sortedNames(path.join(root, y, m), /^\d{2}$/)) {
         const dir = path.join(root, y, m, d);
         for (const f of sortedNames(dir, /^rollout-.*\.jsonl$/)) {
+          const file = path.join(dir, f);
           try {
-            for (const obj of tailLinesReversed(path.join(dir, f))) {
-              const model = obj && ((obj.payload && obj.payload.model) || obj.model);
-              if (looksLikeModelName(model)) return model;
-            }
+            if (fs.statSync(file).mtimeMs >= startedMs) return file;
           } catch (_) {}
         }
       }
     }
   }
+  return null;
+}
+
+// lastCodexTurnContext returns the payload of the last turn_context record in a
+// rollout, or null. It scans backwards in MODEL_DETECT_TAIL_BYTES chunks, never
+// reads more than CODEX_ROLLOUT_MAX_BYTES, and parses only lines that mention
+// turn_context.
+function lastCodexTurnContext(file) {
+  const parse = (line) => {
+    if (!line.includes('"turn_context"')) return null;
+    try {
+      const obj = JSON.parse(line.toString('utf8'));
+      return obj && obj.type === 'turn_context' && obj.payload && looksLikeModelName(obj.payload.model) ? obj.payload : null;
+    } catch (_) { return null; }
+  };
+  const fd = fs.openSync(file, 'r');
+  try {
+    let end = fs.fstatSync(fd).size;
+    const floor = Math.max(0, end - CODEX_ROLLOUT_MAX_BYTES);
+    // The start of a line whose beginning is in an earlier chunk.
+    let carry = Buffer.alloc(0);
+    while (end > floor) {
+      const start = Math.max(floor, end - MODEL_DETECT_TAIL_BYTES);
+      const chunk = Buffer.alloc(end - start);
+      fs.readSync(fd, chunk, 0, chunk.length, start);
+      const data = Buffer.concat([chunk, carry]);
+      let lineEnd = data.length;
+      while (lineEnd > 0) {
+        const nl = data.lastIndexOf(0x0a, lineEnd - 1);
+        if (nl < 0) break;
+        const found = parse(data.subarray(nl + 1, lineEnd));
+        if (found) return found;
+        lineEnd = nl;
+      }
+      carry = data.subarray(0, lineEnd);
+      end = start;
+    }
+    // Only a line that begins at byte 0 is known to be whole.
+    return end === 0 ? parse(carry) : null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// codexConfigValue returns the top-level `key = "..."` string from
+// $CODEX_HOME/config.toml, or ''.
+function codexConfigValue(key) {
   let cfg = '';
   try { cfg = readFileTail(path.join(CODEX_HOME_DIR, 'config.toml'), MODEL_DETECT_TAIL_BYTES); } catch (_) { return ''; }
+  const re = new RegExp(`^${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`);
   for (const line of cfg.split('\n')) {
     const t = line.trim();
     if (t.startsWith('[')) break; // top-level keys only
-    const mm = /^model\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(t);
-    if (mm) return looksLikeModelName(mm[1] || mm[2]) ? (mm[1] || mm[2]) : '';
+    const mm = re.exec(t);
+    if (mm) return mm[1] || mm[2] || '';
   }
   return '';
 }
 
-// Codex's documented `model_reasoning_effort` values, mirroring
-// config.ReasoningEffortsByBackend["codex"] hub-side. Anything else in the
-// file is not reported: better `default` than a value codex would refuse.
-const CODEX_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+// Codex effort values the relay reports: config.ReasoningEffortsByBackend
+// ["codex"] hub-side, plus "max", which codex records for models that offer it
+// (#21736). Anything else is not reported: better `default` than a value codex
+// would refuse.
+const CODEX_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-// detectCodexEffort: the reasoning effort codex runs at when the relay passes
-// no `-c model_reasoning_effort` (AGENT_REASONING_EFFORT unset, #21723). Read
-// from the top-level `model_reasoning_effort = "..."` in
-// $CODEX_HOME/config.toml, the same key the relay's `-c` flag overrides and
-// the same file detectCodexModel falls back to. Codex's rollout records carry
-// no effort field the relay can point to (the turn_context records the token
-// scanner and the model detector read hold only the model), so the config is
-// the only source. '' when the key is absent or not a codex level.
+function codexEffortValue(v) {
+  const e = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return CODEX_EFFORTS.includes(e) ? e : '';
+}
+
+// detectCodexEffort: the top-level `model_reasoning_effort` in
+// $CODEX_HOME/config.toml, the key the relay's own -c flag overrides (#21723).
 function detectCodexEffort() {
-  let cfg = '';
-  try { cfg = readFileTail(path.join(CODEX_HOME_DIR, 'config.toml'), MODEL_DETECT_TAIL_BYTES); } catch (_) { return ''; }
-  for (const line of cfg.split('\n')) {
-    const t = line.trim();
-    if (t.startsWith('[')) break; // top-level keys only
-    const mm = /^model_reasoning_effort\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(t);
-    if (mm) {
-      const v = (mm[1] || mm[2] || '').trim().toLowerCase();
-      return CODEX_EFFORTS.includes(v) ? v : '';
-    }
+  return codexEffortValue(codexConfigValue('model_reasoning_effort'));
+}
+
+// detectCodexSelection: the model and effort codex is actually running, read
+// without starting codex or touching the network. Primary: the last
+// turn_context (payload.model, payload.effort) of the newest rollout this relay
+// has seen written; older rollouts are never consulted (#21736). Fallback: the
+// top-level `model` and `model_reasoning_effort` in $CODEX_HOME/config.toml.
+function detectCodexSelection() {
+  let turn = null;
+  const rollout = newestCodexRollout();
+  if (rollout) {
+    try { turn = lastCodexTurnContext(rollout); } catch (_) {}
   }
-  return '';
+  if (turn) {
+    return { model: turn.model, effort: turn.effort ? codexEffortValue(turn.effort) : detectCodexEffort(), source: 'transcript' };
+  }
+  const cfgModel = codexConfigValue('model');
+  return { model: looksLikeModelName(cfgModel) ? cfgModel : '', effort: detectCodexEffort(), source: 'config' };
 }
 
 // Bob session recordings are one JSON document, not JSONL, so a byte tail
@@ -4251,20 +4311,13 @@ function detectOmpSelection() {
   return out;
 }
 
-const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel, bob: detectBobModel, codex: detectCodexModel, omp: () => detectOmpSelection().model };
+const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel, bob: detectBobModel, codex: () => detectCodexSelection().model, omp: () => detectOmpSelection().model };
 
 // Backends whose transcript yields more than a model name: the effort in
 // effect and a second, reviewing model (#7760). Read on the same schedule as
 // MODEL_DETECTORS — at auth and on every progress tick — and reported through
 // effectiveReasoningEffort() / advisorFields() below.
-const SELECTION_DETECTORS = { omp: detectOmpSelection };
-
-// Backends with no selection detector whose own config records the effort
-// they run at when AGENT_REASONING_EFFORT is unset (#21723). Only sources the
-// relay can point to are read: codex's documented config.toml key. claude,
-// copilot and bob record no effort in the transcripts the model detectors
-// read, so they, and every other backend, report REASONING_EFFORT_DEFAULT.
-const EFFORT_DETECTORS = { codex: detectCodexEffort };
+const SELECTION_DETECTORS = { omp: detectOmpSelection, codex: detectCodexSelection };
 
 // REASONING_EFFORT_DEFAULT is what the relay reports when no effort was set
 // and the CLI records none: the backend runs at its own default. It is a
@@ -4336,7 +4389,7 @@ function refreshDetectedModel() {
     // Say where the value came from (#7922): a config.yml default is what omp
     // is SET to run, not evidence of what it resolved — the transcript is.
     const from = sel && sel.source === 'config'
-      ? `${BACKEND} config.yml (no session transcript yet)`
+      ? `${BACKEND} ${BACKEND === 'codex' ? 'config.toml' : 'config.yml'} (no session transcript yet)`
       : `${BACKEND} session transcript`;
     console.log(`Detected running model from ${from}: ${m}`);
   }
@@ -4357,16 +4410,6 @@ function refreshDetectedModel() {
         console.log(`Detected ${BACKEND} prewalk: ${label(pw.plannerModel, pw.plannerEffort)} -> ${label(pw.executorModel, pw.executorEffort)}`);
       }
     }
-  } else {
-    // #21723: the env var wins, as AGENT_MODEL does, so there is nothing to
-    // detect when it is set; otherwise read the CLI's own config.
-    const detector = REASONING_EFFORT ? null : EFFORT_DETECTORS[BACKEND];
-    let e = '';
-    if (detector) {
-      try { e = sanitizeDeclaredValue(detector() || ''); } catch (_) { e = ''; }
-    }
-    if (e && e !== detectedEffort) console.log(`Detected ${BACKEND} reasoning effort from its config: ${e}`);
-    detectedEffort = e;
   }
   return effectiveModel();
 }
@@ -10704,7 +10747,6 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // Reported effort with the `default` fallback (hivecommons/hive#21723).
     reportedReasoningEffort,
     detectCodexEffort,
-    EFFORT_DETECTORS,
     REASONING_EFFORT_DEFAULT,
     // Model auto-detection from the CLI session transcript (#4117).
     detectRunningModel,
