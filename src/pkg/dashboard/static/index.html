@@ -53468,6 +53468,7 @@ function burnAreaChart() {
       if (/^unreachable$/.test(raw)) return 'Left: none of its replies could be delivered to the meeting, in chat or by voice.';
       if (/consent_undelivered/.test(raw)) return 'Left: the consent notice could not be delivered' + (m.consent_error ? ' (' + m.consent_error + ')' : '') + '.';
       if (/lobby_timeout/.test(raw)) return 'Nobody admitted hive from the lobby in time.';
+      if (/quorum_lost_meeting/.test(raw)) return m.resumable ? 'The meeting service lost this meeting; hive can rejoin it.' : 'The meeting service restarted and lost this meeting.';
       if (/platform_unavailable/.test(raw)) return 'This meeting platform is not available on this hive right now.';
       if (/invalid_argument/.test(raw)) return 'The meeting service did not accept this meeting link.';
       if (/upstream_error|Vexa|answered 5\d\d/.test(raw)) return 'The meeting service could not start the bot.';
@@ -53792,6 +53793,7 @@ function burnAreaChart() {
         case 'budget': meetingsRefreshLive(o.id); break;
         case 'dropped': meetingsRefreshLive(o.id); break;
         case 'reach': meetingsRefreshLive(o.id); break;
+        case 'health': meetingsRefreshLive(o.id); break;
         case 'spek': meetingsRefreshLive(o.id); break;
         default: break;
       }
@@ -53840,7 +53842,8 @@ function burnAreaChart() {
         (live.spek_mode ? '<p class="meetings-notice-line">Spektacular: ' + escapeHtml(live.spek_mode) + '</p>' : '');
       const ledger = meetingsLedgerText(_meetingsLedger);
       const sect = (label, body) => '<section class="meetings-section"><h4 class="section-label meetings-section-label">' + label + '</h4>' + body + '</section>';
-      const head = spek + meetingsBudgetHtml(_meetingsBudget[o.id]) + (ledger ? '<p class="meetings-hivewide">Hive-wide: ' + escapeHtml(ledger) + '</p>' : '') + meetingsReachHtml(live);
+      const health = (live.health && live.health.note) ? '<p class="meetings-notice-line">' + escapeHtml(live.health.note) + '</p>' : '';
+      const head = spek + health + meetingsBudgetHtml(_meetingsBudget[o.id]) + (ledger ? '<p class="meetings-hivewide">Hive-wide: ' + escapeHtml(ledger) + '</p>' : '') + meetingsReachHtml(live);
       host.innerHTML = (head ? '<div class="meetings-details-head">' + head + '</div>' : '') + '<div class="meetings-live">' +
         sect('Transcript' + (o.ws ? '' : ' (disconnected)'), '<div class="meetings-transcript">' + (lines || '<p class="meetings-empty">Waiting for the first words…</p>') + '</div>') +
         '<div class="meetings-side">' + sect('Notes', notesHtml) +

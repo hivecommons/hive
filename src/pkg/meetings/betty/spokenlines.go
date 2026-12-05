@@ -20,7 +20,8 @@ func FixedSpokenLines(p config.ResolvedMeetingsPersona) []string {
 	ph := phrasesFor(p.Language)
 	lines := []string{p.SpokenIntro()}
 	lines = append(lines, ph.acks...)
-	lines = append(lines, meetings.LeavingText, ph.still, ph.digIn)
+	lines = append(lines, meetings.LeavingText, ph.still)
+	lines = append(lines, ph.digIns...)
 	// The 1:1 transition notes and the pause acknowledgement (oneonone.go,
 	// pause.go).
 	lines = append(lines, ph.oneOnOneEnter, ph.oneOnOneLeave, ph.pausedAck, ph.modeAutoAck, ph.goodbyeLine())
