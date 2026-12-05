@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.453.2)
+
+### Fixed
+
+- A `fix-pr` task that runs as the primary interactive task is now asked to print `HIVE_VERDICT`, so it no longer always completes on the idle-pane fallback.
+- The review-conversation notice pass now stops at the first `401 Bad credentials` instead of repeating the same failing request and warning for every remaining pull request.
+
 ## 2026-12-05 (v5.453.1)
 
 ### Fixed
