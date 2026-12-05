@@ -21,6 +21,10 @@ func reviewEvidenceSettings(cfg *config.Config, repo string) github.ReviewEviden
 	return github.ReviewEvidenceSettings{
 		Enabled:        cfg.Evidence.IsEnabled(),
 		SigningKeyFile: cfg.Evidence.SigningKeyPath(),
+		// The delta is measured through the GitHub client, like the monthly
+		// snapshot, so other forges' repos are left out.
+		Complexity:     cfg.Evidence.Complexity.IsEnabled() && cfg.RepoOnGitHub(repo),
+		StaticAnalysis: cfg.Evidence.Complexity.StaticAnalysis,
 		Policy: evidence.Policy{
 			ACMMLevel:          cfg.ACMMLevelOrZero(),
 			RequireApproval:    cfg.Review.RequireApproval,

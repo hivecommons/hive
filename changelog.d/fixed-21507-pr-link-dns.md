@@ -1,1 +1,0 @@
-- Issue stage-label sweeps pause PR issue-link lookups after a DNS failure and retry on the next sweep, avoiding repeated warnings during an outage ([#21507](https://github.com/hivecommons/hive/issues/21507)).

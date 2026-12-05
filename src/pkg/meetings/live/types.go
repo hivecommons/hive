@@ -215,6 +215,11 @@ type State struct {
 	SpekStatus string `json:"spek_status,omitempty"`
 	// Persona is the attendee persona's name when it is on.
 	Persona string `json:"persona,omitempty"`
+	// PersonaMode is the sticky manual addressing mode a person asked for
+	// ("oneonone" or "group"); empty is automatic participant-count
+	// detection. It survives a reconnect in the same meeting and is cleared
+	// when the meeting ends (betty/mode.go).
+	PersonaMode string `json:"persona_mode,omitempty"`
 	// PersonaReplies counts the persona's posted replies.
 	PersonaReplies int `json:"persona_replies,omitempty"`
 	// PersonaTimings are the last answers' stage timings, newest last;

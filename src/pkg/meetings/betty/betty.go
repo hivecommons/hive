@@ -60,6 +60,10 @@ type Reply struct {
 	StreamRest bool `json:"stream_rest,omitempty"`
 	// Question is the line the reply answers, when there is one.
 	Question string `json:"question,omitempty"`
+	// Mode is set on an explicit mode command's confirmation (mode.go): the
+	// sticky manual mode to persist (ModeOneOnOne, ModeGroup, ModeAuto). Auto
+	// transitions leave it empty.
+	Mode string `json:"mode,omitempty"`
 	// VoiceWanted records that the request was spoken or asked for a
 	// spoken answer (phase B).
 	VoiceWanted   bool     `json:"voice_wanted,omitempty"`
@@ -355,6 +359,10 @@ type Engine struct {
 	roster       map[string]bool
 	oneOnOne     bool
 	modeSwitchAt time.Time
+	// manualMode is a sticky explicit mode command (mode.go): ModeOneOnOne or
+	// ModeGroup while the user keeps it, empty in automatic mode. It outranks
+	// the participant count and is persisted by the live session.
+	manualMode string
 	// weather is the pending weather question waiting for its place
 	// (direct_weather.go).
 	weather weatherSlot
@@ -363,6 +371,10 @@ type Engine struct {
 	// that Carmel, New York") is answered for the same place
 	// (direct_weather.go).
 	weatherThread weatherThread
+	// travel is the pair of places of the distance exchange in progress,
+	// so "yeah, and how long by car" is answered for the same pair
+	// (direct_distance.go).
+	travel travelThread
 	// design is the meeting's design conversation: its recent turns and
 	// running notes (design.go).
 	design designState
@@ -527,7 +539,7 @@ func (e *Engine) Skip(text string) bool {
 	if _, ok := e.actionAddress(text); ok {
 		return true
 	}
-	if e.parsePause(text) || e.parseResume(text) {
+	if e.parsePause(text) || e.parseResume(text) || parseModeCommand(text) != "" {
 		return true
 	}
 	return e.leave.Match(text) || e.match.Match(text, false).Addressed

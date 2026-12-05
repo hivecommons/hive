@@ -11,6 +11,40 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.445.0)
+
+### Added
+
+- The ACMM evaluation now marks each criterion with whether the hive reads its files: `used by the hive`, `other tool` (CI, an editor, Claude Code, Copilot, Cursor, a policy engine) or `informational` (documentation nothing in the hive reads). The marker appears on each criterion row, in the all-criteria dialog and in the per-level "Open Issues" list, with a tooltip naming where the hive reads the file or which tool does; `GET /api/acmm/evaluation` returns it as `hive_use` and `hive_use_note` on every criterion result, and each filed ACMM gap issue carries a matching "Used by the hive" / "For another tool" / "Informational" line. The "Open Issues" list now has a checkbox per criterion (all ticked by default) with "Select all", "Only used by the hive" and "Exclude informational" buttons. Scoring, levels and the default selection are unchanged ([#21514](https://github.com/hivecommons/hive/issues/21514)).
+- The meeting persona (Betty) now accepts explicit spoken or chat mode commands. "Go one-on-one", "solo mode please" or "just you and me" force a 1:1 and say the existing localized 1:1 line; "back to group mode", "listen to the room" or "listen to everyone" force group addressing and say the leave line; "go back to automatic mode" returns to participant-count detection with a localized confirmation. The requested mode is sticky: it outranks automatic participant-count changes (and the unreliable roster from quorum bugs), survives a reconnect in the same meeting, and clears when the meeting ends. Addressedness safety is unchanged: a forced 1:1 treats every unnamed line as hers, while a forced group still requires her name; pause and resume are unaffected, and the commands are read before any question or room-question handling. The new confirmation line is prewarmed with the other fixed spoken lines in all six persona languages.
+
+### Fixed
+
+- GitHub DNS resolver failures during stage-label reconciliation are reported as GitHub connectivity errors instead of unclassified runtime failures; the original warning remains in local logs.
+
+## 2026-12-05 (v5.444.0)
+
+### Added
+
+- Approved plan steps now report whether they landed. The planner is asked to tag each step with `[verify:<check>]`, naming a test or check that observes the changed behaviour (stored as the child's `verify` metadata), and the plan review tree marks a closed step of an approved plan with `landingGap` `no_pr` (closed with no carrying PR, so it may have silently fallen out) or `no_verify` (no behaviour check shows it landed; only in plans where at least one step has a `verify`). The checklist mirrored onto the source issue flags those steps too. Steps removed in plan review are not flagged. Existing metadata keys are unchanged. Plans approved earlier can show `no_pr`, but not `no_verify` ([#21369](https://github.com/hivecommons/hive/issues/21369), part of [#21365](https://github.com/hivecommons/hive/issues/21365)).
+- Ask Hive: a hub admin can set `ask.relay.hives=registered` (`HIVE_ASK_RELAY_HIVES`) so self-hosted hives registered with the hub ask through the hub relay under a lower per-hive hourly cap (`HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR`), and a self-hosted hive can opt in with `ask.enabled: true`, `ask.mode: hub`; the Kapa key never leaves the hub (#21395).
+
+### Fixed
+
+- A finished sandbox kick now removes the Python `.venv` it built in its workspace, so finished workspaces no longer hold the `/data` file-count guard over its threshold while they wait for the hourly sweep ([#21499](https://github.com/hivecommons/hive/issues/21499)).
+
+## 2026-12-05 (v5.443.1)
+
+### Changed
+
+- When the file-count guard is stuck, the largest-directory list now marks trees the janitor may never remove (config, credentials, agent workspaces it treats as crux state, such as `/data/agents/sandbox`) as `protected` instead of `no rule`, and names the two levers an operator has: shrink the tree or raise `data.janitor.size_guard_files`.
+
+### Fixed
+
+- Issue stage-label sweeps pause PR issue-link lookups after a DNS failure and retry on the next sweep, avoiding repeated warnings during an outage ([#21507](https://github.com/hivecommons/hive/issues/21507)).
+- Green, merge-eligible PRs that only a maintainer can merge (the contributor lane refuses the merge relay on author trust) are now raised to a person once within 48h of first being listed in `needs_maintainer_merge`, instead of waiting indefinitely where only agents read them (#21367).
+- The proxy refusing a CONNECT or transparent tunnel to a private address is no longer self-reported as a fleet defect. The refusal itself is unchanged, stays in local logs and still counts as a proxy violation. (#21308)
+
 ## 2026-12-05 (v5.443.0)
 
 ### Added

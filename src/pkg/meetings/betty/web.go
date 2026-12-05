@@ -125,6 +125,15 @@ func (w WebRetriever) RetrieveOutcome(ctx context.Context, query string, _ []str
 	} else {
 		direct <- nil
 	}
+	if _, _, isTravel := travelPlaces(c.Query); isTravel && w.Direct != nil {
+		// A distance answer is a computation from two geocoded places:
+		// search pages are distances between other places, so they are not
+		// offered as a substitute.
+		if got := <-direct; len(got) > 0 {
+			return got, OutcomeHit
+		}
+		return []Snippet{distanceUnavailableSnippet()}, OutcomeUnavailable
+	}
 	if _, isWeather := weatherPlace(c.Query); isWeather && w.Direct != nil {
 		// A weather answer is live data or nothing: search pages are
 		// cached forecasts of other days and contradict each other, so

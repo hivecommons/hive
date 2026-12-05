@@ -1,0 +1,1 @@
+- Share one content-addressed Python `.venv` per repo+lockfile across sandboxed kicks, tear down a successful kick's workspace at kick end, and keep failed workspaces for a configurable debugging TTL, so per-kick trees no longer push `/data` over its file-count guard.

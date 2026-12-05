@@ -24,14 +24,20 @@ type EvidenceConfig struct {
 // snapshot runner (pkg/evidence/complexity). Measuring is an AST pass over a
 // tarball of the default branch, once a month per repo, so it is on by
 // default. Static analysis (go vet, staticcheck) compiles the repo and
-// downloads its modules, so it is opt-in. Nothing here gates a merge.
+// downloads its modules, so it is opt-in. The same switches cover the
+// advisory per-PR delta over touched Go files that review evidence bundles
+// and reviewer/author kicks carry (hivecommons/hive#21516). Nothing here
+// gates a merge.
 type ComplexityConfig struct {
 	// Enabled turns the monthly snapshot off when explicitly false. nil
 	// means on.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// StaticAnalysis also runs go vet and, when installed, staticcheck over
 	// the checkout and records their finding counts. Off by default: it
-	// compiles the repo and downloads modules on the spoke.
+	// compiles the repo and downloads modules on the spoke. It also runs the
+	// analyzers on PR heads, forks included, with a scrubbed environment but
+	// no sandbox: the PR's go.mod chooses what is downloaded and can replace
+	// modules with host paths.
 	StaticAnalysis bool `yaml:"static_analysis,omitempty" json:"static_analysis,omitempty"`
 }
 
