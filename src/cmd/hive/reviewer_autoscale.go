@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -190,12 +191,36 @@ func (r *laneAutoscaleRuntime) apply(ctx context.Context, cfg *config.Config, ba
 		*active = band.Clamp(len(obs.Reviewers))
 	}
 
+	var restartReason string
+	if checker, ok := agentMgr.(interface {
+		ReplicaIdentityReady(string) error
+		ReplicaIdentityLaunchPending(string) bool
+	}); ok {
+		for i := 2; i <= band.EffectiveMax(); i++ {
+			name := fmt.Sprintf("%s-%d", agent, i)
+			if err := checker.ReplicaIdentityReady(name); err != nil {
+				if restartReason == "" {
+					restartReason = err.Error()
+				}
+				if i == len(obs.Reviewers)+1 {
+					obs.ReplicaIdentityError = err.Error()
+				}
+			} else if i <= len(obs.Reviewers) && checker.ReplicaIdentityLaunchPending(name) {
+				if err := agentMgr.Start(ctx, name); err != nil {
+					logger.Warn(lane+" autoscale: failed to start replica", "agent", name, "error", err)
+				}
+			}
+		}
+	}
+
 	d := r.ctrl.Observe(obs)
 	switch d.Action {
 	case autoscale.ActionHold:
 		logger.Debug(d.String(), append([]any{"agent", agent}, excludedAttrs(obs)...)...)
 	case autoscale.ActionBlocked:
-		logger.Info(d.String(), append([]any{"agent", agent, "backlog", len(obs.WaitingKeys)}, excludedAttrs(obs)...)...)
+		if obs.ReplicaIdentityError == "" || d.Reason != obs.ReplicaIdentityError {
+			logger.Info(d.String(), append([]any{"agent", agent, "backlog", len(obs.WaitingKeys)}, excludedAttrs(obs)...)...)
+		}
 	case autoscale.ActionDrain, autoscale.ActionUndrain:
 		logger.Info(d.String(), "agent", agent)
 	case autoscale.ActionScaleUp, autoscale.ActionRetire:
@@ -207,6 +232,8 @@ func (r *laneAutoscaleRuntime) apply(ctx context.Context, cfg *config.Config, ba
 		r.reconcile(ctx, cfg, agentMgr, gov, logger, active)
 	}
 	r.status = r.ctrl.Status()
+	r.status.RestartRequired = restartReason != ""
+	r.status.RestartReason = restartReason
 }
 
 // reconcile pushes the config's current agent set into the agent manager

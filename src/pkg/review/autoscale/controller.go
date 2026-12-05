@@ -163,6 +163,8 @@ type Observation struct {
 	// It is reported in the decision reason so an operator can see why the
 	// lane did not grow; zero leaves the reason unchanged.
 	ExcludedPREvidence int
+	// ReplicaIdentityError prevents a scale-up when its OS identity is unavailable.
+	ReplicaIdentityError string
 }
 
 // Decision is the controller's answer for one cycle.
@@ -197,18 +199,20 @@ func (d Decision) String() string {
 
 // Status is the snapshot the dashboard shows.
 type Status struct {
-	Enabled      bool      `json:"enabled"`
-	Agent        string    `json:"agent,omitempty"`
-	Min          int       `json:"min"`
-	Max          int       `json:"max"`
-	Current      int       `json:"current"`
-	Target       int       `json:"target"`
-	Draining     []string  `json:"draining,omitempty"`
-	Backlog      int       `json:"backlog"`
-	OldestWait   string    `json:"oldestWait,omitempty"`
-	UpStreak     int       `json:"upStreak"`
-	DownStreak   int       `json:"downStreak"`
-	LastDecision *Decision `json:"lastDecision,omitempty"`
+	Enabled         bool      `json:"enabled"`
+	Agent           string    `json:"agent,omitempty"`
+	Min             int       `json:"min"`
+	Max             int       `json:"max"`
+	Current         int       `json:"current"`
+	Target          int       `json:"target"`
+	Draining        []string  `json:"draining,omitempty"`
+	Backlog         int       `json:"backlog"`
+	OldestWait      string    `json:"oldestWait,omitempty"`
+	UpStreak        int       `json:"upStreak"`
+	DownStreak      int       `json:"downStreak"`
+	LastDecision    *Decision `json:"lastDecision,omitempty"`
+	RestartRequired bool      `json:"restartRequired,omitempty"`
+	RestartReason   string    `json:"restartReason,omitempty"`
 }
 
 // Controller holds the sustained-signal state between cycles.
@@ -437,6 +441,9 @@ func (c *Controller) reason() string {
 func (c *Controller) scaleUpGuard(obs Observation, active, serving, max int) string {
 	if serving >= max || active >= max {
 		return GuardAtMax
+	}
+	if obs.ReplicaIdentityError != "" {
+		return obs.ReplicaIdentityError
 	}
 	if obs.Now.Before(c.lastAction.Add(c.cfg.EffectiveCooldown())) {
 		return GuardCooldown

@@ -617,6 +617,10 @@ type Manager struct {
 	claudeSharedRefresh       claudeSharedRefreshState // hive's own refresh of the shared Claude login (claude_shared_refresh.go)
 	sessionLogins             sessionLoginCache        // user-session login copies already judged (usersession_login.go)
 	uidMap                    *UIDMap
+	replicaIdentityWarned     sync.Map
+	replicaIdentityAudited    sync.Map
+	replicaIdentityEvents     sync.Map
+	replicaIdentityPending    sync.Map
 	sharedPool                SharedSessionPool
 	uidMapPath                string
 	appAuth                   AppTokenMinter
@@ -999,6 +1003,11 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 		agent.startupLaunchQueued = false
 		m.mu.Unlock()
 		return fmt.Errorf("agent %s is not available below ACMM L5", name)
+	}
+	if err := m.guardReplicaLaunchLocked(agent, name); err != nil {
+		agent.startupLaunchQueued = false
+		m.mu.Unlock()
+		return err
 	}
 
 	if agent.State == StateRunning {

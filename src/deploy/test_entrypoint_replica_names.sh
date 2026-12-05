@@ -50,13 +50,13 @@ expect() {
   fi
 }
 
-expect "agents without replicas are listed as-is" "quality scanner" <<'YAML'
+expect "agents include potential scanner replicas" "quality scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
 agents:
   scanner: {backend: claude}
   quality: {backend: claude, replicas: 1}
 YAML
 
-expect "replicas: 3 adds <agent>-2 and <agent>-3" "code-reviewer code-reviewer-2 code-reviewer-3 scanner" <<'YAML'
+expect "replicas: 3 adds <agent>-2 and <agent>-3" "code-reviewer code-reviewer-2 code-reviewer-3 scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
 agents:
   code-reviewer: {backend: claude, replicas: 3}
   scanner: {backend: codex}
@@ -102,10 +102,9 @@ agents:
       - not-a-head
 YAML
 
-# #14685: review.reviewers.autoscale grows the lane's base agent up to `max`
-# at runtime, so the entrypoint pre-creates those names (mirrors
-# config.ReviewerAutoscaleAgent and DefaultReviewerAutoscaleMax).
-expect "autoscale expands the role:reviewer lane to max" "reviewer reviewer-2 reviewer-3 scanner" <<'YAML'
+# Reviewer lanes are provisioned to the replica cap regardless of their
+# current autoscale settings, so a later increase does not require a restart.
+expect "autoscale expands the role:reviewer lane to the cap" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5 scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
 agents:
   scanner: {backend: codex}
   reviewer: {backend: claude, role: reviewer, replicas: 2}
@@ -114,7 +113,7 @@ review:
     autoscale: {enabled: true, max: 3}
 YAML
 
-expect "autoscale default max is 4, declared replicas above it still win" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5" <<'YAML'
+expect "autoscale provisions the cap when replicas already reach it" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5" <<'YAML'
 agents:
   reviewer: {backend: claude, role: reviewer, replicas: 5}
 review:
@@ -131,7 +130,7 @@ review:
     autoscale: {enabled: true, agent: critic, max: 9}
 YAML
 
-expect "autoscale falls back to review.reviewer_agents[0]" "qa qa-2 qa-3 qa-4" <<'YAML'
+expect "autoscale falls back to review.reviewer_agents[0]" "qa qa-2 qa-3 qa-4 qa-5" <<'YAML'
 agents:
   qa: {backend: claude}
 review:
@@ -140,7 +139,7 @@ review:
     autoscale: {enabled: true}
 YAML
 
-expect "autoscale off expands nothing extra" "reviewer reviewer-2" <<'YAML'
+expect "disabled reviewer autoscale provisions the cap" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5" <<'YAML'
 agents:
   reviewer: {backend: claude, role: reviewer, replicas: 2}
 review:
@@ -148,13 +147,16 @@ review:
     autoscale: {enabled: false, max: 4}
 YAML
 
+expect "absent reviewer autoscale provisions the cap" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5" <<'YAML'
+agents:
+  reviewer: {backend: claude, role: reviewer}
+YAML
+
 expect "an empty config prints nothing" "" <<'YAML'
 YAML
 
-# #21236: scanner.autoscale grows the scanner lane to `max` at runtime, so
-# the entrypoint pre-creates those names (mirrors config.ScannerAutoscaleAgent
-# and DefaultScannerAutoscaleMax), independently of the reviewer lane.
-expect "scanner autoscale expands to max" "reviewer scanner scanner-2 scanner-3" <<'YAML'
+# Scanner and reviewer lanes are provisioned independently.
+expect "scanner autoscale expands to the cap" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5 scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
 agents:
   scanner: {backend: claude, replicas: 1}
   reviewer: {backend: claude, role: reviewer}
@@ -162,7 +164,7 @@ scanner:
   autoscale: {enabled: true, max: 3}
 YAML
 
-expect "scanner and reviewer lanes expand independently" "reviewer reviewer-2 scanner scanner-2" <<'YAML'
+expect "scanner and reviewer lanes expand independently" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5 scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
 agents:
   scanner: {backend: claude}
   reviewer: {backend: claude, role: reviewer}
@@ -173,42 +175,47 @@ review:
     autoscale: {enabled: true, max: 2}
 YAML
 
-expect "scanner autoscale default max is 4 and honours the replica cap" "scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
+expect "scanner autoscale honours the replica cap" "scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
 agents:
   scanner: {backend: claude, replicas: 5}
 scanner:
   autoscale: {enabled: true, max: 9}
 YAML
 
-expect "scanner autoscale off expands nothing extra" "scanner scanner-2" <<'YAML'
+expect "disabled scanner autoscale provisions the cap" "scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
 agents:
   scanner: {backend: claude, replicas: 2}
 scanner:
   autoscale: {enabled: false, max: 4}
 YAML
 
-# #16803: the runtime applies the ACMM pack from the config's acmm_level or the
-# persisted level (planACMMBoot), not only HIVE_LEVEL, so pack agents need a
-# pre-created token cache in all three cases.
-expect "no ACMM level adds no pack agents" "scanner" <<'YAML'
+expect "absent scanner autoscale provisions the cap" "scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
 agents:
   scanner: {backend: claude}
 YAML
 
-expect "config acmm_level adds the pack agents" "architect scanner strategist" <<'YAML'
+# #16803: the runtime applies the ACMM pack from the config's acmm_level or the
+# persisted level (planACMMBoot), not only HIVE_LEVEL, so pack agents need a
+# pre-created token cache in all three cases.
+expect "no ACMM level adds no pack agents" "scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
+agents:
+  scanner: {backend: claude}
+YAML
+
+expect "config acmm_level adds the pack agents" "architect scanner scanner-2 scanner-3 scanner-4 scanner-5 strategist" <<'YAML'
 acmm_level: 5
 agents:
   scanner: {backend: claude}
 YAML
 
 printf '{"acmm_level": 5}\n' > "$HIVE_STATE_FILE"
-expect "persisted acmm_level adds the pack agents" "architect scanner strategist" <<'YAML'
+expect "persisted acmm_level adds the pack agents" "architect scanner scanner-2 scanner-3 scanner-4 scanner-5 strategist" <<'YAML'
 agents:
   scanner: {backend: claude}
 YAML
 rm -f "$HIVE_STATE_FILE"
 
-HIVE_LEVEL=5 expect "HIVE_LEVEL adds the pack agents" "architect scanner strategist" <<'YAML'
+HIVE_LEVEL=5 expect "HIVE_LEVEL adds the pack agents" "architect scanner scanner-2 scanner-3 scanner-4 scanner-5 strategist" <<'YAML'
 agents:
   scanner: {backend: claude}
 YAML
