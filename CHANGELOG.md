@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v6.87.0)
+
+### Added
+
+- Reviewers consider non-bot PR conversation comments as untrusted context on each review.
+
 ## 2026-12-05 (v6.86.1)
 
 ### Changed
