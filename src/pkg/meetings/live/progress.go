@@ -117,9 +117,16 @@ func (s *session) replaceProgress(ctx context.Context, rid, text string) bool {
 	case ok := <-p.ack:
 		return ok
 	case <-p.done:
-		// The animation had already stopped (no message id, edit
-		// unsupported, or it failed): post the answer normally.
-		return false
+		// The animator acks before it closes done, so both can be ready
+		// here: read the verdict first, or a landed edit is posted twice.
+		select {
+		case ok := <-p.ack:
+			return ok
+		default:
+			// The animation had already stopped (no message id, edit
+			// unsupported, or it failed): post the answer normally.
+			return false
+		}
 	case <-timer.C:
 		return false
 	case <-ctx.Done():

@@ -173,6 +173,8 @@ function reworkHarness(stored = {}) {
   vm.createContext(sandbox);
   vm.runInContext([
     columns[0],
+    ...['governorPRModelEffortRows', 'governorPRModelUnattributed'].map(extractFunction),
+    `let govPRModelsSplitEffort = ${stored.splitEffort ? 'true' : 'false'};`,
     ...['loadGovernorPRModelReworkSort', 'setGovernorPRModelReworkSort', 'governorPRModelReworkValues', 'governorPRModelReworkRows', 'governorPRModelReworkHeadHtml', 'governorPRModelReworkTableHtml'].map(extractFunction),
     'let govPRModelReworkSort = loadGovernorPRModelReworkSort();',
     'this.api = { sort: setGovernorPRModelReworkSort, rows: governorPRModelReworkRows, table: governorPRModelReworkTableHtml };',
@@ -222,4 +224,71 @@ test('PRs by model rework table headers are buttons and sample 0 shows a dash (#
   assert.equal((empty.match(/<td>—<\/td>/g) || []).length, 5, empty);
   assert.ok(!empty.includes('0%'), empty);
   assert.match(empty, /<td>0<\/td>/, 'sample still reads 0');
+});
+
+test('Rework follows the effort split and reports each effort sample and rank eligibility (#21616)', () => {
+  const data = { buckets: [{
+    model: 'model', backend: 'cli', rework: { sample_prs: 9, avg_fix_attempts: 1 },
+    effectiveness: { rank: 1 }, efforts: [
+      { effort: 'low', prs: 3, merged: 3, effectiveness: { eligible: false },
+        rework: { sample_prs: 3, first_pass_merge_rate: 1, avg_fix_attempts: 0.5, worst_fix_attempts: 2, avg_follow_up_commits: 1.5, median_time_to_merge_minutes: 20 } },
+      { effort: 'high', prs: 6, merged: 6, effectiveness: { rank: 1, eligible: true },
+        rework: { sample_prs: 6, first_pass_merge_rate: 0.5, avg_fix_attempts: 2, worst_fix_attempts: 3, avg_follow_up_commits: 4, median_time_to_merge_minutes: 40 } },
+    ],
+  }] };
+  assert.equal(reworkHarness().rows(data).length, 1);
+  const api = reworkHarness({ splitEffort: true });
+  api.sort('fix_attempts');
+  assert.deepEqual(Array.from(api.rows(data), r => r.effort), ['high', 'low']);
+  const html = api.table(data);
+  assert.match(html, /high<\/span>/);
+  assert.match(html, /low<\/span> <span class="gov-pr-model-sub">unranked/);
+  assert.match(html, /0\.5 \/ 2/);
+  assert.match(html, /<td>1\.5<\/td>\s*<td>20m<\/td>\s*<td>3<\/td>/);
+});
+
+test('Split by effort gives each (model, effort) pair its own row, rank and numbers, remembered per viewer (#21605)', () => {
+  const vm = require('node:vm');
+  const stored = {};
+  const ctx = {
+    renders: 0,
+    localStorage: { getItem: k => (k in stored ? stored[k] : null), setItem: (k, v) => { stored[k] = String(v); } },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext([
+    "let govPRModelsSort = 'effectiveness';",
+    'function renderGovernorFromLastStatus() { renders++; }',
+    'let govPRModelsSplitEffort = loadGovernorPRModelsSplitEffort();',
+    ...['loadGovernorPRModelsSplitEffort', 'setGovernorPRModelsSplitEffort', 'governorPRModelEffortRows', 'governorPRModelUnattributed', 'governorPRModelRows'].map(extractFunction),
+    'this.api = { toggle: setGovernorPRModelsSplitEffort, rows: governorPRModelRows, on: () => govPRModelsSplitEffort };',
+  ].join('\n'), ctx);
+  const api = ctx.api;
+  const data = {
+    buckets: [{
+      model: 'claude-opus-5.5', backend: 'claude', prs: 40, merged: 36, effectiveness: { rank: 1 },
+      efforts: [
+        { effort: 'medium', prs: 29, merged: 26, sample_prs: 26, first_pass_merged: 25, first_pass_merge_rate: 25 / 26, effectiveness: { rank: 2, merged_prs: 26 } },
+        { effort: 'high', prs: 11, merged: 10, sample_prs: 10, first_pass_merged: 10, first_pass_merge_rate: 1, effectiveness: { rank: 1, merged_prs: 10 } },
+      ],
+    }],
+  };
+
+  assert.equal(api.on(), false, 'off by default');
+  assert.equal(api.rows(data).length, 1, 'one row per model while off');
+
+  api.toggle();
+  assert.equal(api.on(), true);
+  assert.equal(stored['hive-gov-pr-models-split-effort'], '1', 'choice is remembered');
+  assert.equal(ctx.renders, 1, 'toggling re-renders the card');
+  const rows = api.rows(data);
+  assert.equal(rows.length, 2, 'two efforts render two rows');
+  assert.deepEqual(rows.map(r => r.effort), ['high', 'medium'], 'rows ordered by their own rank');
+  assert.equal(rows[0].merged, 10);
+  assert.equal(rows[0].rework.first_pass_merge_rate, 1);
+  assert.equal(rows[1].merged, 26);
+  assert.equal(rows[1].rework.first_pass_merged, 25);
+
+  api.toggle();
+  assert.equal(stored['hive-gov-pr-models-split-effort'], '0');
 });

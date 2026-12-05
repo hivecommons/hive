@@ -28,6 +28,10 @@ const src = [
   pick(/function governorPRModelSliceDetail\(b\) \{[\s\S]*?\n    \}\n/, 'governorPRModelSliceDetail'),
   pick(/const GOV_PR_MODEL_COLUMNS = \[[\s\S]*?\n    \];\n/, 'GOV_PR_MODEL_COLUMNS'),
   pick(/function governorPRModelRows\(data\) \{[\s\S]*?\n    \}\n/, 'governorPRModelRows'),
+  // Split by effort (#21605).
+  'let govPRModelsSplitEffort = false;',
+  pick(/function governorPRModelsSplitEffortButton\(\) \{[\s\S]*?\n    \}\n/, 'governorPRModelsSplitEffortButton'),
+  pick(/function governorPRModelEffortRows\(buckets\) \{[\s\S]*?\n    \}\n/, 'governorPRModelEffortRows'),
   // Per-model PR list (#18722): rows render a PRs toggle and, when open, the list.
   'let govPRModelPRsOpen = ""; const govPRModelPRsCache = {}; const loadGovernorPRModelPRs = () => {};',
   pick(/function normalizeGovernorPRModelsWindowName\(windowName\) \{[\s\S]*?\n    \}\n/, 'normalizeGovernorPRModelsWindowName'),

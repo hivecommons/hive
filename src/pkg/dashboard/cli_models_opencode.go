@@ -27,13 +27,11 @@ var opencodeStaticModels = []string{
 	"opencode/nemotron-3.5-super-vl-free",
 }
 
-var runOpencodeModelsProbe = execOpencodeModelsProbe
-
 // discoverOpencodeModels lists the provider/model selectors the installed
 // opencode can use, via `opencode models` (one selector per line). The probe is
 // best-effort: any failure serves the static credential-free list as a fallback.
-func (s *Server) discoverOpencodeModels() cliModelResult {
-	models, err := runOpencodeModelsProbe()
+func (s *Server) discoverOpencodeModels(probe func() ([]string, error)) cliModelResult {
+	models, err := probe()
 	if err != nil || len(models) == 0 {
 		if err == nil {
 			err = errors.New("opencode models returned no selectors")

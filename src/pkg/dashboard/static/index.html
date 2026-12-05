@@ -1932,8 +1932,8 @@
        work — muted, never stale-tinted, read then close. */
     .ham-seg.active.ham-open-advisory { background: var(--surface-2); color: var(--muted); }
     .ham-seg.active.ham-open-advisory .ham-seg-t::before { content: 'ⓘ'; margin-right: var(--sp-1); }
-    /* Needs human (an Open issue only a person can move, such as one an agent
-       filed for outside help): calm attention tint, not red, and the later
+    /* Needs human (an Open issue only a person can move, such as one with
+       an owner-action blocker): calm attention tint, not red, and the later
        stages are not applicable rather than a stalled strip. */
     .ham-seg.active.ham-open-needs-human { background: color-mix(in srgb, var(--status-attention) 22%, var(--surface-2)); color: var(--text); }
     .ham-seg.active.ham-open-needs-human .ham-seg-t::before { content: '\1F64B'; margin-right: var(--sp-1); }
@@ -2931,7 +2931,7 @@
     @container (max-width: 42rem) {
       .gov-pr-model-row { grid-template-columns: minmax(0, 1fr); }
       .gov-pr-model-head { display: none; }
-      .gov-pr-model-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+      .gov-pr-model-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
       .gov-pr-model-row:not(.gov-pr-model-head) .gov-pr-model-metric::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.06em; }
       .gov-pr-model-share { justify-self: start; }
     }
@@ -2941,7 +2941,7 @@
     .gov-pr-model-seg.merged { background:var(--green); }
     .gov-pr-model-seg.open { background:var(--blue); }
     .gov-pr-model-seg.closed { background:var(--yellow); }
-    .gov-pr-model-metrics { display:grid; grid-template-columns:repeat(5, minmax(42px, 1fr)); gap:5px; }
+    .gov-pr-model-metrics { display:grid; grid-template-columns:repeat(6, minmax(42px, 1fr)); gap:5px; }
     .gov-pr-model-metric { color:var(--text); font-variant-numeric:tabular-nums; text-align:right; }
     /* Column labels live once in the sticky header row; per-cell data-label is
        surfaced only at the narrow breakpoint where the header is hidden. */
@@ -2950,6 +2950,7 @@
     .gov-pr-model-col { cursor:help; white-space:nowrap; }
     .gov-pr-model-help { display:inline-flex; align-items:center; justify-content:center; width:11px; height:11px; margin-left:3px; border:1px solid var(--border); border-radius:var(--r-pill); font-size:var(--fs-2xs); line-height:1; text-transform:none; letter-spacing:0; vertical-align:middle; }
     .gov-pr-model-row.unattributed { opacity:0.6; }
+    .gov-pr-model-effort { margin-left:var(--sp-2); padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-pill); color:var(--muted); font-size:var(--fs-2xs); font-weight:500; }
     .gov-pr-model-row.unattributed .gov-pr-model-name { color:var(--muted); font-weight:500; }
     .gov-pr-model-rank.unattributed { background:transparent; color:var(--muted); border:1px solid var(--border); text-transform:uppercase; letter-spacing:0.06em; font-size:var(--fs-2xs); font-weight:600; }
     .gov-pr-model-backend { display:inline-block; margin:2px 4px 0 0; padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-pill); color:var(--muted); font-size:var(--fs-2xs); }
@@ -4761,6 +4762,10 @@
     .acmm-dialog { padding: var(--sp-7); max-width: 600px; width: 92%; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow-y: auto; }
     .acmm-hive-use { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border-radius: var(--r); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
     .acmm-hive-use-used { border-color: var(--green); color: var(--green); }
+    .acmm-recommend { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border-radius: var(--r); border: 1px solid var(--border); white-space: nowrap; }
+    .acmm-recommend-yes { border-color: var(--green); color: var(--green); }
+    .acmm-recommend-skip { color: var(--muted); }
+    .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); } /* modal panel recipe */
     .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
     .tabbed-modal-strip { flex:0 0 auto; }
@@ -11377,9 +11382,21 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       html += '<input id="feedback-prefill-url" class="feedback-prefill-url" type="text" readonly value="' + escapeHtml(prefill) + '">';
       if (data.bundle_url) html += '<p>Diagnostic bundle (stored by the hive\u2019s GitHub App, linked from the issue): <a target="_blank" rel="noopener noreferrer" href="' + escapeHtml(String(data.bundle_url)) + '">' + escapeHtml(String(data.bundle_url)) + '</a></p>';
       if (data.warning) html += '<p class="feedback-option-extra">' + escapeHtml(String(data.warning)) + '</p>';
+      window._feedbackBundleMarkdown = data.bundle_url ? '' : String(data.bundle_markdown || '');
+      if (window._feedbackBundleMarkdown) {
+        html += '<p><button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyFeedbackDiagnostics">Copy diagnostics</button></p>';
+        html += '<textarea id="feedback-diagnostics-text" class="feedback-prefill-url" rows="8" readonly>' + escapeHtml(window._feedbackBundleMarkdown) + '</textarea>';
+        html += '<p class="feedback-option-extra">Paste the diagnostics into the GitHub issue (or attach them as a file). They are already redacted.</p>';
+      }
       html += '</div>';
       result.innerHTML = html;
       showToast(blocked ? 'Popup blocked — use the link to open the issue' : 'Prefilled issue opened on GitHub', blocked ? 'error' : 'success');
+    }
+    function copyFeedbackDiagnostics() {
+      const text = window._feedbackBundleMarkdown || ''; if (!text) return;
+      const done = function() { showToast('Diagnostics copied', 'success'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function() { showToast('Copy failed — use Download instead', 'error'); });
+      else showToast('Copy not available — use Download instead', 'error');
     }
     function copyFeedbackPrefillURL() {
       const input = document.getElementById('feedback-prefill-url'); if (!input) return;
@@ -18449,7 +18466,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_NEEDS_HUMAN_STAGES = [15, 45, 85, 90];
     const STAGE_TRACKER_NEEDS_HUMAN_AUTHOR_STAGES = [71, 72];
     const STAGE_TRACKER_NEEDS_HUMAN_MODS = ['needs-human', 'needs-decision', 'unauthorized'];
-    const STAGE_TRACKER_NEEDS_HUMAN_TIP = 'Only a person can move these: triage needed, needs decision, human author must act, human merge, a needs-human / hive-bot-lacks-permission pill, an issue filed for outside help, or a PR held for a maintainer by a hive gate';
+    const STAGE_TRACKER_NEEDS_HUMAN_TIP = 'Only a person can move these: triage needed, needs decision, human author must act, human merge, a needs-human / hive-bot-lacks-permission pill, or a PR held for a maintainer by a hive gate';
     const STAGE_TRACKER_ON_HOLD_TIP = 'Paused on purpose with a hold label — waiting on nobody; remove the hold to resume';
     // Label families a chip row is built from, in display order; other
     // labels follow when at least two items carry them.
@@ -18506,7 +18523,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (mods.indexOf('regressed') >= 0 && !stageTrackerRegressionHandled(item)) return 'Sent back';
       // Advisory (hivecommons/hive#15381): the chip is the headline.
       if (n === 0 && item.kind !== 'pr' && item.advisory && typeof item.advisory === 'object') return item.advisory.chip || 'Advisory · read & close';
-      // One state for a row a person must move (filed for help, gated by the hive).
+      // One state for a row a person must move (gated by the hive and the like).
       if (typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item)) return STAGE_TRACKER_NEEDS_HUMAN_WORD + ' · ' + String(item.needs_human_why.reason || '').trim();
       if (n === 0 && mods.indexOf('hold') >= 0) return 'Open · on hold' + (holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
       if (n === 0 && mods.indexOf('blocked') >= 0) return 'Open · blocked';
@@ -19815,10 +19832,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (state === 'active' && !detour && n > 0 && n < 80 && item.rebase && item.rebase.text && !(typeof stageTrackerTrain === 'function' && stageTrackerTrain(item))) word = String(item.rebase.text);
         if (state === 'active' && n === 30 && code && code.state === 'fixing') word = codeCaption;
         const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
-        // An issue a person must move (filed for help, held by a hive gate)
+        // An issue a person must move (held by a hive gate, for one)
         // reads "Needs human" in the Open column and shows the later stages
         // as not applicable, never as a stalled strip.
         const openNeedsHuman = n === 0 && state === 'active' && !detour && typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item);
+        // An unclaimed issue at 010 can also be parked on a person. Keep
+        // other stages' specific words (triage, decision, PR activity).
+        const actionableNeedsHuman = n === 10 && cur === 10 && state === 'active' && !detour && item.kind === 'issue' && item.needs_human === true && typeof stageTrackerNeedsHumanWhyOf === 'function' && !!stageTrackerNeedsHumanWhyOf(item);
         const openHold = n === 0 && state === 'active' && !openNeedsHuman && mods.indexOf('hold') >= 0;
         // hold is a human instruction, so it wins over blocked when both are present.
         const openBlocked = n === 0 && state === 'active' && !openNeedsHuman && !openHold && mods.indexOf('blocked') >= 0;
@@ -19832,7 +19852,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // An issue waiting on a maintainer's triage says so in the column
         // (hivecommons/hive#15437 read "New" while the caption held the ask).
         const openTriage = n === 0 && state === 'active' && !openNeedsHuman && !openHold && !openBlocked && !openDraft && !advisory && typeof stageTrackerOpenTriageNeeded === 'function' && stageTrackerOpenTriageNeeded(item);
-        if (openNeedsHuman) word = STAGE_TRACKER_NEEDS_HUMAN_WORD;
+        if (openNeedsHuman || actionableNeedsHuman) word = STAGE_TRACKER_NEEDS_HUMAN_WORD;
         else if (openHold) word = 'Open · hold';
         else if (openBlocked) word = 'Open · blocked';
         else if (advisory) word = advisory.chip || 'Advisory · read & close';
@@ -19853,7 +19873,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // view — "Blocked · App lacks workflows permission 👤" — rather
         // than reading as a passed step (hivecommons/docs#612 under #620).
         const blockerNote = state === 'done' && n === STAGE_TRACKER_ISSUE_DECISION_COLUMN && item.via_pr && item.kind === 'issue' && item.blocker && typeof stageTrackerBlockerWord === 'function' && (item.needs_human === true || (typeof stageTrackerItemNeedsHuman === 'function' && stageTrackerItemNeedsHuman(item))) ? stageTrackerBlockerWord(item) : '';
-        return { number: n, code: n ? String(n).padStart(3, '0') : '', short: word, blockerNote, label: (typeof stageTrackerStageName === 'function' && (stageTrackerStageName(tipStage) || stageTrackerStageName(st))) || tipStage.label || st.label || String(n), description: tipStage.description || st.description || '', state, terminal: false, detour: n === anchor ? detour : null, hold: openHold, needsHuman: openNeedsHuman, na: n > 0 && anchor === 0 && !terminal && typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item), blocked: openBlocked, draft: openDraft, isNew: openNew && !advisory, advisory: !!advisory, openSince };
+        return { number: n, code: n ? String(n).padStart(3, '0') : '', short: word, blockerNote, label: (typeof stageTrackerStageName === 'function' && (stageTrackerStageName(tipStage) || stageTrackerStageName(st))) || tipStage.label || st.label || String(n), description: tipStage.description || st.description || '', state, terminal: false, detour: n === anchor ? detour : null, hold: openHold, needsHuman: openNeedsHuman || actionableNeedsHuman, na: n > 0 && anchor === 0 && !terminal && typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item), blocked: openBlocked, draft: openDraft, isNew: openNew && !advisory, advisory: !!advisory, openSince };
       });
       segs.push({ number: STAGE_TRACKER_TERMINAL, code: '', short: 'Merged', label: 'Merged', description: 'Merged — the pipeline is complete', state: terminal ? 'active' : 'todo', terminal, cap: true, detour: null });
       return segs;
@@ -20918,7 +20938,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (sg.blocked) tip += ' — ' + stageTrackerBlockedTip(item);
           if (sg.draft) tip += ' — ' + STAGE_TRACKER_DRAFT_TIP;
           if (sg.isNew && typeof stageTrackerNewLines === 'function') tip = (typeof stageTrackerOpenTriageNeeded === 'function' && stageTrackerOpenTriageNeeded(item) ? 'Triage needed — ' : 'New — ') + stageTrackerNewLines(item, nowMs).join(' — ');
-          if (sg.needsHuman) tip = STAGE_TRACKER_NEEDS_HUMAN_WORD + ': ' + String((item.needs_human_why && item.needs_human_why.reason) || '').trim() + '. Later stages are not applicable until a person acts.';
+          if (sg.needsHuman) tip = STAGE_TRACKER_NEEDS_HUMAN_WORD + ': ' + String((item.needs_human_why && item.needs_human_why.reason) || '').trim() + (sg.number === 0 ? '. Later stages are not applicable until a person acts.' : '.');
           if (sg.advisory) tip = (item.advisory && item.advisory.caption) || 'Advisory for maintainers · read, then close';
           if (sg.openSince) tip += ' — open since ' + new Date(sg.openSince.ms).toISOString() + (sg.openSince.fromCreated ? ' (opened)' : '');
           // The shared Merge gate word hides 080 vs 095 vs 100; the chevron tooltip carries it.
@@ -23773,7 +23793,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // hold, …) never qualify a row. A held row is paused, not waiting.
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
-      // The server names every wait on a person (filed for help, a hive
+      // The server names every wait on a person (a hive
       // gate, a decision, an approval) in needs_human_why; it outranks a
       // hold the hive itself placed.
       if (item.needs_human_why && typeof item.needs_human_why === 'object') return true;
@@ -34938,6 +34958,54 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (detail) detail.textContent = r.lastError || '';
       banner.removeAttribute('hidden');
     }
+    // PRs by model, split by effort (#21605): one row per (model, effort)
+    // pair, each ranked on its own by the server under the same minimum
+    // sample. Effort values are shown exactly as recorded; "unknown" means
+    // no effort was recorded. The choice is remembered per viewer.
+    let govPRModelsSplitEffort = loadGovernorPRModelsSplitEffort();
+
+    function loadGovernorPRModelsSplitEffort() {
+      try { return localStorage.getItem('hive-gov-pr-models-split-effort') === '1'; } catch (_) { return false; }
+    }
+
+    function setGovernorPRModelsSplitEffort() {
+      govPRModelsSplitEffort = !govPRModelsSplitEffort;
+      try {
+        localStorage.setItem('hive-gov-pr-models-split-effort', govPRModelsSplitEffort ? '1' : '0');
+      } catch (_) { /* storage unavailable: keep the choice for this page only */ }
+      renderGovernorFromLastStatus();
+    }
+    window.setGovernorPRModelsSplitEffort = setGovernorPRModelsSplitEffort;
+
+    function governorPRModelsSplitEffortButton() {
+      return `<button type="button" class="${govPRModelsSplitEffort ? 'active' : ''}" aria-pressed="${govPRModelsSplitEffort}" data-action="setGovernorPRModelsSplitEffort" title="One row per model and reasoning effort, each ranked on its own">split by effort</button>`;
+    }
+
+    // Bucket-shaped rows, one per effort slice. A bucket without efforts
+    // (older server) stays one row.
+    function governorPRModelEffortRows(buckets) {
+      return (buckets || []).flatMap(b => {
+        if (!Array.isArray(b.efforts) || !b.efforts.length) return [b];
+        return b.efforts.map(e => ({
+          model: b.model,
+          backend: b.backend,
+          backends: b.backends,
+          effort: e.effort || 'unknown',
+          prs: e.prs || 0,
+          merged: e.merged || 0,
+          open: e.open || 0,
+          closed_unmerged: e.closed_unmerged || 0,
+          rework: e.rework || {
+            sample_prs: e.sample_prs || 0,
+            first_pass_merged: e.first_pass_merged || 0,
+            first_pass_merge_rate: e.first_pass_merge_rate || 0,
+            avg_review_rounds: e.avg_review_rounds || 0,
+            avg_fix_attempts: e.avg_fix_attempts || 0,
+          },
+          effectiveness: e.effectiveness || {},
+        }));
+      });
+    }
     function formatFixTime(minutes) {
       if (!minutes || minutes <= 0) return '—';
       if (minutes >= 1440) { const d = Math.floor(minutes / 1440); const h = Math.floor((minutes % 1440) / 60); return h > 0 ? `${d}d ${h}h` : `${d}d`; }
@@ -35067,12 +35135,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['merged', 'Merged', 'Merged PRs in the window. Rank requires at least the minimum shown in the subtitle.'],
       ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
       ['pr_runs', 'PR runs', 'Share of recorded task runs (from the contributor run log) that ended with a verified pull request.'],
-      ['fail', 'Fail', 'Share of recorded task runs that failed (crashed, timed out, or exited non-zero). Multiplies the rank score by (1 − fail).'],
-      ['no_ship', 'No ship', 'Share of recorded task runs that completed but produced no pull request. Multiplies the rank score by (1 − no ship).'],
+      ['fail', 'Fail', 'Share of recorded task runs that failed (crashed, timed out, or exited non-zero). Multiplies the rank score by (1 − the upper 95% bound of fail), so a clean record over a few runs counts for less than over many.'],
+      ['no_ship', 'No ship', 'Share of recorded task runs that completed but produced no pull request. Multiplies the rank score by (1 − the upper 95% bound of no ship).'],
+      ['runs', 'Runs', 'Recorded task runs the PR runs, fail and no ship rates rest on. A dash means none were recorded.'],
     ];
 
     function governorPRModelRows(data) {
-      const rows = [...(data?.buckets || [])];
+      const rows = govPRModelsSplitEffort ? governorPRModelEffortRows(data?.buckets) : [...(data?.buckets || [])];
       if (govPRModelsSort === 'count') {
         return rows.sort((a, b) => (b.prs || 0) - (a.prs || 0) || String(a.model || '').localeCompare(String(b.model || '')) || String(a.backend || '').localeCompare(String(b.backend || '')));
       }
@@ -35218,7 +35287,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'first_pass': return [num(rw.first_pass_merge_rate)];
         case 'review_rounds': return [num(rw.avg_review_rounds), num(rw.worst_review_rounds)];
         case 'fix_attempts': return [num(rw.avg_fix_attempts), num(rw.worst_fix_attempts)];
-        case 'follow_up_commits': return [num(rw.avg_follow_up_commits)];
+        case 'follow_up_commits': return rw.avg_follow_up_commits == null ? null : [num(rw.avg_follow_up_commits)];
         case 'median_merge': return num(rw.median_time_to_merge_minutes) > 0 ? [num(rw.median_time_to_merge_minutes)] : null;
         case 'sample': return [num(rw.sample_prs)];
         default: return null;
@@ -35227,11 +35296,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // Rows with sample 0 go last in both directions, then rows with no value.
     function governorPRModelReworkRows(data) {
-      const rows = [...(data?.buckets || [])];
+      const rows = govPRModelsSplitEffort ? governorPRModelEffortRows(data?.buckets) : [...(data?.buckets || [])];
       const { key, dir } = govPRModelReworkSort;
       if (!GOV_PR_REWORK_COLUMNS.some(([k]) => k === key)) return rows;
       const sign = dir === 'asc' ? 1 : -1;
-      const byName = (a, b) => String(a.model || 'unknown').localeCompare(String(b.model || 'unknown')) || String(a.backend || '').localeCompare(String(b.backend || ''));
+      const byName = (a, b) => String(a.model || 'unknown').localeCompare(String(b.model || 'unknown')) || String(a.backend || '').localeCompare(String(b.backend || '')) || String(a.effort || '').localeCompare(String(b.effort || ''));
       return rows.sort((a, b) => {
         const aEmpty = !a.rework?.sample_prs, bEmpty = !b.rework?.sample_prs;
         if (aEmpty !== bEmpty) return aEmpty ? 1 : -1;
@@ -35255,19 +35324,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     function governorPRModelReworkTableHtml(data) {
-      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Rework by model. Click a column to sort. This table keeps its own sort: the controls for the model rows above do not change it. Rows with sample 0 stay last.</div>
+      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Rework by model${govPRModelsSplitEffort ? ' and effort' : ''}. Click a column to sort. This table keeps its own sort: the controls for the model rows above do not change it. Rows with sample 0 stay last. Unranked rows do not meet the card's minimum sample requirements.</div>
       <table class="gov-pr-model-table" aria-label="PR rework by model">
         <thead><tr>${GOV_PR_REWORK_COLUMNS.map(governorPRModelReworkHeadHtml).join('')}</tr></thead>
         <tbody>${governorPRModelReworkRows(data).map(b => {
           const rw = b.rework || {};
           // Sample 0 means nothing was measured: show a dash, not a zero.
           const measured = value => rw.sample_prs ? value() : '—';
+          const unranked = b.effectiveness && !b.effectiveness.rank && !governorPRModelUnattributed(b);
+          const effort = b.effort ? `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded">${escapeHtml(b.effort)}</span>` : '';
           return `<tr>
-            <td>${escapeHtml(b.model || 'unknown')}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
+            <td>${escapeHtml(b.model || 'unknown')}${effort}${unranked ? ' <span class="gov-pr-model-sub">unranked</span>' : ''}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
             <td>${measured(() => `${((rw.first_pass_merge_rate || 0) * 100).toFixed(0)}%`)}</td>
-            <td>${measured(() => `${(rw.avg_review_rounds || 0).toFixed(1)} / ${rw.worst_review_rounds || 0}`)}</td>
-            <td>${measured(() => `${(rw.avg_fix_attempts || 0).toFixed(1)} / ${rw.worst_fix_attempts || 0}`)}</td>
-            <td>${measured(() => (rw.avg_follow_up_commits || 0).toFixed(1))}</td>
+            <td>${measured(() => `${(rw.avg_review_rounds || 0).toFixed(1)} / ${rw.worst_review_rounds ?? '—'}`)}</td>
+            <td>${measured(() => `${(rw.avg_fix_attempts || 0).toFixed(1)} / ${rw.worst_fix_attempts ?? '—'}`)}</td>
+            <td>${measured(() => rw.avg_follow_up_commits == null ? '—' : rw.avg_follow_up_commits.toFixed(1))}</td>
             <td>${formatFixTime(rw.median_time_to_merge_minutes || 0)}</td>
             <td>${rw.sample_prs || 0}</td>
           </tr>`;
@@ -35279,13 +35350,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const data = govPRModelsData && govPRModelsData.window === govPRModelsWindow ? govPRModelsData : null;
       const total = data?.total || 0;
       const buttons = ['7d', '30d', 'all'].map(w => `<button type="button" class="${govPRModelsWindow === w ? 'active' : ''}" data-action="setGovernorPRModelsWindow" data-arg0="${w}" title="Show PRs authored in ${w === 'all' ? 'all time' : 'the last ' + w}">${w}</button>`).join('');
-      const sortButtons = [['effectiveness', 'rank'], ['count', 'PR count']].map(([v, label]) => `<button type="button" class="${govPRModelsSort === v ? 'active' : ''}" data-action="setGovernorPRModelsSort" data-arg0="${v}" title="Sort PRs by model by ${label}">${label}</button>`).join('');
+      const sortButtons = [['effectiveness', 'rank'], ['count', 'PR count']].map(([v, label]) => `<button type="button" class="${govPRModelsSort === v ? 'active' : ''}" data-action="setGovernorPRModelsSort" data-arg0="${v}" title="Sort PRs by model by ${label}">${label}</button>`).join('') + governorPRModelsSplitEffortButton();
       const modelRows = data ? governorPRModelRows(data) : [];
       const modelCount = data && Array.isArray(data.buckets) ? data.buckets.length : 0;
       const minMerged = data?.min_merged_prs || 5;
-      const topModel = modelRows[0] && (modelRows[0].model || 'unknown');
+      const topModel = modelRows[0] && ((modelRows[0].model || 'unknown') + (modelRows[0].effort ? ` · ${modelRows[0].effort}` : ''));
       const collapsedSummary = topModel ? `#1 ${escapeHtml(topModel)} · ${modelCount} model${modelCount === 1 ? '' : 's'}` : `${modelCount} model${modelCount === 1 ? '' : 's'}`;
-      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${minMerged} merged`;
+      const minRuns = data?.min_runs || 0;
+      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
       const rows = !data
         ? '<div class="gov-pr-models-empty">Loading PRs by model…</div>'
         : total === 0
@@ -35310,6 +35382,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 pr_runs: runPct(eff.verified_pr_run_rate),
                 fail: runPct(eff.failure_rate),
                 no_ship: runPct(eff.nothing_to_ship_rate),
+                runs: measured ? String(eff.runs) : runPct(0),
               };
               const metrics = `<div class="gov-pr-model-metrics" role="group" aria-label="Model effectiveness metrics">${GOV_PR_MODEL_COLUMNS.map(([key, label]) => `<div class="gov-pr-model-metric" data-label="${label}">${values[key]}</div>`).join('')}</div>`;
               const backends = Array.isArray(b.backends) && b.backends.length ? b.backends : String(b.backend || 'unknown').split(',').map(x => x.trim()).filter(Boolean);
@@ -35321,11 +35394,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               const agentBreakdown = (b.agents || []).map(a => `${a.agent || 'unknown'} / ${a.backend || b.backend || 'unknown'}: ${a.prs} PRs (${a.merged || 0} merged, ${a.open || 0} open, ${a.closed_unmerged || 0} closed-unmerged)`).join('\n');
               // Why the closed-unmerged PRs were closed (#18719); empty when the server predates the field.
               const closeReasons = b.closed_unmerged_reasons && (b.closed_unmerged || 0) > 0 ? ` (${b.closed_unmerged_reasons.superseded || 0} superseded · ${b.closed_unmerged_reasons.duplicate || 0} duplicate · ${b.closed_unmerged_reasons.other || 0} other)` : '';
-              const scoreFormula = measured ? ' × (1 − fail) × (1 − no ship)' : ' (first-pass bound only: no runs recorded, so the run factors were skipped)';
-              const scoreLine = eff.rank ? `\nRank #${eff.rank} · score ${(Number(eff.score) || 0).toFixed(3)} = Wilson lower bound(${eff.first_pass_merged ?? '?'}/${eff.merged_prs ?? b.merged ?? 0} first pass)${scoreFormula}` : (unattributed ? '\nUnattributed: no model recorded, listed but not ranked' : `\nUnranked: fewer than ${data.min_merged_prs || 5} merged PRs`);
-              const tip = `${b.model || 'unknown'} via ${backends.join(', ')}${scoreLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
+              const scoreFormula = measured ? ` × (1 − upper bound of fail) × (1 − upper bound of no ship), over ${eff.runs} runs` : ' (first-pass bound only: no runs recorded, so the run factors were skipped)';
+              const scoreLine = eff.rank ? `\nRank #${eff.rank} · score ${(Number(eff.score) || 0).toFixed(3)} = Wilson lower bound(${eff.first_pass_merged ?? '?'}/${eff.merged_prs ?? b.merged ?? 0} first pass)${scoreFormula}` : (unattributed ? '\nUnattributed: no model recorded, listed but not ranked' : `\nUnranked: fewer than ${data.min_merged_prs || 5} merged PRs${minRuns ? ` or ${minRuns} runs` : ''}`);
+              const effortChip = b.effort ? `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded">${escapeHtml(b.effort)}</span>` : '';
+              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
               return `<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
-                <div><div class="gov-pr-model-name">${rank}${escapeHtml(b.model || 'unknown')}</div><div class="gov-pr-model-sub">${backendChips}${governorPRModelPRsToggleHtml(b.model || 'unknown')}</div></div>
+                <div><div class="gov-pr-model-name">${rank}${escapeHtml(b.model || 'unknown')}${effortChip}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div></div>
                 <div class="gov-pr-model-bar" aria-label="${escapeHtml(tip)}">
                   <div class="gov-pr-model-seg merged" style="width:${mergedPct}%"></div>
                   <div class="gov-pr-model-seg open" style="width:${openPct}%"></div>
@@ -35333,7 +35407,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 </div>
                 ${metrics}
                 <div class="gov-pr-model-share">${prs} · ${share.toFixed(1)}%</div>
-              </div>${governorPRModelPRListHtml(b.model || 'unknown')}`;
+              </div>${b.effort ? '' : governorPRModelPRListHtml(b.model || 'unknown')}`;
             }).join('');
       const reworkTable = data && total > 0 ? governorPRModelReworkTableHtml(data) : '';
       const mostReworked = data && (data.most_reworked || []).length ? `<div class="gov-pr-model-reworked">
@@ -64262,6 +64336,26 @@ function burnAreaChart() {
         ' title="' + escapeHtml(c.hive_use_note || label) + '">' + label + '</span>';
     }
 
+    // acmmRecommendChip shows the advisory "hive recommends" verdict for a
+    // failing criterion (#21515): a tick or a cross, then the server's
+    // one-line reason. Advice only: it ticks and unticks nothing; the
+    // picker's "Apply recommendations" button is the only thing that does.
+    function acmmRecommendChip(c) {
+      if (c.recommend !== 'recommend' && c.recommend !== 'skip') return '';
+      const skip = c.recommend === 'skip';
+      return '<span class="acmm-recommend acmm-recommend-' + (skip ? 'skip' : 'yes') + '"' +
+        ' title="' + escapeHtml(c.recommend_reason || '') + '">hive recommends ' + (skip ? '✗' : '✓') + '</span>' +
+        (c.recommend_reason ? ' <span class="acmm-recommend-reason">' + escapeHtml(c.recommend_reason) + '</span>' : '');
+    }
+
+    // acmmRecommendRank orders the picker: recommended criteria the hive
+    // uses first, then other recommended ones, then the skips.
+    function acmmRecommendRank(c) {
+      if (c.recommend === 'skip') return 3;
+      if (c.hive_use === 'used') return 0;
+      return c.hive_use === 'other_tool' ? 1 : 2;
+    }
+
     function acmmCriterionRow(c, repoName) {
       const icon = c.passed ? '✅' : '❌';
       const tip = ACMM_CRITERION_TIPS[c.id] || '';
@@ -64401,6 +64495,15 @@ function burnAreaChart() {
       acmmUpdatePickCount();
     }
 
+    // acmmApplyRecommendations ticks what the hive recommends and unticks
+    // what it would skip (#21515). Only this click changes the selection.
+    function acmmApplyRecommendations() {
+      for (const box of document.querySelectorAll('input.acmm-pick')) {
+        box.checked = box.dataset.recommend !== 'skip';
+      }
+      acmmUpdatePickCount();
+    }
+
     function acmmUpdatePickCount() {
       const btn = document.getElementById('acmm-pick-create');
       if (!btn) return;
@@ -64418,6 +64521,8 @@ function burnAreaChart() {
       const active = acmmGetActiveData();
       const criteria = (active.criteria_results || active.CriteriaResults || []).filter(c => c.level === level && !c.passed);
       if (criteria.length === 0) return;
+      // Stable sort: the catalogue order holds within each rank (#21515).
+      criteria.sort((a, b) => acmmRecommendRank(a) - acmmRecommendRank(b));
       const repos = (_acmmEvalData.repo_results || []);
       const hasMultiRepo = repos.length > 1;
       const targetRepo = _acmmSelectedRepo || (repos.length === 1 ? repos[0].repo : null);
@@ -64438,16 +64543,17 @@ function burnAreaChart() {
           '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="all">Select all</button>' +
           '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="used">Only used by the hive</button>' +
           '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmPickByHiveUse" data-arg0="no_informational">Exclude informational</button>' +
+          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="acmmApplyRecommendations" title="Tick what the hive recommends and untick what it would skip">Apply recommendations</button>' +
           '</div>';
         html += '<div style="max-height:200px;overflow-y:auto;margin-bottom:var(--sp-5)">';
         for (const c of criteria) {
           const opened = _acmmOpenedIssues[(targetRepo || '') + ':' + c.id];
           if (opened) {
-            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0);color:var(--muted)">✅ ' + escapeHtml(c.name) + ' <a href="' + escapeHtml(opened.url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a> ' + acmmHiveUseChip(c) + '</div>';
+            html += '<div style="font-size:0.78rem;padding:var(--sp-1) var(--sp-0);color:var(--muted)">✅ ' + escapeHtml(c.name) + ' <a href="' + escapeHtml(opened.url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a> ' + acmmHiveUseChip(c) + ' ' + acmmRecommendChip(c) + '</div>';
           } else {
             html += '<label style="display:block;font-size:0.78rem;padding:var(--sp-1) var(--sp-0)">' +
-              '<input type="checkbox" class="acmm-pick" checked value="' + escapeHtml(c.id) + '" data-hive-use="' + escapeHtml(c.hive_use || '') + '" data-change-action="acmmUpdatePickCount"> ' +
-              escapeHtml(c.name) + ' ' + acmmHiveUseChip(c) + '</label>';
+              '<input type="checkbox" class="acmm-pick" checked value="' + escapeHtml(c.id) + '" data-hive-use="' + escapeHtml(c.hive_use || '') + '" data-recommend="' + escapeHtml(c.recommend || '') + '" data-change-action="acmmUpdatePickCount"> ' +
+              escapeHtml(c.name) + ' ' + acmmHiveUseChip(c) + ' ' + acmmRecommendChip(c) + '</label>';
           }
         }
         html += '</div>';
@@ -67337,6 +67443,7 @@ function burnAreaChart() {
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Inception (spek) sessions', key: 'dashboard.sessions.enabled', text: 'sessions enabled shared cli terminal tmux ttyd inception spek replace HIVE_SESSIONS_ENABLED dashboard.sessions.enabled' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Answer the CLI startup screens', key: 'dashboard.sessions.autostart', text: 'sessions autostart auto-answer startup screens first-run trust onboarding press enter inception spek HIVE_SESSIONS_AUTOSTART dashboard.sessions.autostart' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Session limits', key: 'dashboard.sessions.max_sessions', text: 'sessions limits max running per user idle close hours ttl HIVE_SESSIONS_MAX HIVE_SESSIONS_MAX_PER_USER HIVE_SESSIONS_IDLE_TTL_HOURS dashboard.sessions.max_sessions dashboard.sessions.max_per_user dashboard.sessions.idle_ttl_hours' },
+      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Model effectiveness rank minimum sample', key: 'dashboard.effective_models.min_merged_prs', text: 'model effectiveness rank minimum sample merged prs runs not enough data prs by model most effective models HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS dashboard.effective_models.min_merged_prs dashboard.effective_models.min_runs' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Subscription usage gauge in header', key: 'dashboard.subscription_gauge_header', text: 'subscription_gauge_header subscription usage gauge fuel header chip claude usage claude plan copilot premium requests monthly provider weekly 5-hour limit left remaining quota headroom' },
       { tab: 'Project Observability', section: 'Target platforms', label: 'Project observability targets', key: 'governor.project_observability.open_source[]', text: 'project observability telemetry operations open source kube native commercial references endpoint env credential secret' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Question auto-close', key: 'governor.question_autoclose.enabled', text: 'question auto close answered questions labels human objection window' },
@@ -69568,6 +69675,27 @@ function burnAreaChart() {
         '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.autostart !== false ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="autostart"></div><span class="config-toggle-label">Answer the CLI startup screens ' + yamlHint('dashboard.sessions.autostart') + ' ' + settingHelpMark('settings', 'dashboard', 'Session startup', 'When a session starts, Hive takes the vendor CLI through its startup screens (first-run notice, trust for the session folder, onboarding) to its input prompt, so the first request runs without a person. It never answers a tool or command permission prompt and never signs in. On by default; the HIVE_SESSIONS_AUTOSTART environment variable, when set, overrides this switch.') + '</span></div>';
     }
 
+    // dashboard.effective_models.* (#21606): the minimum sample before the
+    // model effectiveness rank ranks a row. Saved as one nested block; 0 means
+    // "use the environment variable or the default".
+    function markDashboardEffectiveModels(key, value) {
+      const d = _configState.data.dashboard = _configState.data.dashboard || {};
+      const em = d.effective_models = Object.assign({}, d.effective_models || {});
+      em[key] = Math.max(0, parseInt(value || '0', 10) || 0);
+      markDirty('dashboard', 'effective_models', em);
+    }
+
+    function renderGovDashboardEffectiveModels(dash) {
+      const em = dash.effective_models || {};
+      const field = (key, label, help) =>
+        '<div class="config-field"><label>' + label + ' ' + yamlHint('dashboard.effective_models.' + key) + '</label><input type="number" min="0" max="1000" step="1" value="' + esc(String(em[key] || 0)) + '" data-change-action="markDashboardEffectiveModels" data-arg0="' + key + '" data-arg-types="s,v"><div class="config-help">' + help + '</div></div>';
+      return '<h3>Model effectiveness rank ' + settingHelpMark('settings', 'dashboard', 'Model effectiveness rank', 'Governor > PRs by model and Operations > Most effective models rank a model only once it has enough evidence. A row under either minimum is listed under Not enough data yet instead of being ranked. Hive-agent PRs never have contributor runs, so a minimum number of runs leaves their rows unranked.') + '</h3>' +
+        '<div class="config-field-row">' +
+          field('min_merged_prs', 'Minimum merged PRs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, else 5.') +
+          field('min_runs', 'Minimum runs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS, else no minimum.') +
+        '</div>';
+    }
+
     // dashboard.github_sign_in (#19721): an unset key reads as on. The note
     // names the hub link the login page falls back to when it is off. With no
     // link the switch is disabled while on (the server refuses that save too),
@@ -69599,6 +69727,7 @@ function burnAreaChart() {
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.hub_proxied ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="hub_proxied"></div><span class="config-toggle-label">Hub-proxied auth ' + yamlHint('dashboard.hub_proxied') + ' <span class="text-muted">Managed by hub on hosted hives.</span></span></div>' +
         renderGovDashboardGitHubSignIn(dash) +
         renderGovDashboardSessions(dash) +
+        renderGovDashboardEffectiveModels(dash) +
         '<div class="config-field"><label>Dashboard auth token ' + yamlHint('dashboard.auth_token') + '</label><input type="password" autocomplete="new-password" placeholder="' + esc(authTokenText) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="auth_token" data-arg-types="s,s,v"><div class="config-help">Write-only; the current token is never echoed.</div></div>' +
         '<h3>Access allowlist</h3>' +
         '<div class="config-field"><label>Authorized users ' + yamlHint('dashboard.authorized_users[]') + '</label><textarea rows="5" data-change-action="markDashboardList" data-arg0="authorized_users" data-arg-types="s,v">' + esc((dash.authorized_users || []).join('\n')) + '</textarea><div class="config-help">One user per line; append <code>:read</code>, <code>:read-write</code>, or <code>:owner</code> for explicit roles.</div></div>' +

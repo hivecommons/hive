@@ -11,6 +11,92 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.4)
+
+### Fixed
+
+- The feedback dialog now shows a redacted diagnostics copy box when a self-hosted hive's own GitHub App cannot store the bundle in the Hive repository, and the prefilled issue tells you to attach it (#21550).
+- Contributor CLI organization spend-limit failures no longer trigger misleading fleet self-reports when fix-PR relay delivery gives up.
+- Intent verification now skips a linked issue that GitHub reports as missing or inaccessible (404/410) instead of dropping the evidence of every later linked issue and warning on each pass ([#21642](https://github.com/hivecommons/hive/issues/21642)).
+
+## 2026-12-05 (v5.451.3)
+
+### Fixed
+
+- Fixed a flaky OpenCode model discovery test by passing the probe in as an argument instead of swapping a shared package variable; runtime behavior is unchanged ([#21504](https://github.com/hivecommons/hive/issues/21504)).
+
+## 2026-12-05 (v5.451.2)
+
+### Fixed
+
+- The Activity monitor labels issues waiting on a person as Needs human instead of Actionable ([#21569](https://github.com/hivecommons/hive/issues/21569)).
+
+## 2026-12-05 (v5.451.1)
+
+### Fixed
+
+- The Governor PRs by model rework table follows the effort split and identifies unranked low-sample rows, with per-effort rework statistics.
+
+### Security
+
+- Harden data janitor cleanup against agent-writable paths being replaced with symlinks during removal.
+
+## 2026-12-05 (v5.451.0)
+
+### Added
+
+- ACMM "hive recommends": the merge-queue criterion is now skipped as "equivalent exists" when a GitHub ruleset on the default branch already requires the merge queue, or status checks on an up-to-date branch (the strict policy), before a merge, found with one metadata-read call per repo made only when that criterion fails and cached with the evaluation; if the read fails the verdict is unchanged, and scores, levels and the default selection stay as they were ([#21515](https://github.com/hivecommons/hive/issues/21515)).
+
+### Fixed
+
+- Betty's hive status brief now states the build on the primary repository's default branch (passing, failing with the failing check names, still running, or unknown), so she can answer what the latest build on main is.
+- Meetings: a Discord join to a voice channel another meeting already holds (live, joining or being rejoined) is refused as `channel_in_use` (as are approving a `/hive join` request for it and rejoining a lost meeting there) instead of failing with an opaque `upstream_error`, and `meeting.json` keeps the human-readable cause of a failure as `state_message` (#21623).
+
+## 2026-12-05 (v5.450.0)
+
+### Added
+
+- ACMM "Open Issues" picker: each failing criterion now shows an advisory "hive recommends" tick or cross with a one-line reason (already there, equivalent exists, hive provides it, would conflict, duplicate, other tool not in use), the evaluation API returns `recommend`, `recommend_kind` and `recommend_reason`, and an "Apply recommendations" button ticks to match; scores, levels and the default selection are unchanged ([#21515](https://github.com/hivecommons/hive/issues/21515)).
+
+### Changed
+
+- Governor PRs by model can split rows by reasoning effort, so each (model, effort) pair, for every backend, has its own numbers, run columns and rank under the same minimum sample ([#21605](https://github.com/hivecommons/hive/issues/21605)), and the model effectiveness rank now scores the failure and nothing-to-ship factors by their upper Wilson bound, so a model with a few clean runs no longer outranks one with ten times the data. The card shows a Runs column, and Settings > Dashboard sets the minimum merged PRs and an optional minimum runs (`dashboard.effective_models`) for PRs by model and Most effective models ([#21606](https://github.com/hivecommons/hive/issues/21606)).
+
+### Fixed
+
+- The dashboard's "What changed" view on a self-hosted hive no longer stops at "Release notes unavailable (hub release notes returned HTTP 401)": when the hub cannot answer (it rejects proofs it did not issue), the spoke falls back to building the notes from the public changelog, as a hive without a hub already does (#21560).
+- Meetings: a deep dive answer that replaced the live "Looking." line is no longer sometimes posted a second time.
+- Betty no longer treats the other half of a human-to-human exchange as her follow-up in a group call ([#21619](https://github.com/hivecommons/hive/issues/21619)). A rapid correction chain ("Alex, the sync is in Albany, New York.", "Albany, New York?", "And which repo are we talking about?") used to look like a continuation of her last answer, so she acknowledged and answered questions that were really for another person. An un-addressed, continuation-shaped line is now read as hers only when it comes from the speaker who asked the previous question, continues her own last reply (a bounded topic match), or no one else has spoken since that reply; a human-to-human reply is left to the room, silently. The legitimate follow-ups from #21561 ("And what is the weather in Albany tomorrow?", "Yeah, and how long by car.") still get answered.
+- The meeting attendee no longer files a knowledge gap for "are you seeing this" style checks, or for spoken remarks that never named it and ask nothing.
+
+## 2026-12-05 (v5.449.0)
+
+### Added
+
+- Human-filed actionable issues (tier 0) are now ranked by priority label before age: `priority/critical-urgent` first, then `priority/important-soon`, then the other actionable labels. The order is configurable in hive.yaml as `governor.labels.priority_order` (an explicit `[]` restores plain oldest-first order); `HIVE_ACTIONABLE_PRIORITY_LABELS` still decides which issues are tier 0. Kick lines name the label that ranked an issue, for example `[human, priority/critical-urgent]` ([#21461](https://github.com/hivecommons/hive/issues/21461)).
+- Opt-in refactor beads from complexity and warning regressions: with `evidence.complexity.refactor_beads` on (default off), each new monthly complexity snapshot is diffed against the repo's previous one, and the hive files a refactor bead on the `quality` lane for each function in the snapshot's top-10 hotspot list that is over the threshold and whose cyclomatic complexity rose, and each static-analysis tool whose warning count rose. At most one open bead per file (or tool), highest complexity x churn x regression first, and at most `evidence.complexity.refactor_beads_weekly_cap` (default 3) per repo per week. Because snapshots are monthly, the cap is in effect per snapshot: regressions over it are dropped, not retried, and come back only if they rise again in a later snapshot. Each bead carries the snapshot evidence and a do-no-harm acceptance contract ([#21517](https://github.com/hivecommons/hive/issues/21517), [#21521](https://github.com/hivecommons/hive/issues/21521)).
+- The Governor PRs by model rework table can be sorted by any column, remembers that choice per viewer, and shows a dash instead of zero for models with no sample.
+
+### Changed
+
+- docs: document governor.rotation fallback ladder and auth failover (#21612)
+
+### Fixed
+
+- "Let hive decide" no longer offers "Send back for a new commit" as enabled on a stuck PR no agent can take a direction on (not hive-authored or a contributor-hive PR); it explains why and points to a GitHub changes-requested review.
+- The Activity Monitor no longer marks an unclaimed filed-for-help issue as Needs human or waiting on you: only the filing agent is blocked, other agents may still claim it, and the row tooltip now says so.
+
+## 2026-12-05 (v5.448.0)
+
+### Added
+
+- In English Betty answers the clock, simple arithmetic and unit conversions without retrieval or the meetings model: those answers are spoken with `source: direct` in milliseconds and with no acknowledgement in front of them; model answers get a bounded prompt (at most 6 snippets, 1800 characters, duplicates dropped), an optional faster `meetings.llm.fast_model` with `meetings.llm.voice_max_tokens` for spoken replies, a 90 second per-meeting retrieval cache, and `live.persona_latency` now reports p95 beside the median, with `src/scripts/betty-latency-report.sh` reporting p50/p95 to the answer and to first audio.
+
+### Fixed
+
+- fix: tracker-header-geometry accepts deliberate titled ellipsis (#21607)
+- Betty: an addressed "what's the latest build on main?" goes to the hive's live status, and the speech-to-text "Maine" is read as the `main` branch in a request about a build, CI or branch (#21585).
+
 ## 2026-12-05 (v5.447.1)
 
 ### Fixed

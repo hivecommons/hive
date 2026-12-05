@@ -214,6 +214,12 @@ type CriterionResult struct {
 	// where. They are information only and change no score.
 	HiveUse     ACMMHiveUse `json:"hive_use"`
 	HiveUseNote string      `json:"hive_use_note,omitempty"`
+	// Recommend, RecommendKind and RecommendReason are the advisory "hive
+	// recommends" verdict for a failing row (#21515, acmm_recommend.go).
+	// Empty on passed rows; they change no score and no selection.
+	Recommend       ACMMRecommendation `json:"recommend,omitempty"`
+	RecommendKind   ACMMRecommendKind  `json:"recommend_kind,omitempty"`
+	RecommendReason string             `json:"recommend_reason,omitempty"`
 }
 
 // ACMMIssueRequest is the payload for creating an ACMM gap issue.
@@ -751,7 +757,12 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 				}
 			}
 		}
+		facts := acmmRecommendFactsFor(s.deps.Config, owner+"/"+repo, dirCache)
+		if acmmNeedsBranchRules(results, facts) {
+			s.addACMMBranchRules(ctx, owner, repo, &facts)
+		}
 		cancel()
+		annotateACMMRecommendations(results, facts)
 
 		scored := s.scoreResults(results)
 		repoEvals = append(repoEvals, RepoEvaluation{
@@ -797,6 +808,7 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 		aggResults = append(aggResults, row)
 	}
 
+	annotateACMMAggregateRecommendations(aggResults, repoEvals)
 	eval := s.scoreResults(aggResults)
 	eval.RepoResults = repoEvals
 	return eval
