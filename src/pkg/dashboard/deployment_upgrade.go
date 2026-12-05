@@ -183,43 +183,50 @@ type upgradeRequest struct {
 }
 
 func writeUpgradeRequest(dir, targetRef, requester string) error {
-	if dir == "" {
-		return fmt.Errorf("upgrade request directory is not configured")
-	}
-	data, err := json.Marshal(upgradeRequest{
+	return writeBridgeRequest(dir, "upgrade", upgradeRequest{
 		TargetRef: targetRef, Requester: requester,
 		RequestedAt: time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+// writeBridgeRequest publishes one request for the host drain
+// (bin/hive-upgrade-request.sh). kind names the request in errors and in the
+// file name; the host routes on the payload, never on the name.
+func writeBridgeRequest(dir, kind string, payload any) error {
+	if dir == "" {
+		return fmt.Errorf("upgrade request directory is not configured")
+	}
+	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".hive-upgrade-*")
+	f, err := os.CreateTemp(dir, ".hive-"+kind+"-*")
 	if err != nil {
-		return fmt.Errorf("creating upgrade request: %w", err)
+		return fmt.Errorf("creating %s request: %w", kind, err)
 	}
 	temp := f.Name()
 	defer os.Remove(temp)
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
-		return fmt.Errorf("writing upgrade request: %w", err)
+		return fmt.Errorf("writing %s request: %w", kind, err)
 	}
 	// CreateTemp uses mode 0600. On rootless Podman the container uid maps to
 	// a host subuid, so the host drain (hive-upgrade.service, running as the
-	// hive user) could not read a 0600 file. The payload is an image ref, a
-	// login and a timestamp, so 0644 exposes nothing secret; the directory
-	// mode still limits who can reach it.
+	// hive user) could not read a 0600 file. The payload is an image ref (or
+	// a restart action), a login and a timestamp, so 0644 exposes nothing
+	// secret; the directory mode still limits who can reach it.
 	if err := f.Chmod(0o644); err != nil {
 		_ = f.Close()
-		return fmt.Errorf("making upgrade request readable: %w", err)
+		return fmt.Errorf("making %s request readable: %w", kind, err)
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("closing upgrade request: %w", err)
+		return fmt.Errorf("closing %s request: %w", kind, err)
 	}
 	// Publish only after close, in the same directory/filesystem. CreateTemp
 	// gives each request a unique name.
 	final := filepath.Join(dir, strings.TrimPrefix(filepath.Base(temp), ".")+".json")
 	if err := os.Rename(temp, final); err != nil {
-		return fmt.Errorf("publishing upgrade request: %w", err)
+		return fmt.Errorf("publishing %s request: %w", kind, err)
 	}
 	return nil
 }
