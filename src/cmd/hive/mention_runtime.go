@@ -91,6 +91,7 @@ func (b *boot) syncMentionRuntime() {
 		}
 		return b.ghClient.ActiveRepositories()
 	})
+	receiver.SetRepoOwnerFunc(func() string { return b.cfg.Project.Org })
 	b.mentionEvents.Store(receiver)
 	ctx, cancel := context.WithCancel(b.ctx)
 	b.mentionPollerCancel = cancel

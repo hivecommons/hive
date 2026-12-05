@@ -28,6 +28,7 @@ type WebhookPoller interface {
 type WebhookReceiver struct {
 	secret      func() string
 	repos       func() []string
+	repoOwner   func() string
 	poller      WebhookPoller
 	minInterval time.Duration
 	logger      *slog.Logger
@@ -77,6 +78,12 @@ func (w *WebhookReceiver) SetReposFunc(f func() []string) {
 	w.repos = f
 }
 
+// SetRepoOwnerFunc supplies the config's `org`, which qualifies bare `repos:`
+// entries when matching a delivery's `owner/name`.
+func (w *WebhookReceiver) SetRepoOwnerFunc(f func() string) {
+	w.repoOwner = f
+}
+
 func (w *WebhookReceiver) SetClock(f func() time.Time) {
 	w.now = f
 }
@@ -124,10 +131,15 @@ func (w *WebhookReceiver) configuredRepo(repo string) (string, bool) {
 	if w == nil || w.repos == nil {
 		return repo, strings.TrimSpace(repo) != ""
 	}
-	want := strings.TrimSpace(repo)
+	owner := ""
+	if w.repoOwner != nil {
+		owner = w.repoOwner()
+	}
+	// The configured spelling is returned: the poller and its watermarks are
+	// keyed by it.
 	for _, configured := range w.repos() {
-		if strings.EqualFold(strings.TrimSpace(configured), want) {
-			return strings.TrimSpace(configured), strings.TrimSpace(configured) != ""
+		if RepoMatches(configured, repo, owner) {
+			return strings.TrimSpace(configured), true
 		}
 	}
 	return "", false

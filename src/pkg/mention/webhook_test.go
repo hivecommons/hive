@@ -313,3 +313,27 @@ func TestVerifiedEventReceiverServeHTTPFailsClosed(t *testing.T) {
 		t.Fatal("nil receiver scheduled a poll")
 	}
 }
+
+// Bare `repos:` entries (the default config shape) must match the payload's
+// `owner/name`, qualified by `org`, and keep the configured spelling.
+func TestVerifiedEventReceiverMatchesBareConfiguredRepo(t *testing.T) {
+	poller := &recordingWebhookPoller{ch: make(chan string, 1)}
+	w := NewVerifiedEventReceiver(poller, time.Minute, nil)
+	w.SetReposFunc(func() []string { return []string{"Repo"} })
+	w.SetRepoOwnerFunc(func() string { return "Org" })
+
+	if w.HandleVerifiedEvent("issue_comment", []byte(`{"action":"created","repository":{"full_name":"other/repo"}}`)) {
+		t.Fatal("same repo name under another owner scheduled a poll")
+	}
+	if !w.HandleVerifiedEvent("issue_comment", []byte(`{"action":"created","repository":{"full_name":"org/repo"}}`)) {
+		t.Fatal("bare configured repo did not schedule a poll")
+	}
+	select {
+	case got := <-poller.ch:
+		if got != "Repo" {
+			t.Fatalf("poll repo = %q, want configured spelling", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("verified event did not trigger repo poll")
+	}
+}
