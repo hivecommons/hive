@@ -32,6 +32,14 @@ type fakeMeetings struct {
 	sayHook func(text string)
 	// left records Leave calls (the reason), for a fake that can leave.
 	left []string
+	// The live progress line (progress.go): PostChatWithID reports an id
+	// unless noID is set (modeling Vexa), ChatEdit updates the line, and
+	// edits records each new text.
+	noID    bool
+	nextID  int
+	msgs    map[string]string
+	edits   []string
+	editErr error
 }
 
 func (f *fakeMeetings) Get(id string) (meetings.Meeting, error) {
@@ -52,6 +60,49 @@ func (f *fakeMeetings) PostChat(_ context.Context, _ string, text string) error 
 	}
 	f.posts = append(f.posts, text)
 	return nil
+}
+
+// PostChatWithID implements ProgressPoster: it posts the line and reports
+// a message id, unless noID models a platform without one (Vexa).
+func (f *fakeMeetings) PostChatWithID(_ context.Context, _ string, text string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.postErr != nil {
+		return "", f.postErr
+	}
+	f.posts = append(f.posts, text)
+	if f.noID {
+		return "", nil
+	}
+	if f.msgs == nil {
+		f.msgs = map[string]string{}
+	}
+	f.nextID++
+	id := "msg-" + strconv.Itoa(f.nextID)
+	f.msgs[id] = text
+	return id, nil
+}
+
+// ChatEdit implements ChatEditor: it replaces a line PostChatWithID posted.
+func (f *fakeMeetings) ChatEdit(_ context.Context, _, messageID, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.editErr != nil {
+		return f.editErr
+	}
+	if _, ok := f.msgs[messageID]; !ok {
+		return errors.New("fake meetings: unknown message " + messageID)
+	}
+	f.msgs[messageID] = text
+	f.edits = append(f.edits, text)
+	return nil
+}
+
+// edited returns the texts ChatEdit set, in order.
+func (f *fakeMeetings) edited() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.edits...)
 }
 
 func (f *fakeMeetings) Say(_ context.Context, _ string, text string) (meetings.SayResult, error) {

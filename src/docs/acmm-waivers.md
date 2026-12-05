@@ -136,6 +136,61 @@ information only: it changes no score, no level and no default. In the "Open
 Issues" list every criterion starts ticked; untick any, or use "Only used by
 the hive" or "Exclude informational", to file a subset.
 
+## What the hive recommends filing
+
+Each failing criterion also carries an advisory verdict (#21515):
+`recommend` is `recommend` or `skip`, `recommend_kind` names the check that
+decided it and `recommend_reason` is one line for the operator. The checks
+run in this order and the first that fires wins:
+
+- `already_there`: a file matching the criterion's patterns exists, either
+  at the root (a false gap the recursive tree shows) or per project in
+  subfolders of a monorepo, where a root copy would override them (test
+  data, fixtures and examples folders do not count);
+- `equivalent_exists`: the hive hands this repo's PRs to GitHub's native
+  merge queue (`auto_merge.native_merge_queue`), or a ruleset on the default
+  branch requires the merge queue, or status checks on an up-to-date branch
+  (the strict policy), before a merge, so a merge-queue file would interfere
+  or adds nothing. Required checks without the strict policy do not count,
+  because they may have passed against an older base;
+- `would_conflict`: the file would compete with something in place, such as
+  Tide in a Prow repo (`OWNERS` at the root) or a second handler for the
+  hive-owned `ai-fix-requested` label;
+- `hive_provides`: the capability is a hive feature that is on: the merge
+  train, review-fix loop, stage labels, the scanner agent, orchestration of
+  several agents, or the hive's own agent loop (paused, on-demand and
+  replica agents do not count);
+- `duplicate`: an earlier failing criterion that is itself recommended is
+  met by the same file, so
+  filing both creates two issues for one change;
+- `other_tool_unused`: an `other_tool` criterion for Claude Code, Copilot or
+  Cursor in a repo that shows no sign of using that tool;
+- otherwise `no_blocker`, and the picker lists criteria the hive uses first.
+
+The checks read only what the evaluation already fetched (directory
+listings, the recursive tree when the nested test-suite check fetched it)
+and the live config, so they add no GitHub calls, with one exception: when
+the merge-queue criterion fails and `auto_merge.native_merge_queue` does not
+cover the repo, the evaluation reads the default branch's rules once
+(`GET /repos/{owner}/{repo}/rules/branches/{branch}`, which needs only
+metadata read) and caches the answer with the evaluation. If that read
+fails, the verdict is the one the repo would get without it. The per-project check
+therefore runs only when that tree was fetched: when it was not (for example,
+a root `tests/` directory already satisfies the test-suite check) or it came
+back truncated, per-project copies are not seen and the criterion may still be
+recommended. They do not check whether
+the repo has the Actions secret a workflow needs: listing secret names takes
+another API call and the `secrets:read` permission the evaluation lacks.
+Classic branch protection is not read either: its endpoint needs
+`administration:read`, so a merge queue or required checks set only there
+are not detected and the criterion may still be recommended.
+
+The verdict is advice. It changes no score, no level and no default: every
+box in "Open Issues" still starts ticked, and only the "Apply
+recommendations" button ticks what the hive recommends and unticks the
+skips. The admin MCP does not expose the ACMM evaluation, so there is
+nothing to mirror there.
+
 ## How it reads on the dashboard
 
 A waived criterion counts as passed, so tiles, bars and counts read green.

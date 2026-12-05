@@ -91,6 +91,22 @@ type ConfirmedPoster interface {
 	PostChatConfirmed(ctx context.Context, id, text string) (bool, error)
 }
 
+// ProgressPoster is a Meetings that can post a chat line and report the
+// platform's message id for it (Manager.PostChatWithID over Quorum's
+// chat.post, quorum with chat.edit). A Meetings without it, or a platform
+// that gives no message id (Vexa), leaves the live progress line static.
+type ProgressPoster interface {
+	PostChatWithID(ctx context.Context, id, text string) (string, error)
+}
+
+// ChatEditor is a Meetings that can edit a chat line it posted
+// (Manager.ChatEdit over Quorum's chat.edit). A Meetings without it, or a
+// platform that cannot edit (Vexa, the companion), keeps the static
+// "Looking." line.
+type ChatEditor interface {
+	ChatEdit(ctx context.Context, id, messageID, text string) error
+}
+
 // Leaver is a Meetings that can remove the bot from a meeting
 // (Manager.Leave); the session uses it to leave a meeting it cannot reach.
 type Leaver interface {
@@ -239,6 +255,29 @@ type State struct {
 	// SpekJam is the meeting's shared design session (the Betty ↔ Spek
 	// relay, jam.go): residual, so it survives the meeting and a restart.
 	SpekJam *JamState `json:"spek_jam,omitempty"`
+	// Health is the meeting's per-component health for the panel: whether
+	// the model answers, whether her speech is heard, whether transcription
+	// and Quorum are up (health.go).
+	Health *Health `json:"health,omitempty"`
+}
+
+// Per-component health states.
+const (
+	HealthOK       = "ok"
+	HealthDegraded = "degraded"
+	HealthUnknown  = "unknown"
+)
+
+// Health is one meeting's live health. An empty component means the
+// meeting has no signal for it (no persona, voice off).
+type Health struct {
+	Model  string `json:"model,omitempty"`
+	TTS    string `json:"tts,omitempty"`
+	STT    string `json:"stt,omitempty"`
+	Quorum string `json:"quorum,omitempty"`
+	// Note is the one-line, plain-language degradation the panel shows
+	// above the transcript; empty when everything is fine.
+	Note string `json:"note,omitempty"`
 }
 
 // StateDoc is the side document name the state is stored under.
@@ -260,6 +299,9 @@ const (
 	// EventBudget reports a budget step (80 percent warning, 90 percent
 	// degrade, exhaustion); Reason is the level.
 	EventBudget = "budget"
+	// EventHealth reports a change in one component's health; Reason is
+	// the panel note (health.go).
+	EventHealth = "health"
 )
 
 // Event is what live-panel observers receive.

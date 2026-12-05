@@ -126,6 +126,7 @@ js/tracker-display.js
 js/agent-cards.js
 js/banners.js
 js/github-reachability.js
+js/governor-pr-models-effort.js
 js/governor-view.js
 js/repos.js
 js/overview.js

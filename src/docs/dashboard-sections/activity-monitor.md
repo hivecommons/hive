@@ -194,13 +194,14 @@ The label row under the toolbar starts with two synthetic chips, then one chip p
 
 | `source` | Row | Example reason |
 |---|---|---|
-| `filed-for-help` | An open, unclaimed issue whose body carries the `<!-- hive:filed-for-help <agent> -->` marker; the filing agent is never handed it back, so it waits on a person | filed for help by outreach: needs a person outside the hive |
 | `blocked-on-owner` | A `blocked` issue whose blocker is a person's action (`<!-- hive:blocked-on kind=owner-action reason="..." -->`, posted by the contributor relay when a blocked verdict names no PR or issue); the blocked sweep keeps the label | needs an owner action: grant the hub app contents:write on another repository |
 | `decision-pending` | A decision was requested and not answered (045 / 085, `needs-decision`, the `decision-needed` gate label) | the decision's own question |
 | `level-gate` | A PR held for a maintainer by the ACMM level gate (the `ready-for-review` gate label) | held for a maintainer by the level gate; review it, then remove the label |
 | `hive-hold` | A hold the hive placed itself (a hold a person set is their own pause and stays *On hold*) | the hold's own pill text |
 | `needs-approval` | The hive bot lacks a permission, or a human must merge (`unauthorized`, 090) | needs approval: a maintainer merges it |
 | `triage`, `author`, `needs-human` | Triage needed (015), a PR waiting on its human author, the `needs-human` marker | waiting for a maintainer's triage |
+
+A `<!-- hive:filed-for-help <agent> -->` marker is **not** one of these sources ([#21571](https://github.com/hivecommons/hive/issues/21571)). The filing agent will not be handed the issue back, but other agents and contributors may claim it (see [hive-open-issue](../hive-open-issue.md)), so an otherwise-actionable marked issue has no `needs_human` or `waiting_on_you`. Its Actionable tooltip reads *filed by \<agent\>, which will not be handed it back; other agents may claim it*.
 
 An Open issue in this state reads **Needs human** in the Open column (never *Open · since 4h*), its later stages are drawn as not applicable instead of a stalled strip, and the reason is the row's visible *Needs human: …* line. A PR keeps its real stage chevron; the reason line and the **🙋 Needs human** filter cover it. Every such row is also on the waiting-on-you list.
 
