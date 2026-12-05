@@ -1,0 +1,1 @@
+- Meetings: a Discord join to a voice channel another meeting already holds (live, joining or being rejoined) is refused as `channel_in_use` instead of failing with an opaque `upstream_error`, and `meeting.json` keeps the human-readable cause of a failure as `state_message` (#21623).

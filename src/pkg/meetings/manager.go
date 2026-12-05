@@ -291,6 +291,12 @@ type Manager struct {
 	tails companionTails
 	// discloseMu makes the companion AI disclosure go out once.
 	discloseMu sync.Mutex
+	// joinMu makes the occupied-channel check and saving the new meeting
+	// one step, so two joins to one channel cannot both pass it.
+	joinMu sync.Mutex
+	// rejoining holds the meetings resume.go is putting back in their
+	// channel; guarded by mu.
+	rejoining map[string]bool
 }
 
 // ErrInvalidRequest wraps a rejected JoinRequest.
@@ -302,6 +308,12 @@ var ErrConsentPending = errors.New("meetings: consent notice not posted yet")
 
 // ErrNotLive is returned for an action that needs a live meeting.
 var ErrNotLive = errors.New("meetings: meeting is not live")
+
+// ErrChannelInUse refuses a join to a Discord voice channel another meeting
+// of this hive already holds (joining, live, or being rejoined). Quorum would
+// hand the new meeting the other one's connection, so it would fail with
+// that meeting's opaque upstream_error instead (#21623).
+var ErrChannelInUse = errors.New("meetings: channel_in_use: hive is already in that voice channel")
 
 // NewManager builds a manager. Call Resume to re-attach to meetings that
 // were live before a restart, and Close on shutdown.
@@ -339,6 +351,7 @@ func NewManager(opts Options) (*Manager, error) {
 		consentTries: map[string]int{},
 		lobby:        map[string]*time.Timer{},
 		listeners:    map[int]func(Update){},
+		rejoining:    map[string]bool{},
 		ctx:          ctx, cancel: cancel,
 	}, nil
 }
@@ -425,7 +438,14 @@ func (m *Manager) Join(ctx context.Context, req JoinRequest) (Meeting, error) {
 // blocked) and returns the error.
 func (m *Manager) start(ctx context.Context, mt Meeting, args JoinArgs) (Meeting, error) {
 	now := mt.CreatedAt
-	if err := m.opts.Store.Save(mt); err != nil {
+	m.joinMu.Lock()
+	if other, busy := m.channelHolder(mt); busy {
+		m.joinMu.Unlock()
+		return Meeting{}, fmt.Errorf("%w (meeting %s)", ErrChannelInUse, other.ID)
+	}
+	err := m.opts.Store.Save(mt)
+	m.joinMu.Unlock()
+	if err != nil {
 		return Meeting{}, err
 	}
 	res, err := m.opts.Quorum.Join(ctx, args)
@@ -436,7 +456,7 @@ func (m *Manager) start(ctx context.Context, mt Meeting, args JoinArgs) (Meeting
 		return Meeting{}, err
 	}
 	if err != nil {
-		mt.State, mt.StateReason = StateFailed, err.Error()
+		mt.State, mt.StateReason, mt.StateMessage = StateFailed, err.Error(), stateMessage(err)
 		if IsCode(err, CodeBlocked) {
 			mt.State = StateBlocked
 		}
@@ -461,6 +481,40 @@ func (m *Manager) start(ctx context.Context, mt Meeting, args JoinArgs) (Meeting
 	m.emit(Update{Meeting: mt})
 	m.watch(mt)
 	return mt, nil
+}
+
+// channelHolder returns another meeting that holds mt's Discord voice
+// channel: one not over yet (a pending platform request aside) or one being
+// rejoined after Quorum lost it.
+func (m *Manager) channelHolder(mt Meeting) (Meeting, bool) {
+	if mt.Platform != PlatformDiscord || mt.GuildID == "" || mt.ChannelID == "" {
+		return Meeting{}, false
+	}
+	list, err := m.opts.Store.List()
+	if err != nil {
+		return Meeting{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, o := range list {
+		if o.ID == mt.ID || o.GuildID != mt.GuildID || o.ChannelID != mt.ChannelID {
+			continue
+		}
+		if (!o.State.Terminal() && o.State != StateRequested) || m.rejoining[o.ID] {
+			return o, true
+		}
+	}
+	return Meeting{}, false
+}
+
+// stateMessage is the human-readable cause of err for StateMessage: a
+// Quorum tool error's message, else the error text.
+func stateMessage(err error) string {
+	var te *ToolError
+	if errors.As(err, &te) && te.Message != "" {
+		return te.Message
+	}
+	return err.Error()
 }
 
 // Get returns one meeting.
@@ -520,6 +574,10 @@ func (m *Manager) finish(id string, st State, reason string, ev *Event) (Meeting
 			return
 		}
 		mt.State, mt.StateReason = st, reason
+		mt.StateMessage = ""
+		if ev != nil {
+			mt.StateMessage = ev.Message
+		}
 		mt.LobbySince = nil
 		mt.EndedAt = timePtr(m.opts.Now())
 	})
@@ -727,7 +785,7 @@ func (m *Manager) follow(ctx context.Context, id, nativeID string, lastSeq int64
 				}
 			} else {
 				mt, _ := m.opts.Store.Get(id)
-				m.markLost(id, resumable(mt))
+				m.markLost(id, resumable(mt), nil)
 			}
 			return
 		}
@@ -780,7 +838,7 @@ func (m *Manager) handleState(ctx context.Context, id string, ev Event) bool {
 		if mt.State.Terminal() {
 			return
 		}
-		mt.State, mt.StateReason = ev.State, ev.Reason
+		mt.State, mt.StateReason, mt.StateMessage = ev.State, ev.Reason, ev.Message
 		if ev.State == StateLobby {
 			if mt.LobbySince == nil {
 				mt.LobbySince = timePtr(now)

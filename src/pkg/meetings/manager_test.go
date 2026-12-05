@@ -749,3 +749,59 @@ func TestManagerStatus(t *testing.T) {
 		t.Fatalf("quorum without meeting.status: %v", err)
 	}
 }
+
+// TestJoinRefusesOccupiedDiscordChannel: a second join to a voice channel
+// another meeting holds is refused with ErrChannelInUse instead of sharing
+// that meeting's Quorum connection and failing with its upstream_error, and
+// the failed meeting keeps the human-readable cause (#21623).
+func TestJoinRefusesOccupiedDiscordChannel(t *testing.T) {
+	q := newFakeQuorum()
+	q.joinRes = JoinResult{MeetingID: "q-d", Platform: PlatformDiscord, State: StateJoining}
+	m := newTestManager(t, q, 0)
+	req := JoinRequest{Platform: PlatformDiscord, GuildID: "g", ChannelID: "c"}
+	first, err := m.Join(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Join(context.Background(), req); !errors.Is(err, ErrChannelInUse) || !strings.Contains(err.Error(), first.ID) {
+		t.Fatalf("second join = %v, want ErrChannelInUse naming %s", err, first.ID)
+	}
+	if list, _ := m.List(); len(list) != 1 || len(q.joins) != 1 {
+		t.Fatalf("refused join must not be stored or sent: %d meetings, %d joins", len(list), len(q.joins))
+	}
+
+	// A meeting being rejoined after Quorum lost it still holds the channel.
+	m.mu.Lock()
+	m.rejoining[first.ID] = true
+	m.mu.Unlock()
+	q.stream("q-d") <- Event{Type: EventState, MeetingID: "q-d", State: StateFailed, Reason: CodeUpstreamError,
+		Message: "the voice connection did not become ready in time"}
+	eventually(t, "failed", stateIs(m, first.ID, StateFailed))
+	got, _ := m.Get(first.ID)
+	if got.StateReason != CodeUpstreamError || got.StateMessage != "the voice connection did not become ready in time" {
+		t.Fatalf("failed record %+v", got)
+	}
+	if _, err := m.Join(context.Background(), req); !errors.Is(err, ErrChannelInUse) {
+		t.Fatalf("join during rejoin = %v, want ErrChannelInUse", err)
+	}
+	m.mu.Lock()
+	delete(m.rejoining, first.ID)
+	m.mu.Unlock()
+
+	q.joinRes.MeetingID = "q-d2"
+	if _, err := m.Join(context.Background(), req); err != nil {
+		t.Fatalf("join after the channel is free = %v", err)
+	}
+}
+
+// TestJoinFailureKeepsMessage: a refused meeting.join keeps the tool
+// error's message as state_message.
+func TestJoinFailureKeepsMessage(t *testing.T) {
+	q := newFakeQuorum()
+	q.joinErr = &ToolError{Tool: "meeting.join", Code: CodeUpstreamError, Message: "the voice connection did not become ready in time"}
+	m := newTestManager(t, q, 0)
+	mt, err := m.Join(context.Background(), JoinRequest{Platform: PlatformDiscord, GuildID: "g", ChannelID: "c"})
+	if err == nil || mt.State != StateFailed || mt.StateMessage != "the voice connection did not become ready in time" {
+		t.Fatalf("Join = %+v, %v", mt, err)
+	}
+}
