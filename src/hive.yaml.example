@@ -553,7 +553,8 @@ governor:
   #   fallback_ladder:                    # Tried in order before stranding an agent when no probed provider has headroom
   #     - backend: opencode
   #       model: ""                       # Empty clears the agent's model override
-  #   fallback_hold_s: 3600               # Minimum time on the ladder before the agent's own backend is restored
+  #   fallback_hold_s: 3600               # Minimum time on the ladder, and since the own backend was last seen exhausted, before restore
+  #                                       # A hive restart forgets the ladder move: the agent stays on the target until changed by hand
   #   auth_failover:                      # Validated at boot; does not switch any agent yet
   #     enabled: false
   #     grace_s: 600
