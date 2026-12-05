@@ -261,7 +261,10 @@ func (m *Manager) launchInTmuxLeasedLocked(ctx context.Context, agent *AgentProc
 	if leaseID != "" {
 		agent.poolLeaseID = leaseID
 	}
-	err := m.launchInTmux(ctx, agent)
+	err := m.guardReplicaLaunchLocked(agent, name)
+	if err == nil {
+		err = m.launchInTmux(ctx, agent)
+	}
 	if leaseID == "" {
 		return err
 	}

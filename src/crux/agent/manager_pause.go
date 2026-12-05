@@ -142,6 +142,12 @@ func (m *Manager) Resume(ctx context.Context, name, trigger, reason string) erro
 		m.mu.Unlock()
 		return fmt.Errorf("agent %s not found", name)
 	}
+	if agent.State == StatePaused {
+		if err := m.guardReplicaLaunchLocked(agent, name); err != nil {
+			m.mu.Unlock()
+			return err
+		}
+	}
 
 	prevTrigger := agent.PausedTrigger
 	prevReason := agent.PausedReason

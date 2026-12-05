@@ -20,6 +20,24 @@ func (m *Manager) ReplicaIdentityLaunchPending(name string) bool {
 	return ok
 }
 
+// guardReplicaLaunchLocked validates and configures a replica before launch.
+// The caller holds m.mu.
+func (m *Manager) guardReplicaLaunchLocked(agent *AgentProcess, name string) error {
+	if agent.Config.ReplicaIndex <= 1 {
+		return nil
+	}
+	if err := m.replicaIdentityReadyLocked(name); err != nil {
+		m.replicaIdentityPending.Store(name, struct{}{})
+		return err
+	}
+	if m.uidMap != nil {
+		agent.UID = m.uidMap.LookupByName(name)
+		agent.tmuxSocket = "hive-" + name
+	}
+	m.replicaIdentityPending.Delete(name)
+	return nil
+}
+
 func (m *Manager) replicaIdentityReadyLocked(name string) error {
 	if m.uidMap == nil {
 		return nil

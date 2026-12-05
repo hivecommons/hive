@@ -291,6 +291,10 @@ func (m *Manager) RestartWithBootstrap(ctx context.Context, name, prompt string)
 		m.mu.Unlock()
 		return fmt.Errorf("agent %s not found", name)
 	}
+	if err := m.guardReplicaLaunchLocked(agent, name); err != nil {
+		m.mu.Unlock()
+		return err
+	}
 
 	if err := m.applyAgentSpec(agent); err != nil {
 		m.mu.Unlock()
@@ -452,6 +456,9 @@ func (m *Manager) RestartMissingSessionWithReason(ctx context.Context, name, rea
 	if !ok {
 		return false, fmt.Errorf("agent %s not found", name)
 	}
+	if err := m.guardReplicaLaunchLocked(agent, name); err != nil {
+		return false, err
+	}
 	if m.agentSandboxEnabledLocked(agent) {
 		return false, errSandboxRestart(name)
 	}
@@ -558,6 +565,9 @@ func (m *Manager) restartWithReason(ctx context.Context, name, reason string, ki
 	agent, ok := m.agents[name]
 	if !ok {
 		return fmt.Errorf("agent %s not found", name)
+	}
+	if err := m.guardReplicaLaunchLocked(agent, name); err != nil {
+		return err
 	}
 	if m.agentSandboxEnabledLocked(agent) {
 		return errSandboxRestart(name)

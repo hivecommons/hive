@@ -1004,18 +1004,10 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 		m.mu.Unlock()
 		return fmt.Errorf("agent %s is not available below ACMM L5", name)
 	}
-	if agent.Config.ReplicaIndex > 1 {
-		if err := m.replicaIdentityReadyLocked(name); err != nil {
-			m.replicaIdentityPending.Store(name, struct{}{})
-			agent.startupLaunchQueued = false
-			m.mu.Unlock()
-			return err
-		}
-		if m.uidMap != nil {
-			agent.UID = m.uidMap.LookupByName(name)
-			agent.tmuxSocket = "hive-" + name
-		}
-		m.replicaIdentityPending.Delete(name)
+	if err := m.guardReplicaLaunchLocked(agent, name); err != nil {
+		agent.startupLaunchQueued = false
+		m.mu.Unlock()
+		return err
 	}
 
 	if agent.State == StateRunning {
