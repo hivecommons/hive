@@ -282,11 +282,12 @@ publish_restart_result() {
     warn "could not publish the result of ${base} for the dashboard"
     return 0
   fi
-  while IFS= read -r entry; do
+  # The container chooses names in this directory: NUL-delimited end to end.
+  while IFS= read -r -d '' entry; do
     count=$(( count + 1 ))
-    [ "$count" -gt "$ARCHIVE_KEEP" ] && rm -f "$entry" 2>/dev/null
-  done < <(find "$REQUEST_DIR" -maxdepth 1 -type f -name 'hive-restart-*.json.result' -printf '%T@ %p\n' 2>/dev/null \
-             | sort -rn | cut -d' ' -f2-)
+    [ "$count" -gt "$ARCHIVE_KEEP" ] && rm -f -- "$entry" 2>/dev/null
+  done < <(find "$REQUEST_DIR" -maxdepth 1 -type f -name 'hive-restart-*.json.result' -printf '%T@ %p\0' 2>/dev/null \
+             | sort -z -rn | cut -z -d' ' -f2-)
   return 0
 }
 

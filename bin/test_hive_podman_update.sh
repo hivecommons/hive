@@ -1357,6 +1357,19 @@ out="$(run_restart --rootless)"; rc=$?
 check "publishing a result replaces a planted link without writing through it" \
   '[ "$(cat "$VICTIM")" = "host file" ] && [ ! -L "$REQ_DIR/hive-restart-2.json.result" ]'
 
+# Pruning must treat a result name holding a newline as one path.
+reset_restart
+PRUNE_CWD="${TEST_TMP}/prune-cwd"
+rm -rf "$PRUNE_CWD"; mkdir -p "$PRUNE_CWD"
+: >"$PRUNE_CWD/bystander.json.result"
+odd="$REQ_DIR/hive-restart-odd"$'\n'"bystander.json.result"
+: >"$odd"
+touch -d '2 hours ago' "$odd"
+printf '{"action":"restart"}\n' >"$REQ_DIR/hive-restart-3.json"
+out="$(cd "$PRUNE_CWD" && HIVE_UPGRADE_REQUEST_ARCHIVE_KEEP=1 run_restart --rootless)"; rc=$?
+check "pruning published results removes only entries in the request directory" \
+  '[ "$rc" = 0 ] && [ -e "$PRUNE_CWD/bystander.json.result" ] && [ ! -e "$odd" ]'
+
 unset RESTART_LOG FAKE_RESTART_SYSTEMCTL_RC
 unset REQ_DIR FAKE_UPDATE VICTIM HOST_DIR
 
