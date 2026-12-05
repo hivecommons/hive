@@ -1221,3 +1221,49 @@ func TestReviewBacklogGitHubSinkRejectedTwin(t *testing.T) {
 		})
 	}
 }
+
+// The confirmed duplicate behind hivecommons/hive#21651: a hand-written issue
+// (ghostscript-printer-app#335, title and body verbatim) cites its line as
+// "#L3" and "line 3", never "path:3".
+func TestReviewBacklogFoldMatchesHandWrittenLineAnchors(t *testing.T) {
+	const file = ".github/requirements-ci.txt"
+	title := "🌱 docs: CI requirements header names pyyaml 6.0.3 but the file pins 6.0.4"
+	body := "**Summary:** A comment at the top of this repository's CI requirements file names an older PyYAML version than the file actually installs. The same stale comment was already fixed in the HPLIP and Gutenprint printer apps; this repository still has it.\n" +
+		"\n" +
+		"---\n" +
+		"\n" +
+		"- https://github.com/projectbluefin/ghostscript-printer-app/blob/main/.github/requirements-ci.txt#L3 says `pyyaml==6.0.3`, while the file pins `PyYAML==6.0.4` further down.\n" +
+		"- Fixed the same way in hplip-printer-app#336 (issue #335) and gutenprint-printer-app#331 (issue #330).\n" +
+		"\n" +
+		"## Exact change\n" +
+		"\n" +
+		"In `.github/requirements-ci.txt` line 3, change `pyyaml==6.0.3` to `pyyaml==6.0.4`. Comment only: no pin or hash changes.\n" +
+		"\n" +
+		"## Checks\n" +
+		"\n" +
+		"Line 3 names the same PyYAML version as the pin; `git diff` shows one changed line.\n"
+	finding := outputschema.Finding{Title: "CI requirements header names an older YAML library version than the file pins", File: file, Line: 3}
+	far := finding
+	far.Line = 90
+	cases := []struct {
+		name    string
+		finding outputschema.Finding
+		body    string
+		want    bool
+	}{
+		{"real issue", finding, body, true},
+		{"blob permalink only", finding, "https://github.com/o/r/blob/main/" + file + "#L3", true},
+		{"path#L anchor only", finding, file + "#L3", true},
+		{"path line only", finding, "In `" + file + "` line 3, fix it.", true},
+		{"path at line only", finding, file + " at line 3", true},
+		{"distant line", far, body, false},
+		{"another file", finding, "docs/other.txt#L3", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := reviewBacklogFoldMatches("docs-currency", tc.finding, title, tc.body); got != tc.want {
+				t.Fatalf("reviewBacklogFoldMatches = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

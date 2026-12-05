@@ -167,6 +167,13 @@ var (
 	reviewBacklogFilePathRE      = regexp.MustCompile(`[A-Za-z0-9_./-]+`)
 	reviewBacklogBacktickRE      = regexp.MustCompile("`([^`]+)`")
 	reviewBacklogIdentRE         = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*(\()?`)
+
+	// reviewBacklogAnchorRE reads the line citations people write by hand:
+	// "path#L3" (also the tail of a blob permalink) and "`path` line 3".
+	reviewBacklogAnchorRE = regexp.MustCompile("([A-Za-z0-9_./-]+)(?:#L|`?,?[ \\t]+(?:at[ \\t]+)?line[ \\t]+)(\\d+)\\b")
+	// reviewBacklogBlobPrefixRE is what precedes the repo-relative path in a
+	// blob permalink once the scheme is cut off at its colon.
+	reviewBacklogBlobPrefixRE = regexp.MustCompile(`^//[^/]+/[^/]+/[^/]+/blob/[^/]+/`)
 )
 
 // reviewBacklogNonSymbols are words that read like identifiers but name
@@ -212,11 +219,12 @@ func reviewBacklogFoldMatches(p review.Perspective, f outputschema.Finding, titl
 // "Perspective:" line, so requiring a category meant it never matched and
 // the reviewer filed a duplicate for a second agent to fix
 // (hivecommons/hive#21651). The twin must cite the finding's file, and then
-// either cite it within reviewBacklogFoldLineWindow lines, name a symbol the
+// either cite it within reviewBacklogFoldLineWindow lines (as "path:3",
+// "path#L3", a blob permalink or "path line 3"), name a symbol the
 // finding's title names, or have a strongly overlapping title.
 func reviewBacklogUncategorisedTwinMatches(f outputschema.Finding, title, body string) bool {
 	text := title + "\n" + body
-	if reviewBacklogNearbyCitation(f, text) {
+	if reviewBacklogNearbyCitation(f, text) || reviewBacklogNearbyAnchor(f, text) {
 		return true
 	}
 	if !reviewBacklogCitesFile(f, text) {
@@ -240,7 +248,8 @@ func reviewBacklogCitesFile(f outputschema.Finding, text string) bool {
 		return false
 	}
 	for _, m := range reviewBacklogFilePathRE.FindAllString(text, -1) {
-		if normaliseFingerprintPath(strings.TrimRight(m, ".")) == file {
+		m = reviewBacklogBlobPrefixRE.ReplaceAllString(strings.TrimRight(m, "."), "")
+		if normaliseFingerprintPath(m) == file {
 			return true
 		}
 	}
@@ -261,12 +270,24 @@ func reviewBacklogItemCategory(title, body string) string {
 }
 
 func reviewBacklogNearbyCitation(f outputschema.Finding, text string) bool {
+	return reviewBacklogNearbyMatch(reviewBacklogFileLineRE, f, text)
+}
+
+// reviewBacklogNearbyAnchor is reviewBacklogNearbyCitation for the
+// hand-written forms of reviewBacklogAnchorRE.
+func reviewBacklogNearbyAnchor(f outputschema.Finding, text string) bool {
+	return reviewBacklogNearbyMatch(reviewBacklogAnchorRE, f, text)
+}
+
+// reviewBacklogNearbyMatch reports whether a (path, line) match of re in text
+// cites the finding's file within reviewBacklogFoldLineWindow lines.
+func reviewBacklogNearbyMatch(re *regexp.Regexp, f outputschema.Finding, text string) bool {
 	file := normaliseFingerprintPath(f.File)
 	if file == "" || f.Line <= 0 {
 		return false
 	}
-	for _, m := range reviewBacklogFileLineRE.FindAllStringSubmatch(text, -1) {
-		if normaliseFingerprintPath(m[1]) != file {
+	for _, m := range re.FindAllStringSubmatch(text, -1) {
+		if normaliseFingerprintPath(reviewBacklogBlobPrefixRE.ReplaceAllString(m[1], "")) != file {
 			continue
 		}
 		line, err := strconv.Atoi(m[2])
