@@ -18,9 +18,11 @@ import (
 func TestNativeQueuePersonEnqueuedHeadRejectedIsNotRequeuedAfterPromotion(t *testing.T) {
 	for _, tc := range []struct {
 		name, login, typename, removedHead string
+		staleOwnHead                       string
 		wantRejected                       bool
 	}{
 		{name: "merge queue rejected the person's entry for this head", login: mergeQueueBotLogin, typename: "Bot", removedHead: "sha7", wantRejected: true},
+		{name: "an own-entry mark for an older head is left over", login: mergeQueueBotLogin, typename: "Bot", removedHead: "sha7", staleOwnHead: "sha6", wantRejected: true},
 		{name: "merge queue rejected an older head", login: mergeQueueBotLogin, typename: "Bot", removedHead: "sha6"},
 		{name: "the removal names no head", login: mergeQueueBotLogin, typename: "Bot"},
 		{name: "a person dequeued their own entry", login: "maintainer", typename: "User", removedHead: "sha7"},
@@ -29,6 +31,9 @@ func TestNativeQueuePersonEnqueuedHeadRejectedIsNotRequeuedAfterPromotion(t *tes
 			c, f, pr, claim := nativeQueueEngine()
 			pr.Head = &gh.PullRequestBranch{SHA: gh.Ptr("sha7")}
 			enableNativeQueue(c, NativeMergeQueuePolicy{Enabled: true, SkipCurrentBaseGate: true})
+			if tc.staleOwnHead != "" {
+				c.noteNativeQueueOwnEntry(claim.Repo, 7, tc.staleOwnHead, "")
+			}
 			// A person queued the head while the PR was still theirs to
 			// merge; no hive lane looked at it.
 			f.state.IsInMergeQueue = true

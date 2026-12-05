@@ -460,7 +460,7 @@ func (c *Engine) nativeQueueNoteRejectedBaseTip(ctx context.Context, repo string
 // enqueuer. Once the queue has removed it there is no entry to read, so
 // the mutation journal is asked whether the hive queued this head in the
 // cycle the latest removal ended (nativeQueueOwnEntryJournaled). The
-// journal is asked only when there is no queue-own mark at all, only about
+// journal is asked only when there is no queue-own mark for the head, only about
 // a removal by the merge queue itself, and once per removal and head
 // (nativeQueueRemovalJudgedKey). A rejection found that way is stamped now,
 // like one seen as it happens: the compare on the next pass can mark a
@@ -502,14 +502,16 @@ func (c *Engine) nativeQueueHeadRejected(ctx context.Context, claim effects.Clai
 	m.mergeRefusalsMu.Lock()
 	ownKey := nativeQueueOwnEntryKey(repo, number)
 	own, marked := m.mergeRefusals[ownKey]
-	if marked && (!strings.EqualFold(own.head, head) || own.state == removal.ID) {
-		// Not the hive's entry for this head, or no removal since it was
-		// queued.
+	// A mark for another head is left over from an earlier push: it says
+	// nothing about this head, so judge the removal as with no mark.
+	marked = marked && strings.EqualFold(own.head, head)
+	if marked && own.state == removal.ID {
+		// No removal since the hive queued this head.
 		m.mergeRefusalsMu.Unlock()
 		return ""
 	}
-	// The hive's entry for this head has left the queue: consume the mark,
-	// so one removal is judged once.
+	// Consume the mark, so one removal is judged once; a stale one is
+	// dropped.
 	delete(m.mergeRefusals, ownKey)
 	m.mergeRefusalsMu.Unlock()
 	byQueue := removal.Actor.Typename == "Bot" && strings.EqualFold(botSlug(removal.Actor.Login), mergeQueueBotLogin)
@@ -517,7 +519,7 @@ func (c *Engine) nativeQueueHeadRejected(ctx context.Context, claim effects.Clai
 	// already answered for is never put to the journal afterwards.
 	first := m.markOnce(nativeQueueRemovalJudgedKey(repo, number, head, removal.ID), c.clock())
 	if !marked {
-		// No mark at all: this process never saw the hive queue this head.
+		// No mark for this head: this process never saw the hive queue it.
 		// A process before a restart may have.
 		if !byQueue || !first {
 			return ""
