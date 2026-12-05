@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.442.2)
+
+### Changed
+
+- Show the largest data directories when the file-count guard triggers but the janitor cannot substantially reduce the count.
+
+### Fixed
+
+- Stop the permissions watcher warning at startup when it cannot hand a watched directory it owns to the node group; the condition is logged at debug with the operator hint.
+
 ## 2026-12-05 (v5.442.1)
 
 ### Fixed
