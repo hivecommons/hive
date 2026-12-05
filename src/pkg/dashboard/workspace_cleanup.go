@@ -68,7 +68,7 @@ func workspaceMaxAge() time.Duration {
 	return durationFromEnv(workspaceMaxAgeEnv, workspaceMaxAgeDefault)
 }
 
-// workspaceFailedMaxAgeCfg carries agent_sandbox.failed_workspace_retention_s
+// workspaceFailedMaxAgeCfg carries the configured failed-workspace retention
 // from boot config into the sweep. The env var still wins when set.
 var workspaceFailedMaxAgeCfg atomic.Int64 // nanoseconds
 
