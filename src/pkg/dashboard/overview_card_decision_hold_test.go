@@ -22,6 +22,8 @@ func TestPRDecisionNeededHold(t *testing.T) {
 		{"decision-needed only", []string{decision, "needs-owner", "needs-human"}, person, true},
 		{"decision-needed and hold", []string{decision, "hold"}, person, false},
 		{"decision-needed and do-not-merge", []string{decision, "do-not-merge/hold"}, person, false},
+		{"decision-needed and bare do-not-merge", []string{decision, "do-not-merge"}, person, false},
+		{"decision-needed and other do-not-merge", []string{decision, "Do-Not-Merge/blocked-paths"}, person, false},
 		{"decision-needed and dashboard pause", []string{decision}, []string{github.HoldSourceDashboardPause}, false},
 		{"hold only", []string{"hold"}, person, false},
 	}

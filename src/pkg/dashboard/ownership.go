@@ -849,7 +849,8 @@ func safetyNetOwnership(days int) Ownership {
 
 // prDecisionGateOnly reports a pull request whose only hold label is the
 // hive's decision-needed gate (#21667), whatever source the hold was read as.
-// A dashboard pause always remains a hands-off signal.
+// A dashboard pause always remains a hands-off signal, and so does prow's
+// do-not-merge(/*), which HasHoldLabel does not match by name.
 func prDecisionGateOnly(labels, sources []string) bool {
 	for _, source := range sources {
 		if source == github.HoldSourceDashboardPause {
@@ -859,9 +860,10 @@ func prDecisionGateOnly(labels, sources []string) bool {
 	decision := false
 	for _, label := range labels {
 		name := strings.TrimSpace(label)
+		lower := strings.ToLower(name)
 		if strings.EqualFold(name, github.DecisionNeededLabelName()) || strings.EqualFold(name, github.DefaultDecisionNeededLabel) {
 			decision = true
-		} else if github.HasHoldLabel([]string{label}) {
+		} else if lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") || github.HasHoldLabel([]string{name}) {
 			return false
 		}
 	}
