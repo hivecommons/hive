@@ -323,6 +323,24 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		// the project image (#18512).
 		Relays: true,
 	})
+	// Once the sandbox has exited on its own, its Python virtualenv is dead
+	// weight on /data (hivecommons/hive#21499). Deferred so the publish
+	// verify commands below still see it. A run-stage worktree is removed
+	// whole, and a kick that timed out or was cancelled is left to the
+	// hourly sweep, so nothing is pruned under a sandbox that may still run.
+	if strings.TrimSpace(spec.Stage) == "" && runCtx.Err() == nil && ctx.Err() == nil {
+		defer func() {
+			venv, err := pruneFinishedSandboxWorkspace(workspace)
+			if e.Logger == nil {
+				return
+			}
+			if err != nil {
+				e.Logger.Warn("sandbox workspace: could not remove the finished kick's virtualenv; the hourly sweep removes the workspace later", "agent", spec.Agent, "workspace", workspace, "error", err)
+			} else if venv != "" {
+				e.Logger.Info("sandbox workspace: removed the finished kick's virtualenv", "agent", spec.Agent, "path", venv)
+			}
+		}()
+	}
 	if provider != nil {
 		sres.Stdout = provider.Redact(sres.Stdout)
 		sres.Stderr = provider.Redact(sres.Stderr)
