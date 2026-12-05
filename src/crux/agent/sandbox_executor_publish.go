@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,6 +60,7 @@ func (e *SandboxExecutor) runPublishVerify(ctx context.Context, spec SandboxKick
 			Name:           "hive-" + sanitizeBranchPart(spec.Agent) + "-verify",
 			Workspace:      workspace,
 			WorkspaceMount: sandbox.DefaultWorkspaceMount,
+			VenvCacheDir:   spec.VenvCacheDir,
 			WorkDir:        sandbox.DefaultWorkspaceMount,
 			Command:        []string{"sh", "-lc", cmd},
 			Env:            env,
