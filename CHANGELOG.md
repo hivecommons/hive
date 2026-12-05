@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.7)
+
+### Fixed
+
+- Record review swarm verdicts when review comments are disabled, preventing reviews from expiring without reaching the merge gate.
+
 ## 2026-12-05 (v5.451.6)
 
 ### Security
