@@ -1342,6 +1342,21 @@ touch -d '2 hours ago' "$REQ_DIR/restart.json"
 out="$(run_restart --rootless)"; rc=$?
 check "a stale restart request is archived unapplied" \
   '[ "$rc" = 78 ] && [ ! -s "$RESTART_LOG" ] && grep -qF "rejected: stale" "$REQ_DIR"/failed/*-restart.json.result'
+# The dashboard cannot read the 0700 archives, so the result of its own
+# restart requests is also published in the request directory.
+reset_restart
+printf '{"action":"restart"}\n' >"$REQ_DIR/hive-restart-1.json"
+out="$(umask 077; run_restart --rootless)"; rc=$?
+check "a dashboard restart result is published for the container to read" \
+  '[ "$rc" = 0 ] && grep -qFx "ok: restarted hive.service" "$REQ_DIR/hive-restart-1.json.result" && [ "$(stat -c %a "$REQ_DIR/hive-restart-1.json.result")" = 644 ]'
+
+reset_restart
+ln -s "$VICTIM" "$REQ_DIR/hive-restart-2.json.result"
+printf '{"action":"restart"}\n' >"$REQ_DIR/hive-restart-2.json"
+out="$(run_restart --rootless)"; rc=$?
+check "publishing a result replaces a planted link without writing through it" \
+  '[ "$(cat "$VICTIM")" = "host file" ] && [ ! -L "$REQ_DIR/hive-restart-2.json.result" ]'
+
 unset RESTART_LOG FAKE_RESTART_SYSTEMCTL_RC
 unset REQ_DIR FAKE_UPDATE VICTIM HOST_DIR
 

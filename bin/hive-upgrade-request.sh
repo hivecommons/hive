@@ -69,7 +69,9 @@
 # `systemctl restart hive.service` (rootful), with the mode taken from the
 # host exactly as for upgrades; nothing in the request reaches that argv. The
 # staleness budget, move-before-result and real-directory rules are the same
-# ones every upgrade request goes through.
+# ones every upgrade request goes through. The result of a dashboard restart
+# (hive-restart-*.json) is also published beside the request directory's
+# pending files so the container can show it.
 #
 # COMMANDS
 #
@@ -262,6 +264,32 @@ write_result() {
   ( set -o noclobber; printf '%s\n' "$result" > "$path" ) 2>/dev/null
 }
 
+# done/ and failed/ are 0700, so the container cannot read a result there. For
+# a dashboard restart request only, a copy of the result is also published in
+# the request directory as <request>.json.result, which the path unit's *.json
+# glob does not match. It is created inside the host-only archive directory and
+# renamed into place: rename(2) replaces a planted symlink, never follows it.
+publish_restart_result() {
+  local base="$1" archive_dir="$2" result="$3" tmp count=0 entry
+  case "$base" in
+    hive-restart-*.json) ;;
+    *) return 0 ;;
+  esac
+  tmp="${archive_dir}/.publish-$$-${base}"
+  if ! ( umask 022; write_result "$tmp" "$result" ) \
+     || ! mv -fT "$tmp" "${REQUEST_DIR}/${base}.result" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null
+    warn "could not publish the result of ${base} for the dashboard"
+    return 0
+  fi
+  while IFS= read -r entry; do
+    count=$(( count + 1 ))
+    [ "$count" -gt "$ARCHIVE_KEEP" ] && rm -f "$entry" 2>/dev/null
+  done < <(find "$REQUEST_DIR" -maxdepth 1 -type f -name 'hive-restart-*.json.result' -printf '%T@ %p\n' 2>/dev/null \
+             | sort -rn | cut -d' ' -f2-)
+  return 0
+}
+
 # Archive, then record. In this order: the file leaves the watched directory
 # before any result is written, so hive-upgrade.path cannot re-trigger on a
 # request that has already been handled.
@@ -283,6 +311,7 @@ archive_request() {
   if [ ! -e "$dest" ] && [ ! -L "$dest" ] && mv -f "$file" "$dest" 2>/dev/null; then
     write_result "${dest}.result" "$result" \
       || warn "could not record the result for $(basename "$dest"); something already occupied ${dest}.result"
+    publish_restart_result "$base" "$dest_dir" "$result"
   else
     # If it cannot be moved it must at least not be replayed.
     rm -f "$file" 2>/dev/null
