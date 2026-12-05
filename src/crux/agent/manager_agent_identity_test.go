@@ -165,16 +165,18 @@ func TestAgentIdentityScriptNeverRemovesUsers(t *testing.T) {
 }
 
 func TestEnsureAgentIdentityRejectsReservedName(t *testing.T) {
-	for _, provisioned := range []bool{false, true} {
-		f := &identityFakes{provisioned: provisioned}
-		installIdentityFakes(t, f)
-		m, agent := identityTestManager(t, "launch", true)
+	for _, name := range []string{"launch", "transcribe"} {
+		for _, provisioned := range []bool{false, true} {
+			f := &identityFakes{provisioned: provisioned}
+			installIdentityFakes(t, f)
+			m, agent := identityTestManager(t, name, true)
 
-		if err := m.ensureAgentIdentity(context.Background(), agent); err == nil {
-			t.Fatalf("ensureAgentIdentity() accepted reserved name (provisioned=%v)", provisioned)
-		}
-		if len(f.runs) != 0 {
-			t.Fatalf("root helper ran for a reserved name: %q", f.runs)
+			if err := m.ensureAgentIdentity(context.Background(), agent); err == nil {
+				t.Fatalf("ensureAgentIdentity() accepted reserved name %q (provisioned=%v)", name, provisioned)
+			}
+			if len(f.runs) != 0 {
+				t.Fatalf("root helper ran for a reserved name %q: %q", name, f.runs)
+			}
 		}
 	}
 }

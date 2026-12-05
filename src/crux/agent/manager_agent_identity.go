@@ -40,9 +40,12 @@ const agentIdentityTimeout = 30 * time.Second
 // useradd accepts there are allowed.
 var agentIdentityNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,26}$`)
 
-// agentIdentityReservedName would map to hive-launch, the image's group that
-// gates the setuid-root su-exec helper (see the Dockerfile).
-const agentIdentityReservedName = "launch"
+// agentIdentityReservedNames would map to a hive-<name> user or group the
+// image already owns: hive-launch gates the setuid-root su-exec helper and
+// hive-transcribe isolates the audio decoder (see the Dockerfile). Keep in
+// sync with reservedAgentNames in src/pkg/config, which this module cannot
+// import.
+var agentIdentityReservedNames = []string{"launch", "transcribe"}
 
 // Seams for tests: the root runner, the token cache dir and the probe.
 var (
@@ -111,10 +114,10 @@ func (m *Manager) ensureAgentIdentity(ctx context.Context, agent *AgentProcess) 
 	if !m.agentIdentityRequired(agent) {
 		return nil
 	}
-	// Checked before the probe: a hive-launch user that already looks complete
-	// must not launch either.
-	if agent.Name == agentIdentityReservedName {
-		return fmt.Errorf("agent %s cannot launch: the name is reserved because hive-%s is a system group; rename the agent", agent.Name, agent.Name)
+	// Checked before the probe: a reserved name's hive-<name> user that
+	// already looks complete must not launch either.
+	if slices.Contains(agentIdentityReservedNames, agent.Name) {
+		return fmt.Errorf("agent %s cannot launch: the name is reserved because hive-%s is a system user or group of the image; rename the agent", agent.Name, agent.Name)
 	}
 	cachePath := crux.AgentTokenCachePath(agentIdentityCacheDir, agent.Name)
 	owner := os.Getuid()
