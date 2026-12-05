@@ -7,6 +7,7 @@
 
     let govPRModelsWindow = '7d';
     let govPRModelsSort = 'effectiveness';
+    let govPRModelReworkSort = loadGovernorPRModelReworkSort();
     let govPRModelsLoading = false;
     let govPRModelsData = null;
     let reviewerAccuracyLoading = false;
@@ -232,6 +233,108 @@
       if (cov.backend_unsupported_usd != null) gaps.push(`${fmtUSD(cov.backend_unsupported_usd)} from backends without a usage timeline`);
       return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced gov-pr-models-hive-cost">Hive review cost (hover a row) is an estimate over the ${escapeHtml(span)} of launch records${gaps.length ? '; not tied to any PR: ' + gaps.join(', ') : ''}. ${escapeHtml(cov.disclaimer || '')}</div>`;
     }
+    // Rework table sort. It is separate from the sort on the model rows above
+    // and is remembered per viewer. An empty key keeps the server's order.
+    const GOV_PR_REWORK_COLUMNS = [
+      ['model', 'Model'],
+      ['first_pass', 'First-pass'],
+      ['review_rounds', 'Review rounds'],
+      ['fix_attempts', 'Fix attempts'],
+      ['follow_up_commits', 'Follow-up commits'],
+      ['median_merge', 'Median merge'],
+      ['sample', 'Sample'],
+    ];
+
+    function loadGovernorPRModelReworkSort() {
+      try {
+        const [key, dir] = String(localStorage.getItem('hive-gov-pr-model-rework-sort') || '').split(':');
+        if (key && (dir === 'asc' || dir === 'desc')) return { key, dir };
+      } catch (_) { /* storage unavailable: use the server order */ }
+      return { key: '', dir: 'desc' };
+    }
+
+    // A new column sorts most to least first (Model A to Z); clicking the
+    // active column again flips the direction.
+    function setGovernorPRModelReworkSort(key) {
+      if (!GOV_PR_REWORK_COLUMNS.some(([k]) => k === key)) return;
+      govPRModelReworkSort = govPRModelReworkSort.key === key
+        ? { key, dir: govPRModelReworkSort.dir === 'desc' ? 'asc' : 'desc' }
+        : { key, dir: key === 'model' ? 'asc' : 'desc' };
+      try {
+        localStorage.setItem('hive-gov-pr-model-rework-sort', `${govPRModelReworkSort.key}:${govPRModelReworkSort.dir}`);
+      } catch (_) { /* storage unavailable: keep the choice for this page only */ }
+      renderGovernorFromLastStatus();
+      // The card re-renders from scratch; keep keyboard focus on the header.
+      if (typeof document !== 'undefined') document.querySelector(`.gov-pr-model-table .gov-pr-model-sort[data-arg0="${key}"]`)?.focus();
+    }
+    window.setGovernorPRModelReworkSort = setGovernorPRModelReworkSort;
+
+    // The values a column sorts on, compared in turn. Review rounds and fix
+    // attempts compare the average, then the worst. null means nothing to sort on.
+    function governorPRModelReworkValues(b, key) {
+      const rw = b?.rework || {};
+      const num = v => Number(v) || 0;
+      switch (key) {
+        case 'first_pass': return [num(rw.first_pass_merge_rate)];
+        case 'review_rounds': return [num(rw.avg_review_rounds), num(rw.worst_review_rounds)];
+        case 'fix_attempts': return [num(rw.avg_fix_attempts), num(rw.worst_fix_attempts)];
+        case 'follow_up_commits': return [num(rw.avg_follow_up_commits)];
+        case 'median_merge': return num(rw.median_time_to_merge_minutes) > 0 ? [num(rw.median_time_to_merge_minutes)] : null;
+        case 'sample': return [num(rw.sample_prs)];
+        default: return null;
+      }
+    }
+
+    // Rows with sample 0 go last in both directions, then rows with no value.
+    function governorPRModelReworkRows(data) {
+      const rows = [...(data?.buckets || [])];
+      const { key, dir } = govPRModelReworkSort;
+      if (!GOV_PR_REWORK_COLUMNS.some(([k]) => k === key)) return rows;
+      const sign = dir === 'asc' ? 1 : -1;
+      const byName = (a, b) => String(a.model || 'unknown').localeCompare(String(b.model || 'unknown')) || String(a.backend || '').localeCompare(String(b.backend || ''));
+      return rows.sort((a, b) => {
+        const aEmpty = !a.rework?.sample_prs, bEmpty = !b.rework?.sample_prs;
+        if (aEmpty !== bEmpty) return aEmpty ? 1 : -1;
+        if (key === 'model') return sign * byName(a, b);
+        const av = governorPRModelReworkValues(a, key), bv = governorPRModelReworkValues(b, key);
+        if ((av === null) !== (bv === null)) return av === null ? 1 : -1;
+        const diff = av ? av.map((v, i) => v - bv[i]).find(d => d !== 0) : 0;
+        return diff ? sign * diff : byName(a, b);
+      });
+    }
+
+    // Same accessible header button as the sortable column headers elsewhere on
+    // the card: a real button whose aria-label carries the sort state.
+    function governorPRModelReworkHeadHtml([key, label]) {
+      const active = govPRModelReworkSort.key === key;
+      const asc = govPRModelReworkSort.dir === 'asc';
+      const order = key === 'model' ? (asc ? 'A to Z' : 'Z to A') : (asc ? 'least to most' : 'most to least');
+      const ariaLabel = active ? `${label}, sorted ${order}. Activate to reverse.` : `Sort by ${label}`;
+      const arrow = active ? `<span class="gov-pr-model-sort-arrow" aria-hidden="true">${asc ? '▴' : '▾'}</span>` : '';
+      return `<th><button type="button" class="gov-pr-model-sort${active ? ' active' : ''}" data-action="setGovernorPRModelReworkSort" data-arg0="${key}" aria-label="${escapeHtml(ariaLabel)}">${label}${arrow}</button></th>`;
+    }
+
+    function governorPRModelReworkTableHtml(data) {
+      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Rework by model. Click a column to sort. This table keeps its own sort: the controls for the model rows above do not change it. Rows with sample 0 stay last.</div>
+      <table class="gov-pr-model-table" aria-label="PR rework by model">
+        <thead><tr>${GOV_PR_REWORK_COLUMNS.map(governorPRModelReworkHeadHtml).join('')}</tr></thead>
+        <tbody>${governorPRModelReworkRows(data).map(b => {
+          const rw = b.rework || {};
+          // Sample 0 means nothing was measured: show a dash, not a zero.
+          const measured = value => rw.sample_prs ? value() : '—';
+          return `<tr>
+            <td>${escapeHtml(b.model || 'unknown')}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
+            <td>${measured(() => `${((rw.first_pass_merge_rate || 0) * 100).toFixed(0)}%`)}</td>
+            <td>${measured(() => `${(rw.avg_review_rounds || 0).toFixed(1)} / ${rw.worst_review_rounds || 0}`)}</td>
+            <td>${measured(() => `${(rw.avg_fix_attempts || 0).toFixed(1)} / ${rw.worst_fix_attempts || 0}`)}</td>
+            <td>${measured(() => (rw.avg_follow_up_commits || 0).toFixed(1))}</td>
+            <td>${formatFixTime(rw.median_time_to_merge_minutes || 0)}</td>
+            <td>${rw.sample_prs || 0}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table>`;
+    }
+
     function renderGovernorPRModelsTile() {
       const data = govPRModelsData && govPRModelsData.window === govPRModelsWindow ? govPRModelsData : null;
       const total = data?.total || 0;
@@ -292,21 +395,7 @@
                 <div class="gov-pr-model-share">${prs} · ${share.toFixed(1)}%</div>
               </div>${governorPRModelPRListHtml(b.model || 'unknown')}`;
             }).join('');
-      const reworkTable = data && total > 0 ? `<table class="gov-pr-model-table" aria-label="PR rework by model">
-        <thead><tr><th>Model</th><th>First-pass</th><th>Review rounds</th><th>Fix attempts</th><th>Follow-up commits</th><th>Median merge</th><th>Sample</th></tr></thead>
-        <tbody>${(data.buckets || []).map(b => {
-          const rw = b.rework || {};
-          return `<tr>
-            <td>${escapeHtml(b.model || 'unknown')}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
-            <td>${((rw.first_pass_merge_rate || 0) * 100).toFixed(0)}%</td>
-            <td>${(rw.avg_review_rounds || 0).toFixed(1)} / ${rw.worst_review_rounds || 0}</td>
-            <td>${(rw.avg_fix_attempts || 0).toFixed(1)} / ${rw.worst_fix_attempts || 0}</td>
-            <td>${(rw.avg_follow_up_commits || 0).toFixed(1)}</td>
-            <td>${formatFixTime(rw.median_time_to_merge_minutes || 0)}</td>
-            <td>${rw.sample_prs || 0}</td>
-          </tr>`;
-        }).join('')}</tbody>
-      </table>` : '';
+      const reworkTable = data && total > 0 ? governorPRModelReworkTableHtml(data) : '';
       const mostReworked = data && (data.most_reworked || []).length ? `<div class="gov-pr-model-reworked">
         <div class="gov-pr-model-reworked-title">Most reworked PRs</div>
         <ol>${(data.most_reworked || []).map(pr => {

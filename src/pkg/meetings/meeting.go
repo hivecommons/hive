@@ -81,6 +81,16 @@ type Meeting struct {
 	RequestedBy *Person `json:"requested_by,omitempty"`
 	// LastSeq is the highest segment/chat seq stored, the replay cursor.
 	LastSeq int64 `json:"last_seq,omitempty"`
+	// StreamLost counts how often Quorum dropped the meeting's event stream
+	// without a reconnect recovering it (a quorum restart).
+	StreamLost int `json:"stream_lost,omitempty"`
+	// StreamResumed counts the times hive rejoined the same platform
+	// meeting after that, so the meeting carried on (resume.go).
+	StreamResumed int `json:"stream_resumed,omitempty"`
+	// Resumable marks a meeting failed because Quorum lost it while its
+	// platform identity (a URL, or a Discord guild and channel) still lets
+	// hive rejoin it. The panel shows that the meeting can be resumed.
+	Resumable bool `json:"resumable,omitempty"`
 	// ConsentError is why the consent notice could not be posted yet
 	// (for example platform_unavailable while chat is down).
 	ConsentError    string     `json:"consent_error,omitempty"`
