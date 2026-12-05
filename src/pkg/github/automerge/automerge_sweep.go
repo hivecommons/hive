@@ -135,6 +135,14 @@ type Options struct {
 	// approval of a PR's current head releases the HumanMergePaths refusal
 	// there. nil, or false, keeps the refusal absolute.
 	HumanMergeOwnerApproval func(repo string) bool
+	// ResolveFixedBlockingOwnThreads is the fixed-blocking rule switch
+	// (SetResolveFixedBlockingOwnThreads), and
+	// FixedBlockingOwnThreadsVerifiedSince when the review prompts began
+	// asking reviewers to re-check the hive's open blocking notes
+	// (SetFixedBlockingOwnThreadsVerifiedSince). The rule needs both; nil
+	// is off.
+	ResolveFixedBlockingOwnThreads       func(repo string) bool
+	FixedBlockingOwnThreadsVerifiedSince func(repo string) time.Time
 	// DecisionGate returns the live auto_merge.decision_gate policy for an
 	// owner/repo. Every lane that merges without a person holds a PR that
 	// touches one of its paths, or wears the sentinel alert label, until a
@@ -451,6 +459,10 @@ type Engine struct {
 	// (automerge_review_threads.go); nil is off.
 	resolveFixedBlockingOwnThreadsMu sync.RWMutex
 	resolveFixedBlockingOwnThreads   func(repo string) bool
+	// fixedBlockingOwnThreadsVerifiedSince is when the review prompts began
+	// asking reviewers to re-check the hive's open blocking notes; nil or
+	// zero means no approval counts for the rule.
+	fixedBlockingOwnThreadsVerifiedSince func(repo string) time.Time
 
 	reviewVerdictHold       ReviewVerdictHoldFunc
 	recordReviewHoldRelease ReviewHoldReleaseFunc
@@ -627,6 +639,7 @@ func New(transport Transport, opts Options) *Engine {
 		scanCommitClosingKeywords:         opts.ScanCommitClosingKeywords,
 		humanMergePinOnly:                 opts.HumanMergePinOnly,
 		humanMergeOwnerApproval:           opts.HumanMergeOwnerApproval,
+		resolveFixedBlockingOwnThreads:    opts.ResolveFixedBlockingOwnThreads,
 		decisionGatePolicy:                opts.DecisionGate,
 		humanMergeRule:                    opts.HumanMergeRule,
 		requireCurrentBase:                opts.RequireCurrentBase,
@@ -684,6 +697,7 @@ func New(transport Transport, opts Options) *Engine {
 		requiredChecksFallbackWarned:      make(map[string]bool),
 		requiredCheckNeverReportedWarned:  make(map[string]time.Time),
 	}
+	e.fixedBlockingOwnThreadsVerifiedSince = opts.FixedBlockingOwnThreadsVerifiedSince
 	if e.now == nil {
 		e.now = time.Now
 	}

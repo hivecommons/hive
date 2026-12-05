@@ -508,18 +508,25 @@ func TestReadyForHumanMergeAutoMergeOffRepoResolvesOwnThreads(t *testing.T) {
 }
 
 // The stage pass at 090 asks for the fixed-blocking rule
-// (hivecommons/hive#21663) only when the switch is on for the repository,
-// beside the same head evidence; with no switch, or one off for this
-// repository, the evidence is exactly what it was.
+// (hivecommons/hive#21663) only when the switch is on for the repository and
+// the approval was asked for once reviewers were re-checking the hive's open
+// blocking notes (hivecommons/hive#21694), beside the same head evidence;
+// with no switch, one off for this repository, no verified-since time or an
+// approval asked for before it, the evidence is exactly what it was.
 func TestReadyForHumanMergeFixedBlockingSwitch(t *testing.T) {
+	onWidget := func(repo string) bool { return repo == "acme/widget" }
+	before := func(string) time.Time { return readyThreadsApprovedAt.Add(-time.Hour) }
 	for _, tc := range []struct {
-		name string
-		sw   func(string) bool
-		on   bool
+		name  string
+		sw    func(string) bool
+		since func(string) time.Time
+		on    bool
 	}{
-		{"on", func(repo string) bool { return repo == "acme/widget" }, true},
-		{"no switch", nil, false},
-		{"off for this repository", func(repo string) bool { return repo == "acme/other" }, false},
+		{"on", onWidget, before, true},
+		{"no switch", nil, before, false},
+		{"off for this repository", func(repo string) bool { return repo == "acme/other" }, before, false},
+		{"on, no verified-since time", onWidget, nil, false},
+		{"on, approval asked before the notes were re-checked", onWidget, func(string) time.Time { return readyThreadsApprovedAt.Add(time.Minute) }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			outcome := hgithub.OwnReviewThreadsOutcome{Unresolved: 1, Resolvable: 1, OwnFixedBlocking: 1, Resolved: 1}
@@ -528,6 +535,7 @@ func TestReadyForHumanMergeFixedBlockingSwitch(t *testing.T) {
 			}
 			_, tr, sweep, store := readyThreadsStageEngineWith(t, outcome, false, func(e *Engine) {
 				e.SetResolveFixedBlockingOwnThreads(tc.sw)
+				e.SetFixedBlockingOwnThreadsVerifiedSince(tc.since)
 			})
 			sweep(contributorLaneReasonClaimTier, "sha", "role/contributor", "author/human", "stage/050-review-pending")
 			if got := stageOf(t, store, 9); got != stagelabels.ReadyForHumanMerge {

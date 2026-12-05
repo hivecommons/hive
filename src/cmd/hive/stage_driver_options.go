@@ -137,6 +137,11 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	opts.PromotionBranches = func(repo string) []config.PromotionRule { return cfg.AutoMerge.PromotionRulesFor(repo) }
 	// Human-merge paths (#11038).
 	opts.HumanMergePaths = func(repo string) []string { return humanMergePathsFor(cfg, repo) }
+	// review.own_threads.resolve_fixed_blocking (#21666), counted only for
+	// reviews asked for while the prompts asked to re-check the hive's open
+	// blocking notes (#21694).
+	opts.ResolveFixedBlockingOwnThreads = fixedBlockingNotes.laneSwitch(cfg)
+	opts.FixedBlockingOwnThreadsVerifiedSince = fixedBlockingNotes.laneVerifiedSince(cfg)
 	opts.HumanMergePinOnly = func(repo string) (config.PinOnlyException, bool) { return humanMergePinOnlyFor(cfg, repo) }
 	opts.HumanMergeOwnerApproval = func(repo string) bool { return cfg.AutoMerge.HumanMergeOwnerApprovalFor(repo) }
 	opts.HumanMergeRule = func() prstage.HumanMergeRule { return humanMergeRuleFor(cfg) }
