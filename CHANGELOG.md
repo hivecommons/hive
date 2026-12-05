@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.2)
+
+### Fixed
+
+- The Activity monitor labels issues waiting on a person as Needs human instead of Actionable ([#21569](https://github.com/hivecommons/hive/issues/21569)).
+
 ## 2026-12-05 (v5.451.1)
 
 ### Fixed
