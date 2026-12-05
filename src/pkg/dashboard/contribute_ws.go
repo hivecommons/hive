@@ -4639,7 +4639,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			// acted on. Note this is stored AFTER recordTaskFailure above and
 			// deliberately does not influence it: the cooldown must not depend
 			// on a client-controlled value (that is ROUTE, still undecided).
-			failureKind := NormalizeTaskFailureKind(msg.FailureKind)
+			failureKind := recordedTaskFailureKind(msg)
 			s.contributor.mu.Lock()
 			s.contributor.lastFailure = &ContributorFailure{
 				TaskID:    msg.TaskID,
