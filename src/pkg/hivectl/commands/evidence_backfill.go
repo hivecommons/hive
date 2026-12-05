@@ -62,9 +62,9 @@ const (
 	authorRuleHuman     = "default_human"       // everything else
 )
 
-// hiveIdentityFooterMarker is the visible prefix of the footer
+// hiveIdentityFooterMarker is shared by the emoji and plain-text footers
 // bin/gh-wrapper.sh appends to agent-authored bodies.
-const hiveIdentityFooterMarker = "🐝 **Hive Agent**"
+const hiveIdentityFooterMarker = "**Hive Agent**"
 
 // Fields --refresh-fields can fill on an existing backfilled bundle. Each
 // must be derivable from the list page alone (no per-PR request) and is only

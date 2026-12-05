@@ -46,7 +46,7 @@ func IssueActivityAuthorKind(login, accountType, body string) string {
 	if _, ok := ParseAttributionTrailer(body); ok {
 		return issueActivityKindAgent
 	}
-	if attributionIdentityFooter.MatchString(body) || strings.Contains(body, "🐝 **Hive Agent**") {
+	if strings.Contains(body, "**Hive Agent**") {
 		return issueActivityKindAgent
 	}
 	if strings.EqualFold(accountType, "Bot") || strings.HasSuffix(strings.ToLower(login), "[bot]") {

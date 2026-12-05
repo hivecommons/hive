@@ -874,6 +874,26 @@ else
   PASSED=$((PASSED + 1))
 fi
 
+# Both formats retain the origin marker as the final line.
+_origin_inv="$(_capture_invocation pr comment)"
+_origin_body="$(_capture_body "$_origin_inv")"
+if [[ "$_origin_body" == *'🐝 **Hive Agent**:'* ]]; then
+  echo "PASS: identity footer defaults to the emoji form"
+  PASSED=$((PASSED + 1))
+else
+  _body_fail "identity footer defaults to the emoji form" "body: $_origin_body"
+fi
+
+HIVE_PLAIN_TEXT_AGENT_FOOTER=true _origin_run /dev/null pr comment 42 --repo test/repo -b 'Plain footer check.'
+_plain_inv="$(_capture_invocation pr comment)"
+_plain_body="$(_capture_body "$_plain_inv")"
+if [[ "$_plain_body" == *'**Hive Agent**:'* && "$_plain_body" != *'🐝'* && "${_plain_body##*$'\n'}" == '<!-- hive:origin hive=hosted-test-12539 at='*' -->' ]]; then
+  echo "PASS: plain identity footer has no emoji and ends with the origin marker"
+  PASSED=$((PASSED + 1))
+else
+  _body_fail "plain identity footer has no emoji and ends with the origin marker" "body: $_plain_body"
+fi
+
 _capture_run /dev/null pr create --repo test/repo --title 'a fix' -F "$BODY_FILE"
 _expect_injected_body "pr create -F <file> keeps the body and adds the footer" \
   pr create 'Multi-paragraph review note.'

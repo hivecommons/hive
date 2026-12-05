@@ -52,6 +52,18 @@ func TestExplainRulesInOrder(t *testing.T) {
 	}
 }
 
+func TestExplainIdentityFooterForms(t *testing.T) {
+	for _, marker := range []string{"🐝 **Hive Agent**", "**Hive Agent**"} {
+		t.Run(marker, func(t *testing.T) {
+			in := Input{Author: "karibhou", Body: "---\n" + marker + ": `contributor` | **SHA:** `abc`"}
+			kind, rule := Explain(in)
+			if kind != Clanker || rule != RuleIdentityFooter {
+				t.Fatalf("Explain = (%q, %q), want (%q, %q)", kind, rule, Clanker, RuleIdentityFooter)
+			}
+		})
+	}
+}
+
 // An already-applied author/* label never decides Detect: it is the
 // engine's output and a stale one must not stick.
 func TestDetectIgnoresExistingKindLabels(t *testing.T) {

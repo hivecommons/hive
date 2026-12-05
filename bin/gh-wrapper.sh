@@ -1336,7 +1336,9 @@ HIVE_SHA="${HIVE_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown'
 # It stays last so pkg/github's attributionIdentityFooter regex keeps
 # matching the whole block.
 _identity_footer() {
-  local parts="---\n🐝 **Hive Agent**:"
+  local parts="---\n"
+  [[ "${HIVE_PLAIN_TEXT_AGENT_FOOTER:-}" != "true" ]] && parts="${parts}🐝 "
+  parts="${parts}**Hive Agent**:"
   [[ -n "$AGENT_DISPLAY_NAME" ]] && parts="${parts} \`${AGENT_DISPLAY_NAME}\`"
   [[ -n "$HIVE_INSTANCE_ID" ]] && parts="${parts} | **Instance:** \`${HIVE_INSTANCE_ID}\`"
   parts="${parts} | **SHA:** \`${HIVE_SHA}\`"

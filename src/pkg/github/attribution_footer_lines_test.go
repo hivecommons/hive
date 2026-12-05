@@ -12,6 +12,7 @@ func TestParseAttributionTrailerFooterLines(t *testing.T) {
 		"Closes #1", "Refs #1 — remaining: docs", "Fixes owner/repo#7, #8 and owner/repo#9",
 		"Fixes https://github.com/owner/repo/issues/7", "<!-- marker -->", "🤖 Generated with tool",
 		"Closes #1" + identity, identity + "\n<!-- hive:origin hive=test -->\nFixes #2",
+		strings.Replace(identity, "🐝 **Hive Agent**", "**Hive Agent**", 1) + "\nFixes #2",
 		"Closes #1000\n" + issueLinkFixedMarker + "\n\n🤖 Generated with tool\nRefs #9" + identity,
 	} {
 		body := "Summary\n\n" + trailer + "\n" + tail
