@@ -996,6 +996,116 @@ func TestReviewBacklogGitHubSinkFilesSeparatelyForSameFileDifferentFinding(t *te
 
 // The #13906 evidence shapes: findings folded into #13823 and #13629 only
 // shared a file with the host issue.
+// hivecommons/hive#21651: a new item filed beside a same-file twin whose
+// open closing PR changes the cited file waits on that PR instead of going
+// to a second contributor; a PR that leaves the file alone does not park it.
+func TestReviewBacklogSameFileTwinWithOpenFixPRBlocksNewItem(t *testing.T) {
+	cases := []struct {
+		name        string
+		prFiles     string
+		wantBlocked bool
+	}{
+		{"closing PR changes the cited file", `[{"filename":"pkg/a.go","status":"modified"}]`, true},
+		{"closing PR leaves the cited file alone", `[{"filename":"pkg/b.go","status":"modified"}]`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withReviewBacklogState(t)
+			comments := map[int][]string{}
+			var labelled []string
+			twin, err := json.Marshal([]map[string]any{{
+				"number": 41, "title": "unchecked error in pkg/a.go", "body": "pkg/a.go:300 drops the Close error", "state": "open",
+				"html_url": "https://github.example/o/r/issues/41", "user": map[string]any{"login": "maintainer"},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues":
+					if r.URL.Query().Get("state") != "open" {
+						_, _ = io.WriteString(w, `[]`)
+						return
+					}
+					_, _ = w.Write(twin)
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls":
+					_, _ = io.WriteString(w, `[{"number":77,"state":"open","title":"fix: check Close error","body":"Closes #41","html_url":"https://github.example/o/r/pull/77","user":{"login":"contributor"}}]`)
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/5/files":
+					_, _ = io.WriteString(w, `[{"filename":"README.md","status":"modified"}]`)
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/pulls/77/files":
+					_, _ = io.WriteString(w, tc.prFiles)
+				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/o/r/labels/"):
+					_, _ = io.WriteString(w, `{"name":"x"}`)
+				case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/issues/99/labels":
+					var payload []string
+					_ = json.NewDecoder(r.Body).Decode(&payload)
+					labelled = append(labelled, payload...)
+					_, _ = io.WriteString(w, `[]`)
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
+					var n int
+					_, _ = fmt.Sscanf(r.URL.Path, "/repos/o/r/issues/%d/comments", &n)
+					var payload struct {
+						Body string `json:"body"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&payload)
+					comments[n] = append(comments[n], payload.Body)
+					_, _ = io.WriteString(w, `{"id":1}`)
+				case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/issues":
+					_, _ = io.WriteString(w, `{"number":99,"html_url":"https://github.example/o/r/issues/99"}`)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			c := reviewTestClient(t, srv.URL)
+			c.appBotLogin = testBot
+			c.SetReviewBacklogRouting(func() ReviewBacklogRouting {
+				return ReviewBacklogRouting{
+					Severity: config.ReviewSeverityConfig{BlockAt: "P2"},
+					Backlog:  config.ReviewBacklogConfig{Destination: config.ReviewBacklogGitHubIssue, Labels: []string{"nit"}, MinSeverity: "P3"},
+				}
+			})
+			finding := nit("nit", "low", "pkg/a.go", 3, "minor")
+			if err := c.fileOutOfScopeReviewBacklog(context.Background(), ReviewRequest{Repo: "o/r", Number: 5, Agent: "reviewer", Report: routingReport(t, 5, "abc", finding)}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if len(comments[99]) == 0 || !strings.HasPrefix(comments[99][0], reviewBacklogSameFileMarker+"41 -->\n") {
+				t.Fatalf("comments on new issue #99 = %q, want the same-file cross-link to #41 first", comments[99])
+			}
+			_, pr, marked := ParseBlockedOnMarker(strings.Join(comments[99], "\n"))
+			hasBlocked := false
+			for _, l := range labelled {
+				hasBlocked = hasBlocked || l == BlockedLabel
+			}
+			ledger, err := loadReviewBacklog("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec, ok := ledger.fingerprint("o/r", ReviewFindingFingerprint(outputschema.Finding{Title: "nit", File: "pkg/a.go", Summary: "minor"}))
+			if !ok || rec.ItemNumber != 99 {
+				t.Fatalf("ledger record = %+v ok=%v, want the new issue #99", rec, ok)
+			}
+			if !tc.wantBlocked {
+				if marked || hasBlocked || rec.BlockState == reviewBacklogBlockBlocked {
+					t.Fatalf("item parked (marker=%v label=%v state=%q), want it left actionable", marked, hasBlocked, rec.BlockState)
+				}
+				return
+			}
+			if !marked || pr != 77 {
+				t.Fatalf("comments on #99 = %q, want a blocked-on marker for PR #77", comments[99])
+			}
+			if !hasBlocked {
+				t.Fatalf("labels added to #99 = %v, want %q", labelled, BlockedLabel)
+			}
+			if rec.BlockState != reviewBacklogBlockBlocked || rec.BlockedOnPR != 77 {
+				t.Fatalf("ledger block = %q on PR %d, want blocked on PR 77 so the block sweep lifts it", rec.BlockState, rec.BlockedOnPR)
+			}
+		})
+	}
+}
+
 func TestReviewBacklogFoldMatches(t *testing.T) {
 	stagelabelsHost := "Review backlog (correctness): Current is now case-insensitive while Owned/Plan remain case-sensitive"
 	stagelabelsBody := "Perspective: correctness\nSeverity: info (P3)\nEvidence: `src/pkg/stagelabels/stagelabels.go:832` (https://github.com/o/r/blob/abc/src/pkg/stagelabels/stagelabels.go#L832)\nFinding: Current is now case-insensitive"

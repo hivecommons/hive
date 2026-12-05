@@ -191,6 +191,21 @@ func (c *Client) createReviewBacklogGroup(ctx context.Context, in reviewBacklogG
 				slog.Int("same_file_as", ref.SameFileAs), slog.String("error", err.Error()))
 		}
 	}
+	// hivecommons/hive#21651: an open PR that closes the same-file twin
+	// and changes the cited file is already fixing this, so the new item
+	// waits on that PR instead of going to a second contributor.
+	blockedOn := req.Number
+	if !ref.Reused && ref.SameFileAs > 0 && ref.Number > 0 && createErr == nil {
+		if pr, known, ok := c.reviewBacklogTwinFixPR(ctx, req.Repo, ref.SameFileAs, first.finding.File, req.Number); ok {
+			if err := c.blockReviewBacklogOnTwinPR(ctx, sink, req.Repo, ref, pr, ref.SameFileAs, first.finding.File, known, blocked); err != nil {
+				c.logger.Warn("review backlog: blocking item on same-file twin's PR failed",
+					slog.String("repo", req.Repo), slog.String("item", ref.Key),
+					slog.Int("twin", ref.SameFileAs), slog.Int("pr", pr), slog.String("error", err.Error()))
+			} else {
+				blocked, blockedOn = true, pr
+			}
+		}
+	}
 	if ref.Number > 0 {
 		c.recordWriteAudit(AuditActionReviewBacklogIssueFiled, hiveWriteMeta(),
 			WriteTarget{Repo: req.Repo, Number: ref.Number},
@@ -223,7 +238,7 @@ func (c *Client) createReviewBacklogGroup(ctx context.Context, in reviewBacklogG
 			// A filing folded into an open twin keeps the twin's own
 			// state (#13364). Keep source provenance for new items,
 			// but only park findings related to the PR.
-			fpRecord.BlockedOnPR = req.Number
+			fpRecord.BlockedOnPR = blockedOn
 			if blocked {
 				fpRecord.BlockState = reviewBacklogBlockBlocked
 			}
