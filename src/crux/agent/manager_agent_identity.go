@@ -158,3 +158,22 @@ func probeAgentIdentity(name string, uid, owner int, cachePath string) error {
 	}
 	return nil
 }
+
+// ensureAgentIdentityForStart is Start's identity gate (#21602): an agent
+// added at runtime has no hive-<name> user, private group or readable token
+// cache until something provisions them. Do it now, or refuse the launch
+// rather than start an agent that cannot read its token.
+func (m *Manager) ensureAgentIdentityForStart(ctx context.Context, name string, agent *AgentProcess) error {
+	err := m.ensureAgentIdentity(ctx, agent)
+	if err != nil {
+		m.logger.Error("agent launch refused: OS identity not provisioned", "agent", name, "uid", agent.UID, "error", err)
+		m.audit(AuditAgentStartFailed, name, auditFields(
+			"outcome", "failure",
+			"backend", agent.effectiveBackend(),
+			"model", agent.effectiveModel(),
+			"error", err.Error(),
+			"stage", "agent_identity",
+		))
+	}
+	return err
+}
