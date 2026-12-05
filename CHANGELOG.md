@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.5)
+
+### Fixed
+
+- Hub shutdown now waits within its timeout for hosted pod health and label-backfill workers to stop before flushing alert state.
+
 ## 2026-12-05 (v5.451.4)
 
 ### Fixed
