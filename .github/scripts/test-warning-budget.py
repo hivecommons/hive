@@ -32,6 +32,12 @@ class WarningBudgetTest(unittest.TestCase):
         self.assertIn("staticcheck: 3 warnings (baseline 4)", output)
         self.assertNotIn("::warning::staticcheck", output)
 
+    def test_shipped_budget_reports_a_rise(self):
+        baseline = json.loads((SCRIPT.parent.parent / "warning-budget.json").read_text(encoding="utf-8"))
+        snapshot = {"repo": "hivecommons/hive", "static_warnings_by_tool": {"go vet": 1, "staticcheck": 0}}
+        output = self.run_check(snapshot, baseline)
+        self.assertIn("::warning::go vet: warnings rose from 0 to 1 (+1)", output)
+
     def test_missing_counts_and_unbaselined_tool_are_not_zero(self):
         baseline = {"repo": "example/repo", "warnings_by_tool": {"go vet": 0}}
         snapshot = {"repo": "example/repo", "static_warnings_by_tool": {"staticcheck": 1}}
