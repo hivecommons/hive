@@ -1003,7 +1003,7 @@ A child the issue-request relay itself linked as a GitHub sub-issue inherits ack
 
 **Applies to:** Human-filed issues. **Kind:** Soft ordering.
 
-Human-filed issues with these labels go to tier 0 in kick lists.
+Human-filed issues with these labels go to tier 0 in kick lists. Inside tier 0, issues are ordered by `governor.labels.priority_order` (default `priority/critical-urgent`, then `priority/important-soon`; an explicit `[]` turns it off), then oldest first. The kick line names the label that ranked an issue, for example `[human, priority/critical-urgent]` (#21461).
 
 **Who applies it:** Human/Hive.
 
@@ -1011,7 +1011,7 @@ Human-filed issues with these labels go to tier 0 in kick lists.
 
 **Release or override.** Remove label
 
-**Configuration and implementation.** `HIVE_ACTIONABLE_PRIORITY_LABELS` (`src/pkg/github/client.go:4665-4698`)
+**Configuration and implementation.** `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0) (`src/pkg/github/client.go:4665-4698`)
 
 ### Retired names and compatibility signals
 
