@@ -1003,6 +1003,7 @@ func TestGitHubRateLimitStormLogsWithoutFleetReport(t *testing.T) {
 		{0, "failed to fetch check runs", []any{"error", "GET https://api.github.com/repos/o/r/commits/abc/check-runs: 403 API rate limit of 5000 still exceeded until 2026-10-28 17:42:28 -0400 EDT, not making remote request."}},
 		{16784, "issue activity fetch skipped", []any{"repo", "xfce-linux", "error", "github REST budget below reserve 500; skipping issue activity for xfce-linux"}},
 		{16784, "CI trail fetch skipped", []any{"error", "github REST budget below reserve 500; skipping CI trail for org/repo#1"}},
+		{21714, "skipping MTTR issue fetch; GitHub REST budget below reserve", []any{"issue", 1639, "reserve", 500}},
 	}
 	for _, tc := range cases {
 		logger, seen, out := newFeed(t)
