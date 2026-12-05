@@ -58,6 +58,13 @@ func TestRefactorFilerSnapshotsAndChurn(t *testing.T) {
 		t.Fatalf("disabled filer created beads: %v", got)
 	}
 	cfg.Evidence.Refactor.Enabled = true
+	// With the complexity filer on, this filer must stand down.
+	cfg.Evidence.Complexity.RefactorBeads = true
+	fileRefactorSnapshots(context.Background(), cfg, stores, restoreTestLogger(), root, hs, now)
+	if got := quality.List(beads.ListFilter{}); len(got) != 0 {
+		t.Fatalf("filer ran alongside complexity.refactor_beads: %+v", got)
+	}
+	cfg.Evidence.Complexity.RefactorBeads = false
 	fileRefactorSnapshots(context.Background(), cfg, stores, restoreTestLogger(), root, hs, now)
 	got := quality.List(beads.ListFilter{})
 	if len(got) != 1 || !strings.Contains(got[0].Title, "b.go:B") || !strings.Contains(got[0].Notes, "churn: 2") {

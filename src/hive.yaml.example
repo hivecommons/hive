@@ -238,6 +238,7 @@ project:
 #       label: upstream/port           # default upstream/port
 # Optional advisory refactor beads from monthly complexity regressions.
 # Disabled by default; requires the quality agent and its bead store.
+# Skipped with a warning while evidence.complexity.refactor_beads is on.
 # evidence:
 #   refactor:
 #     enabled: false

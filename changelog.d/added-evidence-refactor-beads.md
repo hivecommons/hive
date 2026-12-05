@@ -1,1 +1,1 @@
-- Added opt-in quality-lane refactor beads for complexity regressions, with a configurable per-repository weekly limit.
+- Added opt-in quality-lane refactor beads for complexity regressions, with a configurable per-repository weekly limit. This filer is skipped with a warning while `evidence.complexity.refactor_beads` is on.

@@ -38,6 +38,12 @@ func runRefactorFiler(ctx context.Context, cfg *config.Config, stores map[string
 }
 
 func fileRefactorSnapshots(ctx context.Context, cfg *config.Config, stores map[string]*beads.Store, logger *slog.Logger, root string, hotspots *hotspot.Store, now time.Time) {
+	// The two refactor-bead filers share no dedupe or caps, so only one may run
+	// (hivecommons/hive#21524: one open bead per function).
+	if cfg.Evidence.Complexity.RefactorBeads {
+		logger.Warn("refactor filer: skipped because evidence.complexity.refactor_beads is on; turn it off to use evidence.refactor")
+		return
+	}
 	quality, ok := cfg.EnabledAgents()["quality"]
 	store := stores["quality"]
 	if !ok || store == nil || quality.BeadsDir == "" {
