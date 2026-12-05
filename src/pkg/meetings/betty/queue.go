@@ -58,6 +58,10 @@ type pending struct {
 	stages stageTimes
 	// design marks a turn of the design conversation (design.go).
 	design bool
+	// answerToQuestion marks a design turn answering a question she asked
+	// on the previous turn: a statement there is a decision she can be held
+	// to (design.go).
+	answerToQuestion bool
 }
 
 type retrieval struct {
@@ -311,9 +315,16 @@ func (e *Engine) addressed(l Line, trig Trigger, now time.Time) {
 	e.listening(l, trig, now)
 	if designRecall(trig.Rest) && e.design.hasNotes() {
 		// "Summarize the design we agreed on" is answered from the running
-		// design notes, never from a lookup that has nothing to find.
-		e.emit(Reply{Kind: replyKind(trig), Text: e.designSummary(trig.VoiceWanted), Trigger: TriggerAddressed,
-			Question: l.Text, VoiceWanted: trig.VoiceWanted, Timing: fixedTiming(now)})
+		// design notes, never from a lookup that has nothing to find. Asked
+		// by voice, the spoken form is a brief and the full summary (every
+		// decision) goes to chat: one clipped line must never be the whole
+		// record the room gets (hivecommons/hive#21470).
+		rep := Reply{Kind: replyKind(trig), Text: e.designSummaryText(), Trigger: TriggerAddressed,
+			Question: l.Text, VoiceWanted: trig.VoiceWanted, Timing: fixedTiming(now)}
+		if trig.VoiceWanted {
+			rep.Spoken = e.designSummaryVoice()
+		}
+		e.emit(rep)
 		return
 	}
 	if q := trig.Clarify; q != "" {
@@ -635,6 +646,10 @@ func (e *Engine) proceed(p *pending) {
 	p.design = p.addressed && e.designTurn(p, now)
 	if p.design {
 		recent = e.design.context(e.s.DesignTurns)
+		// Her previous turn asked the person something (answered within the
+		// clarify window): this turn's statement is its answer, a decision
+		// (design.go). Read here, before turnIntent clears the mark.
+		p.answerToQuestion = !e.askedBackAt.IsZero() && now.Sub(e.askedBackAt) <= clarifyWindow
 	}
 	system := e.systemPrompt()
 	var extra []string
