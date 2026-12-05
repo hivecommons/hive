@@ -118,10 +118,12 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 		// The classifier's Reason already explains the repo switch, or the
 		// relay refusal no Hive lane will clear; reuse it so the two never
 		// drift.
-		return yourTurn(OwnershipReasonHandMerge, "Hive will not merge this PR: "+verdict.Reason)
+		// GitHub's own block (runs awaiting approval, a conflict) is
+		// named first (ownership_hand_merge_blocked.go).
+		return handMergeOwnership(pr, "Hive will not merge this PR: "+verdict.Reason)
 	}
 	if prNeedsHandMerge(pr, verdict, env) {
-		return yourTurn(OwnershipReasonHandMerge, "Hive will not merge this PR; merge it by hand")
+		return handMergeOwnership(pr, "Hive will not merge this PR; merge it by hand")
 	}
 	// Only where nothing made it your turn (the safety net
 	// included), so no existing decision changes: a confirmed CI reporting

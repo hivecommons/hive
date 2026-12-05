@@ -1021,6 +1021,8 @@ so the reason text can change without breaking them.
 | `review_decision_required` | `REVIEW` |
 | `pr_gate_label` | `REVIEW` |
 | `hand_merge_required` | `REVIEW` |
+| `hand_merge_runs_awaiting_approval` | `REVIEW` |
+| `hand_merge_required_check_missing` | `REVIEW` |
 | `ci_reporting_stalled` | `REVIEW` |
 | `hive_pr_fix_stalled` | `DECIDE` |
 
@@ -1103,7 +1105,8 @@ closes → Not yours ("Waits on PR #N, which closes it"); otherwise one that car
 (`person_issue_not_admitted`); (10) for a pull request with a hold, the hold sources decide and no
 later row applies; for any other pull request, the PR rows of the table; (11)
 otherwise Not yours. The safety net then applies
-only to items that came out Not yours. Last, the gate rules apply to items
+only to items that came out Not yours, and never to an issue labelled `epic`,
+`tracking` or `tracker`. Last, the gate rules apply to items
 that came out Not yours or only through the safety net (never to a held PR or
 an item waiting elsewhere): an issue labelled `blocked` is waiting elsewhere
 with an open blocked-by link and, when actionable (the only rows whose links
@@ -1131,6 +1134,11 @@ sink, and replace any Not yours decision (a claim, a lease, a hold or an open
 PR) and the safety net; another your-turn reason is kept. The row clears on the
 next refresh once the run is approved, reset or abandoned, or the approval is
 resolved; with the approval desk disabled there are no approval rows.
+
+**Decision gate on a pull request.** A held PR whose only hold label is the
+decision gate (`decision-needed`, or its configured name), with no
+`do-not-merge` or `do-not-merge/*` label and no dashboard pause, is Yours: `DECIDE` (`parked_needs_decision`), whatever its hold sources
+say. Sentinel and supersession decisions still come first.
 
 **Hold sources.** Every held issue or PR carries the set of sources currently
 requiring its hold (`hold_sources` in the payload): `level_gate` (the ACMM

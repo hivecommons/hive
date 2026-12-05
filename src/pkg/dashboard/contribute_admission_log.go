@@ -18,7 +18,8 @@ const admissionSkipLogLimit = 4096
 func (d contributorAdmissionDecision) logKey() string {
 	parts := []string{d.reason}
 	switch d.reason {
-	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonMergedPRClaim, contributorAdmissionReasonMergedClaimStale:
+	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonMergedPRClaim, contributorAdmissionReasonMergedClaimStale,
+		contributorAdmissionReasonClosesOnNextRun:
 		parts = append(parts, d.claim.PRURL, strconv.FormatBool(d.claim.MergedPR), d.claim.Source)
 	case contributorAdmissionReasonCoveringPRStalled:
 		parts = append(parts, d.claim.PRURL, d.openPR.PRURL)

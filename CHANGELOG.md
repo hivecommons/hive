@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v6.85.1)
+
+### Fixed
+
+- The Overview card now lists a pull request held only by the hive's own `decision-needed` label under "Needs a person, Decide", instead of saying a person put a hold on it (#21667).
+- The dashboard's stale-issue safety net no longer puts epics and tracking issues under Needs a person, Review (#21679).
+
+## 2026-12-05 (v6.85.0)
+
+### Added
+
+- On a hub-linked hive, the dashboard's Access view now says access is changed on the hub and gives owners a "Manage access on the hub" link; the admin MCP's `settings_read` section `authorized_users` returns the same note and link.
+
+### Fixed
+
+- **Dashboard: a "Merge by hand" row no longer tells a person to merge a pull request GitHub will not merge** ([#21668](https://github.com/hivecommons/hive/issues/21668)). A hand-merge PR that GitHub reports not mergeable while workflow runs on its current head wait for a maintainer's approval is now `hand_merge_runs_awaiting_approval` (verb `REVIEW`): it stays in Needs a person on the Other reason row, and its reason starts "Approve the waiting workflow runs (N), then merge it by hand". One GitHub refuses for a merge conflict or a failing required check now waits on its author (Author to update the PR) with a reason that names the cause instead of asking for a merge. A conflict or failing required check is named even when runs also wait. A blocked PR with an unreported required check and no waiting runs is `hand_merge_required_check_missing` (Other reason) and names the check. A PR GitHub reports mergeable, or whose mergeability was not read, keeps the `hand_merge_required` row and its wording. Display only: it reads data the snapshot already holds, makes no extra GitHub calls, approves no runs, and changes no merge rule.
+
 ## 2026-12-05 (v6.84.2)
 
 ### Fixed

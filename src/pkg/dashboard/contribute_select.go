@@ -1108,6 +1108,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			// relay managed to report.
 			issueClaim, claimed := h.claimFromIssueMap(issue, time.Now())
 			reporter, reporterHuman, reporterAssociation := reporterFieldsFromIssueMap(issue)
+			closesOnNextRun, authorCommentedAt := closesOnNextRunFromIssueMap(issue)
 			decision := h.evaluateContributorNeutralAdmission(admissionSweep, contributorAdmissionCandidate{
 				repoFull:   repo.Full,
 				repoName:   repo.Name,
@@ -1125,6 +1126,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				author:            reporter,
 				authorIsHuman:     reporterHuman,
 				authorAssociation: reporterAssociation,
+				closesOnNextRun:   closesOnNextRun,
+				authorCommentedAt: authorCommentedAt,
 			})
 			// An unchanged refusal was already logged on an earlier pass.
 			if !decision.admitted && !h.admissionSkipChanged(itemKey, decision) {
@@ -1178,6 +1181,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 						"pr_url", decision.claim.PRURL, "pr_author", decision.claim.PRAuthor,
 						"settled_at", decision.claim.SettledAt(),
 						"source", decision.claim.Source, "source_reporter", decision.claim.SourceReporter)
+				case contributorAdmissionReasonClosesOnNextRun:
+					// #21670: the repository's workflow closes it after its
+					// next passing run.
+					h.logger.Info("[contribute-ws] skip: merged fix landed; its workflow closes the issue after the next run passes",
+						"repo", repo.Full, "number", number,
+						"pr_url", decision.claim.PRURL, "merged_at", decision.claim.MergedAt)
 				case contributorAdmissionReasonIssueChurn:
 					// #7995: not "somebody is on it" but "this issue has
 					// already eaten several PRs and nobody can say what is

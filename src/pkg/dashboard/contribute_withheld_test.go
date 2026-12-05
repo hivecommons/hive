@@ -807,6 +807,7 @@ func TestWithheld_EveryReasonHasALabel(t *testing.T) {
 		contributorAdmissionReasonIssueChurn,
 		contributorAdmissionReasonMergedClaimStale,
 		contributorAdmissionReasonMergedPRClaim,
+		contributorAdmissionReasonClosesOnNextRun,
 		contributorAdmissionReasonIssueClaim,
 		contributorAdmissionReasonOwnerGrace,
 		contributorAdmissionReasonCoveringPRStalled,
