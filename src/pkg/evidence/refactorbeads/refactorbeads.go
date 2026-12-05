@@ -3,7 +3,8 @@
 // quality lane (hivecommons/hive#21517, RFC #21419 mechanism M2). It is
 // modeled on the merge-hotspot filer (pkg/hotspot/issue.go): at most one open
 // bead per file (or per tool for warnings), a per-repo weekly cap, and the
-// highest-priority regression filed first. Off unless
+// highest-priority regression filed first. A key is never filed twice for the
+// same snapshot pair, even after its bead is closed or archived. Off unless
 // evidence.complexity.refactor_beads is set.
 //
 // Overflow is dropped on purpose. The filer runs once per repo per month,
@@ -62,7 +63,7 @@ type Filer struct {
 // Outcome is what File decided for one regression.
 type Outcome struct {
 	Key    string
-	Action string // "filed", "open", "capped", "error"
+	Action string // "filed", "open", "duplicate", "capped", "error"
 	BeadID string
 	Score  float64
 	Err    error
@@ -72,7 +73,9 @@ type Outcome struct {
 // score first, skipping any whose key already has an open bead and stopping
 // at the repo's weekly cap. Regressions over the cap come back as "capped"
 // outcomes and are not remembered; the caller drops them. Calling it again
-// for the same pair files nothing new while the beads stay open.
+// for the same pair never refiles a key, whether its bead is open, closed
+// ("duplicate") or archived. If the archive cannot be read, nothing is filed
+// and every regression comes back as "error".
 func (f *Filer) File(prev, cur complexity.Snapshot) []Outcome {
 	if f.Store == nil {
 		return nil
@@ -104,13 +107,25 @@ func (f *Filer) File(prev, cur complexity.Snapshot) []Outcome {
 	}
 	sort.SliceStable(rs, func(i, j int) bool { return rs[i].score > rs[j].score })
 
-	open, filedThisWeek := f.state(repo, now())
+	open, filed, filedThisWeek, err := f.state(repo, now())
+	if err != nil {
+		logf("refactorbeads: %s: not filing: %v", repo, err)
+	}
+	evidence := evidenceID(prev, cur)
 	cappedLogged := false
 	var out []Outcome
 	for _, x := range rs {
 		key := x.r.Key()
+		if err != nil {
+			out = append(out, Outcome{Key: key, Action: "error", Score: x.score, Err: err})
+			continue
+		}
 		if id, ok := open[key]; ok {
 			out = append(out, Outcome{Key: key, Action: "open", BeadID: id, Score: x.score})
+			continue
+		}
+		if id, ok := filed[filing{key, evidence}]; ok {
+			out = append(out, Outcome{Key: key, Action: "duplicate", BeadID: id, Score: x.score})
 			continue
 		}
 		if filedThisWeek >= weeklyCap {
@@ -135,23 +150,42 @@ func (f *Filer) File(prev, cur complexity.Snapshot) []Outcome {
 	return out
 }
 
-// state returns repo's open refactor beads by key and how many were filed
-// within the last week.
-func (f *Filer) state(repo string, now time.Time) (map[string]string, int) {
+// filing identifies one key filed for one snapshot pair.
+type filing struct{ key, evidence string }
+
+func evidenceID(prev, cur complexity.Snapshot) string {
+	return fmt.Sprintf("complexity/%s.json..complexity/%s.json", prev.Month, cur.Month)
+}
+
+// state returns repo's open refactor beads by key, every filing on record
+// (live or archived) and how many beads were filed within the last week.
+func (f *Filer) state(repo string, now time.Time) (map[string]string, map[filing]string, int, error) {
 	open := map[string]string{}
+	filed := map[filing]string{}
+	seen := map[string]bool{}
 	week := 0
-	f.Store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
-		if b.Meta(MetaRepo) != repo {
-			return
+	account := func(id string, b *beads.Bead) bool {
+		if seen[id] || b.Meta(MetaRepo) != repo {
+			return false
 		}
+		seen[id] = true
+		filed[filing{b.Meta(MetaKey), b.Meta(MetaEvidence)}] = id
 		if t, err := time.Parse(time.RFC3339, b.Meta(MetaFiledAt)); err == nil && now.Sub(t) < Week {
 			week++
 		}
-		if b.Status != beads.StatusClosed && b.Status != beads.StatusDone {
+		return true
+	}
+	f.Store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
+		if account(b.ID, b) && b.Status != beads.StatusClosed && b.Status != beads.StatusDone {
 			open[b.Meta(MetaKey)] = b.ID
 		}
 	})
-	return open, week
+	// Read the archive after the live beads: archiving appends before it
+	// removes, so a bead archived in between is still seen.
+	err := f.Store.ReadArchive(func(a beads.ArchivedBead) {
+		account(a.ID, &beads.Bead{Metadata: a.Metadata})
+	})
+	return open, filed, week, err
 }
 
 func (f *Filer) create(repo, key string, r complexity.Regression, score float64, prev, cur complexity.Snapshot, now time.Time) (string, error) {
@@ -162,7 +196,7 @@ func (f *Filer) create(repo, key string, r complexity.Regression, score float64,
 	if err := f.Store.MarkHiveFiled(b.ID); err != nil {
 		return b.ID, err
 	}
-	evidence := fmt.Sprintf("complexity/%s.json..complexity/%s.json", prev.Month, cur.Month)
+	evidence := evidenceID(prev, cur)
 	err = f.Store.Update(b.ID, func(b *beads.Bead) {
 		b.Notes = Body(repo, r, score, prev, cur)
 		if b.Metadata == nil {
