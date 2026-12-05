@@ -874,10 +874,16 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	}
 	e.attributeReply(p, &rep, a.ans.Topic, e.d.Now())
 	rep.Timing = e.timing(p, a.err != nil || a.ans.Answer == "", e.d.Now())
+	// An empty reply from a call that did not error is still a failed
+	// answer (truncated), not a gap in what she knows.
+	modelErr := a.err
+	if modelErr == nil && strings.TrimSpace(text) == "" {
+		modelErr = errEmptyAnswer
+	}
 	e.recordGapIfUnanswered(p, Turn{
 		HasContext:         len(p.snips) > 0,
 		Outcomes:           p.outcomes,
-		ModelErr:           a.err,
+		ModelErr:           modelErr,
 		Answered:           text != "" && a.err == nil,
 		UsedSources:        a.ans.Sources,
 		LocalAnswer:        live || AnsweredLocally(p.snips),
