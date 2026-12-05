@@ -34,7 +34,7 @@ func TestIssueRequestWatcher_SummaryNonDecisionAskStaysActionable(t *testing.T) 
 		"**Summary:** Fix X.\n\n**What I need from you:** Nothing.\n\n---\n\nA maintainer decides later whether to backport.",
 	} {
 		labels := runNeedsDecisionCreate(t, needsDecisionFilter{label: "owner-call"}, IssueRequest{
-			Repo: "o/r", Title: "[architect] Fix X", Body: body,
+			Repo: "o/r", Title: "[architect] Fix the parser", Body: body,
 			Labels: []string{"agent/architect"}, Agent: "architect",
 		})
 		if hasLabelFold(labels, "owner-call") || hasLabelFold(labels, NeedsDecisionStageLabel) {
