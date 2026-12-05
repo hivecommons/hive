@@ -127,12 +127,13 @@
       ['merged', 'Merged', 'Merged PRs in the window. Rank requires at least the minimum shown in the subtitle.'],
       ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
       ['pr_runs', 'PR runs', 'Share of recorded task runs (from the contributor run log) that ended with a verified pull request.'],
-      ['fail', 'Fail', 'Share of recorded task runs that failed (crashed, timed out, or exited non-zero). Multiplies the rank score by (1 − fail).'],
-      ['no_ship', 'No ship', 'Share of recorded task runs that completed but produced no pull request. Multiplies the rank score by (1 − no ship).'],
+      ['fail', 'Fail', 'Share of recorded task runs that failed (crashed, timed out, or exited non-zero). Multiplies the rank score by (1 − the upper 95% bound of fail), so a clean record over a few runs counts for less than over many.'],
+      ['no_ship', 'No ship', 'Share of recorded task runs that completed but produced no pull request. Multiplies the rank score by (1 − the upper 95% bound of no ship).'],
+      ['runs', 'Runs', 'Recorded task runs the PR runs, fail and no ship rates rest on. A dash means none were recorded.'],
     ];
 
     function governorPRModelRows(data) {
-      const rows = [...(data?.buckets || [])];
+      const rows = govPRModelsSplitEffort ? governorPRModelEffortRows(data?.buckets) : [...(data?.buckets || [])];
       if (govPRModelsSort === 'count') {
         return rows.sort((a, b) => (b.prs || 0) - (a.prs || 0) || String(a.model || '').localeCompare(String(b.model || '')) || String(a.backend || '').localeCompare(String(b.backend || '')));
       }
@@ -339,13 +340,14 @@
       const data = govPRModelsData && govPRModelsData.window === govPRModelsWindow ? govPRModelsData : null;
       const total = data?.total || 0;
       const buttons = ['7d', '30d', 'all'].map(w => `<button type="button" class="${govPRModelsWindow === w ? 'active' : ''}" data-action="setGovernorPRModelsWindow" data-arg0="${w}" title="Show PRs authored in ${w === 'all' ? 'all time' : 'the last ' + w}">${w}</button>`).join('');
-      const sortButtons = [['effectiveness', 'rank'], ['count', 'PR count']].map(([v, label]) => `<button type="button" class="${govPRModelsSort === v ? 'active' : ''}" data-action="setGovernorPRModelsSort" data-arg0="${v}" title="Sort PRs by model by ${label}">${label}</button>`).join('');
+      const sortButtons = [['effectiveness', 'rank'], ['count', 'PR count']].map(([v, label]) => `<button type="button" class="${govPRModelsSort === v ? 'active' : ''}" data-action="setGovernorPRModelsSort" data-arg0="${v}" title="Sort PRs by model by ${label}">${label}</button>`).join('') + governorPRModelsSplitEffortButton();
       const modelRows = data ? governorPRModelRows(data) : [];
       const modelCount = data && Array.isArray(data.buckets) ? data.buckets.length : 0;
       const minMerged = data?.min_merged_prs || 5;
-      const topModel = modelRows[0] && (modelRows[0].model || 'unknown');
+      const topModel = modelRows[0] && ((modelRows[0].model || 'unknown') + (modelRows[0].effort ? ` · ${modelRows[0].effort}` : ''));
       const collapsedSummary = topModel ? `#1 ${escapeHtml(topModel)} · ${modelCount} model${modelCount === 1 ? '' : 's'}` : `${modelCount} model${modelCount === 1 ? '' : 's'}`;
-      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${minMerged} merged`;
+      const minRuns = data?.min_runs || 0;
+      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
       const rows = !data
         ? '<div class="gov-pr-models-empty">Loading PRs by model…</div>'
         : total === 0
@@ -370,6 +372,7 @@
                 pr_runs: runPct(eff.verified_pr_run_rate),
                 fail: runPct(eff.failure_rate),
                 no_ship: runPct(eff.nothing_to_ship_rate),
+                runs: measured ? String(eff.runs) : runPct(0),
               };
               const metrics = `<div class="gov-pr-model-metrics" role="group" aria-label="Model effectiveness metrics">${GOV_PR_MODEL_COLUMNS.map(([key, label]) => `<div class="gov-pr-model-metric" data-label="${label}">${values[key]}</div>`).join('')}</div>`;
               const backends = Array.isArray(b.backends) && b.backends.length ? b.backends : String(b.backend || 'unknown').split(',').map(x => x.trim()).filter(Boolean);
@@ -381,11 +384,12 @@
               const agentBreakdown = (b.agents || []).map(a => `${a.agent || 'unknown'} / ${a.backend || b.backend || 'unknown'}: ${a.prs} PRs (${a.merged || 0} merged, ${a.open || 0} open, ${a.closed_unmerged || 0} closed-unmerged)`).join('\n');
               // Why the closed-unmerged PRs were closed (#18719); empty when the server predates the field.
               const closeReasons = b.closed_unmerged_reasons && (b.closed_unmerged || 0) > 0 ? ` (${b.closed_unmerged_reasons.superseded || 0} superseded · ${b.closed_unmerged_reasons.duplicate || 0} duplicate · ${b.closed_unmerged_reasons.other || 0} other)` : '';
-              const scoreFormula = measured ? ' × (1 − fail) × (1 − no ship)' : ' (first-pass bound only: no runs recorded, so the run factors were skipped)';
-              const scoreLine = eff.rank ? `\nRank #${eff.rank} · score ${(Number(eff.score) || 0).toFixed(3)} = Wilson lower bound(${eff.first_pass_merged ?? '?'}/${eff.merged_prs ?? b.merged ?? 0} first pass)${scoreFormula}` : (unattributed ? '\nUnattributed: no model recorded, listed but not ranked' : `\nUnranked: fewer than ${data.min_merged_prs || 5} merged PRs`);
-              const tip = `${b.model || 'unknown'} via ${backends.join(', ')}${scoreLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
+              const scoreFormula = measured ? ` × (1 − upper bound of fail) × (1 − upper bound of no ship), over ${eff.runs} runs` : ' (first-pass bound only: no runs recorded, so the run factors were skipped)';
+              const scoreLine = eff.rank ? `\nRank #${eff.rank} · score ${(Number(eff.score) || 0).toFixed(3)} = Wilson lower bound(${eff.first_pass_merged ?? '?'}/${eff.merged_prs ?? b.merged ?? 0} first pass)${scoreFormula}` : (unattributed ? '\nUnattributed: no model recorded, listed but not ranked' : `\nUnranked: fewer than ${data.min_merged_prs || 5} merged PRs${minRuns ? ` or ${minRuns} runs` : ''}`);
+              const effortChip = b.effort ? `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded">${escapeHtml(b.effort)}</span>` : '';
+              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
               return `<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
-                <div><div class="gov-pr-model-name">${rank}${escapeHtml(b.model || 'unknown')}</div><div class="gov-pr-model-sub">${backendChips}${governorPRModelPRsToggleHtml(b.model || 'unknown')}</div></div>
+                <div><div class="gov-pr-model-name">${rank}${escapeHtml(b.model || 'unknown')}${effortChip}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div></div>
                 <div class="gov-pr-model-bar" aria-label="${escapeHtml(tip)}">
                   <div class="gov-pr-model-seg merged" style="width:${mergedPct}%"></div>
                   <div class="gov-pr-model-seg open" style="width:${openPct}%"></div>
@@ -393,7 +397,7 @@
                 </div>
                 ${metrics}
                 <div class="gov-pr-model-share">${prs} · ${share.toFixed(1)}%</div>
-              </div>${governorPRModelPRListHtml(b.model || 'unknown')}`;
+              </div>${b.effort ? '' : governorPRModelPRListHtml(b.model || 'unknown')}`;
             }).join('');
       const reworkTable = data && total > 0 ? governorPRModelReworkTableHtml(data) : '';
       const mostReworked = data && (data.most_reworked || []).length ? `<div class="gov-pr-model-reworked">

@@ -1,1 +1,0 @@
-- docs: document governor.rotation fallback ladder and auth failover (#21612)

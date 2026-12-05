@@ -32,6 +32,7 @@ type contributeEffectiveModelsResponse struct {
 	Window       string                            `json:"window"`
 	Filter       string                            `json:"filter"`
 	MinMergedPRs int                               `json:"min_merged_prs"`
+	MinRuns      int                               `json:"min_runs"`
 	Ranked       []contributeEffectiveModelRow     `json:"ranked"`
 	Insufficient []contributeEffectiveModelRow     `json:"insufficient"`
 	Coverage     contributeEffectiveModelsCoverage `json:"coverage"`
@@ -50,9 +51,9 @@ type contributeEffectiveModelsCoverage struct {
 
 // contributeEffectiveModelRow is one canonical model. Score is the rank key:
 // the Wilson 95% lower bound of first-pass merges over merged PRs, multiplied
-// by (1 − failure rate) and (1 − nothing-to-ship rate) from the run log (a
-// row with no runs keeps the bound as-is). Unattributed rows (model unknown)
-// are never ranked.
+// by (1 − upper Wilson bound of the failure rate) and (1 − upper Wilson bound
+// of the nothing-to-ship rate) from the run log (a row with no runs keeps the
+// bound as-is). Unattributed rows (model unknown) are never ranked.
 type contributeEffectiveModelRow struct {
 	Model              string                       `json:"model"`
 	Backend            string                       `json:"backend"`
@@ -90,18 +91,13 @@ type effectiveRunStats struct {
 func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.Request) {
 	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
 	filter := normalizeEffectiveModelsFilter(r.URL.Query().Get("filter"))
-	minMergedPRs := effectiveModelsMinMergedPRs()
-	if v := r.URL.Query().Get("min_merged_prs"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 1000 {
-			minMergedPRs = n
-		}
-	}
+	sample := s.effectiveModelsSample().withQuery(r.URL.Query())
 
 	prs := s.lastActionableForPRModels().PRs.Attributed
 	windowDur := governorPRModelsWindowDuration(window)
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
 	now := time.Now()
-	resp := aggregateContributeEffectiveModels(prs, runs, window, filter, minMergedPRs, now)
+	resp := aggregateContributeEffectiveModelsSample(prs, runs, window, filter, sample, now)
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -208,11 +204,12 @@ func effectiveModelsCoverage(window, closedPRLookback time.Duration, runs []Task
 }
 
 func aggregateContributeEffectiveModels(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, minMergedPRs int, now time.Time) contributeEffectiveModelsResponse {
+	return aggregateContributeEffectiveModelsSample(prs, runs, window, filter, effectiveModelsSample{MinMergedPRs: minMergedPRs}, now)
+}
+
+func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, now time.Time) contributeEffectiveModelsResponse {
 	window = normalizeGovernorPRModelsWindow(window)
 	filter = normalizeEffectiveModelsFilter(filter)
-	if minMergedPRs < 1 {
-		minMergedPRs = effectiveModelsDefaultMinMergedPRs
-	}
 	contributorPRs := contributorPRKeysFromRuns(runs)
 	filtered := make([]ghpkg.PullRequest, 0, len(prs))
 	for _, pr := range prs {
@@ -227,10 +224,16 @@ func aggregateContributeEffectiveModels(prs []ghpkg.PullRequest, runs []TaskRunR
 		filtered = append(filtered, pr)
 	}
 	prAgg := aggregateGovernorPRModels(filtered, window, now)
-	return aggregateEffectiveModelsFromPRAggregation(prAgg, aggregateEffectiveRunStats(runs, filter), filter, minMergedPRs)
+	return aggregateEffectiveModelsFromPRAggregationSample(prAgg, aggregateEffectiveRunStats(runs, filter), filter, sample)
 }
 
 func aggregateEffectiveRunStats(runs []TaskRunRecord, filter string) map[string]*effectiveRunStats {
+	return aggregateEffectiveRunStatsKeyed(runs, filter, func(_ TaskRunRecord, model string) string { return model })
+}
+
+// aggregateEffectiveRunStatsKeyed groups the run log by key(rec, canonical
+// model): the model alone, or the model plus effort for split rows (#21605).
+func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key func(TaskRunRecord, string) string) map[string]*effectiveRunStats {
 	runStats := map[string]*effectiveRunStats{}
 	if normalizeEffectiveModelsFilter(filter) == effectiveModelsFilterHive {
 		return runStats
@@ -239,10 +242,11 @@ func aggregateEffectiveRunStats(runs []TaskRunRecord, filter string) map[string]
 		rawModel := ghpkg.NormalizeAttributionModel(rec.Model)
 		model := modelfamily.Canonical(rec.Model)
 		backend := ghpkg.NormalizeAttributionValue(rec.Backend)
-		st := runStats[model]
+		k := key(rec, model)
+		st := runStats[k]
 		if st == nil {
 			st = &effectiveRunStats{backends: map[string]bool{}, sources: map[string]*governorPRModelSource{}}
-			runStats[model] = st
+			runStats[k] = st
 		}
 		st.backends[backend] = true
 		srcKey := rawModel + "\x00" + backend
@@ -263,11 +267,9 @@ func aggregateEffectiveRunStats(runs []TaskRunRecord, filter string) map[string]
 	return runStats
 }
 
-func aggregateEffectiveModelsFromPRAggregation(prAgg governorPRModelsResponse, runStats map[string]*effectiveRunStats, filter string, minMergedPRs int) contributeEffectiveModelsResponse {
+func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsResponse, runStats map[string]*effectiveRunStats, filter string, sample effectiveModelsSample) contributeEffectiveModelsResponse {
 	filter = normalizeEffectiveModelsFilter(filter)
-	if minMergedPRs < 1 {
-		minMergedPRs = effectiveModelsDefaultMinMergedPRs
-	}
+	sample = sample.normalized()
 	rows := map[string]*contributeEffectiveModelRow{}
 	for _, b := range prAgg.Buckets {
 		row := effectiveRowForModel(rows, b.Model)
@@ -295,27 +297,19 @@ func aggregateEffectiveModelsFromPRAggregation(prAgg governorPRModelsResponse, r
 				return row.Sources[i].Backend < row.Sources[j].Backend
 			})
 		}
-		row.RunCount = st.Runs
-		row.VerifiedPRRuns = st.VerifiedPRRuns
-		row.FailedRuns = st.FailedRuns
-		row.NothingToShipRuns = st.NothingToShipRuns
-		if st.Runs > 0 {
-			row.VerifiedPRRunRate = float64(st.VerifiedPRRuns) / float64(st.Runs)
-			row.FailureRate = float64(st.FailedRuns) / float64(st.Runs)
-			row.NothingToShipRate = float64(st.NothingToShipRuns) / float64(st.Runs)
-		}
+		row.setRunStats(st)
 	}
 	for _, item := range prAgg.MostReworked {
 		row := effectiveRowForModel(rows, item.Model)
 		row.MostReworked = append(row.MostReworked, item)
 	}
 
-	resp := contributeEffectiveModelsResponse{Window: prAgg.Window, Filter: filter, MinMergedPRs: minMergedPRs}
+	resp := contributeEffectiveModelsResponse{Window: prAgg.Window, Filter: filter, MinMergedPRs: sample.MinMergedPRs, MinRuns: sample.MinRuns}
 	for _, row := range rows {
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)
 		row.Unattributed = row.Model == modelfamily.Unknown
 		row.Score = effectiveModelScore(*row)
-		if row.MergedPRs >= minMergedPRs && !row.Unattributed {
+		if sample.ranks(*row) {
 			resp.Ranked = append(resp.Ranked, *row)
 		} else {
 			resp.Insufficient = append(resp.Insufficient, *row)
@@ -336,6 +330,22 @@ func effectiveRowForModel(rows map[string]*contributeEffectiveModelRow, model st
 		rows[model] = row
 	}
 	return row
+}
+
+// setRunStats copies a run-log aggregate onto the row; nil leaves it unmeasured.
+func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
+	if st == nil {
+		return
+	}
+	row.RunCount = st.Runs
+	row.VerifiedPRRuns = st.VerifiedPRRuns
+	row.FailedRuns = st.FailedRuns
+	row.NothingToShipRuns = st.NothingToShipRuns
+	if st.Runs > 0 {
+		row.VerifiedPRRunRate = float64(st.VerifiedPRRuns) / float64(st.Runs)
+		row.FailureRate = float64(st.FailedRuns) / float64(st.Runs)
+		row.NothingToShipRate = float64(st.NothingToShipRuns) / float64(st.Runs)
+	}
 }
 
 // wilsonLowerBound is the lower end of the Wilson score interval for
@@ -385,13 +395,28 @@ func wilsonCI(successes, n int) []float64 {
 }
 
 // effectiveModelScore is the composite rank key: Wilson lower bound of
-// first-pass merges over merged PRs × (1 − failure rate) × (1 − nothing-to-ship
-// rate). Run-log rates are 0 when no runs were recorded, so the factor is 1.
+// first-pass merges over merged PRs × (1 − upper Wilson bound of the failure
+// rate) × (1 − upper Wilson bound of the nothing-to-ship rate). The run
+// factors are scored pessimistically like first pass, so 0 failures in 3 runs
+// is not worth a full 1.0 (#21606). A row with no runs keeps the first-pass
+// bound alone: hive-agent PRs never have contributor runs.
 func effectiveModelScore(row contributeEffectiveModelRow) float64 {
 	score := wilsonLowerBound(row.FirstPassMerged, row.MergedPRs)
-	score *= math.Max(0, 1-row.FailureRate)
-	score *= math.Max(0, 1-row.NothingToShipRate)
+	if row.RunCount > 0 {
+		score *= math.Max(0, 1-wilsonUpperBound(row.FailedRuns, row.RunCount))
+		score *= math.Max(0, 1-wilsonUpperBound(row.NothingToShipRuns, row.RunCount))
+	}
 	return score
+}
+
+// wilsonUpperBound is the upper end of the Wilson score interval for
+// successes/n; 0 when n <= 0.
+func wilsonUpperBound(successes, n int) float64 {
+	_, high, ok := wilsonInterval(successes, n)
+	if !ok {
+		return 0
+	}
+	return high
 }
 
 // effectiveModelRuntimeForSources classifies a canonical row from its raw
@@ -502,26 +527,29 @@ func effectiveModelRuntime(model, backend string) string {
 }
 
 func sortEffectiveModelRows(rows []contributeEffectiveModelRow, ranked bool) {
-	sort.Slice(rows, func(i, j int) bool {
-		a, b := rows[i], rows[j]
-		if a.Unattributed != b.Unattributed {
-			return !a.Unattributed
-		}
-		if ranked && a.Score != b.Score {
-			return a.Score > b.Score
-		}
-		if a.MergedPRs != b.MergedPRs {
-			return a.MergedPRs > b.MergedPRs
-		}
-		if a.AvgReviewRounds != b.AvgReviewRounds {
-			return a.AvgReviewRounds < b.AvgReviewRounds
-		}
-		if a.AvgFixAttempts != b.AvgFixAttempts {
-			return a.AvgFixAttempts < b.AvgFixAttempts
-		}
-		if a.Model != b.Model {
-			return a.Model < b.Model
-		}
-		return a.Backend < b.Backend
-	})
+	sort.SliceStable(rows, func(i, j int) bool { return effectiveModelRowLess(rows[i], rows[j], ranked) })
+}
+
+// effectiveModelRowLess orders rows for ranking: attributed first, then score
+// (when ranked), merged PRs, fewer review rounds and fix attempts, and name.
+func effectiveModelRowLess(a, b contributeEffectiveModelRow, ranked bool) bool {
+	if a.Unattributed != b.Unattributed {
+		return !a.Unattributed
+	}
+	if ranked && a.Score != b.Score {
+		return a.Score > b.Score
+	}
+	if a.MergedPRs != b.MergedPRs {
+		return a.MergedPRs > b.MergedPRs
+	}
+	if a.AvgReviewRounds != b.AvgReviewRounds {
+		return a.AvgReviewRounds < b.AvgReviewRounds
+	}
+	if a.AvgFixAttempts != b.AvgFixAttempts {
+		return a.AvgFixAttempts < b.AvgFixAttempts
+	}
+	if a.Model != b.Model {
+		return a.Model < b.Model
+	}
+	return a.Backend < b.Backend
 }

@@ -3,6 +3,7 @@ package betty
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -319,5 +320,35 @@ func TestEngineStillFilesAddressedKnowledgeQuestion(t *testing.T) {
 	})
 	if g := store.List()[0]; g.Reason != ReasonUnsourced {
 		t.Fatalf("gap %+v", g)
+	}
+}
+
+// Talk between people that reaches her without her name is not a gap, while
+// a real question or request still is (#21617, #21618).
+func TestGapWorthySkipsTalkBetweenPeople(t *testing.T) {
+	e := New(testSettings(), Deps{})
+	cases := []struct {
+		text   string
+		byName bool
+		want   bool
+	}{
+		{text: "are hey are you seeing this", want: false},
+		{text: "Are, hey, are you seeing this?", want: false},
+		{text: "us east started about four minutes ago", want: false},
+		{text: "what is the release policy", want: true},
+		{text: "so i was wondering about the release policy", want: true},
+		{text: "the release policy for hotfixes?", want: true},
+		{text: "can you see this error in the release job", want: true},
+		{text: "walk me through the hotfix release policy", byName: true, want: true},
+	}
+	for _, tc := range cases {
+		p := &pending{
+			line:      Line{Text: tc.text, Spoken: true},
+			trig:      Trigger{Rest: strings.Join(words(tc.text), " "), ByName: tc.byName},
+			addressed: true,
+		}
+		if got := e.gapWorthy(p); got != tc.want {
+			t.Errorf("gapWorthy(%q) = %v, want %v", tc.text, got, tc.want)
+		}
 	}
 }

@@ -364,6 +364,12 @@ type Engine struct {
 	// lastAnswerAt is when she last answered anything (attribution.go).
 	queueNoteAt  time.Time
 	lastAnswerAt time.Time
+	// lastAnswerText is her last non-stock reply and lastAskedWho the
+	// speaker whose request produced it: a follow-up in a group must continue
+	// that reply or come from that speaker when a human-to-human exchange
+	// has happened since (followup.go).
+	lastAnswerText string
+	lastAskedWho   string
 	// askedBackAt is when her last non-stock reply ended with a question, so
 	// the next short, non-small-talk line is read as its answer for intent
 	// classification (signal.go turnIntent).
@@ -766,6 +772,7 @@ func (e *Engine) emit(r Reply) bool {
 	case e.out <- r:
 		if !stockTrigger(r.Trigger) {
 			e.lastAnswerAt = e.d.Now()
+			e.lastAnswerText = r.Text
 			if strings.HasSuffix(strings.TrimSpace(r.Text), "?") {
 				// She asked the person a question: the next short, non-small-talk
 				// line is its answer, part of the same question turn

@@ -50,6 +50,84 @@ func (publicWeatherRetriever) Retrieve(_ context.Context, query string, _ []stri
 	return nil
 }
 
+// TestFollowUpAdjacencyMatrix is the #21619 unit rule: in a group an
+// un-addressed line that looks like a follow-up is hers only when it is from
+// the speaker who asked the previous question, continues her own last reply,
+// or no other person has spoken since that reply. A human-to-human adjacency
+// (Dana spoke after her answer, Alex replies) must suppress it.
+func TestFollowUpAdjacencyMatrix(t *testing.T) {
+	t0 := time.Date(2026, 12, 5, 7, 34, 0, 0, time.UTC)
+	const answer = "The deploy window is Thursday."
+	cases := []struct {
+		name             string
+		askedWho, answer string
+		who, text        string
+		prevWho          string
+		prevAt           time.Time
+		after            time.Duration
+		want             bool
+	}{
+		{"adjacency suppresses an unrelated reply", "Dana", answer, "Alex",
+			"And which repo are we talking about?", "Dana", t0.Add(time.Second), 5 * time.Second, false},
+		{"same asker continues even with adjacency", "Alex", answer, "Alex",
+			"And which repo are we talking about?", "Dana", t0.Add(time.Second), 5 * time.Second, true},
+		{"topic match continues her reply", "Dana", answer, "Alex",
+			"And what about the deploy window?", "Dana", t0.Add(time.Second), 5 * time.Second, true},
+		{"no adjacency is a follow-up", "Dana", answer, "Alex",
+			"And which repo are we talking about?", "Dana", t0.Add(-time.Second), 5 * time.Second, true},
+		{"same speaker continuing", "Dana", answer, "Alex",
+			"And which repo are we talking about?", "Alex", t0.Add(time.Second), 5 * time.Second, true},
+		{"past the window the guard does not apply", "Dana", answer, "Alex",
+			"And which repo are we talking about?", "Dana", t0.Add(time.Second), followUpWindow + time.Second, true},
+	}
+	for _, c := range cases {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			e := &Engine{lastAnswerAt: t0, lastAskedWho: c.askedWho, lastAnswerText: c.answer}
+			if c.prevWho != "" {
+				e.recent = []timedLine{{recentLine: recentLine{Who: c.prevWho, Text: "previous line"}, at: c.prevAt}}
+			}
+			if got := e.followUpAllowed(c.who, c.text, t0.Add(c.after)); got != c.want {
+				t.Fatalf("followUpAllowed(%q, %q) = %v, want %v", c.who, c.text, got, c.want)
+			}
+		})
+	}
+}
+
+// TestCorrectionChainQuickRepliesStaySilent replays #21619: after Betty
+// answers Dana, Dana corrects Alex and Alex's short replies and
+// continuation-shaped questions are for Dana, not Betty. They must get no
+// ack, no answer and spend no model call.
+func TestCorrectionChainQuickRepliesStaySilent(t *testing.T) {
+	llm := &fakeLLM{}
+	r := newRig(t, testSettings(), llm)
+	r.e.ObserveParticipants([]string{"Dana", "Alex", "Sam"})
+	r.e.Observe(Line{Who: "Dana", Text: "Betty, when does the release ship?", Spoken: true})
+	if rep := r.reply(); rep.Trigger != TriggerAck {
+		t.Fatalf("first question ack %+v", rep)
+	}
+	if rep := r.reply(); rep.Trigger != TriggerAddressed || !strings.Contains(rep.Text, "Friday") {
+		t.Fatalf("first answer %+v", rep)
+	}
+
+	r.clk.add(2 * time.Second)
+	r.e.Observe(Line{Who: "Dana", Text: "Alex, the sync is in Albany, New York.", Spoken: true})
+	r.e.Observe(Line{Who: "Alex", Text: "Albany, New York?", Spoken: true})
+	r.e.Observe(Line{Who: "Dana", Text: "Albany, California, the one near Berkeley.", Spoken: true})
+	r.e.Observe(Line{Who: "Alex", Text: "And which repo are we talking about?", Spoken: true})
+	r.e.Observe(Line{Who: "Dana", Text: "The quorum repo, the meeting notes live there.", Spoken: true})
+	r.e.Observe(Line{Who: "Alex", Text: "The console repo?", Spoken: true})
+	r.e.Observe(Line{Who: "Alex", Text: "And is it the console repo?", Spoken: true})
+	r.none(3 * testWait)
+
+	if n := llm.n(); n != 1 {
+		t.Fatalf("the human-to-human replies spent model calls: %d calls, want only the first answer", n)
+	}
+	if n := r.drops.get("human_aside"); n < 2 {
+		t.Fatalf("continuation-shaped human replies were not read as asides: %d", n)
+	}
+}
+
 // TestRapidFollowUpIsAnsweredNotDropped is the transcript case: an
 // addressed question answered, then five seconds later an un-named
 // follow-up. It must be acknowledged and answered, not dropped silently.
