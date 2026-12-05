@@ -137,7 +137,7 @@ func newTestManager(t *testing.T, q Quorum, lobby time.Duration) *Manager {
 	m, err := NewManager(Options{
 		Store: st, Quorum: q, BotName: "hive (notes)", ConsentText: testConsent,
 		LobbyTimeout: lobby, ReconnectMin: 5 * time.Millisecond, ReconnectMax: 20 * time.Millisecond,
-		ConsentRetry: time.Millisecond,
+		ConsentRetry: time.Millisecond, ResumeAttempts: 1, ResumeBackoff: time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -387,6 +387,8 @@ func TestReconnectAndStreamGone(t *testing.T) {
 	eventually(t, "reconnect", func() bool { q.mu.Lock(); defer q.mu.Unlock(); return q.connects >= 2 })
 	q.mu.Lock()
 	q.gone["q1"] = true
+	// The rejoin itself fails too: the meeting is lost for good.
+	q.joinErr = errors.New("the platform refused the rejoin")
 	ch := q.streams["q1"]
 	q.mu.Unlock()
 	close(ch)

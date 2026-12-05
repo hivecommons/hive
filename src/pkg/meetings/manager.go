@@ -92,6 +92,9 @@ const (
 	// ReasonQuorumLost is the state reason when Quorum no longer knows the
 	// meeting (it restarted).
 	ReasonQuorumLost = "quorum_lost_meeting"
+	// maxResumesPerFollow bounds how often one event follower rejoins a
+	// meeting Quorum loses again and again.
+	maxResumesPerFollow = 2
 )
 
 // DefaultLeavePhrases is the leave phrase without a persona.
@@ -196,6 +199,10 @@ type Options struct {
 	// ConsentAttempts bounds consent tries after transient failures; zero
 	// means DefaultConsentAttempts.
 	ConsentAttempts int
+	// ResumeAttempts and ResumeBackoff bound the rejoin after Quorum loses
+	// the meeting (resume.go); zero means the defaults.
+	ResumeAttempts int
+	ResumeBackoff  time.Duration
 	// VoiceOnAddress starts every bot able to speak (meetings.voice_on_address),
 	// so voice can be turned on later in the meeting; whether hive actually
 	// speaks is still the meeting's voice toggle.
@@ -554,6 +561,20 @@ func (m *Manager) Resume() int {
 	}
 	n := 0
 	for _, mt := range list {
+		if mt.State == StateFailed && mt.Resumable {
+			// Quorum lost the meeting before the restart: try to put hive
+			// back in the same platform meeting, off the startup path
+			// (resume.go).
+			n++
+			m.wg.Add(1)
+			go func(id string) {
+				defer m.wg.Done()
+				if rt, ok := m.rejoin(m.ctx, id); ok {
+					m.watch(rt)
+				}
+			}(mt.ID)
+			continue
+		}
 		if mt.State.Terminal() || mt.NativeID == "" || (mt.State == StateRequested && mt.RequestedBy != nil) {
 			continue
 		}
@@ -611,6 +632,10 @@ func (m *Manager) stopWatch(id string) {
 // already seen are skipped.
 func (m *Manager) follow(ctx context.Context, id, nativeID string, lastSeq int64) {
 	backoff := m.opts.ReconnectMin
+	// resumes bounds how often one follow rebuilds a meeting Quorum keeps
+	// losing: a loop that reconnects and loses again forever is worse than
+	// a failed meeting.
+	resumes := 0
 	for ctx.Err() == nil {
 		done := false
 		err := m.opts.Quorum.Events(ctx, nativeID, m.replayFrom(id, lastSeq), func(ev Event) bool {
@@ -630,7 +655,20 @@ func (m *Manager) follow(ctx context.Context, id, nativeID string, lastSeq int64
 			return
 		}
 		if errors.Is(err, ErrStreamGone) {
-			_, _ = m.finish(id, StateFailed, ReasonQuorumLost, nil)
+			// Quorum restarted and forgot the meeting. Rejoin the same
+			// platform meeting (bounded); when that fails, mark it failed
+			// and resumable rather than simply over (resume.go).
+			if resumes < maxResumesPerFollow {
+				if rt, ok := m.rejoin(ctx, id); ok {
+					resumes++
+					nativeID, lastSeq = rt.NativeID, 0
+					backoff = m.opts.ReconnectMin
+					continue
+				}
+			} else {
+				mt, _ := m.opts.Store.Get(id)
+				m.markLost(id, resumable(mt))
+			}
 			return
 		}
 		m.log.Warn("[meetings] event stream dropped; reconnecting", "meeting", id, "error", err, "backoff", backoff.String())
