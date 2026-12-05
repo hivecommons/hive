@@ -171,7 +171,7 @@ When your verification finds nothing left, **close the issue yourself** if every
 3. **No open PR references the issue.** Read the issue timeline; any open linked PR blocks the close.
 4. **No draft or RFC dependency is pending.** A draft PR, an open child RFC, or a `needs-spec` / `blocked` dependency the issue still waits on blocks the close.
 
-When all four hold, close the issue as completed through the issue relay (`hive-open-issue close --repo <owner/repo> <n>`) and post exactly **ONE** summary comment that names the merged PR, the default-branch (or sync) evidence, and why the issue is closed. The close strips stale state: Hive removes `has-open-pr`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`, `stage/stalled` and every other `stage/*` label, and keeps provenance labels such as `agent/*`, `kind/*` and `area/*`.
+When all four hold, close the issue as completed through the issue relay's `close` command (`--repo <owner/repo> <n>`) and post exactly **ONE** summary comment that names the merged PR, the default-branch (or sync) evidence, and why the issue is closed. The close strips stale state: Hive removes `has-open-pr`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`, `stage/stalled` and every other `stage/*` label, and keeps provenance labels such as `agent/*`, `kind/*` and `area/*`.
 
 If any condition is not met, do **NOT** repeat "verified complete, closing left to a maintainer". Post at most **one** summary per state change (the verdict plus the exact unmet condition), then leave the issue alone until something changes: a PR merges or closes, the default branch moves, or a person comments. Re-posting the same verification is noise, not progress.
 
