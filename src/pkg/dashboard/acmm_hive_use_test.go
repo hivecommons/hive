@@ -214,3 +214,71 @@ check('unknown marker renders nothing', acmmHiveUseChip({ hive_use: '<b>' }) ===
 
 if (fails) { console.log(fails + ' hive_use chip assertion(s) failed'); process.exit(1); }
 `
+
+// TestACMMHiveUsePicker: the per-level "Open Issues" picker has one ticked box
+// per criterion, filter buttons that tick by marker, and creates issues only
+// for the ticked ones.
+func TestACMMHiveUsePicker(t *testing.T) {
+	html := indexHTML(t)
+	picker := jsFunc(t, html, "acmmOpenAllIssuesForLevel")
+	for _, want := range []string{
+		`class="acmm-pick" checked`,
+		`data-arg0="all"`,
+		`data-arg0="used"`,
+		`data-arg0="no_informational"`,
+	} {
+		if !strings.Contains(picker, want) {
+			t.Errorf("acmmOpenAllIssuesForLevel() lacks %s", want)
+		}
+	}
+	if !strings.Contains(jsFunc(t, html, "acmmBatchCreateIssues"), "acmmUntickedCriteria()") {
+		t.Error("acmmBatchCreateIssues() ignores the picker's ticks")
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH; the picker filter was NOT executed by this run")
+	}
+	script := acmmHiveUsePickerStubs +
+		jsFunc(t, html, "acmmPickByHiveUse") + "\n" +
+		jsFunc(t, html, "acmmUpdatePickCount") + "\n" +
+		jsFunc(t, html, "acmmUntickedCriteria") + "\n" +
+		acmmHiveUsePickerAssertions
+	path := filepath.Join(t.TempDir(), "picker.js")
+	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(node, path).CombinedOutput(); err != nil {
+		t.Fatalf("ACMM picker filter check failed:\n%s", strings.TrimSpace(string(out)))
+	}
+}
+
+const acmmHiveUsePickerStubs = `
+const box = (value, hiveUse) => ({ value, checked: true, dataset: { hiveUse } });
+const boxes = [box('u', 'used'), box('o', 'other_tool'), box('i', 'informational')];
+const btn = { textContent: '', disabled: false };
+const document = {
+  querySelectorAll: () => boxes,
+  getElementById: () => btn,
+};
+`
+
+const acmmHiveUsePickerAssertions = `
+let fails = 0;
+function check(name, cond) { if (!cond) { fails++; console.log('FAIL ' + name); } }
+const unticked = () => Array.from(acmmUntickedCriteria()).join(',');
+
+check('default ticks everything', unticked() === '');
+acmmPickByHiveUse('used');
+check('only used', unticked() === 'o,i');
+check('count follows', btn.textContent === 'Create 1 Issue(s)' && !btn.disabled);
+acmmPickByHiveUse('no_informational');
+check('exclude informational', unticked() === 'i');
+acmmPickByHiveUse('all');
+check('select all', unticked() === '' && btn.textContent === 'Create 3 Issue(s)');
+boxes.forEach(b => { b.checked = false; });
+acmmUpdatePickCount();
+check('nothing ticked disables create', btn.disabled);
+
+if (fails) { console.log(fails + ' picker assertion(s) failed'); process.exit(1); }
+`
