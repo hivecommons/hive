@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.453.3)
+
+### Changed
+
+- A new report-only warning-budget ratchet compares the absolute `go vet` and `staticcheck` warning counts with `src/.warning-budget-ratchet.txt` on pull requests and annotates any rise or fall; it never fails CI ([#21518](https://github.com/hivecommons/hive/issues/21518)).
+
+### Fixed
+
+- Deliberate MTTR issue-fetch skips under GitHub REST budget protection are no longer self-reported as a repeated runtime error (#21714).
+
+### Security
+
+- security: agent names whose `hive-<name>` identity already belongs to the image (`launch`, whose `hive-launch` group gates the setuid-root su-exec helper, and `transcribe`) are now rejected by config validation and skipped by the entrypoint at boot, so such an agent can no longer be added to the su-exec group or renumber the transcribe sandbox user (#21648, #21649). A hive that already has such an agent still boots, without it (logged as an error; re-create it under another name), and the dashboard refuses to create one
+
 ## 2026-12-05 (v5.453.2)
 
 ### Fixed
