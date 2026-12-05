@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+
+	"golang.org/x/sys/unix"
 )
 
 // dataJanitorAlertID is the system alert raised while the /data size guard is
@@ -82,12 +84,27 @@ func RemoveTree(parent *os.File, name string) error {
 	if lookupErr != nil {
 		return fmt.Errorf("remove: %w; owner lookup: %v", err, lookupErr)
 	}
+	makeAnchoredTreeWritable(parent, name, owner)
 	cmd := exec.Command("su-exec", owner, "rm", "-rf", "--", "/dev/fd/3/"+name)
 	cmd.ExtraFiles = []*os.File{parent}
 	if suErr := cmd.Run(); suErr != nil {
 		return fmt.Errorf("remove: %w; su-exec rm: %v", err, suErr)
 	}
 	return nil
+}
+
+// makeAnchoredTreeWritable pins the selected directory without following a
+// final symlink, so a replacement cannot redirect chmod to another tree.
+func makeAnchoredTreeWritable(parent *os.File, name, owner string) {
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return
+	}
+	dir := os.NewFile(uintptr(fd), name)
+	defer dir.Close()
+	cmd := exec.Command("su-exec", owner, "chmod", "-R", "u+w", "--", "/dev/fd/3/.")
+	cmd.ExtraFiles = []*os.File{dir}
+	_ = cmd.Run()
 }
 
 // WithAgentConfigLock runs fn while holding the lock the agent config
