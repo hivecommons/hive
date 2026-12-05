@@ -47,7 +47,7 @@ func (s *Server) hiveStatusBuild(ctx context.Context) string {
 	case build.Passed > 0:
 		fmt.Fprintf(&b, "%s: passing; %s.", where, counts)
 	default:
-		fmt.Fprintf(&b, "%s: unknown, no check runs on it.", where)
+		fmt.Fprintf(&b, "%s: unknown, no checks or statuses on it.", where)
 	}
 	b.WriteString(" ")
 	return b.String()

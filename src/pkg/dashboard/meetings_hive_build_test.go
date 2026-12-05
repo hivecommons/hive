@@ -26,7 +26,7 @@ func TestHiveStatusBriefDefaultBranchBuild(t *testing.T) {
 			"Latest build on v9, the default branch of myorg/repo1 (commit abcdef1): failing; 1 checks passed, 1 failed, 0 still running. Failing checks: test."},
 		{"running", ok + "," + run(2, "test", "in_progress", ""), ": still running; 1 checks passed, 0 failed, 1 still running."},
 		{"passing", ok, ": passing; 1 checks passed, 0 failed, 0 still running."},
-		{"none", "", "the default branch of myorg/repo1: unknown, no check runs on it."},
+		{"none", "", "the default branch of myorg/repo1: unknown, no checks or statuses on it."},
 		{"unreadable", "error", "The default-branch build of myorg/repo1 could not be read; do not state a build result."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -34,6 +34,8 @@ func TestHiveStatusBriefDefaultBranchBuild(t *testing.T) {
 				switch {
 				case strings.HasSuffix(r.URL.Path, "/repos/myorg/repo1"):
 					fmt.Fprint(w, `{"default_branch":"v9"}`)
+				case strings.HasSuffix(r.URL.Path, "/commits/v9/status"):
+					fmt.Fprint(w, `{"statuses":[]}`)
 				case strings.HasSuffix(r.URL.Path, "/commits/v9/check-runs") && c.runs != "error":
 					fmt.Fprintf(w, `{"check_runs":[%s]}`, c.runs)
 				default:
