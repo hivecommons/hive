@@ -1,0 +1,1 @@
+- A "Branch not protected" answer from the required-checks lookup is now cached for `HIVE_REQUIRED_CHECKS_FORBIDDEN_TTL` (default 1h) and dropped on a `branch_protection_rule` webhook, so ruleset-only repositories no longer spend a billed API call on it every pass.
