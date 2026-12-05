@@ -434,15 +434,23 @@ per head, a restart does not make it again, and the bot's new head starts
 over. The log line is
 `ticked Renovate's rebase/retry box on a PR the merge queue rejected as behind its base`.
 
-The hive still never updates, pushes to or re-queues that head. Nothing is
-asked when `bot_rebase_request` would refuse, for a Dependabot PR
-(Dependabot refuses commands from apps), for a branch that carries someone
-else's commit other than a merge of the base (the bot's regeneration would
-drop it), for a PR with no rebase/retry box, or for a rejection whose head is
-up to date with its base. A person's PR is unchanged. Where GitHub also
-reports the PR `behind`, a head the bot has not moved one window after the
-request goes to a person through the sweep's usual stranded hand-off; on a
-base that reports it `blocked` the PR keeps waiting as `behind`.
+The hive still never updates, pushes to or re-queues that head. The bot is
+not asked when `bot_rebase_request` would refuse, for a branch that carries
+someone else's commit other than a merge of the base (the bot's regeneration
+would drop it), or for a PR with no rebase/retry box: such a PR goes to a
+person at once, with a comment saying the merge queue removed it and why the
+bot was not asked, and `needs-human` (hand-off reason
+`merge-queue-rejected-behind`). Before, nothing happened and the PR sat at
+stage 100, shown as merging on its own, with no one told
+(projectbluefin/utah-packages#1417, hivecommons/hive#21665). A Dependabot PR
+is left out (the lanes update a Dependabot branch themselves), and so is a
+rejection whose head is up to date with its base. A person's PR is
+unchanged. A head the bot has not moved one window after the request goes
+to a person too: where GitHub reports the PR `behind`, through the sweep's
+usual stranded hand-off; on a base that reports it `blocked`, with the
+`merge-queue-rejected-behind` hand-off. That hand-off ends only when the
+head changes, since a `blocked` base gives no other sign that the branch
+caught up.
 
 ## API cost
 

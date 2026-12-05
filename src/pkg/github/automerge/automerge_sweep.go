@@ -446,6 +446,12 @@ type Engine struct {
 	humanMergePathsMu sync.RWMutex
 	humanMergePaths   func(repo string) []string
 
+	// resolveFixedBlockingOwnThreads is the per-repo fixed-blocking rule
+	// switch for the hive's own review threads
+	// (automerge_review_threads.go); nil is off.
+	resolveFixedBlockingOwnThreadsMu sync.RWMutex
+	resolveFixedBlockingOwnThreads   func(repo string) bool
+
 	reviewVerdictHold       ReviewVerdictHoldFunc
 	recordReviewHoldRelease ReviewHoldReleaseFunc
 	humanMergePinOnlyMu     sync.RWMutex

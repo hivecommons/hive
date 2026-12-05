@@ -479,3 +479,46 @@ func TestMergeThroughLaneUnresolvedConversations(t *testing.T) {
 		})
 	}
 }
+
+// The fixed-blocking rule (hivecommons/hive#21663) is off unless a switch
+// says it is on for the repository. On, the lane asks the client for it in
+// the evidence beside the approved head, and a cleared outcome that counts a
+// fixed blocking thread is review-threads-resolved like any other; off (no
+// switch, or a switch that is off for this repository) the evidence asks
+// nothing new and the outcome parks as before.
+func TestUnresolvedThreadsRefusalFixedBlockingSwitch(t *testing.T) {
+	approvedAt := time.Date(2026, 11, 27, 17, 9, 0, 0, time.UTC)
+	cleared := hgithub.OwnReviewThreadsOutcome{Unresolved: 3, Resolvable: 3, OwnFixedBlocking: 1, Resolved: 3}
+	blocked := hgithub.OwnReviewThreadsOutcome{Unresolved: 3, Resolvable: 2, OwnBlocking: 1, Skipped: "not-every-thread-resolvable"}
+	for _, tc := range []struct {
+		name    string
+		sw      func(string) bool
+		outcome hgithub.OwnReviewThreadsOutcome
+		on      bool
+		want    string
+	}{
+		{"on", func(repo string) bool { return repo == "acme/widget" }, cleared, true, autoMergeReasonReviewThreadsResolved},
+		{"no switch", nil, blocked, false, autoMergeReasonUnresolvedReviewThreads},
+		{"off for this repository", func(repo string) bool { return repo == "acme/other" }, blocked, false, autoMergeReasonUnresolvedReviewThreads},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, r, pr, claim, _ := threadResolverEngine(tc.outcome)
+			c.contributorLaneVerdict = func(string, int, string) ContributorLaneVerdict {
+				return ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve", ReviewAskedAt: approvedAt}
+			}
+			c.SetResolveFixedBlockingOwnThreads(tc.sw)
+			reason, err := c.tryNativeQueue(context.Background(), pr, claim)
+			if err != nil || reason != tc.want {
+				t.Fatalf("reason=%q err=%v, want %q", reason, err, tc.want)
+			}
+			if len(r.evidence) != 1 || r.evidence[0].ResolveFixedBlocking != tc.on || r.evidence[0].HeadSHA != "sha7" || !r.evidence[0].HeadReviewAskedAt.Equal(approvedAt) {
+				t.Fatalf("evidence = %+v, want head sha7 approved at %s with the rule on=%v", r.evidence, approvedAt, tc.on)
+			}
+		})
+	}
+	var nilEngine *Engine
+	nilEngine.SetResolveFixedBlockingOwnThreads(func(string) bool { return true })
+	if nilEngine.fixedBlockingOwnThreadsOn("acme/widget") {
+		t.Fatal("a nil engine must read the rule as off")
+	}
+}
