@@ -60,7 +60,7 @@ const (
 type reviewSettingsField struct {
 	// key is the body path. A dotted key is a field of a sub-object the
 	// endpoint applies field by field (severity, backlog, reviewer_autoscale,
-	// contributor_prs, review_bots).
+	// contributor_prs, own_threads, review_bots).
 	key string
 	// read is where the settings_read section reports the field, dotted;
 	// empty means the same path as key.
@@ -93,6 +93,7 @@ var reviewSettingsFields = []reviewSettingsField{
 	{key: "all_authors", kind: rsBool},
 	{key: "fix_human_prs", kind: rsTriBool},
 	{key: "contributor_prs.base_sync", kind: rsBool},
+	{key: "own_threads.resolve_fixed_blocking", kind: rsBool},
 	{key: "acknowledge_no_findings", kind: rsBool},
 	{key: "human_decision_label", kind: rsString},
 	{key: "self_authored_decision_policy", kind: rsString},
@@ -201,7 +202,7 @@ func reviewSettingsGroupKeys(group string) []string {
 
 func (reviewSettingsOp) Name() string { return WriteOpReviewSettings }
 func (reviewSettingsOp) Description() string {
-	return "Change review settings (the review block, Settings → Review Gate) through PUT " + reviewSettingsPath + ", the endpoint the dashboard's Review Gate controls save with. Owner only. Pass only what changes, shaped like the endpoint's body, for example {\"reviewer_autoscale\": {\"enabled\": true, \"max\": 2}}; only those fields are sent and every other review setting keeps its value. severity, backlog, reviewer_autoscale, contributor_prs and review_bots are changed field by field. A list or perspective_prompts is replaced by the value given. verdict_labels and recommendations are replaced whole by the endpoint, so a key left out of them is cleared (recommendations.labels is kept). An unknown field is refused and the refusal lists the accepted ones; null is refused, because the endpoint reads it as no change. The preview reads the current settings and shows each named field before and after. write_confirm refuses if any of them changed after the preview, then reads them back and reports what the hive now holds. The endpoint's own checks (an autoscale min above its max and the like) come back as its error."
+	return "Change review settings (the review block, Settings → Review Gate) through PUT " + reviewSettingsPath + ", the endpoint the dashboard's Review Gate controls save with. Owner only. Pass only what changes, shaped like the endpoint's body, for example {\"reviewer_autoscale\": {\"enabled\": true, \"max\": 2}}; only those fields are sent and every other review setting keeps its value. severity, backlog, reviewer_autoscale, contributor_prs, own_threads and review_bots are changed field by field. A list or perspective_prompts is replaced by the value given. verdict_labels and recommendations are replaced whole by the endpoint, so a key left out of them is cleared (recommendations.labels is kept). An unknown field is refused and the refusal lists the accepted ones; null is refused, because the endpoint reads it as no change. The preview reads the current settings and shows each named field before and after. write_confirm refuses if any of them changed after the preview, then reads them back and reports what the hive now holds. The endpoint's own checks (an autoscale min above its max and the like) come back as its error."
 }
 
 func (reviewSettingsOp) InputSchema() map[string]any {
@@ -688,6 +689,10 @@ func reviewSettingsDisclosure(rows []reviewSettingsRow) string {
 		case "severity.block_at":
 			if b, a := reviewSettingsBlockRank(row.before), reviewSettingsBlockRank(row.after); a > 0 && a < b {
 				notes = append(notes, fmt.Sprintf("severity.block_at moves from %s to %s: findings that blocked a merge before are posted without blocking.", compactJSON(row.before), compactJSON(row.after)))
+			}
+		case "own_threads.resolve_fixed_blocking":
+			if row.before == false && row.after == true {
+				notes = append(notes, "own_threads.resolve_fixed_blocking turns on: on a base that requires conversation resolution, the hive resolves its own medium, high or critical note once the thread is outdated and its review of the current head approved, so that note no longer holds the merge for a person.")
 			}
 		case "reviewer_autoscale.enabled":
 			if row.before == false && row.after == true {

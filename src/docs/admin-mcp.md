@@ -1597,7 +1597,7 @@ dashboard's Review Gate controls. It is owner only.
   changed on the dashboard after the preview: the op never reads the section
   and sends it back whole.
 - **Sub-objects change field by field:** `reviewer_autoscale`, `severity`,
-  `backlog`, `contributor_prs` and `review_bots`. A list (`reviewer_agents`,
+  `backlog`, `contributor_prs`, `own_threads` and `review_bots`. A list (`reviewer_agents`,
   `perspectives`, `require_labels`, ...) and `perspective_prompts` are
   replaced by the value you give. `verdict_labels` and `recommendations` are
   replaced whole by the endpoint, so a key you leave out of them is cleared
@@ -1610,8 +1610,11 @@ dashboard's Review Gate controls. It is owner only.
 - **The preview shows each named field before and after,** read through
   `settings_read` section `review` (`review_bots.min_priority` from section
   `governor`). A field already at the requested value is not sent. Turning
-  `require_approval` off, a less strict `severity.block_at`, and turning
-  `reviewer_autoscale` on or raising its `max` are disclosed as widening.
+  `require_approval` off, a less strict `severity.block_at`, turning
+  `own_threads.resolve_fixed_blocking` on (see
+  [review-bot-threads.md](review-bot-threads.md#resolve-fixed-blocking)),
+  and turning `reviewer_autoscale` on or raising its `max` are disclosed as
+  widening.
 - **The endpoint's checks are its own.** A value it refuses, such as an
   autoscale `min` above `max` or an autoscale `agent` the review swarm does
   not dispatch to, comes back as its error, unchanged.

@@ -258,6 +258,9 @@ type ReviewConfig struct {
 	// PRs. Zero value is deliberately off: only an owner who opts in may let
 	// Hive ask GitHub to sync a fork PR branch with the base branch.
 	ContributorPRs ContributorPRsConfig `yaml:"contributor_prs,omitempty" json:"contributor_prs,omitempty"`
+	// OwnThreads governs how the hive treats its own inline review threads
+	// (hivecommons/hive#21663). Zero value is off.
+	OwnThreads OwnThreadsConfig `yaml:"own_threads,omitempty" json:"own_threads,omitempty"`
 	// AcknowledgeNoFindings makes a clean review leave a one-line record
 	// instead of nothing. Silence keeps a PR uncluttered but is
 	// indistinguishable from a reviewer that never ran, so where review
@@ -456,6 +459,19 @@ type ContributorPRsConfig struct {
 	// BaseSync enables automatic update-branch attempts for fork PRs that are
 	// behind and have "allow edits by maintainers" on. Default off.
 	BaseSync bool `yaml:"base_sync,omitempty" json:"base_sync,omitempty"`
+}
+
+// OwnThreadsConfig is review.own_threads, the owner-only switches for the
+// hive's own inline review threads.
+type OwnThreadsConfig struct {
+	// ResolveFixedBlocking lets the hive resolve its own blocking note
+	// (marked medium, high or critical) on a base that requires conversation
+	// resolution once GitHub reports the thread outdated and the hive's
+	// review of the current head approved it. While it is on, every review
+	// is also asked to re-check the hive's open blocking notes, and only a
+	// review asked that way counts (hivecommons/hive#21666, #21694).
+	// Default off.
+	ResolveFixedBlocking bool `yaml:"resolve_fixed_blocking,omitempty" json:"resolve_fixed_blocking,omitempty"`
 }
 
 // PlanMatchConfig is the switch for the plan_match review perspective

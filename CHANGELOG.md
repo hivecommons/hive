@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v6.86.1)
+
+### Changed
+
+- **The hive can resolve its own fixed blocking review notes (logic only, off by default).** At the two points where it already resolves its own non-blocking notes on a base that requires conversation resolution, the hive can now also resolve its own `medium`, `high` or `critical` note once GitHub marks the thread outdated, nobody but the hive and the pull request's author replied, and the hive's approving review of the current head was asked for after the thread's last comment. It replies once naming the approved head before resolving, and audits the resolve with `rule=fixed-blocking-approved`. `security`, `unmatched` and unmarked notes are never resolved this way, and a failed read or reply resolves nothing. Nothing turns it on yet: the setting, dashboard control and admin-MCP write follow in [#21666](https://github.com/hivecommons/hive/issues/21666). Part of [#21663](https://github.com/hivecommons/hive/issues/21663), [#21664](https://github.com/hivecommons/hive/issues/21664).
+
+### Fixed
+
+- Native merge queue: a dependency-bot PR the merge queue removed as behind its base no longer sits at stage 100 as "merges on its own" when the bot cannot be asked to rebase it, or was asked and did not; the dependency-bot sweep hands it to a person with the reason (#21665).
+
 ## 2026-12-05 (v6.86.0)
 
 ### Added

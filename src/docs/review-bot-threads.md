@@ -316,6 +316,8 @@ only on a repository that requires conversation resolution:
 
 A reviewer's verdict never resolves anything by itself, and nothing else (a
 person's thread, a blocking finding) is ever resolved; see the limits below.
+The one opt-in exception is a blocking note the hive's own re-checking
+review found fixed: see [Fixed blocking notes](#resolve-fixed-blocking).
 
 **When the pull request's author replied.** A reply from anyone but the hive
 normally keeps one of the hive's notes open for a person (below). The pull
@@ -453,7 +455,9 @@ count, because it can be a person's own account. A hive with no App identity
   outdated thread is not resolved for being outdated: some lanes merge with
   no approving review at all (the trusted-bot lane while
   `auto_merge.trusted_bot_skip_review` is on, or the review gate off or in
-  shadow), so "the merge gate passed" says nothing about the finding.
+  shadow), so "the merge gate passed" says nothing about the finding. The
+  only exception is the opt-in rule in
+  [Fixed blocking notes](#resolve-fixed-blocking).
 
 **How "non-blocking" is read.** When the relay posts an inline comment, it
 matches the comment to the verdict report's finding on the same file and line
@@ -500,6 +504,71 @@ Replying in the thread is what keeps it open: a hive thread with anyone
 else's reply is never resolved. For the pull request's author that holds
 until the commented lines change or the hive's review approves a newer head
 after the reply; a reply from anyone else keeps it open for good.
+
+<a id="resolve-fixed-blocking"></a>
+### Fixed blocking notes (opt-in)
+
+`review.own_threads.resolve_fixed_blocking` (off by default, owner only;
+[#21663](https://github.com/hivecommons/hive/issues/21663)) lets the hive
+also resolve its own blocking note at the same two points, under the same
+"base requires conversation resolution" gate, when all of these hold:
+
+- the thread's first comment is the hive's, and nobody but the hive and the
+  pull request's author has replied in it (a thread with more comments than
+  the hive reads counts as answered by someone else);
+- the note is marked `medium`, `high` or `critical`. A `security` or
+  `unmatched` note, or one with no marker, is never resolved this way;
+- GitHub reports the thread outdated;
+- the hive's own approving, merge-eligible verdict is for the pull request's
+  current head, every review behind it was asked for after the thread's
+  last comment (the hive's own reply before a resolve does not count), and
+  every review behind it was asked for while the setting was on (below).
+  An approval carried over from an earlier head has no review time and
+  never counts.
+
+Such a thread counts as resolvable for the "every unresolved thread" rule,
+so the non-blocking notes beside it are resolved in the same pass. Before
+it resolves one, the hive replies once in the thread, saying the lines
+changed and naming the head its review approved; a reply that fails leaves
+the thread open. Each resolve is audited like the others, with
+`rule=fixed-blocking-approved`, and the lane's log lines count these threads
+as `own_fixed_blocking`.
+
+**Why the reviewers re-check the notes.** "Outdated" only says the commented
+lines changed, and an approval of the new head does not by itself say the
+problem is gone: reviewers are told not to re-report a note raised at an
+earlier head, so an author who moved the lines without fixing anything could
+get the note resolved
+([#21694](https://github.com/hivecommons/hive/issues/21694)). While the
+setting is on, every review prompt (every perspective, combined or not,
+review heads included) therefore also tells the reviewer to fetch the
+hive's unresolved notes marked `medium`, `high` or `critical`, re-check each
+one against the code at the head, report one that still stands (or that it
+cannot judge) as an in-scope finding of its own and not approve, and not
+approve if the fetch fails. A fixed note is named in the summary. With
+review heads, the decision step is told to do the same re-check, and to list
+a note that still stands even when it restates an earlier finding.
+
+The merge lanes count an approval only when every review behind it was
+asked for at or after the time the hive first read the setting on, so a
+review asked for before the prompts carried that request never resolves a
+note. That time is kept in memory and starts again when the setting is
+turned off and on, and when the hive restarts: after either, a pull
+request's blocking notes wait for its next review (a new push) or for a
+person. Turning the setting off stops both the request and the resolves at
+the next pass.
+
+Set it in Settings → Review Gate (*Resolve Hive's own fixed blocking
+notes*), with `PUT /api/config/review` body
+`{"own_threads": {"resolve_fixed_blocking": true}}`, or through the admin
+MCP `review.settings` op with the same body; the preview discloses turning
+it on as widening. In `hive.yaml`:
+
+```yaml
+review:
+  own_threads:
+    resolve_fixed_blocking: true
+```
 
 ### At a person's merge
 

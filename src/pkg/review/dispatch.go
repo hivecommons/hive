@@ -234,6 +234,11 @@ type DispatchOptions struct {
 	// threads (hivecommons/hive#9360).
 	ReviewBotLogins      []string
 	ReviewBotMinPriority string
+	// VerifyOwnBlockingNotes carries review.own_threads.resolve_fixed_blocking
+	// into the prompt builder (PromptOptions.VerifyOwnBlockingNotes), so every
+	// review asked for while it is on re-checks the hive's open blocking
+	// notes (hivecommons/hive#21694).
+	VerifyOwnBlockingNotes bool
 	// PerspectiveModels is review.perspective_models: a backend/model that
 	// replaces the reviewer's review_models pool for the named perspective.
 	// The reviewer's exclusions and fallback still apply to it.
@@ -1125,18 +1130,19 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			// each of them reported at the previous head.
 			kickDelta := deltaFor(delta, missing...)
 			msg := BuildCombinedPrompt(pr, missing, PromptOptions{
-				PostComments:          opts.PostComments,
-				AcknowledgeNoFindings: opts.AcknowledgeNoFindings,
-				Revise:                revisiting,
-				Perspectives:          opts.Perspectives,
-				ProposeFixesOnly:      !fixPushAllowed(pr, opts),
-				ProposeFixesBotAuthor: proposeFixesBotAuthor(pr, opts),
-				WritingGuideSection:   opts.WritingGuideSection,
-				ReviewBotLogins:       opts.ReviewBotLogins,
-				ReviewBotMinPriority:  opts.ReviewBotMinPriority,
-				ReviewBackend:         choice.Backend,
-				ReviewModel:           choice.Model,
-				Delta:                 kickDelta,
+				PostComments:           opts.PostComments,
+				AcknowledgeNoFindings:  opts.AcknowledgeNoFindings,
+				Revise:                 revisiting,
+				Perspectives:           opts.Perspectives,
+				ProposeFixesOnly:       !fixPushAllowed(pr, opts),
+				ProposeFixesBotAuthor:  proposeFixesBotAuthor(pr, opts),
+				WritingGuideSection:    opts.WritingGuideSection,
+				ReviewBotLogins:        opts.ReviewBotLogins,
+				ReviewBotMinPriority:   opts.ReviewBotMinPriority,
+				VerifyOwnBlockingNotes: opts.VerifyOwnBlockingNotes,
+				ReviewBackend:          choice.Backend,
+				ReviewModel:            choice.Model,
+				Delta:                  kickDelta,
 			})
 			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: missing[0], Perspectives: missing, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(kickDelta), Priority: pr.Priority})
 			for _, p := range missing {
@@ -1213,18 +1219,19 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			// head; one absent there reads the whole change.
 			perspectiveDelta := deltaFor(delta, perspective)
 			msg := BuildPerspectivePromptWith(perspective, pr, PromptOptions{
-				PostComments:          opts.PostComments,
-				AcknowledgeNoFindings: opts.AcknowledgeNoFindings,
-				Revise:                revisiting,
-				Perspectives:          opts.Perspectives,
-				ProposeFixesOnly:      !fixPushAllowed(pr, opts),
-				ProposeFixesBotAuthor: proposeFixesBotAuthor(pr, opts),
-				WritingGuideSection:   opts.WritingGuideSection,
-				ReviewBotLogins:       opts.ReviewBotLogins,
-				ReviewBotMinPriority:  opts.ReviewBotMinPriority,
-				ReviewBackend:         choice.Backend,
-				ReviewModel:           choice.Model,
-				Delta:                 perspectiveDelta,
+				PostComments:           opts.PostComments,
+				AcknowledgeNoFindings:  opts.AcknowledgeNoFindings,
+				Revise:                 revisiting,
+				Perspectives:           opts.Perspectives,
+				ProposeFixesOnly:       !fixPushAllowed(pr, opts),
+				ProposeFixesBotAuthor:  proposeFixesBotAuthor(pr, opts),
+				WritingGuideSection:    opts.WritingGuideSection,
+				ReviewBotLogins:        opts.ReviewBotLogins,
+				ReviewBotMinPriority:   opts.ReviewBotMinPriority,
+				VerifyOwnBlockingNotes: opts.VerifyOwnBlockingNotes,
+				ReviewBackend:          choice.Backend,
+				ReviewModel:            choice.Model,
+				Delta:                  perspectiveDelta,
 			})
 			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(perspectiveDelta), Priority: pr.Priority})
 			plan.State.Pending = append(plan.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, Agent: agent, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: stampedReviewModel(reviewer, choice), DeltaPreviousHead: deltaPreviousHead(perspectiveDelta), Dispatched: now})

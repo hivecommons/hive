@@ -59,6 +59,14 @@ import (
 // outdated and the hive's review of this head, asked for after the thread's
 // last comment, approved it (hgithub.OwnThreadsEvidence.ResolveFixedBlocking).
 // The resolve points, the park and the retry timings are the same.
+//
+// That approval counts only when the reviews behind it were asked for at or
+// after the time SetFixedBlockingOwnThreadsVerifiedSince names: from then on
+// every review prompt asked the reviewer to re-check the hive's open
+// blocking notes (hivecommons/hive#21694). Approval of a new head alone does
+// not show the note was fixed, because a reviewer is otherwise told not to
+// re-report a note raised at an earlier head. No such time, or an approval
+// asked for before it, leaves the rule off for that head.
 
 const (
 	autoMergeReasonUnresolvedReviewThreads = prstage.AutoMergeReasonUnresolvedReviewThreads
@@ -101,17 +109,19 @@ var _ ownReviewThreadResolver = (*hgithub.Client)(nil)
 // verdict reader, or no approve, only the head is named and the client
 // accepts an outdated thread alone.
 //
-// ResolveFixedBlocking is set when the fixed-blocking rule is on for repo;
-// the client still needs the approval above before it resolves a blocking
-// thread.
+// ResolveFixedBlocking is set when the fixed-blocking rule is on for repo
+// and that approval was asked for while reviewers were re-checking the
+// hive's open blocking notes (fixedBlockingOwnThreadsOn); the client still
+// needs the approval above before it resolves a blocking thread.
 func (c *Engine) ownThreadsEvidence(repo string, number int, head string) hgithub.OwnThreadsEvidence {
-	ev := hgithub.OwnThreadsEvidence{HeadSHA: strings.TrimSpace(head), ResolveFixedBlocking: c.fixedBlockingOwnThreadsOn(repo)}
+	ev := hgithub.OwnThreadsEvidence{HeadSHA: strings.TrimSpace(head)}
 	if c == nil || c.contributorLaneVerdict == nil || ev.HeadSHA == "" || number <= 0 {
 		return ev
 	}
 	if v := c.contributorLaneVerdict(repo, number, ev.HeadSHA); v.Approved {
 		ev.HeadReviewAskedAt = v.ReviewAskedAt
 	}
+	ev.ResolveFixedBlocking = c.fixedBlockingOwnThreadsOn(repo, ev.HeadReviewAskedAt)
 	return ev
 }
 
@@ -128,16 +138,38 @@ func (c *Engine) SetResolveFixedBlockingOwnThreads(fn func(repo string) bool) {
 	c.resolveFixedBlockingOwnThreads = fn
 }
 
-// fixedBlockingOwnThreadsOn reports whether the fixed-blocking rule is on
-// for repo; false with no switch installed.
-func (c *Engine) fixedBlockingOwnThreadsOn(repo string) bool {
+// SetFixedBlockingOwnThreadsVerifiedSince installs (or, with nil, removes)
+// when, for "owner/repo", the hive's review prompts started asking every
+// reviewer to re-check the hive's open blocking notes
+// (hivecommons/hive#21694). Only an approval whose reviews were all asked
+// for at or after that time counts for the fixed-blocking rule. Unset, or a
+// zero time, no approval counts and the rule stays off.
+func (c *Engine) SetFixedBlockingOwnThreadsVerifiedSince(fn func(repo string) time.Time) {
 	if c == nil {
+		return
+	}
+	c.resolveFixedBlockingOwnThreadsMu.Lock()
+	defer c.resolveFixedBlockingOwnThreadsMu.Unlock()
+	c.fixedBlockingOwnThreadsVerifiedSince = fn
+}
+
+// fixedBlockingOwnThreadsOn reports whether the fixed-blocking rule applies
+// for repo to an approval whose reviews were asked for at askedAt: the
+// switch is on, and askedAt is known and not before the verified-since
+// time. False with no switch or no verified-since time installed.
+func (c *Engine) fixedBlockingOwnThreadsOn(repo string, askedAt time.Time) bool {
+	if c == nil || askedAt.IsZero() {
 		return false
 	}
 	c.resolveFixedBlockingOwnThreadsMu.RLock()
 	fn := c.resolveFixedBlockingOwnThreads
+	sinceFn := c.fixedBlockingOwnThreadsVerifiedSince
 	c.resolveFixedBlockingOwnThreadsMu.RUnlock()
-	return fn != nil && fn(repo)
+	if fn == nil || sinceFn == nil || !fn(repo) {
+		return false
+	}
+	since := sinceFn(repo)
+	return !since.IsZero() && !askedAt.Before(since)
 }
 
 func unresolvedThreadsKey(repo string, number int) string {

@@ -312,6 +312,11 @@ type PromptOptions struct {
 	// hive has not named any, and the prompt says nothing about bot threads.
 	ReviewBotLogins      []string
 	ReviewBotMinPriority string
+	// VerifyOwnBlockingNotes asks the reviewer to re-check the hive's own
+	// open blocking notes at this head (buildOwnBlockingNotesInstruction).
+	// Set while review.own_threads.resolve_fixed_blocking is on; false says
+	// nothing about them.
+	VerifyOwnBlockingNotes bool
 	// ReviewBackend/ReviewModel are the model this review must run with, as
 	// chosen by the planner from agents.<name>.review_models (and
 	// review.perspective_models). Empty means no pool is configured and the
@@ -363,6 +368,7 @@ func BuildPerspectivePromptWith(p Perspective, pr PullRequest, opts PromptOption
 	b.WriteString(buildReadInstruction(pr))
 	b.WriteString(deltaSection(pr, opts.Delta))
 	b.WriteString(buildReviewBotFindingsInstruction(pr, opts.ReviewBotLogins, opts.ReviewBotMinPriority))
+	b.WriteString(buildOwnBlockingNotesInstruction(pr, opts.VerifyOwnBlockingNotes))
 	b.WriteString(groundingSection(pr))
 	b.WriteString(preflightSection(pr))
 	b.WriteString(perspectiveGuidance(p))

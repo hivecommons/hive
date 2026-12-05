@@ -718,7 +718,7 @@ Phase 5 registers the fleet-level write operations under that contract:
   Unlike the endpoints above, every field of its body is a pointer, so a partial update is
   native: the op sends only the fields the caller names and never reads the section to send it
   back whole, which would overwrite a concurrent dashboard edit. Sub-objects (`severity`,
-  `backlog`, `reviewer_autoscale`, `contributor_prs`, `review_bots`) are changed field by field;
+  `backlog`, `reviewer_autoscale`, `contributor_prs`, `own_threads`, `review_bots`) are changed field by field;
   for `verdict_labels` and `recommendations`, which the endpoint replaces whole, the preview
   shows every key the change clears. The preview reads `settings_read` section `review` for the
   before/after, and its `ConfirmGuard` fingerprints the named fields, so a stale preview is
