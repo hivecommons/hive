@@ -727,11 +727,12 @@ func (g *Governor) updateCadences() {
 
 func (g *Governor) addCadenceForTarget(cadences map[string]AgentCadence, modeName, agentName, repo string) {
 	cadence, ok := g.resolveCadence(modeName, agentName)
-	if ok && (cadence.IsPaused() || strings.EqualFold(strings.TrimSpace(cadence.Interval()), cadenceValueOff)) {
-		if cadence.IsPaused() {
-			key := config.CadenceTargetKey(agentName, repo)
-			cadences[key] = AgentCadence{Agent: agentName, Repo: repo, Paused: true}
-		}
+	if ok && strings.EqualFold(strings.TrimSpace(cadence.Interval()), cadenceValueOff) {
+		return
+	}
+	if ok && cadence.IsPaused() {
+		key := config.CadenceTargetKey(agentName, repo)
+		cadences[key] = AgentCadence{Agent: agentName, Repo: repo, Paused: true}
 		return
 	}
 	if g.boostSelectsLocked(agentName) {

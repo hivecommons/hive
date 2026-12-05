@@ -30,6 +30,9 @@ func TestBoostDefaultSelectionAndPauseGates(t *testing.T) {
 		t.Fatal("default boost must select scanner roles, not reviewer roles")
 	}
 	due := g.Evaluate(0, 0, 0, 0)
+	if _, ok := g.GetState().Cadences["off"]; ok {
+		t.Error("boost must not add a cadence entry for an off agent")
+	}
 	if !contains(due, "worker") {
 		t.Fatal("eligible scanner was not scheduled")
 	}
