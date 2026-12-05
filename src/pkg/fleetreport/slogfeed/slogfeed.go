@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -345,10 +345,9 @@ func privateTunnelRefused(r slog.Record) bool {
 	if r.Level != slog.LevelWarn {
 		return false
 	}
-	switch strings.TrimSpace(r.Message) {
-	case "proxy: CONNECT refused — destination is not globally routable",
-		"proxy: transparent tunnel refused — destination is not globally routable":
-	default:
+	// Prefixes stop before the dash in the proxy's message.
+	msg := strings.TrimSpace(r.Message)
+	if !strings.HasPrefix(msg, "proxy: CONNECT refused ") && !strings.HasPrefix(msg, "proxy: transparent tunnel refused ") {
 		return false
 	}
 	private := false
@@ -780,6 +779,30 @@ func quorumStreamRefused(r slog.Record) bool {
 		return false
 	})
 	return refused
+}
+
+// meetingJoinBlocked reports whether r is a join-request approval that Quorum
+// answered with its "blocked" tool code: the platform refused the bot, for
+// example a Discord channel missing View Channel. The operator has to fix it,
+// the request stays pending with the reason on it for another approval, and a
+// code change cannot grant the permission (hivecommons/hive#21438). The WARN
+// stays in local logs; other join failures stay reportable. Keep the messages
+// in sync with src/pkg/meetings/requests.go.
+func meetingJoinBlocked(r slog.Record) bool {
+	switch strings.TrimSpace(r.Message) {
+	case "[meetings] approving a platform join request failed", "[meetings] auto-approving join request":
+	default:
+		return false
+	}
+	blocked := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "error" {
+			return true
+		}
+		blocked = strings.HasPrefix(a.Value.String(), "quorum meeting.join: blocked: ")
+		return false
+	})
+	return blocked
 }
 
 // reviewRetryServerError reports whether r is the review-request watcher's
