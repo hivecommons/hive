@@ -1,0 +1,50 @@
+name: Warning-budget ratchet
+
+# Report-only static-warning budget (#21518): compares the warning count per
+# tool with src/.warning-budget-ratchet.txt and annotates the difference. The
+# check script always exits 0 and the job runs with continue-on-error, so it
+# never fails CI. Enforcement and auto-tightening are follow-ups.
+on:
+  pull_request:
+    paths:
+      - 'src/**/*.go'
+      - 'src/**/go.mod'
+      - 'src/.warning-budget-ratchet.txt'
+      - 'src/scripts/check-warning-budget-ratchet.sh'
+      - 'src/scripts/test-check-warning-budget-ratchet.sh'
+      - '.github/workflows/warning-budget-ratchet.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  warning-budget-ratchet:
+    name: warning-budget-ratchet
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Report-only (#21518): setup or analysis trouble must not fail CI either.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the ratchet script
+        run: bash src/scripts/test-check-warning-budget-ratchet.sh
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: src/go.mod
+
+      - name: Install staticcheck
+        run: go install honnef.co/go/tools/cmd/staticcheck@v0.7.0
+
+      - name: Compare warning counts with the baseline
+        working-directory: src
+        run: bash scripts/check-warning-budget-ratchet.sh .warning-budget-ratchet.txt
