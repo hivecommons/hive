@@ -363,6 +363,10 @@ type Engine struct {
 	// that Carmel, New York") is answered for the same place
 	// (direct_weather.go).
 	weatherThread weatherThread
+	// travel is the pair of places of the distance exchange in progress,
+	// so "yeah, and how long by car" is answered for the same pair
+	// (direct_distance.go).
+	travel travelThread
 	// design is the meeting's design conversation: its recent turns and
 	// running notes (design.go).
 	design designState
