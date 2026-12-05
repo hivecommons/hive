@@ -18,8 +18,10 @@ name: Static security analysis
 #                  and weekly as a report.
 #   zizmor         GitHub Actions workflow audit (template injection, excessive
 #                  permissions, credential persistence, unpinned actions, ...).
-#                  About 20 workflows here run on pull_request_target or
-#                  workflow_run with secrets in reach.
+#                  No workflow here triggers on pull_request_target (GitHub
+#                  blocks it by default on public repositories from
+#                  2026-12-02); several run on workflow_run with secrets in
+#                  reach.
 #
 # RATCHET, NOT A FLAG DAY. Each scan blocks only what a PR adds:
 #   * semgrep scans src/ with --baseline-commit set to the PR base, so only a

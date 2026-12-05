@@ -213,6 +213,7 @@ func TestACMMCriterionRowRendersUnscored(t *testing.T) {
 		jsFunc(t, html, "escapeHtml") + "\n" +
 		jsFunc(t, html, "acmmWaiverDetail") + "\n" +
 		jsFunc(t, html, "acmmUnscoredChip") + "\n" +
+		"const ACMM_HIVE_USE_LABELS = {};\n" + jsFunc(t, html, "acmmHiveUseChip") + "\n" +
 		row + "\n" + acmmUnscoredRowAssertions
 
 	path := filepath.Join(t.TempDir(), "unscored.js")

@@ -535,7 +535,10 @@ func guardStatusMessage(u Usage, thresholdPercent int, thresholdFiles int64, gua
 				break
 			}
 			rule := dir.Rule
-			if rule == "" {
+			switch {
+			case dir.Protected:
+				rule = "protected"
+			case rule == "":
 				rule = "no rule"
 			}
 			bound := ""
@@ -544,6 +547,11 @@ func guardStatusMessage(u Usage, thresholdPercent int, thresholdFiles int64, gua
 			}
 			msg += fmt.Sprintf(" %s (%s%d, %s);", dir.Path, bound, dir.Files, rule)
 		}
+	}
+	// When the biggest tree cannot be touched, no retention change will help;
+	// name the two levers the operator actually has.
+	if len(guard.TopDirs) > 0 && guard.TopDirs[0].Protected {
+		msg += " The largest tree is protected from the janitor: reduce it (for example old sandbox workspaces) or raise data.janitor.size_guard_files."
 	}
 	return msg
 }

@@ -49,6 +49,12 @@ func TestTopDirsWalkAndRules(t *testing.T) {
 	if rule := directoryRule(s, filepath.Join(root, "cache/a")); rule != "" {
 		t.Fatalf("protected subtree attributed: %s", rule)
 	}
+	if !pathProtected(s, filepath.Join(root, "cache/a")) {
+		t.Fatal("protected subtree not flagged as protected")
+	}
+	if pathProtected(s, filepath.Join(root, "other")) {
+		t.Fatal("unprotected tree flagged as protected")
+	}
 }
 
 func TestTopDirsCephCountsAndDepth(t *testing.T) {

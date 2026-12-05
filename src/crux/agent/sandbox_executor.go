@@ -323,6 +323,10 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		// the project image (#18512).
 		Relays: true,
 	})
+	// Deferred so publish verify below still sees the venv (#21499).
+	if strings.TrimSpace(spec.Stage) == "" && runCtx.Err() == nil && ctx.Err() == nil {
+		defer e.pruneFinishedKick(spec.Agent, workspace)
+	}
 	if provider != nil {
 		sres.Stdout = provider.Redact(sres.Stdout)
 		sres.Stderr = provider.Redact(sres.Stderr)

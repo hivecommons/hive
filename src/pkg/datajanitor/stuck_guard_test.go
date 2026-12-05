@@ -35,6 +35,36 @@ func TestGuardReportsStuckDirectories(t *testing.T) {
 	}
 }
 
+func TestGuardNamesProtectedTreeAndLevers(t *testing.T) {
+	forceWalk(t)
+	root := t.TempDir()
+	s := DefaultSettings(root)
+	s.SizeGuardPercent = 0
+	s.SizeGuardFiles = 2
+	// agents/sandbox is on DefaultProtectedPaths: the janitor can never remove
+	// it, so the message must say so and name the operator's levers.
+	for i := range 12 {
+		write(t, filepath.Join(root, "agents", "sandbox", "quality-1", fmt.Sprint(i)), "x")
+	}
+	j := New(s, nil)
+	if !j.CheckSize(context.Background()) {
+		t.Fatal("guard did not run")
+	}
+	st := j.Status()
+	if !st.SizeGuard.Stuck || len(st.SizeGuard.TopDirs) == 0 {
+		t.Fatalf("missing stuck diagnosis: %+v", st.SizeGuard)
+	}
+	if !st.SizeGuard.TopDirs[0].Protected {
+		t.Fatalf("largest dir should be protected: %+v", st.SizeGuard.TopDirs[0])
+	}
+	if !strings.Contains(st.SizeGuard.Message, "protected") {
+		t.Fatalf("message does not say protected: %q", st.SizeGuard.Message)
+	}
+	if !strings.Contains(st.SizeGuard.Message, "data.janitor.size_guard_files") {
+		t.Fatalf("message does not name the config lever: %q", st.SizeGuard.Message)
+	}
+}
+
 func TestGuardMessageUnchangedWhenNotStuck(t *testing.T) {
 	u := Usage{Files: 100}
 	guard := GuardStatus{Tripped: true}

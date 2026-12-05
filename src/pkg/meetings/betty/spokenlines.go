@@ -23,7 +23,7 @@ func FixedSpokenLines(p config.ResolvedMeetingsPersona) []string {
 	lines = append(lines, meetings.LeavingText, ph.still, ph.digIn)
 	// The 1:1 transition notes and the pause acknowledgement (oneonone.go,
 	// pause.go).
-	lines = append(lines, ph.oneOnOneEnter, ph.oneOnOneLeave, ph.pausedAck, ph.goodbyeLine())
+	lines = append(lines, ph.oneOnOneEnter, ph.oneOnOneLeave, ph.pausedAck, ph.modeAutoAck, ph.goodbyeLine())
 	rest, ok := restInChat[primaryTag(p.Language)]
 	if !ok {
 		rest = restInChat["en"]

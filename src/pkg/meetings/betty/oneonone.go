@@ -53,8 +53,16 @@ func (e *Engine) onParticipants(names []string) {
 	e.updateMode(e.d.Now())
 }
 
-// oneOnOneWanted reports whether the meeting calls for 1:1 mode now.
+// oneOnOneWanted reports whether the meeting calls for 1:1 mode now. A sticky
+// explicit mode command (mode.go) outranks both the config and the
+// participant count until the user resets it.
 func (e *Engine) oneOnOneWanted() bool {
+	switch e.manualMode {
+	case ModeOneOnOne:
+		return true
+	case ModeGroup:
+		return false
+	}
 	switch e.s.OneOnOne {
 	case config.MeetingsPersonaOneOnOneNever:
 		return false

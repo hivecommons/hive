@@ -113,6 +113,29 @@ panel with a `practice, not scored` label and still offer **Open Issue**, but
 four criteria and passes at 3 of 4. Their IDs are unchanged, so an existing
 waiver for one of them still parses; it just has nothing left to restore.
 
+## Which criteria the hive reads
+
+Every criterion also carries a `hive_use` marker (#21514), so an operator
+choosing which gap issues to file can tell the files that change how the
+hive works from the ones that only add a document:
+
+- `used`: hive code or its agent prompts read one of the criterion's files,
+  for example `AGENTS.md` (prepended to agent prompts by `crux/agentsmd`),
+  `docs/knowledge/` (seeded as a knowledge source at boot) or the issue and
+  pull request templates (read by the workflow-model intake).
+- `other_tool`: a tool other than the hive reads them: CI, an editor,
+  Claude Code, Copilot, Cursor or a policy engine.
+- `informational`: documentation or reports for people; nothing in the hive
+  reads them.
+
+`hive_use_note` names the reader. The table is `acmmHiveUseByID` in
+`src/pkg/dashboard/acmm_hive_use.go`. The dashboard shows the marker on each
+criterion row, in the all-criteria dialog and in the per-level "Open Issues"
+list, and each filed gap issue carries a matching line. The marker is
+information only: it changes no score, no level and no default. In the "Open
+Issues" list every criterion starts ticked; untick any, or use "Only used by
+the hive" or "Exclude informational", to file a subset.
+
 ## How it reads on the dashboard
 
 A waived criterion counts as passed, so tiles, bars and counts read green.

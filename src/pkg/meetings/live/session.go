@@ -168,6 +168,9 @@ func (r *Runner) newSession(m meetings.Meeting, spek Spek) *session {
 	}
 	if s.persona != nil {
 		s.state.Persona = s.persona.Name()
+		// A reconnect in the same meeting keeps the explicit mode a person
+		// asked for (betty/mode.go).
+		s.persona.RestoreMode(s.state.PersonaMode)
 		s.wireStreamSpeak()
 		if s.state.BudgetExhausted {
 			s.persona.SetExhausted()
@@ -278,6 +281,9 @@ func (s *session) run(ctx context.Context) {
 			}
 			if u.Meeting.State.Terminal() {
 				ending = true
+				// The meeting is over: its explicit mode does not carry into
+				// a later one.
+				s.state.PersonaMode = ""
 				close(s.ended)
 				if s.spekGone {
 					s.save()
@@ -953,6 +959,16 @@ func (s *session) onPersonaReply(ctx context.Context, rep betty.Reply) {
 			if reason, _ := s.voiceOff(); reason == speakVoiceDisabled {
 				s.persona.RecordChannelMismatch()
 			}
+		}
+		if rep.Trigger == betty.TriggerMode && rep.Mode != "" {
+			// An explicit mode command: keep it for a reconnect in this
+			// meeting (betty/mode.go).
+			if rep.Mode == betty.ModeAuto {
+				s.state.PersonaMode = ""
+			} else {
+				s.state.PersonaMode = rep.Mode
+			}
+			s.save()
 		}
 		if !s.state.BudgetExhausted {
 			s.send(ctx, &line{rep: rep, text: text, voice: voice})

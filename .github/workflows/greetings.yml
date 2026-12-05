@@ -1,12 +1,15 @@
 name: Greetings
 
 on:
-  # pull_request_target, not pull_request: on a fork PR the pull_request
-  # token is read-only whatever `permissions:` says, so the welcome comment
-  # 403s ("Resource not accessible by integration") on exactly the PRs it is
-  # for. The greet job only calls the comment API and never checks out or
-  # runs PR code, so the write-scoped target token is safe here.
-  pull_request_target:
+  # pull_request, not pull_request_target: GitHub blocks the latter by default
+  # on public repositories from 2026-12-02, so every PR run of it is a
+  # zero-job startup_failure (run 47453497085 and every Greetings run since
+  # 2026-12-04). The trigger moved here in #11630 only because a fork PR
+  # token is read-only; that is still true, so the greet job below is skipped
+  # for fork heads instead of being allowed to 403 the comment. Restoring the
+  # fork greeting needs an App token that this repository does not expose to
+  # Actions (#21489).
+  pull_request:
     types: [opened, reopened]
   issues:
     types: [opened, reopened]
@@ -23,4 +26,10 @@ permissions:
 
 jobs:
   greet:
+    # The reusable workflow comments with the caller's token. `pull_request`
+    # from a fork is handed a read-only token whatever `permissions:` says, so
+    # the comment would 403 and turn the PR red. Same-repo heads keep a write
+    # token and are greeted; fork heads are skipped until #21489 lands. The
+    # issue path is unaffected (issues events always get a write token).
+    if: github.event_name == 'issues' || github.event.pull_request.head.repo.full_name == github.repository
     uses: hivecommons/infra/.github/workflows/reusable-greetings.yml@f1c0b61675386f54e63c04cf07b3aa933cc963eb # hivecommons/infra main as of 2026-09-02

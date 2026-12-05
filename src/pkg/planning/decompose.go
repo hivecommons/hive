@@ -67,6 +67,11 @@ const (
 	// MetaRunWaveIDs records the implementation wave ids minted from a
 	// multi-repo Spektacular plan.
 	MetaRunWaveIDs = "run_wave_ids"
+	// MetaVerify on a child records the behaviour check that proves the step
+	// landed: a test or check that fails before the step and passes after it,
+	// from the planner's "[verify:<check>]" annotation. A guard that compares
+	// an output against itself does not qualify (hivecommons/hive#21369).
+	MetaVerify = "verify"
 )
 
 const (
@@ -167,7 +172,8 @@ func BuildPrompt(epic *beads.Bead) string {
 	b.WriteString("       bd decompose ")
 	b.WriteString(epic.ID)
 	b.WriteString(" --plan <file>\n")
-	b.WriteString("     That command creates the child tasks and marks this epic as planned. Until it runs, the plan does not exist.\n\n")
+	b.WriteString("     That command creates the child tasks and marks this epic as planned. Until it runs, the plan does not exist.\n")
+	b.WriteString("  7. Where you can, tag each sub-task with \"[verify:<check>]\" (no spaces) naming the test or check that fails before it lands and passes after. It must observe the changed behaviour; a golden or drift test that compares an output with itself does not prove the step landed.\n\n")
 
 	b.WriteString("FORMAT (one task per line, nothing else in the file):\n")
 	b.WriteString("  1. [T1] <task> [agent_suitable]\n")
@@ -363,6 +369,10 @@ func planTaskAnnotations(title string) (string, map[string]string) {
 		case "wave":
 			if wave, ok := planWaveValue(value); ok {
 				annotations[MetaPlanWave] = strconv.Itoa(wave)
+			}
+		case "verify":
+			if value != "" {
+				annotations[MetaVerify] = value
 			}
 		default:
 			out = append(out, part)
