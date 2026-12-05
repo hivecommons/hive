@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/githubhealth"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 const waitingForFirstScanReason = "waiting for first governor scan"
@@ -13,10 +13,10 @@ func (s *Server) githubHost() string {
 	if s.deps == nil || s.deps.Config == nil {
 		return ""
 	}
-	return githubhealth.HostOf(s.deps.Config.GitHub.ResolvedAPIURL())
+	return github.ReachabilityHostOf(s.deps.Config.GitHub.ResolvedAPIURL())
 }
 
-func (s *Server) githubReachabilityTracker(create bool) *githubhealth.Tracker {
+func (s *Server) githubReachabilityTracker(create bool) *github.ReachabilityTracker {
 	if t := s.githubReach.Load(); t != nil || !create {
 		return t
 	}
@@ -24,7 +24,7 @@ func (s *Server) githubReachabilityTracker(create bool) *githubhealth.Tracker {
 	if s.deps != nil && s.deps.Config != nil {
 		threshold = s.deps.Config.GitHub.EffectiveUnreachableThreshold()
 	}
-	s.githubReach.CompareAndSwap(nil, githubhealth.NewTracker(threshold, s.logger))
+	s.githubReach.CompareAndSwap(nil, github.NewReachabilityTracker(threshold, s.logger))
 	return s.githubReach.Load()
 }
 
@@ -37,7 +37,7 @@ func (s *Server) ObserveGitHubEnumerate(err error) {
 	s.githubReachabilityTracker(true).Observe(s.githubHost(), err)
 }
 
-func (s *Server) githubReachabilityStatus() *githubhealth.Status {
+func (s *Server) githubReachabilityStatus() *github.ReachabilityStatus {
 	return s.githubReachabilityTracker(false).Status(s.githubHost())
 }
 

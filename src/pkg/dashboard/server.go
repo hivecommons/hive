@@ -32,7 +32,6 @@ import (
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
-	"github.com/hivecommons/hive/pkg/githubhealth"
 	"github.com/hivecommons/hive/pkg/hiveadvisor"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/mailallow"
@@ -150,7 +149,7 @@ type Server struct {
 	webhookNoSecretOnce sync.Once      // warn once per process about a missing webhook secret (#13666)
 	prGateOnce          sync.Once      // builds the PR gate on first use (#19038)
 	prGate              *github.PRGate // nil until built, and when no GitHub client is configured
-	githubReach         atomic.Pointer[githubhealth.Tracker]
+	githubReach         atomic.Pointer[github.ReachabilityTracker]
 	webhookRelaySeen    webhookRelayReplayCache // hub-relayed delivery IDs already accepted (#17911)
 
 	feedbackRefreshBackoff feedbackBackoff
@@ -865,7 +864,7 @@ type StatusPayload struct {
 	PRGate *github.PRGateHealth `json:"prGate,omitempty"`
 	// GitHubReachability is set only while GitHub cannot be reached for N
 	// consecutive governor ticks (egress blocked, token mint failing).
-	GitHubReachability *githubhealth.Status `json:"githubReachability,omitempty"`
+	GitHubReachability *github.ReachabilityStatus `json:"githubReachability,omitempty"`
 	// GitHubAppInstallMissing is CONFIG TRUTH, independent of any auth probe
 	// or classification: a real App is named (app_id set, not the placeholder)
 	// but installation_id is 0. That state alone means every token is a

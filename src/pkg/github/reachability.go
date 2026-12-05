@@ -1,10 +1,4 @@
-// Package githubhealth tracks whether the hive can reach its GitHub (or GitHub
-// Enterprise) host. A hive whose egress to GitHub is blocked fails every
-// governor tick at the App-token step and never completes its first scan; the
-// pod stays healthy, so nothing but the logs says why. The Tracker turns N
-// consecutive reachability failures into a single, operator-visible state that
-// clears on the next success.
-package githubhealth
+package github
 
 import (
 	"context"
@@ -16,36 +10,42 @@ import (
 	"time"
 )
 
-// StateUnreachable is the status state while GitHub cannot be reached.
-const StateUnreachable = "github_unreachable"
+// ReachabilityStateUnreachable is the status state while GitHub cannot be reached.
+const ReachabilityStateUnreachable = "github_unreachable"
 
-// Classification names why GitHub could not be reached.
-type Classification string
+// A hive whose egress to GitHub (or GitHub Enterprise) is blocked fails every
+// governor tick at the App-token step and never completes its first scan; the
+// pod stays healthy, so nothing but the logs says why. ReachabilityTracker
+// turns N consecutive reachability failures into one operator-visible state
+// that clears on the next success.
+
+// ReachabilityClass names why GitHub could not be reached.
+type ReachabilityClass string
 
 const (
-	ClassDNS               Classification = "dns"
-	ClassConnectionRefused Classification = "connection_refused"
-	ClassTimeout           Classification = "timeout"
-	ClassTLS               Classification = "tls"
-	ClassAuth              Classification = "auth"
-	ClassOther             Classification = "other"
+	ReachClassDNS               ReachabilityClass = "dns"
+	ReachClassConnectionRefused ReachabilityClass = "connection_refused"
+	ReachClassTimeout           ReachabilityClass = "timeout"
+	ReachClassTLS               ReachabilityClass = "tls"
+	ReachClassAuth              ReachabilityClass = "auth"
+	ReachClassOther             ReachabilityClass = "other"
 )
 
 const (
-	// DefaultThreshold is the number of consecutive failed governor ticks
+	// DefaultReachabilityThreshold is the number of consecutive failed governor ticks
 	// before the hive reports GitHub as unreachable.
-	DefaultThreshold = 3
-	// MaxErrorLen bounds the sanitized last error published in the status.
-	MaxErrorLen = 300
+	DefaultReachabilityThreshold = 3
+	// MaxReachabilityErrorLen bounds the sanitized last error published in the status.
+	MaxReachabilityErrorLen = 300
 
-	tokenStepInstallation = "installation token"
-	tokenStepApp          = "app token"
-	redactedValue         = "[redacted]"
+	reachTokenStepInstallation = "installation token"
+	reachTokenStepApp          = "app token"
+	reachRedactedValue         = "[redacted]"
 )
 
-// Status is the operator-visible state. It is only published while the hive is
-// in StateUnreachable; a reachable hive has no status.
-type Status struct {
+// ReachabilityStatus is the operator-visible state. It is only published while the hive is
+// in ReachabilityStateUnreachable; a reachable hive has no status.
+type ReachabilityStatus struct {
 	State               string `json:"state"`
 	Host                string `json:"host"`
 	LastError           string `json:"lastError"`
@@ -55,9 +55,9 @@ type Status struct {
 	ConsecutiveFailures int    `json:"consecutiveFailures"`
 }
 
-// Tracker is the consecutive-failure state machine. Build one with
-// NewTracker. All methods are safe for concurrent use and nil-safe.
-type Tracker struct {
+// ReachabilityTracker is the consecutive-failure state machine. Build one with
+// NewReachabilityTracker. All methods are safe for concurrent use and nil-safe.
+type ReachabilityTracker struct {
 	mu        sync.Mutex
 	threshold int
 	logger    *slog.Logger
@@ -67,25 +67,25 @@ type Tracker struct {
 	firstFailedAt time.Time
 	lastSuccessAt time.Time
 	lastError     string
-	class         Classification
+	class         ReachabilityClass
 	unreachable   bool
 	host          string
 }
 
-// NewTracker builds a Tracker that declares GitHub unreachable after threshold
-// consecutive failures. A threshold below one uses DefaultThreshold.
-func NewTracker(threshold int, logger *slog.Logger) *Tracker {
+// NewReachabilityTracker builds a ReachabilityTracker that declares GitHub unreachable after threshold
+// consecutive failures. A threshold below one uses DefaultReachabilityThreshold.
+func NewReachabilityTracker(threshold int, logger *slog.Logger) *ReachabilityTracker {
 	if threshold < 1 {
-		threshold = DefaultThreshold
+		threshold = DefaultReachabilityThreshold
 	}
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Tracker{threshold: threshold, logger: logger, now: time.Now}
+	return &ReachabilityTracker{threshold: threshold, logger: logger, now: time.Now}
 }
 
-// HostOf returns the host of a GitHub API or base URL, or "" if it has none.
-func HostOf(rawURL string) string {
+// ReachabilityHostOf returns the host of a GitHub API or base URL, or "" if it has none.
+func ReachabilityHostOf(rawURL string) string {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
 		return ""
@@ -98,7 +98,7 @@ func HostOf(rawURL string) string {
 // permission refusal on a repo) proves GitHub answered, so it ends any
 // failure streak without counting as a success. host labels the log lines and
 // the published status.
-func (t *Tracker) Observe(host string, err error) {
+func (t *ReachabilityTracker) Observe(host string, err error) {
 	if t == nil || errors.Is(err, context.Canceled) {
 		return
 	}
@@ -111,7 +111,7 @@ func (t *Tracker) Observe(host string, err error) {
 		t.clearLocked(host)
 		return
 	}
-	class, counts := classifyFailure(err)
+	class, counts := classifyReachabilityFailure(err)
 	if !counts {
 		t.clearLocked(host)
 		return
@@ -121,7 +121,7 @@ func (t *Tracker) Observe(host string, err error) {
 	}
 	t.failures++
 	t.class = class
-	t.lastError = Sanitize(err)
+	t.lastError = SanitizeReachabilityError(err)
 	if t.unreachable || t.failures < t.threshold {
 		return
 	}
@@ -132,7 +132,7 @@ func (t *Tracker) Observe(host string, err error) {
 }
 
 // clearLocked ends the failure streak, logging once if it was reported.
-func (t *Tracker) clearLocked(host string) {
+func (t *ReachabilityTracker) clearLocked(host string) {
 	if t.unreachable {
 		t.logger.Info("GitHub is reachable again; scans resumed",
 			"host", host, "failed_since", t.firstFailedAt.UTC().Format(time.RFC3339),
@@ -149,7 +149,7 @@ func (t *Tracker) clearLocked(host string) {
 // the failure streak is still below the threshold). A non-empty host
 // overrides the host recorded at the last observation, so a config reload
 // that moved the hive to another GitHub host is shown correctly.
-func (t *Tracker) Status(host string) *Status {
+func (t *ReachabilityTracker) Status(host string) *ReachabilityStatus {
 	if t == nil {
 		return nil
 	}
@@ -161,8 +161,8 @@ func (t *Tracker) Status(host string) *Status {
 	if host == "" {
 		host = t.host
 	}
-	st := &Status{
-		State:               StateUnreachable,
+	st := &ReachabilityStatus{
+		State:               ReachabilityStateUnreachable,
 		Host:                host,
 		LastError:           t.lastError,
 		Classification:      string(t.class),

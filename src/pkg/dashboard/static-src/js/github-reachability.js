@@ -4,6 +4,7 @@
        governor ticks. It is a network/egress problem, so the banner says
        what will not help. Text is set with textContent only. */
     var GH_REACH_STATE = 'github_unreachable';
+    var GH_REACH_TIME_FORMAT = { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
 
     function githubReachabilityOf(data) {
       var r = data && data.githubReachability;
@@ -11,8 +12,7 @@
     }
 
     function githubReachabilitySince(r) {
-      var d = new Date(r.firstFailedAt);
-      return isNaN(d.getTime()) ? String(r.firstFailedAt || '') : d.toLocaleString();
+      return formatDashboardDateTime(r.firstFailedAt, GH_REACH_TIME_FORMAT, String(r.firstFailedAt || ''));
     }
 
     /* Shown where the UI would otherwise say it is waiting for the first
