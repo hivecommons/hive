@@ -1,1 +1,0 @@
-- A new report-only warning-budget ratchet compares the absolute `go vet` and `staticcheck` warning counts with `src/.warning-budget-ratchet.txt` on pull requests and annotates any rise or fall; it never fails CI ([#21518](https://github.com/hivecommons/hive/issues/21518)).

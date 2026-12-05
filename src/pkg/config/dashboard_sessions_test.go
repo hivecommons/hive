@@ -152,24 +152,49 @@ func TestSessionsAutostartDefaultOnAndEnvOverrides(t *testing.T) {
 	}
 }
 
-// TestSessionsPublishDefaultOff: the hive-side publish action
-// (hivecommons/hive#21727) is opt-in per hive. Unset and nil configs read
-// off; only an explicit dashboard.sessions.publish: true turns it on.
+// Session publish (#21730) is off unless hive.yaml or HIVE_SESSIONS_PUBLISH
+// turns it on, so a hive that never sets the key keeps today's behaviour.
 func TestSessionsPublishDefaultOff(t *testing.T) {
+	t.Setenv(EnvSessionsPublish, "")
+	c := &Config{}
+	if c.SessionsPublishEnabled() || c.Dashboard.Sessions.PublishOrDefault() {
+		t.Error("publish must be off when dashboard.sessions.publish is unset")
+	}
 	var nilCfg *Config
 	if nilCfg.SessionsPublishEnabled() {
-		t.Error("a nil config must not enable publishing")
+		t.Error("nil config must keep the default (off)")
 	}
+}
+
+func TestSessionsPublishExplicitOn(t *testing.T) {
+	t.Setenv(EnvSessionsPublish, "")
 	c := &Config{}
-	if c.SessionsPublishEnabled() || DefaultSessionsPublish {
-		t.Error("publishing must be off when dashboard.sessions.publish is unset")
+	c.Dashboard.Sessions.Publish = boolPtrSessions(true)
+	if !c.SessionsPublishEnabled() || !c.Dashboard.Sessions.PublishOrDefault() {
+		t.Error("explicit publish: true ignored")
 	}
-	c.Dashboard.Sessions.Publish = boolPtrSessions(false)
+	t.Setenv(EnvSessionsPublish, "off")
 	if c.SessionsPublishEnabled() {
+		t.Error("env off did not override config true")
+	}
+	if !c.Dashboard.Sessions.PublishOrDefault() {
+		t.Error("PublishOrDefault must report the saved value, not the env")
+	}
+	t.Setenv(EnvSessionsPublish, "garbage")
+	if !c.SessionsPublishEnabled() {
+		t.Error("unrecognised env value must fall back to config")
+	}
+}
+
+func TestSessionsPublishExplicitOff(t *testing.T) {
+	t.Setenv(EnvSessionsPublish, "")
+	c := &Config{}
+	c.Dashboard.Sessions.Publish = boolPtrSessions(false)
+	if c.SessionsPublishEnabled() || c.Dashboard.Sessions.PublishOrDefault() {
 		t.Error("explicit publish: false ignored")
 	}
-	c.Dashboard.Sessions.Publish = boolPtrSessions(true)
+	t.Setenv(EnvSessionsPublish, "1")
 	if !c.SessionsPublishEnabled() {
-		t.Error("explicit publish: true ignored")
+		t.Error("env true did not override config false")
 	}
 }

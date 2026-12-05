@@ -20,8 +20,6 @@ import (
 // and child issues with its own credential, only for the session's creator,
 // only in the session's own repository, and only when the hive opted in.
 
-const publishTestRepo = "acme/widgets"
-
 // fakePublishGH records the publish action's GitHub writes.
 type fakePublishGH struct {
 	mu      sync.Mutex
@@ -76,6 +74,7 @@ func (f *fakePublishGH) writes() int {
 // fake GitHub writer.
 func newPublishTestEnv(t *testing.T, publish *bool) (*sessionTestEnv, *fakePublishGH) {
 	t.Helper()
+	publishTestEnv(t)
 	e := newSessionTestEnv(t, true)
 	e.s.deps.Config.Dashboard.Sessions.WorkspaceRepo = publishTestRepo
 	e.s.deps.Config.Dashboard.Sessions.Publish = publish
@@ -172,10 +171,10 @@ func TestSessionPublishRefusesAnotherRepository(t *testing.T) {
 	}
 }
 
-// TestSessionPublishRepositoryComesFromTheRecord: the session's own
-// repository is the one recorded when it was created, so a later change of
-// the configured workspace does not redirect a publish, and naming the new
-// one is refused like any other repository.
+// TestSessionPublishRepositoryComesFromTheRecord: a later change of the
+// configured workspace never redirects a publish. Naming the new repository is
+// refused, and so is publishing to the recorded one, which is no longer the
+// hive's workspace repository (authorizeSessionPublish).
 func TestSessionPublishRepositoryComesFromTheRecord(t *testing.T) {
 	e, gh := newPublishTestEnv(t, publishOn())
 	id := e.create(t, callerRW, "spec")
@@ -185,11 +184,11 @@ func TestSessionPublishRepositoryComesFromTheRecord(t *testing.T) {
 	if rec := e.publishReq(t, callerRW, id, body, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("publish naming the newly configured repo = %d %s, want 403", rec.Code, rec.Body.String())
 	}
-	if rec := e.publishReq(t, callerRW, id, publishBody(), nil); rec.Code != http.StatusCreated {
-		t.Fatalf("publish = %d %s, want 201", rec.Code, rec.Body.String())
+	if rec := e.publishReq(t, callerRW, id, publishBody(), nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("publish from a session in a former workspace repo = %d %s, want 403", rec.Code, rec.Body.String())
 	}
-	if len(gh.creates) != 1 || gh.creates[0].Repo != publishTestRepo {
-		t.Fatalf("creates = %+v, want one in %s", gh.creates, publishTestRepo)
+	if gh.writes() != 0 {
+		t.Fatalf("wrote to GitHub: %+v", gh.creates)
 	}
 }
 

@@ -105,19 +105,19 @@ make_gh forbidden
 run_step true
 [ "$RC" -eq 0 ] && pass "exits 0 — the check does not block the merge" \
                 || fail "exits 0" "rc=$RC, output: $OUT"
-printf '%s' "$SUMMARY" | grep -q "Changelog reminder" \
+grep -q "Changelog reminder" <<<"$SUMMARY" \
   && pass "the reminder IS delivered, as a job summary" \
   || fail "the reminder is delivered as a job summary" "summary was: '${SUMMARY}'"
-printf '%s' "$SUMMARY" | grep -q "CHANGELOG.md" \
+grep -q "CHANGELOG.md" <<<"$SUMMARY" \
   && pass "the summary carries the actual advice" \
   || fail "the summary carries the advice" "got: '${SUMMARY}'"
-printf '%s' "$OUT" | grep -q "::notice title=Changelog reminder::" \
+grep -q "::notice title=Changelog reminder::" <<<"$OUT" \
   && pass "and as a check annotation" \
   || fail "emits a ::notice:: annotation" "got: $OUT"
-printf '%s' "$CALLS" | grep -q '\-F' \
+grep -q '\-F' <<<"$CALLS" \
   && fail "a fork PR must not attempt the POST" "it called: $CALLS" \
   || pass "no doomed POST attempted — no misleading 403 in the log"
-printf '%s' "$SUMMARY" | grep -q '<!-- changelog-reminder -->' \
+grep -q '<!-- changelog-reminder -->' <<<"$SUMMARY" \
   && fail "the HTML dedupe marker must not leak into the summary" "got: '${SUMMARY}'" \
   || pass "the HTML dedupe marker is kept out of the summary"
 
@@ -127,10 +127,10 @@ echo "-- same-repo PR (token can write) --"
 make_gh ok
 run_step false
 [ "$RC" -eq 0 ] && pass "exits 0" || fail "exits 0" "rc=$RC"
-printf '%s' "$CALLS" | grep -q '\-F' \
+grep -q '\-F' <<<"$CALLS" \
   && pass "still posts the PR comment where it can" \
   || fail "posts the PR comment on a same-repo PR" "calls: $CALLS"
-printf '%s' "$SUMMARY" | grep -q "Changelog reminder" \
+grep -q "Changelog reminder" <<<"$SUMMARY" \
   && pass "and still writes the summary, so both surfaces agree" \
   || fail "writes the summary too"
 
@@ -144,7 +144,7 @@ run_step false
 [ "$RC" -eq 0 ] \
   && pass "a refused POST is tolerated, not fatal" \
   || fail "a refused POST must not fail the job" "rc=$RC, output: $OUT"
-printf '%s' "$OUT" | grep -q "could not post" \
+grep -q "could not post" <<<"$OUT" \
   && pass "and says where the reminder went instead" \
   || fail "explains the fallback" "got: $OUT"
 

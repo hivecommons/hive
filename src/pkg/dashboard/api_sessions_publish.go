@@ -27,8 +27,8 @@ import (
 // session was the rejected alternative.
 //
 // The boundary, checked in this order, every refusal before any GitHub call:
-//   - the feature: dashboard.sessions.publish, off unless hive.yaml turns it
-//     on (no environment override);
+//   - the feature: dashboard.sessions.publish, off unless hive.yaml or
+//     HIVE_SESSIONS_PUBLISH turns it on;
 //   - CSRF: a cross-site request is refused and the body must be declared
 //     application/json (githubTokenRequestAllowed);
 //   - identity: a request without a real signed-in user (no X-Hive-User, or
@@ -39,6 +39,8 @@ import (
 //   - repository: always the session record's workspace_repo, which the hive
 //     set from its own config when the session was created. A request that
 //     names any other repository is refused; the request never chooses it;
+//   - authorizeSessionPublish, the check every publish path must pass, which
+//     also refuses a session whose repository is no longer the configured one;
 //   - size: the body is capped (sessionPublishMaxRequestBytes), and so are
 //     the child count, each title and each body;
 //   - an operator pause of the repository, and one publish per session at a
@@ -89,10 +91,10 @@ type sessionPublishIssue struct {
 	Body  string `json:"body"`
 }
 
-// sessionPublishRequest is the body of POST /api/sessions/{id}/publish.
+// sessionPublishBody is the body of POST /api/sessions/{id}/publish.
 // Repo is optional and only ever checked: when set it must be the session's
 // own workspace repository.
-type sessionPublishRequest struct {
+type sessionPublishBody struct {
 	Repo     string                `json:"repo"`
 	RFC      sessionPublishIssue   `json:"rfc"`
 	Children []sessionPublishIssue `json:"children"`
@@ -178,13 +180,18 @@ func (s *Server) handleSessionPublish(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "this session has no workspace repository to publish to", http.StatusConflict)
 		return
 	}
-	var body sessionPublishRequest
+	var body sessionPublishBody
 	if !readSessionPublishJSON(w, r, &body) {
 		return
 	}
 	if named := strings.TrimSpace(body.Repo); named != "" && !strings.EqualFold(named, repo) {
 		s.auditSession(user, auditSessionPublish, auditDetail("session", rec.ID, "repo", repo, "requested_repo", named, "outcome", sessionPublishOutcomeRefused))
 		jsonError(w, "a session publishes only to its own repository ("+repo+")", http.StatusForbidden)
+		return
+	}
+	if err := authorizeSessionPublish(s.deps.Config, &rec, actor, sessionPublishRequest{Repo: repo}); err != nil {
+		s.auditSession(user, auditSessionPublish, auditDetail("session", rec.ID, "repo", repo, "outcome", sessionPublishOutcomeRefused))
+		jsonError(w, err.Error(), http.StatusForbidden)
 		return
 	}
 	rfc, children, err := validateSessionPublish(body)
@@ -243,7 +250,7 @@ func readSessionPublishJSON(w http.ResponseWriter, r *http.Request, v any) bool 
 // with a title and a body, at most sessionPublishMaxChildren children, each
 // title one line within sessionPublishMaxTitleRunes, each body valid UTF-8
 // within sessionPublishMaxBodyBytes, and no two titles the same.
-func validateSessionPublish(body sessionPublishRequest) (sessionPublishIssue, []sessionPublishIssue, error) {
+func validateSessionPublish(body sessionPublishBody) (sessionPublishIssue, []sessionPublishIssue, error) {
 	if len(body.Children) > sessionPublishMaxChildren {
 		return sessionPublishIssue{}, nil, fmt.Errorf("at most %d child issues can be published at once", sessionPublishMaxChildren)
 	}

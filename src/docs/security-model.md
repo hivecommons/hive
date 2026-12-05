@@ -1024,7 +1024,7 @@ importance:
   `HIVE_SESSIONS_AUTOSTART=false` turns it off. See
   [Startup auto-answer](api-reference/sessions.md#startup-auto-answer).
 - **Publishing stays hive-side.** With `dashboard.sessions.publish: true`
-  (off by default, no environment override), the session's creator can ask
+  (off by default; `HIVE_SESSIONS_PUBLISH` overrides the file), the session's creator can ask
   the hive to file the session's RFC issue and child issues
   (`POST /api/sessions/{id}/publish`). The hive writes them with its own
   GitHub credential in the dashboard process; no credential is ever placed

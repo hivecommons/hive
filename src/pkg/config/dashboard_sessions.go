@@ -25,6 +25,9 @@ const (
 	// EnvSessionsAutostart overrides dashboard.sessions.autostart when set to
 	// a recognised boolean.
 	EnvSessionsAutostart = "HIVE_SESSIONS_AUTOSTART"
+	// EnvSessionsPublish overrides dashboard.sessions.publish when set to a
+	// recognised boolean.
+	EnvSessionsPublish = "HIVE_SESSIONS_PUBLISH"
 
 	// DefaultSessionsEnabled is dashboard.sessions.enabled when hive.yaml
 	// leaves it unset: Inception (spek) sessions are on unless an operator
@@ -37,8 +40,9 @@ const (
 	DefaultSessionsAutostart = true
 
 	// DefaultSessionsPublish is dashboard.sessions.publish when hive.yaml
-	// leaves it unset: the hive-side publish action is off until an operator
-	// opts in. There is deliberately no environment override.
+	// leaves it unset: the hive never publishes from a session (pushes its
+	// hive-session/<id> branch or files issues in its workspace repo) unless
+	// an operator opts in (#21597).
 	DefaultSessionsPublish = false
 
 	DefaultSessionsMax          = 12
@@ -76,12 +80,12 @@ type DashboardSessionsConfig struct {
 	// answers a permission prompt or a login screen. Nil (unset) means
 	// DefaultSessionsAutostart; HIVE_SESSIONS_AUTOSTART overrides it.
 	Autostart *bool `yaml:"autostart,omitempty" json:"autostart,omitempty"`
-	// Publish turns on the hive-side publish action
-	// (POST /api/sessions/{id}/publish): the hive files a session's RFC
-	// issue and its child issues in the session's own workspace repository,
-	// with the hive's own GitHub credential, for the session's creator. The
-	// session itself never receives a credential. Nil (unset) means
-	// DefaultSessionsPublish (off).
+	// Publish opts this hive in to publishing a session's work on the
+	// session's behalf: pushing the session's own hive-session/<id> branch
+	// and filing issues in the session's own workspace repository, done
+	// hive-side so the session itself never holds a hive credential. Nil
+	// (unset) means DefaultSessionsPublish (off); HIVE_SESSIONS_PUBLISH
+	// overrides it.
 	Publish *bool `yaml:"publish,omitempty" json:"publish,omitempty"`
 }
 
@@ -152,18 +156,23 @@ func (c *Config) SessionsAutostart() bool {
 	return c.Dashboard.Sessions.AutostartOrDefault()
 }
 
-// SessionsPublishEnabled reports whether the hive-side publish action is on
-// (dashboard.sessions.publish, default off). It has no environment override,
-// so only the saved hive.yaml can turn it on.
+// SessionsPublishEnabled reports whether this hive publishes a session's work
+// on its behalf (#21597): HIVE_SESSIONS_PUBLISH wins over
+// dashboard.sessions.publish when it holds a recognised boolean. False when
+// neither is set, and for a nil config.
 func (c *Config) SessionsPublishEnabled() bool {
+	if v, ok := parseBoolEnv(EnvSessionsPublish); ok {
+		return v
+	}
 	if c == nil {
-		return false
+		return DefaultSessionsPublish
 	}
 	return c.Dashboard.Sessions.PublishOrDefault()
 }
 
 // PublishOrDefault is the saved dashboard.sessions.publish value, or
-// DefaultSessionsPublish when hive.yaml leaves it unset.
+// DefaultSessionsPublish (off) when hive.yaml leaves it unset. It ignores
+// HIVE_SESSIONS_PUBLISH (see Config.SessionsPublishEnabled).
 func (s DashboardSessionsConfig) PublishOrDefault() bool {
 	if s.Publish == nil {
 		return DefaultSessionsPublish
