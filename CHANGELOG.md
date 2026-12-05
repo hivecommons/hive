@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.444.0)
+
+### Added
+
+- Approved plan steps now report whether they landed. The planner is asked to tag each step with `[verify:<check>]`, naming a test or check that observes the changed behaviour (stored as the child's `verify` metadata), and the plan review tree marks a closed step of an approved plan with `landingGap` `no_pr` (closed with no carrying PR, so it may have silently fallen out) or `no_verify` (no behaviour check shows it landed; only in plans where at least one step has a `verify`). The checklist mirrored onto the source issue flags those steps too. Steps removed in plan review are not flagged. Existing metadata keys are unchanged. Plans approved earlier can show `no_pr`, but not `no_verify` ([#21369](https://github.com/hivecommons/hive/issues/21369), part of [#21365](https://github.com/hivecommons/hive/issues/21365)).
+- Ask Hive: a hub admin can set `ask.relay.hives=registered` (`HIVE_ASK_RELAY_HIVES`) so self-hosted hives registered with the hub ask through the hub relay under a lower per-hive hourly cap (`HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR`), and a self-hosted hive can opt in with `ask.enabled: true`, `ask.mode: hub`; the Kapa key never leaves the hub (#21395).
+
+### Fixed
+
+- A finished sandbox kick now removes the Python `.venv` it built in its workspace, so finished workspaces no longer hold the `/data` file-count guard over its threshold while they wait for the hourly sweep ([#21499](https://github.com/hivecommons/hive/issues/21499)).
+
 ## 2026-12-05 (v5.443.1)
 
 ### Changed

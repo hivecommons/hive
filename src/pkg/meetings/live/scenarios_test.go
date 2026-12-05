@@ -39,6 +39,7 @@ import (
 const (
 	simModeEnter  = "It's just us now - I'll respond directly."
 	simModeLeave  = "Others have joined - say my name when you need me."
+	simModeAuto   = "Back to automatic mode."
 	simPausedAck  = "Got it, I'm listening."
 	simGoodbye    = "Bye for now!"
 	simQueueNote  = "I have 2 questions; answering each as it's ready."
@@ -673,6 +674,49 @@ func simScenarios() []simRun {
 			},
 			mustNotReply: []string{"the deploy window is tight", "Ana, the release is Friday", "thanks"},
 			noModelFor:   []string{"the deploy window is tight", "Ana, the release is Friday", "thanks"},
+		}},
+		{scenario: simScenario{
+			name: "Mode command: forced one-on-one (voice) answers unnamed lines and ignores a count change",
+			steps: []simStep{
+				{desc: "three people, automatic group", join: []string{"Ana", "Bo", "Cyr"}},
+				{desc: "Ana asks for one-on-one out loud", say: &simSay{who: "Ana", text: "Betty, go into one on one", spoken: true},
+					wantSays: []string{simModeEnter}},
+				{desc: "the roster changes but the manual mode holds", advance: 31 * time.Second, join: []string{"Ana", "Bo"}},
+				{desc: "an unnamed question is still hers in the forced 1:1", say: &simSay{who: "Ana", text: "what is the deploy window?"},
+					wantPosts: []string{"The deploy window is Thursday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "deploy window"}}},
+			},
+		}},
+		{scenario: simScenario{
+			name: "Mode command: forced group (chat) still requires her name",
+			steps: []simStep{
+				{desc: "Ana alone is an automatic 1:1", join: []string{"Ana"}, wantSays: []string{simModeEnter}},
+				{desc: "Ana switches to group mode by chat", say: &simSay{who: "Ana", text: "back to group mode"},
+					wantSays: []string{simModeLeave}},
+				{desc: "an unnamed statement is not hers", say: &simSay{who: "Ana", text: "the deploy window is tight"}},
+				{desc: "named, it is answered", say: &simSay{who: "Ana", text: "Betty, what is the deploy window?"},
+					wantPosts: []string{"The deploy window is Thursday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "deploy window"}}},
+			},
+			mustNotReply: []string{"the deploy window is tight"},
+			noModelFor:   []string{"the deploy window is tight"},
+		}},
+		{scenario: simScenario{
+			name: "Mode command: reset returns to automatic participant detection",
+			steps: []simStep{
+				{desc: "Ana alone is an automatic 1:1", join: []string{"Ana"}, wantSays: []string{simModeEnter}},
+				{desc: "force group by chat", say: &simSay{who: "Ana", text: "listen to the room"},
+					wantSays: []string{simModeLeave}},
+				{desc: "a count change alone does not switch back", advance: 31 * time.Second, join: []string{"Ana"}},
+				{desc: "an unnamed statement is still not hers", say: &simSay{who: "Ana", text: "the deploy window is tight"}},
+				{desc: "reset to automatic out loud", say: &simSay{who: "Ana", text: "go back to automatic mode", spoken: true},
+					wantSays: []string{simModeAuto}},
+				{desc: "automatic detection makes the single person a 1:1 again", say: &simSay{who: "Ana", text: "what is the deploy window?"},
+					wantPosts: []string{"The deploy window is Thursday."},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "deploy window"}}},
+			},
+			mustNotReply: []string{"the deploy window is tight"},
+			noModelFor:   []string{"the deploy window is tight"},
 		}},
 		{scenario: simScenario{
 			name: "2 People: pause silences the room and her name resumes",

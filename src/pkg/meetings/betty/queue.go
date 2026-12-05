@@ -135,6 +135,11 @@ func (e *Engine) onLine(l Line) {
 		return
 	}
 	now := e.d.Now()
+	// An explicit mode command is read first, before any question or
+	// automatic mode handling, and is consumed by its confirmation (mode.go).
+	if e.modeGate(l, now) {
+		return
+	}
 	// The 1:1 mode is re-read when the participant list changes and once
 	// per line, so "always" and companion meetings enter it without a list
 	// (oneonone.go).
