@@ -117,6 +117,50 @@ func TestCacheUnitsAreRemovedWhole(t *testing.T) {
 	}
 }
 
+func TestPerAgentHomeCaches(t *testing.T) {
+	forceWalk(t)
+	f := newFixture(t)
+	home := filepath.Join(f.root, "home", "agents", "quality")
+	files := []string{
+		filepath.Join(home, ".npm", "_cacache", "content-v2", "old"),
+		filepath.Join(home, "go", "pkg", "mod", "cache", "download", "example.com", "old.zip"),
+	}
+	for _, p := range files {
+		write(t, p, "old")
+		age(t, p, ancient)
+	}
+	units := []string{
+		filepath.Join(home, ".npm", "_npx", "abc"),
+		filepath.Join(home, "go", "pkg", "mod", "example.com", "mod@v1.0.0"),
+		filepath.Join(home, "go", "pkg", "mod", "example.com", "org", "mod@v1.0.0"),
+		filepath.Join(home, ".local", "share", "uv", "python", "cpython-3.12"),
+	}
+	for _, p := range units {
+		write(t, filepath.Join(p, "old"), "old")
+		age(t, p, ancient)
+	}
+	live := filepath.Join(home, ".npm", "_npx", "live")
+	write(t, filepath.Join(live, "old"), "old")
+	age(t, live, ancient)
+	write(t, filepath.Join(live, "recent"), "recent")
+	credential := filepath.Join(home, ".npmrc")
+	write(t, credential, "credential")
+	age(t, credential, ancient)
+
+	f.janitor(f.settings()).RunOnce(context.Background(), TriggerSchedule)
+	for _, p := range append(files, units...) {
+		if exists(p) {
+			t.Errorf("idle cache entry kept: %s", p)
+		}
+	}
+	if !exists(filepath.Join(live, "old")) || !exists(filepath.Join(live, "recent")) {
+		t.Error("recently written cache unit was not kept whole")
+	}
+	if !exists(credential) {
+		t.Error("agent credential was removed")
+	}
+}
+
 func TestDeletionIsThrottled(t *testing.T) {
 	forceWalk(t)
 	f := newFixture(t)

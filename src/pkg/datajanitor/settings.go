@@ -248,6 +248,8 @@ func DefaultSettings(dataRoot string) Settings {
 			j("home", ".cache", "pip"),
 			j("home", ".npm", "_cacache"),
 			j("home", "go", "pkg", "mod", "cache", "download"),
+			j("home", "agents", "*", ".npm", "_cacache"),
+			j("home", "agents", "*", "go", "pkg", "mod", "cache", "download"),
 		},
 		// uv unpacks each wheel once into archive-v0/<id> and links
 		// environments to it; uv re-fetches an entry that is gone. The
@@ -264,10 +266,15 @@ func DefaultSettings(dataRoot string) Settings {
 			{Glob: j("home", ".cache", "node-gyp", "*")},
 			{Glob: j("home", ".cache", "yarn", "*", "*")},
 			{Glob: j("home", ".npm", "_npx", "*")},
+			{Glob: j("home", "agents", "*", ".npm", "_npx", "*")},
+			// uv-managed Python installations are reinstalled when missing.
+			{Glob: j("home", "agents", "*", ".local", "share", "uv", "python", "*")},
 			// Extracted Go modules, one directory per module@version; go
 			// extracts again from the download cache or the network.
 			{Glob: j("home", "go", "pkg", "mod", "*", "*@*")},
 			{Glob: j("home", "go", "pkg", "mod", "*", "*", "*@*")},
+			{Glob: j("home", "agents", "*", "go", "pkg", "mod", "*", "*@*")},
+			{Glob: j("home", "agents", "*", "go", "pkg", "mod", "*", "*", "*@*")},
 		},
 		TmpDirs:          []string{j("tmp"), j("home", "tmp"), j("home", ".bob", "tmp")},
 		LogDirs:          []string{j("logs")},

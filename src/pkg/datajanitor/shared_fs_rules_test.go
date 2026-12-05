@@ -36,11 +36,8 @@ func TestMeasureUsageSharedFSCountsDataTree(t *testing.T) {
 	}
 }
 
-// A dedicated network mount keeps the relabel wording; an own local mount does
-// only under Kubernetes.
+// A local mount alone is not proof that pod startup will relabel its files.
 func TestRelabelWordingOnlyWhereRelevant(t *testing.T) {
-	oldK := inKubernetes
-	t.Cleanup(func() { inKubernetes = oldK })
 	root := t.TempDir()
 
 	stubStatfs(t, fsStat{UsedInodes: 1, Network: true})
@@ -49,13 +46,9 @@ func TestRelabelWordingOnlyWhereRelevant(t *testing.T) {
 		t.Fatalf("network mount should keep the relabel wording: %+v", u)
 	}
 	stubStatfs(t, fsStat{UsedInodes: 1})
-	inKubernetes = func() bool { return false }
+	t.Setenv("KUBERNETES_SERVICE_HOST", "127.0.0.1")
 	if u, _ = MeasureUsage(root, 0, 0, testNow); u.RelabelApplies {
-		t.Fatalf("own mount off Kubernetes: %+v", u)
-	}
-	inKubernetes = func() bool { return true }
-	if u, _ = MeasureUsage(root, 0, 0, testNow); !u.RelabelApplies {
-		t.Fatalf("own mount on Kubernetes: %+v", u)
+		t.Fatalf("local mount on Kubernetes: %+v", u)
 	}
 }
 
