@@ -1397,11 +1397,12 @@ func hiveDecisionDowngradeNote(question string) string {
 // the create call; the stage engine owns them from the first sweep on.
 func (c *Client) issueCreateLabels(req IssueRequest, body string) (labels []string, createBody string, d issueDecisionDowngrade) {
 	labels, createBody = req.Labels, body
-	if !req.NeedsDecision && hiveIssueRequestActor(req.Agent, req.Labels) && summaryAsksMaintainerDecision(body) {
+	if hiveIssueRequestActor(req.Agent, req.Labels) && summaryAsksMaintainerDecision(body) {
 		// A hive-filed issue whose Summary asks a maintainer to decide,
 		// confirm or accept is parked on the configured decision label
 		// (hivecommons/hive#21747). The Summary names a person, so the
-		// decision policy does not downgrade this park.
+		// decision policy does not downgrade this park, with or without
+		// --needs-decision.
 		return appendLabelIfMissing(labels, c.needsDecisionLabel()), createBody, d
 	}
 	if !req.NeedsDecision {
