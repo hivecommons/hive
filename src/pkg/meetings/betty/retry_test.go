@@ -107,6 +107,35 @@ func TestRetryLLMStreamDoesNotRepeatASpokenAnswer(t *testing.T) {
 	}
 }
 
+func TestRetryLLMDefaultsAndNonStreamingInner(t *testing.T) {
+	l := &countsLLM{}
+	r := &RetryLLM{Inner: l}
+	if r.attempts() != DefaultRetryAttempts || r.base() != DefaultRetryBase || r.maxWait() != DefaultRetryMaxWait {
+		t.Fatal("zero config must use the defaults")
+	}
+	var got []string
+	out, err := r.CompleteStream(context.Background(), "s", "p", func(d string) { got = append(got, d) })
+	if err != nil || out == "" || len(got) != 1 || got[0] != out {
+		t.Fatalf("a non-streaming inner reports its reply once: out %q got %q err %v", out, got, err)
+	}
+	// No onText: the plain path is used and nothing is reported.
+	if _, err := r.CompleteStream(context.Background(), "s", "p", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetryLLMWaitsForARateLimitResetInsideTheWindow(t *testing.T) {
+	reset := time.Now().Add(50 * time.Millisecond)
+	l := &countsLLM{failWith: &meetllm.RateLimitError{ResetAt: reset}, failsFor: 1}
+	r := &RetryLLM{Inner: l, Attempts: 2, Base: time.Millisecond, MaxWait: 500 * time.Millisecond}
+	if out, err := r.Complete(context.Background(), "s", "p"); err != nil || out == "" {
+		t.Fatalf("out %q err %v", out, err)
+	}
+	if got := l.calls.Load(); got != 2 {
+		t.Fatalf("calls = %d, want 2", got)
+	}
+}
+
 type streamThenFail struct {
 	calls int
 }
