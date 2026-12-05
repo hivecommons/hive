@@ -215,9 +215,9 @@ func TestAggregateGovernorPRModelsPerSourceAndEffortRework(t *testing.T) {
 		{Repo: "o/r", Number: 1, HiveAttributed: true, HiveModel: "claude-opus-5-5", HiveBackend: "claude", HiveEffort: "high", CreatedAt: created, MergedAt: now,
 			Rework: ghpkg.PRReworkStats{FirstPass: true}},
 		{Repo: "o/r", Number: 2, HiveAttributed: true, HiveModel: "claude-opus-5-5", HiveBackend: "claude", HiveEffort: "High", CreatedAt: created, MergedAt: now,
-			Rework: ghpkg.PRReworkStats{ReviewRounds: 1, FixAttempts: 1}},
+			Rework: ghpkg.PRReworkStats{ReviewRounds: 1, FixAttempts: 1, FollowUpCommits: 4}},
 		{Repo: "o/r", Number: 3, HiveAttributed: true, HiveModel: "anthropic/claude-opus-5-5", HiveBackend: "omp", HiveEffort: "medium", CreatedAt: created, MergedAt: now,
-			Rework: ghpkg.PRReworkStats{ReviewRounds: 2, FixAttempts: 2}},
+			Rework: ghpkg.PRReworkStats{ReviewRounds: 2, FixAttempts: 2, FollowUpCommits: 3}},
 		{Repo: "o/r", Number: 4, HiveAttributed: true, HiveModel: "anthropic/claude-opus-5-5", HiveBackend: "omp", CreatedAt: created, State: "closed", ClosedAt: now},
 		{Repo: "o/r", Number: 5, HiveAttributed: true, HiveModel: "anthropic/claude-opus-5-5", HiveBackend: "omp", HiveEffort: "medium", CreatedAt: created, State: "open"},
 	}
@@ -264,6 +264,16 @@ func TestAggregateGovernorPRModelsPerSourceAndEffortRework(t *testing.T) {
 		if b.Efforts[i].Effort != want[i].Effort || b.Efforts[i].PRs != want[i].PRs || b.Efforts[i].Merged != want[i].Merged || b.Efforts[i].governorPRModelSliceStats != want[i].governorPRModelSliceStats {
 			t.Fatalf("efforts[%d] = %+v, want %+v", i, b.Efforts[i], want[i])
 		}
+	}
+	high, medium, unknown := b.Efforts[0].Rework, b.Efforts[1].Rework, b.Efforts[2].Rework
+	if high.SamplePRs != 2 || high.FirstPassMerged != 1 || high.WorstFixAttempts != 1 || high.AvgFollowUpCommits != 2 {
+		t.Fatalf("high effort rework = %+v", high)
+	}
+	if medium.SamplePRs != 1 || medium.WorstFixAttempts != 2 || medium.AvgFollowUpCommits != 3 {
+		t.Fatalf("medium effort rework = %+v", medium)
+	}
+	if unknown.SamplePRs != 0 {
+		t.Fatalf("unknown effort rework = %+v, want no merged samples", unknown)
 	}
 
 	var srcPRs, srcMerged, srcFirst, effPRs, effMerged, effFirst, effClosed, effOpen int
