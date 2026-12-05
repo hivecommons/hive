@@ -47,6 +47,29 @@ func TestFilterClaimedIssuesClosesOnNextRun(t *testing.T) {
 	}
 }
 
+// An unanswered release owner step outranks the wait on the next run, which
+// may not pass until the owner acts.
+func TestFilterClaimedIssuesReleaseOwnerStepBeforeNextRun(t *testing.T) {
+	merged := time.Now().Add(-48 * time.Hour)
+	ledger := NewClaimLedger("", testLogger())
+	ledger.Reconcile([]IssueClaim{{
+		Repo: "r", Issue: 7, PRNumber: 42, PRRepo: "r",
+		MergedPR: true, MergedAt: merged, ObservedAt: merged, FirstObservedAt: merged,
+	}}, true)
+	result := &ActionableResult{}
+	result.Issues.Items = []Issue{{Repo: "r", Number: 7, ClosesOnNextRun: true}}
+	result.Issues.Count = 1
+
+	pending := map[string]struct{}{claimKey("r", 7): {}}
+	if suppressed := filterClaimedIssues(result, ledger, nil, pending, testLogger()); suppressed != 1 {
+		t.Fatalf("suppressed = %d, want 1", suppressed)
+	}
+	rows := result.WorkDetailsByRepo["r"].Issues
+	if len(rows) != 1 || rows[0].Bucket != "pending_release_owner_step" {
+		t.Fatalf("work details = %+v, want one pending_release_owner_step row", rows)
+	}
+}
+
 func TestClosesOnNextRunWaits(t *testing.T) {
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	mergedClaim := IssueClaim{MergedPR: true, MergedAt: at}
@@ -61,6 +84,7 @@ func TestClosesOnNextRunWaits(t *testing.T) {
 		{"comment before the merge", true, at.Add(-time.Hour), mergedClaim, true},
 		{"comment after the merge", true, at.Add(time.Hour), mergedClaim, false},
 		{"not marked", false, time.Time{}, mergedClaim, false},
+		{"merged reference claim", true, time.Time{}, IssueClaim{MergedPR: true, MergedAt: at, Reference: true}, false},
 		{"open PR claim", true, time.Time{}, IssueClaim{PRNumber: 3}, false},
 		{"no merge time: first observation", true, at.Add(-time.Hour), IssueClaim{MergedPR: true, FirstObservedAt: at}, true},
 	}
