@@ -768,8 +768,8 @@ func TestReviewBacklogFoldedTwinKeepsFullFinding(t *testing.T) {
 		t.Fatalf("folded comment does not start with the link marker for the finding key:\n%s", got.comment)
 	}
 	for _, want := range []string{
-		"**Additional finding (folded in — same finding area and category).**",
-		"it is a correctness finding at the same symbol or lines of `pkg/a.go`",
+		"**Additional finding (folded in — matched to this issue).**",
+		"this correctness finding on `pkg/a.go` matched it",
 		"PR #5 (https://github.com/o/r/pull/5)",
 		"### [reviewer] Review backlog (correctness): unused variable",
 		"- [ ] unused variable (`pkg/a.go:7`)",
@@ -903,7 +903,9 @@ func TestReviewBacklogGitHubSinkReusedTwinDoesNotInheritBlocked(t *testing.T) {
 
 // hivecommons/hive#13906: an open issue that merely cites the same file is
 // not the same finding. Without a matching category and a nearby line or
-// shared symbol the finding is filed as its own issue, cross-linked to the
+// shared symbol (or, for an issue with no category, hivecommons/hive#21651,
+// a nearby line, shared symbol or overlapping title) the finding is filed as
+// its own issue, cross-linked to the
 // same-file issue, and nothing is appended to that issue.
 func TestReviewBacklogGitHubSinkFilesSeparatelyForSameFileDifferentFinding(t *testing.T) {
 	cases := []struct {
@@ -911,7 +913,7 @@ func TestReviewBacklogGitHubSinkFilesSeparatelyForSameFileDifferentFinding(t *te
 		title string
 		body  string
 	}{
-		{"agent issue without a category", "[scanner] unchecked error in pkg/a.go", "pkg/a.go:3 drops the Close error"},
+		{"agent issue without a category, distant line", "[scanner] unchecked error in pkg/a.go", "pkg/a.go:300 drops the Close error"},
 		{"different category, same line", "Review backlog (security): token logged", "Perspective: security\nEvidence: `pkg/a.go:3`"},
 		{"same category, distant line", "Review backlog (correctness): stale cache", "Perspective: correctness\nEvidence: `pkg/a.go:300`"},
 	}
@@ -1049,11 +1051,53 @@ func TestReviewBacklogFoldMatches(t *testing.T) {
 			want:        false,
 		},
 		{
-			name:        "agent-filed issue without a category",
+			// hivecommons/hive#21651: an issue without a category was not
+			// filed by the backlog; the same spot of the same file folds.
+			name:        "uncategorised issue, same file and nearby line",
 			perspective: review.PerspectiveCorrectness,
 			finding:     outputschema.Finding{Title: "nit", File: "pkg/a.go", Line: 3},
 			title:       "[scanner] unchecked error in pkg/a.go", body: "pkg/a.go:3 drops the Close error",
-			want: false,
+			want: true,
+		},
+		{
+			name:        "hand-written twin, plain title, nearby line",
+			perspective: review.PerspectiveCorrectness,
+			finding:     outputschema.Finding{Title: "duplicate issue filed when the twin is hand-written", File: "src/pkg/github/review_backlog_routing.go", Line: 190},
+			title:       "Review backlog files a duplicate issue when the open twin was filed by a person",
+			body:        "In src/pkg/github/review_backlog_routing.go:186, the fold check returns false unless the twin has a category.",
+			want:        true,
+		},
+		{
+			name:        "hand-written twin, same file, strongly overlapping title",
+			perspective: review.PerspectiveCorrectness,
+			finding:     outputschema.Finding{Title: "Stale lease leaks the worker slot", File: "pkg/pool/lease.go", Line: 300},
+			title:       "Stale lease leaks the worker slot after timeout",
+			body:        "See pkg/pool/lease.go. The slot is never released.",
+			want:        true,
+		},
+		{
+			name:        "hand-written twin, same file, shared symbol",
+			perspective: review.PerspectiveCorrectness,
+			finding:     outputschema.Finding{Title: "releaseLeaseSlot ignores the context", File: "pkg/pool/lease.go", Line: 300},
+			title:       "releaseLeaseSlot can double free",
+			body:        "Found while reading pkg/pool/lease.go:40.",
+			want:        true,
+		},
+		{
+			name:        "hand-written twin, same file, different finding",
+			perspective: review.PerspectiveCorrectness,
+			finding:     outputschema.Finding{Title: "Stale lease leaks the worker slot", File: "pkg/pool/lease.go", Line: 300},
+			title:       "Document the pool sizing knobs",
+			body:        "pkg/pool/lease.go:12 has no comment on maxSlots.",
+			want:        false,
+		},
+		{
+			name:        "hand-written twin, overlapping title, other file",
+			perspective: review.PerspectiveCorrectness,
+			finding:     outputschema.Finding{Title: "Stale lease leaks the worker slot", File: "pkg/pool/lease.go", Line: 300},
+			title:       "Stale lease leaks the worker slot after timeout",
+			body:        "See pkg/pool/worker.go.",
+			want:        false,
 		},
 		{
 			name:        "category from the Perspective line",
@@ -1173,6 +1217,52 @@ func TestReviewBacklogGitHubSinkRejectedTwin(t *testing.T) {
 			}
 			if created != 0 || labelled != 0 || commented != 0 {
 				t.Fatalf("created=%d labelled=%d commented=%d, want no writes", created, labelled, commented)
+			}
+		})
+	}
+}
+
+// The confirmed duplicate behind hivecommons/hive#21651: a hand-written issue
+// (ghostscript-printer-app#335, title and body verbatim) cites its line as
+// "#L3" and "line 3", never "path:3".
+func TestReviewBacklogFoldMatchesHandWrittenLineAnchors(t *testing.T) {
+	const file = ".github/requirements-ci.txt"
+	title := "🌱 docs: CI requirements header names pyyaml 6.0.3 but the file pins 6.0.4"
+	body := "**Summary:** A comment at the top of this repository's CI requirements file names an older PyYAML version than the file actually installs. The same stale comment was already fixed in the HPLIP and Gutenprint printer apps; this repository still has it.\n" +
+		"\n" +
+		"---\n" +
+		"\n" +
+		"- https://github.com/projectbluefin/ghostscript-printer-app/blob/main/.github/requirements-ci.txt#L3 says `pyyaml==6.0.3`, while the file pins `PyYAML==6.0.4` further down.\n" +
+		"- Fixed the same way in hplip-printer-app#336 (issue #335) and gutenprint-printer-app#331 (issue #330).\n" +
+		"\n" +
+		"## Exact change\n" +
+		"\n" +
+		"In `.github/requirements-ci.txt` line 3, change `pyyaml==6.0.3` to `pyyaml==6.0.4`. Comment only: no pin or hash changes.\n" +
+		"\n" +
+		"## Checks\n" +
+		"\n" +
+		"Line 3 names the same PyYAML version as the pin; `git diff` shows one changed line.\n"
+	finding := outputschema.Finding{Title: "CI requirements header names an older YAML library version than the file pins", File: file, Line: 3}
+	far := finding
+	far.Line = 90
+	cases := []struct {
+		name    string
+		finding outputschema.Finding
+		body    string
+		want    bool
+	}{
+		{"real issue", finding, body, true},
+		{"blob permalink only", finding, "https://github.com/o/r/blob/main/" + file + "#L3", true},
+		{"path#L anchor only", finding, file + "#L3", true},
+		{"path line only", finding, "In `" + file + "` line 3, fix it.", true},
+		{"path at line only", finding, file + " at line 3", true},
+		{"distant line", far, body, false},
+		{"another file", finding, "docs/other.txt#L3", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := reviewBacklogFoldMatches("docs-currency", tc.finding, title, tc.body); got != tc.want {
+				t.Fatalf("reviewBacklogFoldMatches = %v, want %v", got, tc.want)
 			}
 		})
 	}

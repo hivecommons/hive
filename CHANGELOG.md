@@ -11,6 +11,44 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.7)
+
+### Fixed
+
+- Record review swarm verdicts when review comments are disabled, preventing reviews from expiring without reaching the merge gate.
+
+## 2026-12-05 (v5.451.6)
+
+### Security
+
+- The timed-out run postmortem in agent kicks now passes the run's phase and last activity through ioscan and marks them as data, not instructions (#21654).
+
+## 2026-12-05 (v5.451.5)
+
+### Fixed
+
+- Hub shutdown now waits within its timeout for hosted pod health and label-backfill workers to stop before flushing alert state.
+
+## 2026-12-05 (v5.451.4)
+
+### Fixed
+
+- The feedback dialog now shows a redacted diagnostics copy box when a self-hosted hive's own GitHub App cannot store the bundle in the Hive repository, and the prefilled issue tells you to attach it (#21550).
+- Contributor CLI organization spend-limit failures no longer trigger misleading fleet self-reports when fix-PR relay delivery gives up.
+- Intent verification now skips a linked issue that GitHub reports as missing or inaccessible (404/410) instead of dropping the evidence of every later linked issue and warning on each pass ([#21642](https://github.com/hivecommons/hive/issues/21642)).
+
+## 2026-12-05 (v5.451.3)
+
+### Fixed
+
+- Fixed a flaky OpenCode model discovery test by passing the probe in as an argument instead of swapping a shared package variable; runtime behavior is unchanged ([#21504](https://github.com/hivecommons/hive/issues/21504)).
+
+## 2026-12-05 (v5.451.2)
+
+### Fixed
+
+- The Activity monitor labels issues waiting on a person as Needs human instead of Actionable ([#21569](https://github.com/hivecommons/hive/issues/21569)).
+
 ## 2026-12-05 (v5.451.1)
 
 ### Fixed
