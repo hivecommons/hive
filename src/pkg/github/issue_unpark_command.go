@@ -41,6 +41,12 @@ var issueParkingLabels = []string{issueNeedsHumanLabel, NeedsDecisionStageLabel,
 // agents to stay off the issue after deciding says so with `hold`.
 var unparkRemovableLabels = []string{NeedsDecisionStageLabel, legacyIssueNeedsDecisionStageLabel, issueNeedsDecisionLabel, issueNeedsDirectionLabel}
 
+// unparkDoneVerdictLabels are the hive's own done verdicts the contributor
+// queue skips. An accepted `/hive approve` / `/hive decision` sends the issue
+// back to work, so they come off with the park labels; left on, the issue
+// looks ready but is never offered (hivecommons/hive#21752).
+var unparkDoneVerdictLabels = []string{AlreadyDoneLabel, LikelyDoneLabel}
+
 const maintainerCommandsDocURL = "https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md"
 
 // unparkCommandPrefix is the first token of every command this sweep answers.
@@ -772,6 +778,15 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 		}
 		removed = append(removed, label)
 	}
+	for _, label := range unparkDoneVerdictLabels {
+		if !labelPresent(labels, label) {
+			continue
+		}
+		if err := c.removeIssueLabel(ctx, owner, repo, number, label); err != nil {
+			return false, err
+		}
+		removed = append(removed, label)
+	}
 	if !labelPresent(labels, HumanAckLabel) {
 		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{HumanAckLabel}); err != nil {
 			return false, fmt.Errorf("adding %s to %s/%s#%d: %w", HumanAckLabel, owner, repo, number, err)
@@ -903,7 +918,7 @@ func hasIssueParkingLabel(labels []string) bool {
 // labels the issue actually carries — and `needs-human` when liftNeedsHuman
 // says the maintainer's command answers it
 // (stageengine.DecisionLiftsNeedsHuman, hivecommons/hive#13075,
-// hivecommons/docs#419) — adds the approval label — so the resulting PR is
+// hivecommons/docs#419) and the hive's done-verdict labels — adds the approval label — so the resulting PR is
 // not held for #5117 and the issue ranks as an agreed direction — and tells
 // the stage engine the park lifted (an Unparked fact by actor): the engine
 // re-reads the issue, takes the stage/045 park label off and re-derives the
@@ -911,10 +926,11 @@ func hasIssueParkingLabel(labels []string) bool {
 // stage/045 after the decision is recorded. A label that has already gone
 // is not an error.
 func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string, number int, labels []string, actor string, liftNeedsHuman bool) error {
-	removable := unparkRemovableLabels
+	removable := append([]string{}, unparkRemovableLabels...)
 	if liftNeedsHuman {
-		removable = append([]string{issueNeedsHumanLabel}, unparkRemovableLabels...)
+		removable = append([]string{issueNeedsHumanLabel}, removable...)
 	}
+	removable = append(removable, unparkDoneVerdictLabels...)
 	for _, label := range removable {
 		if !labelPresent(labels, label) || stagelabels.IsStageLabel(label) {
 			continue
