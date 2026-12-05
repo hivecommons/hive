@@ -1,6 +1,8 @@
 package refactorbeads
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -83,7 +85,8 @@ func TestFileCapsPerRepoPerWeekByPriority(t *testing.T) {
 		t.Errorf("other repo = %q, want filed", got["file:a.go"])
 	}
 
-	// A week later the budget is back.
+	// A week later the budget is back; the three already filed for this pair
+	// stay filed, so only the two that were over the cap are new.
 	f.Now = func() time.Time { return now.Add(Week) }
 	filed := 0
 	for _, o := range f.File(prev, cur) {
@@ -91,8 +94,8 @@ func TestFileCapsPerRepoPerWeekByPriority(t *testing.T) {
 			filed++
 		}
 	}
-	if filed != 3 {
-		t.Errorf("next week filed %d, want a fresh budget of 3", filed)
+	if filed != 2 {
+		t.Errorf("next week filed %d, want the 2 never filed", filed)
 	}
 }
 
@@ -143,10 +146,11 @@ func TestFileDedupesOpenBeadPerFile(t *testing.T) {
 		}
 	}
 
-	// Once closed, a recurrence opens a new bead.
+	// Once closed, a recurrence in a later pair opens a new bead.
 	if err := f.Store.Close(out[0].BeadID); err != nil {
 		t.Fatal(err)
 	}
+	prev.Month, cur.Month = "2026-11", "2026-12"
 	if again := f.File(prev, cur); again[0].Action != "filed" || again[0].BeadID == out[0].BeadID {
 		t.Fatalf("after close = %+v, want a new bead", again)
 	}
@@ -215,5 +219,64 @@ func TestFileDropsCappedOverflow(t *testing.T) {
 	f.Now = func() time.Time { return now.Add(30 * 24 * time.Hour) }
 	if out := f.File(cur, next); len(out) != 0 {
 		t.Fatalf("next month = %+v, want nothing: the capped a.go did not rise again", out)
+	}
+}
+
+func TestFileNeverRefilesSameEvidence(t *testing.T) {
+	now := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	f := newFiler(t, now)
+	f.WeeklyCap = 1
+	prev, cur := pair("o/a", map[string]int{"a.go": 1})
+	first := f.File(prev, cur)
+	if len(first) != 1 || first[0].Action != "filed" {
+		t.Fatalf("first = %+v", first)
+	}
+	if err := f.Store.Close(first[0].BeadID); err != nil {
+		t.Fatal(err)
+	}
+	f.Now = func() time.Time { return now.Add(2 * Week) }
+	if got := actions(f.File(prev, cur)); got["file:a.go"] != "duplicate" {
+		t.Fatalf("closed = %v, want duplicate", got)
+	}
+	if err := f.Store.Archive(first[0].BeadID); err != nil {
+		t.Fatal(err)
+	}
+	if got := actions(f.File(prev, cur)); got["file:a.go"] != "duplicate" {
+		t.Fatalf("archived = %v, want duplicate", got)
+	}
+
+	// The archived bead still counts toward its week.
+	f.Now = func() time.Time { return now }
+	p2, c2 := pair("o/a", map[string]int{"b.go": 1})
+	if got := actions(f.File(p2, c2)); got["file:b.go"] != "capped" {
+		t.Fatalf("same week = %v, want capped", got)
+	}
+
+	// A later snapshot pair is new evidence.
+	f.Now = func() time.Time { return now.Add(2 * Week) }
+	prev.Month, cur.Month = "2026-11", "2026-12"
+	if got := actions(f.File(prev, cur)); got["file:a.go"] != "filed" {
+		t.Fatalf("new evidence = %v, want filed", got)
+	}
+}
+
+func TestFileFilesNothingWhenArchiveUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	st, err := beads.NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "archive.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prev, cur := pair("o/a", map[string]int{"a.go": 1})
+	out := (&Filer{Store: st}).File(prev, cur)
+	if len(out) != 1 || out[0].Action != "error" || out[0].Err == nil {
+		t.Fatalf("out = %+v", out)
+	}
+	n := 0
+	st.ReadEach(beads.ListFilter{}, func(*beads.Bead) { n++ })
+	if n != 0 {
+		t.Fatalf("filed %d beads", n)
 	}
 }

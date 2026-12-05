@@ -11,6 +11,39 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.453.3)
+
+### Changed
+
+- A new report-only warning-budget ratchet compares the absolute `go vet` and `staticcheck` warning counts with `src/.warning-budget-ratchet.txt` on pull requests and annotates any rise or fall; it never fails CI ([#21518](https://github.com/hivecommons/hive/issues/21518)).
+
+### Fixed
+
+- Deliberate MTTR issue-fetch skips under GitHub REST budget protection are no longer self-reported as a repeated runtime error (#21714).
+
+### Security
+
+- security: agent names whose `hive-<name>` identity already belongs to the image (`launch`, whose `hive-launch` group gates the setuid-root su-exec helper, and `transcribe`) are now rejected by config validation and skipped by the entrypoint at boot, so such an agent can no longer be added to the su-exec group or renumber the transcribe sandbox user (#21648, #21649). A hive that already has such an agent still boots, without it (logged as an error; re-create it under another name), and the dashboard refuses to create one
+
+## 2026-12-05 (v5.453.2)
+
+### Fixed
+
+- A `fix-pr` task that runs as the primary interactive task is now asked to print `HIVE_VERDICT`, so it no longer always completes on the idle-pane fallback.
+- The review-conversation notice pass now stops at the first `401 Bad credentials` instead of repeating the same failing request and warning for every remaining pull request.
+
+## 2026-12-05 (v5.453.1)
+
+### Fixed
+
+- Refactor beads from `evidence.complexity.refactor_beads` are no longer refiled for the same file (or tool) and snapshot pair after the bead is closed or archived.
+
+## 2026-12-05 (v5.453.0)
+
+### Added
+
+- The dashboard restart (`POST /api/self-restart`) now works on Kubernetes: after the self-upgrade RBAC precheck it patches only the `kubectl.kubernetes.io/restartedAt` annotation on its own `deployment/hive`, leaving the image unchanged, and falls back to the `kubectl rollout restart` command when the precheck fails (#21691).
+
 ## 2026-12-05 (v5.452.0)
 
 ### Added

@@ -313,6 +313,8 @@ type Config struct {
 	// dashboard can raise a banner for each. Runtime-only; see
 	// DegradeContradictingLaunchCmds.
 	LaunchCmdDegradations []LaunchCmdDegradation `yaml:"-" json:"-"`
+	// droppedReservedAgents records that dropReservedAgents removed an agent.
+	droppedReservedAgents bool
 	// AgentFilePauses maps each agent held paused by `paused: true` in its
 	// per-agent file (/data/agent-configs/<name>.yaml) to that file's path,
 	// so boot can tell the owner WHICH layer paused it instead of an opaque
@@ -6531,6 +6533,7 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 	// when the base entry carries the same stale launch_cmd. Drop it here
 	// rather than let validation exit the process.
 	cfg.DegradeContradictingLaunchCmds()
+	cfg.dropReservedAgents()
 	// A claude or copilot agent carrying the other CLI's spelling of its
 	// Claude model id is rejected by its CLI; rewrite it.
 	cfg.NormalizeModelIDConventions()
@@ -8353,6 +8356,14 @@ func (c *Config) validateSaveGuard() error {
 	if len(c.Agents) == 0 && len(c.RemovedAgents) == 0 {
 		log.Printf("WARNING: config.Save() blocked — no agents configured and no tombstones, would corrupt hive.yaml")
 		return fmt.Errorf("no agents configured")
+	}
+	// The loader drops an agent with a reserved name, so persisting one would
+	// silently lose it at the next boot.
+	for name := range c.Agents {
+		if err := ValidateAgentNameNotReserved(name); err != nil {
+			log.Printf("WARNING: config.Save() blocked — %v", err)
+			return err
+		}
 	}
 	// A backend/launch_cmd contradiction written here is a config the loader
 	// will reject on the next boot. Refuse it now, while the caller can still
