@@ -236,6 +236,9 @@ type feedbackReportResponse struct {
 	PrefillURL  string `json:"prefill_url,omitempty"`
 	BundleURL   string `json:"bundle_url,omitempty"`
 	Warning     string `json:"warning,omitempty"`
+	// BundleMarkdown carries the sanitized diagnostic report when it could not
+	// be stored, so the dialog can offer it as a download to attach by hand.
+	BundleMarkdown string `json:"bundle_markdown,omitempty"`
 }
 
 var (
@@ -294,7 +297,11 @@ func (s *Server) handleFeedbackReport(w http.ResponseWriter, r *http.Request) {
 		via = "prefill+bundle"
 	}
 	s.auditFromRequest(r, "feedback_submit", auditDetail("target", req.TargetRepo, "type", req.RequestType, "via", via), "")
-	jsonResponse(w, feedbackReportResponse{OK: true, PrefillURL: prefill, BundleURL: bundleURL, Warning: warning})
+	resp := feedbackReportResponse{OK: true, PrefillURL: prefill, BundleURL: bundleURL, Warning: warning}
+	if bundleURL == "" {
+		resp.BundleMarkdown = buildFeedbackBundleReport(req)
+	}
+	jsonResponse(w, resp)
 }
 
 // storeFeedbackBundle persists the full diagnostic report (and screenshots) so
@@ -304,7 +311,7 @@ func (s *Server) handleFeedbackReport(w http.ResponseWriter, r *http.Request) {
 // no installation token is available — the prefilled issue still opens, it
 // just carries no bundle link.
 func (s *Server) storeFeedbackBundle(ctx context.Context, req feedbackReportRequest) (bundleURL, warning string) {
-	const noBundle = "The diagnostic bundle could not be stored; the prefilled issue carries only your summary."
+	const noBundle = "The diagnostic bundle could not be stored in the Hive repository (a self-hosted hive's own GitHub App is not installed there). Copy the diagnostics shown below and paste them into the issue."
 	if s.deps != nil && s.deps.Config != nil && s.deps.Config.Hub.NPSHubLinked() {
 		req.HiveID = strings.TrimSpace(s.deps.Config.HiveID)
 		resp, status, err := s.forwardFeedbackToHub(ctx, req)

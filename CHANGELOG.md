@@ -11,6 +11,39 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.3)
+
+### Fixed
+
+- Fixed a flaky OpenCode model discovery test by passing the probe in as an argument instead of swapping a shared package variable; runtime behavior is unchanged ([#21504](https://github.com/hivecommons/hive/issues/21504)).
+
+## 2026-12-05 (v5.451.2)
+
+### Fixed
+
+- The Activity monitor labels issues waiting on a person as Needs human instead of Actionable ([#21569](https://github.com/hivecommons/hive/issues/21569)).
+
+## 2026-12-05 (v5.451.1)
+
+### Fixed
+
+- The Governor PRs by model rework table follows the effort split and identifies unranked low-sample rows, with per-effort rework statistics.
+
+### Security
+
+- Harden data janitor cleanup against agent-writable paths being replaced with symlinks during removal.
+
+## 2026-12-05 (v5.451.0)
+
+### Added
+
+- ACMM "hive recommends": the merge-queue criterion is now skipped as "equivalent exists" when a GitHub ruleset on the default branch already requires the merge queue, or status checks on an up-to-date branch (the strict policy), before a merge, found with one metadata-read call per repo made only when that criterion fails and cached with the evaluation; if the read fails the verdict is unchanged, and scores, levels and the default selection stay as they were ([#21515](https://github.com/hivecommons/hive/issues/21515)).
+
+### Fixed
+
+- Betty's hive status brief now states the build on the primary repository's default branch (passing, failing with the failing check names, still running, or unknown), so she can answer what the latest build on main is.
+- Meetings: a Discord join to a voice channel another meeting already holds (live, joining or being rejoined) is refused as `channel_in_use` (as are approving a `/hive join` request for it and rejoining a lost meeting there) instead of failing with an opaque `upstream_error`, and `meeting.json` keeps the human-readable cause of a failure as `state_message` (#21623).
+
 ## 2026-12-05 (v5.450.0)
 
 ### Added
