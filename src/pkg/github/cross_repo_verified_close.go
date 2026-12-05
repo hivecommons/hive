@@ -141,7 +141,8 @@ func (c *Client) stripStaleVerifiedCloseLabels(ctx context.Context, repo string,
 		return
 	}
 	for _, label := range StaleVerifiedCloseLabels(issueLabelNames(issue.Labels)) {
-		if rmErr := c.RemoveLabel(ctx, repo, number, label); rmErr != nil && c.logger != nil {
+		if rmErr := c.RemoveLabel(ctx, repo, number, label); rmErr != nil && c.logger != nil { // writeback:gated: RemoveLabel routes through effects.Execute with the mutation boundary
+
 			c.logger.Debug("issue close: stripping stale label failed",
 				"repo", repo, "issue", number, "label", label, "error", rmErr)
 		}
