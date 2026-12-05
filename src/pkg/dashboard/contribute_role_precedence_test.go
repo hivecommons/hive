@@ -32,6 +32,9 @@ func TestRoleKickPromptPrecedenceOmitsInPodPRTool(t *testing.T) {
 	}
 
 	got := hub.roleKickPrompt("scanner")
+	if strings.Contains(got, "hive-open-pr") {
+		t.Errorf("contributor role prompt still names hive-open-pr: %q", got)
+	}
 	if strings.Contains(got, inPod) {
 		t.Errorf("contributor role prompt names the in-pod PR tool: %q", got)
 	}
@@ -40,6 +43,36 @@ func TestRoleKickPromptPrecedenceOmitsInPodPRTool(t *testing.T) {
 		"never bypass a write gate or the PR-opening path this assignment specifies",
 		"never act as another agent",
 		"Run make verify.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("contributor role prompt is missing %q: %q", want, got)
+		}
+	}
+}
+
+// The ${GH_AUTH} block of a role kick must not send a contributor to the in-pod
+// PR tool either, while keeping the rules that apply to any PR.
+func TestRoleKickPromptGHAuthOmitsInPodPRTool(t *testing.T) {
+	hub, s := roleTestHub(t)
+	agent := s.deps.Config.Agents["scanner"]
+	agent.Mode = "ISSUES_AND_PRS"
+	agent.KickTemplate = "scanner.md"
+	s.deps.Config.Agents["scanner"] = agent
+
+	if got := s.deps.Scheduler.BuildAgentMessageFromLastActionable("scanner"); !strings.Contains(got, "use `hive-open-pr`") {
+		t.Fatalf("in-pod kick has no PR-opening bullet, so this test proves nothing: %q", got)
+	}
+
+	got := hub.roleKickPrompt("scanner")
+	if strings.Contains(got, "hive-open-pr") {
+		t.Errorf("contributor role prompt still names hive-open-pr: %q", got)
+	}
+	for _, want := range []string{
+		"use the PR-opening path this assignment specifies",
+		"PR title rule",
+		"Cite the issue correctly",
+		"- Session notes:",
+		"- gh CLI:",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("contributor role prompt is missing %q: %q", want, got)

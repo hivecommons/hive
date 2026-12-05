@@ -109,7 +109,8 @@ func (h *ContributeWSHub) roleKickPrompt(role string) string {
 	}
 	// The spoke kick is written for an in-pod agent; contributors have no
 	// hive-open-pr (hivecommons/hive#21713).
-	return agentsmd.ForContributor(h.server.deps.Scheduler.BuildAgentMessageFromLastActionable(role))
+	sched := h.server.deps.Scheduler
+	return agentsmd.ForContributor(sched.ForContributor(sched.BuildAgentMessageFromLastActionable(role)))
 }
 
 // buildRoleTaskPromptForContributor wraps the ordinary assignment prompt in the
