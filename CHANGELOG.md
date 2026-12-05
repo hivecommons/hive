@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-05 (v5.451.6)
+
+### Security
+
+- The timed-out run postmortem in agent kicks now passes the run's phase and last activity through ioscan and marks them as data, not instructions (#21654).
+
 ## 2026-12-05 (v5.451.5)
 
 ### Fixed
