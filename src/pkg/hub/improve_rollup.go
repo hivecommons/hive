@@ -1,7 +1,9 @@
 package hub
 
 import (
+	"encoding/json"
 	"math"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +13,8 @@ import (
 // at most 5 deltas and 20 themes; the hub clips to the same caps so a hostile
 // spoke cannot grow hub memory.
 const (
+	improveRollupPath = "/api/hub/improve"
+
 	maxImproveDeltas      = 5
 	maxImproveThemes      = 20
 	maxImproveThemeRunes  = 160
@@ -227,4 +231,22 @@ func dedupeImproveThemes(hives []RegistryEntry) []ImproveRollupTheme {
 		return out[i].Theme < out[j].Theme
 	})
 	return out
+}
+
+// registerRollupRoutes registers the admin-only, read-only fleet rollup
+// exports. The Betty themes derive from attendee questions, so the improve
+// rollup sits behind the same gate as the compliance one.
+func (s *HubServer) registerRollupRoutes() {
+	s.mux.HandleFunc("GET "+complianceRollupPath, s.requireAdmin(s.handleComplianceRollup))
+	s.mux.HandleFunc("GET "+improveRollupPath, s.requireAdmin(s.handleImproveRollup))
+}
+
+// handleImproveRollup serves GET /api/hub/improve (admin only): the
+// fleet-wide Betty improvement report.
+func (s *HubServer) handleImproveRollup(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	rollup := buildImproveRollup(s.registry.Hives)
+	s.mu.RUnlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(rollup)
 }
