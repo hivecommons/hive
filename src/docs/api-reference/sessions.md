@@ -18,7 +18,7 @@ Sessions are interactive, named CLI-agent terminals. Each runs as its own unpriv
 | `POST` | `/api/sessions/{id}/keyboard` | Owner or read-write | `{"action":"take"\|"release"}` the keyboard lease: the one writable terminal | `pkg/dashboard/api_sessions.go:196` |
 | `POST` | `/api/sessions/{id}/seed` | Owner or read-write | Send Inbox items `{items: [{source, id}]}` into a running session: one enveloped file each under `.hive/inbox/`, then a queued Send naming them (see [Seeding from the Inbox](#seeding-from-the-inbox)) | `pkg/dashboard/api_sessions.go:198` |
 | `POST` | `/api/sessions/{id}/publish` | Session creator (owner or read-write) | Off unless `dashboard.sessions.publish` is true. File the session's RFC issue and child issues `{repo?, push?, rfc: {title, body}, children: [{title, body}]}` in the session's own repository with the hive's credential, and with `push: true` push the session's own `hive-session/<id>` branch there first (see [Publishing from a session](#publishing-from-a-session)) | `pkg/dashboard/api_sessions.go:199` |
-| `POST` | `/api/sessions/{id}/publish-request` | Session creator (owner or read-write) | Off unless `dashboard.sessions.publish` is true. Pick up the request the session handed over `{name}` and file its RFC and children in the session's own repository (see [Publishing a handed-over request](#publishing-a-handed-over-request)) | `pkg/dashboard/api_sessions.go:200` |
+| `POST` | `/api/sessions/{id}/publish-request` | Session creator (owner or read-write) | Off unless `dashboard.sessions.publish` is true. Pick up the request the session handed over `{name}`, push the session's own `hive-session/<id>` branch, and file its RFC and children in the session's own repository (see [Publishing a handed-over request](#publishing-a-handed-over-request)) | `pkg/dashboard/api_sessions.go:200` |
 
 ## Session object
 
@@ -198,11 +198,12 @@ The shared clone's config and `origin` are never touched: the remote stays the p
 
 **Pickup is a trigger, not a poll.** The hive never watches the outbound directory. The person clicking the action in the dashboard is the confirmation, and only then does the hive read the file, as the session's own uid, and file it through the same code path as `/publish`.
 
-- **Repository, branch and requester come from the session record**, never the file or the body. The file is decoded strictly, so a request carrying `repo`, `branch`, `requester` or any other field is refused and nothing is filed; the body takes `name` only. The repository is the session's `workspace_repo` and the requester is the signed-in user.
+- **Repository, branch and requester come from the session record**, never the file or the body. The file is decoded strictly, so a request carrying `repo`, `branch`, `requester` or any other field is refused and nothing is filed; the body takes `name` only. The repository is the session's `workspace_repo`, the branch is always `hive-session/<id>`, and the requester is the signed-in user.
+- **It pushes the session's branch first.** Like `/publish` with `"push": true`, the route pushes the session's own `hive-session/<id>` branch ([#21787](https://github.com/hivecommons/hive/issues/21787)) with the one-shot token and fixed non-force refspec described in [Pushing the session's branch](#pushing-the-sessions-branch), before it files any issue; a failed push files nothing. The branch comes from the session id, never from the file.
 - **Same gate as `/publish`.** `dashboard.sessions.publish` must be true, only the session's creator (owner or read-write role, signed in) may trigger it, the repository must still be the configured one, and a paused repository or a publish already running answers 409. It is audited as `session_publish`.
-- **Refusals, all before anything is filed.** 403 when the feature is off (the file is not read), or for a caller who is not the creator; 409 for a symlinked `.hive`, `.hive/outbound` or request file; 400 for an invalid name, a missing request or a malformed or over-cap request; 501 when the session runtime cannot read requests.
+- **Refusals, all before anything is filed.** 403 when the feature is off (the file is not read), or for a caller who is not the creator; 409 for a symlinked `.hive`, `.hive/outbound` or request file; 400 for an invalid name, a missing request or a malformed or over-cap request; 501 when the session runtime cannot read requests; 503 when it cannot push the session's branch.
 
-Answers 201 `{ok, publish: {repo, rfc, children}}` like `/publish`, and 502 with what was filed when a GitHub write fails.
+Answers 201 `{ok, publish: {repo, push: {branch, commit}, rfc, children}}` like `/publish`, and 502 with what was filed when the push or a GitHub write fails.
 
 ## Limits
 
