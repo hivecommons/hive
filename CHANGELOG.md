@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.465.0)
+
+### Added
+
+- Fork PRs no longer wait for a person at two structural gates: Hive applies `ok-to-test` once per head after a short soak on a non-draft, non-held, non-bot fork PR, and it re-homes a fork PR whose only failing check is `native-queue-policy`'s fork-head refusal onto a same-repository branch with the contributor's commits and sign-off preserved. Both default on, both honour the write-back gate, and `auto_merge.fork_prs.*` (plus `HIVE_FORK_PR_AUTOMATION=0`) controls or kills them. (On v6 only the `ok-to-test` half is carried; v6 never re-homes a fork PR into the base repository.)
+
+### Fixed
+
+- A self-report whose upstream write fails is now retried with exponential backoff (1m up to 30m, never given up) instead of on every governor cycle, and a delivery failure caused by a briefly unreachable hub or report repo stays in local logs instead of filing a fleet-wide issue: the constant `fleet report: upstream write failed` message is no longer keyed alone across every pending report, and a non-transient failure (the hub rejects the credential or answers 4xx) is reported under the new `selfreport_upstream_write_failed` class rather than `unclassified_error_repeated` ([#21807](https://github.com/hivecommons/hive/issues/21807)).
+- A claude agent whose pack backend is copilot no longer has its model override rewritten to the Copilot spelling (`claude-sonnet-5.5`) on every hive restart. The boot replay now restores the backend override before the model override, a model set on the claude backend is stored in the Claude CLI's spelling (`claude-sonnet-5-5`), and a backend switch re-spells the stored model for the new backend, so the dashboard no longer shows a "not valid for claude" warning.
+
+## 2026-12-06 (v5.464.0)
+
+### Added
+
+- Hive now satisfies Prow's merge gate on its own green PRs instead of waiting for an operator to add `lgtm` and `approved` by hand. After a soak (`governor.merge_gate_self_satisfy_soak`, default 15m) a new pass in the auto-merge sweep labels a PR that is open, non-draft, on the default branch, conflict-free (`mergeable: true`, not dirty/behind/unknown), green on every required check, and authored by `author/hive` or `role/trusted`; it never merges, so Tide still runs its presubmits and performs the merge. Contributor and newcomer PRs, `do-not-merge/*`/`hold`/`needs-human`/045/085/`conflicts-with-open-pr`/WIP PRs, ADOPTERS changes and `llm-d` repositories are left for a person, the write is gated as the new `self_satisfy_approval` write-back kind, and `governor.merge_gate_self_satisfy_enabled: false` or a soak of 0 turns the pass off.
+
+### Fixed
+
+- The hive no longer re-authors and closes its own PR when the fixer's attempts run out while the PR is only waiting on a person's decision (requires_human, a decision question, or a needs-decision label); it parks at 085 for the decision instead. Before closing an exhausted PR as superseded, the hive now checks that the fresh PR could be opened (no other principal holds the issue's claim) and leaves the old PR open otherwise ([#21806](https://github.com/hivecommons/hive/issues/21806)).
+
 ## 2026-12-06 (v6.92.0)
 
 ### Added
