@@ -361,7 +361,7 @@ func (c *Controller) observe(obs Observation) Decision {
 	}
 	if obs.BoostToMax {
 		c.downStreak = 0
-		if name, ok := c.highestDraining(obs.Reviewers); ok {
+		if name, ok := c.highestDraining(obs.Reviewers); ok && serving < max {
 			delete(c.draining, name)
 			c.lastAction = obs.Now
 			c.target = serving + 1
@@ -390,7 +390,7 @@ func (c *Controller) observe(obs Observation) Decision {
 	reason := c.reason()
 	if behind && c.upStreak >= c.cfg.EffectiveScaleUpCycles() {
 		// Demand came back while a reviewer was draining: keep it.
-		if name, ok := c.highestDraining(obs.Reviewers); ok {
+		if name, ok := c.highestDraining(obs.Reviewers); ok && serving < max {
 			delete(c.draining, name)
 			c.upStreak = 0
 			c.lastAction = obs.Now

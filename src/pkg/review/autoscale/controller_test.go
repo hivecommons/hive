@@ -543,6 +543,28 @@ func TestLoweredMaxDrainsSurplusDespiteBacklog(t *testing.T) {
 	}
 }
 
+func TestNoUndrainWhileServingAtOrAboveMax(t *testing.T) {
+	c := New(testCfg(), "reviewer")
+	rs := reviewers(3)
+	drive(c, 0, 1, rs, 1, nil)
+	lowered := testCfg()
+	lowered.Max = 1
+	c.Reconfigure(lowered, "reviewer")
+	if d := drive(c, 10, 1, rs, 1, nil); d.Action != ActionDrain {
+		t.Fatalf("drain: %+v", d)
+	}
+	// Boost must not revive the drained replica while serving (2) > max (1).
+	d := drive(c, 11, 1, rs, 1, func(o *Observation) { o.BoostToMax = true })
+	if d.Action == ActionUndrain {
+		t.Fatalf("boost undrained above max: %+v", d)
+	}
+	// Behind must not either.
+	d = drive(c, 12, 5, rs, 50, nil)
+	if d.Action == ActionUndrain {
+		t.Fatalf("behind undrained above max: %+v", d)
+	}
+}
+
 func TestScaleDownWithSmallBacklogWhenNotBehind(t *testing.T) {
 	c := New(testCfg(), "reviewer")
 	// backlog 2 <= target 2 * (3-1): the other replicas can hold it.
