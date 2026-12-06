@@ -2119,6 +2119,11 @@ contribute-hive backend="" mode="docker": check-version
         copilot)
           if [ -d "${HOME}/.copilot" ]; then
             stage_copy "${HOME}/.copilot" ".copilot"
+            # The MCP writer lock and its binding name the HOST directory and
+            # lock inodes. Copied into the container they never match, so Copilot
+            # rejects the lock and MCP never starts (#21895). Copilot recreates
+            # both on launch.
+            rm -f "${CLI_STAGE}/.copilot/.mcp-writer.binding" "${CLI_STAGE}/.copilot/.mcp-writer.lock"
             CLI_MOUNTS="-v ${CLI_STAGE}/.copilot:/home/dev/.copilot${VOLSUF}"
           fi
           ;;
