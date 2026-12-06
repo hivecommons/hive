@@ -69,7 +69,9 @@
 # `systemctl restart hive.service` (rootful), with the mode taken from the
 # host exactly as for upgrades; nothing in the request reaches that argv. The
 # staleness budget, move-before-result and real-directory rules are the same
-# ones every upgrade request goes through.
+# ones every upgrade request goes through. The result of a dashboard restart
+# (hive-restart-*.json) is also published beside the request directory's
+# pending files so the container can show it.
 #
 # COMMANDS
 #
@@ -262,6 +264,44 @@ write_result() {
   ( set -o noclobber; printf '%s\n' "$result" > "$path" ) 2>/dev/null
 }
 
+# The regular files directly in a directory whose names match a glob, as
+# NUL-terminated paths ordered by mtime: pass -n for oldest first, -rn for
+# newest first. NUL rather than newline, so every name comes back as exactly
+# the one path find printed.
+files_by_mtime() {
+  local dir="$1" glob="$2" order="$3" line
+  while IFS= read -r -d '' line; do
+    printf '%s\0' "${line#* }"
+  done < <(find "$dir" -maxdepth 1 -type f -name "$glob" -printf '%T@ %p\0' 2>/dev/null | sort -z "$order")
+}
+
+# done/ and failed/ are 0700, so the container cannot read a result there. For
+# a dashboard restart request only, a copy of the result is also published in
+# the request directory as <request>.json.result, which the path unit's *.json
+# glob does not match. It is written under an unguessable temporary name in the
+# request directory itself (never through an archive directory) and renamed
+# into place: rename(2) replaces whatever sits at the final name, never
+# follows it.
+publish_restart_result() {
+  local base="$1" result="$2" tmp count=0 entry
+  case "$base" in
+    hive-restart-*.json) ;;
+    *) return 0 ;;
+  esac
+  tmp="$(mktemp -u "${REQUEST_DIR}/.publish-XXXXXXXXXXXX" 2>/dev/null)" || tmp=""
+  if [ -z "$tmp" ] || ! ( umask 022; write_result "$tmp" "$result" ) \
+     || ! mv -fT "$tmp" "${REQUEST_DIR}/${base}.result" 2>/dev/null; then
+    [ -n "$tmp" ] && rm -f "$tmp" 2>/dev/null
+    warn "could not publish the result of $(printable "$base") for the dashboard"
+    return 0
+  fi
+  while IFS= read -r -d '' entry; do
+    count=$(( count + 1 ))
+    [ "$count" -gt "$ARCHIVE_KEEP" ] && rm -f "$entry" 2>/dev/null
+  done < <(files_by_mtime "$REQUEST_DIR" 'hive-restart-*.json.result' -rn)
+  return 0
+}
+
 # Archive, then record. In this order: the file leaves the watched directory
 # before any result is written, so hive-upgrade.path cannot re-trigger on a
 # request that has already been handled.
@@ -283,6 +323,7 @@ archive_request() {
   if [ ! -e "$dest" ] && [ ! -L "$dest" ] && mv -f "$file" "$dest" 2>/dev/null; then
     write_result "${dest}.result" "$result" \
       || warn "could not record the result for $(basename "$dest"); something already occupied ${dest}.result"
+    publish_restart_result "$base" "$result"
   else
     # If it cannot be moved it must at least not be replayed.
     rm -f "$file" 2>/dev/null
@@ -294,11 +335,10 @@ prune_archive() {
   local dir="$1" entry count=0
   [ -d "$dir" ] || return 0
   # Newest first; everything past the keep budget goes, result file included.
-  while IFS= read -r entry; do
+  while IFS= read -r -d '' entry; do
     count=$(( count + 1 ))
     [ "$count" -gt "$ARCHIVE_KEEP" ] && rm -f "$entry" "${entry}.result" 2>/dev/null
-  done < <(find "$dir" -maxdepth 1 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null \
-             | sort -rn | cut -d' ' -f2-)
+  done < <(files_by_mtime "$dir" '*.json' -rn)
 }
 
 # A request is a restart request when it asks for one anywhere in its body.
@@ -471,12 +511,11 @@ cmd_apply() {
   local rc=0 handled=0 file
   # Oldest first: requests are applied in the order they were made, so a
   # double-click lands on the newer ref last rather than first.
-  while IFS= read -r file; do
+  while IFS= read -r -d '' file; do
     [ -n "$file" ] || continue
     handled=$(( handled + 1 ))
     apply_one "$file" || rc="$EX_CONFIG"
-  done < <(find "$REQUEST_DIR" -maxdepth 1 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null \
-             | sort -n | cut -d' ' -f2-)
+  done < <(files_by_mtime "$REQUEST_DIR" '*.json' -n)
 
   say ""
   if [ "$handled" -eq 0 ]; then
@@ -503,16 +542,18 @@ cmd_status() {
   pending="$(find "$REQUEST_DIR" -maxdepth 1 -type f -name '*.json' 2>/dev/null | wc -l)"
   say "  pending: ${pending}"
 
-  local dir entry
+  local dir entry shown
   for dir in "$DONE_DIR" "$FAILED_DIR"; do
     [ -d "$dir" ] || continue
     say ""
     say "  $(basename "$dir")/ (newest first)"
-    while IFS= read -r entry; do
+    shown=0
+    while IFS= read -r -d '' entry; do
       [ -n "$entry" ] || continue
-      printf '        %s  %s\n' "$(basename "$entry")" "$(cat "${entry}.result" 2>/dev/null)"
-    done < <(find "$dir" -maxdepth 1 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null \
-               | sort -rn | cut -d' ' -f2- | head -n5)
+      shown=$(( shown + 1 ))
+      [ "$shown" -gt 5 ] && break
+      printf '        %s  %s\n' "$(printable "$(basename "$entry")")" "$(printable "$(cat "${entry}.result" 2>/dev/null)")"
+    done < <(files_by_mtime "$dir" '*.json' -rn)
   done
   return 0
 }

@@ -39285,6 +39285,62 @@
       }
     },
     "/api/self-restart": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Report whether the dashboard can restart this hive",
+        "description": "Read-only state behind the Version panel's Restart hive button. On Kubernetes it runs the dry-run RBAC precheck. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Restart support, pending request and newest published host-bridge result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "runtime": {
+                      "type": "string"
+                    },
+                    "supported": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "command": {
+                      "type": "string"
+                    },
+                    "pending": {
+                      "type": "boolean"
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "request": {
+                          "type": "string"
+                        },
+                        "result": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "500": {
+            "description": "Config not loaded"
+          }
+        }
+      },
       "post": {
         "tags": [
           "System"
