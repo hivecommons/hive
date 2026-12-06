@@ -579,10 +579,11 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 	reposSeen := map[string]bool{}
 	var pending []issueStagePending
 	linkPaused := false
+	linkPauseReason := ""
 	linkSkipped := 0
 	defer func() {
 		if linkPaused && logger != nil {
-			logger.Info("issue stage labels: PR issue-link safeguard paused for this sweep; retrying next sweep", "skipped_pairs", linkSkipped)
+			logger.Info("issue stage labels: PR issue-link safeguard paused for this sweep; retrying next sweep", "reason", linkPauseReason, "skipped_pairs", linkSkipped)
 		}
 	}()
 	for _, in := range IssueStageInputs(result) {
@@ -684,7 +685,11 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			if linkPaused {
 				linkSkipped++
 			} else {
-				edited, commented, linkPaused = ensureIssueStagePRLink(ctx, client, in, store, key, logger)
+				var pauseReason string
+				edited, commented, linkPaused, pauseReason = ensureIssueStagePRLink(ctx, client, in, store, key, logger)
+				if linkPaused {
+					linkPauseReason = pauseReason
+				}
 			}
 			if edited {
 				res.PRBodiesEdited++
@@ -927,15 +932,15 @@ func handleMergedPRIssueStage(ctx context.Context, client *Client, in IssueStage
 	return true, commented
 }
 
-func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) (edited, commented, paused bool) {
+func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) (edited, commented, paused bool, pauseReason string) {
 	if client == nil || client.client == nil || in.Claim == nil || in.Claim.PRNumber <= 0 {
-		return false, false, false
+		return false, false, false, ""
 	}
 	// Older tests and payloads may carry only a PR number. Real claim rows
 	// include URL/repo/grade metadata; require at least one such field before
 	// spending a PR lookup.
 	if in.Claim.PRURL == "" && in.Claim.PRRepo == "" && in.Claim.PRAuthor == "" && !in.Claim.Closing && !in.Claim.Reference {
-		return false, false, false
+		return false, false, false, ""
 	}
 	claim := in.Claim
 	if claim.Reference && (in.DelegatesWork || in.Children != nil && in.Children.Open() > 0 || issueHasLabel(in.Labels, PartiallyAddressedLabel)) {
@@ -950,33 +955,30 @@ func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageIn
 		if isSearchRateLimit(err) {
 			// The client short-circuits locally while limited; every
 			// further pair would fail identically. Stop for this sweep.
-			return false, false, true
+			return false, false, true, "GitHub search rate limit"
 		}
 		var dnsErr *net.DNSError
 		if errors.As(err, &dnsErr) {
 			// DNS failure affects all GitHub lookups, not just this pair.
-			if logger != nil {
-				logger.Info("issue stage labels: PR issue-link safeguard DNS lookup failed", "error", err)
-			}
-			return false, false, true
+			return false, false, true, "DNS lookup failure"
 		}
 		if logger != nil {
 			logger.Warn("issue stage labels: PR issue-link safeguard failed", "repo", in.Repo, "issue", in.Number, "pr", in.Claim.PRNumber, "error", err)
 		}
-		return false, false, false
+		return false, false, false, ""
 	}
 	if link.EditedBody {
 		if logger != nil {
 			logger.Info("issue stage labels: appended closing keyword to Hive-authored PR body for GitHub issue link", "repo", in.Repo, "issue", in.Number, "pr", in.Claim.PRNumber, "base", link.Base)
 		}
-		return true, false, false
+		return true, false, false, ""
 	}
 	if strings.TrimSpace(link.StageComment) == "" {
-		return false, false, false
+		return false, false, false, ""
 	}
 	rec, ok := store.Get(key)
 	if !ok || rec.EntryCommented {
-		return false, false, false
+		return false, false, false, ""
 	}
 	if _, err := client.PostInformationalIssueNote(ctx, in.Repo, in.Number, prstatus.KeyIssuePRLink, link.StageComment, func(ctx context.Context) error {
 		return client.CreateIssueComment(ctx, in.Repo, in.Number, link.StageComment)
@@ -986,15 +988,15 @@ func ensureIssueStagePRLink(ctx context.Context, client *Client, in IssueStageIn
 			if logger != nil {
 				logger.Debug("issue stage labels: repository is archived and read-only, skipping PR link stage comment", "repo", in.Repo, "issue", in.Number)
 			}
-			return false, false, false
+			return false, false, false, ""
 		}
 		if logger != nil {
 			logger.Warn("issue stage labels: PR link stage comment failed", "repo", in.Repo, "issue", in.Number, "pr", in.Claim.PRNumber, "error", err)
 		}
-		return false, false, false
+		return false, false, false, ""
 	}
 	store.MarkEntryCommented(key, "")
-	return false, true, false
+	return false, true, false, ""
 }
 
 // ensureStageLabelFamily provisions (or recolours) the stage/author label
