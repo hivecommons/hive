@@ -1296,6 +1296,17 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 	case trackerNumberAdopted:
 		return cardBand(cardBandWorking, cardStageCode(stage, "adopted"), "The hive adopted it and is finishing it.")
 	case trackerNumberNeedsDecision, trackerNumberReadyForHuman:
+		// A contributor's 090 PR the stage keeps for its author tier while
+		// a required check the base is known to require is red (or it
+		// conflicts): no merge rule claims it, since GitHub refuses the
+		// merge, so it waits on its author as a hand merge GitHub refuses
+		// does (ownership_hand_merge_blocked.go), never on No rule matched
+		// (hivecommons/hive#21753).
+		if stage == trackerNumberReadyForHuman && kind != cardAuthorHive {
+			if cause := handMergeBlockedCause(pr); cause != "" {
+				return cardBand(cardBandAuthorUpdate, cardStageCode(stage, "not_mergeable"), "Not mergeable: "+cause+"; it waits until its author updates the PR.")
+			}
+		}
 		reason := fmt.Sprintf("At stage %03d, but the hive did not put it in your turn.", stage)
 		if row.suppressedStage != "" {
 			reason += " The hive holds it at " + row.suppressedStage + "; the write-back gate kept the label off GitHub."
