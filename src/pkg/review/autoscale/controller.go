@@ -88,10 +88,13 @@ type Reviewer struct {
 // no cgroup limits could be read, which disables the resource guard rather
 // than blocking (a dev laptop has no cgroup, a pod always does).
 type Resources struct {
-	Known       bool
-	CPULimit    float64
-	CPUUsed     float64
-	MemLimitMB  int
+	Known      bool
+	CPULimit   float64
+	CPUUsed    float64
+	MemLimitMB int
+	// MemUsedMB is non-reclaimable resident memory: anonymous pages plus
+	// kernel stack and slab. Reclaimable page cache is excluded so a large
+	// on-disk cache does not read as memory pressure.
 	MemUsedMB   int
 	MemLimitSet bool
 }
@@ -501,6 +504,9 @@ func (c *Controller) scaleUpGuard(obs Observation, active, serving, max int) str
 		if obs.Resources.CPULimit > 0 && obs.Resources.FreeCPU() < c.cfg.EffectiveCPUPerReplica() {
 			return GuardCPU
 		}
+		// MemUsedMB is the probe's non-reclaimable resident set (anon plus
+		// kernel stack and slab), not memory.current, so reclaimable page
+		// cache never blocks a scale-up.
 		if obs.Resources.FreeMemMB() < c.cfg.EffectiveMemPerReplicaMB() {
 			return GuardMemory
 		}
