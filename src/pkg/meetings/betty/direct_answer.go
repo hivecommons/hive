@@ -287,6 +287,21 @@ func directUnits(text string) (Answer, bool) {
 	return Answer{Answer: fmt.Sprintf("%s %s is %s %s.", trimNum(v), from, trimNum(out), to), Confidence: 1, Topic: "a conversion"}, true
 }
 
+// directLiveSource reports whether a snippet is a direct source's answer to a
+// computable question (live weather, a distance). Those answers are the
+// question's context: a local knowledge or code-map hit that merely mentions
+// "weather" must never crowd the forecast out of the prompt (the live
+// "weather in Albany" turn logged the direct answer but reached the model
+// with only code-map lines, so it said the web search found nothing).
+func directLiveSource(source string) bool {
+	switch source {
+	case SourceOpenMeteo, SourceNWS, SourceDistance,
+		WeatherNeedsPlaceSource, WeatherUnavailableSource, WeatherAmbiguousSource:
+		return true
+	}
+	return false
+}
+
 // compactSnippets bounds the context handed to the model: duplicate text is
 // dropped, each snippet is trimmed to its useful length and the whole
 // context to a named cap. A long prompt is prefill the voice answer pays
@@ -298,6 +313,10 @@ func compactSnippets(snips []Snippet) []Snippet {
 	out := make([]Snippet, 0, min(len(snips), maxPromptSnippets))
 	seen := map[string]bool{}
 	total := 0
+	// full reports whether one more snippet of n runes cannot fit.
+	full := func(n int) bool {
+		return len(out) >= maxPromptSnippets || (len(out) > 0 && total+n > maxPromptContextRunes)
+	}
 	for _, s := range snips {
 		key := strings.ToLower(strings.Join(strings.Fields(s.Title+" "+s.Text), " "))
 		if key == "" || seen[key] {
@@ -306,17 +325,40 @@ func compactSnippets(snips []Snippet) []Snippet {
 		seen[key] = true
 		t := clip(s.Text, maxSnippetPromptRunes)
 		n := len([]rune(s.Title)) + len([]rune(t))
-		if len(out) > 0 && total+n > maxPromptContextRunes {
-			continue
+		s.Text = t
+		if full(n) {
+			if !directLiveSource(s.Source) {
+				continue
+			}
+			// Keep the direct answer: drop the last snippet that is not
+			// one until it fits.
+			for full(n) {
+				i := lastNonDirect(out)
+				if i < 0 {
+					break
+				}
+				total -= len([]rune(out[i].Title)) + len([]rune(out[i].Text))
+				out = append(out[:i], out[i+1:]...)
+			}
+			if full(n) {
+				continue
+			}
 		}
 		total += n
-		s.Text = t
 		out = append(out, s)
-		if len(out) == maxPromptSnippets {
-			break
-		}
 	}
 	return out
+}
+
+// lastNonDirect is the index of the last snippet that is not a direct
+// source's answer, or -1 when every snippet is one.
+func lastNonDirect(snips []Snippet) int {
+	for i := len(snips) - 1; i >= 0; i-- {
+		if !directLiveSource(snips[i].Source) {
+			return i
+		}
+	}
+	return -1
 }
 
 // Prompt bounds for a spoken answer.

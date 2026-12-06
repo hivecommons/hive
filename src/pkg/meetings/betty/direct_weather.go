@@ -24,6 +24,14 @@ const WeatherNeedsPlaceSource = "weather needs a place"
 // question named a place but no live conditions could be read for it.
 const WeatherUnavailableSource = "weather unavailable"
 
+// WeatherAmbiguousSource is the Snippet.Source of the note that a weather
+// question named a place several far-apart cities share.
+const WeatherAmbiguousSource = "weather needs a place choice"
+
+// weatherAmbiguousMiles is how far apart two cities of the same name must be
+// for Betty to ask which one is meant instead of answering for one of them.
+const weatherAmbiguousMiles = 100.0
+
 // unavailableSnippet tells the model live weather could not be read, so it
 // states no temperature and does not start research.
 func unavailableSnippet() Snippet {
@@ -430,6 +438,15 @@ func needsPlaceSnippet() Snippet {
 			"The answer is to ask which city or town they mean. Nothing here needs research."}
 }
 
+// ambiguousPlaceSnippet tells the model the place is shared by cities too far
+// apart to answer for one of them: she asks which one instead of picking one
+// silently.
+func ambiguousPlaceSnippet(a, b geocodeResult) Snippet {
+	return Snippet{Source: WeatherAmbiguousSource, Title: "Which " + clip(stripHTML(a.Name), maxSnippetRunes) + "?",
+		Text: "The question names a place several cities share, and they are far apart: " + placeLabel(a) + " and " + placeLabel(b) +
+			". The answer is one short question asking which one they mean, naming those two places. Nothing here needs research."}
+}
+
 // weatherCodes are the WMO weather interpretation codes Open-Meteo returns.
 var weatherCodes = map[int]string{
 	0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast",
@@ -637,25 +654,52 @@ func splitRegion(place string) (name, region string) {
 // small place with a common name ("Carmel") is not hidden behind a bigger one.
 const geocodeCandidates = "10"
 
+// geocodePick is a resolved place and the other cities of the same name the
+// geocoder returned in another state or country.
+type geocodePick struct {
+	Result geocodeResult
+	Others []geocodeResult
+}
+
 // geocode finds a place. A trailing US state is split off and used to pick
 // among the matches ("carmel new york" is Carmel in New York, not Carmel in
 // Indiana); when the whole name finds nothing, trailing words are dropped
 // one at a time. A named state that no match carries is a miss, never a
 // different place's weather.
 func (d DirectRetriever) geocode(ctx context.Context, place string) (geocodeResult, bool) {
+	pick, ok := d.geocodePick(ctx, place)
+	return pick.Result, ok
+}
+
+// geocodePick is geocode with the other same-name matches kept, so a weather
+// answer can ask which city is meant instead of silently using the first.
+func (d DirectRetriever) geocodePick(ctx context.Context, place string) (geocodePick, bool) {
 	name, region := splitRegion(place)
-	search := func(name string) (geocodeResult, bool) {
+	search := func(name string) (geocodePick, bool) {
 		var g geocodeResponse
 		u := base(d.GeocodeURL, defaultGeocodeURL) + "/v1/search?count=" + geocodeCandidates + "&language=en&format=json&name=" + url.QueryEscape(name)
 		if !d.getJSON(ctx, u, &g) {
-			return geocodeResult{}, false
+			return geocodePick{}, false
 		}
+		var matches []geocodeResult
 		for _, r := range g.Results {
 			if region == "" || strings.EqualFold(r.Admin1, region) {
-				return r, true
+				matches = append(matches, r)
 			}
 		}
-		return geocodeResult{}, false
+		if len(matches) == 0 {
+			return geocodePick{}, false
+		}
+		pick := geocodePick{Result: matches[0]}
+		for _, r := range matches[1:] {
+			// Only a same-name city elsewhere is a real choice: a second
+			// entry in the same state is the same place.
+			if strings.EqualFold(r.Name, pick.Result.Name) &&
+				!(strings.EqualFold(r.Admin1, pick.Result.Admin1) && strings.EqualFold(r.Country, pick.Result.Country)) {
+				pick.Others = append(pick.Others, r)
+			}
+		}
+		return pick, true
 	}
 	orig := name
 	for name != "" && ctx.Err() == nil {
@@ -677,6 +721,17 @@ func (d DirectRetriever) geocode(ctx context.Context, place string) (geocodeResu
 			if r, ok := search(v); ok {
 				return r, true
 			}
+		}
+	}
+	return geocodePick{}, false
+}
+
+// farApartPlace is the first other city of the same name too far from the
+// chosen one for a silent pick to be safe.
+func (p geocodePick) farApartPlace() (geocodeResult, bool) {
+	for _, r := range p.Others {
+		if greatCircleMiles(p.Result.Latitude, p.Result.Longitude, r.Latitude, r.Longitude) > weatherAmbiguousMiles {
+			return r, true
 		}
 	}
 	return geocodeResult{}, false
@@ -813,9 +868,15 @@ func (d DirectRetriever) weather(ctx context.Context, place string) []Snippet {
 // weekend question is answered with the weekend's days from the window,
 // with the units spelled out (she says this aloud).
 func (d DirectRetriever) weatherForecast(ctx context.Context, place string, want weatherWindow) []Snippet {
-	at, ok := d.geocode(ctx, place)
+	picked, ok := d.geocodePick(ctx, place)
 	if !ok {
 		return nil
+	}
+	at := picked.Result
+	if other, far := picked.farApartPlace(); far {
+		// Several cities share the name and are far apart: ask which one
+		// rather than answer for the wrong Albany.
+		return []Snippet{ambiguousPlaceSnippet(at, other)}
 	}
 	var (
 		obs   nwsObservation
@@ -854,6 +915,11 @@ func (d DirectRetriever) weatherForecast(ctx context.Context, place string, want
 		}
 	}
 	var b strings.Builder
+	if len(picked.Others) > 0 {
+		// The name is shared, but the other cities are close: answer for
+		// this one and name it so the speaker can tell which was used.
+		b.WriteString("Weather for " + name + ". ")
+	}
 	source := SourceOpenMeteo
 	switch {
 	case haveO:
