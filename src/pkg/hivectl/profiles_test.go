@@ -147,6 +147,7 @@ func TestDefaultProfileStoreHonorsContributorConfigDir(t *testing.T) {
 
 func TestProjectProfileWritesOnlySelectedHiveAndModel(t *testing.T) {
 	base := NewProfileStore(t.TempDir())
+	writeEnv(t, base.dir, "HIVE_LITELLM_ENDPOINT='https://litellm.example:4000'\nHIVE_REGISTRATION_TOKEN=bluefin-token\nAGENT_BACKEND=claude\nAGENT_MODEL=opus\nUNRELATED_TOKEN=other-secret\n")
 	set := &ProfileSet{
 		Active: "bluefin",
 		Profiles: []Profile{
@@ -183,13 +184,14 @@ func TestProjectProfileWritesOnlySelectedHiveAndModel(t *testing.T) {
 		"CONTRIBUTOR_ID":          "hive-id",
 		"AGENT_BACKEND":           "copilot",
 		"AGENT_MODEL":             "sonnet",
+		"HIVE_LITELLM_ENDPOINT":   "'https://litellm.example:4000'",
 	} {
 		if got := env.value(key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
 	}
 	rendered := string(env.render())
-	if strings.Contains(rendered, "bluefin-token") || strings.Contains(rendered, "bluefin.example") {
+	if strings.Contains(rendered, "bluefin-token") || strings.Contains(rendered, "bluefin.example") || strings.Contains(rendered, "other-secret") {
 		t.Fatal("unselected hive credentials escaped into the instance projection")
 	}
 	for _, path := range []string{instance.Path(), instance.EnvPath()} {
@@ -212,6 +214,9 @@ func TestProjectProfileWritesOnlySelectedHiveAndModel(t *testing.T) {
 	if err := base.Save(set); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(base.EnvPath()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := base.ProjectProfile("hive"); err != nil {
 		t.Fatal(err)
 	}
@@ -221,6 +226,70 @@ func TestProjectProfileWritesOnlySelectedHiveAndModel(t *testing.T) {
 	}
 	if env.value("AGENT_BACKEND") != "" || env.value("AGENT_MODEL") != "" {
 		t.Fatalf("stale backend/model remained in projection: backend=%q model=%q", env.value("AGENT_BACKEND"), env.value("AGENT_MODEL"))
+	}
+	if env.value("HIVE_LITELLM_ENDPOINT") != "" {
+		t.Fatal("removed source LiteLLM endpoint remained in projection")
+	}
+}
+
+func TestProjectProfileRefreshesClaudeConfiguration(t *testing.T) {
+	base := NewProfileStore(t.TempDir())
+	if err := base.Save(&ProfileSet{Profiles: []Profile{{Name: "hive", Hub: "wss://hive.example/contribute", Backend: "claude"}}}); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(base.dir, "claude-config.json")
+	for _, contents := range []string{`{"hasCompletedOnboarding":true}`, `{"hasCompletedOnboarding":true,"theme":"dark"}`, ""} {
+		if contents == "" {
+			if err := os.Remove(source); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(source, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := base.ProjectProfile("hive")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "claude-config.json")
+		got, err := os.ReadFile(path)
+		if contents == "" {
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("removed source Claude config remained in projection: %v", err)
+			}
+			continue
+		}
+		if err != nil || string(got) != contents {
+			t.Fatalf("projected Claude config = %q, %v; want %q", got, err, contents)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("Claude config mode = %v, want 0600", info.Mode().Perm())
+		}
+	}
+}
+
+func TestProjectProfileRejectsDirectoryAliases(t *testing.T) {
+	for _, name := range []string{".", ".."} {
+		t.Run(name, func(t *testing.T) {
+			base := NewProfileStore(t.TempDir())
+			if err := base.Save(&ProfileSet{Profiles: []Profile{{Name: name, Hub: "wss://hive.example/contribute"}}}); err != nil {
+				t.Fatal(err)
+			}
+			writeEnv(t, base.dir, "HIVE_REGISTRATION_TOKEN=source-token\n")
+			if _, err := base.ProjectProfile(name); err == nil {
+				t.Fatal("directory alias accepted as an instance name")
+			}
+			env, err := readEnvFile(base.EnvPath())
+			if err != nil || env.value("HIVE_REGISTRATION_TOKEN") != "source-token" {
+				t.Fatalf("rejected instance changed the source environment: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(base.dir, "instances")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("rejected instance created a directory: %v", err)
+			}
+		})
 	}
 }
 

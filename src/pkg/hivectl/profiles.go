@@ -269,6 +269,13 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	if profile == nil {
 		return "", fmt.Errorf("%w: %q", ErrProfileNotFound, name)
 	}
+	if profile.Name == "." || profile.Name == ".." {
+		return "", fmt.Errorf("hive profile name %q cannot be used as an instance directory; rename the profile first", profile.Name)
+	}
+	sourceEnv, err := readEnvFile(s.EnvPath())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("read source backend configuration: %w", err)
+	}
 	projected := &ProfileSet{
 		Version:          ProfilesVersion,
 		Active:           profile.Name,
@@ -301,6 +308,13 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read isolated contributor environment: %w", err)
 	}
+	// Copy only the setup-owned provider setting, not the source Hive
+	// credentials or its backend/model overrides.
+	if sourceEnv != nil {
+		if endpoint := sourceEnv.value("HIVE_LITELLM_ENDPOINT"); endpoint != "" {
+			env.set("HIVE_LITELLM_ENDPOINT", endpoint)
+		}
+	}
 	if profile.Backend == "" {
 		env.unset("AGENT_BACKEND")
 	} else {
@@ -313,6 +327,20 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	}
 	if err := instance.writeFile(instance.EnvPath(), "contributor-*.env.tmp", env.render()); err != nil {
 		return "", fmt.Errorf("write isolated backend selection: %w", err)
+	}
+	claudePath := filepath.Join(dir, "claude-config.json")
+	claudeConfig, err := os.ReadFile(filepath.Join(s.dir, "claude-config.json"))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if err := os.Remove(claudePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("remove stale isolated Claude configuration: %w", err)
+		}
+	case err != nil:
+		return "", fmt.Errorf("read source Claude configuration: %w", err)
+	default:
+		if err := instance.writeFile(claudePath, "claude-config-*.json.tmp", claudeConfig); err != nil {
+			return "", fmt.Errorf("write isolated Claude configuration: %w", err)
+		}
 	}
 	return dir, nil
 }

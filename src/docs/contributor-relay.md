@@ -1106,7 +1106,10 @@ Use another terminal for management. These examples target only `bluefin`:
 Quitting the viewer does not stop the relay. Stop can interrupt current work;
 wait for it to finish first if you want to avoid that. Container instances are
 named `hive-contributor-<profile>`, and local instances use tmux session
-`hive-<profile>`.
+`hive-<profile>` with `_` encoded as `_5f` and `.` as `_2e` to avoid tmux
+target separators and name collisions. Use the original profile name in
+management commands. The names `.` and `..` cannot be used for instances;
+rename those source profiles first.
 
 **Always include the profile name when stopping one instance.** The legacy
 `just contribute-stop` without a name stops all contributor containers,
@@ -1117,7 +1120,8 @@ To change an instance's model, backend, credentials, or repository selection:
 stop that instance, update its source profile in `~/.config/hive/profiles.yml`
 (using the normal `hives` commands for supported profile operations), then run
 `just contribute-hive-instance <profile>` again. The launcher refreshes its
-private projection and GitHub auth copy. Other instances keep running.
+private projection, provider configuration, and GitHub auth copy. Other
+instances keep running.
 Stop an old profile name before renaming or removing it.
 
 Changing the active profile with ordinary `hivectl hives use` affects the
@@ -1132,9 +1136,12 @@ and are likewise replaced on its next launch.
 
 The source profiles stay in `~/.config/hive/profiles.yml`. Each instance gets
 `~/.config/hive/instances/<profile>/` containing its one-profile `profiles.yml`,
-generated `contributor.env`, and a copy of `gh-auth.env`. Other profiles' Hive
-tokens are not projected. Its PID, status, activity, audit, MCP, task, and
-task-token files use instance-specific paths. The directory is private
+generated `contributor.env`, and a copy of `gh-auth.env`. The projection also
+carries the base `HIVE_LITELLM_ENDPOINT` and, when present, `claude-config.json`
+saved by setup. Restarting refreshes these settings and removes stale copies
+if they have been removed from the base config. Other profiles' Hive tokens
+and unrelated environment keys are not projected. Its PID, status, activity,
+audit, MCP, task, and task-token files use instance-specific paths. The directory is private
 (`0700`), and the credential files are `0600`; they are not encrypted.
 Stopping an instance keeps its config and retained history. Never paste these
 credential files into an issue or attach them to a support request.

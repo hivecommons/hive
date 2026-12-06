@@ -1081,7 +1081,9 @@ hivectl hives hub remove commons                              # keep enrolled Hi
 `hivectl hives instance <name>` is a v6 local projection command, not a relay
 launcher. It prints the directory it creates or refreshes under
 `~/.config/hive/instances/<name>`, with only that profile's Hive credentials,
-backend, and model. Stop that instance before regenerating its configuration.
+backend, and model, plus the base LiteLLM endpoint and optional
+`claude-config.json` saved by setup. Stop that instance before regenerating
+its configuration.
 `just contribute-hive-instance <name>` also copies the base GitHub auth file
 and launches the relay. Management commands honor `HIVE_CONTRIBUTOR_CONFIG_DIR`
 to select an instance store; `--server` does not select one. See the

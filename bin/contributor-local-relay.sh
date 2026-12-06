@@ -19,6 +19,13 @@ hive_relay_pid_file() {
   printf '%s\n' "${HIVE_RELAY_PID_FILE:-${HIVE_CONTRIBUTOR_CONFIG_DIR:-${HOME}/.config/hive}/contributor-relay.pid}"
 }
 
+# Dots are tmux target separators; escape underscores first to avoid collisions
+# between names such as acme.prod and acme_2eprod.
+hive_instance_tmux_session() {
+  local name="${1//_/_5f}"
+  printf 'hive-%s\n' "${name//./_2e}"
+}
+
 # _hive_relay_pid_field FILE KEY prints one scalar field of the JSON record the
 # relay writes (writeRelayPidFile: one key per line). No jq dependency: the
 # record's shape is ours.

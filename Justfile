@@ -1357,7 +1357,7 @@ contribute-hive backend="" mode="docker": check-version
           ;;
       esac
       if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
-        TMUX_SESSION="hive-${HIVE_CONTRIBUTOR_INSTANCE}"
+        TMUX_SESSION="$(hive_instance_tmux_session "$HIVE_CONTRIBUTOR_INSTANCE")"
       else
         TMUX_SESSION="hive-${BACKEND}-$(head -c 2 /dev/urandom | od -An -tx1 | tr -d ' ')"
       fi
@@ -2763,13 +2763,13 @@ contribute-hive backend="" mode="docker": check-version
     fi
 
 # Start an isolated relay for one named hive profile. The profile's backend
-# and model are projected into a private config directory; optional backend
-# and mode arguments override those profile defaults.
+# and model are projected into a private config directory; the optional
+# arguments select a backend override and execution mode, not a model.
 contribute-hive-instance profile backend="" mode="docker":
     #!/usr/bin/env bash
     set -euo pipefail
     PROFILE="{{profile}}"
-    if [[ ! "$PROFILE" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+    if [[ ! "$PROFILE" =~ ^[A-Za-z0-9._-]{1,64}$ || "$PROFILE" == "." || "$PROFILE" == ".." ]]; then
       echo "ERROR: Invalid hive profile name '${PROFILE}'." >&2
       exit 1
     fi
@@ -2791,7 +2791,7 @@ contribute-status instance="":
     set -euo pipefail
     CONFIG_DIR="{{config_dir}}"
     if [[ -n "{{instance}}" ]]; then
-      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
         echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
         exit 1
       fi
@@ -2847,7 +2847,7 @@ contribute-watch instance="":
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ -n "{{instance}}" ]]; then
-      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
         echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
         exit 1
       fi
@@ -2859,7 +2859,7 @@ contribute-watch instance="":
 contribute-hive-instance-command instance *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+    if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
       echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
       exit 1
     fi
@@ -2931,7 +2931,7 @@ contribute-stop instance="":
     #!/usr/bin/env bash
     if [[ -n "{{instance}}" ]]; then
       set -euo pipefail
-      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
         echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
         exit 1
       fi

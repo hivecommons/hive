@@ -65,6 +65,21 @@ func writeFakeBin(t *testing.T, dir, name, body string) {
 	}
 }
 
+func TestInstanceTmuxSessionNamesAvoidTargetSeparatorsAndCollisions(t *testing.T) {
+	seen := map[string]string{}
+	for _, name := range []string{"bluefin", "acme.prod", "acme_prod", "acme_2eprod", "acme_5fprod"} {
+		out, code := runLocalRelayLib(t, "", `hive_instance_tmux_session "`+name+`"`)
+		session := strings.TrimSpace(out)
+		if code != 0 || !strings.HasPrefix(session, "hive-") || strings.ContainsAny(session, ".:") {
+			t.Fatalf("instance %q produced unusable session %q (exit %d)", name, session, code)
+		}
+		if previous, ok := seen[session]; ok {
+			t.Fatalf("instances %q and %q share session %q", previous, name, session)
+		}
+		seen[session] = name
+	}
+}
+
 func TestLocalSandboxPreflightFailsOnAppArmorRestrictedHost(t *testing.T) {
 	bin := t.TempDir()
 	argsLog := filepath.Join(bin, "bwrap.args")
