@@ -62,7 +62,7 @@ func (c *Client) recordVerifiedOpen(ctx context.Context, owner, repo string, num
 	if labelPresent(labels, VerifiedOpenLabel) {
 		return nil
 	}
-	if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{VerifiedOpenLabel}); err != nil {
+	if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{VerifiedOpenLabel}); err != nil { // writeback:solicited follows a maintainer's accepted un-park command
 		return fmt.Errorf("adding %s to %s/%s#%d: %w", VerifiedOpenLabel, owner, repo, number, err)
 	}
 	c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
