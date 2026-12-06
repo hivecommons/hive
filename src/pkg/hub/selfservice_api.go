@@ -276,8 +276,8 @@ type selfServiceHiveView struct {
 	Online bool `json:"online"`
 }
 
-// selfServiceKeySnippets are copy-paste deployment stubs that reference the
-// three variables a self-hosted spoke needs. The key is substituted ONCE into
+// selfServiceKeySnippets are copy-paste deployment stubs for a self-hosted
+// spoke. The heartbeat bearer and hub verification key are returned only in
 // the response; the templates themselves carry only the variable names.
 type selfServiceKeySnippets struct {
 	DockerCompose string `json:"docker_compose"`
@@ -288,7 +288,8 @@ type selfServiceKeySnippets struct {
 // selfServiceSpokeImage is the image the snippets reference.
 const selfServiceSpokeImage = "ghcr.io/hivecommons/hive:stable"
 
-func selfServiceSnippets(hubURL, hiveID, rawKey string) selfServiceKeySnippets {
+func (s *HubServer) selfServiceSnippets(hubURL, hiveID, rawKey string) selfServiceKeySnippets {
+	publicKey := ssoPublicKeyFromSeed(s.ssoSigningSeedForHive(hiveID, time.Now()))
 	compose := fmt.Sprintf(`services:
   hive:
     image: %s
@@ -296,8 +297,9 @@ func selfServiceSnippets(hubURL, hiveID, rawKey string) selfServiceKeySnippets {
       HIVE_HUB_URL: %q
       HIVE_ID: %q
       HIVE_HEARTBEAT_KEY: %q
-`, selfServiceSpokeImage, hubURL, hiveID, rawKey)
-	podman := fmt.Sprintf("podman run -d --name hive \\\n  -e HIVE_HUB_URL=%q \\\n  -e HIVE_ID=%q \\\n  -e HIVE_HEARTBEAT_KEY=%q \\\n  %s\n", hubURL, hiveID, rawKey, selfServiceSpokeImage)
+      HIVE_SSO_PUBLIC_KEY: %q
+`, selfServiceSpokeImage, hubURL, hiveID, rawKey, publicKey)
+	podman := fmt.Sprintf("podman run -d --name hive \\\n  -e HIVE_HUB_URL=%q \\\n  -e HIVE_ID=%q \\\n  -e HIVE_HEARTBEAT_KEY=%q \\\n  -e HIVE_SSO_PUBLIC_KEY=%q \\\n  %s\n", hubURL, hiveID, rawKey, publicKey, selfServiceSpokeImage)
 	k8s := fmt.Sprintf(`apiVersion: v1
 kind: Secret
 metadata:
@@ -307,7 +309,8 @@ stringData:
   HIVE_HUB_URL: %q
   HIVE_ID: %q
   HIVE_HEARTBEAT_KEY: %q
-`, hubURL, hiveID, rawKey)
+  HIVE_SSO_PUBLIC_KEY: %q
+`, hubURL, hiveID, rawKey, publicKey)
 	return selfServiceKeySnippets{DockerCompose: compose, Podman: podman, Kubernetes: k8s}
 }
 
@@ -502,7 +505,7 @@ func (s *HubServer) handleSelfServiceRegister(w http.ResponseWriter, r *http.Req
 		"hive":     selfServiceView(stored, false),
 		"key":      rawKey,
 		"hub_url":  hubURL,
-		"snippets": selfServiceSnippets(hubURL, stored.ID, rawKey),
+		"snippets": s.selfServiceSnippets(hubURL, stored.ID, rawKey),
 	})
 }
 
@@ -798,7 +801,7 @@ func (s *HubServer) handleSelfServiceRotate(w http.ResponseWriter, r *http.Reque
 		"key":      rawKey,
 		"hub_url":  hubURL,
 		"overlap":  policy.window.String(),
-		"snippets": selfServiceSnippets(hubURL, h.ID, rawKey),
+		"snippets": s.selfServiceSnippets(hubURL, h.ID, rawKey),
 	})
 }
 
