@@ -271,6 +271,19 @@ func TestProjectProfileRefreshesClaudeConfiguration(t *testing.T) {
 	}
 }
 
+func TestProjectProfileFailsOnUnreadableClaudeConfiguration(t *testing.T) {
+	base := NewProfileStore(t.TempDir())
+	if err := base.Save(&ProfileSet{Profiles: []Profile{{Name: "hive", Hub: "wss://hive.example/contribute"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(base.dir, "claude-config.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := base.ProjectProfile("hive"); err == nil || !strings.Contains(err.Error(), "read source Claude configuration") {
+		t.Fatalf("ProjectProfile error = %v, want source Claude configuration read failure", err)
+	}
+}
+
 func TestProjectProfileRejectsDirectoryAliases(t *testing.T) {
 	for _, name := range []string{".", ".."} {
 		t.Run(name, func(t *testing.T) {

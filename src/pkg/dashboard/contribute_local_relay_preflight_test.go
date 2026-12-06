@@ -318,7 +318,7 @@ func TestLocalRelayRecipesUseThePreflightAndStopHelpers(t *testing.T) {
 		t.Errorf("the sandbox preflight must run before the relay starts and readiness is printed (preflight=%d relay=%d ready=%d)", preflight, relayStart, ready)
 	}
 
-	start := strings.Index(src, "\ncontribute-stop:")
+	start := justRecipeStart(src, "contribute-stop")
 	if start < 0 {
 		t.Fatal("contribute-stop recipe not found in the Justfile")
 	}
