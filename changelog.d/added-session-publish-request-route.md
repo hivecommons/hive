@@ -1,0 +1,1 @@
+- Sessions: a new dashboard route, `POST /api/sessions/{id}/publish-request`, files the RFC and child issues a session handed over in `.hive/outbound`, for the session creator, behind the same checks as the publish route (#21786).

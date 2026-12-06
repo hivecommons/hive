@@ -49683,6 +49683,135 @@
         ]
       }
     },
+    "/api/sessions/{id}/publish-request": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "File the request a session handed over, hive-side (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true (the file is not read when off). Reads <cwd>/.hive/outbound/publish-NAME.json as the session's uid (a symlink anywhere on the path is refused with 409; the file is strictly decoded, so it cannot name a repository, branch or requester) and files its RFC and children exactly like POST /api/sessions/{id}/publish, behind the same boundary: a signed-in creator with a write role, the repository from the session record, the same caps, the repository pause and one publish at a time. Audited as session_publish. Answers 201 {ok, publish: {repo, rfc, children}}.",
+        "responses": {
+          "201": {
+            "description": "The RFC and every child were filed (or reused)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "publish": {
+                      "type": "object",
+                      "properties": {
+                        "repo": {
+                          "type": "string"
+                        },
+                        "rfc": {
+                          "type": "object",
+                          "properties": {
+                            "number": {
+                              "type": "integer"
+                            },
+                            "url": {
+                              "type": "string"
+                            },
+                            "existed": {
+                              "type": "boolean"
+                            },
+                            "linked": {
+                              "type": "boolean"
+                            },
+                            "link_error": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "children": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "number": {
+                                "type": "integer"
+                              },
+                              "url": {
+                                "type": "string"
+                              },
+                              "existed": {
+                                "type": "boolean"
+                              },
+                              "linked": {
+                                "type": "boolean"
+                              },
+                              "link_error": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, no name, a missing or invalid request file, or an issue over its caps"
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, a cross-site request, the read role, a caller who is not the session's creator, or a request naming another repository"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session has no workspace repository, the repository is paused, a publish is already running, or the outbound path is a symlink"
+          },
+          "415": {
+            "description": "The body is not declared application/json"
+          },
+          "501": {
+            "description": "The hive's session runtime cannot read a publish request"
+          },
+          "502": {
+            "description": "A GitHub write failed; body {ok:false, error, publish} lists what was filed before it"
+          },
+          "503": {
+            "description": "The hive has no GitHub client"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/sessions/{id}/resume": {
       "post": {
         "tags": [
