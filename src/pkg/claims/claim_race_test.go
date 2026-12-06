@@ -98,6 +98,61 @@ func TestClaimOnStartReplicaRace_OneStartedOneBacksOff(t *testing.T) {
 	}
 }
 
+// TestClaimOnStartOrList_TwoReplicasExactlyOneWins covers the claim-request
+// path where the request can arrive before the kick listing is recorded:
+// several replicas of one lane race on an unlisted issue, exactly one lists
+// and claims, and every loser is told the winner's name (never an empty
+// holder) so it can back off.
+func TestClaimOnStartOrList_TwoReplicasExactlyOneWins(t *testing.T) {
+	l, _ := newTestLedger(t, Hooks{})
+	agents := []string{"scanner-2", "scanner-4"}
+
+	var wg sync.WaitGroup
+	type outcome struct {
+		started bool
+		holder  string
+		err     error
+	}
+	got := make([]outcome, len(agents))
+	for i, agent := range agents {
+		wg.Add(1)
+		go func(i int, agent string) {
+			defer wg.Done()
+			res, started, err := l.ClaimOnStartOrList("o/r", 21860, agent, false)
+			got[i] = outcome{started: started, holder: res.Claim.Holder, err: err}
+		}(i, agent)
+	}
+	wg.Wait()
+
+	winners := 0
+	for i, o := range got {
+		if o.err != nil {
+			t.Fatalf("%s: %v", agents[i], o.err)
+		}
+		if o.started {
+			winners++
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("%d replicas won, want exactly 1: %+v", winners, got)
+	}
+	c, ok := l.Lookup("o/r", 21860)
+	if !ok {
+		t.Fatal("no ledger claim after the race")
+	}
+	for i, o := range got {
+		if o.started {
+			continue
+		}
+		if o.holder == "" {
+			t.Fatalf("loser %s was told no holder: %+v", agents[i], got)
+		}
+		if o.holder != c.Holder {
+			t.Fatalf("loser %s told holder %q, ledger holds %q", agents[i], o.holder, c.Holder)
+		}
+	}
+}
+
 // TestClaimOnStartStaleReplicaClaimCanBeTakenOver covers the sweep path: a
 // dead replica's claim lapses with its TTL, after which another replica (or a
 // restarted one) can be listed and claim the issue. The stale label itself is

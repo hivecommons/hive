@@ -666,43 +666,11 @@ func issueClaimCommit(ledger func() *claims.Ledger, org string) github.IssueClai
 			return true, "", nil
 		}
 		qualified := qualifyClaimRepo(org, repo)
-		res, started, err := l.ClaimOnStart(qualified, number, agent, false)
+		res, started, err := l.ClaimOnStartOrList(qualified, number, agent, false)
 		if err != nil {
 			return false, "", err
 		}
-		if !started {
-			// The agent's claim request can reach the hub before onDelivered
-			// has recorded the kick listing (the kick is delivered first).
-			// Treat an unheld, unlisted issue as this agent's to list and
-			// claim: MarkListed is serialised by the ledger, so of two
-			// replicas racing on the same snapshot exactly one lists, and
-			// the other sees the sibling's listing and backs off.
-			if c, held := l.Lookup(qualified, number); held {
-				return false, c.Holder, nil
-			}
-			if li, listed := l.Listed(qualified, number); listed {
-				return false, li.Holder, nil
-			}
-			if _, ok := l.MarkListed(qualified, number, agent); !ok {
-				if li, listed := l.Listed(qualified, number); listed {
-					return false, li.Holder, nil
-				}
-				return false, "", nil
-			}
-			res, started, err = l.ClaimOnStart(qualified, number, agent, false)
-			if err != nil {
-				// Keep the listing so a retry can claim; a transient gate
-				// failure is not evidence the agent may not work the issue.
-				return false, "", err
-			}
-			if !started || !res.Outcome.Changed() {
-				// Admission refused the claim: drop the listing this attempt
-				// just made so the issue is not withheld until its TTL.
-				l.Unlist(qualified, number, agent)
-				return false, res.Claim.Holder, nil
-			}
-		}
-		if res.Outcome.Changed() {
+		if started && res.Outcome.Changed() {
 			return true, "", nil
 		}
 		return false, res.Claim.Holder, nil

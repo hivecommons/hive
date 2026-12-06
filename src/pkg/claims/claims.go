@@ -1143,6 +1143,52 @@ func (l *Ledger) ClaimOnStart(repo string, issue int, agent string, prStarted bo
 	return res, true, err
 }
 
+// ClaimOnStartOrList is ClaimOnStart for a producer whose claim request can
+// arrive before the kick-delivery notification recorded the listing. When the
+// issue is neither live-claimed nor listed, it lists the issue to agent and
+// claims it; MarkListed is serialised by the ledger, so exactly one of several
+// racing replicas becomes the lister/claimer and every other replica observes
+// the winner's claim or listing and backs off (hivecommons/hive#21860).
+//
+// An attempt that listed the issue but was then refused by admission drops
+// the listing it made, so the issue is not withheld for the listing TTL. A
+// transient error leaves the listing in place for the caller's retry.
+func (l *Ledger) ClaimOnStartOrList(repo string, issue int, agent string, prStarted bool) (Result, bool, error) {
+	res, started, err := l.ClaimOnStart(repo, issue, agent, prStarted)
+	if err != nil || started {
+		return res, started, err
+	}
+	holderResult := func(holder string) (Result, bool, error) {
+		c := Claim{Repo: strings.TrimSpace(repo), Issue: issue, Holder: holder, Kind: KindAgent}
+		return Result{Outcome: OutcomeHeld, Claim: c, Previous: &c}, false, nil
+	}
+	if c, held := l.Lookup(repo, issue); held {
+		return holderResult(c.Holder)
+	}
+	if li, listed := l.Listed(repo, issue); listed {
+		return holderResult(li.Holder)
+	}
+	if _, ok := l.MarkListed(repo, issue, agent); !ok {
+		// The winner may already have claimed, which deletes its listing.
+		if c, held := l.Lookup(repo, issue); held {
+			return holderResult(c.Holder)
+		}
+		if li, listed := l.Listed(repo, issue); listed {
+			return holderResult(li.Holder)
+		}
+		return Result{}, false, nil
+	}
+	res, started, err = l.ClaimOnStart(repo, issue, agent, prStarted)
+	if err != nil {
+		return res, false, err
+	}
+	if !started || !res.Outcome.Changed() {
+		l.Unlist(repo, issue, agent)
+		return res, false, nil
+	}
+	return res, true, nil
+}
+
 // LastAttempt returns the most recent agent claim recorded on the issue, by
 // any agent, within AttemptRetention.
 func (l *Ledger) LastAttempt(repo string, issue int) (Attempt, bool) {

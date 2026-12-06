@@ -222,7 +222,7 @@ func removeSiblingReplicaLabels(ctx context.Context, client *Client, repo string
 	if len(debris) == 0 {
 		return nil
 	}
-	if err := client.RemoveLabelsFresh(ctx, repo, number, debris...); err != nil { // writeback:gated — the stage labeler it writes through consults the gate
+	if err := client.RemoveLabelsFresh(ctx, repo, number, debris...); err != nil { // writeback:gated - the stage labeler it writes through consults the gate
 		if logger != nil {
 			logger.Warn("claimed-by label: removing sibling replica label failed",
 				"repo", repo, "issue", number, "labels", debris, "error", err)
