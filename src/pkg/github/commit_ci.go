@@ -32,14 +32,6 @@ type requiredChecksForbiddenCache struct {
 
 var sharedRequiredChecksForbiddenCache = newRequiredChecksForbiddenCache()
 
-// sharedBranchNotProtectedCache remembers the protection endpoint's "Branch
-// not protected" 404, which GitHub bills, so a ruleset-only repository is not
-// asked again on every pass (hivecommons/hive#21580). Same TTL and env knob as
-// the forbidden cache. A branch_protection_rule webhook drops it early, but
-// that event is not in WebhookEvents, so a hook set up the documented way
-// never delivers it and newly added classic protection is seen after the TTL.
-var sharedBranchNotProtectedCache = newRequiredChecksForbiddenCache()
-
 func newRequiredChecksForbiddenCache() *requiredChecksForbiddenCache {
 	return &requiredChecksForbiddenCache{
 		entries: map[string]time.Time{},
@@ -421,19 +413,6 @@ func addRequiredStatusCheckContexts(v any, required map[string]bool) {
 	case string:
 		if strings.TrimSpace(x) != "" {
 			required[x] = true
-		}
-	}
-}
-
-// invalidateRepo drops every client's and branch's entry for fullName
-// (owner/repo): a protection rule can name a pattern, not one branch.
-func (c *requiredChecksForbiddenCache) invalidateRepo(fullName string) {
-	marker := ":" + strings.ToLower(strings.TrimSpace(fullName)) + "#"
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for key := range c.entries {
-		if strings.Contains(key, marker) {
-			delete(c.entries, key)
 		}
 	}
 }
