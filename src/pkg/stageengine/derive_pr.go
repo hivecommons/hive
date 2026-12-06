@@ -306,6 +306,16 @@ func passDecision(verdict stageVerdict, role stagelabels.Role, obs stageObservat
 	if !verdict.Terminal && pass.Reauthoring > 0 && verdict.Stage == FixingStage(obs) {
 		obs.Reason = stagelabels.ReauthoringReason(pass.Reauthoring)
 	}
+	if !verdict.Terminal && pass.HumanDecisionBlocked && verdict.Stage == FixingStage(obs) {
+		// The fixer's spent attempts were on a PR already waiting on a
+		// person's decision: they do not count, so the PR parks at 085 for
+		// the decision instead of being re-authored or closed as
+		// superseded (hivecommons/hive#21806).
+		verdict.Stage = stagelabels.NeedsDecision
+		verdict.Rank = stageRankOwned
+		obs.Reason = StageReasonDecisionRequested
+		human = &stagelabels.Route{Stage: stagelabels.NeedsDecision}
+	}
 	if !verdict.Terminal && pass.FixerExhausted > 0 && pass.Reauthoring == 0 && verdict.Stage == FixingStage(obs) {
 		verdict.Stage = stagelabels.NeedsDecision
 		verdict.Rank = stageRankOwned
