@@ -84,6 +84,13 @@ const unparkNoticeMarker = "<!-- hive:unpark-notice:9879 -->"
 // whose answer is already on the timeline is never acted on twice.
 const unparkReplyMarkerPrefix = "<!-- hive:unpark-reply:9879 id="
 
+// The opening words of the two replies that accept an approval or decision.
+// Verified close reads them back (isUnparkAcceptedReply).
+const (
+	unparkAcceptedReplyLead            = "Un-parked by @"
+	unparkLabelDrivenAcceptedReplyLead = "Approved by @"
+)
+
 // unparkCommandScanWindow bounds how far back a command is honoured. A reply
 // the hive could not see for a week is stale enough that the maintainer will
 // have moved on, and the window also stops a first rollout from replaying
@@ -847,7 +854,7 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 
 func renderUnparkLabelDrivenAcceptedReply(actor, decision string, removed, kept []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Approved by @%s. Decision: %s\n\n`%s` is applied", actor, decision, HumanAckLabel)
+	fmt.Fprintf(&b, unparkLabelDrivenAcceptedReplyLead+"%s. Decision: %s\n\n`%s` is applied", actor, decision, HumanAckLabel)
 	if len(removed) > 0 {
 		fmt.Fprintf(&b, " and Hive's own %s removed", quoteLabels(removed))
 	}
@@ -1299,7 +1306,7 @@ const unparkLabelDrivenReply = "This repository is label-driven: Hive leaves `ne
 
 func renderUnparkAcceptedReply(actor, decision string, needsHuman bool, outcome unparkNeedsHumanOutcome) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Un-parked by @%s. Decision: %s\n\n`%s` is cleared when present and `%s` is applied; any `hold` label is left exactly as it was.",
+	fmt.Fprintf(&b, unparkAcceptedReplyLead+"%s. Decision: %s\n\n`%s` is cleared when present and `%s` is applied; any `hold` label is left exactly as it was.",
 		actor, decision, NeedsDecisionStageLabel, HumanAckLabel)
 	switch {
 	case !needsHuman:

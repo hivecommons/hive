@@ -71,24 +71,57 @@ func TestSweepLabelDrivenDecisionKeepsPersonsDoneVerdictLabel(t *testing.T) {
 	}
 }
 
-// A complete verdict older than the maintainer's command must not close the
-// issue now that it carries hive/verified-open.
-func TestVerifyCloseIgnoresVerdictBeforeDecision(t *testing.T) {
+// A complete verdict older than an accepted command must not close the issue
+// now that it carries hive/verified-open. The hive's acceptance reply is the
+// record, so a prose `Decision:` counts too.
+func TestVerifyCloseIgnoresVerdictBeforeAcceptedDecision(t *testing.T) {
 	c, _ := laServer(t, nil)
-	events := []IssueEvent{
-		{Event: "commented", Actor: laHive, Body: "<!-- hive:verification verdict=complete prs=19172 -->"},
-		{Event: "commented", Actor: laWriter, Body: "/hive decision keep working on the redirect"},
+	verdict := IssueEvent{Event: "commented", Actor: laHive, Body: "<!-- hive:verification verdict=complete prs=19172 -->"}
+	marker := unparkReplyMarkerPrefix + "1 -->\n"
+	for name, reply := range map[string]string{
+		"sweep":        renderUnparkAcceptedReply(laWriter, "keep working", false, unparkNeedsHumanOutcome{}),
+		"label-driven": renderUnparkLabelDrivenAcceptedReply(laWriter, "keep working", nil, nil),
+	} {
+		events := []IssueEvent{
+			verdict,
+			{Event: "commented", Actor: laWriter, Body: "Decision: keep working on the redirect"},
+			{Event: "commented", Actor: laHive, ActorIsBot: true, Body: marker + reply},
+		}
+		var f verifyCloseFacts
+		c.verifyCloseTimelineFacts(events, "org/repo", &f)
+		if !f.NoVerdict || len(f.PRs) != 0 {
+			t.Fatalf("%s: expected the earlier verdict dropped, got %+v", name, f)
+		}
+		f = verifyCloseFacts{}
+		c.verifyCloseTimelineFacts(append(events, verdict), "org/repo", &f)
+		if f.NoVerdict || f.LatestVerdict != VerificationVerdictComplete || len(f.PRs) != 1 {
+			t.Fatalf("%s: expected the later verdict to count, got %+v", name, f)
+		}
 	}
-	var f verifyCloseFacts
-	c.verifyCloseTimelineFacts(events, "org/repo", &f)
-	if !f.NoVerdict || len(f.PRs) != 0 {
-		t.Fatalf("expected the earlier verdict dropped, got %+v", f)
-	}
+}
 
-	f = verifyCloseFacts{}
-	c.verifyCloseTimelineFacts(append(events, events[0]), "org/repo", &f)
-	if f.NoVerdict || f.LatestVerdict != VerificationVerdictComplete || len(f.PRs) != 1 {
-		t.Fatalf("expected the later verdict to count, got %+v", f)
+// A command the hive did not accept, a pasted acceptance reply, and the hive's
+// other replies leave the verdict standing.
+func TestVerifyCloseKeepsVerdictWithoutAcceptance(t *testing.T) {
+	c, _ := laServer(t, nil)
+	marker := unparkReplyMarkerPrefix + "1 -->\n"
+	accepted := marker + renderUnparkAcceptedReply(laReader, "keep working", false, unparkNeedsHumanOutcome{})
+	for name, ev := range map[string]IssueEvent{
+		"unauthorized command": {Actor: laReader, Body: "/hive decision keep working"},
+		"unauthorized approve": {Actor: laReader, Body: "/hive approve"},
+		"pasted reply":         {Actor: laReader, Body: accepted},
+		"label-driven refusal": {Actor: laHive, Body: marker + unparkLabelDrivenReply},
+		"prose hint":           {Actor: laHive, Body: marker + unparkProseHintReply},
+	} {
+		ev.Event = "commented"
+		var f verifyCloseFacts
+		c.verifyCloseTimelineFacts([]IssueEvent{
+			{Event: "commented", Actor: laHive, Body: "<!-- hive:verification verdict=complete prs=19172 -->"},
+			ev,
+		}, "org/repo", &f)
+		if f.NoVerdict || len(f.PRs) != 1 {
+			t.Fatalf("%s: expected the verdict kept, got %+v", name, f)
+		}
 	}
 }
 

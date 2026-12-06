@@ -315,6 +315,13 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 	seen := map[ChildRef]bool{}
 	for _, ev := range events {
 		switch {
+		case ev.Event == "commented" && c.IsHiveAuthorLogin(ev.Actor) && isUnparkAcceptedReply(ev.Body):
+			// The hive accepted an approval or decision and sent the issue
+			// back to work, so earlier verdicts no longer stand
+			// (hivecommons/hive#21752). A later note counts again. A person's
+			// comment alone never does this: only the sweep checks permission.
+			verdicts, f.PRs, f.VerdictsDisagree = nil, nil, false
+			seen = map[ChildRef]bool{}
 		case ev.Event == "commented" && ev.Body != "" && c.IsHiveAuthorLogin(ev.Actor):
 			noteVerdicts := parseVerificationMarkers(ev.Body)
 			for _, v := range noteVerdicts {
@@ -333,12 +340,6 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 					}
 				}
 			}
-		case ev.Event == "commented" && !ev.ActorIsBot && isAcceptedWorkCommand(ev.Body):
-			// A person's `/hive approve` / `/hive decision` sent the issue
-			// back to work, so earlier verdicts no longer stand
-			// (hivecommons/hive#21752). A later note counts again.
-			verdicts, f.PRs, f.VerdictsDisagree = nil, nil, false
-			seen = map[ChildRef]bool{}
 		case ev.Event == "reopened" && !ev.ActorIsBot && ev.Actor != "":
 			f.ReopenedBy = ev.Actor
 		case ev.Event == "unlabeled" && strings.EqualFold(ev.Label, VerifyCloseLabel) && !ev.ActorIsBot && ev.Actor != "":
@@ -360,11 +361,16 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 	return linked
 }
 
-// isAcceptedWorkCommand reports whether a comment is `/hive approve` or
-// `/hive decision`.
-func isAcceptedWorkCommand(body string) bool {
-	command, ok := parseUnparkCommand(body)
-	return ok && (command.Kind == unparkCommandApprove || command.Kind == unparkCommandDecision)
+// isUnparkAcceptedReply reports whether a comment body is the hive's reply
+// accepting a maintainer's approval or decision. The caller checks that the
+// hive wrote it. Help, hint, refusal and `/fixed` replies do not match.
+func isUnparkAcceptedReply(body string) bool {
+	if !strings.HasPrefix(body, unparkReplyMarkerPrefix) {
+		return false
+	}
+	_, reply, ok := strings.Cut(body, "\n")
+	return ok && (strings.HasPrefix(reply, unparkAcceptedReplyLead) ||
+		strings.HasPrefix(reply, unparkLabelDrivenAcceptedReplyLead))
 }
 
 // verifyCloseEvidenceHash fingerprints the decision and the PR states so
