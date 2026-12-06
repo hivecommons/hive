@@ -1035,6 +1035,7 @@ Use the exact saved name from `list` in place of `acme`. The active Hive is mark
 | Your task | Next step |
 | --- | --- |
 | Add one Hive | `hivectl hives add acme --hub URL`; for an identity already registered elsewhere, use the [recovery tasks](#contributor-tasks-and-recovery). |
+| Run two Hives concurrently with different models (v6) | [Isolated relay setup and controls](contributor-relay.md#concurrent-isolated-relays); use one saved profile per instance. |
 | Pause new work without losing credentials | `hivectl hives disable acme`; later `enable acme`. Selecting a disabled profile does not re-enable it. |
 | Limit repositories | [Editing repository selections](#editing-repository-selections); saved consent is not proof of runtime enforcement on old relays. |
 | Review changes visually | `hivectl tui --hives` or `hivectl hives web`; stage changes, review the diff, then Apply. |
@@ -1053,6 +1054,7 @@ hivectl hives add acme --hub wss://acme.hive.hivecommons.dev/contribute
 hivectl hives reissue acme                                    # rotate a contributor token
 hivectl hives reissue acme --hub wss://acme.hive.hivecommons.dev/contribute
 hivectl hives use acme
+hivectl hives instance acme                                  # v6: refresh isolated config, do not launch
 hivectl hives export acme --out acme.hive-profile
 hivectl hives import acme.hive-profile --name acme-laptop
 hivectl hives session acme --label review
@@ -1075,6 +1077,16 @@ hivectl hives hub follow commons --mode current-and-future-repos # future enroll
 hivectl hives hub refresh commons --yes                        # refresh additions/removals
 hivectl hives hub remove commons                              # keep enrolled Hive profiles
 ```
+
+`hivectl hives instance <name>` is a v6 local projection command, not a relay
+launcher. It prints the directory it creates or refreshes under
+`~/.config/hive/instances/<name>`, with only that profile's Hive credentials,
+backend, and model. Stop that instance before regenerating its configuration.
+`just contribute-hive-instance <name>` also copies the base GitHub auth file
+and launches the relay. Management commands honor `HIVE_CONTRIBUTOR_CONFIG_DIR`
+to select an instance store; `--server` does not select one. See the
+[concurrent-relay guide](contributor-relay.md#concurrent-isolated-relays) for
+setup, scoped controls, restart behavior, and runtime limitations.
 
 #### Hub adoption and refresh reference
 
