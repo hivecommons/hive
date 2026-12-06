@@ -251,3 +251,53 @@ func TestPlanDispatchBelowProviderFloorStillReviewsMergeReadyStarvedAndAgeHeads(
 		t.Fatalf("held = %v, want only pending-CI PR 1 held by %q", held, autoscale.GuardProviderHeadroom)
 	}
 }
+
+// hivecommons/hive#21829: with review.spare_ci_pending withholding spare
+// slots, a pending-CI head gets no kick even though a reviewer is free; it is
+// reported apart from Waiting, since it waits on CI and not on a reviewer.
+func TestPlanDispatchWithholdCIPendingSpareLeavesTheFreeSlotIdle(t *testing.T) {
+	now := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	opts := DispatchOptions{
+		RequireApproval:        true,
+		FanOut:                 true,
+		CombinedPerspectives:   true,
+		MaxParallelReviews:     10,
+		ProjectOrg:             "acme",
+		Agents:                 []AgentCapability{reviewer("r1"), reviewer("r2"), reviewer("r3")},
+		WithholdCIPendingSpare: true,
+		Now:                    now,
+	}
+	pending := dispatchPRNum(1, "sha1")
+	pending.CIPending = true
+	// PR 3 is also CI-pending, but every perspective is already in flight:
+	// nothing is owed, so it is not reported as withheld.
+	inFlight := dispatchPRNum(3, "sha3")
+	inFlight.CIPending = true
+	var state DispatchState
+	for _, p := range DefaultPerspectives {
+		state.Pending = append(state.Pending, PendingReview{Repo: "acme/hive", Number: 3, HeadSHA: "sha3", Perspective: p, Agent: "r3", Dispatched: now.Add(-time.Minute)})
+	}
+	prs := []PullRequest{pending, dispatchPRNum(2, "sha2"), inFlight}
+
+	plan := PlanDispatch(prs, Artifact{}, state, opts)
+
+	if got := kickNumbers(plan); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("kicks = %v, want PR 2 only (pending-CI PR 1 withheld though r1 or r2 is free)", got)
+	}
+	if len(plan.SpareCIPendingHeld) != 1 || plan.SpareCIPendingHeld[0].Number != 1 || plan.SpareCIPendingHeld[0].HeadSHA != "sha1" || plan.SpareCIPendingHeld[0].Reason != SpareCIPendingSettingHold {
+		t.Fatalf("held = %+v, want PR 1 at sha1 only, held by the setting", plan.SpareCIPendingHeld)
+	}
+	if got := waitingNumbers(plan); len(got) != 0 {
+		t.Fatalf("waiting = %+v, want none: a withheld head is not waiting for a reviewer", plan.Waiting)
+	}
+
+	// Off (the default), the same cycle spends the spare slot on PR 1.
+	opts.WithholdCIPendingSpare = false
+	plan = PlanDispatch(prs, Artifact{}, state, opts)
+	if got := kickNumbers(plan); len(got) != 2 || got[0] != 2 || got[1] != 1 {
+		t.Fatalf("kicks = %v, want [2 1]", got)
+	}
+	if len(plan.SpareCIPendingHeld) != 0 {
+		t.Fatalf("held = %+v with the setting off", plan.SpareCIPendingHeld)
+	}
+}
