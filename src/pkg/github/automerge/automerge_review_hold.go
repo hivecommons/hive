@@ -6,6 +6,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 )
 
 // Skip reasons reported by the review-verdict gate (#12374).
@@ -71,10 +72,51 @@ func (c *Engine) reviewVerdictGate(ctx context.Context, displayRepo, owner, repo
 		if c.recordReviewHoldRelease != nil {
 			c.recordReviewHoldRelease(owner+"/"+repo, number, release)
 		}
+		c.recordReviewHoldReleaseDecision(displayRepo, owner, repo, number, pr.GetHead().GetSHA(), hold, release)
 		return "", nil
 	}
 	c.info("automerge sweep held PR for a person: review verdict", "repo", displayRepo, "pr", number, "verdict", hold.Verdict, "verdict_head", hold.HeadSHA, "current_head", pr.GetHead().GetSHA())
 	return reason, nil
+}
+
+// recordReviewHoldReleaseDecision records a trusted merger's `/hive approve`
+// reply that released hold as their approval of headSHA (Source decision,
+// Kind approve), the record a `/hive decision approve` leaves, so the review
+// gate (mergeReviewGate) and the stage route (foldRecordedDecision) read the
+// requires_human question on that head as answered, as they do for an
+// APPROVED review (hivecommons/hive#21785). Before, the reply released the
+// verdict hold only: the gate still held review-gate:requires-human and the
+// stage stayed at 085. Only a reply posted after the holding verdict on
+// headSHA itself counts, and an approving review needs no record (the gate
+// reads reviews directly). A decision recorded on the head after the reply
+// stands.
+func (c *Engine) recordReviewHoldReleaseDecision(displayRepo, owner, repo string, number int, headSHA string, hold ReviewVerdictHold, release hgithub.ReviewHoldRelease) {
+	head := strings.TrimSpace(headSHA)
+	if c == nil || c.humanChangeRequests == nil || head == "" || release.Via != hgithub.ReviewHoldReleaseViaComment {
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(hold.HeadSHA), head) || hold.RecordedAt.IsZero() || !release.At.After(hold.RecordedAt) {
+		return
+	}
+	if trusted, configured := c.isTrustedMerger(release.By); !configured || !trusted {
+		return
+	}
+	full := owner + "/" + repo
+	if existing, ok := c.humanChangeRequests.For(full, number, head); ok && (existing.IsApproval() || existing.RecordedAt.After(release.At)) {
+		return
+	}
+	req := review.HumanChangeRequest{
+		Repo: full, Number: number, HeadSHA: head,
+		Source: review.HumanChangeRequestSourceDecision, SourceID: release.ID,
+		Actor: release.By, Body: workflowApprovalDecisionBody,
+		Kind: review.HumanChangeRequestKindApprove, RecordedAt: release.At,
+	}
+	if err := c.humanChangeRequests.Record(req); err != nil {
+		c.warn("automerge sweep: could not record the /hive approve release as the reviewer decision", "repo", displayRepo, "pr", number, "head", head, "by", release.By, "error", err)
+		return
+	}
+	c.info("automerge sweep: /hive approve recorded as the answer to the reviewer's requires_human question", "repo", displayRepo, "pr", number, "head", head, "by", release.By)
+	c.noteStageTrustedHumanApproval(owner, repo, number, head, release.By)
 }
 
 // contributorLaneReviewHoldRelease lets a trusted merger release a
