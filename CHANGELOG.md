@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.465.4)
+
+### Fixed
+
+- A spoken line that mentions Betty's name anywhere is now answered even when another person has spoken since her last answer, instead of being dropped as a human-to-human aside ([#21887](https://github.com/hivecommons/hive/issues/21887)). Previously a mid-sentence name ("Right, Betty, it's Albany, California.") was not recognized as addressed to her, so the correction got no acknowledgement and no answer.
+- Stop logging the maintainer-merge raise at WARN, so several PRs crossing the 24h wait together no longer trip the unclassified_error_repeated self-report.
+
 ## 2026-12-06 (v5.465.3)
 
 ### Changed
