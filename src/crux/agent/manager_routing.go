@@ -364,9 +364,14 @@ func (m *Manager) SetModelOverride(name, model string) error {
 	// the dropdown preselect, and auto-heal all agree on one canonical id
 	// (separator drift like claude-fable.5 vs claude-fable-5, #4262). Launch
 	// re-applies the same canonicalization, so even ids stored before this
-	// existed self-correct there.
-	if agent.effectiveBackend() == "copilot" {
+	// existed self-correct there. claude gets the same treatment: the
+	// override is persisted to hive-state and replayed at boot, so it must
+	// never keep the Copilot spelling of a Claude model (claude-sonnet-5.5).
+	switch agent.effectiveBackend() {
+	case "copilot":
 		model = CanonicalizeCopilotModel(model)
+	case config.ClaudeBackend:
+		model, _ = config.CanonicalizeClaudeModel(model)
 	}
 
 	// A pin blocks the governor's auto-selection, never a user's explicit
@@ -425,6 +430,7 @@ func (m *Manager) SetBackendOverride(name, backend string) error {
 	prevBackend := agent.effectiveBackend()
 	agent.BackendOverride = backend
 	m.logger.Info("agent backend override set", "name", name, "backend", backend)
+	m.respellModelOverrideLocked(agent, backend)
 	// Record only a real transition: /switch/{backend} is also re-applied on
 	// config reload with the value already in effect, and auditing those
 	// no-ops would bury the actual operator changes.
@@ -447,6 +453,36 @@ func (m *Manager) SetBackendOverride(name, backend string) error {
 		m.clearInferenceRouteCallback(name)
 	}
 	return nil
+}
+
+// respellModelOverrideLocked keeps a stored model override in the spelling
+// the agent's new backend accepts. The override outlives a backend switch
+// (and is persisted to hive-state and replayed at boot), so without this a
+// copilot to claude switch kept the Copilot spelling claude-sonnet-5.5, which
+// the dashboard then flagged as not valid for claude. A pin that pointed at
+// the old value follows it. Caller holds m.mu.
+func (m *Manager) respellModelOverrideLocked(agent *AgentProcess, backend string) {
+	if agent.ModelOverride == "" {
+		return
+	}
+	model, changed := config.CanonicalizeModelForBackend(backend, agent.ModelOverride)
+	if !changed {
+		return
+	}
+	prev := agent.ModelOverride
+	if agent.PinnedModel == prev {
+		agent.PinnedModel = model
+	}
+	agent.ModelOverride = model
+	m.logger.Info("agent model override re-spelled for new backend",
+		"name", agent.Name, "backend", backend, "model", model, "previous_model", prev)
+	m.audit(AuditAgentModelSet, agent.Name, auditFields(
+		"outcome", "success",
+		"backend", backend,
+		"model", agent.effectiveModel(),
+		"previous_model", prev,
+		"trigger", "backend-change",
+	))
 }
 
 // RefreshInferenceRoutes re-fires the inference route callback for every
