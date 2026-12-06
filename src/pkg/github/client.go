@@ -3181,7 +3181,7 @@ func (c *Client) enrichPRCI(ctx context.Context, pr *PullRequest) map[string]boo
 		at := time.Now().UTC()
 		checkObservedAt = &at
 	}
-	currentHeadRuns := checkRunsOnHead(allCheckRuns, pr.HeadSHA)
+	currentHeadRuns := linkOwnSuiteRuns(ctx, c.client, owner, repoName, pr.Number, checkRunsOnHead(allCheckRuns, pr.HeadSHA))
 	latestCheckRuns := latestCheckRunsForPR(currentHeadRuns, pr.Number)
 	pr.CIActivity = prCIActivity(pr.HeadSHA, checkSource, activityCheckRunsForPR(currentHeadRuns, pr.Number), checkObservedAt)
 	// Snapshot the CI verdict for the evidence bundle once it is known. Never

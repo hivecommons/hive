@@ -1,6 +1,12 @@
 package github
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	gh "github.com/google/go-github/v72/github"
@@ -63,6 +69,47 @@ func TestLatestCheckRunsForPRForeignSuiteOrderIndependent21753(t *testing.T) {
 		if got := latestCheckRunsForPR(runs, 7); len(got) != 1 || got[0].GetID() != 3 {
 			t.Fatalf("got %v, want the same-suite re-run", got)
 		}
+	}
+}
+
+// A fork PR's own later run in a new suite names no PR; its workflow run's
+// head identifies it, so it clears the older red. A run from another branch
+// or repository, or one that cannot be read, does not.
+func TestLinkOwnSuiteRunsForkNewSuite21753(t *testing.T) {
+	for _, tc := range []struct {
+		name, repo, branch, want string
+	}{
+		{"own head", "fork/repo", "feature", "success"},
+		{"other branch", "fork/repo", "canary", "failure"},
+		{"other repository", "org/repo", "feature", "failure"},
+		{"unreadable", "", "", "failure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/pulls/7"):
+					fmt.Fprint(w, `{"head":{"ref":"feature","repo":{"full_name":"fork/repo"}}}`)
+				case strings.HasSuffix(r.URL.Path, "/actions/runs") && tc.repo != "":
+					fmt.Fprintf(w, `{"workflow_runs":[{"head_branch":%q,"head_repository":{"full_name":%q}}]}`, tc.branch, tc.repo)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			client := gh.NewClient(nil)
+			client.BaseURL, _ = url.Parse(srv.URL + "/")
+			red, green := suiteRun(1, 100, "failure"), suiteRun(2, 200, "success")
+			for _, runs := range [][]*gh.CheckRun{{red, green}, {green, red}} {
+				linked := linkOwnSuiteRuns(context.Background(), client, "org", "repo", 7, runs)
+				got := latestCheckRunsForPR(linked, 7)
+				if len(got) != 1 || got[0].GetConclusion() != tc.want {
+					t.Fatalf("got %v, want %s", got, tc.want)
+				}
+				if len(green.PullRequests) != 0 {
+					t.Fatal("input run was modified")
+				}
+			}
+		})
 	}
 }
 

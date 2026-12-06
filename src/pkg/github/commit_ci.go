@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1261,7 +1262,7 @@ func groupedCheckRuns(checks []*gh.CheckRun) map[checkRunIdentity][]*gh.CheckRun
 // that holds such a run costs a lookup more, and a run whose suite cannot be
 // read is kept, as before.
 func checkRunsForPR(ctx context.Context, client *gh.Client, owner, repo string, checks []*gh.CheckRun, number int, required map[string]bool) []*gh.CheckRun {
-	type head struct{ repo, branch string }
+	type head = suiteHead
 	var (
 		prHead     head
 		prHeadRead bool
@@ -1284,16 +1285,7 @@ func checkRunsForPR(ctx context.Context, client *gh.Client, owner, repo string, 
 		if h, ok := suiteHeads[id]; ok {
 			return h
 		}
-		var h head
-		runs, _, err := client.Actions.ListRepositoryWorkflowRuns(ctx, owner, repo, &gh.ListWorkflowRunsOptions{CheckSuiteID: id, ListOptions: gh.ListOptions{PerPage: 1}})
-		if err == nil && len(runs.WorkflowRuns) > 0 {
-			run := runs.WorkflowRuns[0]
-			h = head{repo: run.GetHeadRepository().GetFullName(), branch: run.GetHeadBranch()}
-		} else if err == nil {
-			if suite, _, err := client.Checks.GetCheckSuite(ctx, owner, repo, id); err == nil {
-				h.branch = suite.GetHeadBranch()
-			}
-		}
+		h := readSuiteHead(ctx, client, owner, repo, id)
 		suiteHeads[id] = h
 		return h
 	}
@@ -1363,10 +1355,91 @@ func checkRunsForPR(ctx context.Context, client *gh.Client, owner, repo string, 
 	return kept
 }
 
+// suiteHead is the head repository and branch a check suite or PR is for.
+// An empty field is unknown.
+type suiteHead struct{ repo, branch string }
+
+// readSuiteHead reads the head of a check suite from its Actions workflow
+// run, falling back to the suite itself (branch only) when it has none.
+func readSuiteHead(ctx context.Context, client *gh.Client, owner, repo string, id int64) suiteHead {
+	var h suiteHead
+	runs, _, err := client.Actions.ListRepositoryWorkflowRuns(ctx, owner, repo, &gh.ListWorkflowRunsOptions{CheckSuiteID: id, ListOptions: gh.ListOptions{PerPage: 1}})
+	if err == nil && len(runs.WorkflowRuns) > 0 {
+		run := runs.WorkflowRuns[0]
+		h = suiteHead{repo: run.GetHeadRepository().GetFullName(), branch: run.GetHeadBranch()}
+	} else if err == nil {
+		if suite, _, err := client.Checks.GetCheckSuite(ctx, owner, repo, id); err == nil {
+			h.branch = suite.GetHeadBranch()
+		}
+	}
+	return h
+}
+
+// linkOwnSuiteRuns adds prNumber to the pull_requests of a newer non-red run
+// that could supersede a red one from another check suite, when its workflow
+// run is for the PR's own head repository and branch. GitHub omits
+// pull_requests on fork runs, so without this foreignSuiteHidesRed reads the
+// PR's own later run in a new suite as foreign (#21753). Anything that cannot
+// be read stays unlinked, so the red run is kept. Lookups happen only for such
+// runs. The input runs are not modified.
+func linkOwnSuiteRuns(ctx context.Context, client *gh.Client, owner, repo string, number int, checks []*gh.CheckRun) []*gh.CheckRun {
+	var (
+		prHead     suiteHead
+		prHeadRead bool
+		suiteHeads = map[int64]suiteHead{}
+		linked     = map[*gh.CheckRun]*gh.CheckRun{}
+	)
+	for _, group := range groupedCheckRuns(checks) {
+		for _, cr := range group {
+			suiteID := cr.GetCheckSuite().GetID()
+			if suiteID == 0 || checkRunIsRed(cr) || checkRunNamesPR(cr, owner, repo, number) {
+				continue
+			}
+			if !slices.ContainsFunc(group, func(red *gh.CheckRun) bool {
+				return checkRunIsNewer(cr, red) && foreignSuiteHidesRed(cr, red, number)
+			}) {
+				continue
+			}
+			if !prHeadRead {
+				prHeadRead = true
+				if pr, _, err := client.PullRequests.Get(ctx, owner, repo, number); err == nil {
+					prHead = suiteHead{repo: pr.GetHead().GetRepo().GetFullName(), branch: pr.GetHead().GetRef()}
+				}
+			}
+			if prHead.repo == "" || prHead.branch == "" {
+				return checks
+			}
+			h, ok := suiteHeads[suiteID]
+			if !ok {
+				h = readSuiteHead(ctx, client, owner, repo, suiteID)
+				suiteHeads[suiteID] = h
+			}
+			// The head repository must be known: a branch name alone can
+			// match another repository's.
+			if h.repo == "" || !sameHead(h, prHead) {
+				continue
+			}
+			own := *cr
+			own.PullRequests = append(slices.Clone(cr.PullRequests), &gh.PullRequest{Number: gh.Ptr(number)})
+			linked[cr] = &own
+		}
+	}
+	if len(linked) == 0 {
+		return checks
+	}
+	out := slices.Clone(checks)
+	for i, cr := range out {
+		if own := linked[cr]; own != nil {
+			out[i] = own
+		}
+	}
+	return out
+}
+
 // foreignHead reports whether a check suite's head is known to differ from
 // the PR's: a different head repository when both are known, else a
 // different head branch when both are known. Unknown is not foreign.
-func foreignHead(suite, pr struct{ repo, branch string }) bool {
+func foreignHead(suite, pr suiteHead) bool {
 	if suite.repo != "" && pr.repo != "" && !strings.EqualFold(suite.repo, pr.repo) {
 		return true
 	}
@@ -1376,7 +1449,7 @@ func foreignHead(suite, pr struct{ repo, branch string }) bool {
 // sameHead reports whether a check suite's head is known to be the PR's:
 // both head branches are known and match, and the head repositories match
 // where both are known.
-func sameHead(suite, pr struct{ repo, branch string }) bool {
+func sameHead(suite, pr suiteHead) bool {
 	return suite.branch != "" && pr.branch != "" && !foreignHead(suite, pr)
 }
 
