@@ -193,6 +193,14 @@ type OpenIssue struct {
 	ClearedAttempts      int       `json:"cleared_attempts,omitempty"`
 	ClearedNextAttemptAt time.Time `json:"cleared_next_attempt_at,omitempty"`
 	ClearedNotifyFailed  string    `json:"cleared_notify_failed,omitempty"`
+	// WriteAttempts / WriteNextAttemptAt pace retries of the report's own
+	// upstream write (create/join/comment, or the hub relay) after a
+	// transient failure, so a brief hub or GitHub outage backs off instead
+	// of re-attempting every pending report on every governor cycle
+	// (#21807). A report is never given up: the backoff is capped and the
+	// attempt repeats until it succeeds.
+	WriteAttempts      int       `json:"write_attempts,omitempty"`
+	WriteNextAttemptAt time.Time `json:"write_next_attempt_at,omitempty"`
 }
 
 type Report struct {
