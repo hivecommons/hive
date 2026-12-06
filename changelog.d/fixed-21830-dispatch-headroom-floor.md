@@ -1,0 +1,1 @@
+- Below the 10% provider-headroom floor, or with the inference budget latch on, review dispatch no longer spends spare reviewer slots on heads whose CI is still pending ([#21830](https://github.com/hivecommons/hive/issues/21830)). With provider rotation off, the floor now reads the same quota readings as the usage gauge, and a failed usage probe no longer counts as 0% remaining.
