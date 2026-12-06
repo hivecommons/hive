@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.465.3)
+
+### Changed
+
+- refactor: use slices.Contains in crux/agent (#21881)
+
 ## 2026-12-06 (v5.465.2)
 
 ### Fixed
