@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v6.88.3)
+
+### Fixed
+
+- An issue the hive parked behind its decision-needed label now says on the Overview card that it waits for an owner's decision, followed by the hold reason, matching pull request rows.
+
 ## 2026-12-05 (v6.88.2)
 
 ### Fixed

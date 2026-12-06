@@ -1,1 +1,0 @@
-- An issue the hive parked behind its decision-needed label now says on the Overview card that it waits for an owner's decision, followed by the hold reason, matching pull request rows.
