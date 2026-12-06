@@ -394,7 +394,7 @@ func TestIssueRequestWatcher_LabelMalformed(t *testing.T) {
 }
 
 func TestReservedLabelForAgents(t *testing.T) {
-	for _, label := range []string{"lgtm", " LGTM ", "hold", "hive/anything", "approved-direction"} {
+	for _, label := range []string{"lgtm", " LGTM ", "hold", "hold/no-agent-work", "hive/anything", "approved-direction"} {
 		if !reservedLabelForAgents(label, AutoMergeQueuedLabel) {
 			t.Errorf("reservedLabelForAgents(%q) = false, want true", label)
 		}

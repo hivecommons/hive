@@ -63,6 +63,12 @@ type unparkServer struct {
 	// every comment POSTed to the server: the response names it, and the
 	// comment shows up in later listings under it, as on GitHub.
 	postAuthor string
+	// liveListing makes subsequent issue listings reflect label writes.
+	liveListing bool
+	// failReplies fails this many marked command replies before recording them.
+	failReplies int
+	// snapshot reads the current issue as returned by GET /issues/{n}.
+	snapshot func(int) unparkWireIssue
 	// permissions maps login to the permission level the API reports.
 	permissions map[string]string
 	// roles maps login to the role_name the permission endpoint reports
@@ -122,6 +128,12 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 		byNum[issue.Number] = issue
 	}
 	rec.register = func(issue unparkWireIssue) { byNum[issue.Number] = issue }
+	rec.snapshot = func(number int) unparkWireIssue {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return byNum[number]
+	}
+	labelDefinitions := map[string]bool{}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/orgs/", func(w http.ResponseWriter, r *http.Request) {
@@ -150,7 +162,29 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			_ = json.NewEncoder(w).Encode(closed)
 
 		case path == "issues" && r.Method == http.MethodGet:
-			_ = json.NewEncoder(w).Encode(issues)
+			if rec.liveListing {
+				current := make([]unparkWireIssue, 0, len(issues))
+				for _, issue := range issues {
+					current = append(current, byNum[issue.Number])
+				}
+				_ = json.NewEncoder(w).Encode(current)
+			} else {
+				_ = json.NewEncoder(w).Encode(issues)
+			}
+
+		case strings.HasPrefix(path, "labels/") && r.Method == http.MethodGet:
+			name := strings.TrimPrefix(path, "labels/")
+			if !labelDefinitions[name] {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(wireLabel{Name: name})
+
+		case path == "labels" && r.Method == http.MethodPost:
+			var label wireLabel
+			_ = json.NewDecoder(r.Body).Decode(&label)
+			labelDefinitions[label.Name] = true
+			_ = json.NewEncoder(w).Encode(label)
 
 		case strings.HasPrefix(path, "issues/") && !strings.Contains(strings.TrimPrefix(path, "issues/"), "/") && r.Method == http.MethodPatch:
 			var n int
@@ -212,6 +246,11 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 				Body string `json:"body"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			if rec.failReplies > 0 && strings.Contains(body.Body, unparkReplyMarkerPrefix) {
+				rec.failReplies--
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			rec.posted[n] = append(rec.posted[n], body.Body)
 			if extra := rec.replyAfterPost[n]; len(extra) > 0 {
 				iss := byNum[n]
