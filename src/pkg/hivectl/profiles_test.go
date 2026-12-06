@@ -188,7 +188,8 @@ func TestProjectProfileWritesOnlySelectedHiveAndModel(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
 	}
-	if strings.Contains(env.render(), "bluefin-token") || strings.Contains(env.render(), "bluefin.example") {
+	rendered := string(env.render())
+	if strings.Contains(rendered, "bluefin-token") || strings.Contains(rendered, "bluefin.example") {
 		t.Fatal("unselected hive credentials escaped into the instance projection")
 	}
 	for _, path := range []string{instance.Path(), instance.EnvPath()} {
