@@ -2,6 +2,7 @@ package agent
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -462,7 +463,7 @@ func observeKnowledge(pane string) []knowledgeObservation {
 		} else if sc.Action == crux.KnowledgeActionEdit {
 			out[i].scope.Action = crux.KnowledgeActionEdit
 		}
-		if command != "" && !containsString(out[i].commands, command) {
+		if command != "" && !slices.Contains(out[i].commands, command) {
 			out[i].commands = append(out[i].commands, command)
 		}
 	}
@@ -499,15 +500,6 @@ func knowledgeLineAction(line string) string {
 	default:
 		return crux.KnowledgeActionRead
 	}
-}
-
-func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // knowledgePathScope turns one observed relative path into its scope, or a
