@@ -586,6 +586,7 @@ Important environment variables:
 | --- | --- | --- |
 | `HIVE_HUB` | value from `contributor.env`, else public hub default | WebSocket hub(s) to subscribe to. Use comma-separated URLs for multi-hub mode. Direct Compose reads the registered value from the mounted config file. |
 | `HIVE_REGISTRATION_TOKEN` | value from `contributor.env` | Registration token(s), positional with `HIVE_HUB` when multiple hubs are listed. Required; run `just contribute-setup` first. |
+| `HIVE_CONTRIBUTOR_CONFIG_DIR` | `$HOME/.config/hive` | Config and relay-state directory. `just contribute-hive-instance <profile>` sets this to the profile's isolated directory; management commands honor it to keep instance status, activity, and Hive selection separate. |
 | `HIVE_REPO_SCOPE` | value from `contributor.env` (written by `hivectl`), else unset | Per-hub repository scope, positional with `HIVE_HUB` (`,` between hubs, `;` between repositories within one hub; `*` = unrestricted legacy profile). Written single-quoted by `hivectl`; the relay strips the quotes when it reads the file. |
 | `HIVE_REPO_SCOPE_VERSION` | value from `contributor.env` | Counter bumped by `hivectl` on every profile commit so the relay can tell the scope changed. |
 | `HIVE_COMMONS_STRATEGY` | `ranked` | Multi-hive routing strategy for The Commons. `ranked` solicits the first subscribed hive and falls through only when it has no work; `spread` rotates with rank weights and periodic mixing; `neediest` scores each hub's `/api/contribute/status` by `actionable_items` with a small boost for idle contributor capacity (`total_registered - active_contributors`) when those fields are present. The relay evaluates this only when it is ready for another task, never while a lease is in flight. |
@@ -1007,6 +1008,36 @@ hivectl hives remove staging                              # asks you to type the
 The active profile is written first in each list, which is the hub the relay solicits from when it starts. When a relay is **already running**, `hivectl hives use <name>` writes the projection and signals that relay to reload it, so the next solicitation goes to the new active hive without a restart. Work already in flight stays with the hub that assigned it and completes there.
 
 The relay writes three non-secret control files beside the profiles (plus the activity history below): `contributor-relay.pid`, so `hivectl hives use` can signal the native process or recorded docker/podman container; `hubs-seen.json`, so `hivectl hives list` can show when each hub last authenticated or heartbeated successfully without probing every hub; and `relay-status.json`, an owner-only (`0600`) atomic snapshot of adopted scope, subscription readiness, and current work. `HIVE_RELAY_STATUS_FILE` overrides its path.
+
+### Concurrent isolated relays
+
+Use one named profile per relay when you want independent Hive credentials,
+backend/model selection, activity history, and lifecycle controls on the same
+host. The instance command projects only that profile into
+`~/.config/hive/instances/<name>`; it does not copy the other Hive tokens.
+Keep `gh-auth.env` in the normal config directory, as written by
+`just contribute-setup`.
+
+```bash
+hivectl hives add bluefin --hub wss://bluefin.example/contribute --backend claude --model opus
+hivectl hives add hive --hub wss://hive.example/contribute --backend copilot --model claude-sonnet-4-6
+
+just contribute-hive-instance bluefin
+just contribute-hive-instance hive
+just contribute-watch bluefin
+just contribute-status hive
+just contribute-hive-instance-command bluefin activity
+just contribute-stop hive
+```
+
+`contribute-hive-instance` defaults to the profile's backend and model; pass an
+optional backend and mode to override them. Each instance has its own relay
+files and local tmux session. Container instances use a stable
+`hive-contributor-<profile>` name so `contribute-stop <profile>` targets only
+that instance. Existing `just contribute-hive`, multi-hub profiles, and
+no-argument `just contribute-stop` retain their prior behavior. The
+`contribute-watch`, `contribute-status`, and `contribute-hive-instance-command`
+commands take the profile name to read that instance's state.
 
 The status file's `pid`, `started_at`, and per-start `session` match the PID record. `adopted_scope_version` and `adopted_at` change only after the relay successfully reads `contributor.env` on reload. Each `subscriptions` entry identifies its Hive by canonical HTTP origin and records `readiness` (`connected`, `scope-pending`, `scope-unsupported`, `quota-held`, `disabled`, or `discovery-unavailable`), `acknowledged_scope_version`, and `observed_at`. `current_task` has the Hive, canonical repository, issue and task identifiers, start time, and a `draining` flag when its target leaves the adopted scope; the existing lease can finish, but that target receives no new lease. `idle_reason` distinguishes an all-disabled set from a set with no selected repositories. `cli_reason` is a short string while the CLI is not ready for a known cause (for example `Claude exited at the permissions prompt; relaunching (1/3)`) and `null` otherwise, and `queue_state` is the contributor-facing queue state described under *What happens on a task*; both are additive and consumers that do not know them ignore them.
 

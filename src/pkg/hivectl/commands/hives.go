@@ -81,6 +81,7 @@ func newHivesCommand(env *commandEnv) *cobra.Command {
   hivectl hives hub adopt commons --follow current
   hivectl hives hub refresh commons
   hivectl hives use acme
+  hivectl hives instance acme
   hivectl hives export acme --out acme.hive-profile
   hivectl hives import acme.hive-profile --name acme-laptop
   hivectl hives session acme --label review
@@ -100,6 +101,7 @@ func newHivesCommand(env *commandEnv) *cobra.Command {
 	cmd.AddCommand(newHivesAddCommand(env))
 	cmd.AddCommand(newHivesReissueCommand(env))
 	cmd.AddCommand(newHivesUseCommand(env))
+	cmd.AddCommand(newHivesInstanceCommand(env))
 	cmd.AddCommand(newHivesExportCommand(env))
 	cmd.AddCommand(newHivesImportCommand(env))
 	cmd.AddCommand(newHivesSessionCommand(env))
@@ -766,6 +768,31 @@ func (e *commandEnv) runHivesUse(cmd *cobra.Command, name string) error {
 		_, _ = fmt.Fprintln(out, "  no running relay found; the next relay start will solicit from this hive first")
 	}
 	return nil
+}
+
+// ── instance ────────────────────────────────────────────────────────────────
+
+func newHivesInstanceCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "instance <name>",
+		Short: "Project one hive profile into an isolated relay config",
+		Long: "Create or refresh ~/.config/hive/instances/<name> with only that profile's " +
+			"credentials, backend and model. Use it with 'just contribute-hive-instance <name>' " +
+			"to run a concurrent relay without sharing Hive selection or relay state.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			deps, err := env.hivesDeps()
+			if err != nil {
+				return err
+			}
+			dir, err := deps.store.ProjectProfile(args[0])
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s\n", dir)
+			return err
+		},
+	}
 }
 
 func signalHivesRelay(cmd *cobra.Command, deps *hivesDeps) (hivectl.RelaySwitchResult, error) {
