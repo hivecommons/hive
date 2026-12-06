@@ -202,3 +202,33 @@ func TestLongAnswerSaidInBriefWithFullTextInChat(t *testing.T) {
 		t.Fatalf("posts %q, want the full answer once", posts)
 	}
 }
+
+// TestNoRestInChatNoteWhenNothingWasSpoken (#21470): when the queued speech
+// is already long enough that every answer in a flush goes to chat, she says
+// no "I've put the rest in chat": nothing was said, so there is no rest to
+// point at. The live design battery spoke that phantom line over a summary
+// that was entirely in chat.
+func TestNoRestInChatNoteWhenNothingWasSpoken(t *testing.T) {
+	h, s, _ := voiceSession(t, Policy{ChatPostsPerMinute: 6, VoiceOnAddress: true})
+	ctx := context.Background()
+	spoken := strings.Repeat("a", 180) // 12 s, fills the queue
+	s.queueVoice(betty.Reply{}, spoken)
+	s.flushVoice(ctx)
+
+	moved := strings.Repeat("b", 200) // 12 s queued + 13 s > voiceBacklogMax
+	s.queueVoice(betty.Reply{}, moved)
+	s.flushVoice(ctx)
+
+	posts, says := h.mt.got()
+	if len(says) != 1 || says[0] != spoken {
+		t.Fatalf("says %q, want only the spoken answer", says)
+	}
+	if len(posts) != 1 || posts[0] != moved {
+		t.Fatalf("posts %q, want the moved answer in chat", posts)
+	}
+	for _, say := range says {
+		if strings.Contains(say, "rest in chat") {
+			t.Fatalf("no rest note when nothing was spoken: %q", say)
+		}
+	}
+}
