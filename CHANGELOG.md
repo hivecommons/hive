@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.464.0)
+
+### Added
+
+- Hive now satisfies Prow's merge gate on its own green PRs instead of waiting for an operator to add `lgtm` and `approved` by hand. After a soak (`governor.merge_gate_self_satisfy_soak`, default 15m) a new pass in the auto-merge sweep labels a PR that is open, non-draft, on the default branch, conflict-free (`mergeable: true`, not dirty/behind/unknown), green on every required check, and authored by `author/hive` or `role/trusted`; it never merges, so Tide still runs its presubmits and performs the merge. Contributor and newcomer PRs, `do-not-merge/*`/`hold`/`needs-human`/045/085/`conflicts-with-open-pr`/WIP PRs, ADOPTERS changes and `llm-d` repositories are left for a person, the write is gated as the new `self_satisfy_approval` write-back kind, and `governor.merge_gate_self_satisfy_enabled: false` or a soak of 0 turns the pass off.
+
+### Fixed
+
+- The hive no longer re-authors and closes its own PR when the fixer's attempts run out while the PR is only waiting on a person's decision (requires_human, a decision question, or a needs-decision label); it parks at 085 for the decision instead. Before closing an exhausted PR as superseded, the hive now checks that the fresh PR could be opened (no other principal holds the issue's claim) and leaves the old PR open otherwise ([#21806](https://github.com/hivecommons/hive/issues/21806)).
+
 ## 2026-12-06 (v5.463.1)
 
 ### Fixed
