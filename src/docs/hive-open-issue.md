@@ -230,6 +230,25 @@ no longer depends on which lane filed the issue or on the label's name in this
 hive. The flag only applies to a create; on any other kind the script exits
 `2` and writes nothing.
 
+##### A Summary line that asks a maintainer parks without the flag
+
+A create the hive files itself (the request names an agent or carries an
+`agent/*` label) also parks when its Summary asks a person to rule
+([#21747](https://github.com/hivecommons/hive/issues/21747)). The watcher reads
+the first `What I need from you` line above the first `---` rule (the whole body
+if there is no rule), or the next non-empty line when the label stands alone. It
+parks when that answer has `maintainer(s)` or `owner(s)` followed by
+`decide(s)`, `confirm(s)` or `accept(s)`, optionally joined by `to`, `must`,
+`should`, `needs to`, `has to` or `have to` — for example "A maintainer accepts
+the shared recipe set design." Answers such as "Nothing" or "Review the PR" do
+not match.
+
+Such an issue gets the configured needs-decision label with or without
+`--needs-decision`, needs no `Risk:` line, and is never downgraded:
+`project.agent_issue_decision_policy: resolve` does not apply to it. To keep an
+engineering question actionable, take the decision yourself and do not ask a
+maintainer or owner for it on that line.
+
 ### `comment`
 
 `--repo`, a number or URL, and `--body` are all required, or the script exits

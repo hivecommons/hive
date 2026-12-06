@@ -11,6 +11,55 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.455.0)
+
+### Added
+
+- Inception (spek) sessions can opt in to a hive-side publish action (`dashboard.sessions.publish`, off by default): `POST /api/sessions/{id}/publish` files the session's RFC issue and child issues in the session's own repository with the hive's credential, for the session's creator only, so sessions still never hold a credential (#21727).
+
+### Fixed
+
+- An issue that only quotes the `<!-- hive:tracking -->` marker or a `<!-- gh-aw-… -->` marker in a code span or fenced block is no longer treated as a tracking issue and silently left out of the work queue ([#21695](https://github.com/hivecommons/hive/issues/21695)).
+- The `hive:unauthorized` label no longer flaps on a PR blocked at `rerun-shared-ci`: the `approve-workflow-runs` clear now leaves the label on while another step's comment marker names the current head, instead of trusting an in-memory map that each sweep rebuilds empty ([#21743](https://github.com/hivecommons/hive/issues/21743)).
+- Runs a contributor's own AI account refused (spend limit, not logged in) are now recorded as `environment` failures even when the relay sends no failure kind, and no longer count against the model in Operations "Most effective models" or the run-stats `failure_rate` ([#21751](https://github.com/hivecommons/hive/issues/21751)).
+- Changing the model or reasoning effort of an agent with replicas now applies to every replica and restarts the running ones (a replica with a model pin keeps its pinned model); the same change aimed at a replica through `/api/model` or `/api/effort` is refused with a message naming the base agent (#21721).
+- fix: agents added at runtime on a UID-isolated install now get their OS user, private group and token cache before launch, and refuse to launch with a restart hint when that cannot be provisioned (#21602)
+
+## 2026-12-05 (v5.454.1)
+
+### Fixed
+
+- Contributor role task prompts no longer tell agents to run the in-pod `hive-open-pr` tool anywhere in role policy text, including operator overrides, and now say that the other in-pod hive relay commands are not installed in contributor containers.
+- The contributor relay no longer reports a codex model from an old session: it reads only the newest rollout written since the relay started (up to 1 MiB back for its last turn), otherwise uses `config.toml`, and reports codex's reasoning effort from the same sources (#21736).
+
+## 2026-12-05 (v5.454.0)
+
+### Added
+
+- **Session publish opt-in and authorization check (#21730, part of #21597).** New `dashboard.sessions.publish` (env `HIVE_SESSIONS_PUBLISH`), off by default, plus the single check every later session publish path must pass: the feature is on, the caller is an owner or read-write user who may use the session, the target is exactly the session's own workspace repository, and a push names exactly the session's own `hive-session/<id>` branch, never forced. Nothing publishes yet and sessions still hold no hive credential, so hives that do not set the key see no change.
+
+### Changed
+
+- The contributor relay now reports the reasoning effort the CLI actually runs at when `AGENT_REASONING_EFFORT` is unset: codex from `model_reasoning_effort` in `$CODEX_HOME/config.toml`, omp from its `:level` suffix as before, and `default` for a backend that records none, so the PR trailer and per-effort stats can tell "backend default" apart from "unknown" (#21723).
+
+### Fixed
+
+- Contributor agents are no longer told to use the in-pod `hive-open-pr` tool by the AGENTS.md precedence statement in role-delegated task prompts, which led some to push a branch and then refuse to open the PR; that statement and the project authentication block now name the PR-opening path the assignment specifies, and in-pod agents see unchanged wording ([#21713](https://github.com/hivecommons/hive/issues/21713)).
+
+## 2026-12-05 (v5.453.3)
+
+### Changed
+
+- A new report-only warning-budget ratchet compares the absolute `go vet` and `staticcheck` warning counts with `src/.warning-budget-ratchet.txt` on pull requests and annotates any rise or fall; it never fails CI ([#21518](https://github.com/hivecommons/hive/issues/21518)).
+
+### Fixed
+
+- Deliberate MTTR issue-fetch skips under GitHub REST budget protection are no longer self-reported as a repeated runtime error (#21714).
+
+### Security
+
+- security: agent names whose `hive-<name>` identity already belongs to the image (`launch`, whose `hive-launch` group gates the setuid-root su-exec helper, and `transcribe`) are now rejected by config validation and skipped by the entrypoint at boot, so such an agent can no longer be added to the su-exec group or renumber the transcribe sandbox user (#21648, #21649). A hive that already has such an agent still boots, without it (logged as an error; re-create it under another name), and the dashboard refuses to create one
+
 ## 2026-12-05 (v5.453.2)
 
 ### Fixed
