@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -78,15 +79,20 @@ func TestLatestCheckRunsForPRForeignSuiteOrderIndependent21753(t *testing.T) {
 func TestLinkOwnSuiteRunsForkNewSuite21753(t *testing.T) {
 	for _, tc := range []struct {
 		name, repo, branch, want string
+		openPRs                  string
 	}{
-		{"own head", "fork/repo", "feature", "success"},
-		{"other branch", "fork/repo", "canary", "failure"},
-		{"other repository", "org/repo", "feature", "failure"},
-		{"unreadable", "", "", "failure"},
+		{"own head", "fork/repo", "feature", "success", `[{"number":7,"head":{"ref":"feature","repo":{"full_name":"fork/repo"}}}]`},
+		{"head shared with a PR into another base", "fork/repo", "feature", "failure", `[{"number":7,"head":{"ref":"feature","repo":{"full_name":"fork/repo"}}},{"number":8,"head":{"ref":"feature","repo":{"full_name":"fork/repo"}}}]`},
+		{"open PRs unreadable", "fork/repo", "feature", "failure", ""},
+		{"other branch", "fork/repo", "canary", "failure", `[]`},
+		{"other repository", "org/repo", "feature", "failure", `[]`},
+		{"unreadable", "", "", "failure", `[]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
+				case strings.HasSuffix(r.URL.Path, "/pulls") && tc.openPRs != "":
+					fmt.Fprint(w, tc.openPRs)
 				case strings.HasSuffix(r.URL.Path, "/pulls/7"):
 					fmt.Fprint(w, `{"head":{"ref":"feature","repo":{"full_name":"fork/repo"}}}`)
 				case strings.HasSuffix(r.URL.Path, "/actions/runs") && tc.repo != "":
@@ -110,6 +116,29 @@ func TestLinkOwnSuiteRunsForkNewSuite21753(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The GraphQL batch cache must keep the check-suite id, or a foreign green
+// replaces the PR's red on cached runs (#21753).
+func TestGraphQLBatchRunsKeepCheckSuite21753(t *testing.T) {
+	var n graphQLPRBatchNode
+	if err := json.Unmarshal([]byte(`{"headRefOid":"head","commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[`+
+		`{"__typename":"CheckRun","databaseId":1,"name":"gate","status":"COMPLETED","conclusion":"FAILURE","checkSuite":{"databaseId":100}},`+
+		`{"__typename":"CheckRun","databaseId":2,"name":"gate","status":"COMPLETED","conclusion":"SUCCESS","checkSuite":{"databaseId":200}}`+
+		`]}}}}]}}`), &n); err != nil {
+		t.Fatal(err)
+	}
+	runs, ok := graphQLCheckRuns(n)
+	if !ok {
+		t.Fatal("no check runs")
+	}
+	got := latestCheckRunsForPR(cloneCheckRuns(runs), 7)
+	if len(got) != 1 || got[0].GetConclusion() != "failure" || got[0].GetCheckSuite().GetID() != 100 {
+		t.Fatalf("got %v, want the red run of suite 100", got)
+	}
+	if !strings.Contains(graphQLPRBatchQuery, "checkSuite { databaseId ") {
+		t.Fatal("query does not ask for the check-suite id")
 	}
 }
 

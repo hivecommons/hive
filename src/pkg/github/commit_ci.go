@@ -1377,15 +1377,18 @@ func readSuiteHead(ctx context.Context, client *gh.Client, owner, repo string, i
 
 // linkOwnSuiteRuns adds prNumber to the pull_requests of a newer non-red run
 // that could supersede a red one from another check suite, when its workflow
-// run is for the PR's own head repository and branch. GitHub omits
-// pull_requests on fork runs, so without this foreignSuiteHidesRed reads the
-// PR's own later run in a new suite as foreign (#21753). Anything that cannot
+// run is for the PR's own head repository and branch, and no other open PR
+// has that head: a workflow run's head does not say which base it ran for.
+// GitHub omits pull_requests on fork runs, so without this
+// foreignSuiteHidesRed reads the PR's own later run in a new suite as foreign
+// (#21753). Anything that cannot
 // be read stays unlinked, so the red run is kept. Lookups happen only for such
 // runs. The input runs are not modified.
 func linkOwnSuiteRuns(ctx context.Context, client *gh.Client, owner, repo string, number int, checks []*gh.CheckRun) []*gh.CheckRun {
 	var (
 		prHead     suiteHead
 		prHeadRead bool
+		headShared *bool
 		suiteHeads = map[int64]suiteHead{}
 		linked     = map[*gh.CheckRun]*gh.CheckRun{}
 	)
@@ -1419,6 +1422,13 @@ func linkOwnSuiteRuns(ctx context.Context, client *gh.Client, owner, repo string
 			if h.repo == "" || !sameHead(h, prHead) {
 				continue
 			}
+			if headShared == nil {
+				shared := headMayBeShared(ctx, client, owner, repo, number, prHead)
+				headShared = &shared
+			}
+			if *headShared {
+				return checks
+			}
 			own := *cr
 			own.PullRequests = append(slices.Clone(cr.PullRequests), &gh.PullRequest{Number: gh.Ptr(number)})
 			linked[cr] = &own
@@ -1434,6 +1444,22 @@ func linkOwnSuiteRuns(ctx context.Context, client *gh.Client, owner, repo string
 		}
 	}
 	return out
+}
+
+// headMayBeShared reports whether an open PR other than number has head as its
+// head repository and branch, e.g. one into another base. A failed lookup
+// counts as shared.
+func headMayBeShared(ctx context.Context, client *gh.Client, owner, repo string, number int, head suiteHead) bool {
+	headOwner, _, _ := strings.Cut(head.repo, "/")
+	opts := &gh.PullRequestListOptions{State: "open", Head: headOwner + ":" + head.branch, ListOptions: gh.ListOptions{PerPage: 100}}
+	prs, resp, err := client.PullRequests.List(ctx, owner, repo, opts)
+	if err != nil || resp.NextPage != 0 {
+		return true
+	}
+	return slices.ContainsFunc(prs, func(pr *gh.PullRequest) bool {
+		other := suiteHead{repo: pr.GetHead().GetRepo().GetFullName(), branch: pr.GetHead().GetRef()}
+		return pr.GetNumber() != number && sameHead(other, head)
+	})
 }
 
 // foreignHead reports whether a check suite's head is known to differ from
