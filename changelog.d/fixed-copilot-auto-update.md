@@ -1,0 +1,1 @@
+- The contributor image now disables Copilot CLI auto-update, so the pinned version runs without printing an EACCES self-update error in the pane ([#21859](https://github.com/hivecommons/hive/issues/21859)).
