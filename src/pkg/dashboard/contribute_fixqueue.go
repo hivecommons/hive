@@ -488,8 +488,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(user string, conns []*ContributorCon
 }
 
 // dropClosedFixes checks the PRs about to be dispatched to user. A PR that
-// merged or closed since it was queued leaves the queue (logged), so no
-// relay is sent to rework it. hold is true when a PR's state could not be
+// merged or closed since it was queued, or whose queued conflict reason no
+// longer holds for its current head (fixReasonStale), leaves the queue
+// (logged), so no relay is sent to rework it. hold is true when a PR's state could not be
 // read: no fix is dispatched this tick (the relay gets ordinary work at a
 // boundary, see selectFixTask), and the next one asks again.
 func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (dropped, hold bool) {
@@ -501,6 +502,12 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 			return dropped, true
 		}
 		if state != fixPRStateGone {
+			if stale := h.fixReasonStale(context.Background(), it); stale != "" {
+				sched.RemoveFor(user, it.Repo, it.Number, fixRemoveReasonCleared)
+				h.forgetFixOwner(user, it.Key())
+				h.logger.Info("[contribute-ws] fix queue: dropped a PR whose queued reason no longer holds", "username", user, "pr", it.Key(), "reason", it.Cause.Signature, "why", stale, "head", shortSHA(it.HeadSHA))
+				dropped = true
+			}
 			continue
 		}
 		sched.RemoveFor(user, it.Repo, it.Number, fixRemovePRClosed)

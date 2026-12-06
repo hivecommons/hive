@@ -766,7 +766,14 @@ func TestTrySweepContributorLanePRSkipReasons(t *testing.T) {
 		{name: "sentinel label blocks", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"hive-sentinel"} }, wantReason: contributorLaneReasonSentinelBlocked},
 		{name: "hold label", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"hold"} }, wantReason: "label:hold"},
 		{name: "do-not-merge slash label", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"do-not-merge/wip"} }, wantReason: "label:do-not-merge/wip"},
-		{name: "needs-rebase label returns author fix", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"needs-rebase"} }, wantReason: "label:needs-rebase"},
+		// The label speaks for the head only while GitHub still reads a
+		// conflict: a stale needs-rebase on a mergeable head is ignored
+		// (automerge_needs_rebase_stale.go, hivecommons/hive#21903).
+		{name: "needs-rebase label on a conflicting head returns author fix", mutate: func(fx *contributorLaneFixture) {
+			fx.labels = []string{"needs-rebase"}
+			fx.mergeableState = "dirty"
+		}, wantReason: "label:needs-rebase"},
+		{name: "stale needs-rebase label on a mergeable head is ignored", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"needs-rebase"} }, wantMerges: 1},
 		{name: "blocked label (shared merge gate)", mutate: func(fx *contributorLaneFixture) { fx.labels = []string{"blocked"} }, wantReason: autoMergeReasonLabelBlocked},
 		{name: "conflict outranks untrusted claim tier", mutate: func(fx *contributorLaneFixture) {
 			fx.mergeableState = "dirty"

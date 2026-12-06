@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	"github.com/gorilla/websocket"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/agentaudit"
@@ -1114,6 +1115,9 @@ type ContributeWSHub struct {
 	// fixPRStateHook replaces fixPRStateOf's GitHub read of a queued PR's
 	// state (open, merged, closed); a test hook.
 	fixPRStateHook func(ctx context.Context, repo string, number int) (fixPRState, string, error)
+	// fixPRReadHook replaces fixReasonStale's GitHub read of a queued PR;
+	// a test hook.
+	fixPRReadHook func(ctx context.Context, repo string, number int) (*gh.PullRequest, error)
 	// stageStore is the stage-label memory the fleet view reads "PRs returned
 	// to this contributor" from (hivecommons/hive#12502). Nil means the
 	// process-wide stagelabels.Shared(); tests inject an in-memory store.
