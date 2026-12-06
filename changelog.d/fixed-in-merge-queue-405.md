@@ -1,0 +1,1 @@
+- The self-authored auto-merge sweep treats GitHub's 405 "Pull Request is in the merge queue" as a skip instead of logging a merge-failed warning every pass.
