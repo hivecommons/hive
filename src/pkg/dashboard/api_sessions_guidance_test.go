@@ -35,10 +35,10 @@ func withGuidanceWorkspace(t *testing.T, e *sessionTestEnv) {
 // publishing as the session can actually do it: no hive credential, a dry
 // run, and the person's own login for anything that touches GitHub.
 func TestSessionGuidanceText(t *testing.T) {
-	if got := sessionGuidance("", "abc123"); got != "" {
+	if got := sessionGuidance("", "abc123", false); got != "" {
 		t.Errorf("guidance without a workspace = %q, want none", got)
 	}
-	g := sessionGuidance("acme/widgets", "abc123")
+	g := sessionGuidance("acme/widgets", "abc123", false)
 	for _, want := range []string{
 		"acme/widgets",
 		"hive-session/abc123",
@@ -66,13 +66,39 @@ func TestSessionGuidanceText(t *testing.T) {
 	}
 }
 
+// With dashboard.sessions.publish on, the guidance names the hive's publish
+// action and no longer sends the person to `gh auth login`.
+func TestSessionGuidancePublishEnabled(t *testing.T) {
+	g := sessionGuidance("acme/widgets", "abc123", true)
+	for _, want := range []string{
+		"session publish action",
+		"no hive GitHub credential",
+		"spektacular publish <name> --dry-run",
+	} {
+		if !strings.Contains(g, want) {
+			t.Errorf("enabled guidance lacks %q:\n%s", want, g)
+		}
+	}
+	for _, bad := range []string{"gh auth login", "own login", "by hand"} {
+		if strings.Contains(g, bad) {
+			t.Errorf("enabled guidance still contains %q:\n%s", bad, g)
+		}
+	}
+	if off := sessionGuidance("acme/widgets", "abc123", false); strings.Contains(off, "publish action") || !strings.Contains(off, "gh auth login") {
+		t.Errorf("disabled guidance changed:\n%s", off)
+	}
+	if strings.Contains(g, "\n") {
+		t.Errorf("guidance is not one line: %q", g)
+	}
+}
+
 // A new session in the spek workspace gets the guidance as its first Send,
 // delivered once it runs and audited for the creator.
 func TestSessionCreateQueuesSpekGuidance(t *testing.T) {
 	e := newSessionTestEnv(t, true)
 	withGuidanceWorkspace(t, e)
 	id := e.create(t, callerRW, "spec it")
-	want := sessionGuidance("acme/widgets", id)
+	want := sessionGuidance("acme/widgets", id, false)
 	waitSessionsFor(t, "the guidance Send", func() bool { return len(e.rt.typedTexts()) > 0 })
 	if got := e.rt.typedTexts(); len(got) != 1 || got[0] != want {
 		t.Fatalf("typed = %q, want the guidance only", got)
