@@ -52,6 +52,12 @@ type laneAutoscaleRuntime struct {
 	prober   *autoscale.Prober
 	headroom rotation.HeadroomReporter
 	status   autoscale.Status
+	// audit records lane events in the dashboard audit trail; nil in tests
+	// and before the dashboard exists.
+	audit laneAuditFunc
+	// unprovisioned holds replicas whose launch was refused for a missing OS
+	// identity (#21682), so each is audited once and shown in Status.
+	unprovisioned map[string]bool
 }
 
 // SetHeadroomReporter wires the provider headroom probe when rotation is on.
@@ -210,7 +216,7 @@ func (r *laneAutoscaleRuntime) apply(ctx context.Context, cfg *config.Config, ba
 		}
 		r.reconcile(ctx, cfg, agentMgr, gov, logger, active)
 	}
-	r.status = r.ctrl.Status()
+	r.status = r.withIdentityStatus(r.ctrl.Status(), cfg)
 }
 
 // reconcile pushes the config's current agent set into the agent manager
@@ -230,7 +236,11 @@ func (r *laneAutoscaleRuntime) reconcile(ctx context.Context, cfg *config.Config
 	enabled := cfg.EnabledAgents()
 	for _, added := range agentMgr.ReconcileAgents(withResearchAgents(enabled)) {
 		if ac, ok := cfg.Agents[added]; ok && !ac.OnDemand {
-			if err := agentMgr.Start(ctx, added); err != nil {
+			err := agentMgr.Start(ctx, added)
+			if r.noteReplicaStart(added, err, logger) {
+				continue
+			}
+			if err != nil {
 				logger.Warn(r.lane.Label()+" autoscale: failed to start replica", "agent", added, "error", err)
 			}
 		}

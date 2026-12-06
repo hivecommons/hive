@@ -492,18 +492,27 @@ hive_ensure_agent_user() {
 # `alias` or a slug of <backend>-<model>. head_names mirrors
 # config.ReviewHeadAgentName / reviewHeadSlug / ReviewHead.EffectiveAlias.
 #
-# Reviewer autoscale (#14685): review.reviewers.autoscale grows the lane's
-# base agent up to `max` replicas at runtime, so those names are pre-created
-# here too. autoscale_lane mirrors config.ReviewerAutoscaleAgent (the
-# configured agent, else the first name-sorted enabled role:reviewer agent,
-# else review.reviewer_agents[0]) and the default/ceiling mirror
-# DefaultReviewerAutoscaleMax / MaxAgentReplicas.
+# Reviewer autoscale (#14685) and scanner autoscale (#21236) grow a lane's
+# base agent with replicas at runtime, so those names are pre-created here
+# too. autoscale_lane mirrors config.ReviewerAutoscaleAgent (the configured
+# agent, else the first name-sorted enabled role:reviewer agent, else
+# review.reviewer_agents[0]); scanner_autoscale_lane mirrors
+# config.ScannerAutoscaleAgent.
+#
+# Both lanes are provisioned up to MaxAgentReplicas whether or not autoscale
+# is enabled at boot, and whatever `max` says (#21682). The Settings switch,
+# PUT /api/config/scanner and the admin MCP can turn autoscale on and raise
+# `max` without a restart (#21297, #21375), and only this script, running as
+# root at container start, can create the replicas' identities. Gating on the
+# boot-time `enabled` left a lane turned on later with no user, group or
+# token file, so its replicas hit token_cache_unavailable on every gh call.
+# A name a lane never reaches costs an idle user, group, empty agent dir and
+# empty token cache; no token is written until that agent launches.
 hive_collect_agent_names() {
   HIVE_COLLECT_CONFIG="$1" python3 - <<'PY'
 import glob, json, os, yaml
 
 MAX_REPLICAS = 5  # config.MaxAgentReplicas
-AUTOSCALE_DEFAULT_MAX = 4  # config.DefaultReviewerAutoscaleMax
 
 def replica_names(name, spec, floor=0):
     if not isinstance(spec, dict):
@@ -518,16 +527,9 @@ def replica_names(name, spec, floor=0):
     return ['%s-%d' % (name, i) for i in range(2, n + 1)]
 
 def scanner_autoscale_lane(cfg, agent_specs):
-    # #21236: mirror config.ScannerAutoscaleAgent / ScannerAutoscaleConfig.
-    sc = cfg.get('scanner') if isinstance(cfg.get('scanner'), dict) else {}
-    auto = sc.get('autoscale') if isinstance(sc.get('autoscale'), dict) else {}
-    if not auto.get('enabled'):
-        return None, 0
-    try:
-        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
-    except (TypeError, ValueError):
-        mx = AUTOSCALE_DEFAULT_MAX
-    mx = min(mx, MAX_REPLICAS)
+    # #21236: mirror config.ScannerAutoscaleAgent. #21682: no gate on
+    # `enabled` and the cap is always MaxAgentReplicas (see above).
+    mx = MAX_REPLICAS
     if 'scanner' in agent_specs:
         return 'scanner', mx
     for name in sorted(agent_specs):
@@ -540,13 +542,8 @@ def autoscale_lane(cfg, agent_specs):
     review = cfg.get('review') if isinstance(cfg.get('review'), dict) else {}
     reviewers = review.get('reviewers') if isinstance(review.get('reviewers'), dict) else {}
     auto = reviewers.get('autoscale') if isinstance(reviewers.get('autoscale'), dict) else {}
-    if not auto.get('enabled'):
-        return None, 0
-    try:
-        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
-    except (TypeError, ValueError):
-        mx = AUTOSCALE_DEFAULT_MAX
-    mx = min(mx, MAX_REPLICAS)
+    # #21682: no gate on `enabled` and the cap is always MaxAgentReplicas.
+    mx = MAX_REPLICAS
     lane = str(auto.get('agent') or '').strip()
     if lane:
         return (lane if lane in agent_specs else None), mx
