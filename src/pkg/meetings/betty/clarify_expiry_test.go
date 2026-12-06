@@ -34,7 +34,7 @@ func TestActionClarifyDoesNotSwallowNextQuestion(t *testing.T) {
 	}}
 	a := newActionRig(t, llm, nil)
 	a.e.Observe(Line{Who: "Dana", Text: "New York's capital is Albany, not the national capital."})
-	a.e.Observe(Line{Who: "Dana", Text: "Save that as a knowledge note."})
+	a.e.Observe(Line{Who: "Dana", Text: "Betty, save that as a knowledge note."})
 	if rep := a.reply(); rep.Trigger != TriggerActionClarify || rep.Text != transcriptClarify {
 		t.Fatalf("clarify %+v", rep)
 	}
@@ -163,10 +163,14 @@ func TestStreamedSpeechDoesNotRepeatClarify(t *testing.T) {
 	mu.Lock()
 	got := append([]string(nil), spoken...)
 	mu.Unlock()
+	// The answer itself may already ask the question once; the clarify must
+	// not speak it a second time. Count occurrences across every spoken line.
+	spokenQuestions := 0
 	for _, line := range got {
-		if strings.Contains(strings.ToLower(line), "did you mean") {
-			t.Fatalf("the question was spoken twice: %q", got)
-		}
+		spokenQuestions += strings.Count(strings.ToLower(line), "did you mean")
+	}
+	if spokenQuestions != 1 {
+		t.Fatalf("the question was spoken %d times: %q", spokenQuestions, got)
 	}
 	if !reflect.DeepEqual(got, []string{"New York doesn't have a capital in the national sense - did you mean the capital of New York State, which is Albany?"}) {
 		t.Fatalf("spoken %q", got)
