@@ -341,6 +341,9 @@ governor.inference_resilience.retry_base_delay_ms # inference translator timeout
 governor.inference_resilience.retry_enabled # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.retry_max_delay_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.retry_max_retries # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
+governor.merge_gate_self_satisfy_enabled # Prow merge-gate self-satisfaction kill switch (P0-1); yaml-only
+governor.merge_gate_self_satisfy_max_per_pass # Prow merge-gate self-satisfaction per-pass cap (P0-1); yaml-only
+governor.merge_gate_self_satisfy_soak # Prow merge-gate self-satisfaction soak (P0-1); yaml-only
 governor.release_feeds.agents.<key>.cooldown_s # release-feed watcher (#18494); yaml-only
 governor.release_feeds.agents.<key>.sources[].auth_var # release-feed watcher (#18494); yaml-only
 governor.release_feeds.agents.<key>.sources[].kind # release-feed watcher (#18494); yaml-only

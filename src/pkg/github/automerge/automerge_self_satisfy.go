@@ -248,9 +248,9 @@ type selfSatisfyLabelWriter interface {
 
 func (c *Engine) selfSatisfyWriteLabels(ctx context.Context, owner, repo string, number int, labels []string) error {
 	if lw, ok := c.transport.(selfSatisfyLabelWriter); ok {
-		return lw.AddLabels(ctx, owner+"/"+repo, number, labels) // writeback:gated — AddLabels applies the approval/writeback gates
+		return lw.AddLabels(ctx, owner+"/"+repo, number, labels) // writeback:gated - AddLabels applies the approval/writeback gates
 	}
-	_, _, err := c.gh.Issues.AddLabelsToIssue(ctx, owner, repo, number, labels) // writeback:gated — writebackAllowed ran immediately before this call
+	_, _, err := c.gh.Issues.AddLabelsToIssue(ctx, owner, repo, number, labels) // writeback:gated - writebackAllowed ran immediately before this call
 	return err
 }
 
