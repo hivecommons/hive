@@ -1,1 +1,0 @@
-- Add owner-only `hive.restart` to admin MCP with a runtime-aware preview, interruption disclosure, and single-use confirmation through the existing Podman/Quadlet or Kubernetes restart endpoint.

@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v6.90.0)
+
+### Added
+
+- Add owner-only `hive.restart` to admin MCP with a runtime-aware preview, interruption disclosure, and single-use confirmation through the existing Podman/Quadlet or Kubernetes restart endpoint.
+
 ## 2026-12-06 (v6.89.1)
 
 ### Fixed
