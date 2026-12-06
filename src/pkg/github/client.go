@@ -286,6 +286,17 @@ type Client struct {
 	// Resolved per call: the ledger is built after the client, and until it
 	// exists nothing is "released in the ledger".
 	issueClaimLedgerHive func() string
+	// issueClaimCommit is the atomic claim gate for a `claim` request
+	// (issue_request_watcher.go, SetIssueClaimCommit). It records the claim
+	// in the hub's issue-claim ledger BEFORE any forge label is written, so
+	// two autoscaled replicas cannot both win an issue they saw unclaimed in
+	// the same demand snapshot. Nil keeps the legacy label-first path for
+	// clients with no ledger (standalone use, tests).
+	issueClaimCommit IssueClaimCommit
+	// issueClaimLane maps a materialized replica's agent name to its lane base
+	// ("scanner-2" -> "scanner"); see claimLabel. Nil means identity: every
+	// holder keeps its own label.
+	issueClaimLane func(agent string) string
 	// inProgress resolves the hive/in-progress start-signal setting (see
 	// issue_inprogress.go). Nil → the label is not applied or swept.
 	inProgress func() InProgressSetting

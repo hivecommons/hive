@@ -1079,6 +1079,8 @@ Retired ([#12683](https://github.com/hivecommons/hive/issues/12683)): nothing wr
 
 A claim is a comment; the `claimed` label is a mirror Hive keeps in sync. Go claim gates use comments/assignees/ledger, not these labels. The one exception is a `hive/claimed-by-human` applied by hand (not by the hive App): the contributor claim gate reads it as a person's claim, like a human assignee or `/claim` comment, and releases a live contributor lease for it ([#18899](https://github.com/hivecommons/hive/issues/18899)).
 
+**Replicas share one label.** A materialized replica (`scanner-2`, `scanner-3`, …) does not get its own `hive/claimed-by-<replica>` label: every replica of a lane writes the lane's single `hive/claimed-by-<base>` label (`scanner`). A `claim` request also runs the ledger's atomic `ClaimOnStart` gate *before* it writes that label, the stage fact or the start marker; a replica that loses the race is denied and backs off, so two autoscaled replicas can no longer both leave a claim label on one issue ([#21860](https://github.com/hivecommons/hive/issues/21860)). Stale debris from a replica that lost the race, or that was scaled out while holding a claim, is removed by the claim reconciler and the lapsed-claim sweep; the marker's `until=` still frees the issue when a replica dies.
+
 **Who applies it:** Hive/claim flows.
 
 **Checked by:** Claims/dashboard. **When:** Dashboard render.
