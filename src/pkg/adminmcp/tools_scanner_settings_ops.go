@@ -174,7 +174,7 @@ func (scannerSettingsOp) PreviewWithProvider(ctx context.Context, args map[strin
 		Target:              "scanner settings",
 		Request:             WriteRequest{Method: http.MethodPut, Path: scannerSettingsPath, Body: map[string]any{"autoscale": body}},
 		Effects:             effects,
-		WideningDisclosure:  scannerSettingsDisclosure(rows),
+		WideningDisclosure:  scannerSettingsDisclosure(rows, current),
 		ConfirmationMessage: "Confirm changing scanner settings: " + strings.Join(lines, "; ") + ".",
 		Details:             details,
 		StateFingerprint:    scannerSettingsFingerprint(values, current),
@@ -211,24 +211,31 @@ func (scannerSettingsOp) ConfirmResult(ctx context.Context, args map[string]any,
 	return after, nil
 }
 
-func scannerSettingsDisclosure(rows []reviewSettingsRow) string {
+func scannerSettingsDisclosure(rows []reviewSettingsRow, current map[string]any) string {
 	var notes []string
+	beforeMin, _ := reviewSettingsNumber(current["min"])
+	beforeMax, _ := reviewSettingsNumber(current["max"])
+	afterMin, afterMax := beforeMin, beforeMax
 	for _, row := range rows {
 		switch row.field {
 		case "autoscale.enabled":
 			if row.before == false && row.after == true {
 				notes = append(notes, "Scanner autoscale turns on: the hive may add scanner replicas automatically, which can raise spend.")
 			}
-		case "autoscale.max":
-			effectiveMax := func(value any) int {
-				n, _ := reviewSettingsNumber(value)
-				return (config.ScannerAutoscaleConfig{Max: int(n)}).EffectiveMax()
+		case "autoscale.min":
+			if n, ok := reviewSettingsNumber(row.after); ok {
+				afterMin = n
 			}
-			before, after := effectiveMax(row.before), effectiveMax(row.after)
-			if after > before {
-				notes = append(notes, fmt.Sprintf("autoscale.max rises from %d to %d: the hive may run more scanners at once, which can raise spend.", before, after))
+		case "autoscale.max":
+			if n, ok := reviewSettingsNumber(row.after); ok {
+				afterMax = n
 			}
 		}
+	}
+	beforeEffectiveMax := (config.ScannerAutoscaleConfig{Min: int(beforeMin), Max: int(beforeMax)}).EffectiveMax()
+	afterEffectiveMax := (config.ScannerAutoscaleConfig{Min: int(afterMin), Max: int(afterMax)}).EffectiveMax()
+	if afterEffectiveMax > beforeEffectiveMax {
+		notes = append(notes, fmt.Sprintf("The effective scanner ceiling rises from %d to %d: the hive may run more scanners at once, which can raise spend.", beforeEffectiveMax, afterEffectiveMax))
 	}
 	const never = "This operation merges, approves and closes nothing itself."
 	if len(notes) == 0 {

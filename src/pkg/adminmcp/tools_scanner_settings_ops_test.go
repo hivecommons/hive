@@ -94,6 +94,16 @@ func TestScannerSettingsMaxWidening(t *testing.T) {
 	}
 }
 
+func TestScannerSettingsMinWideningAboveDefaultMax(t *testing.T) {
+	p := scannerSettingsTestProvider()
+	p.review["autoscale"].(map[string]any)["enabled"] = true
+	preview, _ := scannerSettingsPreview(t, reviewSettingsHandler(p), map[string]any{"min": 5})
+	if !strings.HasPrefix(preview.WideningDisclosure, "Widening:") ||
+		!strings.Contains(preview.WideningDisclosure, "effective scanner ceiling rises from 4 to 5") {
+		t.Fatalf("disclosure = %s", preview.WideningDisclosure)
+	}
+}
+
 func TestScannerSettingsSkipsUnchangedFields(t *testing.T) {
 	p := scannerSettingsTestProvider()
 	h := reviewSettingsHandler(p)
