@@ -518,8 +518,9 @@ func TestFleetReworkDropsRecordTheLaneStoppedObserving(t *testing.T) {
 	if fc.PendingRework != 1 || fc.PendingReworkPRs[0].Number != 2 {
 		t.Fatalf("unobserved #1 must be dropped: %+v", fc.FleetRework)
 	}
-	// With no fix queue entry the hub can only wait for the engine's re-nudge.
-	if fc.PendingReworkBlocked != FleetReworkBlockedNotQueued {
+	// With no fix queue entry the relay's next ready requeues it
+	// (hivecommons/hive#21890).
+	if fc.PendingReworkBlocked != FleetReworkBlockedLostDelivery {
 		t.Fatalf("block reason: %q", fc.PendingReworkBlocked)
 	}
 }
