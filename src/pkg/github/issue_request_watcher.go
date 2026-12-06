@@ -798,6 +798,14 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		if err == nil {
 			resp.OK = true
 			resp.Number = req.Number
+		} else {
+			var held *claimHeldError
+			if errors.As(err, &held) {
+				// Terminal, not a retry: the issue is another replica's now.
+				// Writing nothing leaves the winner's claim and label alone.
+				c.denyIssueRequest(path, req, "issue claim refused: "+held.Error()+"; back off and pick other work", nowFn)
+				return
+			}
 		}
 	case "comment":
 		// A verification marker already on the issue means this comment was
@@ -1224,15 +1232,47 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		slog.String("agent", req.Agent))
 }
 
+// claimHeldError means the atomic claim gate refused the request because
+// another holder — normally a sibling replica of the same autoscaling lane —
+// already has the issue. It is terminal: the caller denies the request so the
+// loser backs off instead of retrying or writing a label.
+type claimHeldError struct{ holder string }
+
+func (e *claimHeldError) Error() string {
+	if e == nil || e.holder == "" {
+		return "issue is already claimed by another worker"
+	}
+	return "issue is already claimed by " + e.holder
+}
+
 // claimIssueForAgent is the write half of a claim, shared by the "claim"
-// request and an "issue" request with Claim set. It applies a namespaced
+// request and an "issue" request with Claim set. It first asks the ledger to
+// record the claim atomically (IssueClaimCommit), then applies a namespaced
 // ownership label (App bots can't be assignees), journaled against a fresh
 // read so a second claim on an issue whose earlier label lapsed is written,
 // not replayed (hivecommons/hive#12512). The stage — stage/020-claimed when
 // the in-progress mark is on; 030 needs PR evidence — is a fact for the
 // stage engine (see issue_inprogress.go).
 func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int, agent string, nowFn func() time.Time) error {
-	if err := c.AddLabelsFresh(ctx, repo, number, claimOwnershipLabel(agent)); err != nil {
+	// The ledger is the atomic guard, and it runs BEFORE any forge write.
+	// Autoscaled replicas of one lane (scanner, scanner-2, scanner-4 …) share
+	// one demand snapshot, so two can see the same issue as free. The loser
+	// must not write an ownership label or a stage: that label used to be the
+	// only record of its "claim", so the issue ended up with one label per
+	// replica and two replicas worked it. The gate is serialised by the
+	// ledger's mutex: it admits the agent a kick already listed, or lists an
+	// unheld issue to the first claimant, so exactly one replica wins and the
+	// other finds the sibling's listing and backs off.
+	if c.issueClaimCommit != nil {
+		won, holder, err := c.issueClaimCommit(ctx, repo, number, agent)
+		if err != nil {
+			return err
+		}
+		if !won {
+			return &claimHeldError{holder: holder}
+		}
+	}
+	if err := c.AddLabelsFresh(ctx, repo, number, c.claimOwnershipLabel(agent)); err != nil {
 		return err
 	}
 	if err := c.submitInProgressFact(ctx, repo, number, agent, nowFn()); err != nil {
@@ -1280,15 +1320,16 @@ func (c *Client) claimCreatedIssue(ctx context.Context, req IssueRequest, authz 
 	if reason != "" {
 		return fail("issue claim refused: " + reason)
 	}
+	// The hub's ledger records the claim from this signal (SetAgentStartHook)
+	// BEFORE the labels are written, so the atomic gate in claimIssueForAgent
+	// sees the claim this request is about to record. It is not the plain
+	// `claim` signal: the hub only ledgers a start on an issue a kick listed
+	// to the agent, and nothing listed an issue the agent itself just filed,
+	// so this signal says "treat the filing as the listing".
+	c.notifyAgentStart(req.Agent, req.Repo, res.Number, AgentStartSignalFiledClaim)
 	if err := c.claimIssueForAgent(ctx, req.Repo, res.Number, req.Agent, nowFn); err != nil {
 		return fail(err.Error())
 	}
-	// The hub's ledger records the claim from this signal (SetAgentStartHook),
-	// not only the labels. It is not the plain `claim` signal: the hub only
-	// ledgers a start on an issue a kick listed to the agent, and nothing
-	// listed an issue the agent itself just filed, so this signal says
-	// "treat the filing as the listing".
-	c.notifyAgentStart(req.Agent, req.Repo, res.Number, AgentStartSignalFiledClaim)
 	if err := stripHelpWanted(ctx, c, req.Repo, res.Number); err != nil {
 		c.logger.Warn("issue-request watcher: claimed new issue but removing help wanted failed",
 			slog.String("repo", req.Repo), slog.Int("number", res.Number), slog.String("error", err.Error()))

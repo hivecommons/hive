@@ -19,7 +19,8 @@ import (
 // generic label.
 
 // ApplyClaimedByLabel puts the claim's own claimed-by label on the issue (one
-// label per party): backend-named `hive/claimed-by-*` labels and this
+// label per party): backend-named `hive/claimed-by-*` labels, a sibling
+// replica's label in the same lane (scanner-2 when scanner holds it), and this
 // holder's retired per-login label are removed and the derived one is added
 // when absent. Other parties' labels are left alone — a person's label
 // survives a contributor's claim, matching healBackendClaimedByLabels and
@@ -34,7 +35,7 @@ func (c *Client) ApplyClaimedByLabel(ctx context.Context, repo string, number in
 	if c == nil {
 		return nil, false, ErrNoGitHubClient
 	}
-	want := claims.ClaimedByLabel(claim)
+	want := c.claimLabel(claim.Holder, claim.Kind)
 	legacy := ""
 	if claim.Kind != claims.KindAgent {
 		legacy = claims.LegacyClaimedByLabel(claim.Holder)
@@ -64,7 +65,8 @@ func (c *Client) ApplyClaimedByLabel(ctx context.Context, repo string, number in
 			continue
 		}
 		if !claims.ClaimedByLabelIsBackend(l) && !(legacy != "" && strings.EqualFold(l, legacy)) &&
-			!(staleHuman && claims.IsClaimedByHumanLabel(l)) {
+			!(staleHuman && claims.IsClaimedByHumanLabel(l)) &&
+			!(claim.Kind == claims.KindAgent && c.isSameLaneAgentLabel(l, claim.Holder)) {
 			continue
 		}
 		if rerr := labeler.RemoveLabel(ctx, owner, name, number, l); rerr != nil {
@@ -143,7 +145,7 @@ func (c *Client) RemoveClaimedByLabel(ctx context.Context, repo string, number i
 	if c == nil {
 		return ErrNoGitHubClient
 	}
-	for _, label := range claims.ClaimedByLabels(claim) {
+	for _, label := range c.claimedByLabels(claim) {
 		if err := c.RemoveLabel(ctx, repo, number, label); err != nil {
 			return err
 		}
@@ -164,7 +166,7 @@ func healBackendClaimedByLabels(ctx context.Context, client *Client, in IssueSta
 	want, legacy := "", ""
 	if in.Bucket == workBucketClaimed && in.ClaimedBy != "" {
 		live := claims.Claim{Holder: in.ClaimedBy, Kind: claims.Kind(strings.ToLower(in.ClaimKind))}
-		want = claims.ClaimedByLabel(live)
+		want = client.claimLabel(live.Holder, live.Kind)
 		if live.Kind != claims.KindAgent {
 			legacy = claims.LegacyClaimedByLabel(live.Holder)
 		}
@@ -199,6 +201,41 @@ func healBackendClaimedByLabels(ctx context.Context, client *Client, in IssueSta
 	return healed
 }
 
+// removeSiblingReplicaLabels removes a per-replica claimed-by label left by a
+// sibling of the LIVE holder's lane (scanner-2's label while scanner holds the
+// claim) and keeps the lane's shared label. A lost claim race used to leave
+// exactly that debris on an issue that then carries an in-progress stage, and
+// the lapsed-claim sweep skips those issues, so the in-progress sweep owns
+// this cleanup. Returns the labels it removed.
+func removeSiblingReplicaLabels(ctx context.Context, client *Client, repo string, number int, labels []string, live issueclaim.Claim, logger *slog.Logger) []string {
+	if client == nil || live.Identity == "" || !strings.EqualFold(live.Kind, string(claims.KindAgent)) {
+		return nil
+	}
+	keep := client.claimLabel(live.Identity, claims.KindAgent)
+	var debris []string
+	for _, l := range labels {
+		if strings.EqualFold(l, keep) || !client.isSameLaneAgentLabel(l, live.Identity) {
+			continue
+		}
+		debris = append(debris, l)
+	}
+	if len(debris) == 0 {
+		return nil
+	}
+	if err := client.RemoveLabelsFresh(ctx, repo, number, debris...); err != nil { // writeback:gated — the stage labeler it writes through consults the gate
+		if logger != nil {
+			logger.Warn("claimed-by label: removing sibling replica label failed",
+				"repo", repo, "issue", number, "labels", debris, "error", err)
+		}
+		return nil
+	}
+	if logger != nil {
+		logger.Info("claimed-by label: sibling replica claim label removed",
+			"repo", repo, "issue", number, "labels", debris, "holder", live.Identity)
+	}
+	return debris
+}
+
 // removeLapsedClaimedByLabels takes this hive's agent `hive/claimed-by-<agent>`
 // labels off an issue the reconciler sees that carries no live claim: no
 // live `hive:claim` marker or assignee on the forge and no live claim in the
@@ -211,24 +248,39 @@ func healBackendClaimedByLabels(ctx context.Context, client *Client, in IssueSta
 // its claim lapsed). Every issue the cycle saw is visited, held and parked
 // ones included; nothing is kicked.
 //
-// Only labels naming one of agents are candidates: the generic human
-// label, a retired per-login label and another hive's agent label are
-// never touched. An issue still wearing an in-progress stage label is left
-// to the in-progress sweep, which owns the start mark that label stands
-// for. A claim read failure keeps the labels (fail closed). Returns how
-// many labels it removed.
+// Only labels naming one of agents — the lane's shared label or a
+// per-replica spelling from before replicas shared labels — are candidates:
+// the generic human label, a retired per-login label and another hive's agent
+// label are never touched. A live agent claim also licenses removing a
+// SIBLING replica's label in the same lane (debris from a lost claim race),
+// while the holder's own lane label stays. An issue still wearing an
+// in-progress stage label is left to the in-progress sweep, which owns the
+// start mark that label stands for. A claim read failure keeps the labels
+// (fail closed). Returns how many labels it removed.
 func removeLapsedClaimedByLabels(ctx context.Context, client *Client, in IssueStageInput, agents []string, now time.Time, logger *slog.Logger) int {
 	if client == nil || len(agents) == 0 || hasInProgressTrigger(in.Labels) {
 		return 0
 	}
 	var stale []string
+	seen := map[string]bool{}
 	for _, l := range in.Labels {
 		if !claims.IsClaimedByLabel(l) || claims.IsClaimedByHumanLabel(l) {
 			continue
 		}
 		for _, agent := range agents {
-			if suffix := claims.ClaimedBySuffix(agent, claims.KindAgent); suffix != claims.ClaimedByFallback && strings.EqualFold(l, claims.ClaimedByPrefix+suffix) {
-				stale = append(stale, l)
+			// Both the shared lane label and the per-replica spelling a hive
+			// wrote before replicas shared one label are candidates, so debris
+			// from a scaled-down replica is swept too.
+			suffix := claims.ClaimedBySuffix(agent, claims.KindAgent)
+			if suffix == claims.ClaimedByFallback {
+				continue
+			}
+			if strings.EqualFold(l, client.claimLabel(agent, claims.KindAgent)) ||
+				strings.EqualFold(l, claims.ClaimedByPrefix+suffix) {
+				if !seen[strings.ToLower(l)] {
+					seen[strings.ToLower(l)] = true
+					stale = append(stale, l)
+				}
 				break
 			}
 		}
@@ -244,7 +296,7 @@ func removeLapsedClaimedByLabels(ctx context.Context, client *Client, in IssueSt
 	}
 	owner, name := client.splitRepo(in.Repo)
 	issue := Issue{Repo: in.Repo, Number: in.Number, UpdatedAt: in.UpdatedAt, Assignees: in.Assignees}
-	_, live, err := client.issueClaimFor(ctx, owner, name, &issue, ttl, now)
+	liveClaim, live, err := client.issueClaimFor(ctx, owner, name, &issue, ttl, now)
 	if err != nil {
 		if logger != nil {
 			logger.Warn("claimed-by label: claim read failed; keeping the label this cycle",
@@ -253,7 +305,24 @@ func removeLapsedClaimedByLabels(ctx context.Context, client *Client, in IssueSt
 		return 0
 	}
 	if live {
-		return 0
+		// A live sibling replica in the same lane means a label naming one of
+		// the OTHER replicas is debris from a lost claim race: remove it while
+		// keeping the holder's shared lane label. A live claim in another lane
+		// (or by a human) never licenses touching these labels.
+		if liveClaim.Kind != string(claims.KindAgent) {
+			return 0
+		}
+		keep := client.claimLabel(liveClaim.Identity, claims.KindAgent)
+		var debris []string
+		for _, l := range stale {
+			if !strings.EqualFold(l, keep) && client.isSameLaneAgentLabel(l, liveClaim.Identity) {
+				debris = append(debris, l)
+			}
+		}
+		if len(debris) == 0 {
+			return 0
+		}
+		stale = debris
 	}
 	if err := client.RemoveLabelsFresh(ctx, in.Repo, in.Number, stale...); err != nil { // writeback:gated — the stage labeler it writes through consults the gate
 		if logger != nil {
@@ -262,7 +331,7 @@ func removeLapsedClaimedByLabels(ctx context.Context, client *Client, in IssueSt
 		return 0
 	}
 	if logger != nil {
-		logger.Info("claimed-by label: lapsed agent label removed", "repo", in.Repo, "issue", in.Number, "labels", stale)
+		logger.Info("claimed-by label: stale agent claim label removed", "repo", in.Repo, "issue", in.Number, "labels", stale)
 	}
 	return len(stale)
 }

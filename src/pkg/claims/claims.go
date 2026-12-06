@@ -1075,6 +1075,29 @@ func (l *Ledger) MarkListed(repo string, issue int, holder string) (Listing, boo
 	return li, ok
 }
 
+// Unlist drops a kick listing this holder owns, so an issue a claim attempt
+// listed but could not claim (admission refused it) is not withheld from other
+// workers until the listing TTL. It returns whether a listing was removed.
+func (l *Ledger) Unlist(repo string, issue int, holder string) bool {
+	if l == nil {
+		return false
+	}
+	repo, holder = strings.TrimSpace(repo), strings.TrimSpace(holder)
+	if repo == "" || issue <= 0 || holder == "" {
+		return false
+	}
+	l.mu.Lock()
+	key := Key(repo, issue)
+	li, ok := l.listed[key]
+	removed := ok && li.Holder == holder
+	if removed {
+		delete(l.listed, key)
+		_ = l.saveLocked()
+	}
+	l.mu.Unlock()
+	return removed
+}
+
 // Listed returns the live kick listing on an issue, if any.
 func (l *Ledger) Listed(repo string, issue int) (Listing, bool) {
 	if l == nil {
