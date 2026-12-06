@@ -324,6 +324,28 @@ func (m *Matcher) isName(word string) bool {
 	return false
 }
 
+// mentionsName reports whether text carries one of the persona's names
+// anywhere, not only where a wake word would be ("Right, Betty, it's Albany,
+// California."). A line that mentions her is addressed to her and is never a
+// human-to-human aside.
+func (m *Matcher) mentionsName(text string) bool {
+	if m == nil {
+		return false
+	}
+	w := normalize(words(text))
+	for _, n := range m.names {
+		if len(n) == 0 || len(n) > len(w) {
+			continue
+		}
+		for i := 0; i+len(n) <= len(w); i++ {
+			if hasPrefix(w[i:], n) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // maxVocatives is how many names a small-talk line may carry ("hey James",
 // "how are you, James").
 const maxVocatives = 2
