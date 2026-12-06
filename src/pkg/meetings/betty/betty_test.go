@@ -196,6 +196,37 @@ func TestTriggers(t *testing.T) {
 	}
 }
 
+// TestVocativeAddress is #21887: her name used as a vocative - delimited by a
+// comma, wherever it sits in the line - addresses her, whatever follows it,
+// even when the clause is a statement. A third-person mention has no comma
+// after the name and keeps its current behaviour.
+func TestVocativeAddress(t *testing.T) {
+	m := NewMatcher("Betty", []string{"betty", "betty bee", "hive"})
+	cases := []struct {
+		text string
+		want bool
+		rest string
+	}{
+		{"Right, Betty, it's Albany, California. Not New York.", true, "it's albany california not new york"},
+		{"So, Betty Bee, what's the plan?", true, "what's the plan"},
+		{"Right, Betty Bee, it's Albany, California.", true, "it's albany california"},
+		{"Okay Betty, we're good, bye.", true, "we're good bye"},
+		{"Betty, what's the release date?", true, "what's the release date"},
+		{"ask Betty about the deploy", false, ""},
+		{"Betty said nine thirty", false, ""},
+		{"push it to the hive", false, ""},
+	}
+	for _, c := range cases {
+		got := m.Match(c.text, true)
+		if got.Addressed != c.want || (c.want && got.Rest != c.rest) {
+			t.Errorf("Match(%q) = %+v, want addressed=%v rest=%q", c.text, got, c.want, c.rest)
+		}
+		if c.want && !got.ByName {
+			t.Errorf("Match(%q) must be by name: %+v", c.text, got)
+		}
+	}
+}
+
 func TestQuestionsAndTopics(t *testing.T) {
 	for s, want := range map[string]bool{
 		"when does the release ship?":   true,
