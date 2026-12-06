@@ -31,8 +31,7 @@ func newFullServerWithUIDMapPath(t *testing.T, uidMapPath string) *Server {
 	t.Cleanup(func() { privateURLResolver = orig })
 	level := 2
 	cfg := &config.Config{
-		ACMMLevel:  &level,
-		SourcePath: filepath.Join(t.TempDir(), "hive.yaml"),
+		ACMMLevel: &level,
 		Project: config.ProjectConfig{
 			Org: "testorg", Name: "test", PrimaryRepo: "testrepo",
 			Repos: []string{"testrepo"},
