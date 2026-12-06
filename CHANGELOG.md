@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v6.93.4)
+
+### Fixed
+
+- The Copilot contributor container now starts its MCP servers: the host's MCP writer lock and binding are no longer copied into the container, where they named host inodes and made Copilot reject the lock ([#21895](https://github.com/hivecommons/hive/issues/21895)).
+
 ## 2026-12-06 (v6.93.3)
 
 ### Fixed
