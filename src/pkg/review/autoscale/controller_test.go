@@ -582,15 +582,13 @@ func TestNoScaleDownWhenBacklogExceedsRemainingCapacity(t *testing.T) {
 	}
 }
 
-func TestNoScaleDownWhileWaitingPRAgesTowardDwell(t *testing.T) {
+func TestScaleDownWhileWaitingPRUnderDwell(t *testing.T) {
 	c := New(testCfg(), "reviewer")
 	set := func(o *Observation) { o.DwellThreshold = 10 * time.Minute }
-	// backlog 1 fits the remaining replica, but the age signal is on and the
-	// PR is still waiting: no drain, and the controller stays idle-free.
-	if d := drive(c, 0, 6, reviewers(2), 1, set); d.Action != ActionHold {
-		t.Fatalf("got %+v", d)
-	}
-	if st := c.Status(); st.DownStreak != 0 {
-		t.Fatalf("down streak = %d, want 0", st.DownStreak)
+	// backlog 1 fits one fewer replica and has waited well under the dwell:
+	// the lane is not behind, so a steady trickle must still drain.
+	d := drive(c, 0, 3, reviewers(2), 1, set)
+	if d.Action != ActionDrain || d.Agent != "reviewer-2" {
+		t.Fatalf("drain: %+v", d)
 	}
 }

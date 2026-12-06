@@ -344,11 +344,6 @@ func (c *Controller) observe(obs Observation) Decision {
 		spare = 0
 	}
 	idle := !behind && obs.InFlight < active && c.backlog <= c.cfg.EffectiveTargetBacklog()*spare
-	// With the age signal on, a PR that is still waiting is heading toward
-	// late: shrinking now only forces a scale-up into the cooldown it starts.
-	if obs.DwellThreshold > 0 && c.oldest > 0 {
-		idle = false
-	}
 	if behind {
 		c.upStreak++
 		c.downStreak = 0
