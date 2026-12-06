@@ -96,6 +96,38 @@ func TestFollowUpAdjacencyMatrix(t *testing.T) {
 	}
 }
 
+// TestFollowUpNameMentionBeatsAdjacency is #21887: a line that mentions her
+// name anywhere is addressed to her, so it is hers even after another person
+// has spoken since her answer ("Right, Betty, it's Albany, California. Not
+// New York."). A line without her name stays a human-to-human aside.
+func TestFollowUpNameMentionBeatsAdjacency(t *testing.T) {
+	t0 := time.Date(2026, 12, 5, 7, 34, 0, 0, time.UTC)
+	const answer = "The deploy window is Thursday."
+	e := &Engine{
+		lastAnswerAt:   t0,
+		lastAskedWho:   "Dana",
+		lastAnswerText: answer,
+		match:          NewMatcher("Betty", []string{"betty", "betty bee", "hive"}),
+	}
+	e.recent = []timedLine{{recentLine: recentLine{Who: "Dana", Text: "previous line"}, at: t0.Add(time.Second)}}
+	cases := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{"a mid-sentence name is hers", "Right, Betty, it's Albany, California. Not New York.", true},
+		{"a name-less aside stays an aside", "And which repo are we talking about?", false},
+	}
+	for _, c := range cases {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			if got := e.followUpAllowed("Alex", c.text, t0.Add(5*time.Second)); got != c.want {
+				t.Fatalf("followUpAllowed(%q) = %v, want %v", c.text, got, c.want)
+			}
+		})
+	}
+}
+
 // TestCorrectionChainQuickRepliesStaySilent replays #21619: after Betty
 // answers Dana, Dana corrects Alex and Alex's short replies and
 // continuation-shaped questions are for Dana, not Betty. They must get no
