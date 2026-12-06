@@ -190,7 +190,7 @@ Answers 201 `{ok, publish: {repo, rfc: {number, url, existed}, children: [{numbe
 
 - **Repository, branch and requester come from the session record**, never the file or the body. The file is decoded strictly, so a request carrying `repo`, `branch`, `requester` or any other field is refused and nothing is filed; the body takes `name` only. The repository is the session's `workspace_repo` and the requester is the signed-in user.
 - **Same gate as `/publish`.** `dashboard.sessions.publish` must be true, only the session's creator (owner or read-write role, signed in) may trigger it, the repository must still be the configured one, and a paused repository or a publish already running answers 409. It is audited as `session_publish`.
-- **Refusals, all before anything is filed.** 403 when the feature is off (the file is not read), for a caller who is not the creator, or for a symlinked `.hive`, `.hive/outbound` or request file; 400 for an invalid name, a missing request or a malformed or over-cap request; 501 when the session runtime cannot read requests.
+- **Refusals, all before anything is filed.** 403 when the feature is off (the file is not read), or for a caller who is not the creator; 409 for a symlinked `.hive`, `.hive/outbound` or request file; 400 for an invalid name, a missing request or a malformed or over-cap request; 501 when the session runtime cannot read requests.
 
 Answers 201 `{ok, publish: {repo, rfc, children}}` like `/publish`, and 502 with what was filed when a GitHub write fails.
 
