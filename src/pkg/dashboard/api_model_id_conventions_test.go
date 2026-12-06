@@ -60,6 +60,10 @@ func TestCanonicalizeModelForBackend(t *testing.T) {
 // the Claude CLI spelling and warn, instead of keeping an id the CLI rejects.
 func TestHandleSwitch_ToClaudeRewritesCarriedDottedModel(t *testing.T) {
 	s, deps := apiServer(t)
+	// The agent ran on copilot: a claude agent now stores the dashed spelling.
+	if err := deps.AgentMgr.SetBackendOverride("scanner", "copilot"); err != nil {
+		t.Fatalf("SetBackendOverride: %v", err)
+	}
 	if err := deps.AgentMgr.SetModelOverride("scanner", dottedClaudeModel); err != nil {
 		t.Fatalf("SetModelOverride: %v", err)
 	}

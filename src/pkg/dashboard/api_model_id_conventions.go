@@ -95,6 +95,14 @@ func (s *Server) noteModelIDNormalization(agent, warning string) {
 // warning, or "" when nothing needed fixing.
 func (s *Server) healCarriedModel(name, backend string) string {
 	_, model := s.agentEffectiveBackendAndModel(name)
+	return s.healCarriedModelFrom(name, backend, model)
+}
+
+// healCarriedModelFrom is healCarriedModel for a caller that read the carried
+// model before the backend switch: SetBackendOverride re-spells a stored
+// override itself, so reading afterwards would hide the rewrite (no warning,
+// no hive.yaml update).
+func (s *Server) healCarriedModelFrom(name, backend, model string) string {
 	to, warning := canonicalizeModelForBackend(name, backend, model)
 	if warning == "" {
 		return ""

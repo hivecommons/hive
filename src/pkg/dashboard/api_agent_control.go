@@ -440,6 +440,7 @@ func (s *Server) handleSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	_, carriedModel := s.agentEffectiveBackendAndModel(name)
 	if err := s.deps.AgentMgr.SetBackendOverride(name, backend); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -451,7 +452,7 @@ func (s *Server) handleSwitch(w http.ResponseWriter, r *http.Request) {
 	// The switch changes only the backend: an agent moving between copilot
 	// and claude carries the other CLI's spelling of its Claude model, which
 	// the new CLI rejects. Rewrite it before the restart below.
-	modelWarning := s.healCarriedModel(name, backend)
+	modelWarning := s.healCarriedModelFrom(name, backend, carriedModel)
 	s.noteModelIDNormalization(name, modelWarning)
 
 	s.deps.Logger.Info("audit: backend switched", "agent", name, "backend", backend, "trigger", "dashboard-api")
