@@ -450,7 +450,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 		if !c.repoAutoMergeAllowed(displayRepo) {
 			c.info("contributor-lane automerge sweep skipped repo", "repo", displayRepo, "reason", "repo-auto-merge-disabled", "observe_only", c.stagePolicy().Enabled && c.repoObservedOnly(displayRepo))
 			c.observeAutoMergeOffRepo(ctx, stageLaneContributor, displayRepo, opts.Targets, func(ctx context.Context, oc *Engine, owner, repoName string, pr *gh.PullRequest) (string, error) {
-				if reason := oc.sentinelBlockedUnlessHumanChangesRequested(ctx, owner, repoName, pr, oc.prefilterContributorLanePRIn(ctx, owner, repoName, pr, policy)); reason != "" {
+				if reason := oc.sentinelBlockedUnlessHumanChangesRequested(ctx, owner, repoName, pr, oc.prefilterContributorLaneListed(ctx, owner, repoName, pr, policy)); reason != "" {
 					return reason, nil
 				}
 				_, reason, err := oc.trySweepContributorLanePR(mergeDecisionPriority(ctx), displayRepo, owner, repoName, pr.GetNumber(), policy)
@@ -503,7 +503,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 				stage(reason, false, nil)
 				continue
 			}
-			if reason := c.sentinelBlockedUnlessHumanChangesRequested(ctx, owner, repoName, pr, c.prefilterContributorLanePRIn(ctx, owner, repoName, pr, policy)); reason != "" {
+			if reason := c.sentinelBlockedUnlessHumanChangesRequested(ctx, owner, repoName, pr, c.prefilterContributorLaneListed(ctx, owner, repoName, pr, policy)); reason != "" {
 				serialized, gate := c.serializedLane(displayRepo)
 				_, _, _ = c.rejectBeforeLane(ctx, serialized, gate, owner, repoName, number, pr, hgithub.PRAuditPathSweep, reason)
 				c.recordContributorLaneSkip(displayRepo, number, reason)
@@ -594,7 +594,7 @@ func (c *Engine) prefilterContributorLanePRIn(ctx context.Context, owner, repo s
 	// author_association is deliberately not checked here: a verified claim
 	// marker or registry tier admits a FIRST_TIME_CONTRIBUTOR, and only
 	// admitContributor can tell. See trySweepContributorLanePR.
-	labels := labelNames(pr.Labels)
+	labels := withoutStaleNeedsRebase(pr, labelNames(pr.Labels))
 	if reason := c.humanMergeRequiredReason(pr.GetTitle(), labels); reason != "" {
 		return reason
 	}
@@ -1945,7 +1945,7 @@ func contributorLaneConflictReason(pr *gh.PullRequest) string {
 	if pr == nil {
 		return ""
 	}
-	if hasLabelFold(labelNames(pr.Labels), "needs-rebase") {
+	if needsRebaseLabelHolds(pr) {
 		return "label:needs-rebase"
 	}
 	switch strings.ToLower(strings.TrimSpace(pr.GetMergeableState())) {

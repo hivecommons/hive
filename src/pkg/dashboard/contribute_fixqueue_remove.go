@@ -17,6 +17,9 @@ const (
 	fixRemoveLeftStage072 = "left-stage-072"
 	// fixRemovePRClosed: the dispatch check read the PR merged or closed.
 	fixRemovePRClosed = "pr-closed"
+	// fixRemoveReasonCleared: the dispatch check found the queued conflict
+	// reason no longer holds for the PR's current head (#21903).
+	fixRemoveReasonCleared = "reason-cleared"
 	// fixRemoveRelayGaveUp: the relay failed the fix fixTaskMaxAttempts times.
 	fixRemoveRelayGaveUp = "relay-gave-up"
 	// fixRemoveRerouteCancelled: an operator's reroute lapsed or moved on.
