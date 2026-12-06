@@ -21,3 +21,14 @@ test('Governor card has a Boost for picker, banner and Stop button (#21676)', ()
     assert.ok(indexHtml.includes(expected), `index.html missing ${expected}`);
   }
 });
+
+test('Boost banner state is refreshed after the first load (#21676)', () => {
+  for (const expected of [
+    'GOV_BOOST_REFRESH_MS',
+    'function governorBoostNeedsRefresh()',
+    'if (governorBoostNeedsRefresh())',
+  ]) {
+    assert.ok(indexHtml.includes(expected), `index.html missing ${expected}`);
+  }
+  assert.ok(!indexHtml.includes('if (govBoost === null) { govBoost = { unavailable: true }; loadGovernorBoost(); }'), 'one-shot govBoost === null guard must be gone');
+});

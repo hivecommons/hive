@@ -345,14 +345,36 @@
     let govBoost = null;
     let govBoostDuration = '2h';
     let govBoostBusy = false;
+    // Re-read at most this often while rendering so issuesTaken and automatic
+    // expiry do not go stale between page loads.
+    const GOV_BOOST_REFRESH_MS = 30000;
+    let govBoostLoadedAt = 0;
+    let govBoostLoading = false;
     async function loadGovernorBoost() {
+      if (govBoostLoading) return;
+      govBoostLoading = true;
+      const prev = govBoost && !govBoost.unavailable ? govBoost : null;
       try {
         const res = await fetch('/api/governor/boost');
         govBoost = res.ok ? await res.json() : { unavailable: true };
       } catch (_) {
-        govBoost = { unavailable: true };
+        // A transient failure on a refresh keeps the last known state.
+        govBoost = prev || { unavailable: true };
+      } finally {
+        govBoostLoading = false;
+        govBoostLoadedAt = Date.now();
       }
       renderGovernorFromLastStatus();
+    }
+    function governorBoostNeedsRefresh() {
+      if (govBoostLoading || govBoostBusy) return false;
+      const age = Date.now() - govBoostLoadedAt;
+      if (govBoost === null) return true;
+      if (govBoost.unavailable) return false;
+      if (age >= GOV_BOOST_REFRESH_MS) return true;
+      // Boost ran past its end time: pick up the server-side expiry promptly.
+      const end = govBoost.active && govBoost.expiresAt ? Date.parse(govBoost.expiresAt) : NaN;
+      return !isNaN(end) && end <= Date.now() && age >= 2000;
     }
     function setGovernorBoostDuration(value) {
       if (GOV_BOOST_DURATIONS.includes(value)) govBoostDuration = value;
@@ -368,6 +390,7 @@
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `server returned ${res.status}`);
         govBoost = data;
+        govBoostLoadedAt = Date.now();
         showToast(method === 'DELETE' ? 'Boost stopped' : `Boost started for ${govBoostDuration}`, 'success');
       } catch (err) {
         showToast(`Boost failed: ${err.message}`, 'error');
@@ -583,7 +606,10 @@
       const holdSpark = sparkline('govHold');
       loadGovernorPRModels(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
-      if (govBoost === null) { govBoost = { unavailable: true }; loadGovernorBoost(); }
+      if (governorBoostNeedsRefresh()) {
+        if (govBoost === null) govBoost = { unavailable: true };
+        loadGovernorBoost();
+      }
 
       const governorBody = `
         <div class="gov-title"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Governor section" aria-pressed="false">⠿</button>Governor</div>
