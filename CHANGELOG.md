@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.466.1)
+
+### Fixed
+
+- A spoken line that names Betty as a vocative now counts as addressed wherever the name sits, so a statement like "Right, Betty, it's Albany, California. Not New York." gets a reply instead of being dropped as a room remark ([#21887](https://github.com/hivecommons/hive/issues/21887)). A name delimited by a comma (preceded by a comma or opening the line, followed by a comma or sentence punctuation) is an address whatever follows it, and the clause after the name is the request; third-person mentions without a comma after the name ("ask Betty about the deploy", "Betty said nine thirty") keep their previous behaviour.
+
 ## 2026-12-06 (v5.466.0)
 
 ### Added
