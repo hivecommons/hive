@@ -23,6 +23,11 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 - The hive no longer re-authors and closes its own PR when the fixer's attempts run out while the PR is only waiting on a person's decision (requires_human, a decision question, or a needs-decision label); it parks at 085 for the decision instead. Before closing an exhausted PR as superseded, the hive now checks that the fresh PR could be opened (no other principal holds the issue's claim) and leaves the old PR open otherwise ([#21806](https://github.com/hivecommons/hive/issues/21806)).
 - A self-report whose upstream write fails is now retried with exponential backoff (1m up to 30m, never given up) instead of on every governor cycle, and a delivery failure caused by a briefly unreachable hub or report repo stays in local logs instead of filing a fleet-wide issue: the constant `fleet report: upstream write failed` message is no longer keyed alone across every pending report, and a non-transient failure (the hub rejects the credential or answers 4xx) is reported under the new `selfreport_upstream_write_failed` class rather than `unclassified_error_repeated` ([#21807](https://github.com/hivecommons/hive/issues/21807)).
 - A fix-pr task the hub still books to a contributor now survives the relay's reconnect instead of being revoked mid-fix, and fix-pr dispatch checks the PR's state under one canonical `owner/name` key so a merged or closed PR is never handed out again (#21860, #21861).
+## 2026-12-06 (v5.465.1)
+
+### Fixed
+
+- opencode agents no longer crash-loop with ENOENT on `.local/share/opencode/log`: the per-agent log directory is now pre-created at launch (#21872).
 
 ## 2026-12-06 (v5.465.0)
 
