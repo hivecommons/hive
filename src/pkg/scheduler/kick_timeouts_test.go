@@ -85,7 +85,7 @@ func TestKickTimeoutPostmortemRepoScopedKick(t *testing.T) {
 		}
 	})
 	for _, target := range []string{"widget", "gadget", "acme/gadget"} {
-		msg, _ := s.buildAgentMessageFor("deps", target, false, nil, &github.ActionableResult{})
+		msg, _ := s.buildAgentMessageFor("deps", target, false, nil, &github.ActionableResult{}, false)
 		if !strings.Contains(msg, TimeoutPostmortemKickHeader) || !strings.Contains(msg, "timed out after 45m0s") {
 			t.Errorf("repo-scoped kick for %q dropped the timeout postmortem:\n%s", target, msg)
 		}
