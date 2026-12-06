@@ -209,6 +209,7 @@ const (
 		"Name only the tools it names; if it does not answer the question, say in one sentence what you do know and offer to look it up.\n"
 	docsKapaNote    = "Context marked \"" + SourceDocsKapa + "\" is this project's documentation, answered by the project's docs assistant with the pages it cites: answer from it directly, in its framing, and set needs_research to false. It comes ahead of the product brief. If it does not answer the question, answer from the rest of the context as usual.\n"
 	unavailableNote = "Context marked \"" + WeatherUnavailableSource + "\" means live weather could not be read: say in one short sentence that you cannot get current conditions right now, state no temperature or conditions, and set needs_research to false.\n"
+	ambiguousNote   = "Context marked \"" + WeatherAmbiguousSource + "\" means cities far apart share the place's name: the whole answer is one short question asking which of the places it names they mean. Put that question in answer and leave clarify empty, assume no place, state no weather, never say the choice comes from anything said earlier, and set needs_research to false.\n"
 	needsPlaceNote  = "Context marked \"" + WeatherNeedsPlaceSource + "\" means the question named no place and you cannot know where the speaker is: ask which city or town they mean, name no place yourself, and set needs_research to false.\n"
 )
 
@@ -230,6 +231,9 @@ func LocalAnswerNotes(snips []Snippet) string {
 	if hasSource(snips, WeatherUnavailableSource) {
 		b.WriteString(unavailableNote)
 	}
+	if hasSource(snips, WeatherAmbiguousSource) {
+		b.WriteString(ambiguousNote)
+	}
 	return b.String()
 }
 
@@ -238,5 +242,5 @@ func LocalAnswerNotes(snips []Snippet) string {
 // answer and the product brief answer product questions, and a weather
 // question with no place needs a place from the speaker, not research.
 func AnsweredLocally(snips []Snippet) bool {
-	return hasSource(snips, SourceDocsKapa) || hasSource(snips, ProductBriefSource) || hasSource(snips, WeatherNeedsPlaceSource) || hasSource(snips, WeatherUnavailableSource)
+	return hasSource(snips, SourceDocsKapa) || hasSource(snips, ProductBriefSource) || hasSource(snips, WeatherNeedsPlaceSource) || hasSource(snips, WeatherUnavailableSource) || hasSource(snips, WeatherAmbiguousSource)
 }
