@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v6.91.0)
+
+### Added
+
+- Add isolated concurrent contributor relay instances with per-Hive backend/model selection and instance-scoped controls.
+
+### Fixed
+
+- Isolated contributor relays now address their tmux session by its exact name, so stopping or restarting one instance can no longer kill a sibling whose name it prefixes (`hive-acme` vs `hive-acme-2`), and every spelling of a profile name maps to one lowercased instance (config dir, container and tmux session), so `acme` and `ACME` can no longer start two relays on shared state or miss each other on stop ([#21835](https://github.com/hivecommons/hive/issues/21835)).
+- A restarting agent whose tmux session is already gone no longer logs a "kick log archive: capture failed" warning (which was self-reported as a repeated error); real capture failures are still logged ([#21854](https://github.com/hivecommons/hive/issues/21854)).
+
 ## 2026-12-06 (v6.90.1)
 
 ### Fixed
