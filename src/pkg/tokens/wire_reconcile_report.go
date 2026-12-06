@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"sort"
+	"strings"
 )
 
 // This file is ADR-0027 phase P4 (hivecommons/hive#21096): a read-only
@@ -96,7 +97,32 @@ const (
 	reconcileCaveat = "Diagnostic only. Token counts and list-price estimates are not spend: " +
 		"billing_basis stays unknown, a model with no price has no cost (never zero), " +
 		"and an absent measurement is reported as absent, not as zero."
+
+	// reconcileBackendMixed labels a row whose observations named more than one
+	// backend (for example a transcript session on claude and a wire row on the
+	// litellm gateway for the same agent and model). It is a marker, not a
+	// backend name; the P2 merge still prices each observation on its own side.
+	reconcileBackendMixed = "mixed"
 )
+
+// noteReconcileBackend folds one observation's backend into a row's running
+// value. An empty observation contributes nothing; a conflict becomes
+// reconcileBackendMixed and stays mixed. The value is kept raw rather than
+// normalised so the report shows the route actually recorded (a wire row's
+// gateway, a transcript's backend) instead of the pricing alias.
+func noteReconcileBackend(current, next string) string {
+	next = strings.TrimSpace(next)
+	if next == "" {
+		return current
+	}
+	if current == "" {
+		return next
+	}
+	if current == next {
+		return current
+	}
+	return reconcileBackendMixed
+}
 
 // ReconcileRow is the per-agent or per-model reconciliation entry. WireTokens,
 // TranscriptTokens and their costs are pointers so an unobserved side is null in
@@ -104,7 +130,13 @@ const (
 // when both sides were observed.
 type ReconcileRow struct {
 	Agent string `json:"agent,omitempty"`
-	Model string `json:"model,omitempty"`
+	// Backend is the route the observations recorded: a wire row's proxy
+	// backend (for a CLI-only agent, the gateway it was routed through, e.g.
+	// litellm) or a transcript session's backend. reconcileBackendMixed means
+	// the two sides, or two observations on one side, named different
+	// backends. Omitted when no observation carried one.
+	Backend string `json:"backend,omitempty"`
+	Model   string `json:"model,omitempty"`
 
 	WireTokens       *int64 `json:"wire_tokens"`
 	TranscriptTokens *int64 `json:"transcript_tokens"`
@@ -168,6 +200,7 @@ type WireReconcileReport struct {
 // reconcilePair accumulates both measurements for one (agent, model) pair.
 type reconcilePair struct {
 	agent, model string
+	backend      string
 
 	wireInput, wireOutput, wireCacheRead, wireCacheCreate int64
 	wireRequests                                          int
@@ -215,6 +248,7 @@ func (p *reconcilePair) transcriptTokens() int64 {
 }
 
 func (p *reconcilePair) addWire(row wireLedgerRow) {
+	p.backend = noteReconcileBackend(p.backend, row.Backend)
 	p.wireInput += row.InputTokens
 	p.wireOutput += row.OutputTokens
 	p.wireCacheRead += row.CacheReadTokens
@@ -226,6 +260,7 @@ func (p *reconcilePair) addWire(row wireLedgerRow) {
 }
 
 func (p *reconcilePair) addTranscript(sess SessionSummary) {
+	p.backend = noteReconcileBackend(p.backend, sess.Backend)
 	p.transcriptInput += sess.InputTokens
 	p.transcriptOutput += sess.OutputTokens
 	p.transcriptCacheRead += sess.CacheRead
@@ -536,6 +571,7 @@ func projectReconcilePairs(pairs map[string]*reconcilePair) (byAgent, byModel []
 
 // mergeReconcilePair adds src's accumulators into dst.
 func mergeReconcilePair(dst, src *reconcilePair) {
+	dst.backend = noteReconcileBackend(dst.backend, src.backend)
 	dst.wireInput += src.wireInput
 	dst.wireOutput += src.wireOutput
 	dst.wireCacheRead += src.wireCacheRead
@@ -562,6 +598,7 @@ func mergeReconcilePair(dst, src *reconcilePair) {
 func renderReconcileRow(p *reconcilePair) ReconcileRow {
 	row := ReconcileRow{
 		Agent:              p.agent,
+		Backend:            p.backend,
 		Model:              p.model,
 		WireRequests:       p.wireRequests,
 		TranscriptSessions: p.transcriptSessions,

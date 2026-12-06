@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/outputschema"
+	"github.com/hivecommons/hive/pkg/review/autoscale"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -311,8 +312,18 @@ type DispatchOptions struct {
 	DeltaRereview     bool
 	DeltaTrivialLines int
 	DeltaMaxAge       time.Duration
-	Agents            []AgentCapability
-	Now               time.Time
+	// ProviderBudgetExceeded is the inference budget latch and
+	// ProviderHeadroomPct the lowest remaining provider quota: the inputs
+	// the reviewer autoscaler's provider guards read. While either guard
+	// would refuse a scale-up, spare slots are not spent on pending-CI heads
+	// (ReviewPriorityCIPendingSpare); every other band is unaffected
+	// (hivecommons/hive#21830). ProviderHeadroomKnown is false when no
+	// provider has a reading, so the zero value never holds anything.
+	ProviderBudgetExceeded bool
+	ProviderHeadroomKnown  bool
+	ProviderHeadroomPct    float64
+	Agents                 []AgentCapability
+	Now                    time.Time
 	// RecordedReports are the perspective reports on disk for the planned
 	// PRs (RecordedReportsFor). A head with no aggregate yet treats the ones
 	// for its current head and body, received within the pending TTL, as
@@ -328,6 +339,16 @@ type DispatchOptions struct {
 	// hive that does not require review approval was recorded, the PR moved
 	// to 070-fixing, and no agent was ever told (Danathar/dns-failover#155).
 	AnsweredHeadsOnly bool
+}
+
+// spareCIPendingGuard names the autoscale provider guard that holds the
+// ci-pending-spare band this cycle, or "" when spare slots may go to it.
+func (o DispatchOptions) spareCIPendingGuard() string {
+	headroom := float64(-1)
+	if o.ProviderHeadroomKnown {
+		headroom = o.ProviderHeadroomPct
+	}
+	return autoscale.ProviderGuard(o.ProviderBudgetExceeded, headroom)
 }
 
 type DispatchState struct {
@@ -682,6 +703,12 @@ type DispatchPlan struct {
 	// spent. They are the reviewer autoscaler's demand signal
 	// (hivecommons/hive#14685): one entry per PR, on its current head.
 	Waiting []ReviewWait
+	// SpareCIPendingHeld are the pending-CI heads that still owed
+	// perspectives but were kept out of this cycle's spare review slots
+	// because the provider floor is down (DispatchOptions.ProviderBudgetExceeded,
+	// ProviderHeadroomPct). Reason names the autoscale guard. They are not
+	// Waiting: the hold is deliberate, not a reviewer shortage.
+	SpareCIPendingHeld []ReviewWait
 	// Promoted are the heads this cycle walked ahead of the rest of the
 	// list because they had waited ReviewWaitStarvationCycles or more
 	// consecutive cycles for a reviewer. The caller logs each one.
@@ -848,6 +875,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		maxParallel = DefaultMaxParallelReviews
 	}
 	availableSlots := maxParallel
+	spareGuard := opts.spareCIPendingGuard()
 	prs, plan.Promoted = promoteStarvedWaits(prs, plan.State.Waits, opts.ProjectOrg)
 	// recoveredDue are the heads sent down the recovered-check revisit this
 	// cycle; markCheckRecoveredAsked spends the ask of those that got a kick.
@@ -1061,6 +1089,15 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			}
 		}
 		if awaiting != nil && plan.holdUnansweredHeads(pr, *awaiting, opts, now) {
+			continue
+		}
+		// Below the provider floor the autoscaler adds no reviewer, so the
+		// ones there are not spent on a head whose CI is still running: it
+		// is the head most likely to be pushed again (hivecommons/hive#21830).
+		if spareGuard != "" && pr.Priority == ReviewPriorityCIPendingSpare {
+			if len(pendingMissingPerspectives(plan.State, pr, opts.Perspectives.List(), delivered)) > 0 {
+				plan.SpareCIPendingHeld = append(plan.SpareCIPendingHeld, ReviewWait{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: spareGuard})
+			}
 			continue
 		}
 		if availableSlots <= 0 {

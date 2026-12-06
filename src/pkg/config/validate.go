@@ -401,6 +401,18 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if c.Governor.MergeTrainStallWarnS < 0 {
 		return fmt.Errorf("governor.merge_train_stall_warn_s must be at least 0")
 	}
+	if c.Governor.MergeGateSelfSatisfySoak != nil && *c.Governor.MergeGateSelfSatisfySoak < 0 {
+		return fmt.Errorf("governor.merge_gate_self_satisfy_soak must be at least 0")
+	}
+	if c.Governor.MergeGateSelfSatisfyMaxPerPass < 0 {
+		return fmt.Errorf("governor.merge_gate_self_satisfy_max_per_pass must be at least 0")
+	}
+	if c.Governor.MergeGateSelfSatisfySoak != nil && *c.Governor.MergeGateSelfSatisfySoak < 0 {
+		return fmt.Errorf("governor.merge_gate_self_satisfy_soak must be at least 0")
+	}
+	if c.Governor.MergeGateSelfSatisfyMaxPerPass < 0 {
+		return fmt.Errorf("governor.merge_gate_self_satisfy_max_per_pass must be at least 0")
+	}
 	if c.Governor.ConserveIntervalMultiplier < 0 {
 		return fmt.Errorf("governor.conserve_interval_multiplier must be at least 1")
 	}

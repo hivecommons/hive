@@ -2047,7 +2047,20 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					fixerStage = stagelabels.AdoptedByHive
 				}
 			}
-			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() {
+			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() && hiveFixedPR(obs, pass) && humanDecisionBlocker(obs, prevRec.Reason) {
+				// The fixer's spent attempts on a PR whose blocker is a
+				// person's decision do not count (hivecommons/hive#21806):
+				// it had nothing to fix, so the PR is neither re-authored
+				// nor closed; it parks at 085 for the decision instead.
+				verdict.Stage = stagelabels.NeedsDecision
+				verdict.Rank = stageRankOwned
+				obs.Reason = stageReasonDecisionRequested
+				route := stagelabels.Route{Stage: stagelabels.NeedsDecision}
+				obs.Route = &route
+				// The reconciler re-derives from the pass facts and would
+				// otherwise clamp the PR back to 070 (hivecommons/hive#21806).
+				pass.HumanDecisionBlocked = true
+			} else if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() {
 				// The hive's own PR whose fix dispatcher refuses another
 				// fix (re-engagement cap spent, hivecommons/hive#15744).
 				// First time for its issue: the hive re-authors it itself

@@ -214,6 +214,62 @@ func TestSelfUpgradeBoundedRetryStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #21807: the self-report publisher's own delivery failure is not a hive
+// defect. A transient transport error (the upstream is briefly unreachable;
+// the publisher retries it with backoff) stays in local logs, and a
+// fingerprint-distinct batch of them must not become one repeated defect. A
+// non-transient answer is reported under its own class, never as
+// unclassified_error_repeated.
+func TestSelfReportUpstreamWriteFailureFeedClass(t *testing.T) {
+	cases := []struct {
+		name  string
+		err   string
+		class string
+	}{
+		{"connection refused", `Post "http://host.containers.internal:3021/api/selfreport/ingest": dial tcp 192.168.127.254:3021: connect: connection refused`, ""},
+		{"deadline", `Post "http://hub/api/selfreport/ingest": context deadline exceeded`, ""},
+		{"dns", `Post "http://hub/api/selfreport/ingest": dial tcp: lookup hub.example: no such host`, ""},
+		{"unexpected eof", `Post "http://hub/api/selfreport/ingest": unexpected EOF`, ""},
+		{"hub rejected credential", "hub answered 401: invalid bearer", fleetreport.ClassSelfReportWriteFailed},
+		{"hub forbidden", "hub answered 403: forbidden", fleetreport.ClassSelfReportWriteFailed},
+		{"undecodable body", "invalid character '<' looking for beginning of value", fleetreport.ClassSelfReportWriteFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			// Six fingerprint-distinct reports failing in one cycle: the
+			// condition key is the message alone, so this was the shape that
+			// crossed the repeat threshold (#21807).
+			for _, fp := range []string{"fp-1", "fp-2", "fp-3", "fp-4", "fp-5", "fp-6"} {
+				logger.Warn(selfReportWriteFailedMessage, "fingerprint", fp, "class", "github_app_token_mint_failed", "error", tc.err)
+			}
+			if n := strings.Count(out.String(), "\n"); n != 6 {
+				t.Fatalf("wrapped handler saw %d records, want 6", n)
+			}
+			if tc.class == "" {
+				if len(*seen) != 0 {
+					t.Fatalf("transient delivery failures produced observations: %+v", *seen)
+				}
+				return
+			}
+			// Every record is observed; they all carry the one class and the
+			// one message key, so the tracker counts them as a single
+			// condition instead of merging unrelated report fingerprints.
+			if len(*seen) != 6 {
+				t.Fatalf("observations = %d, want one per record (6)", len(*seen))
+			}
+			for _, o := range *seen {
+				if o.class != tc.class {
+					t.Fatalf("class = %q, want %q (never unclassified_error_repeated)", o.class, tc.class)
+				}
+				if o.key != fleetreport.NormalizeMessage(selfReportWriteFailedMessage) {
+					t.Fatalf("key = %q, want the message key", o.key)
+				}
+			}
+		})
+	}
+}
+
 func TestUnauthorizedLoginRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const msg = "device-flow login rejected: user not authorized for this hive"

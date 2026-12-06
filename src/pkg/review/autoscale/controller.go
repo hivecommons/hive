@@ -64,6 +64,8 @@ const (
 	SaturationFraction = 0.5
 	// MinProviderHeadroomPct is the provider quota remaining below which a
 	// scale-up is refused; a new reviewer would only burn the last of it.
+	// Below it the review dispatcher also stops spending spare slots on
+	// pending-CI heads (ProviderGuard, hivecommons/hive#21830).
 	MinProviderHeadroomPct = 10.0
 	// mibBytes converts the cgroup's byte counters to the MiB config unit.
 	mibBytes = 1024 * 1024
@@ -88,10 +90,13 @@ type Reviewer struct {
 // no cgroup limits could be read, which disables the resource guard rather
 // than blocking (a dev laptop has no cgroup, a pod always does).
 type Resources struct {
-	Known       bool
-	CPULimit    float64
-	CPUUsed     float64
-	MemLimitMB  int
+	Known      bool
+	CPULimit   float64
+	CPUUsed    float64
+	MemLimitMB int
+	// MemUsedMB is non-reclaimable resident memory: anonymous pages plus
+	// kernel stack and slab. Reclaimable page cache is excluded so a large
+	// on-disk cache does not read as memory pressure.
 	MemUsedMB   int
 	MemLimitSet bool
 }
@@ -511,11 +516,8 @@ func (c *Controller) scaleUpGuard(obs Observation, active, serving, max int) str
 	if saturated(obs.Reviewers) {
 		return GuardSaturated
 	}
-	if obs.ProviderBudgetExceeded {
-		return GuardProviderBudget
-	}
-	if obs.ProviderHeadroomPct >= 0 && obs.ProviderHeadroomPct < MinProviderHeadroomPct {
-		return GuardProviderHeadroom
+	if guard := ProviderGuard(obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct); guard != "" {
+		return guard
 	}
 	if obs.MaxParallelReviews > 0 && active >= obs.MaxParallelReviews {
 		return GuardMaxParallelReviews
@@ -524,9 +526,28 @@ func (c *Controller) scaleUpGuard(obs Observation, active, serving, max int) str
 		if obs.Resources.CPULimit > 0 && obs.Resources.FreeCPU() < c.cfg.EffectiveCPUPerReplica() {
 			return GuardCPU
 		}
+		// MemUsedMB is the probe's non-reclaimable resident set (anon plus
+		// kernel stack and slab), not memory.current, so reclaimable page
+		// cache never blocks a scale-up.
 		if obs.Resources.FreeMemMB() < c.cfg.EffectiveMemPerReplicaMB() {
 			return GuardMemory
 		}
+	}
+	return ""
+}
+
+// ProviderGuard is the provider half of the scale-up guards:
+// GuardProviderBudget while the inference budget latch is set,
+// GuardProviderHeadroom while the lowest provider headroom is below
+// MinProviderHeadroomPct, else "". A negative headroomPct means no provider
+// has a reading and never fires. The review dispatch planner applies the same
+// floor to its spare reviews of pending-CI heads (hivecommons/hive#21830).
+func ProviderGuard(budgetExceeded bool, headroomPct float64) string {
+	if budgetExceeded {
+		return GuardProviderBudget
+	}
+	if headroomPct >= 0 && headroomPct < MinProviderHeadroomPct {
+		return GuardProviderHeadroom
 	}
 	return ""
 }

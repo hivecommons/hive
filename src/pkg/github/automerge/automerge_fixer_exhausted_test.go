@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -398,5 +400,121 @@ func TestFixerExhaustedParksAdoptedContributorPRWithoutReauthor(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func reauthorNotes(api *stageAPI) []string {
+	var out []string
+	for _, c := range api.comments {
+		if strings.HasPrefix(c, reauthorMarker) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// hivecommons/hive#21806: #21772 was green and reviewed, waiting only on a
+// person's decision, yet its fixer "gave up after 6 attempts" and the hive
+// closed it as superseded. A PR whose blocker is a person's decision is
+// never re-authored or closed on the fixer's spent attempts: it parks at
+// 085 for the decision.
+func TestFixerExhaustedOnHumanDecisionDoesNotReauthor(t *testing.T) {
+	o, done, status := fixerExhaustedHarness(t)
+	defer done()
+	key := stageKey("acme", "widget", 90)
+	setStagePRTruth(12)
+
+	status[90] = review.FixDispatchStatus{Attempts: 6, Reason: review.FixDispatchExcludedAttemptsExhausted}
+	o.observeSelf(hiveFixingPR(90, "ccc", stagelabels.NeedsDecision.Label()), contributorLaneReasonChangesRequested)
+	rec, _ := o.e.stageStoreOrShared().Get(key)
+	if rec.Reauthored() || slices.Contains(o.adopt.prEdits, "90:closed") {
+		t.Fatalf("decision-blocked PR re-authored: %+v edits=%q", rec, o.adopt.prEdits)
+	}
+	if got := reauthorNotes(o.api); len(got) != 0 {
+		t.Fatalf("re-author note posted on a decision-blocked PR: %q", got)
+	}
+	if slices.Contains(o.addedLabels(), stagelabels.LabelReauthored) {
+		t.Fatalf("re-author marker label added: %q", o.addedLabels())
+	}
+	if rec.Stage != stagelabels.NeedsDecision {
+		t.Fatalf("stage = %s (%q), want 085", rec.Stage, rec.Reason)
+	}
+	if _, exhausted := stagelabels.ParseFixerExhausted(rec.Reason); exhausted {
+		t.Fatalf("reason %q counts the fixer's attempts against a decision", rec.Reason)
+	}
+}
+
+func TestHumanDecisionBlocker(t *testing.T) {
+	head := "ccc"
+	verdict := func(v ContributorLaneVerdict) stageObservation {
+		return stageObservation{HeadSHA: head, Detail: stageDetail{VerdictKnown: true, Verdict: v}}
+	}
+	cases := []struct {
+		name string
+		obs  stageObservation
+		prev string
+		want bool
+	}{
+		{"changes requested", verdict(ContributorLaneVerdict{Configured: true, Verdict: "changes_requested"}), "", false},
+		{"decision requested", verdict(ContributorLaneVerdict{Configured: true, Verdict: "requires_human", DecisionRequested: true}), "", true},
+		{"requires_human", verdict(ContributorLaneVerdict{Configured: true, Verdict: "requires_human"}), "", true},
+		{"decision answered on head", verdict(ContributorLaneVerdict{Configured: true, Verdict: "requires_human", DecisionRequested: true}.WithDecisionAnswer("andy", head, "changes_requested")), "", false},
+		{"decision lane reason", stageObservation{HeadSHA: head, LaneReason: stageReasonDecisionRequested}, "", true},
+		{"needs-decision label", stageObservation{HeadSHA: head, Labels: []string{"needs-decision"}}, "", true},
+		{"085 label on a decision", stageObservation{HeadSHA: head, Labels: []string{stagelabels.NeedsDecision.Label()}}, stageReasonDecisionRequested, true},
+		{"085 label from the fixer-exhausted park", stageObservation{HeadSHA: head, Labels: []string{stagelabels.NeedsDecision.Label()}}, stagelabels.FixerExhaustedReason(6), false},
+	}
+	for _, tc := range cases {
+		if got := humanDecisionBlocker(tc.obs, tc.prev); got != tc.want {
+			t.Errorf("%s: humanDecisionBlocker = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// reauthorClaimStub answers Engine.reauthorBlockReason in place of the
+// forge; the embedded client keeps every other optional transport hook.
+type reauthorClaimStub struct {
+	*hgithub.Client
+	mu     sync.Mutex
+	reason string
+	asked  []int
+}
+
+func (s *reauthorClaimStub) IssueReauthorBlockReason(_ context.Context, _ string, number int, _ string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.asked = append(s.asked, number)
+	return s.reason, nil
+}
+
+// hivecommons/hive#21806: the hive closed #21772 as superseded, but the
+// fresh PR for #21682 was refused because a scanner replica held the
+// issue's claim. The re-author closes the old PR only when the fresh one
+// can be opened; otherwise the PR stays open and parks for a person.
+func TestFixerExhaustedReauthorLeavesPROpenWhileAnotherHoldsTheClaim(t *testing.T) {
+	o, done, status := fixerExhaustedHarness(t)
+	defer done()
+	stub := &reauthorClaimStub{Client: o.e.transport.(*hgithub.Client), reason: "already claimed by scanner-2"}
+	o.e.transport = stub
+	key := stageKey("acme", "widget", 90)
+	setStagePRTruth(12)
+
+	status[90] = review.FixDispatchStatus{Attempts: 6, Reason: review.FixDispatchExcludedAttemptsExhausted}
+	o.observeSelf(hiveFixingPR(90, "ccc", "stage/070-fixing"), contributorLaneReasonChangesRequested)
+	rec, _ := o.e.stageStoreOrShared().Get(key)
+	if len(stub.asked) == 0 || stub.asked[0] != 12 {
+		t.Fatalf("claim check asked for %v, want issue 12", stub.asked)
+	}
+	if rec.Reauthored() || slices.Contains(o.adopt.prEdits, "90:closed") {
+		t.Fatalf("closed as superseded while another principal holds the claim: %+v edits=%q", rec, o.adopt.prEdits)
+	}
+	if got := reauthorNotes(o.api); len(got) != 0 {
+		t.Fatalf("re-author note posted: %q", got)
+	}
+	if slices.Contains(o.addedLabels(), stagelabels.LabelReauthored) {
+		t.Fatalf("re-author marker label added: %q", o.addedLabels())
+	}
+	if rec.Stage != stagelabels.NeedsDecision {
+		t.Fatalf("stage = %s (%q), want 085", rec.Stage, rec.Reason)
 	}
 }

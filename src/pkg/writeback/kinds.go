@@ -128,6 +128,10 @@ const (
 	// backfill guard and the opt-in label for it (ReasonHiveAppliedBlock).
 	// A person's `blocked` is never repaired and never reaches the gate.
 	KindBlockedRepair Kind = "blocked_repair"
+	// KindSelfSatisfyApproval applies Prow's `lgtm` + `approved` to a green,
+	// clean PR the hive authored or a trusted author owns, so Tide merges it
+	// without an operator tab (automerge_self_satisfy.go). It never merges.
+	KindSelfSatisfyApproval Kind = "self_satisfy_approval"
 )
 
 // KindPolicy is the per-kind rule. A write of this kind on an item the hive
@@ -200,7 +204,8 @@ func DefaultKinds() map[Kind]KindPolicy {
 		// an unset level still refuses. RequireLabel governs only a call
 		// that does not state Item.HiveAppliedBlock (none does today), so a
 		// caller that forgets the fact is held like any other gated kind.
-		KindBlockedRepair: {MinLevel: 1, RequireLabel: true},
+		KindBlockedRepair:       {MinLevel: 1, RequireLabel: true},
+		KindSelfSatisfyApproval: {MinLevel: 6},
 	}
 }
 
@@ -226,7 +231,7 @@ func IsKind(s string) bool {
 // labels-only admits it; issues-only does not).
 func (k Kind) IsLabelKind() bool {
 	switch k {
-	case KindStageLabel, KindCoveredByPRLabel, KindVerdictLabel:
+	case KindStageLabel, KindCoveredByPRLabel, KindVerdictLabel, KindSelfSatisfyApproval:
 		return true
 	}
 	return false

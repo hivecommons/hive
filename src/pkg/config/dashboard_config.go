@@ -709,6 +709,39 @@ func (c *Config) MergeTrainStallWarn() time.Duration {
 	return DefaultMergeTrainStallWarnS * time.Second
 }
 
+// DefaultMergeGateSelfSatisfySoak is how long a PR and its head must exist
+// before the Prow merge-gate self-satisfaction pass may label it.
+const DefaultMergeGateSelfSatisfySoak = 15 * time.Minute
+
+// DefaultMergeGateSelfSatisfyMaxPerPass caps the PRs one pass labels.
+const DefaultMergeGateSelfSatisfyMaxPerPass = 3
+
+// MergeGateSelfSatisfy returns the effective Prow merge-gate
+// self-satisfaction policy: whether the pass runs, its soak and its per-pass
+// cap. The pass defaults ON; an explicit
+// governor.merge_gate_self_satisfy_enabled: false or a soak of 0 disables it.
+func (c *Config) MergeGateSelfSatisfy() (enabled bool, soak time.Duration, maxPerPass int) {
+	soak = DefaultMergeGateSelfSatisfySoak
+	maxPerPass = DefaultMergeGateSelfSatisfyMaxPerPass
+	if c == nil {
+		return false, soak, maxPerPass
+	}
+	enabled = true
+	if c.Governor.MergeGateSelfSatisfyEnabled != nil {
+		enabled = *c.Governor.MergeGateSelfSatisfyEnabled
+	}
+	if c.Governor.MergeGateSelfSatisfySoak != nil {
+		soak = *c.Governor.MergeGateSelfSatisfySoak
+	}
+	if c.Governor.MergeGateSelfSatisfyMaxPerPass > 0 {
+		maxPerPass = c.Governor.MergeGateSelfSatisfyMaxPerPass
+	}
+	if soak <= 0 {
+		enabled = false
+	}
+	return enabled, soak, maxPerPass
+}
+
 // OwnerLogins returns the AuthorizedUsers entries that hold the owner role
 // (the first entry without an explicit role, plus any ":owner" entry), in
 // their raw identity form ("alice", "github:alice"); non-GitHub identities

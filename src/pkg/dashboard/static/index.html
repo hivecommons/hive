@@ -52950,15 +52950,19 @@ function burnAreaChart() {
     }
 
     function kbOpenCreate() {
+      // Offer every channel CreateFact can write to: configured wiki endpoints
+      // and connected local channels (Stats reports those without a url). The
+      // reserved automation channel and read-only git-source pseudo-layers are
+      // never writable (#21678).
       const layers = ((_kbCache || {}).layers || []).filter(l =>
-        l && l.type && l.url && l.type !== RESERVED_KB_CHANNEL && !String(l.type).startsWith('git_source:'));
+        l && l.type && l.type !== RESERVED_KB_CHANNEL && !String(l.type).startsWith('git_source:'));
       let layerOpts = '';
       for (const l of layers) {
         const sel = l.type === 'project' ? ' selected' : '';
         layerOpts += `<option value="${escapeHtml(l.type)}"${sel}>${escapeHtml(KB_LAYER_LABELS[l.type] || l.type)}</option>`;
       }
-      if (!layerOpts) layerOpts = '<option value="" disabled selected>No writable wiki endpoints configured</option>';
-      const layerGuidance = layers.length ? '' : '<div class="muted-xs">Create a channel in Knowledge Sources instead.</div><button class="hv-btn btn-secondary nous-btn" data-action="kbOpenSubscriptions">Open Knowledge Sources (+ New channel)</button>';
+      if (!layerOpts) layerOpts = '<option value="" disabled selected>No writable channel configured</option>';
+      const layerGuidance = layers.length ? '' : '<div class="muted-xs">Create a channel in Knowledge Sources, then try again.</div><button class="hv-btn btn-secondary nous-btn" data-action="kbOpenSubscriptions">Open Knowledge Sources (+ New channel)</button>';
 
       let typeOpts = '';
       for (const t of KB_FACT_TYPES) {
@@ -72040,10 +72044,10 @@ function burnAreaChart() {
       hiveRememberModalOpen(overlay);
       const docs = dashboardDocsHref('hub-deployment', 'registering-spokes-to-your-hub');
       overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-needs-hub-title">
-        <div id="ask-needs-hub-title" class="hive-dialog-title">Ask Hive needs the hub</div>
+        <div id="ask-needs-hub-title" class="hive-dialog-title">Ask Hive needs a key</div>
         <div class="hive-dialog-body long modal-scroll">
-          <p>To use Ask Hive, register this hive with the Hive Commons hub. Questions go through the hub, which keeps the Kapa.ai key: no key is distributed to, or stored on, this hive.</p>
-          <p class="config-help">Bringing your own Kapa.ai project? <a href="#" data-action="askOpenOwnKeySettings" data-prevent="1">Use your own key</a> (set in hive.yaml; see the Ask Hive section in Settings, Features).</p>
+          <p>Registering this hive with the Hive Commons hub does not turn Ask Hive on by itself. It works through the hub only when that hub serves registered hives, and this hive opts in with <code>ask.enabled: true</code> and <code>ask.mode: hub</code> in hive.yaml. The Kapa.ai key stays on the hub.</p>
+          <p class="config-help">The sure way today: use your own Kapa.ai key. Set <code>ask.kapa.api_key_file</code> in hive.yaml (see the Ask Hive section in Settings, Features). <a href="#" data-action="askOpenOwnKeySettings" data-prevent="1">Open Features</a></p>
         </div>
         <div class="hive-dialog-buttons">
           <a class="hv-btn btn-secondary hive-dialog-btn" href="${docs}" target="_blank" rel="noopener noreferrer">Read the docs</a>
@@ -89627,6 +89631,7 @@ function burnAreaChart() {
               <select id="am-contributor-lane-repos" multiple size="${Math.min(Math.max(watchedRepos.length || 3, 3), 8)}" data-change-action="gh104" class="am-trusted-authors-repos">${amContributorLaneRepoOptions}</select>
               <p class="am-trusted-authors-note">Leave every repo unselected to allow all watched repositories. Skips are logged as <code>contributor-lane:*</code> reasons (no-claim, no-linked-issue, claim-author-mismatch, claim-other-hive, claim-tier-untrusted, claim-unverified, author-association, workflow-path, tests-removed, no-reviewer, no-verdict, soaking, sentinel-blocked); a registry-admitted PR logs <code>contributor-lane:registry-trusted</code>.</p>
               <p class="config-help">YAML keys: <code>auto_merge.contributor_lane.enabled</code>, <code>auto_merge.contributor_lane.soak_minutes</code>, <code>auto_merge.contributor_lane.require_reviewer_verdict</code>, <code>auto_merge.contributor_lane.registry_tiers_sufficient</code>, <code>auto_merge.contributor_lane.approve_held_runs_for_registry_trusted</code>, <code>auto_merge.contributor_lane.owner_approval_releases_workflow_fence</code>, <code>auto_merge.contributor_lane.workflow_fence_scope</code>, <code>auto_merge.contributor_lane.auto_promotion_scope</code>, <code>auto_merge.contributor_lane.repos[]</code>, <code>auto_merge.contributor_lane.exclude_labels[]</code>, <code>auto_merge.contributor_lane.require_tiers[]</code>.</p>
+              <p class="config-help">Fork PR automation YAML keys: <code>auto_merge.fork_prs.ok_to_test.enabled</code>, <code>auto_merge.fork_prs.ok_to_test.min_age_minutes</code>, <code>auto_merge.fork_prs.ok_to_test.repos[]</code>, <code>auto_merge.fork_prs.rehome.enabled</code>, <code>auto_merge.fork_prs.rehome.max_per_pass</code>. The process-wide kill switch is <code>HIVE_FORK_PR_AUTOMATION=0</code>. Both actions default on; ok-to-test labels a non-draft, non-held, non-bot fork PR once per head after the soak, and re-home moves a PR whose only red check is native-queue-policy's fork-head refusal onto a same-repository branch with the contributor's commits and sign-off.</p>
             </div>
           </div>
           <div class="config-subgroup">Merge train</div>

@@ -249,6 +249,9 @@ type Options struct {
 	// ContributorLanePolicy returns the live contributor-lane tier policy
 	// (auto_merge.contributor_lane.*). nil means the tier is off.
 	ContributorLanePolicy func() ContributorLanePolicy
+	// ForkPRAutomation returns the live fork-PR automation policy
+	// (auto_merge.fork_prs.*). nil means both actions are off.
+	ForkPRAutomation func() ForkPRAutomationPolicy
 	// ContributorLaneVerdict reports the reviewer verdict for a PR head. nil
 	// means no reviewer is configured, which satisfies the verdict gate.
 	ContributorLaneVerdict ContributorLaneVerdictFunc
@@ -368,6 +371,14 @@ type Options struct {
 	// repo whose auto-merge is off (automerge_observe_only.go): it records
 	// stage evidence and refuses every write.
 	observeOnly bool
+	// SelfSatisfyPolicy returns the live governor.merge_gate_self_satisfy_*
+	// policy (automerge_self_satisfy.go). nil means the pass is off, so an
+	// engine built without cmd/hive's wiring never labels anything. cmd/hive
+	// installs the config-derived policy, which is on by default.
+	SelfSatisfyPolicy func() SelfSatisfyPolicy
+	// SelfSatisfyAudit receives one record per PR the pass labelled (repo,
+	// PR, head and the labels applied), for the audit log.
+	SelfSatisfyAudit func(SelfSatisfyEvent)
 }
 
 // Engine owns the automerge sweep policy state.
@@ -610,7 +621,25 @@ type Engine struct {
 	integrationFilesObserved func(repo, head string, files []string)
 	// observeOnly: see Options.observeOnly. The write helpers check it.
 	observeOnly bool
+
+	// selfSatisfyPolicyFn is the live Prow merge-gate self-satisfaction
+	// policy; selfSatisfyApplied remembers, per PR, the head the pass last
+	// labelled so a new push re-arms only after the soak (see
+	// automerge_self_satisfy.go).
+	selfSatisfyPolicyFn func() SelfSatisfyPolicy
+	selfSatisfyAudit    func(SelfSatisfyEvent)
+	selfSatisfyMu       sync.Mutex
+	selfSatisfyApplied  map[string]string
+
 	mergeTrainState
+
+	// forkPRAutomation is the live auto_merge.fork_prs policy (nil: off).
+	forkPRAutomation func() ForkPRAutomationPolicy
+	// forkOKToTestApplied remembers, per owner/repo#number, the head whose
+	// `ok-to-test` label this process applied, so a later pass on the same
+	// head writes nothing and a force-push earns exactly one new label.
+	forkOKToTestMu      sync.Mutex
+	forkOKToTestApplied map[string]string
 }
 
 // New returns an automerge sweep engine over a GitHub transport client.
@@ -665,6 +694,8 @@ func New(transport Transport, opts Options) *Engine {
 		trustedAuthorizer:                 opts.TrustedAuthorizer,
 		contributorLanePolicy:             opts.ContributorLanePolicy,
 		contributorLaneVerdict:            opts.ContributorLaneVerdict,
+		forkPRAutomation:                  opts.ForkPRAutomation,
+		forkOKToTestApplied:               make(map[string]string),
 		contributorRegistryTier:           opts.ContributorRegistryTier,
 		contributorSoak:                   opts.ContributorSoak,
 		headFirstSeen:                     opts.HeadFirstSeen,
@@ -693,6 +724,9 @@ func New(transport Transport, opts Options) *Engine {
 		hotspotRecorder:                   opts.HotspotRecorder,
 		integrationFilesObserved:          opts.IntegrationFilesObserved,
 		observeOnly:                       opts.observeOnly,
+		selfSatisfyPolicyFn:               opts.SelfSatisfyPolicy,
+		selfSatisfyAudit:                  opts.SelfSatisfyAudit,
+		selfSatisfyApplied:                make(map[string]string),
 		evaluatedHeads:                    make(map[string]string),
 		requiredChecksFallbackWarned:      make(map[string]bool),
 		requiredCheckNeverReportedWarned:  make(map[string]time.Time),

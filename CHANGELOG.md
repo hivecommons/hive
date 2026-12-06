@@ -58,6 +58,48 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 - Repository and upstream-watch settings now report config-save failures instead of claiming the changes were saved.
 
 ## 2026-12-06 (v6.89.0)
+## 2026-12-06 (v5.463.1)
+
+### Fixed
+
+- Betty now records her last answer before the reply is delivered, so a quick human-to-human reply right after her answer is reliably read as an aside instead of racing the follow-up guard ([#21847](https://github.com/hivecommons/hive/issues/21847)).
+
+## 2026-12-06 (v5.463.0)
+
+### Added
+
+- The wire usage ledger is the documented usage source for CLI backends whose local account Hive cannot read (Omnigent, omp without an auth broker): their proxied inference is counted at agent level as `measure_source: wire`, and `GET /api/cost/reconcile` now names each row's agent, backend and model.
+
+### Fixed
+
+- Betty no longer treats the next unrelated question as the answer to a pending draft clarification: while "Save that as a knowledge note." is waiting on "which topic?", a follow-up like "What did we just talk about?" now expires the question, is answered from the meeting thread, and creates no draft; only a short, topical, non-question line (or the first/second/both pick) completes it. A new draft request from the same person supersedes the stale question, the design-thread clarification shares the same expiry and shape rules, and a reply no longer repeats a clarifying question its own answer already asked ("Did you mean the capital of New York State?" twice). Refs #21591.
+
+## 2026-12-06 (v5.462.0)
+
+### Added
+
+- Owners get a **Restart hive** button beside Upgrade on the Version panel, with a confirm dialog and the host's result; where a restart is not possible it is disabled with the reason and the command to run (#21692).
+- The opt-in session publish action (`POST /api/sessions/{id}/publish`) takes `"push": true` to have the hive push the session's own `hive-session/<id>` branch to its workspace repository with one fixed, non-force refspec, from a private repository of the hive's own and with a short-lived token that never reaches the session (#21732).
+- The dashboard route that picks up a session's handed-over publish request (`POST /api/sessions/{id}/publish-request`) now pushes the session's own `hive-session/<id>` branch before it files anything, exactly as `/publish` does with `"push": true`: one fixed non-force refspec, the branch derived from the session id rather than the handed-over file, and a failed push files no issue (#21787).
+
+### Changed
+
+- images: bump claude 2.1.336 -> 2.1.337 (#21592)
+
+### Fixed
+
+- Betty's design summary now states the decisions the meeting actually made before anything still open. A person's answer to her question is recorded as a decision in their own words, whether it is a confirmation ("Yes, they should be able to claim from a slash command and from a chat message"), an option pick ("B", "the second one, slash first") or a plain statement, so the summary after a design discussion names the shared claim function, the active-claims cap, trust-tier gating and the MVP instead of listing only an open question. Asked by voice, the spoken summary is a brief while the full summary, decisions included, is posted in chat, and she no longer says "I've put the rest in chat" when nothing was spoken and there is no rest to point at ([#21470](https://github.com/hivecommons/hive/issues/21470)).
+- New Fact now offers connected local channels as well as configured wiki endpoints, and `CreateFact` writes an approved fact to a local channel instead of failing with "has no configured endpoint" — a spoke with only local channels can create facts again. The reserved `bead-synth-wiki` automation channel is refused server-side for both approved and draft creates, so a direct POST cannot write into it ([#21678](https://github.com/hivecommons/hive/issues/21678)).
+- Below the 10% provider-headroom floor, or with the inference budget latch on, review dispatch no longer spends spare reviewer slots on heads whose CI is still pending ([#21830](https://github.com/hivecommons/hive/issues/21830)). With provider rotation off, the floor now reads the same quota readings as the usage gauge, and a failed usage probe no longer counts as 0% remaining.
+- Dashboard approvals whose external GitHub reporting times out after the native approval is recorded no longer log a warning that the fleet self-report files as a repeated unclassified error.
+- The reviewer and scanner autoscale memory guard no longer treats reclaimable page cache as memory pressure. The cgroup probe now reports non-reclaimable resident memory (anonymous pages plus kernel stack and slab) from `memory.stat` instead of `memory.current`, which charges the whole page cache to the pod; a hive with large on-disk `/data` caches used to read ~100% of `memory.max` while its real footprint was a fraction of that, and the guard then blocked every scale-up indefinitely. `memory.current` remains the fallback when `memory.stat` is unavailable, and the guard thresholds and defaults are unchanged.
+- Self-hosted registration docs and the Ask Hive "needs a key" note no longer imply that registering with a hub turns Ask Hive on: they now say a hub must serve registered hives and the hive must opt in (`ask.enabled: true`, `ask.mode: hub`), otherwise set `ask.kapa.api_key_file`. `register-self-hosted-hive.md` also states that no hosted hive is needed, links the Hive Commons App install page for private or org-restricted repos, and explains that a tailnet-only dashboard works because the dashboard URL is optional and heartbeats are outbound.
+
+## 2026-12-06 (v5.461.4)
+
+### Fixed
+
+- Lowering `scanner.autoscale.max` (or `review.reviewers.autoscale.max`) now drains surplus replicas, and a lane with a small steady backlog scales down instead of waiting for zero.
 
 ## 2026-12-06 (v5.461.3)
 
