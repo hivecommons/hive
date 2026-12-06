@@ -29,7 +29,9 @@ can opt in to a hive-side publish action instead
 (`dashboard.sessions.publish: true`, off by default): the session's creator
 asks the hive, which files the RFC issue and its child issues in the
 session's own repository with the hive's credential and names the person who
-asked on each issue. See
+asked on each issue. With `"push": true` the hive also pushes the session's
+own `hive-session/<id>` branch there, never forced, with a token the session
+never sees. See
 [Publishing from a session](api-reference/sessions.md#publishing-from-a-session).
 
 The guidance the hive sends a new session follows that setting. With
