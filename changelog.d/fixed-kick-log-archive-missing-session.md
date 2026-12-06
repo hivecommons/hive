@@ -1,0 +1,1 @@
+- A restarting agent whose tmux session is already gone no longer logs a "kick log archive: capture failed" warning (which was self-reported as a repeated error); real capture failures are still logged ([#21854](https://github.com/hivecommons/hive/issues/21854)).
