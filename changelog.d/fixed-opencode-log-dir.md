@@ -1,1 +1,0 @@
-- opencode agents no longer crash-loop with ENOENT on `.local/share/opencode/log`: the per-agent log directory is now pre-created at launch (#21872).
