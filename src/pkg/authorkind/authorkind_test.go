@@ -28,6 +28,11 @@ func TestExplainRulesInOrder(t *testing.T) {
 		{"origin marker no local id", Input{Author: "mendezr", Body: "<!-- hive:origin hive=mendezr-hive -->"}, Clanker, RuleOriginForeign},
 		{"attribution trailer", Input{Author: "mendezr", AppLogin: "app/acme-hive", Body: relayBody}, Clanker, RuleAttributionTrailer},
 		{"identity footer only", Input{Author: "karibhou", Body: "---\n🐝 **Hive Agent**: `contributor` | **SHA:** `abc`"}, Clanker, RuleIdentityFooter},
+		{"inline plain marker is human", Input{Author: "alice", Body: "Reported via **Hive Agent** relay"}, Human, RuleDefaultHuman},
+		{"plain marker without separator is human", Input{Author: "alice", Body: "**Hive Agent**: `scanner` | **SHA:** `abc`"}, Human, RuleDefaultHuman},
+		{"plain marker without SHA is human", Input{Author: "alice", Body: "---\n**Hive Agent**: `scanner`"}, Human, RuleDefaultHuman},
+		{"plain footer CRLF", Input{Author: "alice", Body: "body\r\n---\r\n**Hive Agent**: `scanner` | **Instance:** `prod` | **SHA:** `abc`\r\n"}, Clanker, RuleIdentityFooter},
+		{"legacy inline marker", Input{Author: "alice", Body: "Reported via 🐝 **Hive Agent** relay"}, Clanker, RuleIdentityFooter},
 		{"registry fallback", Input{Author: "mendezr", Body: "plain body", RelayKnown: true}, Clanker, RuleRegistry},
 		{"workflow run of this repo under a user PAT", Input{Author: "clubanderson", AppLogin: "app/acme-hive", PRURL: "https://GitHub.com/HiveCommons/Hive/pull/17354", Body: workflowBody}, Clanker, RuleWorkflowRun},
 		{"workflow run beats registry", Input{Author: "clubanderson", PRURL: "https://github.com/hivecommons/hive/pull/17354", Body: workflowBody, RelayKnown: true}, Clanker, RuleWorkflowRun},
@@ -47,6 +52,18 @@ func TestExplainRulesInOrder(t *testing.T) {
 			}
 			if Detect(tc.in) != tc.kind {
 				t.Fatalf("Detect disagrees with Explain")
+			}
+		})
+	}
+}
+
+func TestExplainIdentityFooterForms(t *testing.T) {
+	for _, marker := range []string{"🐝 **Hive Agent**", "**Hive Agent**"} {
+		t.Run(marker, func(t *testing.T) {
+			in := Input{Author: "karibhou", Body: "---\n" + marker + ": `contributor` | **SHA:** `abc`"}
+			kind, rule := Explain(in)
+			if kind != Clanker || rule != RuleIdentityFooter {
+				t.Fatalf("Explain = (%q, %q), want (%q, %q)", kind, rule, Clanker, RuleIdentityFooter)
 			}
 		})
 	}

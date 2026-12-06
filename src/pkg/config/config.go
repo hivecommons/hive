@@ -1263,6 +1263,8 @@ type ProjectConfig struct {
 	AIAuthor    string   `yaml:"ai_author"`
 	PrimaryRepo string   `yaml:"primary_repo"`
 	OpenPRs     *bool    `yaml:"open_prs,omitempty"`
+	// PlainTextAgentFooter omits emoji from agent attribution footers.
+	PlainTextAgentFooter bool `yaml:"plain_text_agent_footer,omitempty" json:"plain_text_agent_footer,omitempty"`
 	// Forge selects the source forge for this project: "github" (default) or
 	// "gitlab". It is additive — an absent value means GitHub, so existing
 	// GitHub-only configs are unaffected. Use ForgeKind() to read it with the
