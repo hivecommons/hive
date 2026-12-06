@@ -49,3 +49,33 @@ func TestPRDecisionNeededHold(t *testing.T) {
 		})
 	}
 }
+
+// The issue row says the same as the PR row (#21667), only when the decision
+// gate is the only hold.
+func TestIssueDecisionNeededHoldReason(t *testing.T) {
+	const decision = github.DefaultDecisionNeededLabel
+	cases := []struct {
+		name   string
+		labels []string
+		held   bool
+		want   bool
+	}{
+		{"held by decision-needed only", []string{decision, "needs-owner"}, true, true},
+		{"decision-needed and hold", []string{decision, "hold"}, true, false},
+		{"parked but not held", []string{decision}, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			o := yourTurn(OwnershipReasonParkedNeedsDecision, "Parked until a maintainer decides")
+			got := decideIssueCard(cardIssueRow{repoFull: cardTestRepo, issue: cardIssue(1, tc.labels...), held: tc.held,
+				holdSources: []string{github.HoldSourcePerson}, ownership: &o}, cardTestInputs(nil))
+			if got.Key != cardBandDecide {
+				t.Fatalf("card = %+v, want band %q", got, cardBandDecide)
+			}
+			has := strings.Contains(got.Reason, "owner's decision") && strings.Contains(got.Reason, "On hold")
+			if has != tc.want {
+				t.Errorf("reason %q, want hold reason %v", got.Reason, tc.want)
+			}
+		})
+	}
+}

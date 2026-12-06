@@ -597,6 +597,10 @@ func cardIssueParking(row cardIssueRow, cfg *config.Config) string {
 func decideIssueCard(row cardIssueRow, in cardInputs) OverviewCardBand {
 	o := row.ownership
 	if band, ok := cardOwnershipBand(o, ownershipKindIssue); ok {
+		// A decision-needed hold (#21667) says why and what holds it.
+		if o.ReasonCode == OwnershipReasonParkedNeedsDecision && row.held && issueDecisionGateOnly(row.labels(), row.holdSources) {
+			band.Reason = cardText("The hive parked it for an owner's decision. " + heldReason(row.labels(), false, "", row.holdSources))
+		}
 		return band
 	}
 	if o != nil && o.WaitingElsewhere {
