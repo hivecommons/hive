@@ -142,6 +142,7 @@ func dataVolumeReport(st datajanitor.Status) *spoke.DataVolumeReport {
 	if st.Usage == nil {
 		return nil
 	}
+	relabel := st.Usage.RelabelApplies
 	r := &spoke.DataVolumeReport{
 		Bytes:         st.Usage.Bytes,
 		Files:         st.Usage.Files,
@@ -155,6 +156,8 @@ func dataVolumeReport(st datajanitor.Status) *spoke.DataVolumeReport {
 		DryRun:        st.DryRun,
 		MeasuredAt:    st.Usage.MeasuredAt.UTC().Format(time.RFC3339),
 		Source:        st.Usage.Source,
+		// Always set, so the hub can tell false from an older spoke.
+		RelabelApplies: &relabel,
 	}
 	if len(st.SizeGuard.TopDirs) > 0 {
 		r.GuardTopDirs = make([]spoke.DataVolumeTopDir, len(st.SizeGuard.TopDirs))

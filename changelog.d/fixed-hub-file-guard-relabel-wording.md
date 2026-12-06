@@ -1,0 +1,1 @@
+- The hub's file-count guard alert no longer says pod starts relabel every file when the hive reports that relabeling does not apply, such as on a bind-mounted `/data` subdirectory.
