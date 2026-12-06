@@ -18,6 +18,7 @@ Sessions are interactive, named CLI-agent terminals. Each runs as its own unpriv
 | `POST` | `/api/sessions/{id}/keyboard` | Owner or read-write | `{"action":"take"\|"release"}` the keyboard lease: the one writable terminal | `pkg/dashboard/api_sessions.go:196` |
 | `POST` | `/api/sessions/{id}/seed` | Owner or read-write | Send Inbox items `{items: [{source, id}]}` into a running session: one enveloped file each under `.hive/inbox/`, then a queued Send naming them (see [Seeding from the Inbox](#seeding-from-the-inbox)) | `pkg/dashboard/api_sessions.go:198` |
 | `POST` | `/api/sessions/{id}/publish` | Session creator (owner or read-write) | Off unless `dashboard.sessions.publish` is true. File the session's RFC issue and child issues `{repo?, rfc: {title, body}, children: [{title, body}]}` in the session's own repository with the hive's credential (see [Publishing from a session](#publishing-from-a-session)) | `pkg/dashboard/api_sessions.go:199` |
+| `POST` | `/api/sessions/{id}/publish-request` | Session creator (owner or read-write) | Off unless `dashboard.sessions.publish` is true. Pick up the request the session handed over `{name}` and file its RFC and children in the session's own repository (see [Publishing a handed-over request](#publishing-a-handed-over-request)) | `pkg/dashboard/api_sessions.go:200` |
 
 ## Session object
 
@@ -180,6 +181,18 @@ The repository is always the session record's `workspace_repo`, set by the hive 
 
 Answers 201 `{ok, publish: {repo, rfc: {number, url, existed}, children: [{number, url, existed, linked, link_error}]}}`. A failed GitHub write stops the publish and answers 502 `{ok: false, error, publish}`, where `publish` lists what was filed before it; 503 when the hive has no GitHub client.
 **Session guidance.** The guide the hive queues as a new spek session's first Send follows `dashboard.sessions.publish`. On, it names this publish action and no longer sends the person to `gh auth login`. Off, it keeps the manual path: `spektacular publish <name>` with the person's own `gh auth login`, or copying the spec out and filing it by hand. The credential-free request helper and the hive-side pickup of a handed-over request are separate children of [#21733](https://github.com/hivecommons/hive/issues/21733) and the guidance does not mention them until they land.
+
+### Publishing a handed-over request
+
+`POST /api/sessions/{id}/publish-request` with `{"name": "<name>"}` files the RFC and child issues a session handed over as `<workspace>/.hive/outbound/publish-<name>.json` ([#21786](https://github.com/hivecommons/hive/issues/21786), part of [#21776](https://github.com/hivecommons/hive/issues/21776)). The file holds issue titles and bodies only: `{"rfc": {"title", "body"}, "children": [{"title", "body"}]}`.
+
+**Pickup is a trigger, not a poll.** The hive never watches the outbound directory. The person clicking the action in the dashboard is the confirmation, and only then does the hive read the file, as the session's own uid, and file it through the same code path as `/publish`.
+
+- **Repository, branch and requester come from the session record**, never the file or the body. The file is decoded strictly, so a request carrying `repo`, `branch`, `requester` or any other field is refused and nothing is filed; the body takes `name` only. The repository is the session's `workspace_repo` and the requester is the signed-in user.
+- **Same gate as `/publish`.** `dashboard.sessions.publish` must be true, only the session's creator (owner or read-write role, signed in) may trigger it, the repository must still be the configured one, and a paused repository or a publish already running answers 409. It is audited as `session_publish`.
+- **Refusals, all before anything is filed.** 403 when the feature is off (the file is not read), for a caller who is not the creator, or for a symlinked `.hive`, `.hive/outbound` or request file; 400 for an invalid name, a missing request or a malformed or over-cap request; 501 when the session runtime cannot read requests.
+
+Answers 201 `{ok, publish: {repo, rfc, children}}` like `/publish`, and 502 with what was filed when a GitHub write fails.
 
 ## Limits
 
