@@ -13,7 +13,6 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/intent"
 	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -828,11 +827,7 @@ func (s *Server) pullRequestHumanMergePathMatches(ctx context.Context, repoFull 
 	if err != nil {
 		return nil, err
 	}
-	files, err := ghpkg.ListPRChangedFiles(ghpkg.WithRESTCaller(ctx, "hive:merge_decision_human_paths"), client, owner, name, pr)
-	if err != nil {
-		return nil, err
-	}
-	return intent.HumanMergePathMatches(files, patterns), nil
+	return ghpkg.PRHumanMergePathMatches(ghpkg.WithRESTCaller(ctx, "hive:merge_decision_human_paths"), client, owner, name, pr, patterns)
 }
 
 // humanMergePathQueueRefusal is the 409 queue-merge answers on a PR the hive
