@@ -2704,6 +2704,7 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 		}
 		if b.saved.Boost != nil {
 			b.gov.SeedBoost(b.saved.Boost)
+			b.logger.Info("governor boost restored", "expires_at", b.saved.Boost.ExpiresAt)
 		}
 		if len(b.saved.LastKicks) > 0 {
 			b.gov.SeedLastKicks(b.saved.LastKicks)

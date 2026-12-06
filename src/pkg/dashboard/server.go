@@ -4679,7 +4679,13 @@ func (s *Server) handleStatusSummary(w http.ResponseWriter, r *http.Request) {
 		statusJSONResponse(w, r, map[string]string{"status": "initializing"})
 		return
 	}
-	statusJSONResponse(w, r, buildStatusSummary(status))
+	summary := buildStatusSummary(status)
+	if s.deps != nil && s.deps.Governor != nil {
+		if boost := governorBoostPayloadFrom(s.deps.Governor.GetState()); boost.Active {
+			summary.Governor.Boost = &boost
+		}
+	}
+	statusJSONResponse(w, r, summary)
 }
 
 func statusJSONResponse(w http.ResponseWriter, r *http.Request, data any) {
@@ -4768,6 +4774,9 @@ type StatusSummaryAgent struct {
 
 type StatusSummaryGovernor struct {
 	Mode string `json:"mode,omitempty"`
+	// Boost is the timed governor boost, when one is running (#21677). It is
+	// read live from the governor so hive_status never reports a stale state.
+	Boost *governorBoostPayload `json:"boost,omitempty"`
 }
 
 func buildStatusSummary(status *StatusPayload) StatusSummaryPayload {

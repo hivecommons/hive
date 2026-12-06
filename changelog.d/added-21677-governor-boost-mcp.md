@@ -1,0 +1,1 @@
+- Add the `governor.boost` admin MCP write operation and report the timed governor boost in `hive_status` (#21677).
