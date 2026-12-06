@@ -1,1 +1,0 @@
-- The wire usage ledger is the documented usage source for CLI backends whose local account Hive cannot read (Omnigent, omp without an auth broker): their proxied inference is counted at agent level as `measure_source: wire`, and `GET /api/cost/reconcile` now names each row's agent, backend and model.

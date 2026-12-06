@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.463.0)
+
+### Added
+
+- The wire usage ledger is the documented usage source for CLI backends whose local account Hive cannot read (Omnigent, omp without an auth broker): their proxied inference is counted at agent level as `measure_source: wire`, and `GET /api/cost/reconcile` now names each row's agent, backend and model.
+
+### Fixed
+
+- Betty no longer treats the next unrelated question as the answer to a pending draft clarification: while "Save that as a knowledge note." is waiting on "which topic?", a follow-up like "What did we just talk about?" now expires the question, is answered from the meeting thread, and creates no draft; only a short, topical, non-question line (or the first/second/both pick) completes it. A new draft request from the same person supersedes the stale question, the design-thread clarification shares the same expiry and shape rules, and a reply no longer repeats a clarifying question its own answer already asked ("Did you mean the capital of New York State?" twice). Refs #21591.
+
 ## 2026-12-06 (v5.462.0)
 
 ### Added
