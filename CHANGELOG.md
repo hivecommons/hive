@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.460.1)
+
+### Fixed
+
+- A `/hive decision` that says there is no agent work (`/hive decision no-work <why>`, or a decision whose text says "no agent work" / "not agent work") no longer un-parks the issue as actionable: the hive records the decision, leaves the issue open, keeps it out of the contributor queue with `needs-human`, and does not apply `approved-direction` or move it to `stage/010-actionable`, so contributors stop spending runs on it only to report `no_work_needed`. A later `/hive approve` still queues it ([#21746](https://github.com/hivecommons/hive/issues/21746)).
+
 ## 2026-12-06 (v5.460.0)
 
 ### Added
