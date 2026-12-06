@@ -310,6 +310,12 @@ func compactSnippets(snips []Snippet) []Snippet {
 	if len(snips) == 0 {
 		return nil
 	}
+	if asksForPlace(snips) {
+		// The note settles the answer (one short question for the place):
+		// a knowledge or code-map hit that mentions "weather" must not
+		// compete with it, or the reply assumes a city from it (#21889).
+		snips = directOnly(snips)
+	}
 	out := make([]Snippet, 0, min(len(snips), maxPromptSnippets))
 	seen := map[string]bool{}
 	total := 0
@@ -346,6 +352,23 @@ func compactSnippets(snips []Snippet) []Snippet {
 		}
 		total += n
 		out = append(out, s)
+	}
+	return out
+}
+
+// asksForPlace reports whether the context holds a note that the weather
+// question cannot be answered until the speaker names or picks the place.
+func asksForPlace(snips []Snippet) bool {
+	return hasSource(snips, WeatherNeedsPlaceSource) || hasSource(snips, WeatherAmbiguousSource)
+}
+
+// directOnly keeps the snippets that are a direct source's answer.
+func directOnly(snips []Snippet) []Snippet {
+	out := make([]Snippet, 0, len(snips))
+	for _, s := range snips {
+		if directLiveSource(s.Source) {
+			out = append(out, s)
+		}
 	}
 	return out
 }

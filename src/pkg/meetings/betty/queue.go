@@ -761,6 +761,17 @@ func (e *Engine) proceed(p *pending) {
 	// dropped and the prompt has a named cap (direct_answer.go), so a long
 	// prefill is not paid on a voice answer.
 	ctxSnips := compactSnippets(p.snips)
+	if asksForPlace(ctxSnips) {
+		// The answer is one question for the place, decided by the note
+		// alone. The meeting's thread is not its context, so she never
+		// credits the choice to an earlier exchange ("from our earlier
+		// mix-up", #21889), and the speaker's next short line is read as
+		// the place she asked for (direct_weather.go).
+		recent = nil
+		if p.addressed {
+			e.rememberWeatherSlot(p.line.Who, now)
+		}
+	}
 	prompt := answerPrompt(mode, p.line.Who, p.line.Text, ctxSnips, recent, p.addressed && p.trig.VoiceWanted, extra...) + e.degradedNote()
 	p.promptBytes, p.promptSnippets = len(prompt), len(ctxSnips)
 	id := p.id
