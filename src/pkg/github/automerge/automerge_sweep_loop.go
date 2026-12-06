@@ -829,6 +829,19 @@ func (c *Engine) sweepPass(ctx context.Context, maxMerges int, acmmAllowed bool,
 			result.Merged = append(result.Merged, laneResult.Merged...)
 		}
 	}
+	// Prow merge-gate self-satisfaction (P0-1): after the lanes have recorded
+	// their holds and before the stage pass, label green, clean, soaked
+	// hive-owned/trusted PRs `lgtm`+`approved` so Tide can merge them without
+	// an operator tab. It never merges. Gated on the same L6 authority that
+	// allows self-merge, so an L4/L5 hive cannot approve its way past its
+	// hold policy.
+	if acmmAllowed {
+		if selfResult, selfErr := c.SweepSelfSatisfyMergeGate(ctx, AutoMergeSweepOptions{Targets: targets}); selfErr != nil {
+			c.warn("self-satisfy merge gate failed", "error", selfErr, "cause", cause)
+		} else if selfResult.Applied > 0 {
+			c.info("self-satisfy merge gate pass complete", "applied", selfResult.Applied, "seen", selfResult.Seen, "skipped", selfResult.Skipped, "cause", cause)
+		}
+	}
 	if stageResult, stageErr := c.ApplyStageLabels(ctx); stageErr != nil {
 		c.warn("stage labels reconcile failed", "error", stageErr, "items", stageResult.Items, "writes", stageResult.Writes)
 	} else if stageResult.Writes+stageResult.Comments > 0 {

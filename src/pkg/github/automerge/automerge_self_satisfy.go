@@ -1,0 +1,402 @@
+package automerge
+
+// Prow merge-gate self-satisfaction (P0-1).
+//
+// On a Prow-managed repository Tide merges a PR only once it carries both the
+// `lgtm` and `approved` labels from an account other than the PR's author. The
+// hive can push the PR, make every required check green, and still leave it
+// waiting for a person to add two labels: measured over two weeks (2026-12-06)
+// the operator added 225 of 283 approval labels and performed 453 of 1,441
+// merges, and five of eight sampled manual merges had zero failing checks and
+// only `tide=pending` ("needs approved, lgtm"). Prow refuses `/lgtm` on a PR the
+// same account pushed, so the labels cannot be relayed as comments; they have
+// to be applied through the API.
+//
+// This pass does exactly one write: on a PR that is already green, clean and
+// eligible it adds `lgtm` and `approved` through the normal label-write path.
+// It NEVER merges — Tide does, with its own presubmits and merge commit. The
+// PR must be the hive's own (`author/hive`) or a trusted author's
+// (`role/trusted`); contributor and newcomer PRs keep waiting for a human
+// review. A soak (governor.merge_gate_self_satisfy_soak) and a per-pass cap
+// (governor.merge_gate_self_satisfy_max_per_pass) bound the pass, and the head
+// that was labelled is remembered so a new push re-arms it only after the soak
+// has elapsed for the new head.
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
+)
+
+const (
+	// selfSatisfyLGTMLabel / selfSatisfyApprovedLabel are Prow's approve and
+	// lgtm plugin labels: Tide requires both, from an account other than the
+	// author, before it merges.
+	selfSatisfyLGTMLabel      = "lgtm"
+	selfSatisfyApprovedLabel  = "approved"
+	selfSatisfyAuthorHive     = "author/hive"
+	selfSatisfyRoleTrusted    = "role/trusted"
+	selfSatisfyDoNotMergePref = "do-not-merge/"
+)
+
+// Defaults for a wired policy. The pass itself is off when no policy is
+// installed (Options.SelfSatisfyPolicy nil), so existing engines and tests are
+// unchanged; cmd/hive always installs the config-derived policy, which is on
+// unless governor.merge_gate_self_satisfy_enabled is false or the soak is 0.
+const (
+	DefaultSelfSatisfySoak       = 15 * time.Minute
+	DefaultSelfSatisfyMaxPerPass = 3
+)
+
+// SelfSatisfyPolicy is the live governor.merge_gate_self_satisfy_* policy.
+// Enabled with a positive Soak turns the pass on; MaxPerPass <= 0 falls back
+// to DefaultSelfSatisfyMaxPerPass.
+type SelfSatisfyPolicy struct {
+	Enabled    bool
+	Soak       time.Duration
+	MaxPerPass int
+}
+
+func (p SelfSatisfyPolicy) effectiveMaxPerPass() int {
+	if p.MaxPerPass > 0 {
+		return p.MaxPerPass
+	}
+	return DefaultSelfSatisfyMaxPerPass
+}
+
+// SelfSatisfyEvent is the audit record for one PR the pass labelled.
+type SelfSatisfyEvent struct {
+	Repo    string
+	Number  int
+	HeadSHA string
+	Author  string
+	Labels  []string
+	Soak    time.Duration
+}
+
+// SelfSatisfyResult summarises one pass.
+type SelfSatisfyResult struct {
+	Seen       int
+	Applied    int
+	Skipped    int
+	AppliedPRs []SelfSatisfyEvent
+}
+
+// selfSatisfyFacts is everything the pure eligibility check needs. The pass
+// builds it from the PR list for the cheap pre-filter and from a fresh PR read
+// for the final decision.
+type selfSatisfyFacts struct {
+	State           string
+	Draft           bool
+	BaseRef         string
+	DefaultBranch   string
+	Labels          []string
+	CreatedAt       time.Time
+	HeadPushedAt    time.Time
+	Now             time.Time
+	Soak            time.Duration
+	LastAppliedHead string
+	HeadSHA         string
+	MergeableState  string
+	// RequireClean is set on the fresh-read decision, where GitHub has
+	// computed mergeability: only `clean` is eligible, never unknown.
+	RequireClean bool
+}
+
+// selfSatisfyAuthorEligible reports whether the PR is the hive's own or a
+// trusted author's. Anything else (a newcomer, a contributor, a bot we do not
+// know) keeps waiting for a person.
+func selfSatisfyAuthorEligible(labels []string) bool {
+	return hasLabel(labels, selfSatisfyAuthorHive) || hasLabel(labels, selfSatisfyRoleTrusted)
+}
+
+// selfSatisfyExcludedLabel returns the first label that forbids the pass, or
+// "" when none does.
+func selfSatisfyExcludedLabel(labels []string) string {
+	for _, label := range labels {
+		name := strings.ToLower(strings.TrimSpace(label))
+		switch {
+		case name == "":
+			continue
+		case strings.HasPrefix(name, selfSatisfyDoNotMergePref):
+			return label
+		case name == "hold", name == "needs-human", name == "conflicts-with-open-pr",
+			name == strings.ToLower(stagelabels.NeedsDecision.Label()),
+			name == strings.ToLower(stagelabels.IssueNeedsDecision.Label()),
+			name == "wip", name == "work-in-progress", name == "work in progress",
+			strings.HasPrefix(name, "wip:"), strings.HasPrefix(name, "wip "):
+			return label
+		}
+	}
+	return ""
+}
+
+// selfSatisfySkipReason returns why the PR must not be labelled this pass, or
+// "" when it is eligible. CI and the changed-file ADOPTERS guard are evaluated
+// by the caller only after this cheap check.
+func selfSatisfySkipReason(f selfSatisfyFacts) string {
+	if !strings.EqualFold(strings.TrimSpace(f.State), "open") {
+		return "not-open"
+	}
+	if f.Draft {
+		return "draft"
+	}
+	base := strings.TrimSpace(f.BaseRef)
+	if base == "" {
+		return "missing-base"
+	}
+	// When the default branch is unknown the caller has only the list payload;
+	// it re-checks on the fresh read, which carries base.repo.default_branch.
+	if d := strings.TrimSpace(f.DefaultBranch); d != "" && !strings.EqualFold(base, d) {
+		return "not-default-branch"
+	}
+	if !selfSatisfyAuthorEligible(f.Labels) {
+		return "untrusted-author"
+	}
+	if label := selfSatisfyExcludedLabel(f.Labels); label != "" {
+		return "label:" + strings.ToLower(label)
+	}
+	if hasLabel(f.Labels, selfSatisfyLGTMLabel) && hasLabel(f.Labels, selfSatisfyApprovedLabel) {
+		return "already-satisfied"
+	}
+	if f.LastAppliedHead != "" && strings.EqualFold(f.LastAppliedHead, f.HeadSHA) {
+		return "applied-for-head"
+	}
+	soak := f.Soak
+	if soak <= 0 {
+		soak = DefaultSelfSatisfySoak
+	}
+	if !f.CreatedAt.IsZero() && f.Now.Sub(f.CreatedAt) < soak {
+		return "soaking"
+	}
+	if !f.HeadPushedAt.IsZero() && f.Now.Sub(f.HeadPushedAt) < soak {
+		return "head-soaking"
+	}
+	if state := strings.ToLower(strings.TrimSpace(f.MergeableState)); state != "" && state != "clean" {
+		return "not-clean"
+	}
+	if f.RequireClean && !strings.EqualFold(strings.TrimSpace(f.MergeableState), "clean") {
+		return "not-clean"
+	}
+	return ""
+}
+
+// selfSatisfyPolicy returns the installed policy (zero = off).
+func (c *Engine) selfSatisfyPolicy() SelfSatisfyPolicy {
+	if c == nil || c.selfSatisfyPolicyFn == nil {
+		return SelfSatisfyPolicy{}
+	}
+	return c.selfSatisfyPolicyFn()
+}
+
+func (c *Engine) selfSatisfyLastApplied(owner, repo string, number int) string {
+	key := selfSatisfyKey(owner, repo, number)
+	c.selfSatisfyMu.Lock()
+	defer c.selfSatisfyMu.Unlock()
+	return c.selfSatisfyApplied[key]
+}
+
+func (c *Engine) recordSelfSatisfyApplied(owner, repo string, number int, head string) {
+	key := selfSatisfyKey(owner, repo, number)
+	c.selfSatisfyMu.Lock()
+	defer c.selfSatisfyMu.Unlock()
+	if c.selfSatisfyApplied == nil {
+		c.selfSatisfyApplied = make(map[string]string)
+	}
+	c.selfSatisfyApplied[key] = strings.ToLower(strings.TrimSpace(head))
+}
+
+func selfSatisfyKey(owner, repo string, number int) string {
+	return owner + "/" + repo + "#" + strconv.Itoa(number)
+}
+
+// selfSatisfyLabelWriter is the normal label-write path (*hgithub.Client
+// AddLabels). It applies the change-request/sentinel gate, the mutation
+// boundary and the forge write-through. Without it the pass falls back to the
+// raw client so a fake transport can still be exercised.
+type selfSatisfyLabelWriter interface {
+	AddLabels(ctx context.Context, repo string, number int, labels []string) error
+}
+
+func (c *Engine) selfSatisfyWriteLabels(ctx context.Context, owner, repo string, number int, labels []string) error {
+	if lw, ok := c.transport.(selfSatisfyLabelWriter); ok {
+		return lw.AddLabels(ctx, owner+"/"+repo, number, labels) // writeback:gated — AddLabels applies the approval/writeback gates
+	}
+	_, _, err := c.gh.Issues.AddLabelsToIssue(ctx, owner, repo, number, labels) // writeback:gated — writebackAllowed ran immediately before this call
+	return err
+}
+
+// protectedSelfSatisfyRepo reports whether the pass must never touch the
+// repository: llm-d repos are explicitly out of scope.
+func protectedSelfSatisfyRepo(owner string) bool {
+	switch strings.ToLower(strings.TrimSpace(owner)) {
+	case "llm-d", "llm-d-incubation":
+		return true
+	}
+	return false
+}
+
+// selfSatisfyAdoptersPR reports whether the PR changes ADOPTERS.md/.MD: those
+// stay a person's decision and are never self-approved.
+func (c *Engine) selfSatisfyAdoptersPR(ctx context.Context, owner, repo string, pr *gh.PullRequest) (bool, error) {
+	files, err := hgithub.ListPRChangedFiles(ctx, c.gh, owner, repo, pr)
+	if err != nil {
+		return false, err
+	}
+	for _, f := range files {
+		name := strings.ToLower(strings.TrimSpace(f.Filename))
+		if name == "adopters.md" || strings.HasSuffix(name, "/adopters.md") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// SweepSelfSatisfyMergeGate is the reconciler pass: for every watched repo it
+// finds open, green, clean, soaked, hive-owned or trusted PRs that are missing
+// Prow's `lgtm`+`approved`, and applies the two labels through the normal
+// label-write path. It never merges.
+func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSweepOptions) (*SelfSatisfyResult, error) {
+	result := &SelfSatisfyResult{}
+	if !c.ready() {
+		return result, hgithub.ErrNoGitHubClient
+	}
+	policy := c.selfSatisfyPolicy()
+	if !policy.Enabled || policy.Soak <= 0 {
+		return result, nil
+	}
+	maxPerPass := policy.effectiveMaxPerPass()
+	labels := []string{selfSatisfyLGTMLabel, selfSatisfyApprovedLabel}
+	for _, displayRepo := range c.activeRepos() {
+		if result.Applied >= maxPerPass {
+			break
+		}
+		owner, repo := c.transport.SplitRepo(displayRepo)
+		if protectedSelfSatisfyRepo(owner) {
+			c.debug("self-satisfy merge gate skipped repo", "repo", displayRepo, "reason", "protected-repo")
+			continue
+		}
+		prs, skipReason, err := c.openPullRequests(ctx, owner, repo, opts.Targets)
+		if err != nil {
+			c.warn("self-satisfy merge gate could not list PRs", "repo", displayRepo, "error", err)
+			continue
+		}
+		if skipReason != "" {
+			c.debug("self-satisfy merge gate skipped repo", "repo", displayRepo, "reason", skipReason)
+			continue
+		}
+		for _, listed := range prs {
+			if result.Applied >= maxPerPass {
+				break
+			}
+			if listed == nil {
+				continue
+			}
+			result.Seen++
+			number := listed.GetNumber()
+			// Cheap pre-filter on the list payload; a fresh read follows for
+			// every candidate that survives it.
+			pre := selfSatisfyFacts{
+				State:           listed.GetState(),
+				Draft:           listed.GetDraft(),
+				BaseRef:         listed.GetBase().GetRef(),
+				Labels:          labelNames(listed.Labels),
+				CreatedAt:       listed.GetCreatedAt().Time,
+				HeadPushedAt:    listed.GetUpdatedAt().Time,
+				Now:             c.now(),
+				Soak:            policy.Soak,
+				HeadSHA:         listed.GetHead().GetSHA(),
+				LastAppliedHead: c.selfSatisfyLastApplied(owner, repo, number),
+			}
+			if d := listed.GetBase().GetRepo().GetDefaultBranch(); d != "" {
+				pre.DefaultBranch = d
+			}
+			if reason := selfSatisfySkipReason(pre); reason != "" {
+				result.Skipped++
+				continue
+			}
+			pr, _, err := c.gh.PullRequests.Get(ctx, owner, repo, number)
+			if err != nil {
+				c.warn("self-satisfy merge gate could not read PR", "repo", displayRepo, "pr", number, "error", err)
+				result.Skipped++
+				continue
+			}
+			head := strings.TrimSpace(pr.GetHead().GetSHA())
+			if head == "" || !strings.EqualFold(head, strings.TrimSpace(listed.GetHead().GetSHA())) {
+				// The head moved between the list and the read: re-evaluate on
+				// the next pass, never label a head this pass did not inspect.
+				result.Skipped++
+				continue
+			}
+			facts := selfSatisfyFacts{
+				State:           pr.GetState(),
+				Draft:           pr.GetDraft(),
+				BaseRef:         pr.GetBase().GetRef(),
+				DefaultBranch:   pr.GetBase().GetRepo().GetDefaultBranch(),
+				Labels:          labelNames(pr.Labels),
+				CreatedAt:       pr.GetCreatedAt().Time,
+				HeadPushedAt:    c.headPushedAt(ctx, owner, repo, number, head, pr),
+				Now:             c.now(),
+				Soak:            policy.Soak,
+				HeadSHA:         head,
+				LastAppliedHead: c.selfSatisfyLastApplied(owner, repo, number),
+				MergeableState:  pr.GetMergeableState(),
+				RequireClean:    true,
+			}
+			if facts.DefaultBranch == "" {
+				result.Skipped++
+				continue
+			}
+			if reason := selfSatisfySkipReason(facts); reason != "" {
+				result.Skipped++
+				continue
+			}
+			adopters, err := c.selfSatisfyAdoptersPR(ctx, owner, repo, pr)
+			if err != nil {
+				c.warn("self-satisfy merge gate could not list PR files", "repo", displayRepo, "pr", number, "error", err)
+				result.Skipped++
+				continue
+			}
+			if adopters {
+				result.Skipped++
+				continue
+			}
+			st, _, err := c.commitCIForPRSkipping(ctx, owner, repo, facts.BaseRef, head, number, facts.HeadPushedAt, nil, nil)
+			if err != nil {
+				c.warn("self-satisfy merge gate could not read CI", "repo", displayRepo, "pr", number, "head", head, "error", err)
+				result.Skipped++
+				continue
+			}
+			if !st.Green || st.Evidence == 0 || len(st.MissingRequired) > 0 {
+				result.Skipped++
+				continue
+			}
+			item := writeback.Item{Number: number, IsPR: true, Author: hgithub.SafeGetLogin(pr.GetUser()), Labels: facts.Labels, CreatedAt: facts.CreatedAt, HiveAuthored: hasLabel(facts.Labels, selfSatisfyAuthorHive)}
+			if d := c.writebackAllowed(displayRepo, item, writeback.KindSelfSatisfyApproval, "apply lgtm, approved"); !d.Allowed {
+				result.Skipped++
+				continue
+			}
+			if err := c.selfSatisfyWriteLabels(ctx, owner, repo, number, labels); err != nil {
+				// Not recorded: a failed write is retried on the next pass.
+				c.warn("self-satisfy merge gate could not apply labels", "repo", displayRepo, "pr", number, "head", head, "error", err)
+				result.Skipped++
+				continue
+			}
+			c.recordSelfSatisfyApplied(owner, repo, number, head)
+			event := SelfSatisfyEvent{Repo: displayRepo, Number: number, HeadSHA: head, Author: item.Author, Labels: append([]string(nil), labels...), Soak: policy.Soak}
+			result.Applied++
+			result.AppliedPRs = append(result.AppliedPRs, event)
+			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", labels, "soak", policy.Soak)
+			if c.selfSatisfyAudit != nil {
+				c.selfSatisfyAudit(event)
+			}
+		}
+	}
+	return result, nil
+}

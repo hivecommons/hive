@@ -277,6 +277,14 @@ type Options struct {
 	// again; nil records nothing.
 	HotspotRecorder          HotspotRecorder
 	IntegrationFilesObserved func(repo, head string, files []string)
+	// SelfSatisfyPolicy returns the live governor.merge_gate_self_satisfy_*
+	// policy (automerge_self_satisfy.go). nil means the pass is off, so an
+	// engine built without cmd/hive's wiring never labels anything. cmd/hive
+	// installs the config-derived policy, which is on by default.
+	SelfSatisfyPolicy func() SelfSatisfyPolicy
+	// SelfSatisfyAudit receives one record per PR the pass labelled (repo,
+	// PR, head and the labels applied), for the audit log.
+	SelfSatisfyAudit func(SelfSatisfyEvent)
 }
 
 // Engine owns the automerge sweep policy state.
@@ -475,6 +483,16 @@ type Engine struct {
 	fixDispatch              func(repo string, number int, head string) (review.FixDispatchStatus, bool)
 	hotspotRecorder          HotspotRecorder
 	integrationFilesObserved func(repo, head string, files []string)
+
+	// selfSatisfyPolicyFn is the live Prow merge-gate self-satisfaction
+	// policy; selfSatisfyApplied remembers, per PR, the head the pass last
+	// labelled so a new push re-arms only after the soak (see
+	// automerge_self_satisfy.go).
+	selfSatisfyPolicyFn func() SelfSatisfyPolicy
+	selfSatisfyAudit    func(SelfSatisfyEvent)
+	selfSatisfyMu       sync.Mutex
+	selfSatisfyApplied  map[string]string
+
 	mergeTrainState
 }
 
@@ -544,6 +562,9 @@ func New(transport Transport, opts Options) *Engine {
 		fixDispatch:                       opts.FixDispatchStatus,
 		hotspotRecorder:                   opts.HotspotRecorder,
 		integrationFilesObserved:          opts.IntegrationFilesObserved,
+		selfSatisfyPolicyFn:               opts.SelfSatisfyPolicy,
+		selfSatisfyAudit:                  opts.SelfSatisfyAudit,
+		selfSatisfyApplied:                make(map[string]string),
 		evaluatedHeads:                    make(map[string]string),
 		requiredChecksFallbackWarned:      make(map[string]bool),
 		requiredCheckNeverReportedWarned:  make(map[string]time.Time),
