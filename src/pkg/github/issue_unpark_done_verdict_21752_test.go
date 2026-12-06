@@ -79,8 +79,8 @@ func TestVerifyCloseIgnoresVerdictBeforeAcceptedDecision(t *testing.T) {
 	verdict := IssueEvent{Event: "commented", Actor: laHive, Body: "<!-- hive:verification verdict=complete prs=19172 -->"}
 	marker := unparkReplyMarkerPrefix + "1 -->\n"
 	for name, reply := range map[string]string{
-		"sweep":        renderUnparkAcceptedReply(laWriter, "keep working", false, unparkNeedsHumanOutcome{}),
-		"label-driven": renderUnparkLabelDrivenAcceptedReply(laWriter, "keep working", nil, nil),
+		"sweep":        renderUnparkAcceptedReplyKeeping(laWriter, "keep working", nil, false, unparkNeedsHumanOutcome{}),
+		"label-driven": renderUnparkLabelDrivenAcceptedReply(laWriter, "keep working", nil, nil, "", nil, false),
 	} {
 		events := []IssueEvent{
 			verdict,
@@ -105,12 +105,12 @@ func TestVerifyCloseIgnoresVerdictBeforeAcceptedDecision(t *testing.T) {
 func TestVerifyCloseKeepsVerdictWithoutAcceptance(t *testing.T) {
 	c, _ := laServer(t, nil)
 	marker := unparkReplyMarkerPrefix + "1 -->\n"
-	accepted := marker + renderUnparkAcceptedReply(laReader, "keep working", false, unparkNeedsHumanOutcome{})
+	accepted := marker + renderUnparkAcceptedReplyKeeping(laReader, "keep working", nil, false, unparkNeedsHumanOutcome{})
 	for name, ev := range map[string]IssueEvent{
 		"unauthorized command": {Actor: laReader, Body: "/hive decision keep working"},
 		"unauthorized approve": {Actor: laReader, Body: "/hive approve"},
 		"pasted reply":         {Actor: laReader, Body: accepted},
-		"label-driven refusal": {Actor: laHive, Body: marker + unparkLabelDrivenReply},
+		"label-driven refusal": {Actor: laHive, Body: marker + renderUnparkLabelDrivenReply(nil)},
 		"prose hint":           {Actor: laHive, Body: marker + unparkProseHintReply},
 	} {
 		ev.Event = "commented"
