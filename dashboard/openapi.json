@@ -40016,6 +40016,50 @@
         }
       }
     },
+    "/api/self-restart": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Restart the hive on its current image",
+        "description": "Files one restart request for the Podman/Quadlet host bridge, which restarts hive.service without changing the image. The request is accepted, not completed, when this returns. A host helper installed before restart support rejects it; refresh existing installs with bin/hive-podman-update.sh reconcile apply. On Kubernetes, after the self-upgrade RBAC precheck, patches the spoke's own deployment/hive setting only the kubectl.kubernetes.io/restartedAt pod template annotation and returns status restarting. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Restart request accepted for the host bridge, or the Kubernetes rollout started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "runtime": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "409": {
+            "description": "Runtime is not Podman/Quadlet or Kubernetes, the host bridge is not configured or available, the Kubernetes RBAC precheck failed (reason plus the kubectl rollout restart command), or an upgrade is in progress"
+          },
+          "500": {
+            "description": "Config not loaded, or the request could not be written"
+          },
+          "502": {
+            "description": "The Kubernetes API refused the restart PATCH"
+          }
+        }
+      }
+    },
     "/api/snapshot": {
       "get": {
         "tags": [

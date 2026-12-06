@@ -54,6 +54,23 @@
 # fallbacks. Unknown fields are ignored. The full contract, including the
 # dashboard side, is src/docs/dashboard-standalone-upgrades.md.
 #
+# RESTART REQUESTS (#21686). A request whose `action` is "restart" names no
+# image and restarts hive.service on the image it already runs:
+#
+#     {"action":"restart",
+#      "requester":"owner-login",
+#      "requested_at":"2026-12-05T11:04:05Z"}
+#
+# It is held to a STRICTER shape than an upgrade: exactly those three keys
+# (`action` required, each at most once), flat string values with no quote or
+# backslash, and nothing else. An image ref, an unknown field or a duplicated
+# key archives it to failed/ unapplied. The command it runs is fixed argv,
+# `systemctl --user restart hive.service` (rootless) or
+# `systemctl restart hive.service` (rootful), with the mode taken from the
+# host exactly as for upgrades; nothing in the request reaches that argv. The
+# staleness budget, move-before-result and real-directory rules are the same
+# ones every upgrade request goes through.
+#
 # COMMANDS
 #
 #   apply     drain the request directory oldest-first, applying each request.
@@ -154,6 +171,14 @@ UPDATE_SCRIPT="${HIVE_PODMAN_UPDATE_SCRIPT:-${ROOT}/bin/hive-podman-update.sh}"
 # bin/hive-dashboard-upgrade-helper.sh. A ref that does not match is never
 # passed to podman, and never reaches a shell.
 REF_RE='^ghcr\.io/hivecommons/hive(:[A-Za-z0-9._-]{1,128}|@sha256:[0-9a-f]{64})$'
+
+# The whole accepted shape of a restart request, matched against the body with
+# its line breaks and tabs flattened to spaces: one flat object of one to three
+# string pairs, each key one of the three restart keys, and no value that can
+# hide a quote or an escape. Per-key counts are checked separately.
+RESTART_UNIT="hive.service"
+RESTART_PAIR='[[:space:]]*"(action|requester|requested_at)"[[:space:]]*:[[:space:]]*"[^"\\]*"[[:space:]]*'
+RESTART_RE="^[[:space:]]*[{]${RESTART_PAIR}(,${RESTART_PAIR}){0,2}[}][[:space:]]*\$"
 
 # --- reading a request ------------------------------------------------------
 #
@@ -276,6 +301,82 @@ prune_archive() {
              | sort -rn | cut -d' ' -f2-)
 }
 
+# A request is a restart request when it asks for one anywhere in its body.
+# Deciding on "anywhere" rather than on the first `action` key means a body
+# that also smuggles a second action, an image ref or anything else is routed
+# to the strict restart check below and refused there, never to the upgrade
+# path. A request with no restart action is an upgrade request, unchanged.
+is_restart_request() {
+  # A herestring, not a pipe into grep -q: under pipefail an early grep exit
+  # could EPIPE the writer and turn a match into a miss.
+  grep -Eq '"action"[[:space:]]*:[[:space:]]*"restart"' \
+    <<<"$(printf '%s' "$REQUEST_BODY" | tr '\n\r\t' '   ')"
+}
+
+# Number of times KEY appears as a key in the flattened body. Values cannot
+# contain a quote (RESTART_RE), so a `"key":` match is always a key.
+restart_key_count() {
+  grep -oE "\"$1\"[[:space:]]*:" <<<"$2" | wc -l
+}
+
+# Prints the rejection reason and returns 1 when the body is anything but the
+# exact restart shape; returns 0 silently when it is.
+restart_request_rejection() {
+  local flat
+  flat="$(printf '%s' "$REQUEST_BODY" | tr '\n\r\t' '   ')"
+  if grep -Eq '"(target_ref|ref|image)"[[:space:]]*:' <<<"$flat"; then
+    printf '%s\n' "a restart request names no image"
+    return 1
+  fi
+  if ! [[ "$flat" =~ $RESTART_RE ]]; then
+    printf '%s\n' "a restart request carries only action, requester and requested_at as plain strings"
+    return 1
+  fi
+  if [ "$(restart_key_count action "$flat")" -ne 1 ] \
+     || [ "$(restart_key_count requester "$flat")" -gt 1 ] \
+     || [ "$(restart_key_count requested_at "$flat")" -gt 1 ]; then
+    printf '%s\n' "a restart request names each field at most once"
+    return 1
+  fi
+  return 0
+}
+
+# Fixed argv. The manager comes from the host (ROOTFUL above), never from the
+# request, and no byte of the request is passed to systemctl.
+restart_hive_service() {
+  if [ "$ROOTFUL" -eq 1 ]; then
+    systemctl restart "$RESTART_UNIT"
+  else
+    systemctl --user restart "$RESTART_UNIT"
+  fi
+}
+
+apply_restart() {
+  local file="$1" reason requester requested_at
+  if ! reason="$(restart_request_rejection)"; then
+    bad "restart request refused: ${reason}; refusing to run systemctl"
+    archive_request "$file" "$FAILED_DIR" "rejected: malformed restart request"
+    return 1
+  fi
+  requester="$(printable "$(request_field requester)")"
+  requested_at="$(printable "$(request_field requested_at)")"
+  [ -n "$requester" ] || requester="unknown"
+  [ -n "$requested_at" ] || requested_at="unknown"
+
+  ok "restart of ${RESTART_UNIT} (requested by ${requester} at ${requested_at})"
+  say ""
+  # Same reasoning as the upgrade path: with Notify=healthy a restart that
+  # returns 0 means Hive came back healthy on the image it already runs.
+  if restart_hive_service; then
+    ok "restart of ${RESTART_UNIT} completed"
+    archive_request "$file" "$DONE_DIR" "ok: restarted ${RESTART_UNIT}"
+    return 0
+  fi
+  bad "restart of ${RESTART_UNIT} did not end healthy; see the output above"
+  archive_request "$file" "$FAILED_DIR" "failed: restart ${RESTART_UNIT}"
+  return 1
+}
+
 apply_one() {
   local file="$1" ref requester requested_at age
   say ""
@@ -298,6 +399,11 @@ apply_one() {
   if ! read_request "$file"; then
     archive_request "$file" "$FAILED_DIR" "rejected: unreadable request"
     return 1
+  fi
+
+  if is_restart_request; then
+    apply_restart "$file"
+    return $?
   fi
 
   # The dashboard writes target_ref/requested_at (src/pkg/dashboard); the
