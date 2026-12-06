@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.466.2)
+
+### Fixed
+
+- The companion replies route (`GET /api/companion/meetings/{id}/replies`) now passes Quorum's `speech` and `cancel_speech` fields through to the desktop companion unchanged, and omits them when Quorum does not send them, so barge-in can stop a spoken line on the host's own computer ([#21473](https://github.com/hivecommons/hive/issues/21473), [quorum-companion#86](https://github.com/hivecommons/quorum-companion/pull/86)).
+- Betty's "which Albany?" weather question now governs the reply: knowledge lines and the meeting thread no longer compete with it, so she asks one short which-one question without inventing earlier history, and the answer ("Albany, California.") runs the forecast for that place ([#21889](https://github.com/hivecommons/hive/issues/21889)).
+
 ## 2026-12-06 (v5.466.1)
 
 ### Fixed
