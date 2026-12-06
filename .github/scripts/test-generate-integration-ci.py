@@ -37,6 +37,9 @@ class CompositionTest(unittest.TestCase):
                 self.assertIn("needs.subject.result == 'success'", job["if"])
         script = next(step["run"] for step in jobs["tests-test"]["steps"] if step.get("name") == "Check shard results")
         self.assertIn('Candidate shards must all complete"; exit 1', script)
+        coverage_script = next(step["run"] for step in jobs["tests-coverage"]["steps"]
+                               if step.get("name") == "Classify test shard results before scoring")
+        self.assertIn('Candidate coverage shards must all complete"; exit 1', coverage_script)
         self.assertEqual(workflow["permissions"], {"contents": "read", "pull-requests": "read"})
 
     def test_unqualified_producer_permissions_or_context_drift_cannot_generate_green_aliases(self):

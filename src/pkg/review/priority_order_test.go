@@ -3,6 +3,8 @@ package review
 import (
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/review/autoscale"
 )
 
 // hivecommons/hive#15823: reviewer slots go to merge-ready PRs first, then
@@ -114,5 +116,138 @@ func TestPlanDispatchPendingCIPROnlyReviewedWithSpareCapacity(t *testing.T) {
 	}
 	if plan.ReviewKicks[1].Priority != ReviewPriorityCIPendingSpare {
 		t.Fatalf("priority = %q, want %q", plan.ReviewKicks[1].Priority, ReviewPriorityCIPendingSpare)
+	}
+}
+
+// hivecommons/hive#21830: below the provider floor the reviewer autoscaler
+// refuses to add a reviewer, so the planner must not spend the reviewers it
+// already has on pending-CI heads either. Only the ci-pending-spare band is
+// held; every other band is dispatched as before.
+
+func providerFloorOpts(now time.Time) DispatchOptions {
+	return DispatchOptions{
+		RequireApproval:      true,
+		FanOut:               true,
+		CombinedPerspectives: true,
+		MaxParallelReviews:   10,
+		ProjectOrg:           "acme",
+		Agents:               []AgentCapability{reviewer("r1"), reviewer("r2"), reviewer("r3"), reviewer("r4")},
+		Now:                  now,
+	}
+}
+
+func ciPendingPR(n int, sha string) PullRequest {
+	pr := dispatchPRNum(n, sha)
+	pr.CIPending = true
+	return pr
+}
+
+func spareHeldNumbers(plan DispatchPlan) map[int]string {
+	out := map[int]string{}
+	for _, w := range plan.SpareCIPendingHeld {
+		out[w.Number] = w.Reason
+	}
+	return out
+}
+
+func TestPlanDispatchHoldsCIPendingSpareBelowProviderFloor(t *testing.T) {
+	now := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		floor func(*DispatchOptions)
+		guard string
+	}{
+		{"headroom under the floor", func(o *DispatchOptions) { o.ProviderHeadroomKnown, o.ProviderHeadroomPct = true, 9 }, autoscale.GuardProviderHeadroom},
+		{"headroom exhausted", func(o *DispatchOptions) { o.ProviderHeadroomKnown, o.ProviderHeadroomPct = true, 0 }, autoscale.GuardProviderHeadroom},
+		{"inference budget latch", func(o *DispatchOptions) { o.ProviderBudgetExceeded = true }, autoscale.GuardProviderBudget},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := providerFloorOpts(now)
+			tc.floor(&opts)
+			// PR 3's review is already in flight on r1: it owes no
+			// perspective, so the floor has nothing to hold for it.
+			var inFlight []PendingReview
+			for _, p := range DefaultPerspectives {
+				inFlight = append(inFlight, PendingReview{Repo: "acme/hive", Number: 3, HeadSHA: "sha3", Perspective: p, Agent: "r1", Dispatched: now})
+			}
+			prs := []PullRequest{ciPendingPR(1, "sha1"), ciPendingPR(2, "sha2"), ciPendingPR(3, "sha3")}
+
+			plan := PlanDispatch(prs, Artifact{}, DispatchState{Pending: inFlight}, opts)
+
+			if got := kickNumbers(plan); len(got) != 0 {
+				t.Fatalf("kicks = %v, want none: free reviewers must not go to pending-CI heads below the floor", got)
+			}
+			if held := spareHeldNumbers(plan); len(held) != 2 || held[1] != tc.guard || held[2] != tc.guard {
+				t.Fatalf("held = %v, want PRs 1 and 2 held by %q", held, tc.guard)
+			}
+			// A held head is policy, not a reviewer shortage: it must not
+			// feed the autoscaler's demand or the starvation promotion.
+			if len(plan.Waiting) != 0 {
+				t.Fatalf("waiting = %+v, want none", plan.Waiting)
+			}
+		})
+	}
+}
+
+func TestPlanDispatchSpendsSpareSlotsOnCIPendingAtOrAboveProviderFloor(t *testing.T) {
+	now := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		floor func(*DispatchOptions)
+	}{
+		{"headroom above the floor", func(o *DispatchOptions) { o.ProviderHeadroomKnown, o.ProviderHeadroomPct = true, 50 }},
+		{"headroom at the floor", func(o *DispatchOptions) {
+			o.ProviderHeadroomKnown, o.ProviderHeadroomPct = true, autoscale.MinProviderHeadroomPct
+		}},
+		// The autoscalers never fire on a missing reading; neither does the
+		// planner, so the zero value keeps today's behaviour.
+		{"no headroom reading", func(o *DispatchOptions) {}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := providerFloorOpts(now)
+			tc.floor(&opts)
+
+			plan := PlanDispatch([]PullRequest{ciPendingPR(1, "sha1"), ciPendingPR(2, "sha2")}, Artifact{}, DispatchState{}, opts)
+
+			if got := kickNumbers(plan); len(got) != 2 || got[0] != 1 || got[1] != 2 {
+				t.Fatalf("kicks = %v, want [1 2]", got)
+			}
+			for _, k := range plan.ReviewKicks {
+				if k.Priority != ReviewPriorityCIPendingSpare {
+					t.Fatalf("PR %d priority = %q, want %q", k.Number, k.Priority, ReviewPriorityCIPendingSpare)
+				}
+			}
+			if len(plan.SpareCIPendingHeld) != 0 {
+				t.Fatalf("held = %+v, want none", plan.SpareCIPendingHeld)
+			}
+		})
+	}
+}
+
+func TestPlanDispatchBelowProviderFloorStillReviewsMergeReadyStarvedAndAgeHeads(t *testing.T) {
+	now := time.Date(2026, 12, 6, 14, 0, 0, 0, time.UTC)
+	opts := providerFloorOpts(now)
+	opts.ProviderHeadroomKnown, opts.ProviderHeadroomPct = true, 9
+	ready := dispatchPRNum(4, "sha4")
+	ready.MergeReady = true
+	// Four reviewers for four heads: the pending-CI PR 1 is left with a free
+	// reviewer, so only the floor can keep it out.
+	prs := []PullRequest{ciPendingPR(1, "sha1"), dispatchPRNum(2, "sha2"), dispatchPRNum(3, "sha3"), ready}
+	state := DispatchState{Waits: []ReviewWaitRecord{{Repo: "acme/hive", Number: 3, HeadSHA: "sha3", Reason: ReviewWaitNoFreeReviewer, Cycles: ReviewWaitStarvationCycles, FirstAt: now.Add(-10 * time.Minute)}}}
+
+	plan := PlanDispatch(prs, Artifact{}, state, opts)
+
+	wantOrder := []int{4, 3, 2}
+	wantPriority := []string{ReviewPriorityMergeReady, ReviewPriorityStarved, ReviewPriorityAge}
+	if got := kickNumbers(plan); len(got) != len(wantOrder) {
+		t.Fatalf("kicks = %v, want %v", got, wantOrder)
+	}
+	for i, k := range plan.ReviewKicks {
+		if k.Number != wantOrder[i] || k.Priority != wantPriority[i] {
+			t.Fatalf("kick %d = #%d %q, want #%d %q", i, k.Number, k.Priority, wantOrder[i], wantPriority[i])
+		}
+	}
+	if held := spareHeldNumbers(plan); len(held) != 1 || held[1] != autoscale.GuardProviderHeadroom {
+		t.Fatalf("held = %v, want only pending-CI PR 1 held by %q", held, autoscale.GuardProviderHeadroom)
 	}
 }

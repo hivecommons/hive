@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.461.4)
+
+### Fixed
+
+- Lowering `scanner.autoscale.max` (or `review.reviewers.autoscale.max`) now drains surplus replicas, and a lane with a small steady backlog scales down instead of waiting for zero.
+
 ## 2026-12-06 (v5.461.3)
 
 ### Fixed

@@ -3548,6 +3548,10 @@ func (b *boot) bootSupervision() {
 		// relay would hold on (see rotation.NewContributorReadingPublisher).
 		b.quotaReadingPublisher = rotation.NewContributorReadingPublisher(b.quotaPoolDir, b.quotaAccount)
 		b.quotaReadingPublisher.Start(b.ctx)
+		// The provider floor (scale-ups, spare pending-CI reviews) reads the
+		// same readings the owner's usage gauge shows (hivecommons/hive#21830).
+		reviewerAutoscaler.SetHeadroomReporter(b.quotaReadingPublisher)
+		scannerAutoscaler.SetHeadroomReporter(b.quotaReadingPublisher)
 		b.logger.Info("contributor quota reading publisher enabled (publish-only; provider rotation disabled)",
 			"pool_dir", b.quotaPoolDir, "explicit_pool_dir", b.explicitQuotaPoolDir)
 	}

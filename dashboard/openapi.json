@@ -49945,7 +49945,7 @@
           "Sessions"
         ],
         "summary": "File the request a session handed over, hive-side (opt-in, session creator only)",
-        "description": "Off unless dashboard.sessions.publish is true (the file is not read when off). Reads <cwd>/.hive/outbound/publish-NAME.json as the session's uid (a symlink anywhere on the path is refused with 409; the file is strictly decoded, so it cannot name a repository, branch or requester) and files its RFC and children exactly like POST /api/sessions/{id}/publish, behind the same boundary: a signed-in creator with a write role, the repository from the session record, the same caps, the repository pause and one publish at a time. Audited as session_publish. Answers 201 {ok, publish: {repo, rfc, children}}.",
+        "description": "Off unless dashboard.sessions.publish is true (the file is not read when off). Reads <cwd>/.hive/outbound/publish-NAME.json as the session's uid (a symlink anywhere on the path is refused with 409; the file is strictly decoded, so it cannot name a repository, branch or requester) and files its RFC and children exactly like POST /api/sessions/{id}/publish with push: true, behind the same boundary: a signed-in creator with a write role, the repository from the session record, the same caps, the repository pause and one publish at a time. It first pushes the session's own hive-session/<id> branch to that repository with one fixed, non-force refspec, from a private repository of its own and with a token the session never sees; the branch comes from the session id, never from the file. A failed push files nothing. Audited as session_publish. Answers 201 {ok, publish: {repo, push, rfc, children}}.",
         "responses": {
           "201": {
             "description": "The RFC and every child were filed (or reused)",
@@ -49962,6 +49962,17 @@
                       "properties": {
                         "repo": {
                           "type": "string"
+                        },
+                        "push": {
+                          "type": "object",
+                          "properties": {
+                            "branch": {
+                              "type": "string"
+                            },
+                            "commit": {
+                              "type": "string"
+                            }
+                          }
                         },
                         "rfc": {
                           "type": "object",
@@ -50038,7 +50049,7 @@
             "description": "A GitHub write failed; body {ok:false, error, publish} lists what was filed before it"
           },
           "503": {
-            "description": "The hive has no GitHub client"
+            "description": "The hive has no GitHub client or cannot push a session's branch"
           }
         },
         "requestBody": {

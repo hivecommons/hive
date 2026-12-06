@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -525,7 +526,9 @@ func (s *BeadSynthesizer) ingestFact(ctx context.Context, fact ExtractedFact) er
 	}
 
 	err := s.knowledgeAPI.CreateFact(ctx, req)
-	if err != nil && strings.Contains(err.Error(), "no configured endpoint") {
+	// CreateFact refuses the reserved automation channel, which is this
+	// synthesizer's own target; write it directly like the no-endpoint case.
+	if err != nil && (strings.Contains(err.Error(), "no configured endpoint") || errors.Is(err, ErrReservedChannel)) {
 		return s.writeFactToVault(fact)
 	}
 	return err
