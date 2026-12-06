@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v6.91.1)
+
+### Fixed
+
+- The contributor image now disables Copilot CLI auto-update, so the pinned version runs without printing an EACCES self-update error in the pane ([#21859](https://github.com/hivecommons/hive/issues/21859)).
+
 ## 2026-12-06 (v6.91.0)
 
 ### Added
