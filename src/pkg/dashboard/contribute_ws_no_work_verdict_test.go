@@ -166,9 +166,10 @@ func TestNoWorkVerdict_UnknownUpdatedAtFailsOpen(t *testing.T) {
 	}
 }
 
-// TestNoWorkVerdict_UnchangedIssueStaysWithheld reproduces #21746 after the
-// with-PR window has elapsed, then verifies that newer activity releases it.
-func TestNoWorkVerdict_UnchangedIssueStaysWithheld(t *testing.T) {
+// TestNoWorkVerdict_ExpiryLiftsSuppression: a verdict older than its
+// suppression window (the with-PR cooldown snapshotted at record time) no
+// longer suppresses, and the expired entry is swept from the ledger.
+func TestNoWorkVerdict_ExpiryLiftsSuppression(t *testing.T) {
 	hub, s := covK2Hub(t)
 	const repo = "myorg/repo1"
 	key := noPRKey(repo, 66)
@@ -182,66 +183,17 @@ func TestNoWorkVerdict_UnchangedIssueStaysWithheld(t *testing.T) {
 	hub.noWorkVerdicts[key] = rec
 	hub.completedMu.Unlock()
 
-	setStatusIssues(s, noWorkIssue(66, "unchanged issue", rec.RecordedAt.Add(-time.Hour)))
+	setStatusIssues(s, noWorkIssue(66, "verdict expired", time.Now().Add(-rec.suppressWindow()-2*time.Hour)))
 	msg := hub.selectTask(noWorkConn())
-	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
-		t.Fatalf("unchanged issue must not be re-offered after the verdict window, got %+v", msg)
-	}
-	if queue := hub.ReadyQueue(readyQueueDefaultLimit); len(queue) != 0 {
-		t.Fatalf("unchanged issue must not appear in ReadyQueue, got %+v", queue)
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 66 {
+		t.Fatalf("expired verdict must not suppress, got %+v", msg)
 	}
 
 	hub.completedMu.Lock()
 	_, still := hub.noWorkVerdicts[key]
 	hub.completedMu.Unlock()
-	if !still {
-		t.Fatal("unchanged issue must retain its no-work verdict")
-	}
-
-	setStatusIssues(s, noWorkIssue(66, "issue changed", rec.RecordedAt.Add(time.Minute)))
-	msg = hub.selectTask(noWorkConn())
-	if msg == nil || msg.Type != "task_assign" || msg.Number != 66 {
-		t.Fatalf("new activity must release the verdict, got %+v", msg)
-	}
-	hub.completedMu.Lock()
-	_, still = hub.noWorkVerdicts[key]
-	hub.completedMu.Unlock()
 	if still {
-		t.Fatal("new activity must remove the verdict from the ledger")
-	}
-}
-
-func TestNoWorkVerdict_SpecialVerdictsStillExpire(t *testing.T) {
-	cases := []struct {
-		name   string
-		mutate func(*noWorkVerdictRecord)
-	}{
-		{"blocked", func(r *noWorkVerdictRecord) { r.Blocked = true }},
-		{"needs decision", func(r *noWorkVerdictRecord) { r.NeedsDecision = true }},
-		{"wrong base", func(r *noWorkVerdictRecord) { r.WrongBase = true }},
-		{"already done unverified", func(r *noWorkVerdictRecord) { r.AlreadyDoneUnverified = true }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			hub, _ := covK2Hub(t)
-			const repo = "myorg/repo1"
-			key := noPRKey(repo, 66)
-			rec := noWorkVerdictRecord{RecordedAt: time.Now().Add(-2 * time.Hour), SuppressHours: 1}
-			tc.mutate(&rec)
-			hub.completedMu.Lock()
-			hub.noWorkVerdicts[key] = rec
-			hub.completedMu.Unlock()
-
-			if hub.isSuppressedByNoWorkVerdict(repo, 66, rec.RecordedAt.Add(-time.Hour)) {
-				t.Fatal("expired special verdict must not suppress an issue")
-			}
-			hub.completedMu.Lock()
-			_, still := hub.noWorkVerdicts[key]
-			hub.completedMu.Unlock()
-			if still {
-				t.Fatal("expired special verdict must be removed from the ledger")
-			}
-		})
+		t.Fatal("expired verdict must be swept from the ledger")
 	}
 }
 
@@ -307,52 +259,44 @@ func TestNormalizeCompletionVerdict(t *testing.T) {
 	}
 }
 
-// TestNoWorkVerdict_PersistsAcrossRestart: an unchanged issue's verdict
-// survives its old window and a restart, while expired blocked entries do not.
+// TestNoWorkVerdict_PersistsAcrossRestart: the verdict must survive a hub pod
+// restart via the PVC-backed ledger — otherwise every deploy would re-admit
+// every parked dead-end issue. An entry past its own suppression window is NOT
+// resurrected.
 func TestNoWorkVerdict_PersistsAcrossRestart(t *testing.T) {
 	t.Setenv("HIVE_CONTRIBUTORS_DIR", t.TempDir())
 	const repo = "myorg/repo1"
 
 	hub1, _ := covK2Hub(t)
 	hub1.markTaskCompletedVerdict(repo, 68, "", completionVerdictNoWorkNeeded, "ct-nw", "maintainer_gated")
+
+	// Stale entry: written to disk aged past its window, must be dropped on load.
 	hub1.completedMu.Lock()
-	rec := hub1.noWorkVerdicts[noPRKey(repo, 68)]
-	rec.RecordedAt = time.Now().Add(-completedTaskCooldownHours*time.Hour - time.Hour)
-	hub1.noWorkVerdicts[noPRKey(repo, 68)] = rec
 	hub1.noWorkVerdicts[noPRKey(repo, 69)] = noWorkVerdictRecord{
 		RecordedAt:    time.Now().Add(-completedTaskCooldownHours*time.Hour - time.Hour),
 		SuppressHours: completedTaskCooldownHours,
-		Blocked:       true,
 	}
 	hub1.completedMu.Unlock()
+	// saveNoWorkVerdicts itself skips expired entries; write the live one.
 	hub1.saveNoWorkVerdicts()
 
+	// Simulated restart: a fresh hub loads the ledger from disk.
 	hub2, _ := covK2Hub(t)
 	hub2.completedMu.Lock()
 	rec, live := hub2.noWorkVerdicts[noPRKey(repo, 68)]
 	_, stale := hub2.noWorkVerdicts[noPRKey(repo, 69)]
 	hub2.completedMu.Unlock()
 	if !live {
-		t.Fatal("unchanged issue's verdict must survive its old window and a restart")
+		t.Fatal("verdict must survive a hub restart via the on-disk ledger")
 	}
 	if rec.Reporter != "ct-nw" || rec.Reason != "maintainer_gated" {
 		t.Fatalf("audit fields must round-trip, got %+v", rec)
 	}
 	if stale {
-		t.Fatal("an expired blocked entry must not be resurrected on load")
+		t.Fatal("an entry past its suppression window must not be resurrected on load")
 	}
-	if !hub2.isSuppressedByNoWorkVerdict(repo, 68, rec.RecordedAt.Add(-time.Hour)) {
+	if !hub2.isSuppressedByNoWorkVerdict(repo, 68, time.Now().Add(-24*time.Hour)) {
 		t.Fatal("restored verdict must still suppress the offer")
-	}
-	if hub2.isSuppressedByNoWorkVerdict(repo, 68, rec.RecordedAt.Add(time.Minute)) {
-		t.Fatal("new activity must release a restored verdict")
-	}
-	hub3, _ := covK2Hub(t)
-	hub3.completedMu.Lock()
-	_, still := hub3.noWorkVerdicts[noPRKey(repo, 68)]
-	hub3.completedMu.Unlock()
-	if still {
-		t.Fatal("a released verdict must stay removed across restart")
 	}
 }
 

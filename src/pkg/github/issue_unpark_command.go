@@ -309,6 +309,7 @@ func (r *IssueUnparkSweepResult) actions() int {
 //
 //   - `/hive approve` — go with the issue's own recommendation;
 //   - `/hive decision <text>` — go ahead, following <text>;
+//   - `/hive decision no-work <why>` — leave the issue open without agent work;
 //   - `/hive help` — repeat the commands, change nothing;
 //   - `/fixed` (alias `/close`) — the thing the issue waited on is done:
 //     close it as completed and clear the hive's park labels
@@ -374,12 +375,13 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				c.logger.Warn("unpark sweep skipped attention commands", "repo", repo, "item", issue.GetNumber(), "error", err)
 			}
 			labels := issueLabelNames(issue.Labels)
+			noWorkHeld := !issue.IsPullRequest() && labelPresent(labels, NoAgentWorkHoldLabel)
 			// A bound model's reply verbs follow the item's current model
 			// state (hivecommons/hive#18357): on a PR or an issue that is not
 			// parked, a `/hive <verb>` the state offers is answered here.
 			// Parked issues keep the path below, which also clears their
 			// park labels.
-			if issue.IsPullRequest() || !hasIssueParkingLabel(labels) {
+			if issue.IsPullRequest() || (!hasIssueParkingLabel(labels) && !noWorkHeld) {
 				acted, err := c.tryItemModelReply(ctx, repo, owner, repoName, issue, cutoff, profile, result)
 				if err != nil {
 					if c.logger != nil {
@@ -431,7 +433,7 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				}
 				continue
 			}
-			parked := hasIssueParkingLabel(labels)
+			parked := hasIssueParkingLabel(labels) || noWorkHeld
 			if !parked && !(labelApproval && hasLabelApprovalCandidate(labels, policy)) {
 				continue
 			}
@@ -551,38 +553,52 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	if err != nil {
 		return false, err
 	}
+	labels := issueLabelNames(issue.Labels)
+	noWorkHeld := labelPresent(labels, NoAgentWorkHoldLabel)
 	// A held issue (hivecommons/hive#16591) has nothing open to decide: no
 	// "What to reply" notice and no prose hint, but every command it does
 	// get is still answered.
-	held := isHeldAfterDecision(issueLabelNames(issue.Labels))
+	held := isHeldAfterDecision(labels) || noWorkHeld
 	if !labelDriven && !held {
 		if err := c.ensureUnparkNoticeComment(ctx, owner, repo, number, issue.GetBody(), comments); err != nil {
 			return false, err
 		}
 	}
 
-	if la.enabled {
+	answered := c.answeredUnparkCommentIDs(comments)
+	verbs := issueModelReplyVerbs(profile, issue)
+	var candidate *gh.IssueComment
+	var command unparkCommand
+	selected := hasPendingIssueNoWorkCommand(comments, answered)
+	if selected {
+		candidate, command, err = c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, labelDriven && la.enabled, verbs, true)
+		if err != nil {
+			return false, err
+		}
+	}
+	_, noWorkDecision := command.noWorkReason()
+	if la.enabled && !noWorkHeld && !noWorkDecision {
 		acted, err := c.tryLabelApproval(ctx, displayRepo, owner, repo, issue, comments, la, result)
 		if err != nil || acted {
 			return acted, err
 		}
 	}
-	if !hasIssueParkingLabel(issueLabelNames(issue.Labels)) {
+	if !hasIssueParkingLabel(labels) && !noWorkHeld {
 		return false, nil
 	}
 
-	answered := c.answeredUnparkCommentIDs(comments)
-	verbs := issueModelReplyVerbs(profile, issue)
 	// A person's comment after the hive's not-agent-work verdict puts the
 	// issue back in the queue (hivecommons/hive#18675).
-	if !labelDriven {
+	if !labelDriven && !noWorkHeld && !noWorkDecision {
 		if acted, err := c.tryRequeueNotAgentWork(ctx, displayRepo, owner, repo, issue, comments, answered, verbs, result, audit); err != nil || acted {
 			return acted, err
 		}
 	}
-	candidate, command, err := c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, labelDriven && la.enabled, verbs, true)
-	if err != nil {
-		return false, err
+	if !selected {
+		candidate, command, err = c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, labelDriven && la.enabled, verbs, true)
+		if err != nil {
+			return false, err
+		}
 	}
 	if candidate == nil {
 		return false, nil
@@ -591,6 +607,30 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 
 	if command.Kind == unparkCommandFixed {
 		return c.closeParkedIssueAsFixed(ctx, displayRepo, owner, repo, issue, candidate, command, labelDriven, result, closedAudit)
+	}
+
+	if reason, noWork := command.noWorkReason(); noWork {
+		body := noWorkReasonReply
+		if reason != "" && labelDriven {
+			body = noWorkLabelDrivenReply
+		} else if reason != "" {
+			if err := c.holdIssueForNoWork(ctx, owner, repo, number); err != nil {
+				return false, err
+			}
+			body = renderNoWorkDecisionReply(actor, command)
+		}
+		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), body); err != nil {
+			return false, err
+		}
+		result.Replies++
+		return true, nil
+	}
+	if noWorkHeld && command.Kind != unparkCommandHelp && command.Kind != unparkCommandNone {
+		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), noWorkHeldReply); err != nil {
+			return false, err
+		}
+		result.Replies++
+		return true, nil
 	}
 
 	if labelDriven {
@@ -631,7 +671,6 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		return true, nil
 	}
 
-	labels := issueLabelNames(issue.Labels)
 	if command.Kind == unparkCommandModelReply {
 		eff, ok := profile.ReplyForNumber(stagelabels.Current(labels).Number(), command.Verb)
 		if !ok {
@@ -1110,8 +1149,12 @@ func (c *Client) eligibleUnparkCommand(ctx context.Context, owner, repo string, 
 			continue
 		}
 		cmd, isCommand := parseUnparkCommandFor(cm.GetBody(), verbs)
-		if !isCommand && proseDecision {
-			cmd, isCommand = parseUnparkProseDecision(cm.GetBody())
+		if proseDecision {
+			if noWork, ok := parseIssueNoWorkCommand(cm.GetBody()); ok {
+				cmd, isCommand = noWork, true
+			} else if !isCommand {
+				cmd, isCommand = parseUnparkProseDecision(cm.GetBody())
+			}
 		}
 		// The decision hint (a bare `B`, `option 1`, `decide ...`) is only for
 		// the issue sweep. On a PR a one-letter reply is common, and as the
@@ -1347,6 +1390,7 @@ func unparkCommandBullets(issueBody string) string {
 		fmt.Fprintln(&b, "- `/hive approve`: go with the recommendation")
 		fmt.Fprintln(&b, "- `/hive decision <your instructions>`: go ahead, following your instructions")
 	}
+	fmt.Fprintln(&b, "- `/hive decision no-work <why>`: leave the issue open without agent work")
 	fmt.Fprintln(&b, "- `/hive help`: show these again")
 	return b.String()
 }

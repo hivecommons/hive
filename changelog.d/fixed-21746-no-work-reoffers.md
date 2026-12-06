@@ -1,1 +1,1 @@
-- Keep unchanged issues out of contributor offers after a `no_work_needed` verdict until new issue activity.
+- Let maintainers leave an issue open without agent work using `/hive decision no-work <why>`.

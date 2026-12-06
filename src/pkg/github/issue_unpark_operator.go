@@ -18,6 +18,13 @@ var ErrIssueNotParked = errors.New("issue is not parked on a decision")
 // review planner's fix lane, not by the issue un-park.
 var ErrDecisionTargetIsPR = errors.New("decision target is a pull request")
 
+// ErrIssueNoWorkCommandOnly directs dashboard users to the issue command,
+// which observes the repository's label-driven policy.
+var ErrIssueNoWorkCommandOnly = errors.New("post `/hive decision no-work <why>` on the issue to record a no-work decision")
+
+// ErrIssueNoWorkHeld protects the maintainer's hold from dashboard decisions.
+var ErrIssueNoWorkHeld = errors.New("remove `hold/no-agent-work` before recording a new direction")
+
 // operatorDecisionMarkerID is the comment id the dashboard's decision reply
 // carries in the unpark-reply marker. The sweep's answered-id scan ignores a
 // non-positive id (so this reply never shadows a real command), while the
@@ -57,6 +64,12 @@ func (c *Client) RecordOperatorIssueDecision(ctx context.Context, repo string, n
 		return IssueUnparkEvent{}, ErrDecisionTargetIsPR
 	}
 	labels := issueLabelNames(issue.Labels)
+	if _, noWork := (unparkCommand{Kind: unparkCommandDecision, Text: decision}).noWorkReason(); noWork {
+		return IssueUnparkEvent{}, ErrIssueNoWorkCommandOnly
+	}
+	if labelPresent(labels, NoAgentWorkHoldLabel) {
+		return IssueUnparkEvent{}, ErrIssueNoWorkHeld
+	}
 	if !hasIssueParkingLabel(labels) {
 		return IssueUnparkEvent{}, ErrIssueNotParked
 	}

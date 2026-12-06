@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -131,7 +132,7 @@ func TestNoWorkDecisionRequiresAnEligibleMaintainerAndRationale(t *testing.T) {
 func TestNoWorkDecisionRespectsLabelDrivenOwnership(t *testing.T) {
 	for _, policyEnabled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "without-label-approval", true: "with-label-approval"}[policyEnabled], func(t *testing.T) {
-			issue := laIssue(217463, "needs-human", NeedsDecisionStageLabel, "triage/accepted", HumanAckLabel)
+			issue := laIssue(217463, "needs-human", NeedsDecisionStageLabel, "triage/accepted")
 			issue.Comments = []unparkWireComment{humanComment(41, laWriter, "/hive decision no-work The owner will close it.")}
 			c, rec := laServer(t, []unparkWireIssue{issue})
 			rec.timelines[issue.Number] = []unparkWireTimelineEvent{labeledAt(1, laWriter, "triage/accepted", laBase)}
@@ -144,6 +145,109 @@ func TestNoWorkDecisionRespectsLabelDrivenOwnership(t *testing.T) {
 				t.Fatalf("expected manual no-work label guidance, got %q", reply)
 			}
 		})
+	}
+}
+
+func TestNoWorkHoldRequiresExplicitRemovalBeforeOtherDirections(t *testing.T) {
+	issue := parkedIssue(217464, humanComment(42, "maintainer", "/hive decision proceed with code changes"))
+	issue.Labels = []wireLabel{{Name: "hold/no-agent-work"}, {Name: issueNeedsHumanLabel}}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.added[issue.Number]) != 0 || len(rec.removed[issue.Number]) != 0 {
+		t.Fatalf("a new direction must not silently release the hold: added=%v removed=%v", rec.added[issue.Number], rec.removed[issue.Number])
+	}
+	reply := strings.Join(rec.posted[issue.Number], "\n")
+	if !strings.Contains(reply, "remove") || !strings.Contains(reply, "hold/no-agent-work") {
+		t.Fatalf("reply must explain how to release the hold: %q", reply)
+	}
+	if _, err := c.RecordOperatorIssueDecision(context.Background(), "org/repo", issue.Number, "maintainer", "proceed"); !errors.Is(err, ErrIssueNoWorkHeld) {
+		t.Fatalf("dashboard direction on held issue: %v", err)
+	}
+	if _, err := c.RecordOperatorIssueModelReply(context.Background(), "org/repo", issue.Number, "maintainer", "approve", "", nil); !errors.Is(err, ErrIssueNoWorkHeld) {
+		t.Fatalf("dashboard workflow reply on held issue: %v", err)
+	}
+}
+
+func TestRemovingNoWorkHoldAllowsReconsideration(t *testing.T) {
+	issue := parkedIssue(217468, humanComment(45, "maintainer", "/hive decision no-work Owner action."))
+	issue.State = "open"
+	issue.Labels = []wireLabel{{Name: issueNeedsHumanLabel}, {Name: NeedsDecisionStageLabel}}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+	rec.liveListing, rec.postAuthor = true, "hive[bot]"
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetAppBotLogin("hive[bot]")
+	ctx := context.Background()
+
+	if _, err := c.SweepIssueUnparkCommands(ctx, IssueUnparkSweepOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if gate := IssueAssignLabelGate(noWorkTestLabels(rec.snapshot(issue.Number)), "", nil, nil, ""); !gate.Held {
+		t.Fatalf("no-work decision must hold the issue before release: %+v", gate)
+	}
+	if err := c.removeIssueLabel(ctx, "org", "repo", issue.Number, NoAgentWorkHoldLabel); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.StageFacts().ClaimReleased(ctx, c.IssueStageRef("org/repo", issue.Number), "worker"); err != nil {
+		t.Fatal(err)
+	}
+	labels := noWorkTestLabels(rec.snapshot(issue.Number))
+	if gate := IssueAssignLabelGate(labels, "", nil, nil, ""); gate.Held || gate.Reason != "" {
+		t.Fatalf("removing the hold must permit normal assignment: %+v", gate)
+	}
+	if !labelPresent(labels, stagelabels.Actionable.Label()) {
+		t.Fatalf("released issue must be reconsidered as actionable: %v", labels)
+	}
+}
+
+func TestNoWorkDecisionPreservesAnExistingHumanHold(t *testing.T) {
+	issue := parkedIssue(217466, humanComment(43, "maintainer", "/hive decision no-work Owner will close."))
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	labels := noWorkTestLabels(rec.snapshot(issue.Number))
+	if !labelPresent(labels, "hold") || !labelPresent(labels, "hold/no-agent-work") {
+		t.Fatalf("both the human hold and no-work hold must remain: %v", labels)
+	}
+	if labelPresent(rec.removed[issue.Number], "hold") {
+		t.Fatalf("human-owned hold was removed: %v", rec.removed[issue.Number])
+	}
+}
+
+func TestIssueNoWorkFormWinsOverAWorkflowDecisionVerb(t *testing.T) {
+	issue := parkedIssue(217467, humanComment(44, "maintainer", "/hive decision no-work Owner action."))
+	server, _ := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	comments, err := c.listIssueComments(context.Background(), "org", "repo", issue.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cmd, err := c.eligibleUnparkCommand(context.Background(), "org", "repo", comments, nil, time.Now().Add(-time.Hour), false, []string{"decision"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reason, ok := cmd.noWorkReason(); !ok || reason != "Owner action." {
+		t.Fatalf("issue no-work command was interpreted as a model verb: %+v", cmd)
+	}
+	_, cmd, err = c.eligibleUnparkCommand(context.Background(), "org", "repo", comments, nil, time.Now().Add(-time.Hour), false, []string{"decision"}, false)
+	if err != nil || cmd.Kind != unparkCommandModelReply {
+		t.Fatalf("PR-side parsing must still prefer the model verb: cmd=%+v err=%v", cmd, err)
+	}
+}
+
+func TestDashboardNoWorkTextCannotAccidentallyUnpark(t *testing.T) {
+	issue := parkedIssue(217465)
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, nil)
+	c := newTestClient(t, server, "org", []string{"repo"})
+	if _, err := c.RecordOperatorIssueDecision(context.Background(), "org/repo", issue.Number, "maintainer", "no-work The owner will close it."); err == nil {
+		t.Fatal("dashboard directions must not silently turn the no-work form into approval")
+	}
+	if len(rec.added[issue.Number])+len(rec.removed[issue.Number])+len(rec.posted[issue.Number]) != 0 {
+		t.Fatalf("refused dashboard direction changed the issue: added=%v removed=%v posted=%v", rec.added[issue.Number], rec.removed[issue.Number], rec.posted[issue.Number])
 	}
 }
 

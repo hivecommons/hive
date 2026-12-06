@@ -152,6 +152,9 @@ func (c *Client) RecordOperatorIssueModelReply(ctx context.Context, repo string,
 		return IssueUnparkEvent{}, ErrDecisionTargetIsPR
 	}
 	labels := issueLabelNames(issue.Labels)
+	if labelPresent(labels, NoAgentWorkHoldLabel) {
+		return IssueUnparkEvent{}, ErrIssueNoWorkHeld
+	}
 	eff, ok := modelReplyEffect(profile, labels, verb)
 	if !ok {
 		return IssueUnparkEvent{}, ErrUnknownModelReply

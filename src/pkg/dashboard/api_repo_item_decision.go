@@ -450,6 +450,12 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 		event, err := gh.RecordOperatorIssueDecision(ctx, repoFull, number, user, text)
 		switch {
+		case errors.Is(err, ghpkg.ErrIssueNoWorkCommandOnly):
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		case errors.Is(err, ghpkg.ErrIssueNoWorkHeld):
+			jsonError(w, err.Error(), http.StatusConflict)
+			return
 		case errors.Is(err, ghpkg.ErrIssueNotParked):
 			jsonError(w, "issue is not waiting on a decision", http.StatusConflict)
 			return
@@ -568,6 +574,9 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 		event, err := gh.RecordOperatorIssueModelReply(ctx, repoFull, number, user, verb, comment, profile)
 		switch {
+		case errors.Is(err, ghpkg.ErrIssueNoWorkHeld):
+			jsonError(w, err.Error(), http.StatusConflict)
+			return
 		case errors.Is(err, ghpkg.ErrUnknownModelReply):
 			jsonError(w, err.Error(), http.StatusConflict)
 			return

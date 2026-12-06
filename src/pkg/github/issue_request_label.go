@@ -34,6 +34,7 @@ import (
 var reservedExactLabels = []string{
 	// Human decisions and workflow gates.
 	HumanAckLabel,        // approved-direction: a person endorsed the direction
+	NoAgentWorkHoldLabel, // a maintainer decided to leave the issue open without agent work
 	"design-approved",    // config.DefaultDesignApprovedLabel
 	"needs-human",        // escalation to a person; agents may ADD it (agentMayAddLabel), never remove it
 	"needs-decision",     // retired park label (hivecommons/hive#12683); never written again

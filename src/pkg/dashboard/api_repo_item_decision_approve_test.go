@@ -71,6 +71,18 @@ func TestRepoItemDecisionDirectionRequiresTextAndParkedIssue(t *testing.T) {
 	}
 }
 
+func TestRepoItemDecisionNoWorkTextPointsToCommentCommand(t *testing.T) {
+	mock := &repoItemDecisionMock{issueLabels: []string{"bug", "stage/045-needs-decision"}}
+	srv := newRepoItemDecisionServer(t, mock)
+	w := postRepoItemDecision(t, srv, 7, "writer", `{"decision":"direction","comment":"no-work The owner will close it."}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "/hive decision no-work") {
+		t.Fatalf("no-work dashboard direction: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if len(mock.added)+len(mock.removed)+len(mock.comments) != 0 {
+		t.Fatalf("refused decision changed the issue: added=%v removed=%v comments=%v", mock.added, mock.removed, mock.comments)
+	}
+}
+
 func TestRepoItemDecisionApprovePRPostsLgtmAndApproveComments(t *testing.T) {
 	mock := &repoItemDecisionMock{}
 	srv := newRepoItemDecisionServer(t, mock)

@@ -234,12 +234,15 @@ func (h *ContributeWSHub) noWorkVerdictsPath() string {
 	return noWorkVerdictsPath()
 }
 
-// noWorkVerdictRecord is the in-memory and on-disk shape of a no-work family
-// verdict (#3987). Issue activity newer than RecordedAt voids the verdict.
-// Plain no_work_needed records remain until activity; typed records such as
-// blocked or needs_decision expire after SuppressHours, falling back to the
-// completedTaskCooldownHours default for older entries. Reporter/Reason are
-// audit-only.
+// noWorkVerdictRecord is the in-memory and on-disk shape of one no_work_needed
+// verdict (#3987). RecordedAt anchors both the suppression window and the
+// invalidation comparison (issue updated_at newer than RecordedAt voids the
+// verdict). SuppressHours snapshots the operator's with-PR cooldown at record
+// time so a later config change cannot retroactively stretch an old verdict;
+// 0 (an older entry) falls back to the completedTaskCooldownHours default.
+// Reporter/Reason are audit-only. Blocked marks a blocked verdict (#7924):
+// the reason names an external dependency the issue is waiting on, not a
+// settlement — an operator reading the ledger sees which it is.
 type noWorkVerdictRecord struct {
 	RecordedAt            time.Time `json:"recorded_at"`
 	SuppressHours         float64   `json:"suppress_hours,omitempty"`
@@ -256,19 +259,13 @@ type noWorkVerdictRecord struct {
 	TargetBranch          string    `json:"target_branch,omitempty"`
 }
 
-// suppressWindow is the retention window for timed verdicts.
+// suppressWindow is how long, from RecordedAt, this verdict withholds the
+// issue from the contribute offer pool (absent earlier invalidation).
 func (r noWorkVerdictRecord) suppressWindow() time.Duration {
 	if r.SuppressHours > 0 {
 		return time.Duration(r.SuppressHours * float64(time.Hour))
 	}
 	return completedTaskCooldownHours * time.Hour
-}
-
-func (r noWorkVerdictRecord) expired() bool {
-	if !r.Blocked && !r.NeedsDecision && !r.WrongBase && !r.AlreadyDoneUnverified {
-		return false
-	}
-	return time.Since(r.RecordedAt) >= r.suppressWindow()
 }
 
 func (h *ContributeWSHub) configuredAlreadyDoneUnverifiedHold() time.Duration {
@@ -297,8 +294,9 @@ func (h *ContributeWSHub) loadNoWorkVerdicts() {
 		if rec.RecordedAt.IsZero() {
 			continue
 		}
-		// Timed verdicts must not be resurrected after their window.
-		if rec.expired() {
+		// Drop entries already past their own suppression window so a stale
+		// verdict is never resurrected across a restart.
+		if time.Since(rec.RecordedAt) >= rec.suppressWindow() {
 			continue
 		}
 		if h.noWorkVerdicts != nil {
@@ -315,7 +313,7 @@ func (h *ContributeWSHub) saveNoWorkVerdicts() {
 	h.completedMu.Lock()
 	saved := make(map[string]noWorkVerdictRecord, len(h.noWorkVerdicts))
 	for k, rec := range h.noWorkVerdicts {
-		if rec.RecordedAt.IsZero() || rec.expired() {
+		if time.Since(rec.RecordedAt) >= rec.suppressWindow() {
 			continue
 		}
 		saved[k] = rec
@@ -468,8 +466,8 @@ func normalizeCompletionSignal(reported string) string {
 //   - the issue shows activity NEWER than the verdict (issueUpdatedAt after
 //     RecordedAt): the maintainer answered, commits or comments landed, the
 //     decision the remainder was gated on may have arrived; or
-//   - a timed verdict's suppression window has elapsed. Plain no_work_needed
-//     verdicts have no time limit while the issue is unchanged.
+//   - the suppression window (the with-PR cooldown snapshotted at record time)
+//     has elapsed.
 //
 // When the issue's updated_at is UNKNOWN (zero — an older status producer that
 // does not carry the field), the check fails OPEN: we cannot prove the issue
@@ -495,7 +493,7 @@ func (h *ContributeWSHub) isSuppressedByNoWorkVerdictKey(key string, issueUpdate
 		h.completedMu.Unlock()
 		return false
 	}
-	expired := rec.expired()
+	expired := time.Since(rec.RecordedAt) >= rec.suppressWindow()
 	voided := !issueUpdatedAt.IsZero() && issueUpdatedAt.After(rec.RecordedAt)
 	if expired || voided {
 		delete(h.noWorkVerdicts, key)
@@ -542,7 +540,7 @@ func (h *ContributeWSHub) wrongBaseTargetBranchKey(key string, issueUpdatedAt ti
 	if !ok || !rec.WrongBase || rec.TargetBranch == "" {
 		return ""
 	}
-	if rec.expired() ||
+	if time.Since(rec.RecordedAt) >= rec.suppressWindow() ||
 		(!issueUpdatedAt.IsZero() && issueUpdatedAt.After(rec.RecordedAt)) {
 		return ""
 	}
@@ -781,11 +779,11 @@ func (h *ContributeWSHub) markTaskCompleted(repo string, number int, prURL strin
 // normalized verdict (#3987). A no_work_needed verdict — the agent
 // affirmatively determined nothing is shippable, as opposed to merely going
 // idle — additionally records a durable entry in the noWorkVerdicts ledger,
-// which withholds the issue from the OFFER pool until the issue shows newer
-// activity (see isSuppressedByNoWorkVerdict). The regular escalating no-PR
-// cooldown is still booked as the backstop, so behavior for relays that never
-// learn the verdict field — and for hubs where the verdict is later voided —
-// is unchanged.
+// which withholds the issue from the OFFER pool for the full with-PR cooldown
+// window unless/until the issue shows newer activity (see
+// isSuppressedByNoWorkVerdict). The regular escalating no-PR cooldown is still
+// booked as the backstop, so behavior for relays that never learn the verdict
+// field — and for hubs where the verdict is later voided — is unchanged.
 // A blocked verdict (#7924) books the full with-PR cooldown outright instead
 // of the ladder. reporter/reason are audit-only and stored with the verdict.
 func (h *ContributeWSHub) markTaskCompletedVerdict(repo string, number int, prURL, verdict, reporter, reason string) {
@@ -959,8 +957,9 @@ func (h *ContributeWSHub) markTaskCompletedVerdictKeySignal(key string, prURL, v
 		cooldown = h.advanceNoPRStreakLocked(key, withPRCooldown)
 		// #3987: an affirmative no_work_needed verdict eliminates that loop
 		// rather than just bounding it — the issue is withheld from the offer
-		// pool until newer issue activity. Only the OFFER surfaces read this
-		// ledger; the escalating cooldown above still stands as the backstop.
+		// pool for the full with-PR window, subject to invalidation by newer
+		// issue activity. Only the OFFER surfaces read this ledger; the
+		// escalating cooldown above still stands as the backstop.
 		if verdict == completionVerdictNoWorkNeeded {
 			reason = truncateReasonBytes(reason)
 			h.noWorkVerdicts[key] = noWorkVerdictRecord{
