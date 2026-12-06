@@ -54,6 +54,7 @@ func podmanHostBridgeRefreshCommand(mode string) string {
 // above it stay put.
 func (s *Server) registerHiveRestartRoutes() {
 	s.mux.HandleFunc("POST /api/self-restart", s.handleSelfRestart)
+	s.mux.HandleFunc("GET /api/self-restart", s.handleSelfRestartStatus)
 }
 
 // handleSelfRestart files a restart request for the host bridge, or on
@@ -77,14 +78,9 @@ func (s *Server) handleSelfRestart(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "dashboard restart is not supported on deployment runtime "+deployment.Runtime, http.StatusConflict)
 		return
 	}
-	hostCmd := podmanHostRestartCommand(deployment.PodmanMode)
 	dir := upgradeRequestDir(s.deps.Config)
-	if dir == "" {
-		jsonError(w, "the host upgrade bridge request directory is not configured (HIVE_DEPLOYMENT_UPGRADE_REQUEST_DIR); restart from the host with `"+hostCmd+"`", http.StatusConflict)
-		return
-	}
-	if deployment.PodmanMode == podmanModeUnknown || deployment.UpgradeAction != "podman-quadlet-request" {
-		jsonError(w, "the host upgrade bridge is not available; restart from the host with `"+hostCmd+"`", http.StatusConflict)
+	if reason := podmanRestartUnavailable(deployment, dir); reason != "" {
+		jsonError(w, reason+"; restart from the host with `"+podmanHostRestartCommand(deployment.PodmanMode)+"`", http.StatusConflict)
 		return
 	}
 	if err := writeRestartRequest(dir, requestUser(r)); err != nil {
