@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.460.0)
+
+### Added
+
+- Add the owner-only `/api/governor/boost` start, stop and read API; a governor boost now ends early when the contributor queue is empty or the token budget (or, with no token budget, the subscription usage gauge) reaches `continuous_budget_pct`, and every boost start, stop and expiry is written to the audit log with who started it.
+
 ## 2026-12-06 (v5.459.0)
 
 ### Added
