@@ -191,6 +191,16 @@ def compose(documents):
                         step["run"] = step["run"].replace(
                             'if [ "${#cancelled[@]}" -gt 0 ]; then',
                             'if [ "${#cancelled[@]}" -gt 0 ]; then\n  echo "::error::Candidate shards must all complete"; exit 1')
+            # The plain PR gate reports a cancelled-only shard set as an
+            # infrastructure cancellation, not a coverage shortfall (#21797).
+            # Candidate CI must be complete evidence, so it hard-fails the same
+            # way the `test` job above does.
+            if source == "v2-tests.yml" and key == "coverage":
+                for step in job["steps"]:
+                    if step.get("name") == "Classify test shard results before scoring":
+                        step["run"] = step["run"].replace(
+                            'if [ "${#failures[@]}" -eq 0 ] && [ "${#skipped[@]}" -eq 0 ] && [ "${#unknown[@]}" -eq 0 ] && [ "${#cancelled[@]}" -gt 0 ]; then',
+                            'if [ "${#failures[@]}" -eq 0 ] && [ "${#skipped[@]}" -eq 0 ] && [ "${#unknown[@]}" -eq 0 ] && [ "${#cancelled[@]}" -gt 0 ]; then\n  echo "::error::Candidate coverage shards must all complete"; exit 1')
             jobs[mapping[key]] = job
     if set(bindings) != CONTEXTS | {"gate"}:
         raise ValueError("actual technical producer context coverage changed")
