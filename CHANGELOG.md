@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.461.3)
+
+### Fixed
+
+- Restrict manual fact creation to writable wiki layers and explain how to create a channel when none are configured.
+- Issue-link sweep summaries now identify whether a pause was caused by a GitHub search rate limit or DNS failure.
+- The dashboard's **Approve, let hive merge** (queue-merge) no longer queues a pull request that changes a path listed in `auto_merge.human_merge_paths`. It used to record an approval and post "hive merges it on its next merge pass" on a PR the merge sweeps skip forever with `human-merge-required`; it now answers 409 and points at **Merge as maintainer**, posting nothing ([#21803](https://github.com/hivecommons/hive/issues/21803)).
+
 ## 2026-12-06 (v5.461.2)
 
 ### Fixed
