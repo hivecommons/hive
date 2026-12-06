@@ -1,0 +1,1 @@
+- Stop logging the maintainer-merge raise at WARN, so several PRs crossing the 24h wait together no longer trip the unclassified_error_repeated self-report.
