@@ -41,7 +41,9 @@ func TestReplicaIdentityBlocksRelaunch(t *testing.T) {
 		run  func(*Manager, string) error
 	}{
 		{"restart", func(m *Manager, name string) error { return m.Restart(context.Background(), name) }},
-		{"bootstrap", func(m *Manager, name string) error { return m.RestartWithBootstrap(context.Background(), name, "prompt") }},
+		{"bootstrap", func(m *Manager, name string) error {
+			return m.RestartWithBootstrap(context.Background(), name, "prompt")
+		}},
 		{"missing session", func(m *Manager, name string) error {
 			_, err := m.RestartMissingSessionWithReason(context.Background(), name, "test")
 			return err
@@ -84,5 +86,30 @@ func TestReplicaIdentityAuditAfterSinkInstalled(t *testing.T) {
 	m.ReplicaIdentityReady(name)
 	if sink.count() != 1 {
 		t.Fatalf("audit count = %d, want one", sink.count())
+	}
+}
+
+// #21602 provisions a missing identity inside Start, so Start's guard must not
+// refuse a provisionable replica with "restart the hive" first. Paths that do
+// not provision still fail closed.
+func TestReplicaStartGuardDefersToRuntimeProvisioning(t *testing.T) {
+	f := &identityFakes{}
+	installIdentityFakes(t, f)
+	name := "final-review-2"
+	m, agent := identityTestManager(t, name, true)
+	agent.Config.ReplicaIndex = 2
+	agent.UID = 0
+
+	if err := m.guardReplicaLaunchLocked(agent, name); err == nil || !strings.Contains(err.Error(), "restart the hive") {
+		t.Fatalf("non-provisioning guard = %v, want restart reason", err)
+	}
+	if err := m.guardReplicaStartLocked(agent, name); err != nil {
+		t.Fatalf("Start guard = %v, want deferral to runtime provisioning", err)
+	}
+	if agent.UID <= 0 || m.ReplicaIdentityLaunchPending(name) {
+		t.Fatalf("uid = %d pending = %v", agent.UID, m.ReplicaIdentityLaunchPending(name))
+	}
+	if err := m.ensureAgentIdentityForStart(context.Background(), name, agent); err != nil || len(f.runs) != 1 {
+		t.Fatalf("provisioning err = %v runs = %d", err, len(f.runs))
 	}
 }

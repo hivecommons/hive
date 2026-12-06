@@ -1004,7 +1004,7 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 		m.mu.Unlock()
 		return fmt.Errorf("agent %s is not available below ACMM L5", name)
 	}
-	if err := m.guardReplicaLaunchLocked(agent, name); err != nil {
+	if err := m.guardReplicaStartLocked(agent, name); err != nil {
 		agent.startupLaunchQueued = false
 		m.mu.Unlock()
 		return err
@@ -1094,6 +1094,9 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 	}
 
 	if err := m.ensureAgentIdentityForStart(ctx, name, agent); err != nil {
+		if agent.Config.ReplicaIndex > 1 {
+			m.replicaIdentityPending.Store(name, struct{}{})
+		}
 		return err
 	}
 
