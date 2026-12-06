@@ -126,6 +126,13 @@ func (e *Engine) followUpAllowed(who, text string, now time.Time) bool {
 	if e.lastAnswerAt.IsZero() || now.Sub(e.lastAnswerAt) > followUpWindow {
 		return true
 	}
+	// A line that mentions her name anywhere (not only as a wake word) is
+	// addressed to her and can never be a human-to-human aside, however many
+	// people have spoken since her last answer ("Right, Betty, it's Albany,
+	// California. Not New York.").
+	if e.match != nil && e.match.mentionsName(text) {
+		return true
+	}
 	if e.lastAskedWho != "" && sameSpeaker(e.lastAskedWho, who) {
 		return true
 	}
