@@ -1,6 +1,7 @@
 package hivectl
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,6 +119,7 @@ func TestProfileStoreSaveIsOwnerOnly(t *testing.T) {
 }
 
 func TestDefaultProfileStoreUsesHomeConfigHive(t *testing.T) {
+	t.Setenv("HIVE_CONTRIBUTOR_CONFIG_DIR", "")
 	store, err := DefaultProfileStore()
 	if err != nil {
 		t.Fatalf("DefaultProfileStore: %v", err)
@@ -128,6 +130,192 @@ func TestDefaultProfileStoreUsesHomeConfigHive(t *testing.T) {
 	}
 	if got, want := store.Path(), filepath.Join(home, ".config", "hive", "profiles.yml"); got != want {
 		t.Fatalf("Path() = %q, want %q", got, want)
+	}
+}
+
+func TestDefaultProfileStoreHonorsContributorConfigDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HIVE_CONTRIBUTOR_CONFIG_DIR", dir)
+	store, err := DefaultProfileStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := store.Path(), filepath.Join(dir, "profiles.yml"); got != want {
+		t.Fatalf("Path() = %q, want %q", got, want)
+	}
+}
+
+func TestProjectProfileWritesOnlySelectedHiveAndModel(t *testing.T) {
+	base := NewProfileStore(t.TempDir())
+	writeEnv(t, base.dir, "HIVE_LITELLM_ENDPOINT='https://litellm.example:4000'\nHIVE_REGISTRATION_TOKEN=bluefin-token\nAGENT_BACKEND=claude\nAGENT_MODEL=opus\nUNRELATED_TOKEN=other-secret\n")
+	set := &ProfileSet{
+		Active: "bluefin",
+		Profiles: []Profile{
+			{Name: "bluefin", Hub: "wss://bluefin.example/contribute", ContributorID: "bluefin-id", RegistrationToken: "bluefin-token", Backend: "claude", Model: "opus"},
+			{Name: "hive", Hub: "wss://hive.example/contribute", ContributorID: "hive-id", RegistrationToken: "hive-token", Backend: "copilot", Model: "sonnet"},
+		},
+	}
+	if err := base.Save(set); err != nil {
+		t.Fatal(err)
+	}
+
+	dir, err := base.ProjectProfile("hive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dir, filepath.Join(base.dir, "instances", "hive"); got != want {
+		t.Fatalf("instance dir = %q, want %q", got, want)
+	}
+	instance := NewProfileStore(dir)
+	got, err := instance.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Profiles) != 1 || got.Profiles[0].Name != "hive" || got.Profiles[0].RegistrationToken != "hive-token" {
+		t.Fatalf("projected profiles = %#v, want only hive", got.Profiles)
+	}
+	env, err := readEnvFile(instance.EnvPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"HIVE_HUB":                "wss://hive.example/contribute",
+		"HIVE_REGISTRATION_TOKEN": "hive-token",
+		"CONTRIBUTOR_ID":          "hive-id",
+		"AGENT_BACKEND":           "copilot",
+		"AGENT_MODEL":             "sonnet",
+		"HIVE_LITELLM_ENDPOINT":   "'https://litellm.example:4000'",
+	} {
+		if got := env.value(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	rendered := string(env.render())
+	if strings.Contains(rendered, "bluefin-token") || strings.Contains(rendered, "bluefin.example") || strings.Contains(rendered, "other-secret") {
+		t.Fatal("unselected hive credentials escaped into the instance projection")
+	}
+	for _, path := range []string{instance.Path(), instance.EnvPath()} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("%s mode = %v, want 0600", path, got)
+		}
+	}
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := dirInfo.Mode().Perm(); got != 0o700 {
+		t.Errorf("instance dir mode = %v, want 0700", got)
+	}
+	set.Profiles[1].Backend, set.Profiles[1].Model = "", ""
+	if err := base.Save(set); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(base.EnvPath()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := base.ProjectProfile("hive"); err != nil {
+		t.Fatal(err)
+	}
+	env, err = readEnvFile(instance.EnvPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.value("AGENT_BACKEND") != "" || env.value("AGENT_MODEL") != "" {
+		t.Fatalf("stale backend/model remained in projection: backend=%q model=%q", env.value("AGENT_BACKEND"), env.value("AGENT_MODEL"))
+	}
+	if env.value("HIVE_LITELLM_ENDPOINT") != "" {
+		t.Fatal("removed source LiteLLM endpoint remained in projection")
+	}
+}
+
+func TestProjectProfileRefreshesClaudeConfiguration(t *testing.T) {
+	base := NewProfileStore(t.TempDir())
+	if err := base.Save(&ProfileSet{Profiles: []Profile{{Name: "hive", Hub: "wss://hive.example/contribute", Backend: "claude"}}}); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(base.dir, "claude-config.json")
+	for _, contents := range []string{`{"hasCompletedOnboarding":true}`, `{"hasCompletedOnboarding":true,"theme":"dark"}`, ""} {
+		if contents == "" {
+			if err := os.Remove(source); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(source, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := base.ProjectProfile("hive")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "claude-config.json")
+		got, err := os.ReadFile(path)
+		if contents == "" {
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("removed source Claude config remained in projection: %v", err)
+			}
+			continue
+		}
+		if err != nil || string(got) != contents {
+			t.Fatalf("projected Claude config = %q, %v; want %q", got, err, contents)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("Claude config mode = %v, want 0600", info.Mode().Perm())
+		}
+	}
+}
+
+func TestProjectProfileFailsOnUnreadableClaudeConfiguration(t *testing.T) {
+	base := NewProfileStore(t.TempDir())
+	if err := base.Save(&ProfileSet{Profiles: []Profile{{Name: "hive", Hub: "wss://hive.example/contribute"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(base.dir, "claude-config.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := base.ProjectProfile("hive"); err == nil || !strings.Contains(err.Error(), "read source Claude configuration") {
+		t.Fatalf("ProjectProfile error = %v, want source Claude configuration read failure", err)
+	}
+}
+
+func TestProjectProfileRejectsDirectoryAliases(t *testing.T) {
+	for _, name := range []string{".", ".."} {
+		t.Run(name, func(t *testing.T) {
+			base := NewProfileStore(t.TempDir())
+			if err := base.Save(&ProfileSet{Profiles: []Profile{{Name: name, Hub: "wss://hive.example/contribute"}}}); err != nil {
+				t.Fatal(err)
+			}
+			writeEnv(t, base.dir, "HIVE_REGISTRATION_TOKEN=source-token\n")
+			if _, err := base.ProjectProfile(name); err == nil {
+				t.Fatal("directory alias accepted as an instance name")
+			}
+			env, err := readEnvFile(base.EnvPath())
+			if err != nil || env.value("HIVE_REGISTRATION_TOKEN") != "source-token" {
+				t.Fatalf("rejected instance changed the source environment: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(base.dir, "instances")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("rejected instance created a directory: %v", err)
+			}
+		})
+	}
+}
+
+func TestProjectProfileRejectsUnknownHive(t *testing.T) {
+	base := NewProfileStore(t.TempDir())
+	if err := base.Save(&ProfileSet{Profiles: []Profile{{Name: "known", Hub: "wss://known.example/contribute", RegistrationToken: "token"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := base.ProjectProfile("missing"); !errors.Is(err, ErrProfileNotFound) {
+		t.Fatalf("ProjectProfile error = %v, want ErrProfileNotFound", err)
+	}
+	if _, err := os.Stat(filepath.Join(base.dir, "instances")); !os.IsNotExist(err) {
+		t.Fatalf("unknown profile created instances directory: %v", err)
 	}
 }
 

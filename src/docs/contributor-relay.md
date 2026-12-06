@@ -26,6 +26,7 @@ assigned and no task credential is delivered.
 | You want to… | Read |
 | --- | --- |
 | Complete your first contributed task | [Basic setup](#basic-setup) → [Choosing a model](#choosing-a-model) → [Check your quota protection](#check-your-quota-protection) → [What happens on a task](#what-happens-on-a-task) |
+| Work for two Hives simultaneously with different models (v6) | [Concurrent isolated relays](#concurrent-isolated-relays) |
 | Configure or troubleshoot a running contributor | [Operator reference](#operator-reference), [CLI backends](#choosing-a-cli-backend), or [repository scope](#contributor-repository-scope) |
 | Decide what a hive offers contributors | [Admin: configuring the queue](#admin-configuring-the-queue-governor-config--hub) and [claim behavior](#how-the-hub-picks-work-for-contributors) |
 | Implement or debug a relay | [Protocol and implementation reference](#protocol-and-implementation-reference), [DECLARE](#capability-declaration-declare), and [compatibility](#protocol-compatibility) |
@@ -56,7 +57,9 @@ Before registering, have:
 - A running Docker or Podman for the recommended container route. Native `local` mode instead needs host tools including Node and tmux and the backend-specific confinement/consent requirements below; it is not equivalent to a container.
 - A hive chosen from the [Hive Hub](https://hive.hivecommons.dev). Open **that hive's `/contribute` page** for its current address and backend-specific setup instructions.
 
-If you do not already have a Hive checkout:
+If you do not already have a Hive checkout, use the standard single-relay
+setup below. For concurrent named instances, use the
+[v6 setup instructions](#concurrent-isolated-relays) instead.
 
 ```bash
 git clone --branch v5 https://github.com/hivecommons/hive.git
@@ -586,6 +589,7 @@ Important environment variables:
 | --- | --- | --- |
 | `HIVE_HUB` | value from `contributor.env`, else public hub default | WebSocket hub(s) to subscribe to. Use comma-separated URLs for multi-hub mode. Direct Compose reads the registered value from the mounted config file. |
 | `HIVE_REGISTRATION_TOKEN` | value from `contributor.env` | Registration token(s), positional with `HIVE_HUB` when multiple hubs are listed. Required; run `just contribute-setup` first. |
+| `HIVE_CONTRIBUTOR_CONFIG_DIR` | `$HOME/.config/hive` | Config and relay-state directory. `just contribute-hive-instance <profile>` sets this to the profile's isolated directory; management commands honor it to keep instance status, activity, and Hive selection separate. |
 | `HIVE_REPO_SCOPE` | value from `contributor.env` (written by `hivectl`), else unset | Per-hub repository scope, positional with `HIVE_HUB` (`,` between hubs, `;` between repositories within one hub; `*` = unrestricted legacy profile). Written single-quoted by `hivectl`; the relay strips the quotes when it reads the file. |
 | `HIVE_REPO_SCOPE_VERSION` | value from `contributor.env` | Counter bumped by `hivectl` on every profile commit so the relay can tell the scope changed. |
 | `HIVE_COMMONS_STRATEGY` | `ranked` | Multi-hive routing strategy for The Commons. `ranked` solicits the first subscribed hive and falls through only when it has no work; `spread` rotates with rank weights and periodic mixing; `neediest` scores each hub's `/api/contribute/status` by `actionable_items` with a small boost for idle contributor capacity (`total_registered - active_contributors`) when those fields are present. The relay evaluates this only when it is ready for another task, never while a lease is in flight. |
@@ -1011,6 +1015,158 @@ The relay writes three non-secret control files beside the profiles (plus the ac
 The status file's `pid`, `started_at`, and per-start `session` match the PID record. `adopted_scope_version` and `adopted_at` change only after the relay successfully reads `contributor.env` on reload. Each `subscriptions` entry identifies its Hive by canonical HTTP origin and records `readiness` (`connected`, `scope-pending`, `scope-unsupported`, `quota-held`, `disabled`, or `discovery-unavailable`), `acknowledged_scope_version`, and `observed_at`. `current_task` has the Hive, canonical repository, issue and task identifiers, start time, and a `draining` flag when its target leaves the adopted scope; the existing lease can finish, but that target receives no new lease. `idle_reason` distinguishes an all-disabled set from a set with no selected repositories. `cli_reason` is a short string while the CLI is not ready for a known cause (for example `Claude exited at the permissions prompt; relaunching (1/3)`) and `null` otherwise, and `queue_state` is the contributor-facing queue state described under *What happens on a task*; both are additive and consumers that do not know them ignore them.
 
 `hivectl` treats a missing, malformed, dead-process, or mismatched-session status as unknown. A saved generation remains pending until its subscription acknowledges at least that version. The snapshot contains no prompt, task payload, token, credential, or log text.
+
+### Concurrent isolated relays
+
+**v6 only.** Use this when one machine should work for two Hives at the same
+time, with a different backend or model for each. A multi-hub subscription
+shares one worker and runs tasks serially; a named instance starts a separate
+relay for **one saved profile**. The existing unnamed relay and multi-hub
+workflow remain available.
+
+#### Prepare your checkout and profiles
+
+Use a `v6` checkout and a matching v6 `hivectl`. For a new checkout:
+
+```bash
+git clone --branch v6 https://github.com/hivecommons/hive.git hive-v6
+cd hive-v6
+```
+
+Run all `just` commands from that checkout's root. Complete the
+[basic setup](#basic-setup) there if you have not already registered and created
+`~/.config/hive/gh-auth.env`. Authenticate each backend you intend to use;
+adding a profile registers with a Hive but does not log in to your AI provider.
+The `just contribute-hives` wrapper resolves `hivectl` through the usual
+[bootstrap](hivectl.md#getting-the-binary). Do not point `HIVECTL` at an older v5 binary
+or override the contributor image with a v5 image for this feature.
+
+First inspect existing names:
+
+```bash
+just contribute-hives list
+```
+
+Reuse a saved profile if the Hive is already registered. Only add profiles that
+are missing. The hosts below are placeholders: replace them with addresses
+from each Hive's `/contribute` page, and select models your provider and the
+Hive accept.
+
+```bash
+just contribute-hives add bluefin --hub wss://bluefin.example/contribute --backend claude --model opus
+just contribute-hives add hive --hub wss://hive.example/contribute --backend copilot --model claude-sonnet-4-6
+```
+
+For an existing profile, set its `backend` and `model` fields in the source
+`~/.config/hive/profiles.yml`, preserving its name, hub, token, contributor ID,
+and repository selection. Do not remove and re-register it just to choose a
+model. Stop that named instance before editing or regenerating its config.
+
+#### Start one instance per terminal
+
+In terminal 1:
+
+```bash
+just contribute-hive-instance bluefin
+```
+
+In terminal 2:
+
+```bash
+just contribute-hive-instance hive
+```
+
+Each launcher stays in the foreground, showing its relay output. Run only one
+relay per profile name, and stop it before launching that name again.
+
+The full syntax is `just contribute-hive-instance <profile> [backend] [mode]`.
+Omitting the backend uses the profile's backend; an explicit backend overrides
+that choice, **not the saved model**. Choose a compatible backend/model pair.
+If the profile has no model, the normal launcher environment/backend defaults
+apply. Mode defaults to `docker` (Docker or Podman); `local` and `krun` retain
+their usual prerequisites. To keep the saved backend while selecting local
+execution with a separate workspace:
+
+```bash
+HIVE_WORKSPACE_DIR="$HOME/workspace/bluefin" just contribute-hive-instance bluefin "" local
+```
+
+#### Watch, stop, and update one instance
+
+Use another terminal for management. These examples target only `bluefin`:
+
+| Task | Command |
+| --- | --- |
+| Watch the CLI session and relay log | `just contribute-watch bluefin` |
+| Query its configured Hive and contributor profile | `just contribute-status bluefin` |
+| Read retained task activity | `just contribute-hive-instance-command bluefin activity` |
+| Read recent audit events | `just contribute-hive-instance-command bluefin audit --since 24h` |
+| Stop its container or local relay | `just contribute-stop bluefin` |
+
+Quitting the viewer does not stop the relay. Stop can interrupt current work;
+wait for it to finish first if you want to avoid that. Container instances are
+named `hive-contributor-<profile>`, and local instances use tmux session
+`hive-<profile>` with `_` encoded as `_5f` and `.` as `_2e` to avoid tmux
+target separators and name collisions. Use the original profile name in
+management commands. The names `.` and `..` cannot be used for instances;
+rename those source profiles first.
+
+**Always include the profile name when stopping one instance.** The legacy
+`just contribute-stop` without a name stops all contributor containers,
+including named ones, and the default local relay. It is not a scoped stop.
+Unnamed watch/status commands inspect the default config, not every instance.
+
+To change an instance's model, backend, credentials, or repository selection:
+stop that instance, update its source profile in `~/.config/hive/profiles.yml`
+(using the normal `hives` commands for supported profile operations), then run
+`just contribute-hive-instance <profile>` again. The launcher refreshes its
+private projection, provider configuration, and GitHub auth copy. Other
+instances keep running.
+Stop an old profile name before renaming or removing it.
+
+Changing the active profile with ordinary `hivectl hives use` affects the
+default relay's projection, not the running named instances. Source-profile
+changes are not automatically synchronized into them. Do not edit an
+instance's generated `contributor.env` to save a model choice: the next
+instance launch replaces it. Changes made through
+`contribute-hive-instance-command` affect the instance copy, not its source,
+and are likewise replaced on its next launch.
+
+#### Files, limits, and troubleshooting
+
+The source profiles stay in `~/.config/hive/profiles.yml`. Each instance gets
+`~/.config/hive/instances/<profile>/` containing its one-profile `profiles.yml`,
+generated `contributor.env`, and a copy of `gh-auth.env`. The projection also
+carries the base `HIVE_LITELLM_ENDPOINT` and, when present, `claude-config.json`
+saved by setup. Restarting refreshes these settings and removes stale copies
+if they have been removed from the base config. Other profiles' Hive tokens
+and unrelated environment keys are not projected. Its PID, status, activity,
+audit, MCP, task, and task-token files use instance-specific paths. The directory is private
+(`0700`), and the credential files are `0600`; they are not encrypted.
+Stopping an instance keeps its config and retained history. Never paste these
+credential files into an issue or attach them to a support request.
+
+Instance isolation is not a new filesystem sandbox or a separate provider
+account. Local backends still share the host user, provider configuration, and
+default workspace. Prefer containers for separate working files; if using
+local mode, choose a distinct `HIVE_WORKSPACE_DIR` for each instance. Account
+quotas still apply across all your relays.
+
+**Rootless Docker limitation:** its existing credential-staging path also
+stages the instance directory. Relay state is written to that temporary copy,
+not the host instance directory, and is removed when the launcher cleans up.
+Host watch/activity controls can therefore show unavailable state. For
+persistent host-visible instance state with a rootless runtime, use
+`HIVE_CONTAINER_RUNTIME=podman just contribute-hive-instance <profile>`.
+Scoped container stop still uses the stable container name.
+
+| Symptom | What to check |
+| --- | --- |
+| `unknown command "instance"` or missing recipe | Use the v6 checkout and matching `hivectl`; check any `HIVECTL` override. |
+| `Not set up yet` | Complete `just contribute-setup <backend>` in the v6 checkout; the launcher needs the base `gh-auth.env`. |
+| Unknown profile | Run `just contribute-hives list` and use the exact saved name. Add only a missing registration. |
+| Wrong model after a change | Update the source profile's `model`, then stop/restart that instance. A backend argument does not replace the model. |
+| Viewer finds no relay or activity is unavailable | Check that the named instance is running, use the same profile name, and check the rootless-Docker limitation above. No retained attempts can also mean activity is unavailable. |
 
 ### Local activity history (`hivectl hives activity`)
 

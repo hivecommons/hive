@@ -24,7 +24,7 @@ hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributo
 # set" so a stale export gets the hive lookup instead of a dead connection.
 hive_hub := env("HIVE_HUB", "wss://hive.hivecommons.dev/contribute")
 legacy_hive_hub := "wss://hive.kubestellar.io/contribute"
-config_dir := env("HOME") + "/.config/hive"
+config_dir := env("HIVE_CONTRIBUTOR_CONFIG_DIR", env("HOME") + "/.config/hive")
 # Container runtime for containerized mode. Empty = auto-detect (docker, then
 # podman — Docker wins on discovery order, not isolation posture; see the
 # posture note above the detect logic in contribute-hive, and #2535).
@@ -989,6 +989,7 @@ contribute-move backend="claude": check-version (contribute-check-backend backen
 #        just contribute-hive copilot      (container, copilot backend)
 #        just contribute-hive claude local  (UNCONFINED, on your host — see #4918)
 #        just contribute-hive omp krun     (container in a krun microVM — #12199)
+#        just contribute-hive-instance acme (isolated relay for profile acme)
 #
 # Accepted modes: docker (the default container mode), local, krun. `krun` is
 # the same as HIVE_CONTAINER_OCI_RUNTIME=krun and goes through the same
@@ -1006,6 +1007,18 @@ contribute-move backend="claude": check-version (contribute-check-backend backen
 contribute-hive backend="" mode="docker": check-version
     #!/usr/bin/env bash
     set -euo pipefail
+    if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
+      export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}"
+      export HIVE_CONTRIBUTOR_ENV="{{config_dir}}/contributor.env"
+      export HIVE_RELAY_PID_FILE="{{config_dir}}/contributor-relay.pid"
+      export HIVE_HUBS_SEEN_FILE="{{config_dir}}/hubs-seen.json"
+      export HIVE_RELAY_STATUS_FILE="{{config_dir}}/relay-status.json"
+      export HIVE_RELAY_ACTIVITY_FILE="{{config_dir}}/relay-activity.jsonl"
+      export HIVE_RELAY_AUDIT_DIR="{{config_dir}}/relay-audit"
+      export HIVE_MCP_CONFIG_FILE="{{config_dir}}/mcp.json"
+      export HIVE_TASK_FILE="{{config_dir}}/contributor-task.json"
+      export HIVE_GH_TOKEN_CACHE="{{config_dir}}/contributor-gh-token.cache"
+    fi
     if [[ ! -f "{{config_dir}}/contributor.env" ]]; then
       echo "Not set up yet. Run: just contribute-setup <cli>"
       exit 1
@@ -1343,7 +1356,11 @@ contribute-hive backend="" mode="docker": check-version
           echo ""
           ;;
       esac
-      TMUX_SESSION="hive-${BACKEND}-$(head -c 2 /dev/urandom | od -An -tx1 | tr -d ' ')"
+      if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
+        TMUX_SESSION="$(hive_instance_tmux_session "$HIVE_CONTRIBUTOR_INSTANCE")"
+      else
+        TMUX_SESSION="hive-${BACKEND}-$(head -c 2 /dev/urandom | od -An -tx1 | tr -d ' ')"
+      fi
       SCRIPT_DIR="$(pwd)/bin"
       RELAY="${SCRIPT_DIR}/contributor-relay.js"
 
@@ -2334,7 +2351,11 @@ contribute-hive backend="" mode="docker": check-version
           fi
           ;;
       esac
-      CONTAINER_NAME="hive-contributor-${BACKEND}-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' ')"
+      if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
+        CONTAINER_NAME="hive-contributor-${HIVE_CONTRIBUTOR_INSTANCE}"
+      else
+        CONTAINER_NAME="hive-contributor-${BACKEND}-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' ')"
+      fi
       # Pi receives ONLY the selected provider's official credential variables.
       # A contributor may have keys for several providers in their shell; handing
       # all of them to an unconfined agent would violate least privilege and make
@@ -2369,6 +2390,20 @@ contribute-hive backend="" mode="docker": check-version
       # mount. The account is part of the pool key, so it travels too, by name
       # only so the value stays out of the runtime argv.
       QUOTA_POOL_ARGS=()
+      INSTANCE_STATE_ARGS=()
+      if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
+        INSTANCE_STATE_ARGS+=(
+          -e HIVE_CONTRIBUTOR_CONFIG_DIR=/home/dev/.config/hive
+          -e HIVE_RELAY_PID_FILE=/home/dev/.config/hive/contributor-relay.pid
+          -e HIVE_HUBS_SEEN_FILE=/home/dev/.config/hive/hubs-seen.json
+          -e HIVE_RELAY_STATUS_FILE=/home/dev/.config/hive/relay-status.json
+          -e HIVE_RELAY_ACTIVITY_FILE=/home/dev/.config/hive/relay-activity.jsonl
+          -e HIVE_RELAY_AUDIT_DIR=/home/dev/.config/hive/relay-audit
+          -e HIVE_MCP_CONFIG_FILE=/home/dev/.config/hive/mcp.json
+          -e HIVE_TASK_FILE=/home/dev/.config/hive/contributor-task.json
+          -e HIVE_GH_TOKEN_CACHE=/home/dev/.config/hive/contributor-gh-token.cache
+        )
+      fi
       if [[ -n "${HIVE_CONTRIBUTOR_QUOTA_POOL_DIR:-}" ]]; then
         QUOTA_POOL_CTR_DIR="/home/dev/.hive-quota-pool"
         mkdir -p -- "${HIVE_CONTRIBUTOR_QUOTA_POOL_DIR}"
@@ -2499,6 +2534,7 @@ contribute-hive backend="" mode="docker": check-version
         -e HIVE_CONTAINER_RUNTIME="${RUNTIME}" \
         "${KRUN_ENV_ARGS[@]}" \
         -e HIVE_CONTRIBUTOR_ENV="/home/dev/.config/hive/contributor.env" \
+        "${INSTANCE_STATE_ARGS[@]}" \
         "${PROVIDER_ENV_ARGS[@]}" \
         ${AGENT_MODEL:+-e AGENT_MODEL="${AGENT_MODEL}"} \
         ${AGENT_REASONING_EFFORT:+-e AGENT_REASONING_EFFORT="${AGENT_REASONING_EFFORT}"} \
@@ -2726,19 +2762,50 @@ contribute-hive backend="" mode="docker": check-version
       fi
     fi
 
-# Check hub status and your contributor profile
-contribute-status:
+# Start an isolated relay for one named hive profile. The profile's backend
+# and model are projected into a private config directory; the optional
+# arguments select a backend override and execution mode, not a model.
+contribute-hive-instance profile backend="" mode="docker":
     #!/usr/bin/env bash
     set -euo pipefail
+    PROFILE="{{profile}}"
+    if [[ ! "$PROFILE" =~ ^[A-Za-z0-9._-]{1,64}$ || "$PROFILE" == "." || "$PROFILE" == ".." ]]; then
+      echo "ERROR: Invalid hive profile name '${PROFILE}'." >&2
+      exit 1
+    fi
+    BASE_CONFIG_DIR="{{config_dir}}"
+    if [[ ! -f "${BASE_CONFIG_DIR}/gh-auth.env" ]]; then
+      echo "Not set up yet. Run: just contribute-setup <cli>"
+      exit 1
+    fi
+    INSTANCE_DIR="$(./bin/hivectl-bootstrap.sh hives instance "$PROFILE")"
+    cp -- "${BASE_CONFIG_DIR}/gh-auth.env" "${INSTANCE_DIR}/gh-auth.env"
+    chmod 600 "${INSTANCE_DIR}/gh-auth.env"
+    HIVE_CONTRIBUTOR_CONFIG_DIR="${INSTANCE_DIR}" \
+      HIVE_CONTRIBUTOR_INSTANCE="${PROFILE}" \
+      just contribute-hive "{{backend}}" "{{mode}}"
+
+# Check hub status and your contributor profile
+contribute-status instance="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    CONFIG_DIR="{{config_dir}}"
+    if [[ -n "{{instance}}" ]]; then
+      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
+        echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
+        exit 1
+      fi
+      CONFIG_DIR="${CONFIG_DIR}/instances/{{instance}}"
+    fi
     # Resolve the hub from contributor.env BEFORE deriving any URL from it.
     # {{hive_hub}} is just's PARSE-time value and cannot see the config file this
     # recipe sources, so every query below used to go to the built-in default hub
     # while reporting a CONTRIBUTOR_ID that only exists on the configured one —
     # a guaranteed 404 ("Could not fetch profile") for anyone on a hosted spoke.
     CONTRIBUTOR_ID=""
-    if [[ -f "{{config_dir}}/contributor.env" ]]; then
+    if [[ -f "${CONFIG_DIR}/contributor.env" ]]; then
       # shellcheck source=/dev/null
-      source "{{config_dir}}/contributor.env"
+      source "${CONFIG_DIR}/contributor.env"
     fi
     HIVE_HUB="${HIVE_HUB:-{{hive_hub}}}"
     # HIVE_HUB and CONTRIBUTOR_ID are comma-separated and POSITION-ALIGNED
@@ -2776,10 +2843,28 @@ contribute-status:
     done
 
 # Watch and steer your running contributor (session, relay log, attach).
-contribute-watch:
+contribute-watch instance="":
     #!/usr/bin/env bash
     set -euo pipefail
+    if [[ -n "{{instance}}" ]]; then
+      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
+        echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
+        exit 1
+      fi
+      export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}/instances/{{instance}}"
+    fi
     exec ./bin/hivectl-bootstrap.sh tui --watch
+
+# Read instance-scoped profile activity, audit, or other hives commands.
+contribute-hive-instance-command instance *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
+      echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
+      exit 1
+    fi
+    export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}/instances/{{instance}}"
+    exec ./bin/hivectl-bootstrap.sh hives {{ARGS}}
 
 # Configure where your contributor works (Hives overlay).
 contribute-tui:
@@ -2842,8 +2927,37 @@ hive-api-docs:
     open "${HUB_HTTP}/api/docs" 2>/dev/null || echo "Visit: ${HUB_HTTP}/api/docs"
 
 # Stop contributing (if running in background)
-contribute-stop:
+contribute-stop instance="":
     #!/usr/bin/env bash
+    if [[ -n "{{instance}}" ]]; then
+      set -euo pipefail
+      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
+        echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
+        exit 1
+      fi
+      INSTANCE_CONTAINER="hive-contributor-{{instance}}"
+      INSTANCE_CONFIG_DIR="{{config_dir}}/instances/{{instance}}"
+      STOPPED=false
+      for RT in docker podman; do
+        command -v "$RT" >/dev/null 2>&1 || continue
+        if "$RT" inspect "$INSTANCE_CONTAINER" >/dev/null 2>&1; then
+          if [[ "$RT" == "podman" ]] \
+            && [[ "$("$RT" inspect --format '{{ "{{" }}.OCIRuntime{{ "}}" }}' "$INSTANCE_CONTAINER" 2>/dev/null || true)" == "krun" ]]; then
+            if "$RT" rm -f "$INSTANCE_CONTAINER" >/dev/null 2>&1; then
+              rm -f "${INSTANCE_CONFIG_DIR}/contributor-relay.pid" "${INSTANCE_CONFIG_DIR}/contributor-gh-token.cache"
+              STOPPED=true
+            fi
+          else
+            "$RT" stop "$INSTANCE_CONTAINER" >/dev/null 2>&1 && STOPPED=true
+          fi
+        fi
+      done
+      source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
+      INSTANCE_PID_FILE="${INSTANCE_CONFIG_DIR}/contributor-relay.pid"
+      if hive_stop_local_relay "$INSTANCE_PID_FILE"; then STOPPED=true; fi
+      $STOPPED && echo "Stopped instance {{instance}}." || echo "Instance {{instance}} is not running."
+      exit 0
+    fi
     # Stop contributor containers under whichever runtimes are installed.
     STOPPED=false
     for RT in docker podman; do

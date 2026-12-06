@@ -235,7 +235,8 @@ type ProfileStore struct {
 func NewProfileStore(dir string) *ProfileStore { return &ProfileStore{dir: dir} }
 
 // DefaultProfileStore places the profiles beside the contributor credentials
-// they describe: $HOME/.config/hive.
+// they describe: $HOME/.config/hive. HIVE_CONTRIBUTOR_CONFIG_DIR selects an
+// isolated instance directory for relay management commands.
 //
 // This deliberately does NOT honour XDG_CONFIG_HOME the way DefaultSessionStore
 // does. contributor.env's location is hard-coded to $HOME/.config/hive by the
@@ -245,11 +246,103 @@ func NewProfileStore(dir string) *ProfileStore { return &ProfileStore{dir: dir} 
 // directories on a machine that exports XDG_CONFIG_HOME would mean writing a
 // projection the relay never reads.
 func DefaultProfileStore() (*ProfileStore, error) {
+	if dir := os.Getenv("HIVE_CONTRIBUTOR_CONFIG_DIR"); dir != "" {
+		return NewProfileStore(dir), nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("locate home directory for the hive profiles file: %w", err)
 	}
 	return NewProfileStore(filepath.Join(home, ".config", "hive")), nil
+}
+
+// ProjectProfile writes a one-profile runtime config under instances/<name>.
+// It deliberately excludes every other profile and projects the selected
+// profile's backend/model so concurrent relays cannot share Hive credentials
+// or selection state.
+func (s *ProfileStore) ProjectProfile(name string) (string, error) {
+	set, _, err := s.LoadOrMigrate()
+	if err != nil {
+		return "", err
+	}
+	profile, _ := set.Find(name)
+	if profile == nil {
+		return "", fmt.Errorf("%w: %q", ErrProfileNotFound, name)
+	}
+	if profile.Name == "." || profile.Name == ".." {
+		return "", fmt.Errorf("hive profile name %q cannot be used as an instance directory; rename the profile first", profile.Name)
+	}
+	sourceEnv, err := readEnvFile(s.EnvPath())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("read source backend configuration: %w", err)
+	}
+	projected := &ProfileSet{
+		Version:          ProfilesVersion,
+		Active:           profile.Name,
+		CommonsStrategy:  set.CommonsStrategy,
+		RepoScopeVersion: set.RepoScopeVersion,
+		Profiles:         []Profile{*profile},
+	}
+	dir := filepath.Join(s.dir, "instances", profile.Name)
+	instance := NewProfileStore(dir)
+	if err := os.MkdirAll(dir, profilesDirMode); err != nil {
+		return "", fmt.Errorf("create isolated hive config dir %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, profilesDirMode); err != nil {
+		return "", fmt.Errorf("restrict isolated hive config dir %s: %w", dir, err)
+	}
+	if err := instance.Save(projected); err != nil {
+		return "", fmt.Errorf("write isolated hive profile: %w", err)
+	}
+	// Instance projections must not retain an earlier profile's token in the
+	// generated env or its backup when a named profile is repurposed.
+	for _, path := range []string{instance.EnvPath(), instance.EnvPath() + ".bak"} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("remove stale isolated contributor environment %s: %w", path, err)
+		}
+	}
+	if err := instance.WriteEnvProjection(projected); err != nil {
+		return "", fmt.Errorf("write isolated contributor environment: %w", err)
+	}
+	env, err := readEnvFile(instance.EnvPath())
+	if err != nil {
+		return "", fmt.Errorf("read isolated contributor environment: %w", err)
+	}
+	// Copy only the setup-owned provider setting, not the source Hive
+	// credentials or its backend/model overrides.
+	if sourceEnv != nil {
+		if endpoint := sourceEnv.value("HIVE_LITELLM_ENDPOINT"); endpoint != "" {
+			env.set("HIVE_LITELLM_ENDPOINT", endpoint)
+		}
+	}
+	if profile.Backend == "" {
+		env.unset("AGENT_BACKEND")
+	} else {
+		env.set("AGENT_BACKEND", profile.Backend)
+	}
+	if profile.Model == "" {
+		env.unset("AGENT_MODEL")
+	} else {
+		env.set("AGENT_MODEL", profile.Model)
+	}
+	if err := instance.writeFile(instance.EnvPath(), "contributor-*.env.tmp", env.render()); err != nil {
+		return "", fmt.Errorf("write isolated backend selection: %w", err)
+	}
+	claudePath := filepath.Join(dir, "claude-config.json")
+	claudeConfig, err := os.ReadFile(filepath.Join(s.dir, "claude-config.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(claudePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("remove stale isolated Claude configuration: %w", err)
+		}
+		return dir, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read source Claude configuration: %w", err)
+	}
+	if err := instance.writeFile(claudePath, "claude-config-*.json.tmp", claudeConfig); err != nil {
+		return "", fmt.Errorf("write isolated Claude configuration: %w", err)
+	}
+	return dir, nil
 }
 
 // Path reports where profiles.yml lives, for messages that name what was

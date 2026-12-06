@@ -46,11 +46,22 @@ func contributeHiveBannerLine(t *testing.T, src string) string {
 	return ""
 }
 
+// justRecipeStart returns the offset of the newline before a recipe's target
+// line, with or without parameters, or -1.
+func justRecipeStart(src, name string) int {
+	for _, suffix := range []string{":", " "} {
+		if i := strings.Index(src, "\n"+name+suffix); i >= 0 {
+			return i
+		}
+	}
+	return -1
+}
+
 // contributeStatusRecipe returns the body of the contribute-status recipe, from
 // its target line to the start of the next recipe.
 func contributeStatusRecipe(t *testing.T, src string) string {
 	t.Helper()
-	start := strings.Index(src, "\ncontribute-status:")
+	start := justRecipeStart(src, "contribute-status")
 	if start < 0 {
 		t.Fatal("the contribute-status recipe was not found in the Justfile")
 	}
@@ -87,8 +98,9 @@ func TestContributeHiveBannerReportsTheResolvedHub(t *testing.T) {
 func TestContributeStatusResolvesTheHubBeforeQueryingIt(t *testing.T) {
 	recipe := contributeStatusRecipe(t, justfileSource(t))
 
-	sourceIdx := strings.Index(recipe, `source "{{config_dir}}/contributor.env"`)
-	if sourceIdx < 0 {
+	configIdx := strings.Index(recipe, `CONFIG_DIR="{{config_dir}}"`)
+	sourceIdx := strings.Index(recipe, `source "${CONFIG_DIR}/contributor.env"`)
+	if configIdx < 0 || sourceIdx < 0 || configIdx > sourceIdx {
 		t.Fatal("contribute-status no longer sources contributor.env")
 	}
 	hubHTTPIdx := strings.Index(recipe, "HUB_HTTP=")
