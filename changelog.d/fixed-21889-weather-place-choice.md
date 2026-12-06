@@ -1,0 +1,1 @@
+- Betty's "which Albany?" weather question now governs the reply: knowledge lines and the meeting thread no longer compete with it, so she asks one short which-one question without inventing earlier history, and the answer ("Albany, California.") runs the forecast for that place ([#21889](https://github.com/hivecommons/hive/issues/21889)).

@@ -206,6 +206,23 @@ const (
 	strictMarks = ",:"
 )
 
+// vocativeMarks may follow a name used as a vocative ("Right, Betty, it's
+// Albany, California.", "So, Betty Bee. ..."): a comma, or the punctuation
+// that ends the clause the name opens.
+const vocativeMarks = ",;:.!?"
+
+// vocativeAt reports whether the name at word index i is used as a vocative:
+// delimited by a comma before it (or opening the line) and by a comma or
+// sentence punctuation after it. A vocative may sit mid-sentence ("Right,
+// Betty, it's Albany."), while a third-person mention is not comma-delimited
+// ("ask Betty about the deploy", "Betty said nine thirty") and is left alone.
+func vocativeAt(raw string, name []string, i int) bool {
+	if i > 0 && !commaBefore(raw, i) {
+		return false
+	}
+	return separatedAfter(raw, i+len(name), vocativeMarks)
+}
+
 // matchStrict applies the strict alias rules and returns the rest of the
 // line when the alias addresses her.
 func (m *Matcher) matchStrict(raw string, w, name []string, question bool) (string, bool) {
@@ -275,6 +292,19 @@ func (m *Matcher) MatchWith(raw string, spoken bool, participants []string) Trig
 		}
 		if len(w) > len(name) && hasSuffix(w, name) && !trailingBlock[w[len(w)-len(name)-1]] {
 			t.Addressed, t.Rest = true, strings.Join(w[:len(w)-len(name)], " ")
+			break
+		}
+		for i := 0; i+len(name) <= len(w); i++ {
+			if !hasPrefix(w[i:], name) || !vocativeAt(raw, name, i) {
+				continue
+			}
+			// A name used as a vocative addresses her whatever follows it
+			// ("Right, Betty, it's Albany, California."); Rest is the clause
+			// after the name.
+			t.Addressed, t.Rest = true, strings.Join(w[i+len(name):], " ")
+			break
+		}
+		if t.Addressed {
 			break
 		}
 		if len(w) == len(name) && hasPrefix(w, name) {

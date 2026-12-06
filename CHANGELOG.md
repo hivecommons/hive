@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.466.0)
+
+### Added
+
+- Add `review.spare_ci_pending` so an operator can stop the review planner spending otherwise idle reviewer slots on PR heads whose CI is still running (`priority=ci-pending-spare`), the heads most likely to be pushed again. `always` (the default) keeps today's behaviour, `never` leaves those slots idle until CI settles, and `when_headroom_above: <pct>` spends them only while the lowest provider headroom is above the percentage (no headroom reading withholds them). Editable under Settings → Features → Review gate → Dispatch; held heads are logged as `review dispatch: skipped ci-pending heads` with `guard=review.spare_ci_pending`. The provider floor from #21830 still holds them below 10% headroom whatever the setting says (hivecommons/hive#21829).
+
+### Fixed
+
+- A fix-pr task the relay runs as its primary task is no longer revoked with "no active lease for this task" on its first progress report, and a fix-pr dispatched before a relay reconnect is adopted by the new connection instead of being revoked mid-fix (backport of #21868, [#21901](https://github.com/hivecommons/hive/issues/21901)).
+
+## 2026-12-06 (v5.465.5)
+
+### Fixed
+
+- Betty now answers a weather question for a bare city name from the direct forecast source: a resolved place's forecast is kept in the model's context even when local knowledge and code-map hits fill the prompt, so "what is the weather in Albany?" no longer falls back to a web-search miss ([#21889](https://github.com/hivecommons/hive/issues/21889)). When several far-apart cities share the name, she asks which one she should use instead of silently picking one.
+
 ## 2026-12-06 (v5.465.4)
 
 ### Fixed

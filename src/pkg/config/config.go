@@ -9238,6 +9238,11 @@ type ReviewConfig struct {
 	// dispatch (hivecommons/hive#11091); see review_dispatch.go.
 	EventDriven    *bool `yaml:"event_driven,omitempty" json:"event_driven,omitempty"`
 	EventDebounceS int   `yaml:"event_debounce_s,omitempty" json:"event_debounce_s,omitempty"`
+	// SpareCIPending decides whether an otherwise idle review slot may go to
+	// a PR head whose CI is still running (hivecommons/hive#21829): always
+	// (unset), never, or when_headroom_above:<pct>; see
+	// review_spare_ci_pending.go.
+	SpareCIPending SpareCIPending `yaml:"spare_ci_pending,omitempty" json:"spare_ci_pending,omitempty"`
 	// AnalysisFactCheck is the independent fact-check pass for analysis and
 	// report PRs (hivecommons/hive#19074); see review_factcheck.go. Off by
 	// default.

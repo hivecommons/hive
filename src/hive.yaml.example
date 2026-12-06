@@ -986,6 +986,10 @@ governor:
 #                       # (default 30m) also yields. No turn is interrupted.
 #   pending_ttl: 45m    # re-dispatch a review whose kick posted no verdict after this long
 #                       # (Go duration; default 45m; negative disables expiry)
+#   spare_ci_pending: always # spare reviewer slots on PR heads whose CI is still running:
+#                       # always (default) | never | {when_headroom_above: 20}, which spends
+#                       # them only while the lowest provider headroom is above 20%
+#                       # (no headroom reading = withheld)
 #   pending_fix_ttl: 2h # dispatch the next bounded fix attempt when a fixer turn has
 #                       # pushed no new head after this long (Go duration; default 2h;
 #                       # negative disables expiry)

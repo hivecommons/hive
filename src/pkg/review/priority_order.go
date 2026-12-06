@@ -13,7 +13,8 @@ import "time"
 // green, mergeable: the verdict unblocks a merge), starved heads second,
 // the rest in the caller's order (its queue rank, age within class), and
 // pending-CI heads last, so they take a slot only when one would otherwise
-// go unused this cycle.
+// go unused this cycle. review.spare_ci_pending (hivecommons/hive#21829)
+// can withhold even those slots: DispatchOptions.WithholdCIPendingSpare.
 
 // Priority reasons, stamped onto DispatchKick.Priority and
 // PullRequest.Priority.

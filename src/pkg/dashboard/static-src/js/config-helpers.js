@@ -69,6 +69,25 @@
       markDirty('review', 'fixer_fallback_agents', String(text || '').split(',').map(s => s.trim()).filter(Boolean));
     }
 
+    // review.spare_ci_pending (#21829): always (stored as unset), never, or
+    // when_headroom_above:<pct>.
+    function reviewSpareCIPendingParts(value) {
+      const raw = String(value || '').trim().toLowerCase();
+      const m = raw.match(/^when_headroom_above\s*:\s*([0-9.]+)$/);
+      if (m) return { mode: 'when_headroom_above', pct: m[1] };
+      return { mode: raw === 'never' ? 'never' : 'always', pct: '' };
+    }
+    function markDirtyReviewSpareCIPending() {
+      const modeEl = document.getElementById('rv-spare-ci-pending-mode');
+      const pctEl = document.getElementById('rv-spare-ci-pending-pct');
+      const field = document.getElementById('rv-spare-ci-pending-pct-field');
+      const mode = modeEl ? modeEl.value : 'always';
+      const threshold = mode === 'when_headroom_above';
+      if (field) field.hidden = !threshold;
+      if (threshold && pctEl && pctEl.value === '') pctEl.value = '20';
+      markDirty('review', 'spare_ci_pending', threshold ? 'when_headroom_above:' + Number(pctEl ? pctEl.value : 20) : mode);
+    }
+
     // Reviewer agents pick-list (Settings → Features → Review Gate →
     // Reviewers, #13460). The checked rows become review.reviewer_agents; an
     // empty selection means "keyword scan", mirroring the server.

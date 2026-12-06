@@ -2883,6 +2883,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		reviewBotLogins = reviewBots.Logins
 	}
 	providerBudgetExceeded, providerHeadroomPct := reviewerAutoscaler.providerGuardInputs()
+	// review.spare_ci_pending (#21829) reads the same lowest provider
+	// headroom as the floor: the operator's lever over spare slots on
+	// CI-pending heads above it.
+	withholdCIPendingSpare := !cfg.Review.SpareCIPending.AllowsSpareReview(providerHeadroomPct)
 	plan := review.PlanDispatch(prs, artifact, state, review.DispatchOptions{
 		RequireApproval:      cfg.Review.RequireApproval,
 		FanOut:               cfg.Review.FanOut,
@@ -2924,6 +2928,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		ProviderBudgetExceeded: providerBudgetExceeded,
 		ProviderHeadroomKnown:  providerHeadroomPct >= 0,
 		ProviderHeadroomPct:    providerHeadroomPct,
+		WithholdCIPendingSpare: withholdCIPendingSpare,
 	})
 	for _, k := range plan.FixKicks {
 		if slices.Contains(cfg.Review.EffectiveFixerFallbackAgents(), k.Agent) {
@@ -2973,7 +2978,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, w := range plan.Waiting {
 		logger.Info("review dispatch waiting: perspectives still owed, no reviewer this cycle", "repo", w.Repo, "pr", w.Number, "head", w.HeadSHA, "reason", w.Reason)
 	}
-	logSpareCIPendingHeld(logger, plan.SpareCIPendingHeld, providerHeadroomPct)
+	logSpareCIPendingHeld(logger, plan.SpareCIPendingHeld, providerHeadroomPct, cfg.Review.SpareCIPending)
 	for _, k := range plan.ReviewKicks {
 		logger.Info("review swarm kick planned", "repo", k.Repo, "pr", k.Number, "head", k.HeadSHA, "agent", k.Agent, "perspective", string(k.Perspective), "priority", k.Priority)
 	}
