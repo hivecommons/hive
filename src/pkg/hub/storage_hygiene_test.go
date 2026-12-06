@@ -42,6 +42,24 @@ func TestDataVolumeAlerts(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0].Reason, "200000 files") || !strings.Contains(got[0].Reason, "150000-file guard") {
 		t.Fatalf("file guard reason: got %+v", got)
 	}
+	// An older spoke sends no relabel_applies and keeps the relabel wording.
+	if !strings.Contains(got[0].Reason, "pod starts relabel every file") {
+		t.Fatalf("older spoke wording: got %q", got[0].Reason)
+	}
+	for _, tc := range []struct {
+		applies      bool
+		want, reject string
+	}{
+		{true, "pod starts relabel every file", "backups and scans"},
+		{false, "a large tree slows backups and scans", "relabel"},
+	} {
+		report := *byFiles
+		report.RelabelApplies = &tc.applies
+		alerts := dataVolumeAlerts(false, &report)
+		if len(alerts) != 1 || !strings.Contains(alerts[0].Reason, tc.want) || strings.Contains(alerts[0].Reason, tc.reject) {
+			t.Fatalf("relabel_applies=%v: got %+v", tc.applies, alerts)
+		}
+	}
 	byFiles.GuardStuck = true
 	byFiles.GuardTopDirs = []spoke.DataVolumeTopDir{
 		{Path: "/data/cache", Files: 120000, Rule: "caches", Partial: true},

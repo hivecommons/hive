@@ -456,6 +456,7 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 		Repo: assign.Repo, Number: assign.Number, Title: assign.Title, URL: assign.URL,
 		Forge: repoScopeDefaultForge, Host: h.assignmentHost(),
 		FixPRs: prs, Prompt: fixPRInstruction(prs, d.Mode),
+		PlainTextAgentFooter: h.plainTextAgentFooter(),
 	}
 	if h.fixDispatched != nil {
 		h.fixDispatched(c, msg)
@@ -650,12 +651,17 @@ var relayCLICredentialFailures = []string{
 	"invalid api key",
 }
 
+// relayHeadlessCLIErrorPrefix opens the relay's lower-cased reason when its
+// headless agent CLI itself exited with an error.
+const relayHeadlessCLIErrorPrefix = "headless cli exited with error:"
+
 // relayEnvironmentFailure reports whether a relay's task_failed blames the
 // contributor's runtime rather than the work: the relay declared
 // failure_kind "environment", or reason shows its agent CLI could not
 // authenticate or has exhausted its organization's monthly spend limit.
 // The relay may send no kind for these failures, hence the reason match.
-// The answer only picks a log level; it never touches retries or cooldowns.
+// The answer picks a log level and the run record's failure kind
+// (recordedTaskFailureKind); it never touches retries or cooldowns.
 func relayEnvironmentFailure(msg WSMessage, reason string) bool {
 	if NormalizeTaskFailureKind(msg.FailureKind) == TaskFailureKindEnvironment {
 		return true
@@ -663,7 +669,7 @@ func relayEnvironmentFailure(msg WSMessage, reason string) bool {
 	lower := strings.ToLower(reason)
 	// Match the CLI's own refusal, not a generic mention of a spend limit in
 	// task output. This is the contributor's provider account, not the hub.
-	if strings.Contains(lower, "headless cli exited with error:") &&
+	if strings.Contains(lower, relayHeadlessCLIErrorPrefix) &&
 		strings.Contains(lower, "you've hit your org's monthly spend limit") {
 		return true
 	}
@@ -673,6 +679,24 @@ func relayEnvironmentFailure(msg WSMessage, reason string) bool {
 		}
 	}
 	return false
+}
+
+// recordedTaskFailureKind is the failure kind a task_failed is recorded with.
+// A relay that sent no usable kind but whose reason shows its own AI account
+// refused the run (spend limit, login) is recorded as environment, so model
+// stats do not charge the account's refusal to the model (#21751). Inferring
+// the kind requires the CLI's own exit prefix: the credential phrases alone
+// can come from a real task failure, such as quoted test output.
+func recordedTaskFailureKind(msg WSMessage) string {
+	kind := NormalizeTaskFailureKind(msg.FailureKind)
+	if kind != TaskFailureKindUnspecified {
+		return kind
+	}
+	reason := relayFailureReason(msg)
+	if strings.Contains(strings.ToLower(reason), relayHeadlessCLIErrorPrefix) && relayEnvironmentFailure(msg, reason) {
+		return TaskFailureKindEnvironment
+	}
+	return kind
 }
 
 // beginFixWait registers a Nudge waiting to learn whether its dispatch is

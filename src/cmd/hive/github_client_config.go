@@ -192,6 +192,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	client.SetReporterConfirmationEnabledFunc(func() bool {
 		return b.cfg.Issues.ReporterConfirmationEnabled()
 	})
+	// Un-parking removes the configured already-done label; read live so a
+	// dashboard edit applies without a rebuild.
+	client.SetAlreadyDoneLabelFunc(func() string {
+		return b.cfg.Hub.ContributeAlreadyDoneLabelOrDefault()
+	})
 	// Hive-authored superseded PR auto-close (hivecommons/hive#14965):
 	// governor.auto_close_superseded gates it, the repo's ACMM level must
 	// allow own-PR closes.

@@ -257,3 +257,22 @@ func PausedRepoWarnings(cfg *Config) []string {
 	}
 	return warnings
 }
+
+// pausedRepoWarned remembers which (hive, warning) pairs were already reported.
+// The warning is derived from config alone, so every reload repeats it; warning
+// each time floods the log and trips the fleet self-report
+// (unclassified_error_repeated).
+var pausedRepoWarned sync.Map
+
+// NewPausedRepoWarnings is PausedRepoWarnings minus the warnings already
+// returned by an earlier call for the same hive, so callers on a reload path
+// report each stale pause entry once.
+func NewPausedRepoWarnings(cfg *Config) []string {
+	var fresh []string
+	for _, w := range PausedRepoWarnings(cfg) {
+		if _, seen := pausedRepoWarned.LoadOrStore(cfg.HiveID+"\x00"+w, struct{}{}); !seen {
+			fresh = append(fresh, w)
+		}
+	}
+	return fresh
+}

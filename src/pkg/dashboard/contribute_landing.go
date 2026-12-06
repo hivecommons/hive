@@ -2403,7 +2403,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="hive">Hive agents</button>
 </div>
 <div id="effective-models-ranked"><div class="ops-empty">Loading effective models&hellip;</div></div>
-<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. <span id="effective-models-coverage"></span></p>
+<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. <span id="effective-models-coverage"></span></p>
 </div>
 </div>
 <!-- Fleet work (#6945): this panel was titled "My work" while rendering the work

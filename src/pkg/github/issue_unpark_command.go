@@ -41,6 +41,39 @@ var issueParkingLabels = []string{issueNeedsHumanLabel, NeedsDecisionStageLabel,
 // agents to stay off the issue after deciding says so with `hold`.
 var unparkRemovableLabels = []string{NeedsDecisionStageLabel, legacyIssueNeedsDecisionStageLabel, issueNeedsDecisionLabel, issueNeedsDirectionLabel}
 
+// unparkDoneVerdictLabels returns the hive's own done verdicts the contributor
+// queue skips. An accepted `/hive approve` / `/hive decision` sends the issue
+// back to work, so they come off with the park labels; left on, the issue
+// looks ready but is never offered (hivecommons/hive#21752).
+// The configured decision-needed gate label comes off too: its only meaning
+// is "waiting for a human decision", which the command just supplied, and
+// left on it holds the issue after the un-park (hivecommons/hive#21771).
+// `hold` stays: it has several independent sources.
+// The already-done label is configurable, so the configured name comes off as
+// well as the default one, which the contributor queue also still skips.
+func (c *Client) unparkDoneVerdictLabels() []string {
+	labels := []string{AlreadyDoneLabel, LikelyDoneLabel, DecisionNeededLabelName()}
+	if configured := c.configuredAlreadyDoneLabel(); !labelPresent(labels, configured) {
+		labels = append(labels, configured)
+	}
+	return labels
+}
+
+// recordVerifiedOpen adds VerifiedOpenLabel after an un-park took
+// LikelyDoneLabel off. The claim pass would otherwise add likely-done again
+// from the same merged PR on its next run.
+func (c *Client) recordVerifiedOpen(ctx context.Context, owner, repo string, number int, labels []string) error {
+	if labelPresent(labels, VerifiedOpenLabel) {
+		return nil
+	}
+	if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{VerifiedOpenLabel}); err != nil { // writeback:solicited follows a maintainer's accepted un-park command
+		return fmt.Errorf("adding %s to %s/%s#%d: %w", VerifiedOpenLabel, owner, repo, number, err)
+	}
+	c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
+		WriteTarget{Repo: owner + "/" + repo, Number: number}, "label", VerifiedOpenLabel)
+	return nil
+}
+
 const maintainerCommandsDocURL = "https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md"
 
 // unparkCommandPrefix is the first token of every command this sweep answers.
@@ -54,6 +87,13 @@ const unparkNoticeMarker = "<!-- hive:unpark-notice:9879 -->"
 // comment ID is appended, which is what makes the sweep idempotent: a command
 // whose answer is already on the timeline is never acted on twice.
 const unparkReplyMarkerPrefix = "<!-- hive:unpark-reply:9879 id="
+
+// The opening words of the two replies that accept an approval or decision.
+// Verified close reads them back (isUnparkAcceptedReply).
+const (
+	unparkAcceptedReplyLead            = "Un-parked by @"
+	unparkLabelDrivenAcceptedReplyLead = "Approved by @"
+)
 
 // unparkCommandScanWindow bounds how far back a command is honoured. A reply
 // the hive could not see for a week is stale enough that the maintainer will
@@ -724,7 +764,7 @@ func (c *Client) postLabelApprovalReply(ctx context.Context, owner, repo string,
 
 // unparkLabelDrivenCommand answers `/hive approve` / `/hive decision` on a
 // label-driven repo with label approval configured (R5): it removes only the
-// park labels the hive itself added, adds the approval label, and says which
+// park and done-verdict labels the hive itself added, adds the approval label, and says which
 // labels it left alone and who added them.
 func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
 	number := issue.GetNumber()
@@ -772,6 +812,24 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 		}
 		removed = append(removed, label)
 	}
+	for _, label := range c.unparkDoneVerdictLabels() {
+		if !labelPresent(labels, label) {
+			continue
+		}
+		if ev, ok := lastLabeledEvent(events, label); !ok || !c.isHiveAccount(ev.Actor) {
+			kept = append(kept, labelAttribution{Label: label, Actor: safeGetLogin(ev.Actor)}.String())
+			continue
+		}
+		if err := c.removeIssueLabel(ctx, owner, repo, number, label); err != nil {
+			return false, err
+		}
+		removed = append(removed, label)
+	}
+	if labelPresent(removed, LikelyDoneLabel) {
+		if err := c.recordVerifiedOpen(ctx, owner, repo, number, labels); err != nil {
+			return false, err
+		}
+	}
 	if !labelPresent(labels, HumanAckLabel) {
 		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{HumanAckLabel}); err != nil {
 			return false, fmt.Errorf("adding %s to %s/%s#%d: %w", HumanAckLabel, owner, repo, number, err)
@@ -800,7 +858,7 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 
 func renderUnparkLabelDrivenAcceptedReply(actor, decision string, removed, kept []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Approved by @%s. Decision: %s\n\n`%s` is applied", actor, decision, HumanAckLabel)
+	fmt.Fprintf(&b, unparkLabelDrivenAcceptedReplyLead+"%s. Decision: %s\n\n`%s` is applied", actor, decision, HumanAckLabel)
 	if len(removed) > 0 {
 		fmt.Fprintf(&b, " and Hive's own %s removed", quoteLabels(removed))
 	}
@@ -903,7 +961,7 @@ func hasIssueParkingLabel(labels []string) bool {
 // labels the issue actually carries — and `needs-human` when liftNeedsHuman
 // says the maintainer's command answers it
 // (stageengine.DecisionLiftsNeedsHuman, hivecommons/hive#13075,
-// hivecommons/docs#419) — adds the approval label — so the resulting PR is
+// hivecommons/docs#419) and the hive's done-verdict labels — adds the approval label — so the resulting PR is
 // not held for #5117 and the issue ranks as an agreed direction — and tells
 // the stage engine the park lifted (an Unparked fact by actor): the engine
 // re-reads the issue, takes the stage/045 park label off and re-derives the
@@ -911,10 +969,11 @@ func hasIssueParkingLabel(labels []string) bool {
 // stage/045 after the decision is recorded. A label that has already gone
 // is not an error.
 func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string, number int, labels []string, actor string, liftNeedsHuman bool) error {
-	removable := unparkRemovableLabels
+	removable := append([]string{}, unparkRemovableLabels...)
 	if liftNeedsHuman {
-		removable = append([]string{issueNeedsHumanLabel}, unparkRemovableLabels...)
+		removable = append([]string{issueNeedsHumanLabel}, removable...)
 	}
+	removable = append(removable, c.unparkDoneVerdictLabels()...)
 	for _, label := range removable {
 		if !labelPresent(labels, label) || stagelabels.IsStageLabel(label) {
 			continue
@@ -924,6 +983,11 @@ func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string
 				continue
 			}
 			return fmt.Errorf("removing %s from %s/%s#%d: %w", label, owner, repo, number, err)
+		}
+	}
+	if labelPresent(labels, LikelyDoneLabel) {
+		if err := c.recordVerifiedOpen(ctx, owner, repo, number, labels); err != nil {
+			return err
 		}
 	}
 	if !labelPresent(labels, HumanAckLabel) {
@@ -1246,7 +1310,7 @@ const unparkLabelDrivenReply = "This repository is label-driven: Hive leaves `ne
 
 func renderUnparkAcceptedReply(actor, decision string, needsHuman bool, outcome unparkNeedsHumanOutcome) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Un-parked by @%s. Decision: %s\n\n`%s` is cleared when present and `%s` is applied; any `hold` label is left exactly as it was.",
+	fmt.Fprintf(&b, unparkAcceptedReplyLead+"%s. Decision: %s\n\n`%s` is cleared when present and `%s` is applied; any `hold` label is left exactly as it was.",
 		actor, decision, NeedsDecisionStageLabel, HumanAckLabel)
 	switch {
 	case !needsHuman:

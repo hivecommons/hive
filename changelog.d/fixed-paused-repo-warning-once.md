@@ -1,0 +1,1 @@
+- Log the per-repo `project.paused_repos` "not in project.repos" warning once per entry instead of on every config reload, so it no longer trips the self-report as a repeated unclassified error.

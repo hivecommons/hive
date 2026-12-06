@@ -602,6 +602,8 @@ type WSMessage struct {
 	ForgeLogin string   `json:"forge_login,omitempty"`
 	Labels     []string `json:"labels,omitempty"`
 	Prompt     string   `json:"prompt,omitempty"`
+	// PlainTextAgentFooter is the assigning hub's setting for this task.
+	PlainTextAgentFooter bool `json:"plain_text_agent_footer,omitempty"`
 	// Requirements carries the hub-derived task-side capability requirements
 	// used by #2547 routing. Additive and advisory: older relays ignore it, and
 	// enforcement already happened server-side before assignment.
@@ -4639,7 +4641,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			// acted on. Note this is stored AFTER recordTaskFailure above and
 			// deliberately does not influence it: the cooldown must not depend
 			// on a client-controlled value (that is ROUTE, still undecided).
-			failureKind := NormalizeTaskFailureKind(msg.FailureKind)
+			failureKind := recordedTaskFailureKind(msg)
 			s.contributor.mu.Lock()
 			s.contributor.lastFailure = &ContributorFailure{
 				TaskID:    msg.TaskID,

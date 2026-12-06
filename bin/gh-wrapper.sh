@@ -1327,6 +1327,18 @@ AGENT_NAME="${HIVE_AGENT:-$AGENT_ID}"
 AGENT_DISPLAY_NAME="${HIVE_AGENT_DISPLAY_NAME:-$AGENT_NAME}"
 HIVE_INSTANCE_ID="${HIVE_ID:-}"
 HIVE_SHA="${HIVE_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown')}"
+# Interactive contributor CLIs survive task changes. Read the current
+# session's setting at invocation time, rather than inheriting a stale value.
+# Parallel/headless children carry their own immutable assignment setting.
+PLAIN_TEXT_AGENT_FOOTER="${HIVE_PLAIN_TEXT_AGENT_FOOTER:-false}"
+if [[ "${HIVE_CONTRIBUTOR_FOOTER_MODE:-}" != "environment" && "${HIVE_CONTRIBUTOR_MODE:-}" == "true" && -n "${HIVE_AGENT_SESSION:-}" ]]; then
+  _footer_file="${HIVE_CONTRIBUTOR_FOOTER_FILE:-/tmp/hive-contributor-footer-$(id -u)-$(printf %s "$HIVE_AGENT_SESSION" | sha256sum | cut -d ' ' -f1)}"
+  PLAIN_TEXT_AGENT_FOOTER=false
+  if [[ -r "$_footer_file" ]]; then
+    IFS= read -r PLAIN_TEXT_AGENT_FOOTER < "$_footer_file" || PLAIN_TEXT_AGENT_FOOTER=false
+  fi
+fi
+
 
 # Build identity footer for injection into issue/comment bodies.
 #
@@ -1336,7 +1348,9 @@ HIVE_SHA="${HIVE_SHA:-$(git rev-parse --short HEAD 2>/dev/null || echo 'unknown'
 # It stays last so pkg/github's attributionIdentityFooter regex keeps
 # matching the whole block.
 _identity_footer() {
-  local parts="---\n🐝 **Hive Agent**:"
+  local parts="---\n"
+  [[ "$PLAIN_TEXT_AGENT_FOOTER" != "true" ]] && parts="${parts}🐝 "
+  parts="${parts}**Hive Agent**:"
   [[ -n "$AGENT_DISPLAY_NAME" ]] && parts="${parts} \`${AGENT_DISPLAY_NAME}\`"
   [[ -n "$HIVE_INSTANCE_ID" ]] && parts="${parts} | **Instance:** \`${HIVE_INSTANCE_ID}\`"
   parts="${parts} | **SHA:** \`${HIVE_SHA}\`"

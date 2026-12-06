@@ -77,15 +77,20 @@ type contributeEffectiveModelRow struct {
 	NothingToShipRuns  int                          `json:"nothing_to_ship_runs"`
 	NothingToShipRate  float64                      `json:"nothing_to_ship_rate"`
 	MostReworked       []governorPRMostReworkedItem `json:"most_reworked,omitempty"`
+	// EnvironmentFailedRuns are runs the contributor's own runtime or AI
+	// account refused (quota, login). They are kept out of RunCount, the
+	// rates and Score: the model never got to work (#21751).
+	EnvironmentFailedRuns int `json:"environment_failed_runs"`
 }
 
 type effectiveRunStats struct {
-	Runs              int
-	VerifiedPRRuns    int
-	FailedRuns        int
-	NothingToShipRuns int
-	backends          map[string]bool
-	sources           map[string]*governorPRModelSource
+	Runs                  int
+	VerifiedPRRuns        int
+	FailedRuns            int
+	NothingToShipRuns     int
+	EnvironmentFailedRuns int
+	backends              map[string]bool
+	sources               map[string]*governorPRModelSource
 }
 
 func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.Request) {
@@ -253,6 +258,10 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 		if st.sources[srcKey] == nil {
 			st.sources[srcKey] = &governorPRModelSource{Model: rawModel, Backend: backend}
 		}
+		if taskRunEnvironmentFailure(rec) {
+			st.EnvironmentFailedRuns++
+			continue
+		}
 		st.Runs++
 		if rec.PRVerified {
 			st.VerifiedPRRuns++
@@ -341,6 +350,7 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 	row.VerifiedPRRuns = st.VerifiedPRRuns
 	row.FailedRuns = st.FailedRuns
 	row.NothingToShipRuns = st.NothingToShipRuns
+	row.EnvironmentFailedRuns = st.EnvironmentFailedRuns
 	if st.Runs > 0 {
 		row.VerifiedPRRunRate = float64(st.VerifiedPRRuns) / float64(st.Runs)
 		row.FailureRate = float64(st.FailedRuns) / float64(st.Runs)
