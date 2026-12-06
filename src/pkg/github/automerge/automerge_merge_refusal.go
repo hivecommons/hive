@@ -227,6 +227,11 @@ func (c *Engine) refusedMerge(ctx context.Context, a mergeAttempt, err error) st
 		c.noteMergeQueueBase(a.owner, a.repo, a.base)
 		return autoMergeReasonMergeQueueRequired
 	}
+	if alreadyInMergeQueueMergeError(err) {
+		// The queue owns the merge; a repeat call is harmless and the PR
+		// leaves the list when it lands, so nothing is remembered.
+		return autoMergeReasonMergeTrainQueued
+	}
 	if unresolvedConversationsMergeError(err) {
 		return c.unresolvedThreadsRefusal(ctx, a.owner+"/"+a.repo, a.number, a.head)
 	}
@@ -316,4 +321,15 @@ func (c *Engine) noteNativeQueueMethodRefusal(claim effects.Claim, head string) 
 		}
 	}
 	c.mergeRefusals[nativeQueueMethodRefusalKey(claim)] = r
+}
+
+// alreadyInMergeQueueMergeError reports GitHub's 405 "Pull Request is in the
+// merge queue" for a PR that is already enqueued, which is progress, not a
+// merge failure.
+func alreadyInMergeQueueMergeError(err error) bool {
+	var ghErr *gh.ErrorResponse
+	if !errors.As(err, &ghErr) || ghErr.Response == nil || ghErr.Response.StatusCode != http.StatusMethodNotAllowed {
+		return false
+	}
+	return alreadyInMergeQueueRE.MatchString(ghErr.Message) || alreadyInMergeQueueRE.MatchString(ghErr.Error())
 }

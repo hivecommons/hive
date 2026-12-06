@@ -825,6 +825,10 @@ var hiveQueueReviewRE = regexp.MustCompile(`(?i)^Approved by @([A-Za-z0-9-]+) fo
 var requiredChecksExpectedRE = regexp.MustCompile(`(?i)(required status check ["'][^"']+["'] is expected|\d+\s+of\s+\d+\s+required status checks are expected)`)
 var mergeQueueRequiredRE = regexp.MustCompile(`(?i)must be made through the merge queue`)
 
+// alreadyInMergeQueueRE matches the 405 GitHub returns for a merge call on a PR
+// that is already enqueued in the base's merge queue.
+var alreadyInMergeQueueRE = regexp.MustCompile(`(?i)pull request is in the merge queue`)
+
 // mergeQueueBaseRecheck is how long a base branch observed as
 // merge-queue-only skips the direct merge before the sweep probes it again,
 // so a ruleset change is picked up without a restart.
