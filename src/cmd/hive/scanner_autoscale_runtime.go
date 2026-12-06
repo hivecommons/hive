@@ -27,6 +27,7 @@ var scannerLane = autoscale.Lane{Name: "scanner"}
 var scannerAutoscaler = &scannerAutoscaleRuntime{lane: scannerLane, prober: autoscale.NewProber()}
 
 type scannerAutoscaleRuntime struct {
+	replicaIdentity
 	lane     autoscale.Lane
 	mu       sync.Mutex
 	ctrl     *autoscale.Controller
@@ -112,12 +113,17 @@ func (r *scannerAutoscaleRuntime) apply(ctx context.Context, cfg *config.Config,
 		*active = band.Clamp(len(obs.Reviewers))
 	}
 
+	if gov != nil {
+		boost := gov.GetState().Boost
+		obs.BoostToMax = boost != nil && boost.AutoscaleMax && obs.Now.Before(boost.ExpiresAt) && gov.BoostSelects(agent)
+	}
+
 	d := r.ctrl.Observe(obs)
 	switch d.Action {
 	case autoscale.ActionHold:
-		logger.Debug(d.String(), "agent", agent)
+		logger.Debug(d.String(), append([]any{"agent", agent}, excludedAttrs(obs)...)...)
 	case autoscale.ActionBlocked:
-		logger.Info(d.String(), "agent", agent, "backlog", len(obs.WaitingKeys))
+		logger.Info(d.String(), append([]any{"agent", agent, "backlog", len(obs.WaitingKeys)}, excludedAttrs(obs)...)...)
 	case autoscale.ActionDrain, autoscale.ActionUndrain:
 		logger.Info(d.String(), "agent", agent)
 	case autoscale.ActionScaleUp, autoscale.ActionRetire:
@@ -128,7 +134,7 @@ func (r *scannerAutoscaleRuntime) apply(ctx context.Context, cfg *config.Config,
 		}
 		r.reconcile(ctx, cfg, agentMgr, gov, logger, active)
 	}
-	r.status = r.ctrl.Status()
+	r.status = r.withIdentityStatus(r.ctrl.Status(), cfg)
 }
 
 // reconcile pushes the config's current agent set into the agent manager
@@ -148,7 +154,11 @@ func (r *scannerAutoscaleRuntime) reconcile(ctx context.Context, cfg *config.Con
 	enabled := cfg.EnabledAgents()
 	for _, added := range agentMgr.ReconcileAgents(withResearchAgents(enabled)) {
 		if ac, ok := cfg.Agents[added]; ok && !ac.OnDemand {
-			if err := agentMgr.Start(ctx, added); err != nil {
+			err := agentMgr.Start(ctx, added)
+			if r.noteReplicaStart(r.lane.Label(), added, err, logger) {
+				continue
+			}
+			if err != nil {
 				logger.Warn(r.lane.Label()+" autoscale: failed to start replica", "agent", added, "error", err)
 			}
 		}

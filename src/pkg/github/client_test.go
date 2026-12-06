@@ -385,6 +385,80 @@ func TestRankActionableIssues_EnvPriorityLabels(t *testing.T) {
 	}
 }
 
+// Inside tier 0 the priority_order labels rank first, highest first, before
+// falling back to age (hivecommons/hive#21461). Tiers below 0 keep age order.
+func TestRankActionableIssues_PriorityOrderInsideTierZero(t *testing.T) {
+	SetActionablePriorityOrder(nil)
+	t.Cleanup(func() { SetActionablePriorityOrder(nil) })
+	issues := []Issue{
+		{Repo: "repo", Number: 1, Author: "alice", AuthorIsHuman: true, Labels: []string{"bug"}, AgeMinutes: 900},
+		{Repo: "repo", Number: 2, Author: "bob", AuthorIsHuman: true, Labels: []string{"bug", "priority/important-soon"}, AgeMinutes: 50},
+		{Repo: "repo", Number: 3, Author: "carol", AuthorIsHuman: true, Labels: []string{"Priority/Critical-Urgent"}, AgeMinutes: 5},
+		{Repo: "repo", Number: 4, Author: "dave", AuthorIsHuman: true, Labels: []string{"good first issue"}, AgeMinutes: 1000},
+		{Repo: "repo", Number: 5, Author: "erin", AuthorIsHuman: true, Labels: []string{"priority/important-soon"}, AgeMinutes: 60},
+		{Repo: "repo", Number: 6, Author: "kubestellar-hive[bot]", Labels: []string{"priority/critical-urgent"}, AgeMinutes: 2000},
+	}
+
+	RankActionableIssues(issues)
+
+	got := make([]int, len(issues))
+	for i, issue := range issues {
+		got[i] = issue.Number
+	}
+	want := []int{3, 5, 2, 4, 1, 6}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ranked issue numbers = %v, want %v", got, want)
+		}
+	}
+	if label := ActionableIssuePriorityLabel(issues[0]); label != "priority/critical-urgent" {
+		t.Fatalf("ActionableIssuePriorityLabel(#3) = %q, want priority/critical-urgent", label)
+	}
+	if label := ActionableIssuePriorityLabel(issues[3]); label != "" {
+		t.Fatalf("ActionableIssuePriorityLabel(#4) = %q, want empty", label)
+	}
+	if label := ActionableIssuePriorityLabel(issues[5]); label != "" {
+		t.Fatalf("hive-filed issue is not tier 0, ActionableIssuePriorityLabel(#6) = %q, want empty", label)
+	}
+}
+
+// A configured priority_order replaces the default; an explicit empty list
+// restores plain oldest-first order inside tier 0.
+func TestRankActionableIssues_ConfiguredPriorityOrder(t *testing.T) {
+	t.Cleanup(func() { SetActionablePriorityOrder(nil) })
+	newIssues := func() []Issue {
+		return []Issue{
+			{Repo: "repo", Number: 1, Author: "alice", AuthorIsHuman: true, Labels: []string{"priority/critical-urgent"}, AgeMinutes: 100},
+			{Repo: "repo", Number: 2, Author: "bob", AuthorIsHuman: true, Labels: []string{"bug", "p0"}, AgeMinutes: 10},
+			{Repo: "repo", Number: 3, Author: "carol", AuthorIsHuman: true, Labels: []string{"bug"}, AgeMinutes: 500},
+		}
+	}
+	numbers := func(issues []Issue) []int {
+		out := make([]int, len(issues))
+		for i, issue := range issues {
+			out[i] = issue.Number
+		}
+		return out
+	}
+
+	SetActionablePriorityOrder([]string{" p0 ", "", "priority/critical-urgent"})
+	if got := ActionablePriorityOrder(); len(got) != 2 || got[0] != "p0" {
+		t.Fatalf("ActionablePriorityOrder() = %v, want [p0 priority/critical-urgent]", got)
+	}
+	issues := newIssues()
+	RankActionableIssues(issues)
+	if got, want := numbers(issues), []int{2, 1, 3}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("configured order ranked %v, want %v", got, want)
+	}
+
+	SetActionablePriorityOrder([]string{})
+	issues = newIssues()
+	RankActionableIssues(issues)
+	if got, want := numbers(issues), []int{3, 1, 2}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("empty order ranked %v, want oldest first %v", got, want)
+	}
+}
+
 func TestEnumerateActionable_SLAViolations(t *testing.T) {
 	org, repo := "testorg", "testrepo"
 	issues := []wireIssue{

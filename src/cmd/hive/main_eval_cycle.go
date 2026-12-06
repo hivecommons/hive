@@ -832,6 +832,9 @@ func runEvalCycle(
 	if lastMergeVerdicts != nil {
 		lastMergeVerdicts.Store(&mergeVerdicts)
 	}
+	// A green PR only a maintainer can merge reaches a person within 48h
+	// (hivecommons/hive#21367).
+	runMaintainerMergeSLA(readNeedsMaintainerMerge(mergeEligiblePath), getMaintainerMergeSLAStore(), staleHoldNotifierSend(notifier), time.Time{}, logger)
 
 	// Review-bot threads (hivecommons/hive#7360): list every unresolved
 	// external-review-bot thread on an open hive-authored PR into
@@ -1182,11 +1185,11 @@ func runEvalCycle(
 	// Size the reviewer lane to what the planner just left waiting
 	// (hivecommons/hive#14685). A replica added here takes kicks from the
 	// next cycle on; a retire only lands once the reviewer is idle.
-	reviewerAutoscaler.Run(ctx, cfg, reviewPlan, agentMgr, gov, logger, time.Now())
+	reviewerAutoscaler.withAudit(dashSrv).Run(ctx, cfg, reviewPlan, agentMgr, gov, logger, time.Now())
 	// Size the scanner lane to the unclaimed actionable backlog
 	// (hivecommons/hive#21236), same controller and guard order as the
 	// reviewer lane above.
-	scannerAutoscaler.RunScanner(ctx, cfg, actionable, agentMgr, gov, logger, time.Now())
+	scannerAutoscaler.withAudit(dashSrv).RunScanner(ctx, cfg, actionable, agentMgr, gov, logger, time.Now())
 	auditWithheldReviewFixes(reviewPlan, dashSrv, logger)
 	if ghClient != nil {
 		postReviewAcknowledgements(ctx, reviewAckPosterFor(cfg, ghClient, logger), reviewPlan, logger)
@@ -1231,6 +1234,9 @@ func runEvalCycle(
 			logger.Info("review swarm kick suppressed by governor gate", "agent", k.Agent, "pr", k.PRRef)
 			continue
 		}
+		// Advisory complexity delta for the head (hivecommons/hive#21516):
+		// both the reviewer and the author kick show it. Never blocks a kick.
+		k.Message = scheduler.PrimeComplexityDelta(k.Message, ghClient.ReviewComplexityDelta(k.Repo, k.Number, k.HeadSHA))
 		messages = append(messages, scheduler.KickMessage{Agent: k.Agent, Message: k.Message, IssueRefs: []string{k.PRRef}})
 		reviewKickByMessage[k.Agent+"\x00"+k.Message] = k
 	}

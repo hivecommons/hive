@@ -1,0 +1,146 @@
+package dashboard
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/hivecommons/hive/crux"
+)
+
+// Session publish request (hivecommons/hive#21786, part of #21776). POST
+// /api/sessions/{id}/publish-request files the RFC and child issues a
+// session handed over as <cwd>/.hive/outbound/publish-NAME.json
+// (agent.UserSessionRuntime.ReadPublishRequest). It is a trigger, not a poll:
+// the person clicking it in the dashboard is the confirmation.
+//
+// It enforces the same boundary as handleSessionPublish, in the same order,
+// and files through the same publishSessionIssues path: the feature gate,
+// CSRF, a signed-in user, a write role, the session's creator, the repository
+// from the session record, authorizeSessionPublish, validateSessionPublish,
+// the repository pause and one publish at a time, audited as session_publish.
+// The file is data only (strict decoding refuses a repo, branch or requester
+// field), so the repository and the requester always come from the record and
+// the request. The hive reads the file as the session's uid and no credential
+// is involved on the session side.
+
+// sessionPublishRequestReader is the optional runtime interface that reads a
+// session's handed-over publish request. It is separate from SessionRuntime so
+// the existing fakes do not change; *agent.UserSessionRuntime satisfies it.
+type sessionPublishRequestReader interface {
+	ReadPublishRequest(id, workspace, name string) (*crux.UserSessionPublishRequest, error)
+}
+
+// sessionPublishRequestBody is the body of POST
+// /api/sessions/{id}/publish-request: only the NAME of the handed-over file.
+type sessionPublishRequestBody struct {
+	Name string `json:"name"`
+}
+
+// handleSessionPublishRequest is POST /api/sessions/{id}/publish-request.
+func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Request) {
+	rt, st, ok := s.sessionsGate(w)
+	if !ok {
+		return
+	}
+	// The feature gate comes first: with it off the file is never read.
+	if !s.sessionPublishEnabled() {
+		jsonError(w, "publishing from a session is turned off on this hive (dashboard.sessions.publish)", http.StatusForbidden)
+		return
+	}
+	if !githubTokenRequestAllowed(w, r) {
+		return
+	}
+	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
+	if auditPseudoUsers[user] {
+		jsonError(w, "publishing from a session needs a signed-in user", http.StatusUnauthorized)
+		return
+	}
+	actor := s.sessionActorOf(r)
+	if !actor.write {
+		jsonError(w, "publishing from a session requires owner or read-write role", http.StatusForbidden)
+		return
+	}
+	rec, found := st.get(r.PathValue("id"))
+	if !found || !canViewSession(actor, rec) {
+		jsonError(w, "session not found", http.StatusNotFound)
+		return
+	}
+	if rec.Creator == "" || rec.Creator != user {
+		jsonError(w, "only the session's creator may publish from it", http.StatusForbidden)
+		return
+	}
+	// The repository comes from the server-side record, never the request or
+	// the file.
+	repo := strings.TrimSpace(rec.WorkspaceRepo)
+	if repo == "" {
+		jsonError(w, "this session has no workspace repository to publish to", http.StatusConflict)
+		return
+	}
+	var body sessionPublishRequestBody
+	if !readSessionPublishJSON(w, r, &body) {
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		jsonError(w, "name is required", http.StatusBadRequest)
+		return
+	}
+	if err := authorizeSessionPublish(s.deps.Config, &rec, actor, sessionPublishRequest{Repo: repo}); err != nil {
+		s.auditSession(user, auditSessionPublish, auditDetail("session", rec.ID, "repo", repo, "outcome", sessionPublishOutcomeRefused))
+		jsonError(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	reader, ok := rt.(sessionPublishRequestReader)
+	if !ok {
+		jsonError(w, "this hive cannot read a session's publish request", http.StatusNotImplemented)
+		return
+	}
+	req, err := reader.ReadPublishRequest(rec.ID, rec.Workspace, name)
+	if err != nil {
+		if errors.Is(err, crux.ErrUserSessionOutboundSymlink) {
+			s.auditSession(user, auditSessionPublish, auditDetail("session", rec.ID, "repo", repo, "outcome", sessionPublishOutcomeRefused))
+			jsonError(w, err.Error(), http.StatusConflict)
+			return
+		}
+		jsonError(w, redactTokens(err.Error()), http.StatusBadRequest)
+		return
+	}
+	pub := sessionPublishBody{RFC: sessionPublishIssue(req.RFC)}
+	for _, c := range req.Children {
+		pub.Children = append(pub.Children, sessionPublishIssue(c))
+	}
+	rfc, children, err := validateSessionPublish(pub)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if detail, paused := s.repoWritesPaused(repo); paused {
+		jsonError(w, "publishing refused: repo paused: "+detail, http.StatusConflict)
+		return
+	}
+	gh := s.sessionPublishClientOrNil()
+	if gh == nil {
+		jsonError(w, "this hive has no GitHub client to publish with", http.StatusServiceUnavailable)
+		return
+	}
+	if !s.beginSessionPublish(rec.ID) {
+		jsonError(w, "a publish from this session is already running", http.StatusConflict)
+		return
+	}
+	defer s.endSessionPublish(rec.ID)
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sessionPublishTimeout)
+	defer cancel()
+	res, err := s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children)
+	s.auditSessionPublishResult(user, rec.ID, res, err)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("sessions: publish request failed", "id", rec.ID, "repo", repo, "error", err)
+		}
+		jsonStatusResponse(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "publishing failed: " + redactTokens(err.Error()), "publish": res})
+		return
+	}
+	jsonStatusResponse(w, http.StatusCreated, map[string]any{"ok": true, "publish": res})
+}

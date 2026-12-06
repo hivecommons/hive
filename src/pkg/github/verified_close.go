@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"sort"
 	"strconv"
@@ -161,6 +162,10 @@ type verifyClosePR struct {
 	Cited  bool
 	Merged bool
 	Open   bool
+	// MergeCommitSHA is the cited PR's merge commit, read only for a cited
+	// PR outside the issue's own repository so the synced-copy close can
+	// confirm that commit is in the .hive-sync sha (hivecommons/crux#175).
+	MergeCommitSHA string
 }
 
 func (p verifyClosePR) state() string {
@@ -194,6 +199,12 @@ type verifyCloseFacts struct {
 	// ReporterGate is the reporter-confirmation close gate's reason ("" =
 	// not gated): a person confirms such a close.
 	ReporterGate string
+	// CrossRepo is set when the issue lives in a published copy of a
+	// source-of-truth tree (its default branch carries .hive-sync). The
+	// close then needs the change confirmed on that default branch, with the
+	// source repository and synced sha named in the evidence
+	// (hivecommons/crux#175).
+	CrossRepo *CrossRepoCloseFacts
 }
 
 // decideVerifyClose applies the guards. The reason names the guard that
@@ -239,14 +250,52 @@ func decideVerifyClose(f verifyCloseFacts) (verifyCloseAction, string) {
 	if cited == 0 {
 		return verifyClosePark, "the verification cites no merged PR"
 	}
+	if f.CrossRepo != nil {
+		// A synced-copy issue needs the same four conditions, but the
+		// default-branch check becomes explicit: the .hive-sync metadata at
+		// the target default branch must name the source repository and a
+		// synced sha, or the fix has not reached this repository yet
+		// (hivecommons/crux#175).
+		cr := *f.CrossRepo
+		cr.VerifyingPRMerged = verifyCloseCitedAllMerged(f.PRs)
+		cr.OpenPRReferences = verifyCloseOpenLinked(f.PRs)
+		if ok, why := DecideCrossRepoClose(cr); !ok {
+			return verifyClosePark, why
+		}
+	}
 	if f.ReporterGate != "" {
 		return verifyClosePark, "the reporter confirms this close"
 	}
 	return verifyCloseClose, "verified complete; every cited PR merged, no open linked PR"
 }
 
+// verifyCloseCitedAllMerged reports whether every PR the verification cites
+// is merged.
+func verifyCloseCitedAllMerged(prs []verifyClosePR) bool {
+	for _, p := range prs {
+		if p.Cited && !p.Merged {
+			return false
+		}
+	}
+	return true
+}
+
+// verifyCloseOpenLinked counts linked (not cited) PRs still open.
+func verifyCloseOpenLinked(prs []verifyClosePR) int {
+	n := 0
+	for _, p := range prs {
+		if !p.Cited && p.Open {
+			n++
+		}
+	}
+	return n
+}
+
 // verifyCloseCandidate is the cheap pre-filter: only an issue a merged PR
-// partly addressed, or one already in the lane, is ever read.
+// partly addressed, one already in the lane, or one a partial verification
+// marked hive/verified-open is ever read. The verified-open case is what lets
+// a synced-copy issue be re-read after the scanner later confirms the source
+// fix reached the copy's default branch (hivecommons/crux#175).
 func verifyCloseCandidate(in IssueStageInput) bool {
 	if in.Held || HasHoldLabel(in.Labels) || in.TrackerSignal || in.SpekUmbrella {
 		return false
@@ -254,7 +303,9 @@ func verifyCloseCandidate(in IssueStageInput) bool {
 	if in.Children != nil && in.Children.Total > 0 && !in.Children.AllClosed() {
 		return false
 	}
-	return issueHasLabel(in.Labels, PartiallyAddressedLabel) || issueHasLabel(in.Labels, VerifyCloseLabel)
+	return issueHasLabel(in.Labels, PartiallyAddressedLabel) ||
+		issueHasLabel(in.Labels, VerifyCloseLabel) ||
+		issueHasLabel(in.Labels, VerifiedOpenLabel)
 }
 
 // verifyCloseTimelineFacts reads the verdict, the reopen / lane-removal
@@ -264,6 +315,13 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 	seen := map[ChildRef]bool{}
 	for _, ev := range events {
 		switch {
+		case ev.Event == "commented" && c.IsHiveAuthorLogin(ev.Actor) && isUnparkAcceptedReply(ev.Body):
+			// The hive accepted an approval or decision and sent the issue
+			// back to work, so earlier verdicts no longer stand
+			// (hivecommons/hive#21752). A later note counts again. A person's
+			// comment alone never does this: only the sweep checks permission.
+			verdicts, f.PRs, f.VerdictsDisagree = nil, nil, false
+			seen = map[ChildRef]bool{}
 		case ev.Event == "commented" && ev.Body != "" && c.IsHiveAuthorLogin(ev.Actor):
 			noteVerdicts := parseVerificationMarkers(ev.Body)
 			for _, v := range noteVerdicts {
@@ -303,6 +361,19 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 	return linked
 }
 
+// isUnparkAcceptedReply reports whether a comment body is the hive's reply
+// accepting a maintainer's approval or decision. The caller checks that the
+// hive wrote it. Help, hint, refusal and `/fixed` replies do not match.
+func isUnparkAcceptedReply(body string) bool {
+	if !strings.HasPrefix(body, unparkReplyMarkerPrefix) {
+		return false
+	}
+	_, reply, ok := strings.Cut(body, "\n")
+	reply = strings.TrimPrefix(reply, unparkAcceptedMarker+"\n")
+	return ok && (strings.HasPrefix(reply, unparkAcceptedReplyLead) ||
+		strings.HasPrefix(reply, unparkLabelDrivenAcceptedReplyLead))
+}
+
 // verifyCloseEvidenceHash fingerprints the decision and the PR states so
 // two reads can be compared.
 func verifyCloseEvidenceHash(action verifyCloseAction, reason string, prs []verifyClosePR) string {
@@ -314,8 +385,10 @@ func verifyCloseEvidenceHash(action verifyCloseAction, reason string, prs []veri
 	return trackerEvidenceHash(items)
 }
 
-// verifyCloseComment is the evidence comment left before the close.
-func verifyCloseComment(prs []verifyClosePR, hash string) string {
+// verifyCloseComment is the evidence comment left before the close. cross is
+// set for a synced copy and names the source repository and default-branch
+// evidence, so a reader can check the close without re-deriving the sync.
+func verifyCloseComment(prs []verifyClosePR, hash string, cross *CrossRepoCloseFacts) string {
 	var b strings.Builder
 	b.WriteString(parentAutoCloseMarker + "\n" + verifyCloseEvidenceMarker + hash + " -->\n")
 	b.WriteString("The scanner verified this issue complete with nothing left, and the merged work it cites is in:\n\n")
@@ -323,6 +396,10 @@ func verifyCloseComment(prs []verifyClosePR, hash string) string {
 		if p.Cited {
 			b.WriteString("- PR " + p.Ref.String() + ": merged\n")
 		}
+	}
+	if cross != nil {
+		b.WriteString("\nDefault-branch evidence: " + cross.Evidence() +
+			". The verifying PR merged in the source-of-truth repository and the synced copy carries the change.\n")
 	}
 	b.WriteString("\nNo linked PR is still open, so the hive is closing it as completed. Reopen it if something is still missing; a reopen by a person is never overridden.")
 	return b.String()
@@ -389,12 +466,29 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 		}
 		if len(f.PRs) > verifyCloseMaxPRs {
 			f.TooManyPRs = true
-		} else if err := c.readVerifyClosePRs(ctx, owner, name, f.PRs); err != nil {
-			if logger != nil {
-				logger.Warn("issue stage labels: verify-close PR unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
+		} else {
+			srcRepo, err := c.readVerifyClosePRs(ctx, owner, name, f.PRs)
+			if err != nil {
+				if logger != nil {
+					logger.Warn("issue stage labels: verify-close PR unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
+				}
+				trackerSettled(settleKey, now, "", false)
+				return false
 			}
-			trackerSettled(settleKey, now, "", false)
-			return false
+			// A cited PR in another repository, or a bare number that
+			// resolved nowhere here, means the fix landed in a source-of-truth
+			// tree and reached this published copy by sync. The close then
+			// needs the .hive-sync evidence on the copy's default branch, and
+			// the cited merge commit must be inside the synced sha
+			// (hivecommons/crux#175). A repo with no .hive-sync keeps the
+			// ordinary same-repo path (crossRepoCloseFacts returns nil).
+			crossRepo := verifyCloseCrossRepoCited(f.PRs, repoFull)
+			if srcRepo != "" || crossRepo != "" {
+				if srcRepo == "" {
+					srcRepo = crossRepo
+				}
+				f.CrossRepo = c.crossRepoCloseFacts(ctx, owner, name, repoFull, srcRepo, f.PRs)
+			}
 		}
 	}
 	sort.SliceStable(f.PRs, func(i, j int) bool {
@@ -425,7 +519,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 		c.parkVerifiedForClose(ctx, in, labels, reason, logger)
 		return false
 	}
-	return c.closeVerified(ctx, in, labels, f.PRs, hash, store, key, logger)
+	return c.closeVerified(ctx, in, labels, f.PRs, hash, f.CrossRepo, store, key, logger)
 }
 
 func appendVerifyClosePR(prs []verifyClosePR, p verifyClosePR) []verifyClosePR {
@@ -438,19 +532,156 @@ func appendVerifyClosePR(prs []verifyClosePR, p verifyClosePR) []verifyClosePR {
 	return append(prs, p)
 }
 
+// verifyCloseSyncMetadata reads .hive-sync at the repo's default branch. A
+// repository without the file is not a published copy, and the caller keeps
+// the ordinary same-repo close path.
+//
+// The state distinguishes a confirmed 404 (no .hive-sync: not a copy) from a
+// read error (rate limit, 5xx, 403): treating an error as "not a copy" would
+// let a synced-copy close skip the sync gate and close unconfirmed, so errors
+// fail closed (hivecommons/crux#175, review finding).
+func (c *Client) verifyCloseSyncMetadata(ctx context.Context, owner, name string) (sourceRepo, hiveSHA, branch string, state syncMetadataState) {
+	if c == nil || c.client == nil {
+		return "", "", "", syncUnconfirmed
+	}
+	branch, err := c.DefaultBranch(ctx, owner, name)
+	if err != nil || branch == "" {
+		if githubStatusError(err, http.StatusNotFound) {
+			return "", "", "", syncAbsent
+		}
+		return "", "", "", syncUnconfirmed
+	}
+	content, err := c.GetFileContentRef(ctx, owner, name, ".hive-sync", branch)
+	if err != nil {
+		if githubStatusError(err, http.StatusNotFound) {
+			return "", "", branch, syncAbsent
+		}
+		return "", "", branch, syncUnconfirmed
+	}
+	src, sha := ParseHiveSyncMetadata(content)
+	return src, sha, branch, syncPresent
+}
+
+// syncMetadataState is how a .hive-sync read ended.
+type syncMetadataState int
+
+const (
+	// syncAbsent: the repo has no .hive-sync (confirmed 404); it is not a
+	// published copy and keeps the ordinary close path.
+	syncAbsent syncMetadataState = iota
+	// syncPresent: .hive-sync was read.
+	syncPresent
+	// syncUnconfirmed: the read failed for a non-404 reason; fail closed.
+	syncUnconfirmed
+)
+
 // readVerifyClosePRs fills Merged / Open for each PR from the issues API
-// (pull_request.merged_at). An unreadable PR is an error: no write that
-// cycle.
-func (c *Client) readVerifyClosePRs(ctx context.Context, owner, name string, prs []verifyClosePR) error {
+// (pull_request.merged_at). A bare cited number that does not exist in the
+// issue's own repository is retried against the source-of-truth repository
+// named in this copy's .hive-sync, and the resolved repository is returned so
+// the caller can require the sync evidence (hivecommons/crux#175). Any other
+// unreadable PR is an error: no write that cycle.
+func (c *Client) readVerifyClosePRs(ctx context.Context, owner, name string, prs []verifyClosePR) (sourceRepo string, err error) {
+	issueRepo := strings.ToLower(owner + "/" + name)
 	for i := range prs {
-		_, issue, err := c.readTrackerItem(ctx, owner, name, prs[i].Ref)
-		if err != nil {
-			return err
+		_, issue, readErr := c.readTrackerItem(ctx, owner, name, prs[i].Ref)
+		if readErr != nil {
+			if prs[i].Ref.Repo != "" || !githubStatusError(readErr, http.StatusNotFound) || !prs[i].Cited {
+				return "", readErr
+			}
+			// The bare number is not in this repository. If this is a
+			// published copy, it names the source repository. A read error
+			// (not a confirmed 404) is not a licence to resolve elsewhere:
+			// fail closed.
+			src, _, _, state := c.verifyCloseSyncMetadata(ctx, owner, name)
+			if state != syncPresent || src == "" {
+				return "", readErr
+			}
+			prs[i].Ref.Repo = src
+			_, issue, readErr = c.readTrackerItem(ctx, owner, name, prs[i].Ref)
+			if readErr != nil {
+				return "", readErr
+			}
+			sourceRepo = src
 		}
 		prs[i].Open = strings.EqualFold(issue.GetState(), "open")
 		prs[i].Merged = issue.IsPullRequest() && !issue.GetPullRequestLinks().GetMergedAt().IsZero()
+		// A cited cross-repo merge needs its merge commit so the synced-copy
+		// close can prove the sync contains it. A failed read leaves it empty,
+		// which fails that check closed.
+		if prs[i].Cited && prs[i].Merged && prs[i].Ref.Repo != "" && !strings.EqualFold(prs[i].Ref.Repo, issueRepo) {
+			prOwner, prName := c.splitRepo(prs[i].Ref.Repo)
+			if pr, _, gErr := c.client.PullRequests.Get(ctx, prOwner, prName, prs[i].Ref.Number); gErr == nil {
+				prs[i].MergeCommitSHA = pr.GetMergeCommitSHA()
+			}
+		}
 	}
-	return nil
+	return sourceRepo, nil
+}
+
+// verifyCloseCrossRepoCited returns the first repository a cited PR names
+// outside the issue's own, the explicit form of a synced-copy fix. It is ""
+// when every cited PR is local.
+func verifyCloseCrossRepoCited(prs []verifyClosePR, repoFull string) string {
+	for _, p := range prs {
+		if p.Cited && p.Ref.Repo != "" && !strings.EqualFold(p.Ref.Repo, repoFull) {
+			return p.Ref.Repo
+		}
+	}
+	return ""
+}
+
+// crossRepoCloseFacts renders the synced-copy evidence for the close summary.
+// It reads .hive-sync at the target default branch and confirms every cited
+// cross-repo merge commit is inside the synced sha. A repository with no
+// .hive-sync keeps the ordinary same-repo path (nil). An unreadable file, a
+// missing sha, or a merge that the sync predates leaves
+// PresentOnDefaultBranch false, which parks the close rather than closing on
+// an unconfirmed change (hivecommons/crux#175).
+func (c *Client) crossRepoCloseFacts(ctx context.Context, owner, name, issueRepo, sourceRepo string, prs []verifyClosePR) *CrossRepoCloseFacts {
+	srcRepo, syncSHA, branch, state := c.verifyCloseSyncMetadata(ctx, owner, name)
+	if state == syncAbsent {
+		// Confirmed: the repo is not a published copy. Keep the ordinary
+		// same-repo close path.
+		return nil
+	}
+	if srcRepo == "" {
+		srcRepo = sourceRepo
+	}
+	facts := &CrossRepoCloseFacts{
+		SourceOfTruthRepo:   srcRepo,
+		TargetDefaultBranch: branch,
+		SyncSHA:             syncSHA,
+	}
+	if state == syncPresent && syncSHA != "" {
+		// Only a successful read that contains every cited merge may confirm
+		// the change; an unconfirmed read parks the close.
+		facts.PresentOnDefaultBranch = c.citedMergesInSync(ctx, srcRepo, syncSHA, issueRepo, prs)
+	}
+	return facts
+}
+
+// citedMergesInSync reports whether every cited PR outside the issue's own
+// repository is merged into syncSHA in the source repository. A cited
+// cross-repo PR whose merge commit is unknown or whose sync predates the
+// merge fails closed: the sweep must never claim the copy carries a change
+// the sync has not picked up yet (hivecommons/crux#175).
+func (c *Client) citedMergesInSync(ctx context.Context, sourceRepo, syncSHA, issueRepo string, prs []verifyClosePR) bool {
+	checked := 0
+	for _, p := range prs {
+		if !p.Cited || p.Ref.Repo == "" || strings.EqualFold(p.Ref.Repo, issueRepo) {
+			continue
+		}
+		if !strings.EqualFold(p.Ref.Repo, sourceRepo) || p.MergeCommitSHA == "" {
+			return false
+		}
+		onSync, err := c.CommitOnBranch(ctx, p.Ref.Repo, syncSHA, p.MergeCommitSHA)
+		if err != nil || !onSync {
+			return false
+		}
+		checked++
+	}
+	return checked > 0
 }
 
 // liftSupersededVerifyClosePark takes the issue out of the verify-close lane
@@ -500,7 +731,7 @@ func (c *Client) parkVerifiedForClose(ctx context.Context, in IssueStageInput, l
 
 // closeVerified posts the evidence comment (once per evidence) and closes
 // the issue as completed. A failed or refused comment means no close.
-func (c *Client) closeVerified(ctx context.Context, in IssueStageInput, labels []string, prs []verifyClosePR, hash string, store *stagelabels.Store, key string, logger *slog.Logger) bool {
+func (c *Client) closeVerified(ctx context.Context, in IssueStageInput, labels []string, prs []verifyClosePR, hash string, cross *CrossRepoCloseFacts, store *stagelabels.Store, key string, logger *slog.Logger) bool {
 	owner, name := c.splitRepo(in.Repo)
 	needle := verifyCloseEvidenceMarker + hash + " -->"
 	posted, err := c.IssueCommentsContain(ctx, in.Repo, in.Number, needle)
@@ -511,7 +742,7 @@ func (c *Client) closeVerified(ctx context.Context, in IssueStageInput, labels [
 		return false
 	}
 	if !posted {
-		if err := c.CreateIssueCommentBudgeted(ctx, in.Repo, in.Number, verifyCloseComment(prs, hash)); err != nil {
+		if err := c.CreateIssueCommentBudgeted(ctx, in.Repo, in.Number, verifyCloseComment(prs, hash, cross)); err != nil {
 			if logger != nil {
 				logger.Warn("issue stage labels: verify-close evidence comment failed, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
 			}
@@ -527,9 +758,9 @@ func (c *Client) closeVerified(ctx context.Context, in IssueStageInput, labels [
 		}
 		return false
 	}
-	if issueHasLabel(labels, VerifyCloseLabel) {
-		if err := c.RemoveLabel(ctx, in.Repo, in.Number, VerifyCloseLabel); err != nil && logger != nil {
-			logger.Warn("issue stage labels: removing verify-close label after close failed", "repo", in.Repo, "issue", in.Number, "error", err)
+	for _, label := range StaleVerifiedCloseLabels(labels) {
+		if err := c.RemoveLabel(ctx, in.Repo, in.Number, label); err != nil && logger != nil {
+			logger.Warn("issue stage labels: stripping stale label after verified close failed", "repo", in.Repo, "issue", in.Number, "label", label, "error", err)
 		}
 	}
 	if store != nil {

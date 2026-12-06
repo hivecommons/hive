@@ -120,6 +120,14 @@ func TestProjectContextFromConfig(t *testing.T) {
 	if pc.Org != "hivecommons" || len(pc.Repos) != 1 || pc.PolicyDir != "/x/p" || pc.RepoPaused == nil || pc.AgentRepos == nil {
 		t.Fatalf("pc = %+v", pc)
 	}
+	cfg.Project.PlainTextAgentFooter = true
+	if pc.PlainTextAgentFooter == nil || !pc.PlainTextAgentFooter() {
+		t.Fatal("footer setting did not reach local runtime")
+	}
+	cfg.Project.PlainTextAgentFooter = false
+	if pc.PlainTextAgentFooter() {
+		t.Fatal("footer setting did not update for next launch")
+	}
 	cfg.GitHub.APIURL = "https://github.example.com/api/v3"
 	if pc := projectContextFromConfig(cfg); pc.GHHost == "" {
 		t.Fatalf("GHE host not derived: %+v", pc)

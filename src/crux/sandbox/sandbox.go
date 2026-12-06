@@ -49,6 +49,12 @@ type LaunchSpec struct {
 	// OnStarted reports that the launcher accepted the run, not merely that
 	// the manager queued it. Called at most once.
 	OnStarted func()
+
+	// VenvCacheDir is the shared, content-addressed venv cache root. When set,
+	// the Podman launcher bind-mounts it read-write at the SAME absolute path
+	// inside the sandbox, so a workspace's .venv symlink resolves there
+	// (#21499). Empty disables the shared cache for this run.
+	VenvCacheDir string
 	// Relays asks the launcher to supply hive's sandbox relays (RelayNames)
 	// on PATH inside the sandbox (#18512). Set for agent kicks only.
 	Relays bool
@@ -224,6 +230,11 @@ func PodmanArgs(spec LaunchSpec) ([]string, error) {
 		args = append(args, "--env", posture.RequireHardenedEnv+"=1")
 	}
 	args = append(args, "-v", filepath.Clean(spec.Workspace)+":"+mount+":Z")
+	if strings.TrimSpace(spec.VenvCacheDir) != "" {
+		// Same path inside and out: the task's .venv symlink is absolute.
+		cache := filepath.Clean(spec.VenvCacheDir)
+		args = append(args, "-v", cache+":"+cache+":Z")
+	}
 	if spec.ClineProvider != nil {
 		extra, err := clineProviderArgs(spec, mount, workdir)
 		if err != nil {

@@ -1,0 +1,1 @@
+- Owners get a **Restart hive** button beside Upgrade on the Version panel, with a confirm dialog and the host's result; where a restart is not possible it is disabled with the reason and the command to run (#21692).

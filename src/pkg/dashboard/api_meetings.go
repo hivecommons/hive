@@ -593,6 +593,8 @@ func (s *Server) meetingsSettings(ctx context.Context, m config.MeetingsConfig) 
 			"meetings.llm.timeout_ms":                    strconv.Itoa(m.LLM.TimeoutMS),
 			"meetings.llm.max_in_flight":                 strconv.Itoa(m.LLM.MaxInFlight),
 			"meetings.llm.per_meeting_in_flight":         strconv.Itoa(meetingsPerMeetingInFlight(m.LLM)),
+			"meetings.llm.fast_model":                    m.LLM.FastModel,
+			"meetings.llm.voice_max_tokens":              strconv.Itoa(m.LLM.VoiceMaxTokens),
 			"meetings.persona.enabled":                   boolString(persona.Enabled),
 			"meetings.persona.preset":                    persona.Preset,
 			"meetings.persona.name":                      persona.Name,

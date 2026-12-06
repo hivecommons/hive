@@ -1085,6 +1085,27 @@
         '<div class="config-toggle"><div class="config-toggle-switch ' + (sessions.autostart !== false ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard-sessions" data-key="autostart"></div><span class="config-toggle-label">Answer the CLI startup screens ' + yamlHint('dashboard.sessions.autostart') + ' ' + settingHelpMark('settings', 'dashboard', 'Session startup', 'When a session starts, Hive takes the vendor CLI through its startup screens (first-run notice, trust for the session folder, onboarding) to its input prompt, so the first request runs without a person. It never answers a tool or command permission prompt and never signs in. On by default; the HIVE_SESSIONS_AUTOSTART environment variable, when set, overrides this switch.') + '</span></div>';
     }
 
+    // dashboard.effective_models.* (#21606): the minimum sample before the
+    // model effectiveness rank ranks a row. Saved as one nested block; 0 means
+    // "use the environment variable or the default".
+    function markDashboardEffectiveModels(key, value) {
+      const d = _configState.data.dashboard = _configState.data.dashboard || {};
+      const em = d.effective_models = Object.assign({}, d.effective_models || {});
+      em[key] = Math.max(0, parseInt(value || '0', 10) || 0);
+      markDirty('dashboard', 'effective_models', em);
+    }
+
+    function renderGovDashboardEffectiveModels(dash) {
+      const em = dash.effective_models || {};
+      const field = (key, label, help) =>
+        '<div class="config-field"><label>' + label + ' ' + yamlHint('dashboard.effective_models.' + key) + '</label><input type="number" min="0" max="1000" step="1" value="' + esc(String(em[key] || 0)) + '" data-change-action="markDashboardEffectiveModels" data-arg0="' + key + '" data-arg-types="s,v"><div class="config-help">' + help + '</div></div>';
+      return '<h3>Model effectiveness rank ' + settingHelpMark('settings', 'dashboard', 'Model effectiveness rank', 'Governor > PRs by model and Operations > Most effective models rank a model only once it has enough evidence. A row under either minimum is listed under Not enough data yet instead of being ranked. Hive-agent PRs never have contributor runs, so a minimum number of runs leaves their rows unranked.') + '</h3>' +
+        '<div class="config-field-row">' +
+          field('min_merged_prs', 'Minimum merged PRs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, else 5.') +
+          field('min_runs', 'Minimum runs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS, else no minimum.') +
+        '</div>';
+    }
+
     // dashboard.github_sign_in (#19721): an unset key reads as on. The note
     // names the hub link the login page falls back to when it is off. With no
     // link the switch is disabled while on (the server refuses that save too),
@@ -1117,6 +1138,7 @@
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.hub_proxied ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="hub_proxied"></div><span class="config-toggle-label">Hub-proxied auth ' + yamlHint('dashboard.hub_proxied') + ' <span class="text-muted">Managed by hub on hosted hives.</span></span></div>' +
         renderGovDashboardGitHubSignIn(dash) +
         renderGovDashboardSessions(dash) +
+        renderGovDashboardEffectiveModels(dash) +
         '<div class="config-field"><label>Dashboard auth token ' + yamlHint('dashboard.auth_token') + '</label><input type="password" autocomplete="new-password" placeholder="' + esc(authTokenText) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="auth_token" data-arg-types="s,s,v"><div class="config-help">Write-only; the current token is never echoed.</div></div>' +
         '<h3>Access allowlist</h3>' +
         '<div class="config-field"><label>Authorized users ' + yamlHint('dashboard.authorized_users[]') + '</label><textarea rows="5" data-change-action="markDashboardList" data-arg0="authorized_users" data-arg-types="s,v">' + esc((dash.authorized_users || []).join('\n')) + '</textarea><div class="config-help">One user per line; append <code>:read</code>, <code>:read-write</code>, or <code>:owner</code> for explicit roles.</div></div>' +

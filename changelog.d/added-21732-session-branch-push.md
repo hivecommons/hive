@@ -1,0 +1,1 @@
+- The opt-in session publish action (`POST /api/sessions/{id}/publish`) takes `"push": true` to have the hive push the session's own `hive-session/<id>` branch to its workspace repository with one fixed, non-force refspec, from a private repository of the hive's own and with a short-lived token that never reaches the session (#21732).

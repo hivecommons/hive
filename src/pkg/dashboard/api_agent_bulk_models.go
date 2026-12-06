@@ -311,6 +311,11 @@ func (s *Server) handleAgentConfigBulkModels(w http.ResponseWriter, r *http.Requ
 			}
 			snap.Agents[name] = p.result.From
 		}
+		// After every row is applied, so a replica's own row cannot land on
+		// top of what its base propagates.
+		for _, i := range apply {
+			s.propagateModelsUpdate(plans[i].result.Name, plans[i].newCfg, plans[i].update)
+		}
 		if err := saveBulkModelsSnapshot(snap); err != nil {
 			s.logger.Warn("failed to persist bulk switch undo snapshot", "error", err)
 			resp["snapshot_error"] = err.Error()

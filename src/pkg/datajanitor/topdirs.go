@@ -11,11 +11,15 @@ import (
 
 // DirCount describes the recursive entry count beneath a directory. Partial
 // counts are lower bounds; a partial listing may also omit larger directories.
+// Protected marks a tree the janitor may never remove (config, credentials,
+// agent workspaces it treats as crux state): no retention change can shrink
+// it, so an operator reading the guard message must act on the tree itself.
 type DirCount struct {
-	Path    string `json:"path"`
-	Files   int64  `json:"files"`
-	Rule    string `json:"rule"`
-	Partial bool   `json:"partial"`
+	Path      string `json:"path"`
+	Files     int64  `json:"files"`
+	Rule      string `json:"rule"`
+	Protected bool   `json:"protected,omitempty"`
+	Partial   bool   `json:"partial"`
 }
 
 // topDirs makes one bounded traversal, retaining directories at most three
@@ -50,7 +54,7 @@ func topDirs(s Settings, ceph bool) []DirCount {
 					partial = true
 					continue
 				}
-				count := &DirCount{Path: filepath.ToSlash(rel), Rule: directoryRule(s, path)}
+				count := &DirCount{Path: filepath.ToSlash(rel), Rule: directoryRule(s, path), Protected: pathProtected(s, path)}
 				files, filesOK := xattrInt(path, xattrRFiles)
 				subdirs, dirsOK := xattrInt(path, xattrRSubdirs)
 				if filesOK && files >= 0 {
@@ -96,7 +100,7 @@ func topDirs(s Settings, ceph bool) []DirCount {
 				}
 			}
 			if d.IsDir() && depth <= 3 {
-				count := &DirCount{Path: filepath.ToSlash(rel), Rule: directoryRule(s, path)}
+				count := &DirCount{Path: filepath.ToSlash(rel), Rule: directoryRule(s, path), Protected: pathProtected(s, path)}
 				dirs[path] = count
 			}
 			return nil
@@ -119,6 +123,24 @@ func topDirs(s Settings, ceph bool) []DirCount {
 	return out
 }
 
+// pathProtected reports whether path is, sits inside, or contains a protected
+// or referenced tree: the janitor refuses every candidate there, so no rule
+// can reclaim it.
+func pathProtected(s Settings, path string) bool {
+	for _, paths := range [][]string{s.ProtectedPaths, s.ReferencedPrefix} {
+		for _, p := range paths {
+			if p == "" {
+				continue
+			}
+			cp := filepath.Clean(p)
+			if within(path, cp) || within(cp, path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // directoryRule reports a rule only when its configured root covers this
 // directory, not merely when a rule might apply somewhere beneath it. Rules
 // with additional dynamic eligibility checks are not inferred from names.
@@ -138,12 +160,8 @@ func directoryRule(s Settings, path string) string {
 	}
 	// A protected or referenced tree cannot be attributed wholesale. Codex
 	// carve-outs only permit individual files, not their root directory.
-	for _, paths := range [][]string{s.ProtectedPaths, s.ReferencedPrefix} {
-		for _, p := range paths {
-			if p != "" && (within(path, filepath.Clean(p)) || within(filepath.Clean(p), path)) {
-				return ""
-			}
-		}
+	if pathProtected(s, path) {
+		return ""
 	}
 	if s.CacheRetention > 0 {
 		if match(s.CacheDirs) {

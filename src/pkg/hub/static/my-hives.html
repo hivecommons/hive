@@ -332,6 +332,10 @@
       <tr><td colspan="8" class="status-msg" id="statusCell">Loading fleet…</td></tr>
     </tbody>
   </table>
+  <section id="improveRollup" aria-labelledby="improveRollupTitle" hidden>
+    <h2 id="improveRollupTitle">Fleet improvement rollup</h2>
+    <div id="improveRollupBody"></div>
+  </section>
 </div>
 <footer class="lf-legal-footer">
   <p class="lf-legal">&copy; Copyright Hive Commons Series of LF Projects, LLC<br>
@@ -1088,6 +1092,53 @@ var profileShareHiveIDs = new Set();
 function updateProfileShareLink() {
   document.getElementById("profile-share-link").hidden = !personalProfileLinksAllowed || !profileShareEnabled;
 }
+// Betty fleet improvement rollup. The API is hub-admin only, so the section
+// stays hidden for everyone else.
+function improveHiveLabel(names, id) { return esc(names[id] || id); }
+function improveDeltaText(d) {
+  var pct = function (v) { return Math.round((Number(v) || 0) * 100) + "%"; };
+  var pts = Math.round((Number(d.deltaPts) || 0) * 10) / 10;
+  return pct(d.rateBefore) + " → " + pct(d.rateAfter) + " (" + (pts > 0 ? "+" : "") + pts + " pts)";
+}
+function improveTable(heads, rows) {
+  return "<table><thead><tr>" + heads.map(function (h) { return "<th>" + h + "</th>"; }).join("") + "</tr></thead><tbody>" +
+    rows.map(function (cells) { return "<tr>" + cells.map(function (c) { return "<td>" + c + "</td>"; }).join("") + "</tr>"; }).join("") +
+    "</tbody></table>";
+}
+function improveRollupHTML(r) {
+  if (!r.reportingSpokes) return '<p class="status-msg">No hive has reported improvement data yet.</p>';
+  var names = {};
+  (r.hives || []).forEach(function (h) { names[h.id] = h.name || h.id; });
+  var html = '<p class="summary">' + esc(r.reportingSpokes) + " of " + esc(r.spokes) + " hives reporting · " +
+    esc(r.open) + " open · " + esc(r.filed) + " filed · " + esc(r.resolved) + " resolved</p>";
+  html += improveTable(["Hive", "Open", "Filed", "Resolved"], (r.hives || []).map(function (h) {
+    return [improveHiveLabel(names, h.id), esc(h.open), esc(h.filed), esc(h.resolved)];
+  }));
+  var repeated = (r.themes || []).filter(function (t) { return (t.hives || []).length > 1; });
+  html += "<h3>Repeated themes</h3>" + (repeated.length ? improveTable(["Theme", "Hives"], repeated.map(function (t) {
+    return [esc(t.theme), t.hives.map(function (id) { return improveHiveLabel(names, id); }).join(", ")];
+  })) : "<p>No theme is reported by more than one hive.</p>");
+  var deltas = r.recentDeltas || [];
+  html += "<h3>Recent before/after measurements</h3>" + (deltas.length ? improveTable(["Hive", "Theme", "Change", "Measured"], deltas.map(function (d) {
+    return [improveHiveLabel(names, d.hiveId), esc(d.theme), esc(improveDeltaText(d)), esc(relTime(d.measuredAt))];
+  })) : "<p>No measurements yet.</p>");
+  return html;
+}
+function loadImproveRollup() {
+  var section = document.getElementById("improveRollup");
+  fetch("/api/hub/improve", { credentials: "same-origin", headers: { "Accept": "application/json" } })
+    .then(function (r) {
+      if (r.status === 401 || r.status === 403) { section.hidden = true; return null; }
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    })
+    .then(function (d) {
+      if (!d) return;
+      document.getElementById("improveRollupBody").innerHTML = improveRollupHTML(d);
+      section.hidden = false;
+    })
+    .catch(function () {}); // transient: keep whatever is already shown
+}
 function load() {
   fetch("/api/saas/my-hives", { credentials: "same-origin", headers: { "Accept": "application/json" } })
     .then(function (r) {
@@ -1148,6 +1199,8 @@ document.getElementById("rows").addEventListener("click", function (ev) {
 }, true);
 load();
 setInterval(load, 30000);
+loadImproveRollup();
+setInterval(loadImproveRollup, 30000);
 
 // Signed-in avatar + menu, same identity source the hub landing page uses
 // (/api/auth/user: login, avatar_url, hub_admin, optional country code).

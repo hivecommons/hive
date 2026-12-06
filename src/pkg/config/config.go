@@ -369,6 +369,8 @@ type Config struct {
 	// dashboard can raise a banner for each. Runtime-only; see
 	// DegradeContradictingLaunchCmds.
 	LaunchCmdDegradations []LaunchCmdDegradation `yaml:"-" json:"-"`
+	// droppedReservedAgents records that dropReservedAgents removed an agent.
+	droppedReservedAgents bool
 	// AgentFilePauses maps each agent held paused by `paused: true` in its
 	// per-agent file (/data/agent-configs/<name>.yaml) to that file's path,
 	// so boot can tell the owner WHICH layer paused it instead of an opaque

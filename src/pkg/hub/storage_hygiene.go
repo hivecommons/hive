@@ -115,8 +115,13 @@ func dataVolumeAlerts(isPlaceholder bool, dv *spoke.DataVolumeReport) []dataVolu
 		reason := fmt.Sprintf("/data is %.0f%% full (%s of %s, %d files), over its %d%% size guard; the janitor's last run freed %s",
 			dv.Percent, humanBytes(dv.Bytes), humanBytes(dv.CapacityBytes), dv.Files, dv.GuardPercent, humanBytes(dv.LastRunFreedBytes))
 		if dv.GuardReason == "files" {
-			reason = fmt.Sprintf("/data holds %d files, over its %d-file guard (pod starts relabel every file); the janitor's last run freed %d files",
-				dv.Files, dv.GuardFiles, dv.LastRunFreedFiles)
+			// An older spoke does not say, so it keeps the relabel wording.
+			impact := "pod starts relabel every file"
+			if dv.RelabelApplies != nil && !*dv.RelabelApplies {
+				impact = "a large tree slows backups and scans"
+			}
+			reason = fmt.Sprintf("/data holds %d files, over its %d-file guard (%s); the janitor's last run freed %d files",
+				dv.Files, dv.GuardFiles, impact, dv.LastRunFreedFiles)
 		}
 		if dv.GuardStuck {
 			reason += "; the file guard is stuck"

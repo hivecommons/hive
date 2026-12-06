@@ -118,6 +118,7 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 	// when the base entry carries the same stale launch_cmd. Drop it here
 	// rather than let validation exit the process.
 	cfg.DegradeContradictingLaunchCmds()
+	cfg.dropReservedAgents()
 	// A claude or copilot agent carrying the other CLI's spelling of its
 	// Claude model id is rejected by its CLI; rewrite it.
 	cfg.NormalizeModelIDConventions()

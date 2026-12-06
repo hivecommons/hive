@@ -712,7 +712,11 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 		now := delegatedDecisionNow()
 		timeout := s.delegatedEffectTimeout()
 		why := s.delegatedStuckWhy(in, d, req, prior)
-		options := delegatedStuckOptions(in, d, mergerRole, why)
+		var authorLabels config.AuthorLabelsConfig
+		if s.deps.Config != nil {
+			authorLabels = s.deps.Config.Governor.Labels.Author
+		}
+		options := delegatedStuckOptions(in, d, mergerRole, why, authorLabels)
 		res := delegatedDecisionEffectResult(rowActionTarget(repoFull, kind, number), in, d, s.delegatedHumanMerges(in), prior.At, now, timeout, why, options)
 		notes := append(deciderNotes, "already applied; nothing written")
 		noop := "already-applied"

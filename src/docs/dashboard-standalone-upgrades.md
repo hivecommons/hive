@@ -308,6 +308,25 @@ see [podman-auto-update.md](podman-auto-update.md) and gap 3 of
 [#10344](https://github.com/hivecommons/hive/issues/10344) for why a plain
 `pin` would silently disable tracking.
 
+#### Restart hive button
+
+Owners see **Restart hive** beside Upgrade on the Version panel. It asks for
+confirmation, because a restart interrupts every running agent turn, then calls
+`POST /api/self-restart`. `GET /api/self-restart` (owner only) tells the panel
+whether to enable it. The button is disabled, with the reason and the command to
+run by hand, when:
+
+- Podman/Quadlet: the bridge is not available (no writable request directory or
+  no explicit manager mode).
+- Kubernetes: the RBAC precheck fails, or an upgrade is in progress.
+- Docker Compose (`docker compose restart hive`) and unknown runtimes.
+
+The `done/` and `failed/` archives are `0700`, so for restart requests filed by
+the dashboard (`hive-restart-*.json`) the host helper also publishes
+`<request>.json.result` at the top of the request directory, mode `0644`. The
+panel shows the newest one. If none appears, refresh the host helper as above
+and run `hive-upgrade-request.sh status` on the host.
+
 ## Kubernetes restart
 
 On Kubernetes, `POST /api/self-restart` needs no bridge: the spoke restarts

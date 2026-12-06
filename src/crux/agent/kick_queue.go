@@ -190,6 +190,23 @@ func (m *Manager) EnqueueKick(name, kickID, message string) (string, error) {
 		return "", fmt.Errorf("%w: %q", crux.ErrInvalidKickID, kickID)
 	}
 
+	return m.enqueueKickLocked(name, kickID, message)
+}
+
+// enqueueKickLocked appends a kick to the agent's FIFO. It only takes the
+// queue's own mutex, so it is safe while the caller holds m.mu — which the
+// sandbox concurrency cap needs when it queues an over-cap kick instead of
+// starting it (#21499).
+func (m *Manager) enqueueKickLocked(name, kickID, message string) (string, error) {
+	if kickID == "" {
+		id, err := newKickID()
+		if err != nil {
+			return "", err
+		}
+		kickID = id
+	} else if len(kickID) > maxKickIDLen || !kickIDPattern.MatchString(kickID) {
+		return "", fmt.Errorf("%w: %q", crux.ErrInvalidKickID, kickID)
+	}
 	q := &m.kickQueue
 	q.mu.Lock()
 	q.initLocked()
@@ -378,6 +395,11 @@ func (m *Manager) kickQueueAgentIdle(name string, now time.Time) bool {
 		return false
 	}
 	if m.agentSandboxEnabledLocked(agent) {
+		// The hive-wide cap governs too: with every workspace slot taken,
+		// a queued kick waits instead of stacking another tree on /data.
+		if m.sandboxAtCapacityLocked() {
+			return false
+		}
 		// A sandbox agent is busy exactly while its execution runs.
 		return agent.State != StateRunning && agent.State != StateStopped && agent.State != StatePaused
 	}
@@ -408,6 +430,10 @@ func (m *Manager) deliverQueuedKick(name, message string) error {
 		// synchronous twin.
 		err := m.startSandboxKickLocked(agent, message, "sandbox-kick")
 		m.mu.Unlock()
+		if errors.Is(err, errSandboxAtCapacity) {
+			// Capacity freed between the idle check and delivery: requeue.
+			return fmt.Errorf("%w: %s", crux.ErrAgentBusy, "sandbox concurrency cap reached")
+		}
 		return err
 	}
 	if err := m.validatePaneKickLocked(agent, name); err != nil {

@@ -190,6 +190,8 @@ jobs:
       run: bash deploy/test_entrypoint_uid_stable.sh
     - name: Entrypoint replica agent names (#13166)
       run: bash deploy/test_entrypoint_replica_names.sh
+    - name: Entrypoint reserved agent names (#21648)
+      run: bash deploy/test_entrypoint_reserved_agent_names.sh
     - name: Entrypoint token-access audit log not agent-writable (#6287)
       run: bash deploy/test_entrypoint_token_access_audit.sh
     - name: arm64 lane probes PR code, not the published image (#5370)

@@ -1126,6 +1126,10 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 			cadenceValue = lookupCadenceValue(name, cfg)
 		}
 		cadence := cadenceDisplay(cadenceValue)
+		modeCadence := cfg.CadenceValueForMode(name, currentMode)
+		offByCadence := cfg.OffByCadence(name, currentMode, proc.Config.OnDemand || onDemandSet[name])
+		continuousNow := proc.Config.ContinuousInMode(currentMode, modeCadence) ||
+			(!offByCadence && govState.Boost.Selects(name, proc.Config, time.Now()))
 		nextKick := ""
 		nextKickAt := ""
 		if next, ok := computeNextKickTimeFromCadence(proc.LastKick, cadenceValue); ok {
@@ -1134,7 +1138,7 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 		}
 		nextKickIn := computeNextKickETA(proc.LastKick, cadenceValue)
 		continuousState := govState.Continuous[name]
-		if agentCfg, ok := cfg.Agents[name]; ok && agentCfg.ContinuousInMode(currentMode, cadenceValue) && !continuousState.NextKick.IsZero() {
+		if continuousNow && !continuousState.NextKick.IsZero() {
 			nextKick = formatHumanTime(continuousState.NextKick)
 			nextKickAt = continuousState.NextKick.UTC().Format(time.RFC3339)
 			if d := time.Until(continuousState.NextKick); d > 0 {
@@ -1160,8 +1164,6 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 		// which is why it checks the resolved cadence directly rather than
 		// negating ExpectedActive. config.OffByCadence is also the watchdog's
 		// not-producing gate (#11910), so the card and the banner agree.
-		modeCadence := cfg.CadenceValueForMode(name, currentMode)
-		offByCadence := cfg.OffByCadence(name, currentMode, proc.Config.OnDemand || onDemandSet[name])
 
 		// noCadence: NO governor mode names this agent in its cadence map and it
 		// has never been kicked, so nothing will ever schedule it — the silent
@@ -1222,7 +1224,6 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 			}
 		}
 		continuousModes := cfg.ContinuousModes(name)
-		continuousNow := agentCfg.ContinuousInMode(currentMode, modeCadence)
 		continuousBlocked := continuousState.Blocked
 		if !continuousNow && len(continuousModes) > 0 {
 			continuousBlocked = "not_in_mode"

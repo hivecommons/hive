@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1069,6 +1070,54 @@ func TestSyncIssueStageLabels_PRLinkRateLimitPausesSweepWithOneLine(t *testing.T
 	}
 	if n := strings.Count(out, "PR issue-link safeguard paused"); n != 1 {
 		t.Fatalf("summary lines = %d, want 1:\n%s", n, out)
+	}
+	if !strings.Contains(out, "reason=\"GitHub search rate limit\"") {
+		t.Fatalf("rate-limit reason missing from summary:\n%s", out)
+	}
+}
+
+func TestSyncIssueStageLabels_PRLinkDNSFailureRetriesNextSweep(t *testing.T) {
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	c.SetAppBotLogin("hive[bot]")
+	httpClient := c.client.Client()
+	original := httpClient.Transport
+	failDNS := true
+	attempts := 0
+	httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/graphql" && failDNS {
+			attempts++
+			return nil, &net.DNSError{Err: "server misbehaving", Name: "api.github.com", IsTemporary: true}
+		}
+		return original.RoundTrip(req)
+	})
+	baseURL := c.client.BaseURL
+	c.client = gh.NewClient(httpClient)
+	c.client.BaseURL = baseURL
+	store := stagelabels.NewStore("", stageNow)
+	result := &ActionableResult{}
+	for n, pr := range map[int]int{4: 41, 5: 42, 6: 43} {
+		appendRepoWorkIssueDetail(result, Issue{Repo: "acme/widgets", Number: n, Labels: []string{stagelabels.CoveredByPR.Label()}, ClaimContext: &IssueClaimContext{PRNumber: pr, PRURL: "https://x/pr/" + strconv.Itoa(pr)}}, workBucketClaimedByPR, "open PR")
+	}
+	fake.seed(result)
+	ResetRateLimitPacingForTest()
+	t.Cleanup(ResetRateLimitPacingForTest)
+	resetRESTAccountingForTest(t, stageNow())
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	SyncIssueStageLabels(context.Background(), c, result, store, stageNow(), logger)
+	if attempts != 1 {
+		t.Fatalf("DNS lookup attempts = %d, want 1", attempts)
+	}
+	if strings.Contains(buf.String(), "safeguard failed") ||
+		!strings.Contains(buf.String(), "reason=\"DNS lookup failure\"") ||
+		!strings.Contains(buf.String(), "skipped_pairs=2") {
+		t.Fatalf("unexpected DNS failure log: %s", buf.String())
+	}
+	failDNS = false
+	res := SyncIssueStageLabels(context.Background(), c, result, store, stageNow(), logger)
+	if res.PRBodiesEdited != 3 {
+		t.Fatalf("PRBodiesEdited after DNS recovery = %d, want 3", res.PRBodiesEdited)
 	}
 }
 

@@ -929,20 +929,26 @@ func TestSessionsInputCapsAndAudit(t *testing.T) {
 	if rec := e.do(t, callerRW, "POST", "/api/sessions/nope/input", map[string]any{"text": "x"}); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown session input = %d", rec.Code)
 	}
-	var found bool
-	for _, a := range e.auditActions() {
+	// SendText returns before the worker records its audit entry.
+	var actions []AuditEntry
+	waitSessionsFor(t, "the session_input audit", func() bool {
+		actions = e.auditActions()
+		for _, a := range actions {
+			if a.Action == auditSessionInput {
+				return true
+			}
+		}
+		return false
+	})
+	for _, a := range actions {
 		if strings.Contains(a.Detail, secret) {
 			t.Errorf("audit entry leaked input text: %+v", a)
 		}
 		if a.Action == auditSessionInput {
-			found = true
 			if a.User != "rita" || !strings.Contains(a.Detail, "session="+id) || !strings.Contains(a.Detail, "bytes=20") {
 				t.Errorf("input audit = %+v", a)
 			}
 		}
-	}
-	if !found {
-		t.Error("no session_input audit entry")
 	}
 	// An ended session refuses input.
 	if rec := e.do(t, callerOwner, "DELETE", "/api/sessions/"+id, nil); rec.Code != http.StatusOK {

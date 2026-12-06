@@ -40,6 +40,14 @@ func (c *Config) validateSaveGuard() error {
 		log.Printf("WARNING: config.Save() blocked — no agents configured and no tombstones, would corrupt hive.yaml")
 		return fmt.Errorf("no agents configured")
 	}
+	// The loader drops an agent with a reserved name, so persisting one would
+	// silently lose it at the next boot.
+	for name := range c.Agents {
+		if err := ValidateAgentNameNotReserved(name); err != nil {
+			log.Printf("WARNING: config.Save() blocked — %v", err)
+			return err
+		}
+	}
 	// A backend/launch_cmd contradiction written here is a config the loader
 	// will reject on the next boot. Refuse it now, while the caller can still
 	// report the error, instead of persisting a crash-loop.

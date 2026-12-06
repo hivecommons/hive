@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"sort"
 	"time"
 
+	"github.com/hivecommons/hive/crux/sandbox"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/datajanitor"
 	"github.com/hivecommons/hive/pkg/hub/spoke"
@@ -24,6 +26,19 @@ import (
 // starting it (tests never sweep the machine's real /data).
 func (b *boot) wireDataJanitor(start func(ctx context.Context, j *datajanitor.Janitor)) {
 	s := datajanitor.FromConfig(b.cfg.Data, datajanitor.DefaultDataRoot, datajanitor.Getenv)
+	// The shared sandbox venv cache is configured under agent_sandbox (the
+	// executor owns it); the janitor only needs to know where it is and how
+	// big it may get (hivecommons/hive#21499).
+	venvEnabled, venvDir, venvMaxEntries, venvMaxBytes := b.cfg.AgentSandbox.SandboxVenvCache()
+	if venvEnabled {
+		s.VenvCacheDir = sandbox.VenvCacheRoot(venvDir, filepath.Join(datajanitor.DefaultDataRoot, "agents"))
+		s.VenvCacheMaxEntries = venvMaxEntries
+		s.VenvCacheMaxBytes = venvMaxBytes
+	} else {
+		s.VenvCacheDir = ""
+		s.VenvCacheMaxEntries = 0
+		s.VenvCacheMaxBytes = 0
+	}
 	// Never prune governor log backups sooner than the governor's own
 	// max_age_days keeps them; the logs rule shares its directory.
 	if govDays := datajanitor.Days(b.cfg.Governor.Logging.MaxAgeDays); s.LogRetention > 0 && govDays > s.LogRetention {
@@ -128,6 +143,7 @@ func dataVolumeReport(st datajanitor.Status) *spoke.DataVolumeReport {
 	if st.Usage == nil {
 		return nil
 	}
+	relabel := st.Usage.RelabelApplies
 	r := &spoke.DataVolumeReport{
 		Bytes:         st.Usage.Bytes,
 		Files:         st.Usage.Files,
@@ -141,6 +157,8 @@ func dataVolumeReport(st datajanitor.Status) *spoke.DataVolumeReport {
 		DryRun:        st.DryRun,
 		MeasuredAt:    st.Usage.MeasuredAt.UTC().Format(time.RFC3339),
 		Source:        st.Usage.Source,
+		// Always set, so the hub can tell false from an older spoke.
+		RelabelApplies: &relabel,
 	}
 	if len(st.SizeGuard.TopDirs) > 0 {
 		r.GuardTopDirs = make([]spoke.DataVolumeTopDir, len(st.SizeGuard.TopDirs))

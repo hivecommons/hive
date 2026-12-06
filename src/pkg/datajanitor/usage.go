@@ -25,13 +25,11 @@ type Usage struct {
 	Source       string    `json:"source"`            // "cephfs", "statfs" or "walk"
 	Partial      bool      `json:"partial,omitempty"` // walk stopped at the file cap or time budget
 	MeasuredAt   time.Time `json:"measured_at"`
-	// SharedFS is true when the data root is not its own mount: statfs then
-	// describes a filesystem that also holds the OS and other projects, so
-	// bytes are the host's and files are counted from the data tree only.
+	// SharedFS is true when statfs describes a host filesystem shared with
+	// other projects rather than a dedicated data volume.
 	SharedFS bool `json:"shared_fs,omitempty"`
-	// RelabelApplies is true when the per-file SELinux relabel at pod start
-	// is relevant: a CephFS or network mount, or a dedicated volume under
-	// Kubernetes. Only then does the file guard talk about relabeling.
+	// RelabelApplies indicates that per-file pod-start relabeling is relevant
+	// for a CephFS or network mount, or a dedicated volume under Kubernetes.
 	RelabelApplies bool `json:"relabel_applies,omitempty"`
 	// FileGuard is set when the file-count guard cannot be evaluated and is
 	// skipped; Files is then not meaningful.
@@ -57,10 +55,9 @@ const (
 	SourceCephFS = "cephfs"
 	SourceStatfs = "statfs"
 	SourceWalk   = "walk"
-	// SourceStatfsWalk is bytes from statfs (which describes the filesystem
-	// the mount lives on) and files from a walk of this hive's own tree. It
-	// is the measurement for a network mount, where statfs inodes count every
-	// export on the server (see MeasureUsage).
+	// SourceStatfsWalk counts files by walking the data tree. Bytes come
+	// from statfs except on a bind-mounted subdirectory, where they are
+	// also counted by the walk.
 	SourceStatfsWalk = "statfs+walk"
 )
 
@@ -100,6 +97,8 @@ type fsStat struct {
 	// parent directory), so statfs describes a filesystem shared with
 	// everything else on the host.
 	Shared bool
+	// SubdirMount is a mount rooted below the underlying filesystem root.
+	SubdirMount bool
 }
 
 // maxInt64 bounds the statfs arithmetic. Some network exports report totals or
@@ -148,12 +147,14 @@ var statfs = func(path string) (fsStat, error) {
 	}
 	bsize := uint64(st.Bsize) //nolint:gosec // block size is positive
 	used := satSub(st.Blocks, st.Bfree)
+	subdirMount := isSubdirMount(path)
 	return fsStat{
-		Shared:     !isOwnMount(path),
-		TotalBytes: satMul(st.Blocks, bsize),
-		UsedBytes:  satMul(uint64(used), bsize), //nolint:gosec // satSub is non-negative
-		UsedInodes: satSub(st.Files, st.Ffree),
-		Network:    isNetworkFS(uint32(st.Type)), //nolint:gosec // fs magic is 32 bits
+		Shared:      subdirMount || !isOwnMount(path),
+		SubdirMount: subdirMount,
+		TotalBytes:  satMul(st.Blocks, bsize),
+		UsedBytes:   satMul(uint64(used), bsize), //nolint:gosec // satSub is non-negative
+		UsedInodes:  satSub(st.Files, st.Ffree),
+		Network:     isNetworkFS(uint32(st.Type)), //nolint:gosec // fs magic is 32 bits
 	}, nil
 }
 
@@ -178,19 +179,47 @@ func isOwnMount(path string) bool {
 	return sa.Dev != sb.Dev
 }
 
-// MeasureUsage sizes root. On CephFS it reads the recursive xattrs. On a
-// local volume it uses statfs (used blocks and inodes), which costs nothing.
-// On a network mount it takes the bytes from statfs but counts this hive's own
-// tree for the file count: statfs inodes on NFS/SMB describe the exported
-// filesystem, and one server can export many PVCs from the same filesystem, so
-// every hive on it would report the same count and trip the file guard
-// together. The same applies when root is not its own mount (a plain
-// directory on a host disk): statfs inodes then include the OS and every other
-// project, and no janitor rule can lower them. The walk is bounded by maxFiles
-// and WalkBudget; if it cannot run, the file guard is skipped for that
-// measurement instead of using the host-wide count. Only when statfs fails
-// does it walk for both. Capacity comes from
-// capacityOverride, then the CephFS quota, then statfs.
+// isSubdirMount identifies mounts rooted below the filesystem root.
+func isSubdirMount(path string) bool {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	data, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return false
+	}
+	return subdirMountInMountinfo(string(data), abs)
+}
+
+func subdirMountInMountinfo(data, path string) bool {
+	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	subdir := false
+	for _, line := range strings.Split(data, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 10 {
+			continue
+		}
+		separator := 6
+		for separator < len(fields) && fields[separator] != "-" {
+			separator++
+		}
+		if separator+3 >= len(fields) || unescape.Replace(fields[4]) != path {
+			continue
+		}
+		subdir = unescape.Replace(fields[3]) != "/"
+	}
+	return subdir
+}
+
+// MeasureUsage sizes root using CephFS recursive xattrs when available.
+// Otherwise it uses statfs for dedicated local volumes, and a bounded tree
+// walk for file counts on shared and network filesystems. Bind-mounted
+// subdirectories also need tree bytes, since statfs describes the host disk.
+// Capacity comes from the override, CephFS quota, or a suitable statfs total.
 func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) (Usage, error) {
 	u := Usage{MeasuredAt: now}
 	st, stErr := statfs(root)
@@ -199,17 +228,22 @@ func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) 
 		files, _ := xattrInt(root, xattrRFiles)
 		subdirs, _ := xattrInt(root, xattrRSubdirs)
 		u.Bytes, u.Files, u.Source = b, files+subdirs, SourceCephFS
-	case stErr == nil && !st.Network && !st.Shared:
+	case stErr == nil && !st.Network && !st.Shared && !st.SubdirMount:
 		u.Bytes, u.Files, u.Source = st.UsedBytes, st.UsedInodes, SourceStatfs
 	case stErr == nil:
-		files, partial, ok := countTree(root, maxFiles, WalkBudget)
+		if resolved, err := filepath.EvalSymlinks(root); err == nil {
+			root = resolved
+		}
+		bytes, files, partial, ok := countTree(root, maxFiles, WalkBudget, st.SubdirMount)
 		u.Bytes, u.Files, u.Partial, u.Source = st.UsedBytes, files, partial, SourceStatfsWalk
-		u.SharedFS = st.Shared && !st.Network
+		if st.SubdirMount {
+			u.Bytes = bytes
+		}
+		u.SharedFS = (st.Shared || st.SubdirMount) && !st.Network
 		switch {
 		case ok:
-		case st.Shared && !st.Network:
-			// The host-wide count would trip the guard for files the
-			// janitor can never remove; skip the guard instead.
+		case st.SubdirMount || (st.Shared && !st.Network):
+			// Never use the host-wide count for an unreadable data tree.
 			u.Files, u.Partial, u.FileGuard = 0, false, FileGuardNotApplicable
 		default:
 			// A failed walk must not read as an empty volume: fall back to
@@ -221,12 +255,12 @@ func MeasureUsage(root string, capacityOverride, maxFiles int64, now time.Time) 
 			return u, err
 		}
 	}
-	u.RelabelApplies = u.Source == SourceCephFS || (stErr == nil && (st.Network || (!st.Shared && inKubernetes())))
+	u.RelabelApplies = u.Source == SourceCephFS || (stErr == nil && (st.Network || (!st.Shared && !st.SubdirMount && inKubernetes())))
 	u.CapacityBytes = capacityOverride
 	if u.CapacityBytes <= 0 {
 		if q, ok := xattrInt(root, xattrQuota); ok && q > 0 {
 			u.CapacityBytes = q
-		} else if stErr == nil && st.TotalBytes > 0 {
+		} else if stErr == nil && !st.SubdirMount && st.TotalBytes > 0 {
 			u.CapacityBytes = st.TotalBytes
 		}
 	}
@@ -243,15 +277,45 @@ var errWalkCap = errors.New("walk cap reached")
 // has elapsed (partial is then true). It is the file-count measurement for a
 // network mount or a data directory on a shared filesystem. ok is false when
 // the root could not be read at all.
-func countTree(root string, maxFiles int64, budget time.Duration) (files int64, partial, ok bool) {
+func countTree(root string, maxFiles int64, budget time.Duration, countBytes bool) (bytes, files int64, partial, ok bool) {
 	started := false
 	deadline := time.Now().Add(budget)
-	err := filepath.WalkDir(root, func(_ string, _ fs.DirEntry, err error) error {
+	type inodeKey struct {
+		dev uint64
+		ino uint64
+	}
+	var seen map[inodeKey]struct{}
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil // unreadable entries are skipped, not fatal
+			partial = true
+			return nil // unreadable entries leave a lower-bound measurement
 		}
 		started = true
 		files++
+		if countBytes && d.Type().IsRegular() {
+			info, err := d.Info()
+			if err != nil {
+				partial = true
+			} else if st, ok := info.Sys().(*syscall.Stat_t); ok {
+				duplicate := false
+				if st.Nlink > 1 {
+					key := inodeKey{dev: uint64(st.Dev), ino: st.Ino}
+					_, duplicate = seen[key]
+					if !duplicate {
+						if seen == nil {
+							seen = make(map[inodeKey]struct{})
+						}
+						seen[key] = struct{}{}
+					}
+				}
+				if !duplicate {
+					bytes += st.Blocks * 512
+				}
+			} else {
+				partial = true
+			}
+		}
+		// Entry limits apply even when a hard link contributed no bytes.
 		if maxFiles > 0 && files >= maxFiles {
 			partial = true
 			return errWalkCap
@@ -263,19 +327,20 @@ func countTree(root string, maxFiles int64, budget time.Duration) (files int64, 
 		return nil
 	})
 	if !started {
-		return 0, false, false
+		return 0, 0, false, false
 	}
 	if err != nil && !errors.Is(err, errWalkCap) {
-		return 0, false, false
+		return 0, 0, false, false
 	}
-	return files, partial, true
+	return bytes, files, partial, true
 }
 
 func walkUsage(root string, maxFiles int64, u *Usage) error {
 	u.Source = SourceWalk
 	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil // unreadable entries are skipped, not fatal
+			u.Partial = true
+			return nil // unreadable entries leave a lower-bound measurement
 		}
 		u.Files++
 		if maxFiles > 0 && u.Files >= maxFiles {
@@ -285,6 +350,8 @@ func walkUsage(root string, maxFiles int64, u *Usage) error {
 		if d.Type().IsRegular() {
 			if info, err := d.Info(); err == nil {
 				u.Bytes += info.Size()
+			} else {
+				u.Partial = true
 			}
 		}
 		return nil

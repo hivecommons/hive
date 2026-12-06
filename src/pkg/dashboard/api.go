@@ -673,6 +673,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Restart the hive on its current image through the host bridge (#21686,
 	// deployment_restart.go). Registered last for the same reason.
 	s.registerHiveRestartRoutes()
+	// Timed governor boost: start, stop and read (#21675,
+	// api_governor_boost.go). Registered last for the same reason.
+	s.registerGovernorBoostRoutes()
 }
 
 var (

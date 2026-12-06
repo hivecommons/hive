@@ -168,8 +168,16 @@ var (
 	reviewBacklogPerspectiveRE   = regexp.MustCompile(`(?m)^\s*Perspective:\s*(\S+)`)
 	reviewBacklogFileLineRE      = regexp.MustCompile(`([A-Za-z0-9_./-]+):(\d+)\b`)
 	reviewBacklogFileNameRE      = regexp.MustCompile(`[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[a-z]{1,5}\b`)
+	reviewBacklogFilePathRE      = regexp.MustCompile(`[A-Za-z0-9_./-]+`)
 	reviewBacklogBacktickRE      = regexp.MustCompile("`([^`]+)`")
 	reviewBacklogIdentRE         = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*(\()?`)
+
+	// reviewBacklogAnchorRE reads the line citations people write by hand:
+	// "path#L3" (also the tail of a blob permalink) and "`path` line 3".
+	reviewBacklogAnchorRE = regexp.MustCompile("([A-Za-z0-9_./-]+)(?:#L|`?,?[ \\t]+(?:at[ \\t]+)?line[ \\t]+)(\\d+)\\b")
+	// reviewBacklogBlobPrefixRE is what precedes the repo-relative path in a
+	// blob permalink once the scheme is cut off at its colon.
+	reviewBacklogBlobPrefixRE = regexp.MustCompile(`^//[^/]+/[^/]+/[^/]+/blob/[^/]+/`)
 )
 
 // reviewBacklogNonSymbols are words that read like identifiers but name
@@ -186,20 +194,70 @@ var reviewBacklogNonSymbols = map[string]bool{
 // be folded in rather than filed (#13906). Both must be in the same category
 // (review perspective), and the finding must cite the issue's file within
 // reviewBacklogFoldLineWindow lines or name a symbol the issue's title names.
-// An issue with no recognisable category never matches.
+// An issue with no recognisable category was not filed by the backlog (a
+// person or another lane wrote it), so it matches on the same file alone
+// plus a nearby citation, a shared symbol or a strongly overlapping title
+// (hivecommons/hive#21651).
 func reviewBacklogFoldMatches(p review.Perspective, f outputschema.Finding, title, body string) bool {
 	want := strings.ToLower(strings.TrimSpace(string(p)))
 	if want == "" {
 		return false
 	}
-	if cat := reviewBacklogItemCategory(title, body); cat != want {
+	cat := reviewBacklogItemCategory(title, body)
+	if cat == "" {
+		return reviewBacklogUncategorisedTwinMatches(f, title, body)
+	}
+	if cat != want {
 		// Another perspective's item folds only when it is the same
 		// finding verbatim: same title once per-pass wrapping is stripped,
 		// cited at the same place (hivecommons/hive#15627).
 		n := reviewBacklogNormalisedTitle(f.Title)
-		return cat != "" && n != "" && n == reviewBacklogNormalisedTitle(title) && reviewBacklogNearbyCitation(f, title+"\n"+body)
+		return n != "" && n == reviewBacklogNormalisedTitle(title) && reviewBacklogNearbyCitation(f, title+"\n"+body)
 	}
 	return reviewBacklogNearbyCitation(f, title+"\n"+body) || reviewBacklogSharesSymbol(f.Title, title)
+}
+
+// reviewBacklogUncategorisedTwinMatches is the looser match for an open twin
+// with no review-backlog category, typically one a person filed by hand: it
+// carries neither the "Review backlog (<category>):" title nor a
+// "Perspective:" line, so requiring a category meant it never matched and
+// the reviewer filed a duplicate for a second agent to fix
+// (hivecommons/hive#21651). The twin must cite the finding's file, and then
+// either cite it within reviewBacklogFoldLineWindow lines (as "path:3",
+// "path#L3", a blob permalink or "path line 3"), name a symbol the
+// finding's title names, or have a strongly overlapping title.
+func reviewBacklogUncategorisedTwinMatches(f outputschema.Finding, title, body string) bool {
+	text := title + "\n" + body
+	if reviewBacklogNearbyCitation(f, text) || reviewBacklogNearbyAnchor(f, text) {
+		return true
+	}
+	if !reviewBacklogCitesFile(f, text) {
+		return false
+	}
+	return reviewBacklogSameSubject(f, title)
+}
+
+// reviewBacklogSameSubject reports whether title names a symbol the
+// finding's title names or strongly overlaps it.
+func reviewBacklogSameSubject(f outputschema.Finding, title string) bool {
+	return reviewBacklogSharesSymbol(f.Title, title) ||
+		subjectTokensOverlap(issueSubjectTokens(f.Title), issueSubjectTokens(title))
+}
+
+// reviewBacklogCitesFile reports whether text names the finding's file by
+// its repo-relative path.
+func reviewBacklogCitesFile(f outputschema.Finding, text string) bool {
+	file := normaliseFingerprintPath(f.File)
+	if file == "" {
+		return false
+	}
+	for _, m := range reviewBacklogFilePathRE.FindAllString(text, -1) {
+		m = reviewBacklogBlobPrefixRE.ReplaceAllString(strings.TrimRight(m, "."), "")
+		if normaliseFingerprintPath(m) == file {
+			return true
+		}
+	}
+	return false
 }
 
 // reviewBacklogItemCategory is the review perspective an item was filed
@@ -216,12 +274,24 @@ func reviewBacklogItemCategory(title, body string) string {
 }
 
 func reviewBacklogNearbyCitation(f outputschema.Finding, text string) bool {
+	return reviewBacklogNearbyMatch(reviewBacklogFileLineRE, f, text)
+}
+
+// reviewBacklogNearbyAnchor is reviewBacklogNearbyCitation for the
+// hand-written forms of reviewBacklogAnchorRE.
+func reviewBacklogNearbyAnchor(f outputschema.Finding, text string) bool {
+	return reviewBacklogNearbyMatch(reviewBacklogAnchorRE, f, text)
+}
+
+// reviewBacklogNearbyMatch reports whether a (path, line) match of re in text
+// cites the finding's file within reviewBacklogFoldLineWindow lines.
+func reviewBacklogNearbyMatch(re *regexp.Regexp, f outputschema.Finding, text string) bool {
 	file := normaliseFingerprintPath(f.File)
 	if file == "" || f.Line <= 0 {
 		return false
 	}
-	for _, m := range reviewBacklogFileLineRE.FindAllStringSubmatch(text, -1) {
-		if normaliseFingerprintPath(m[1]) != file {
+	for _, m := range re.FindAllStringSubmatch(text, -1) {
+		if normaliseFingerprintPath(reviewBacklogBlobPrefixRE.ReplaceAllString(m[1], "")) != file {
 			continue
 		}
 		line, err := strconv.Atoi(m[2])
@@ -565,8 +635,9 @@ func (c *Client) reviewBacklogReRaiseComment(req ReviewRequest, p review.Perspec
 
 // reviewBacklogFoldedComment carries a whole finding onto an existing open
 // item the sink reused instead of creating one (hivecommons/hive#13604). The
-// GitHub sink reuses a twin only on the same subject, or on the same file
-// with a matching symbol or nearby line and the same category (#13906); the
+// GitHub sink reuses a twin on the same title or on a
+// reviewBacklogFoldMatches match, which differs for categorised and
+// uncategorised twins (#13906, #21651); the
 // whole finding is still carried so nothing is lost if the match was wrong
 // and the twin closes. The hive:review-backlog-link marker keyed on the
 // finding key is kept so the ledger and comment dedup are unchanged.
@@ -577,7 +648,7 @@ func (c *Client) reviewBacklogFoldedComment(req ReviewRequest, p review.Perspect
 	file := strings.TrimSpace(f.File)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%s -->\n", reviewBacklogLinkMarker, key)
-	fmt.Fprintf(&b, "**Additional finding (folded in — same finding area and category).** Raised in the Hive review of PR #%d (%s) and folded into this issue because it is a %s finding at the same symbol or lines of `%s` as this issue. Address it together with this issue; if it turns out to be a different problem, file it separately before closing.\n\n", req.Number, reviewPRURL(owner, repoName, req.Number), p, file)
+	fmt.Fprintf(&b, "**Additional finding (folded in — matched to this issue).** Raised in the Hive review of PR #%d (%s) and folded into this issue because this %s finding on `%s` matched it. Address it together with this issue; if it turns out to be a different problem, file it separately before closing.\n\n", req.Number, reviewPRURL(owner, repoName, req.Number), p, file)
 	fmt.Fprintf(&b, "### %s\n\n", reviewBacklogIssueTitle(p, f))
 	fmt.Fprintf(&b, "- [ ] %s (`%s:%d`)\n\n", strings.TrimSpace(f.Title), file, f.Line)
 	fmt.Fprintf(&b, "Perspective: %s\n", p)

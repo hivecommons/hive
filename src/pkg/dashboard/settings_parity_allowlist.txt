@@ -979,3 +979,14 @@ meetings.persona.improve.enabled # config/env-only: turns Betty's continual-impr
 meetings.persona.weather_slot_s # config/env-only: how long a weather question waits for its city (HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S); a per-meeting timing detail, edited in hive.yaml, not a Settings control
 meetings.persona.design_context_turns # config/env-only: how many recent turns a design conversation sees (HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS); edited in hive.yaml, not a Settings control yet
 meetings.persona.design_thread_idle_s # config/env-only: how long after a design turn the thread still counts as active (HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S); edited in hive.yaml, not a Settings control yet
+decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot owner writes (#21368)
+evidence.complexity.refactor_beads # TODO #11854
+evidence.complexity.refactor_beads_weekly_cap # TODO #11854
+governor.labels.priority_order[] # tier-0 issue priority order; yaml-only, Settings control pending (#21461)
+project.plain_text_agent_footer # footer formatting is configured in hive.yaml; Settings control pending
+agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)
+agent_sandbox.failed_workspace_retention_s # TODO #21499 (failed-kick workspace TTL; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.enabled # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.dir # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.max_entries # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.max_bytes # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)

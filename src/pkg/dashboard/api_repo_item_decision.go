@@ -693,6 +693,22 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		jsonError(w, sentinelMergeRefusal(number, on[0]), http.StatusConflict)
 		return
 	}
+	// Queue-merge only promises a merge the sweep will perform. A PR on a
+	// configured human-merge path is refused by every sweep lane, so queueing
+	// it records an approval and a "hive merges it" note that never comes true
+	// (hivecommons/hive#21803). Refuse before anything is admitted or posted
+	// and point at the merge-now path.
+	if decision == repoItemDecisionQueueMerge {
+		matches, err := s.pullRequestHumanMergePathMatches(ctx, repoFull, number)
+		if err != nil {
+			jsonError(w, "checking the pull request against auto_merge.human_merge_paths: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		if len(matches) > 0 {
+			jsonError(w, humanMergePathQueueRefusal(number, matches), http.StatusConflict)
+			return
+		}
+	}
 	base := state.BaseRef
 	if base == "" {
 		base = "the base branch"
@@ -794,6 +810,36 @@ func (s *Server) pullRequestSentinelLabels(ctx context.Context, repoFull string,
 		labels = append(labels, l.GetName())
 	}
 	return sentinelLabelsOn(labels, s.sentinelLabel()), nil
+}
+
+// pullRequestHumanMergePathMatches returns the changed files of the PR that
+// match auto_merge.human_merge_paths for its repo. An unconfigured repo costs
+// no API call; a configured repo whose complete file list cannot be read
+// returns an error (fail closed, like the sweeps).
+func (s *Server) pullRequestHumanMergePathMatches(ctx context.Context, repoFull string, number int) ([]string, error) {
+	if s.deps == nil || s.deps.Config == nil {
+		return nil, nil
+	}
+	patterns := s.deps.Config.AutoMerge.HumanMergePathsFor(repoFull)
+	if len(patterns) == 0 {
+		return nil, nil
+	}
+	owner, name, ok := strings.Cut(repoFull, "/")
+	if !ok {
+		return nil, fmt.Errorf("repository %q is not owner/name", repoFull)
+	}
+	client := s.deps.GHClient.GoGitHub()
+	pr, _, err := client.PullRequests.Get(ghpkg.WithRESTCaller(ctx, "hive:merge_decision_human_paths"), owner, name, number)
+	if err != nil {
+		return nil, err
+	}
+	return ghpkg.PRHumanMergePathMatches(ghpkg.WithRESTCaller(ctx, "hive:merge_decision_human_paths"), client, owner, name, pr, patterns)
+}
+
+// humanMergePathQueueRefusal is the 409 queue-merge answers on a PR the hive
+// will not merge itself.
+func humanMergePathQueueRefusal(number int, matches []string) string {
+	return fmt.Sprintf("the hive cannot merge #%d: it changes %s, listed in %s for this repo, so a person must merge it; use Merge as maintainer (merge-now) instead", number, strings.Join(matches, ", "), ghpkg.HumanMergePathsConfigKey)
 }
 
 // sentinelMergeRefusal is the 409 a merge decision answers on a PR wearing

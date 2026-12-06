@@ -88,6 +88,19 @@ HIVE_UID_MAP_RUNTIME="${HIVE_UID_MAP_RUNTIME:-/var/run/hive/uid-map.json}"
 HIVE_UID_ISOLATION_MARKER_DIR="${HIVE_UID_ISOLATION_MARKER_DIR:-/data/.hive/uid-isolation}"
 export HIVE_UID_ISOLATION_REVISION HIVE_UID_ISOLATION_MARKER_DIR HIVE_UID_MAP_PERSISTED HIVE_UID_MAP_RUNTIME
 
+# hive_agent_name_reserved <name> succeeds when hive-<name> is a system user or
+# group of the image, so provisioning that agent would add it to, or renumber,
+# an identity that is not its own (#21648, #21649):
+#   launch      hive-launch gates the setuid-root su-exec helper (Dockerfile)
+#   transcribe  hive-transcribe is the isolated audio decoder user (Dockerfile)
+# Keep in sync with reservedAgentNames in src/pkg/config/reserved_agent_names.go.
+hive_agent_name_reserved() {
+  case "$1" in
+    launch|transcribe) return 0 ;;
+  esac
+  return 1
+}
+
 hive_uid_isolation_marker_path() {
   echo "${HIVE_UID_ISOLATION_MARKER_DIR}/agent-$1.ready"
 }
@@ -141,6 +154,7 @@ hive_run_uid_isolation_migration() {
 
   printf '%s\n' "$AGENT_UID_LINES" | while IFS="$(printf '\t')" read -r _agent_name _agent_uid; do
     [ -n "$_agent_name" ] || continue
+    hive_agent_name_reserved "$_agent_name" && continue
     _agent_data_root="${HIVE_DATA_ROOT:-/data}"
     _agent_dir="${_agent_data_root}/agents/${_agent_name}"
     _agent_marker="$(hive_uid_isolation_marker_path "$_agent_uid")"
@@ -478,28 +492,27 @@ hive_ensure_agent_user() {
 # `alias` or a slug of <backend>-<model>. head_names mirrors
 # config.ReviewHeadAgentName / reviewHeadSlug / ReviewHead.EffectiveAlias.
 #
-# Reviewer autoscale (#14685): review.reviewers.autoscale grows the lane's
-# base agent up to `max` replicas at runtime, so those names are pre-created
-# here too. The lane (config.ReviewerAutoscaleLane) is the named agent, else
-# the first review.reviewer_agents entry the swarm dispatches to, else the
-# first agent its "review" keyword rule admits, and the dashboard can move it
-# to another reviewer without a restart. autoscale_lanes therefore lists
-# every agent that rule can resolve to, so the new lane's replicas can read
-# their tokens too. The dashboard and the admin MCP can also raise `max`
-# without a restart, and the autoscaler then starts <lane>-<max>. So every
-# lane gets its names up to the replica cap (MaxAgentReplicas, which
-# ReviewerAutoscaleConfig.EffectiveMax and Validate never exceed), not only
-# up to the `max` in the config at boot: a name provisioned here keeps its
-# UID in the uid map, the runtime's AllocateUID returns that same UID, and
-# the replica runs as the hive-<name> user, the one member of its token
-# group. A name the lane never reaches costs an idle user, group, empty agent
-# dir and empty token cache; no token is written until that agent launches.
+# Reviewer autoscale (#14685) and scanner autoscale (#21236) grow a lane's
+# base agent with replicas at runtime, so those names are pre-created here
+# too. autoscale_lane mirrors config.ReviewerAutoscaleAgent (the configured
+# agent, else the first name-sorted enabled role:reviewer agent, else
+# review.reviewer_agents[0]); scanner_autoscale_lane mirrors
+# config.ScannerAutoscaleAgent.
+#
+# Both lanes are provisioned up to MaxAgentReplicas whether or not autoscale
+# is enabled at boot, and whatever `max` says (#21682). The Settings switch,
+# PUT /api/config/scanner and the admin MCP can turn autoscale on and raise
+# `max` without a restart (#21297, #21375), and only this script, running as
+# root at container start, can create the replicas' identities. Gating on the
+# boot-time `enabled` left a lane turned on later with no user, group or
+# token file, so its replicas hit token_cache_unavailable on every gh call.
+# A name a lane never reaches costs an idle user, group, empty agent dir and
+# empty token cache; no token is written until that agent launches.
 hive_collect_agent_names() {
   HIVE_COLLECT_CONFIG="$1" python3 - <<'PY'
 import glob, json, os, yaml
 
 MAX_REPLICAS = 5  # config.MaxAgentReplicas
-AUTOSCALE_DEFAULT_MAX = 4  # config.DefaultReviewerAutoscaleMax
 
 def replica_names(name, spec, floor=0):
     if not isinstance(spec, dict):
@@ -513,23 +526,10 @@ def replica_names(name, spec, floor=0):
         return []
     return ['%s-%d' % (name, i) for i in range(2, n + 1)]
 
-def review_keyword(name, spec):  # config.reviewerAdmitted with no reviewer list
-    fields = [name, spec.get('role')]
-    for key in ('aliases', 'lane_keywords', 'detect_keywords'):
-        fields += spec.get(key) if isinstance(spec.get(key), list) else []
-    return any('review' in str(f or '').lower() for f in fields)
-
 def scanner_autoscale_lane(cfg, agent_specs):
-    # #21236: mirror config.ScannerAutoscaleAgent / ScannerAutoscaleConfig.
-    sc = cfg.get('scanner') if isinstance(cfg.get('scanner'), dict) else {}
-    auto = sc.get('autoscale') if isinstance(sc.get('autoscale'), dict) else {}
-    if not auto.get('enabled'):
-        return None, 0
-    try:
-        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
-    except (TypeError, ValueError):
-        mx = AUTOSCALE_DEFAULT_MAX
-    mx = min(mx, MAX_REPLICAS)
+    # #21236: mirror config.ScannerAutoscaleAgent. #21682: no gate on
+    # `enabled` and the cap is always MaxAgentReplicas (see above).
+    mx = MAX_REPLICAS
     if 'scanner' in agent_specs:
         return 'scanner', mx
     for name in sorted(agent_specs):
@@ -538,18 +538,23 @@ def scanner_autoscale_lane(cfg, agent_specs):
             return name, mx
     return None, 0
 
-def autoscale_lanes(cfg, agent_specs):
+def autoscale_lane(cfg, agent_specs):
     review = cfg.get('review') if isinstance(cfg.get('review'), dict) else {}
     reviewers = review.get('reviewers') if isinstance(review.get('reviewers'), dict) else {}
     auto = reviewers.get('autoscale') if isinstance(reviewers.get('autoscale'), dict) else {}
-    if not auto.get('enabled'):
-        return set()
-    listed = review.get('reviewer_agents') if isinstance(review.get('reviewer_agents'), list) else []
-    lanes = {str(n).strip() for n in listed} | {str(auto.get('agent') or '').strip()}
-    if not listed:
-        lanes |= {n for n, spec in agent_specs.items()
-                  if isinstance(spec, dict) and spec.get('enabled', True) is not False and review_keyword(n, spec)}
-    return {n for n in lanes if n in agent_specs}
+    # #21682: no gate on `enabled` and the cap is always MaxAgentReplicas.
+    mx = MAX_REPLICAS
+    lane = str(auto.get('agent') or '').strip()
+    if lane:
+        return (lane if lane in agent_specs else None), mx
+    for name in sorted(agent_specs):
+        spec = agent_specs[name]
+        if isinstance(spec, dict) and spec.get('enabled', True) is not False and str(spec.get('role') or '').strip().lower() == 'reviewer':
+            return name, mx
+    for name in review.get('reviewer_agents') or []:
+        if name in agent_specs:
+            return name, mx
+    return None, 0
 
 def head_slug(s):
     out, dash = [], False
@@ -613,20 +618,16 @@ if isinstance(agents, dict):
     agent_specs = dict(agents)
 elif isinstance(agents, list):
     agent_specs = {a['name']: a for a in agents if isinstance(a, dict) and 'name' in a}
-lanes = autoscale_lanes(cfg, agent_specs)
+lane, lane_max = autoscale_lane(cfg, agent_specs)
+autoscale_max = {}
+if lane:
+    autoscale_max[lane] = lane_max
 scanner_lane, scanner_max = scanner_autoscale_lane(cfg, agent_specs)
+if scanner_lane and scanner_lane not in autoscale_max:
+    autoscale_max[scanner_lane] = scanner_max
 for name, spec in agent_specs.items():
     names.add(name)
-    # A raised `max` must land on a name provisioned here, so every reviewer
-    # lane gets the full replica cap (see the reviewer autoscale note above);
-    # the scanner lane gets its own configured cap (#21236).
-    if name in lanes:
-        cap = MAX_REPLICAS
-    elif scanner_lane and name == scanner_lane:
-        cap = scanner_max
-    else:
-        cap = 0
-    names.update(replica_names(name, spec, cap))
+    names.update(replica_names(name, spec, autoscale_max.get(name, 0)))
     names.update(head_names(name, spec))
 
 # Also check pack YAML when an ACMM level is in force
@@ -927,7 +928,7 @@ sys.exit(0 if isinstance(d, dict) and isinstance(d.get("project"), dict) else 1)
 # hive_ghe_git_host echoes this hive's configured GitHub host when it is NOT
 # public github.com (i.e. a GitHub Enterprise instance such as github.ibm.com),
 # and nothing at all otherwise. Derived the same way the Go binary's
-# GitHubConfig.HostLabel() derives it (pkg/config/forge_config.go): prefer
+# GitHubConfig.HostLabel() derives it (pkg/config/config.go): prefer
 # github.base_url, fall back to the host portion of github.api_url, strip the
 # scheme and a trailing /api/v3.
 #
@@ -962,7 +963,7 @@ if host and host.lower() != 'api.github.com' and host.lower() != 'github.com':
 
 # hive_git_bot_identity echoes the git identity every agent commits as, as a
 # single "name<TAB>email" line, derived from the SAME config the Go binary uses
-# for Config.EffectiveAIAuthor() (pkg/config/forge_config.go):
+# for Config.EffectiveAIAuthor() (pkg/config/config.go):
 #
 #   1. project.ai_author, when set — the operator's explicit choice, always wins.
 #   2. else, unless github.app_authored_prs is false, the App bot
@@ -2200,58 +2201,6 @@ BASHRC
     AGENT_NAMES=$(hive_collect_agent_names "$HIVE_CONFIG" 2>/dev/null) || true
   fi
 
-  # The hub-resident Spektacular executor launches its stage CLI as its own
-  # UID (hive-<identity>) rather than as dev (#10054): dev can read the GitHub
-  # App key and is exempt from the :443 redirect. Allocate that UID in the same
-  # map (so the proxy attributes its traffic) but keep it out of the per-agent
-  # loop below: its workspace stays dev-owned and is shared per stage.
-  SPEK_EXECUTOR_IDENTITY=""
-  if [ -f "$HIVE_CONFIG" ]; then
-    SPEK_EXECUTOR_IDENTITY=$(HIVE_CONFIG="$HIVE_CONFIG" python3 -c "
-import os, re, yaml
-with open(os.environ['HIVE_CONFIG']) as f:
-    cfg = yaml.safe_load(f) or {}
-spek = ((cfg.get('runs') or {}).get('spektacular') or {})
-hub = spek.get('hub_executor') or {}
-if spek.get('enabled') and hub.get('enabled') is not False:
-    ident = str(hub.get('identity') or '').strip() or 'hive-spek'
-    if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,25}', ident):
-        print(ident)
-" 2>/dev/null) || SPEK_EXECUTOR_IDENTITY=""
-  fi
-  SPEK_EXECUTOR_PROVISION=false
-  if [ -n "$SPEK_EXECUTOR_IDENTITY" ] \
-     && ! printf '%s\n' "$AGENT_NAMES" | grep -qxF "$SPEK_EXECUTOR_IDENTITY"; then
-    AGENT_NAMES=$(printf '%s\n%s\n' "$AGENT_NAMES" "$SPEK_EXECUTOR_IDENTITY" | sed '/^$/d')
-    SPEK_EXECUTOR_PROVISION=true
-  fi
-
-  # The one-shot reviewer turns (Let hive decide, grounded chat) run through
-  # the Claude CLI when the hive has no reviewer endpoint
-  # (governor.reviewer_backend: auto or claude-cli). That CLI runs as its own
-  # UID (hive-<identity>), never as dev, the same way and for the same reason
-  # as the Spektacular hub executor above, and like it gets no workspace or
-  # token group. The identity is fixed (dashboard.ReviewerTurnIdentity).
-  # Skipped when governor.reviewer_backend is http, which never runs it, and
-  # on a hive with no agents, which has no UID isolation to join (the CLI then
-  # runs as dev, as every agent CLI there does).
-  REVIEWER_TURN_IDENTITY="hive-turn"
-  REVIEWER_TURN_PROVISION=false
-  _reviewer_backend=""
-  if [ -f "$HIVE_CONFIG" ]; then
-    _reviewer_backend=$(HIVE_CONFIG="$HIVE_CONFIG" python3 -c "
-import os, yaml
-with open(os.environ['HIVE_CONFIG']) as f:
-    cfg = yaml.safe_load(f) or {}
-print(str((cfg.get('governor') or {}).get('reviewer_backend') or '').strip().lower())
-" 2>/dev/null) || _reviewer_backend=""
-  fi
-  if [ -n "$AGENT_NAMES" ] && [ "$_reviewer_backend" != "http" ] \
-     && ! printf '%s\n' "$AGENT_NAMES" | grep -qxF "$REVIEWER_TURN_IDENTITY"; then
-    AGENT_NAMES=$(printf '%s\n%s\n' "$AGENT_NAMES" "$REVIEWER_TURN_IDENTITY" | sed '/^$/d')
-    REVIEWER_TURN_PROVISION=true
-  fi
-
   # Pre-cleanup: remove stale workspace artifacts from agent dirs.
   # Runs in BACKGROUND to avoid blocking startup — on slow CephFS with many
   # dirs, sequential rm -rf can exceed the startup probe timeout (10 min),
@@ -2296,26 +2245,14 @@ print(str((cfg.get('governor') or {}).get('reviewer_backend') or '').strip().low
       echo "[entrypoint] WARN: Failed to build UID map"
       AGENT_UID_LINES=""
     fi
-    if [ "$SPEK_EXECUTOR_PROVISION" = "true" ]; then
-      SPEK_EXECUTOR_UID=$(printf '%s\n' "$AGENT_UID_LINES" | awk -F '\t' -v n="$SPEK_EXECUTOR_IDENTITY" '$1 == n { print $2 }')
-      AGENT_UID_LINES=$(printf '%s\n' "$AGENT_UID_LINES" | awk -F '\t' -v n="$SPEK_EXECUTOR_IDENTITY" '$1 != n')
-      if [ -n "$SPEK_EXECUTOR_UID" ]; then
-        hive_ensure_agent_user "$SPEK_EXECUTOR_IDENTITY" "$SPEK_EXECUTOR_UID"
-        echo "[entrypoint] Spektacular hub executor user: hive-${SPEK_EXECUTOR_IDENTITY} (UID ${SPEK_EXECUTOR_UID})"
-      fi
-    fi
-    if [ "$REVIEWER_TURN_PROVISION" = "true" ]; then
-      REVIEWER_TURN_UID=$(printf '%s\n' "$AGENT_UID_LINES" | awk -F '\t' -v n="$REVIEWER_TURN_IDENTITY" '$1 == n { print $2 }')
-      AGENT_UID_LINES=$(printf '%s\n' "$AGENT_UID_LINES" | awk -F '\t' -v n="$REVIEWER_TURN_IDENTITY" '$1 != n')
-      if [ -n "$REVIEWER_TURN_UID" ]; then
-        hive_ensure_agent_user "$REVIEWER_TURN_IDENTITY" "$REVIEWER_TURN_UID"
-        echo "[entrypoint] Reviewer turn CLI user: hive-${REVIEWER_TURN_IDENTITY} (UID ${REVIEWER_TURN_UID})"
-      fi
-    fi
     export AGENT_UID_LINES
     printf '%s\n' "$AGENT_UID_LINES" | while IFS="$(printf '\t')" read -r agent_name AGENT_UID; do
       [ -z "$agent_name" ] && continue
       [ -n "$AGENT_UID" ] || continue
+      if hive_agent_name_reserved "$agent_name"; then
+        echo "[entrypoint] ERROR: agent name ${agent_name} is reserved (hive-${agent_name} is a system user or group); not provisioning it, rename the agent"
+        continue
+      fi
       hive_ensure_agent_user "$agent_name" "$AGENT_UID"
       mkdir -p "/data/agents/${agent_name}"
       hive_reown_agent_paths_if_needed "$agent_name" "$AGENT_UID"

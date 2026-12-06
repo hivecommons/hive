@@ -367,6 +367,14 @@ type LabelsConfig struct {
 	// guard, an owner-only delegated decision). Defaults to
 	// DefaultDecisionNeededLabel. Blank or `hold` keeps the default.
 	DecisionNeeded string `yaml:"decision_needed,omitempty"`
+	// PriorityOrder ranks human-filed issues inside the actionable tier
+	// (tier 0: any HIVE_ACTIONABLE_PRIORITY_LABELS label), highest priority
+	// first; issues carrying none of these labels follow, oldest first
+	// (hivecommons/hive#21461). Absent uses
+	// github.DefaultActionablePriorityOrder (priority/critical-urgent, then
+	// priority/important-soon); an explicit empty list turns the ordering
+	// off. It does not admit issues to tier 0 on its own.
+	PriorityOrder []string `yaml:"priority_order,omitempty"`
 }
 
 // Default hive gate label names (hivecommons/hive#18468); they match

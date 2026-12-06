@@ -14,6 +14,7 @@ project:
     - repo-two
   ai_author: your-bot-user               # Login agents author as. Leave unset on App-authenticated hives (the App bot is used). Never a maintainer's own login: Hive treats this account as itself and ignores its /hive commands.
   primary_repo: repo-one                 # Main repo for priority routing
+  # plain_text_agent_footer: true       # Omit emoji from agent attribution footers (default: false)
   # agent_issue_decision_policy: resolve # resolve (default) lets Hive-authored issues stay actionable for non-risk engineering choices; escalate parks every --needs-decision request
   # Optional: host-local directory holding one checkout per repo, as
   # <checkouts_dir>/<repo name>. Supplies the repo root Hive reads AGENTS.md
@@ -708,12 +709,27 @@ governor:
   #   agents:
   #     planner: T2                       # Capability tier: T1, T2, or T3
   #     ci-maintainer: T1
+  #   fallback_ladder:                    # Tried in order before stranding an agent when no probed provider has headroom
+  #     - backend: opencode
+  #       model: ""                       # Empty clears the agent's model override
+  #   fallback_hold_s: 3600               # Minimum time on the ladder, and since the own backend was last seen exhausted, before restore
+  #                                       # A hive restart forgets the ladder move: the agent stays on the target until changed by hand
+  #   auth_failover:                      # Validated at boot; does not switch any agent yet
+  #     enabled: false
+  #     grace_s: 600
+  #     recovery_cooldown_s: 1800
+  #     agents:
+  #       planner:                        # Must be a configured agent
+  #         - backend: opencode           # Must differ from the agent's configured backend
 
   labels:
     automerge: lgtm                     # Label applied by merger queue; default is lgtm
     # exempt: [do-not-merge]             # Labels that hide issues/PRs from agent queues
     # ready_for_review: ready-for-review # Gate label the hive applies instead of `hold` when its PR waits on review (#18468)
     # decision_needed: decision-needed   # Gate label the hive applies instead of `hold` when it needs a human decision
+    # priority_order:                   # Rank human-filed actionable issues by these labels, highest first, then oldest first (#21461); [] = off
+    #   - priority/critical-urgent
+    #   - priority/important-soon
     stage:                              # Hive-owned stage/NN-* pipeline labels (docs/labels-and-control-signals.md)
       enabled: true                     # One stage label per open issue/PR, plus author/* and the stage/stalled marker
       # stalled:                        # stage/stalled = "no activity"; never applied while the item waits on the hive (#12534)
@@ -1301,6 +1317,7 @@ dashboard:
   #   idle_ttl_hours: 72                # close after this idle time (env HIVE_SESSIONS_IDLE_TTL_HOURS)
   #   workspace_repo: org/repo          # shared checkout sessions open in; default project.org/primary_repo (env HIVE_SESSIONS_WORKSPACE_REPO)
   #   autostart: true                   # answer the CLI's startup screens (first-run notice, folder trust) so the first request runs unattended; never permission prompts or sign-in (env HIVE_SESSIONS_AUTOSTART)
+  #   publish: false                    # let the hive publish a session's work on the person's behalf (issues in the session's own workspace repo, push of its own hive-session/<id> branch); off by default; the session never holds a hive credential (env HIVE_SESSIONS_PUBLISH)
   # stage_tracker:
   #   cache_ttl_s: 300                    # Hive activity monitor payload cache; default = governor.eval_interval_s
   # theme: hive                         # Built-in theme id from /api/themes (for example hive, hive-dark, hive-light, star-wars, dungeons-and-dragons, star-trek, cyberpunk, terminal, solarized-dark, nord, sandstone); or custom
@@ -1640,7 +1657,7 @@ data:
   #   delete_pause_ms: 200            # ... for this long (0 = no throttling)
   #   size_guard_check_minutes: 15
   #   size_guard_cooldown_minutes: 60
-  #   capacity_bytes: 0               # 0 reads the CephFS quota, then statfs
+  #   capacity_bytes: 0               # 0 reads CephFS quota, then statfs (not on bind-mounted subdirectories; set this to enable the byte guard)
   #   extra_cache_dirs: []
   #   extra_tmp_dirs: []
   #   extra_protected_paths: []

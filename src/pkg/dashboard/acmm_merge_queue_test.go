@@ -316,7 +316,8 @@ func TestACMMMergeQueueCredit_NilGuards(t *testing.T) {
 const acmmOrgMergeQueueGolden = "## ACMM Gap: Merge queue\n\n" +
 	"**Level:** L6 Autonomous\n" +
 	"**Category:** autonomy\n" +
-	"**Criterion ID:** `acmm:merge-queue`\n\n" +
+	"**Criterion ID:** `acmm:merge-queue`\n" +
+	"**For another tool:** Merge-queue configuration for GitHub Actions or Prow Tide; the hive does not read it.\n\n" +
 	"### What's needed\n\n" +
 	"This repository is missing one of the following files or directories:\n\n" +
 	"- `.github/workflows/merge-queue.yml`\n" +

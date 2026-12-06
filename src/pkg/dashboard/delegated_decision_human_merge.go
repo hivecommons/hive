@@ -50,13 +50,17 @@ func delegatedHumanMergeOptions(in delegatedecision.Input, number int, mergerRol
 	mergeNow.Consequence = "merges " + ref + " now via hive's identity, attributed to you"
 	queue := decisionOption(decisionActionQueueMerge, decisionQueueMergeLabel, mergerRole, decisionWhyMergerRole)
 	queue.Consequence = "records your approval; hive merges " + ref + " on its next merge pass once CI is green and the head has soaked"
-	direction := decisionOption(decisionActionDirection, "Send back for a new commit", in.HiveAuthored, "The hive did not open this PR, so it cannot carry a direction to its author; leave a changes-requested review on GitHub")
+	direction := decisionOption(decisionActionDirection, "Send back for a new commit", in.HiveAuthored, decisionWhyNoDirectionCarrier)
 	closeSup := decisionOption(decisionActionCloseSuperseded, "Close as superseded", true, "")
 	return []StageTrackerDecisionOption{queue, mergeNow, direction, closeSup}
 }
 
 // decisionWhyMergerRole is the plain reason a merge button is greyed.
 const decisionWhyMergerRole = "merger role required"
+
+// decisionWhyNoDirectionCarrier is why send back is greyed on a PR the
+// hive cannot direct.
+const decisionWhyNoDirectionCarrier = "The hive did not open this PR, so it cannot carry a direction to its author; leave a changes-requested review on GitHub"
 
 // delegatedHumanMergeGated reports whether a 090 PR is held by a gate — an
 // open sentinel alert or a hold-class label (hivecommons/hive#17327). The

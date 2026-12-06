@@ -140,6 +140,34 @@ func TestRepoItemDecisionQueueMergeOnHivePRRecordsApprovalWithoutReview(t *testi
 	}
 }
 
+// TestRepoItemDecisionQueueMergeRefusesHumanMergePathPR
+// (hivecommons/hive#21803): queue-merge on a PR that changes an
+// auto_merge.human_merge_paths file answers 409 and records nothing, because
+// the sweep would skip it forever behind a "hive merges it" note. A PR that
+// touches no such path queues as before, and merge-now stays available.
+func TestRepoItemDecisionQueueMergeRefusesHumanMergePathPR(t *testing.T) {
+	mock := &repoItemDecisionMock{prLabels: []string{"stage/090-ready-for-human-merge", "needs-owner-merge"}, prFiles: []string{".github/workflows/build.yml"}}
+	srv := newRepoItemDecisionServer(t, mock)
+	srv.deps.Config.AutoMerge.HumanMergePaths = map[string][]string{"testorg/testrepo": {".github/workflows/**"}}
+
+	w := postRepoItemDecisionAs(t, srv, 8, "writer", "merger", `{"decision":"queue-merge","type":"pr"}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("queue-merge on a human-merge-path PR: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "merge-now") || strings.Contains(w.Body.String(), "queued-for-merge") {
+		t.Fatalf("refusal must point at merge-now: %s", w.Body.String())
+	}
+	if len(mock.reviews) != 0 || len(mock.comments) != 0 || len(mock.added) != 0 || len(mock.merges) != 0 {
+		t.Fatalf("nothing may be posted, labelled or merged: reviews=%v comments=%q added=%v merges=%v", mock.reviews, mock.comments, mock.added, mock.merges)
+	}
+
+	mock.prFiles = []string{"README.md"}
+	w = postRepoItemDecisionAs(t, srv, 8, "writer", "merger", `{"decision":"queue-merge","type":"pr"}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "queued-for-merge") {
+		t.Fatalf("queue-merge off the human-merge paths: code=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
 // TestRepoItemDecisionMergeDecisionsGuard: both merge answers need the
 // merger or owner role on top of write access, apply to PRs only, and
 // refuse the operator's own PR.

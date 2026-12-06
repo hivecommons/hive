@@ -173,6 +173,10 @@ func (s *Server) applyPack(level int, forceGovernor bool) (*ApplyPackResult, err
 			tombstoned = append(tombstoned, pa.Name)
 			continue
 		}
+		if err := config.ValidateAgentNameNotReserved(pa.Name); err != nil {
+			s.logger.Error("skipping pack agent with a reserved name", "agent", pa.Name, "error", err)
+			continue
+		}
 		hiveGateway := s.hiveGatewayBackend(hiveBackends, pa.Name, roster)
 		if existing, exists := s.deps.Config.Agents[pa.Name]; exists {
 			changed := false

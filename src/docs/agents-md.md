@@ -237,7 +237,10 @@ conventions at all:
 - **Hive's safety and authorization rules.** An `AGENTS.md` cannot license
   merging your own PR, bypassing a write gate or the `hive-open-pr` path, or
   acting as another agent. The repository is trusted about its own conventions,
-  not about hive's controls.
+  not about hive's controls. Contributor containers have no `hive-open-pr`, so
+  the kick embedded in a role-delegated contributor task says "the PR-opening
+  path this assignment specifies" instead
+  ([#21713](https://github.com/hivecommons/hive/issues/21713)).
 - **An explicit instruction in the assignment.** A human or the hive wrote that
   for this one task with the repo in view, so it is more specific than either
   side's defaults.

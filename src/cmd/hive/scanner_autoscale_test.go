@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
+	"io"
+	"log/slog"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/review/autoscale"
 )
 
@@ -148,5 +152,41 @@ func TestScannerDemandKeysNil(t *testing.T) {
 	got, covered := scannerDemandKeys(nil)
 	if got != nil || covered != 0 {
 		t.Fatalf("nil actionable = %v, %d; want nil, 0", got, covered)
+	}
+}
+
+func TestScannerAutoscaleBoostSelection(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := &config.Config{}
+	cfg.Agents = map[string]config.AgentConfig{
+		"scanner": {Role: "scanner", Enabled: true},
+		"fixer":   {Role: "fixer", Enabled: true},
+	}
+	for _, tc := range []struct {
+		name     string
+		selector string
+		want     int
+	}{
+		{"selected", "scanner", 2},
+		{"not selected", "fixer", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gov := governor.New(cfg.Governor, cfg.Agents, logger)
+			if _, err := gov.StartBoost(time.Hour, []string{tc.selector}, true, "tester"); err != nil {
+				t.Fatal(err)
+			}
+			runtime := &scannerAutoscaleRuntime{lane: autoscale.Lane{Name: "scanner"}}
+			active, target := 0, 0
+			obs := autoscale.Observation{
+				Now:                 time.Now(),
+				Reviewers:           []autoscale.Reviewer{{Name: "scanner", Index: 1}},
+				ProviderHeadroomPct: -1,
+			}
+			runtime.apply(context.Background(), cfg, scannerTestBand(3), "scanner", true, obs, &active,
+				func(n int) error { target = n; return nil }, nil, gov, logger)
+			if target != tc.want {
+				t.Fatalf("setActive target = %d, want %d", target, tc.want)
+			}
+		})
 	}
 }

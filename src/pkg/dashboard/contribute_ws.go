@@ -682,6 +682,8 @@ type WSMessage struct {
 	StandbyLane string `json:"standby_lane,omitempty"`
 	StandbyTier string `json:"standby_tier,omitempty"`
 	Prompt      string `json:"prompt,omitempty"`
+	// PlainTextAgentFooter is the assigning hub's setting for this task.
+	PlainTextAgentFooter bool `json:"plain_text_agent_footer,omitempty"`
 	// Requirements carries the hub-derived task-side capability requirements
 	// used by #2547 routing. Additive and advisory: older relays ignore it, and
 	// enforcement already happened server-side before assignment.
@@ -3213,7 +3215,10 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 
 	if allowed, floor := h.checkEffortAllowed(msg.CLIBackend, msg.ReasoningEffort); !allowed {
 		reason := fmt.Sprintf("Reasoning effort %q is below this hive's floor (%s)", msg.ReasoningEffort, floor)
-		if msg.ReasoningEffort == "" {
+		// "default" is the relay saying no effort was set and the backend
+		// runs at its own default (#21723): for the floor that is a missing
+		// effort, not an unrecognised level.
+		if msg.ReasoningEffort == "" || strings.EqualFold(strings.TrimSpace(msg.ReasoningEffort), "default") {
 			reason = fmt.Sprintf("No reasoning effort specified — this hive requires at least %q", floor)
 		} else if _, known := config.ReasoningEffortMeetsFloor(msg.CLIBackend, msg.ReasoningEffort, floor); !known {
 			reason = fmt.Sprintf("Reasoning effort %q is not recognised for backend %q — this hive requires at least %q", msg.ReasoningEffort, msg.CLIBackend, floor)
@@ -5507,7 +5512,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			// relay cannot use either to keep an issue hot: wording a failure
 			// as quota or as a push hold takes the sender out of the queue or
 			// the repository, and the issue still waits its ten minutes.
-			failureKind := NormalizeTaskFailureKind(msg.FailureKind)
+			failureKind := recordedTaskFailureKind(msg)
 			s.contributor.mu.Lock()
 			s.contributor.lastFailure = &ContributorFailure{
 				TaskID:    msg.TaskID,

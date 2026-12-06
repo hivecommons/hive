@@ -138,6 +138,8 @@ type DashboardConfig struct {
 	StageTracker DashboardStageTrackerConfig `yaml:"stage_tracker,omitempty" json:"stage_tracker,omitempty"`
 	// Sessions configures the interactive Sessions terminals (default off).
 	Sessions DashboardSessionsConfig `yaml:"sessions,omitempty" json:"sessions,omitempty"`
+	// EffectiveModels is the minimum sample before a model is ranked (#21606).
+	EffectiveModels DashboardEffectiveModelsConfig `yaml:"effective_models,omitempty" json:"effective_models,omitempty"`
 	// AttributeLabelActions posts one comment, kept up to date under a
 	// hidden marker, on an issue or PR whose labels the dashboard changed
 	// for a person (hold added/released, triage accepted, needs-human or

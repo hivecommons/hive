@@ -32,6 +32,7 @@ const unknownProviderHeadroom = -1
 var reviewerAutoscaler = &reviewerAutoscaleRuntime{prober: autoscale.NewProber()}
 
 type reviewerAutoscaleRuntime struct {
+	replicaIdentity
 	mu       sync.Mutex
 	ctrl     *autoscale.Controller
 	prober   *autoscale.Prober
@@ -170,12 +171,17 @@ func (r *reviewerAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, 
 		obs.WaitingKeys = append(obs.WaitingKeys, w.Key())
 	}
 
+	if gov != nil {
+		boost := gov.GetState().Boost
+		obs.BoostToMax = boost != nil && boost.AutoscaleMax && obs.Now.Before(boost.ExpiresAt) && gov.BoostSelects(agent)
+	}
+
 	d := r.ctrl.Observe(obs)
 	switch d.Action {
 	case autoscale.ActionHold:
-		logger.Debug(d.String(), "agent", agent)
+		logger.Debug(d.String(), append([]any{"agent", agent}, excludedAttrs(obs)...)...)
 	case autoscale.ActionBlocked:
-		logger.Info(d.String(), "agent", agent, "backlog", len(obs.WaitingKeys))
+		logger.Info(d.String(), append([]any{"agent", agent, "backlog", len(obs.WaitingKeys)}, excludedAttrs(obs)...)...)
 	case autoscale.ActionDrain, autoscale.ActionUndrain:
 		logger.Info(d.String(), "agent", agent)
 	case autoscale.ActionScaleUp, autoscale.ActionRetire:
@@ -186,7 +192,7 @@ func (r *reviewerAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, 
 		}
 		r.reconcile(ctx, cfg, agentMgr, gov, logger)
 	}
-	r.status = r.ctrl.Status()
+	r.status = r.withIdentityStatus(r.ctrl.Status(), cfg)
 }
 
 // warnNotScaling logs, once per reason, that autoscale is switched on but
@@ -251,7 +257,11 @@ func (r *reviewerAutoscaleRuntime) reconcile(ctx context.Context, cfg *config.Co
 	enabled := cfg.EnabledAgents()
 	for _, added := range agentMgr.ReconcileAgents(withResearchAgents(enabled)) {
 		if ac, ok := cfg.Agents[added]; ok && !ac.OnDemand {
-			if err := agentMgr.Start(ctx, added); err != nil {
+			err := agentMgr.Start(ctx, added)
+			if r.noteReplicaStart("reviewer", added, err, logger) {
+				continue
+			}
+			if err != nil {
 				logger.Warn("reviewer autoscale: failed to start reviewer", "agent", added, "error", err)
 			}
 		}
@@ -275,4 +285,14 @@ func lowestProviderHeadroom(resp rotation.HeadroomResponse) float64 {
 		}
 	}
 	return lowest
+}
+
+// excludedAttrs adds the #21427 PR-covered count to a decision log only when
+// it is non-zero, so the reviewer lane's log shape is untouched and a scanner
+// operator can see why the demand signal was smaller than the candidate list.
+func excludedAttrs(obs autoscale.Observation) []any {
+	if obs.ExcludedPREvidence <= 0 {
+		return nil
+	}
+	return []any{"covered_by_prs", obs.ExcludedPREvidence}
 }

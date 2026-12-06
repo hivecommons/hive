@@ -988,7 +988,8 @@
       }
       html += '<a class="avatar-menu-item" href="https://github.com/hivecommons/hive/releases" target="_blank" rel="noopener noreferrer">Changelog / release notes ↗</a>';
       html += '<div class="avatar-menu-divider"></div>';
-      html += '<div class="oc-version-actions">' + upgradeActionHTML + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyVersionHashFromMenu">Copy SHA</button><button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyVersionFromMenu">Copy version details</button></div>';
+      const restart = typeof versionRestartHTML === 'function' ? versionRestartHTML(window._versionRestart, window._hiveRole) : { button: '', note: '' };
+      html += '<div class="oc-version-actions">' + upgradeActionHTML + restart.button + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyVersionHashFromMenu">Copy SHA</button><button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyVersionFromMenu">Copy version details</button></div>' + restart.note;
       return html;
     }
 
@@ -1259,6 +1260,7 @@
         positionVersionMenu();
         const first = menu.querySelector('button, a, [tabindex]:not([tabindex="-1"])');
         if (first) first.focus();
+        if (typeof versionRestartRefresh === 'function') versionRestartRefresh();
       }
     }
 

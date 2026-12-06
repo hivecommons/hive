@@ -383,6 +383,9 @@ type HeartbeatPayload struct {
 	FreshAgentStats              bool                            `json:"fresh_agent_stats,omitempty"`
 	Compliance                   *HeartbeatCompliance            `json:"compliance,omitempty"`
 	Evidence                     *HeartbeatEvidence              `json:"evidence,omitempty"`
+	// Improve is the optional Betty improvement summary; absent from older
+	// spokes and from hives whose loop is off.
+	Improve *HeartbeatImprove `json:"improve,omitempty"`
 	// SelfExperimentsOptIn is local consent; absent or false means opted out.
 	SelfExperimentsOptIn bool `json:"self_experiments_opt_in,omitempty"`
 	// Activity is the optional bounded activity digest (#15861/#15951).

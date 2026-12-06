@@ -210,6 +210,11 @@ func (h *ContributeWSHub) writingGuideSection() string {
 	return h.server.deps.Config.Project.WritingGuideSection()
 }
 
+func (h *ContributeWSHub) plainTextAgentFooter() bool {
+	return h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil &&
+		h.server.deps.Config.Project.PlainTextAgentFooter
+}
+
 // taskIDSegment is the per-item component of a task id. For GitHub-backed work
 // it is the decimal issue number, which keeps the id exactly the shape it has
 // always had; for a string-keyed source it is the native external id, so two

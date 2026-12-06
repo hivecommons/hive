@@ -86,23 +86,41 @@ func WorkspaceDir(root, agent string, unixNano int64) string {
 
 // LatestTranscript returns the newest persisted transcript for agent under
 // the workspace root, by file modification time, or ok=false when the agent
-// has no run with a transcript yet.
+// has no run with a transcript yet. A transcript retained after its workspace
+// was torn down (RetainTranscript) counts too.
 func LatestTranscript(root, agent string) (path string, ok bool) {
 	slug := AgentSlug(agent)
 	matches, err := filepath.Glob(filepath.Join(root, slug+"-*", filepath.FromSlash(TranscriptRelPath)))
-	if err != nil || len(matches) == 0 {
+	if err != nil {
+		return "", false
+	}
+	// Torn-down workspaces leave their transcript under <root>/.hive-transcripts.
+	// A malformed pattern simply yields no retained candidates.
+	retained, _ := filepath.Glob(filepath.Join(RetainedTranscriptDir(root), slug+"-*.log"))
+	if len(matches) == 0 && len(retained) == 0 {
 		return "", false
 	}
 	type cand struct {
 		path string
 		mod  int64
 	}
-	cands := make([]cand, 0, len(matches))
+	cands := make([]cand, 0, len(matches)+len(retained))
 	for _, m := range matches {
 		// "deps-*" also matches "deps-quality-<ts>": only a purely numeric
 		// suffix is one of THIS agent's kick directories.
 		dir := filepath.Base(filepath.Dir(filepath.Dir(m)))
 		if _, err := strconv.ParseInt(strings.TrimPrefix(dir, slug+"-"), 10, 64); err != nil {
+			continue
+		}
+		st, err := os.Stat(m)
+		if err != nil || st.IsDir() {
+			continue
+		}
+		cands = append(cands, cand{m, st.ModTime().UnixNano()})
+	}
+	for _, m := range retained {
+		base := strings.TrimSuffix(filepath.Base(m), ".log")
+		if _, err := strconv.ParseInt(strings.TrimPrefix(base, slug+"-"), 10, 64); err != nil {
 			continue
 		}
 		st, err := os.Stat(m)

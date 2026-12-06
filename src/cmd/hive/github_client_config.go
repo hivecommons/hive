@@ -120,6 +120,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Jira/Linear keys, so a branch named after a tracker item claims no
 	// GitHub issue by its number.
 	github.SetTrackerKeyPrefixes(b.trackerKeyPrefixes())
+	// Tier-0 issue order by priority label (governor.labels.priority_order,
+	// hivecommons/hive#21461): process-wide, nil keeps the default.
+	github.SetActionablePriorityOrder(b.cfg.Governor.Labels.PriorityOrder)
 	// Umbrella issues no automated claim may take and no claim stages
 	// (governor.claims.never_claim_labels, default `epic`).
 	client.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
@@ -222,6 +225,12 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// CI failures only while a trigger rule names ci.failed. Both hooks read
 	// b.cfg / b.agentMgr / b.gov when called, so boot order does not matter.
 	client.SetCIFailedHook(b.ciFailedTriggerWanted, b.emitCIFailedTrigger)
+
+	// Un-parking removes the configured already-done label; read live so a
+	// dashboard edit applies without a rebuild.
+	client.SetAlreadyDoneLabelFunc(func() string {
+		return b.cfg.Hub.ContributeAlreadyDoneLabelOrDefault()
+	})
 	// Hive-authored superseded PR auto-close (hivecommons/hive#14965):
 	// governor.auto_close_superseded gates it, the repo's ACMM level must
 	// allow own-PR closes.

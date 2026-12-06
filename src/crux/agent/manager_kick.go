@@ -163,7 +163,15 @@ func (m *Manager) SendKickWithSource(name string, message string, source string)
 	}
 
 	if m.agentSandboxEnabledLocked(agent) {
-		return m.startSandboxKickLocked(agent, message, trigger)
+		err := m.startSandboxKickLocked(agent, message, trigger)
+		if errors.Is(err, errSandboxAtCapacity) {
+			// At the hive-wide workspace cap: queue rather than let /data
+			// accumulate another sandbox tree (#21499). The queue pump starts
+			// this kick when a slot frees.
+			_, qerr := m.enqueueKickLocked(agent.Name, "", message)
+			return qerr
+		}
+		return err
 	}
 
 	if agent.State != StateRunning {

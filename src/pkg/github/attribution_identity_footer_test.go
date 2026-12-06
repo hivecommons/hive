@@ -34,6 +34,24 @@ func TestParseAttributionTrailerWithIdentityFooter(t *testing.T) {
 	}
 }
 
+func TestIdentityFooterAttributionEquivalence(t *testing.T) {
+	legacy := contributorAttributionBody + "\n<!-- hive:origin hive=h at=2026-12-01T00:00:00Z -->"
+	plain := strings.Replace(legacy, "🐝 **Hive Agent**", "**Hive Agent**", 1)
+	want, ok := ParseAttributionTrailer(legacy)
+	if !ok {
+		t.Fatal("legacy footer did not preserve attribution")
+	}
+	got, ok := ParseAttributionTrailer(plain)
+	if !ok || got != want {
+		t.Fatalf("plain footer attribution = %+v, %v; want %+v", got, ok, want)
+	}
+	pr := &gh.PullRequest{Number: gh.Ptr(10480), Body: gh.Ptr(plain)}
+	prs := collectAttributedPRsFromList("hivecommons/hive", []*gh.PullRequest{pr})
+	if len(prs) != 1 || !prs[0].HiveAttributed || prs[0].HiveBackend != "codex" || prs[0].HiveModel != "gpt-6-astra" {
+		t.Fatalf("attributed PRs = %+v", prs)
+	}
+}
+
 func TestParseAttributionTrailerDoesNotScanPastOrdinaryContent(t *testing.T) {
 	for _, body := range []string{
 		contributorAttributionBody + "\nMore prose",
