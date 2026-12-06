@@ -284,6 +284,27 @@ func TestProjectProfileFailsOnUnreadableClaudeConfiguration(t *testing.T) {
 	}
 }
 
+func TestProjectProfileUsesOneLowercaseInstanceForEverySpelling(t *testing.T) {
+	base := NewProfileStore(t.TempDir())
+	if err := base.Save(&ProfileSet{Profiles: []Profile{{Name: "Acme", Hub: "wss://acme.example/contribute"}}}); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(base.dir, "instances", "acme")
+	for _, name := range []string{"Acme", "ACME", "acme"} {
+		dir, err := base.ProjectProfile(name)
+		if err != nil || dir != want {
+			t.Fatalf("ProjectProfile(%q) = %q, %v; want %q", name, dir, err, want)
+		}
+	}
+	got, err := NewProfileStore(want).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Active != "Acme" || len(got.Profiles) != 1 || got.Profiles[0].Name != "Acme" {
+		t.Fatalf("projected profile = %q %#v, want the canonical Acme profile", got.Active, got.Profiles)
+	}
+}
+
 func TestProjectProfileRejectsDirectoryAliases(t *testing.T) {
 	for _, name := range []string{".", ".."} {
 		t.Run(name, func(t *testing.T) {

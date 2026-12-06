@@ -776,7 +776,7 @@ func newHivesInstanceCommand(env *commandEnv) *cobra.Command {
 	return &cobra.Command{
 		Use:   "instance <name>",
 		Short: "Project one hive profile into an isolated relay config",
-		Long: "Create or refresh ~/.config/hive/instances/<name> with only that profile's " +
+		Long: "Create or refresh ~/.config/hive/instances/<name, lowercased> with only that profile's " +
 			"credentials, backend and model. Use it with 'just contribute-hive-instance <name>' " +
 			"to run a concurrent relay without sharing Hive selection or relay state.",
 		Args: argsExact(1),
