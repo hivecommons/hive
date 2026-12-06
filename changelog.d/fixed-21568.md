@@ -1,0 +1,1 @@
+- Include the hub's heartbeat verification public key in self-hosted hive setup snippets.
