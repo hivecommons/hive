@@ -1,0 +1,1 @@
+- Dashboard approvals whose external GitHub reporting times out after the native approval is recorded no longer log a warning that the fleet self-report files as a repeated unclassified error.
