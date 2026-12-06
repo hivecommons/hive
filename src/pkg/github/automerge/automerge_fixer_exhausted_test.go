@@ -7,6 +7,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/issueclaim"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -234,5 +235,69 @@ func TestFixerExhaustedRetryPassSkipsIssueGetWhenStoreHasTarget(t *testing.T) {
 	o.observeSelf(hiveFixingPR(90, "ccc", "stage/070-fixing"), contributorLaneReasonChangesRequested)
 	if got := o.api.issueGets[12]; got != 0 {
 		t.Fatalf("retry pass read issue 12 %d times, want 0", got)
+	}
+}
+
+// hivecommons/hive#21806: a green, reviewed hive PR whose reviewer asked a
+// person to decide was closed as superseded after "6 attempts" although the
+// fixer had nothing left to fix. A head waiting on a human decision parks
+// at 085 for the answer: no re-author marker, no close note, no close.
+func TestFixerExhaustedHivePRAwaitingDecisionIsNotReauthored(t *testing.T) {
+	o, done, status := fixerExhaustedHarness(t)
+	defer done()
+	decision := ContributorLaneVerdict{Configured: true, Verdict: "requires_human", HumanSummaries: []string{"a maintainer should decide whether to update src/deploy/entrypoint.sh as proposed"}}
+	o.e.contributorLaneVerdict = func(string, int, string) ContributorLaneVerdict { return decision }
+	setStagePRTruth(12)
+
+	status[90] = review.FixDispatchStatus{Attempts: 6, Reason: review.FixDispatchExcludedAttemptsExhausted}
+	o.observeSelf(hiveFixingPR(90, "ccc", "stage/070-fixing"), contributorLaneReasonChangesRequested)
+	rec, _ := o.e.stageStoreOrShared().Get(stageKey("acme", "widget", 90))
+	if rec.Stage != stagelabels.NeedsDecision || rec.Reauthored() {
+		t.Fatalf("decision-waiting PR = %s (%q) reauthored=%v, want 085 and not re-authored", rec.Stage, rec.Reason, rec.Reauthored())
+	}
+	if _, ok := stagelabels.ParseFixerExhausted(rec.Reason); ok {
+		t.Fatalf("decision-waiting PR counted as the fixer giving up: %q", rec.Reason)
+	}
+	if len(o.adopt.prEdits) != 0 {
+		t.Fatalf("decision-waiting PR edited: %q", o.adopt.prEdits)
+	}
+	if added := o.addedLabels(); slices.Contains(added, stagelabels.LabelReauthored) || slices.Contains(added, "hive/superseded") {
+		t.Fatalf("decision-waiting PR labelled for re-author: %q", added)
+	}
+	for _, c := range o.api.comments {
+		if strings.HasPrefix(c, reauthorMarker) {
+			t.Fatalf("decision-waiting PR got a re-author note:\n%s", c)
+		}
+	}
+}
+
+// hivecommons/hive#21806: the fresh PR was never opened because another
+// worker held the issue's claim. While a live claim stands on the issue the
+// exhausted PR is not closed as superseded; it parks for a person instead.
+func TestFixerExhaustedHivePRLeftOpenWhileIssueClaimed(t *testing.T) {
+	o, done, status := fixerExhaustedHarness(t)
+	defer done()
+	setStagePRTruth(12)
+	now := o.clock.at
+	o.adopt.mu.Lock()
+	o.adopt.issueComments = map[int][]map[string]any{12: {{
+		"id":         int64(4242),
+		"body":       issueclaim.CommentBody("scanner-2", now.Add(-time.Minute), now.Add(time.Hour)),
+		"created_at": now.Add(-time.Minute).Format(time.RFC3339),
+		"user":       map[string]any{"login": "hive[bot]"},
+	}}}
+	o.adopt.mu.Unlock()
+
+	status[90] = review.FixDispatchStatus{Attempts: 6, Reason: review.FixDispatchExcludedAttemptsExhausted}
+	o.observeSelf(hiveFixingPR(90, "ccc", "stage/070-fixing"), contributorLaneReasonChangesRequested)
+	rec, _ := o.e.stageStoreOrShared().Get(stageKey("acme", "widget", 90))
+	if rec.Reauthored() || rec.Stage != stagelabels.NeedsDecision {
+		t.Fatalf("claimed issue = %s (%q) reauthored=%v, want 085 and not re-authored", rec.Stage, rec.Reason, rec.Reauthored())
+	}
+	if len(o.adopt.prEdits) != 0 {
+		t.Fatalf("PR closed while the issue is claimed elsewhere: %q", o.adopt.prEdits)
+	}
+	if added := o.addedLabels(); slices.Contains(added, stagelabels.LabelReauthored) {
+		t.Fatalf("re-author marker added while the issue is claimed: %q", added)
 	}
 }

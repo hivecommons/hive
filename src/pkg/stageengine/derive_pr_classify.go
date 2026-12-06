@@ -661,6 +661,34 @@ func PreserveNormalizedFixingStage(_ stagelabels.Record, _ bool, obs stageObserv
 	return stageVerdict{Stage: FixingStage(obs), Rank: stageRankOwned, Reason: stagelabels.LaneReasonChangesRequested}, true
 }
 
+// AwaitingHumanDecision reports whether the head is waiting on a person's
+// decision rather than on anything a fixer can push: the reviewer's raw
+// verdict on it is requires_human (or a decision request) that no trusted
+// human has answered or approved on this head, or a maintainer put the
+// legacy `needs-decision` label on it. Such a PR must not be treated as the
+// fixer giving up: it is neither re-authored nor closed, it waits at 085
+// for the answer (hivecommons/hive#21806). The raw verdict is read, not the
+// normalized one: NormalizeReviewVerdict may route a requires_human verdict
+// with concrete prose to the fixer, but once the fixer is done the open
+// question is still the person's.
+func AwaitingHumanDecision(o stageObservation) bool {
+	if HasLabelFold(o.Labels, "needs-decision") {
+		return true
+	}
+	d := o.Detail
+	if !d.VerdictKnown || d.Verdict.Approved || d.Verdict.DecisionAnswered {
+		return false
+	}
+	if !d.Verdict.DecisionRequested && strings.ToLower(strings.TrimSpace(d.Verdict.Verdict)) != "requires_human" {
+		return false
+	}
+	head := strings.TrimSpace(o.HeadSHA)
+	if head != "" && (strings.TrimSpace(d.HumanChangeRequestHead) == head || strings.TrimSpace(d.HumanApprovalHead) == head) {
+		return false
+	}
+	return true
+}
+
 // PreserveStageOnStaleDecisionAnswer keeps a PR parked at 085 when the only
 // thing pulling it back to its fixing stage is a trusted human's answered
 // decision on a head that has not moved since, and no fixer will act on

@@ -317,6 +317,11 @@ type PRPassFacts struct {
 	// stagelabels.FixerExhaustedReason(n) so a person decides instead of
 	// the row claiming "Fixing" with nobody on it (hivecommons/hive#15744).
 	FixerExhausted int
+	// AwaitingDecision is set when the fixer is exhausted but the head is
+	// only waiting on a person's decision (AwaitingHumanDecision): the PR
+	// reads 085 with StageReasonVerdictRequiresHuman instead of counting as
+	// the fixer giving up, and is never re-authored (hivecommons/hive#21806).
+	AwaitingDecision bool
 	// Reauthoring is the issue the hive is re-authoring this PR for after
 	// its fixer gave up: the PR is closed as superseded and a fresh hive
 	// PR opens for that issue from the current base, so the PR stays on

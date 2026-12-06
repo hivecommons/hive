@@ -10,6 +10,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/issueclaim"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
@@ -40,6 +41,11 @@ type reauthorTarget struct {
 	// set), 0 when this would be the first; -1 when only the label says
 	// so and the store has no record of which PR.
 	PriorPR int
+	// ClaimedBy is who holds a live claim on Issue (hive:claim marker),
+	// "" when nobody does. A held claim means the hive's next kick cannot
+	// open the fresh PR, so the old PR is left open rather than closed as
+	// superseded with no replacement (hivecommons/hive#21806).
+	ClaimedBy string
 }
 
 // reauthorRecord is what a pass that re-authored a PR writes on the store
@@ -50,7 +56,9 @@ type reauthorRecord struct {
 }
 
 // eligible reports whether the PR is re-authored automatically now.
-func (t reauthorTarget) eligible() bool { return t.Issue > 0 && t.PriorPR == 0 }
+func (t reauthorTarget) eligible() bool {
+	return t.Issue > 0 && t.PriorPR == 0 && t.ClaimedBy == ""
+}
 
 // hiveOwnPR reports whether obs is a PR the hive App itself opened — the
 // only PR the hive re-authors on its own.
@@ -91,7 +99,35 @@ func (c *Engine) autoReauthorTarget(ctx context.Context, store *stagelabels.Stor
 			return t
 		}
 	}
+	t.ClaimedBy = c.reauthorIssueClaimHolder(ctx, obs, t.Issue)
 	return t
+}
+
+// reauthorIssueClaimHolder returns who holds a live claim on the issue the
+// fresh PR would be for, "" when it is free. Closing the old PR as
+// superseded is only right when the replacement can actually be opened:
+// a claim another worker holds refuses the hive's PR-open request, and the
+// issue would be left with no PR at all (hivecommons/hive#21806). An
+// unreadable comment list is treated as held: the old PR stays open and the
+// next pass asks again.
+func (c *Engine) reauthorIssueClaimHolder(ctx context.Context, obs stageObservation, issue int) string {
+	comments, err := c.listIssueComments(ctx, obs.Owner, obs.Repo, issue)
+	if err != nil {
+		c.warn("stage labels: re-author issue claims unreadable; leaving the exhausted PR open", "repo", obs.Display, "pr", obs.Number, "issue", issue, "error", err)
+		return "unknown"
+	}
+	bodies := make([]string, 0, len(comments))
+	for _, cm := range comments {
+		if cm != nil {
+			bodies = append(bodies, cm.GetBody())
+		}
+	}
+	claim, ok := issueclaim.Latest(bodies, issueclaim.DefaultTTL)
+	if !ok || !claim.Live(c.now()) {
+		return ""
+	}
+	c.info("stage labels: re-author issue is claimed; leaving the exhausted PR open", "repo", obs.Display, "pr", obs.Number, "issue", issue, "holder", claim.Identity)
+	return claim.Identity
 }
 
 // reauthorExhaustedHivePR closes the hive's exhausted PR as superseded so

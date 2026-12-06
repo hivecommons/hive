@@ -1209,12 +1209,22 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				// as not planned) instead of the row reading "Fixing"
 				// with nobody on it for hours (#15308).
 				var target reauthorTarget
+				awaitingDecision := stageengine.AwaitingHumanDecision(obs)
 				if prev, ok := store.Get(key); ok && prev.Reauthored() {
 					target = reauthorTarget{Issue: prev.ReauthorIssue}
-				} else {
+				} else if !awaitingDecision {
 					target = c.autoReauthorTarget(ctx, store, obs)
 				}
-				if target.eligible() && policy.Adoption && !obs.Merged {
+				if awaitingDecision && target.Issue == 0 {
+					// The head is waiting on a person's decision, not on a
+					// fix (hivecommons/hive#21806): the fixer having nothing
+					// left to push is not it giving up. Park at 085 for the
+					// answer; never re-author or close green, reviewed work.
+					verdict.Stage = stagelabels.NeedsDecision
+					verdict.Rank = stageRankOwned
+					obs.Reason = stageReasonVerdictRequiresHuman
+					pass.AwaitingDecision = true
+				} else if target.eligible() && policy.Adoption && !obs.Merged {
 					n, noted, err := c.reauthorExhaustedHivePR(ctx, store, key, obs, fixer, target.Issue, now)
 					result.Comments += n
 					if err != nil && firstErr == nil {
