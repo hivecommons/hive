@@ -86,6 +86,11 @@ specific to that queue flow. A swarm `changes_requested` or `reject` verdict
 is not overridden by a human approval; the head must be fixed or merged
 manually.
 
+The dashboard's **Approve, let hive merge** (queue-merge) does not queue a PR
+that changes a path listed in `auto_merge.human_merge_paths` for its repo: the
+merge sweeps never merge such a PR, so the click answers 409 and points at
+**Merge as maintainer** instead ([#21803](https://github.com/hivecommons/hive/issues/21803)).
+
 For a PR whose closing claims were superseded by another merged PR, a trusted
 maintainer with repository write access can reply `/hive decision reject` or
 `/hive decision close superseded by #N`. Hive rechecks that the claimed issues
