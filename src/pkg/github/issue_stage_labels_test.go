@@ -1025,6 +1025,9 @@ func TestSyncIssueStageLabels_PRLinkRateLimitPausesSweepWithOneLine(t *testing.T
 	if n := strings.Count(out, "PR issue-link safeguard paused"); n != 1 {
 		t.Fatalf("summary lines = %d, want 1:\n%s", n, out)
 	}
+	if !strings.Contains(out, "reason=\"GitHub search rate limit\"") {
+		t.Fatalf("rate-limit reason missing from summary:\n%s", out)
+	}
 }
 
 func TestSyncIssueStageLabels_PRLinkDNSFailureRetriesNextSweep(t *testing.T) {
@@ -1060,7 +1063,9 @@ func TestSyncIssueStageLabels_PRLinkDNSFailureRetriesNextSweep(t *testing.T) {
 	if attempts != 1 {
 		t.Fatalf("DNS lookup attempts = %d, want 1", attempts)
 	}
-	if strings.Contains(buf.String(), "safeguard failed") || !strings.Contains(buf.String(), "skipped_pairs=2") {
+	if strings.Contains(buf.String(), "safeguard failed") ||
+		!strings.Contains(buf.String(), "reason=\"DNS lookup failure\"") ||
+		!strings.Contains(buf.String(), "skipped_pairs=2") {
 		t.Fatalf("unexpected DNS failure log: %s", buf.String())
 	}
 	failDNS = false
