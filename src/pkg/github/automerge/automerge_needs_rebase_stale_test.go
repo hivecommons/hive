@@ -70,6 +70,11 @@ func TestConflictReasonHoldsAtDispatch(t *testing.T) {
 		{"still conflicting", "conflicting", pr("aaa", "dirty"), true, true},
 		{"label on a clean rebased head", "label:needs-rebase", pr("aaa", "clean", "needs-rebase"), false, true},
 		{"label gone", "label:needs-rebase", pr("aaa", "clean"), false, true},
+		{"not-mergeable still dirty", "not-mergeable", pr("aaa", "dirty"), true, true},
+		{"not-mergeable still behind", "not-mergeable", pr("aaa", "behind"), true, true},
+		{"not-mergeable state unknown", "not-mergeable", pr("aaa", "unknown"), true, true},
+		{"not-mergeable cleared", "not-mergeable", pr("aaa", "clean"), false, true},
+		{"conflicting state unknown", "conflicting", pr("aaa", "unknown"), true, true},
 		{"head moved", "conflicting", pr("bbb", "dirty"), false, true},
 		{"not a conflict reason", "check-failing:unit", pr("aaa", "clean"), false, false},
 	} {

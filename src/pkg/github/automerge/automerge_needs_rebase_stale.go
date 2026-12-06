@@ -7,6 +7,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
 // needsRebaseLabelHolds reports whether pr's needs-rebase label still speaks
@@ -82,9 +83,22 @@ func ConflictReasonHolds(reason, queuedHead string, pr *gh.PullRequest) (holds, 
 		return false, true
 	}
 	switch contributorLaneConflictReason(pr) {
-	case "conflicting", "label:needs-rebase":
+	case "conflicting", "label:needs-rebase", prstage.StageReasonMergeableUnknown:
+		// An unknown state is GitHub still computing: keep the fix rather
+		// than drop it on a read that cannot yet say the conflict cleared.
 		return true, true
-	default:
-		return false, true
 	}
+	if strings.TrimSpace(reason) == "not-mergeable" {
+		// "not-mergeable" is the self-satisfy verdict: mergeable=false or a
+		// dirty/behind/unknown state. contributorLaneConflictReason never
+		// returns it, so judge it directly.
+		if m := pr.Mergeable; m != nil && !*m {
+			return true, true
+		}
+		switch strings.ToLower(strings.TrimSpace(pr.GetMergeableState())) {
+		case "dirty", "conflicting", "behind", "unknown":
+			return true, true
+		}
+	}
+	return false, true
 }
