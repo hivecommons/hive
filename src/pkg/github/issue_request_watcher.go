@@ -2051,6 +2051,23 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	title = logscrub.ScrubString(title)
 	body = logscrub.ScrubString(body)
 
+	// Per-repo path ignore list (#21574): a finding whose ONLY evidence is
+	// out-of-scope paths is not filed. Checked before the dedupe lookup so a
+	// suppressed finding costs no API call and never becomes a twin a later
+	// legitimate finding folds into. A finding citing no files, or any single
+	// in-scope file, is filed exactly as before.
+	if refs := issueFileRefSet(title + "\n" + body); len(refs) > 0 {
+		paths := make([]string, 0, len(refs))
+		for p := range refs {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		if c.AllRepoPathsIgnored(repo, paths) {
+			return CreateIssueResult{}, permanentIssueRequestErrorf(
+				"every path this finding cites is on the repo's ignore_paths list (out of scope for this hive): %s", summarizePaths(paths))
+		}
+	}
+
 	// Idempotency: list recent open issues and reuse an exact-title match.
 	// Issues.ListByRepo is strongly consistent (unlike the Search API, whose
 	// index can lag minutes on GHE — useless against a 10s retry loop). The
