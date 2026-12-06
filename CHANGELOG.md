@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.459.0)
+
+### Added
+
+- Sessions: a new dashboard route, `POST /api/sessions/{id}/publish-request`, files the RFC and child issues a session handed over in `.hive/outbound`, for the session creator, behind the same checks as the publish route (#21786).
+
 ## 2026-12-06 (v5.458.1)
 
 ### Changed
