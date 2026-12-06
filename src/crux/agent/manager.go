@@ -1094,9 +1094,7 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 	}
 
 	if err := m.ensureAgentIdentityForStart(ctx, name, agent); err != nil {
-		if agent.Config.ReplicaIndex > 1 {
-			m.replicaIdentityPending.Store(name, struct{}{})
-		}
+		m.markReplicaIdentityPending(name, agent)
 		return err
 	}
 

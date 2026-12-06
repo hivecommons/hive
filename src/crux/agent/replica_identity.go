@@ -67,11 +67,20 @@ func (m *Manager) replicaIdentityProvisionableLocked(agent *AgentProcess, name s
 	if m.uidMap == nil || replicaIdentityPresent(m.uidMap.LookupByName(name), name) {
 		return false
 	}
-	probe := *agent
-	probe.UID = m.uidMap.LookupByName(name)
-	return m.agentIdentityRequired(&probe) &&
+	// A fresh value, not a copy of *agent: AgentProcess holds a sync.RWMutex.
+	// agentIdentityRequired reads only Name and UID.
+	probe := &AgentProcess{Name: agent.Name, UID: m.uidMap.LookupByName(name)}
+	return m.agentIdentityRequired(probe) &&
 		agentIdentityNameRe.MatchString(name) &&
 		!slices.Contains(agentIdentityReservedNames, name)
+}
+
+// markReplicaIdentityPending records that a replica's runtime identity
+// provisioning failed, so ReplicaIdentityLaunchPending stays accurate.
+func (m *Manager) markReplicaIdentityPending(name string, agent *AgentProcess) {
+	if agent.Config.ReplicaIndex > 1 {
+		m.replicaIdentityPending.Store(name, struct{}{})
+	}
 }
 
 func replicaIdentityPresent(uid int, name string) bool {
