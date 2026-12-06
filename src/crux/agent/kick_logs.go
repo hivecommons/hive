@@ -187,6 +187,13 @@ func (m *Manager) archiveKickLogBytesLocked(agent *AgentProcess, reason string) 
 		return m.captureScrollbackForAgent(agent)
 	})
 	if err != nil {
+		// The session can already be gone by the time a restart archives it
+		// (the agent exited or was killed); capture-pane then exits 1. That
+		// is an expected race with nothing to capture, not a failure.
+		if !m.tmuxSessionExistsForAgent(agent) {
+			m.logger.Debug("kick log archive: tmux session already gone", "name", agent.Name, "reason", reason, "error", err)
+			return 0
+		}
 		m.logger.Warn("kick log archive: capture failed", "name", agent.Name, "reason", reason, "error", err)
 		return 0
 	}

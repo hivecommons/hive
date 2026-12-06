@@ -7,6 +7,7 @@ package agent
 // dashboard endpoints sit on.
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -176,6 +177,24 @@ func TestArchiveKickLogLocked_CaptureErrorIsNonFatal(t *testing.T) {
 	termSeams(m).captureFullLog = func(*AgentProcess) (string, error) { return "", fmt.Errorf("boom") }
 	if m.archiveKickLogLocked(agent, "restart") {
 		t.Fatal("archived despite capture error")
+	}
+}
+
+// A capture failure caused by the session already being gone is expected and
+// must not log at WARN (it would be reported as a self-report error).
+func TestArchiveKickLogLocked_MissingSessionDoesNotWarn(t *testing.T) {
+	m, agent, _ := kickLogTestManager(t, "")
+	var buf bytes.Buffer
+	m.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	termSeams(m).captureFullLog = func(*AgentProcess) (string, error) { return "", fmt.Errorf("exit status 1") }
+	orig := tmuxSessionExists
+	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return false }
+	defer func() { tmuxSessionExists = orig }()
+	if m.archiveKickLogLocked(agent, "restart") {
+		t.Fatal("archived despite capture error")
+	}
+	if strings.Contains(buf.String(), "level=WARN") {
+		t.Errorf("logged WARN for a missing session: %s", buf.String())
 	}
 }
 
