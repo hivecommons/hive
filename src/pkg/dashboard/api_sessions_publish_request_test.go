@@ -15,7 +15,7 @@ import (
 // request a session handed over, behind the same boundary as the publish route.
 
 // publishRequestRuntime wraps the fake runtime with the optional reader. It
-// parses raw bytes with the real strict parser, as the real reader does.
+// decodes raw bytes strictly (unknown fields refused), as the real reader does.
 type publishRequestRuntime struct {
 	*fakeSessionRuntime
 	files map[string][]byte
