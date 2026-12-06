@@ -143,11 +143,9 @@ func forkPRAutomationPolicyFunc(cfg *config.Config) func() automerge.ForkPRAutom
 		}
 		p := cfg.AutoMerge.ForkPRs
 		return automerge.ForkPRAutomationPolicy{
-			OKToTestEnabled:  p.OKToTest.IsEnabled(),
-			OKToTestMinAge:   p.OKToTest.EffectiveMinAge(),
-			OKToTestRepos:    p.OKToTest.RepoSet(),
-			RehomeEnabled:    p.Rehome.IsEnabled(),
-			RehomeMaxPerPass: p.Rehome.EffectiveMaxPerPass(),
+			OKToTestEnabled: p.OKToTest.IsEnabled(),
+			OKToTestMinAge:  p.OKToTest.EffectiveMinAge(),
+			OKToTestRepos:   p.OKToTest.RepoSet(),
 		}
 	}
 }

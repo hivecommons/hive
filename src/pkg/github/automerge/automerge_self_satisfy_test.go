@@ -258,6 +258,9 @@ func (a *selfSatisfyAPI) server(t *testing.T) *httptest.Server {
 			}
 			_ = json.NewEncoder(w).Encode(spec.detailJSON())
 			return
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/rules/branches/"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+			return
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/branches/"):
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"name":      strings.TrimPrefix(path, "/repos/acme/widget/branches/"),

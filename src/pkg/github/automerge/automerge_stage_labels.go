@@ -2047,7 +2047,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					fixerStage = stagelabels.AdoptedByHive
 				}
 			}
-			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() && humanDecisionBlocker(obs, prevRec.Reason) {
+			if !verdict.Terminal && fixerStage != stagelabels.None && verdict.Stage == fixerStage && fixerKnown && fixer.Exhausted() && hiveFixedPR(obs, pass) && humanDecisionBlocker(obs, prevRec.Reason) {
 				// The fixer's spent attempts on a PR whose blocker is a
 				// person's decision do not count (hivecommons/hive#21806):
 				// it had nothing to fix, so the PR is neither re-authored

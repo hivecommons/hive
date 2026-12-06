@@ -1206,9 +1206,8 @@ type ForkPRAutomationConfig struct {
 	// OKToTest releases Prow's presubmits on a non-draft, non-held fork PR
 	// by applying the `ok-to-test` label once per head SHA.
 	OKToTest ForkOKToTestConfig `yaml:"ok_to_test,omitempty" json:"ok_to_test,omitempty"`
-	// Rehome re-homes a fork PR whose only failing check is the structural
-	// fork-head refusal of `native-queue-policy` onto a same-repository
-	// branch, preserving the contributor's commits and sign-off.
+	// Rehome is accepted for v5 configs and has no effect: v6 never
+	// re-homes a fork PR into the base repository (supersedeAdoptedPR).
 	Rehome ForkRehomeConfig `yaml:"rehome,omitempty" json:"rehome,omitempty"`
 }
 
