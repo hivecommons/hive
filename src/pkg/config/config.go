@@ -1974,10 +1974,21 @@ type GovernorConfig struct {
 	// train stalled on the queued rows' chips and the dashboard writes one
 	// activity-log warning per hour (default DefaultMergeTrainStallWarnS;
 	// explicit zero disables warnings; hivecommons/hive#15395).
-	MergeTrainStallWarnS       int  `yaml:"merge_train_stall_warn_s,omitempty"`
-	mergeTrainStallWarnSet     bool `yaml:"-" json:"-"`
-	ConserveIntervalMultiplier int  `yaml:"conserve_interval_multiplier,omitempty"`
-	OptionalSweepEveryNCycles  int  `yaml:"optional_sweep_every_n_cycles,omitempty"`
+	MergeTrainStallWarnS   int  `yaml:"merge_train_stall_warn_s,omitempty"`
+	mergeTrainStallWarnSet bool `yaml:"-" json:"-"`
+	// MergeGateSelfSatisfyEnabled is the kill switch for the Prow merge-gate
+	// self-satisfaction pass (P0-1): nil means on, false disables it
+	// everywhere.
+	MergeGateSelfSatisfyEnabled *bool `yaml:"merge_gate_self_satisfy_enabled,omitempty" json:"merge_gate_self_satisfy_enabled,omitempty"`
+	// MergeGateSelfSatisfySoak is how long a PR (and its current head) must
+	// have existed before the pass may apply `lgtm`+`approved`. nil means
+	// DefaultMergeGateSelfSatisfySoak; 0 explicitly disables the pass.
+	MergeGateSelfSatisfySoak *time.Duration `yaml:"merge_gate_self_satisfy_soak,omitempty" json:"merge_gate_self_satisfy_soak,omitempty"`
+	// MergeGateSelfSatisfyMaxPerPass caps how many PRs one sweep pass
+	// labels. 0 or unset means DefaultMergeGateSelfSatisfyMaxPerPass.
+	MergeGateSelfSatisfyMaxPerPass int `yaml:"merge_gate_self_satisfy_max_per_pass,omitempty" json:"merge_gate_self_satisfy_max_per_pass,omitempty"`
+	ConserveIntervalMultiplier     int `yaml:"conserve_interval_multiplier,omitempty"`
+	OptionalSweepEveryNCycles      int `yaml:"optional_sweep_every_n_cycles,omitempty"`
 	// ExplainMode is the hive-wide default explain mode for agents that leave
 	// their own explain_mode unset. "" means "no hive default configured", in
 	// which case ExplainModeEnvVar is consulted and then off — see
@@ -6111,6 +6122,39 @@ func (c *Config) MergeTrainStallWarn() time.Duration {
 		return time.Duration(c.Governor.MergeTrainStallWarnS) * time.Second
 	}
 	return DefaultMergeTrainStallWarnS * time.Second
+}
+
+// DefaultMergeGateSelfSatisfySoak is how long a PR and its head must exist
+// before the Prow merge-gate self-satisfaction pass may label it.
+const DefaultMergeGateSelfSatisfySoak = 15 * time.Minute
+
+// DefaultMergeGateSelfSatisfyMaxPerPass caps the PRs one pass labels.
+const DefaultMergeGateSelfSatisfyMaxPerPass = 3
+
+// MergeGateSelfSatisfy returns the effective Prow merge-gate
+// self-satisfaction policy: whether the pass runs, its soak and its per-pass
+// cap. The pass defaults ON; an explicit
+// governor.merge_gate_self_satisfy_enabled: false or a soak of 0 disables it.
+func (c *Config) MergeGateSelfSatisfy() (enabled bool, soak time.Duration, maxPerPass int) {
+	soak = DefaultMergeGateSelfSatisfySoak
+	maxPerPass = DefaultMergeGateSelfSatisfyMaxPerPass
+	if c == nil {
+		return false, soak, maxPerPass
+	}
+	enabled = true
+	if c.Governor.MergeGateSelfSatisfyEnabled != nil {
+		enabled = *c.Governor.MergeGateSelfSatisfyEnabled
+	}
+	if c.Governor.MergeGateSelfSatisfySoak != nil {
+		soak = *c.Governor.MergeGateSelfSatisfySoak
+	}
+	if c.Governor.MergeGateSelfSatisfyMaxPerPass > 0 {
+		maxPerPass = c.Governor.MergeGateSelfSatisfyMaxPerPass
+	}
+	if soak <= 0 {
+		enabled = false
+	}
+	return enabled, soak, maxPerPass
 }
 
 type DashboardIssueBandsConfig struct {
