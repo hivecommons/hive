@@ -718,3 +718,16 @@ func TestSweepOrphanedClaudeTmp(t *testing.T) {
 		t.Errorf("real .claude.json must survive the sweep: %v", err)
 	}
 }
+
+func TestSetupInteractiveHome_PrecreatesOpencodeLogDir(t *testing.T) {
+	withSharedAgentHome(t)
+	m := interactiveHomeTestManager(t)
+	ap := &AgentProcess{Name: "scanner", UID: 1001, Config: config.AgentConfig{Backend: "opencode"}}
+
+	m.setupInteractiveHome(ap, "opencode")
+
+	logDir := filepath.Join(agentXDGDataHome(interactiveHomePath("scanner")), opencodeLogDataRel)
+	if info, err := os.Stat(logDir); err != nil || !info.IsDir() {
+		t.Fatalf("opencode log dir not pre-created at %s: %v", logDir, err)
+	}
+}
