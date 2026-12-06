@@ -331,7 +331,13 @@ func (c *Controller) observe(obs Observation) Decision {
 	min, max := c.cfg.EffectiveMin(), c.cfg.EffectiveMax()
 
 	behind := c.behind(serving, obs.DwellThreshold)
-	idle := c.backlog == 0 && obs.InFlight < active
+	// Idle: not behind, a replica is free, and one fewer could still hold the
+	// backlog. A lane with a steady trickle never reaches zero (#21804).
+	spare := serving - 1
+	if spare < 0 {
+		spare = 0
+	}
+	idle := !behind && obs.InFlight < active && c.backlog <= c.cfg.EffectiveTargetBacklog()*spare
 	if behind {
 		c.upStreak++
 		c.downStreak = 0
@@ -341,6 +347,17 @@ func (c *Controller) observe(obs Observation) Decision {
 	} else {
 		c.upStreak = 0
 		c.downStreak = 0
+	}
+	// Lowering max below the serving count drains the surplus one replica per
+	// cooldown, whatever the backlog (#21804).
+	if serving > max && !obs.Now.Before(c.lastAction.Add(c.cfg.EffectiveCooldown())) {
+		if name, ok := c.highestActive(obs.Reviewers); ok {
+			c.draining[name] = true
+			c.downStreak = 0
+			c.lastAction = obs.Now
+			c.target = serving - 1
+			return Decision{Action: ActionDrain, From: serving, To: serving - 1, Agent: name, Reason: fmt.Sprintf("above max %d", max)}
+		}
 	}
 	if obs.BoostToMax {
 		c.downStreak = 0

@@ -516,3 +516,46 @@ func TestReviewerLaneUnchangedWithScannerLaneConfigured(t *testing.T) {
 		t.Fatalf("reviewer status = %+v", st)
 	}
 }
+
+func TestLoweredMaxDrainsSurplusDespiteBacklog(t *testing.T) {
+	c := New(testCfg(), "reviewer")
+	rs := reviewers(3)
+	drive(c, 0, 1, rs, 1, nil)
+	lowered := testCfg()
+	lowered.Max = 1
+	c.Reconfigure(lowered, "reviewer")
+	d := drive(c, 10, 1, rs, 1, nil)
+	if d.Action != ActionDrain || d.Agent != "reviewer-3" || d.Reason != "above max 1" {
+		t.Fatalf("first drain: %+v", d)
+	}
+	d = drive(c, 11, 1, rs, 1, nil)
+	if d.Action != ActionRetire || d.Agent != "reviewer-3" {
+		t.Fatalf("retire: %+v", d)
+	}
+	// Cooldown holds the next drain until it elapses.
+	d = drive(c, 12, 1, rs[:2], 1, nil)
+	if d.Action != ActionHold {
+		t.Fatalf("cooldown: %+v", d)
+	}
+	d = drive(c, 20, 1, rs[:2], 1, nil)
+	if d.Action != ActionDrain || d.Agent != "reviewer-2" {
+		t.Fatalf("second drain: %+v", d)
+	}
+}
+
+func TestScaleDownWithSmallBacklogWhenNotBehind(t *testing.T) {
+	c := New(testCfg(), "reviewer")
+	// backlog 2 <= target 2 * (3-1): the other replicas can hold it.
+	d := drive(c, 0, 3, reviewers(3), 2, nil)
+	if d.Action != ActionDrain || d.Agent != "reviewer-3" {
+		t.Fatalf("drain: %+v", d)
+	}
+}
+
+func TestNoScaleDownWhenBacklogExceedsRemainingCapacity(t *testing.T) {
+	c := New(testCfg(), "reviewer")
+	// backlog 5 > 2 * (3-1) but not behind (<= 2*3): hold.
+	if d := drive(c, 0, 10, reviewers(3), 5, nil); d.Action != ActionHold {
+		t.Fatalf("got %+v", d)
+	}
+}
