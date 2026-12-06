@@ -629,6 +629,8 @@ func (s *Server) handleKnowledgeCreate(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusConflict
 		case errors.Is(err, knowledge.ErrReadOnlyLayer):
 			status = http.StatusBadRequest
+		case errors.Is(err, knowledge.ErrReservedChannel):
+			status = http.StatusBadRequest
 		}
 		jsonError(w, err.Error(), status)
 		return
