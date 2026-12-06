@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v6.92.0)
+
+### Added
+
+- Owners get a **Restart hive** button beside Upgrade on the Version panel, with a confirm dialog and the host's result; where a restart is not possible it is disabled with the reason and the command to run (#21692).
+- The opt-in session publish action (`POST /api/sessions/{id}/publish`) takes `"push": true` to have the hive push the session's own `hive-session/<id>` branch to its workspace repository with one fixed, non-force refspec, from a private repository of the hive's own and with a short-lived token that never reaches the session (#21732).
+
+### Fixed
+
+- Lowering `scanner.autoscale.max` (or `review.reviewers.autoscale.max`) now drains surplus replicas, and a lane with a small steady backlog scales down instead of waiting for zero.
+
 ## 2026-12-06 (v6.91.1)
 
 ### Fixed

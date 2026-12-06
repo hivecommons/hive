@@ -1,1 +1,0 @@
-- Lowering `scanner.autoscale.max` (or `review.reviewers.autoscale.max`) now drains surplus replicas, and a lane with a small steady backlog scales down instead of waiting for zero.
