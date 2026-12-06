@@ -1,0 +1,1 @@
+- Runs a contributor's own AI account refused (spend limit, not logged in) are now recorded as `environment` failures even when the relay sends no failure kind, and no longer count against the model in Operations "Most effective models" or the run-stats `failure_rate` ([#21751](https://github.com/hivecommons/hive/issues/21751)).
