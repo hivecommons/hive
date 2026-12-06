@@ -516,7 +516,7 @@ Inside an **agent** session (set by the hive, never by the operator): ISSUES_ONL
 
 ## Meetings (Quorum)
 
-Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive/issues/18284)). Each variable overrides the matching `meetings.*` key in `hive.yaml`; with `meetings.enabled` off nothing starts. The default consent notice is: "Hive has joined to take notes and help with research. It records this meeting's transcript. Type 'hive leave' to remove it." Other `QUORUM_*` variables set on hive (the contract's numeric limits, for example `QUORUM_CHAT_MAX_CHARS`) pass through to the Quorum child unchanged.
+Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive/issues/18284)). Each variable overrides the matching `meetings.*` key in `hive.yaml`; with `meetings.enabled` off nothing starts. The default consent notice is: "Hive has joined to take notes and help with research. It records this meeting's transcript. Type 'hive leave' to remove it." Other `QUORUM_*` variables set on hive (the contract's numeric limits, for example `QUORUM_CHAT_MAX_CHARS`, and Quorum's audio settings, for example `QUORUM_NOISE_SUPPRESSION`; see [Discord](meetings.md#discord)) pass through to the Quorum child unchanged.
 
 | Variable | Required | Default | Purpose |
 |---|---:|---|---|
