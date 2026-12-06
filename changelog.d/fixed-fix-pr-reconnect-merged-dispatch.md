@@ -1,0 +1,1 @@
+- A fix-pr task the hub still books to a contributor now survives the relay's reconnect instead of being revoked mid-fix, and fix-pr dispatch checks the PR's state under one canonical `owner/name` key so a merged or closed PR is never handed out again (#21860, #21861).

@@ -170,6 +170,9 @@ func (h *ContributeWSHub) Reroute(req RerouteRequest) (RerouteOutcome, error) {
 			return RerouteOutcome{}, errors.New("@" + target + " is not online (or its relay cannot take fix-pr tasks) — " + RerouteNoneOnlineReason)
 		}
 	}
+	// One canonical owner/name key, so a bare configured name cannot queue
+	// the same PR twice or slip past the closed-PR check.
+	req.Repo = h.canonicalRepoKey(req.Repo)
 	item := fixqueue.Item{
 		Repo: req.Repo, Number: req.Number, HeadSHA: req.HeadSHA, Title: req.Title, URL: req.URL,
 		OpenedAt: req.OpenedAt, HumanChangesRequested: req.HumanChangesRequested,
