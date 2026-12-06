@@ -1141,18 +1141,19 @@ type ContributeWSHub struct {
 	// shape — shippable parts merged, remainder maintainer-gated, no open PR
 	// left to claim it, so no claim of any kind survives the next rescan).
 	// While a verdict is live the issue is withheld from the contribute OFFER
-	// pool (selectTask + ReadyQueue) for the long with-PR-cooldown window
-	// instead of cycling on the short no-PR ladder forever.
+	// pool (selectTask + ReadyQueue) until newer issue activity instead of
+	// cycling on the no-PR ladder forever. Typed verdicts such as blocked and
+	// needs_decision retain their own bounded suppression windows.
 	//
 	// Invalidation beats suppression: the verdict is VOID the moment the issue
 	// shows activity newer than the verdict (issue updated_at > RecordedAt),
 	// so a genuinely reopened issue — the maintainer answered, new commits or
-	// comments landed — is offered again immediately. When the issue's
-	// updated_at is unknown, the check fails OPEN (no suppression). The
-	// verdict is contributor-reported (weak evidence): it only ever suppresses
-	// offers — it never closes issues, never feeds trust/promotion, and never
-	// gates the hive agent pipeline. SEPARATE map from completedTasks for the
-	// same reason noPRStreaks is: the loop's signature is the completion entry
+	// comments landed — can be offered again after any regular cooldown.
+	// When the issue's updated_at is unknown, the check fails OPEN (no
+	// suppression). The verdict is contributor-reported (weak evidence): it only
+	// suppresses offers — it never closes issues, never feeds trust/promotion,
+	// and never gates the hive agent pipeline. SEPARATE from completedTasks
+	// for the same reason noPRStreaks is: the loop's signature is the completion entry
 	// EXPIRING before the next dispatch, so this must survive that sweep.
 	// Guarded by completedMu; persisted in the same PVC-backed ledger dir as
 	// the cooldowns so a pod restart does not forget the verdict.
