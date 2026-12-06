@@ -581,3 +581,16 @@ func TestNoScaleDownWhenBacklogExceedsRemainingCapacity(t *testing.T) {
 		t.Fatalf("got %+v", d)
 	}
 }
+
+func TestNoScaleDownWhileWaitingPRAgesTowardDwell(t *testing.T) {
+	c := New(testCfg(), "reviewer")
+	set := func(o *Observation) { o.DwellThreshold = 10 * time.Minute }
+	// backlog 1 fits the remaining replica, but the age signal is on and the
+	// PR is still waiting: no drain, and the controller stays idle-free.
+	if d := drive(c, 0, 6, reviewers(2), 1, set); d.Action != ActionHold {
+		t.Fatalf("got %+v", d)
+	}
+	if st := c.Status(); st.DownStreak != 0 {
+		t.Fatalf("down streak = %d, want 0", st.DownStreak)
+	}
+}
