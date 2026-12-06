@@ -408,7 +408,7 @@
       if (!b || b.unavailable) return '';
       if (b.active) {
         const end = b.expiresAt ? new Date(b.expiresAt) : null;
-        const endText = end && !isNaN(end) ? end.toLocaleString() : 'unknown';
+        const endText = end && !isNaN(end) ? formatDashboardDateTime(end, undefined, 'unknown') : 'unknown';
         const by = b.startedBy ? ` by ${escapeHtml(b.startedBy)}` : '';
         return `<div class="gov-boost gov-boost-active" role="status"><span>Boost active${by}: ends ${escapeHtml(endText)} · ${Number(b.issuesTaken) || 0} issues taken so far</span> <button type="button" class="hv-btn btn-danger btn-sm" data-action="stopGovernorBoost" ${govBoostBusy ? 'disabled' : ''}>Stop</button></div>`;
       }
