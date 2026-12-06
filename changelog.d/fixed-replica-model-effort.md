@@ -1,1 +1,0 @@
-- Changing the model or reasoning effort of an agent with replicas now applies to every replica and restarts the running ones (a replica with a model pin keeps its pinned model); the same change aimed at a replica through `/api/model` or `/api/effort` is refused with a message naming the base agent (#21721).
