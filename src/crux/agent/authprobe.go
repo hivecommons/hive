@@ -152,7 +152,7 @@ func (m *Manager) OmpAgentHomes() []string {
 	sort.Slice(refs, func(i, j int) bool { return refs[i].name < refs[j].name })
 	homes := []string{}
 	for _, r := range refs {
-		if h := AgentHome(r.name, r.uid, "omp"); h != "" && !containsPath(homes, h) {
+		if h := AgentHome(r.name, r.uid, "omp"); h != "" && !slices.Contains(homes, h) {
 			homes = append(homes, h)
 		}
 	}

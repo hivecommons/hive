@@ -1091,6 +1091,10 @@ type ContributeWSHub struct {
 	fixSched      *fixqueue.Scheduler
 	fixOwners     map[string]map[string]bool
 	fixDispatched func(*ContributorConnection, WSMessage)
+	// fixRecovery is the per-(contributor, PR) budget for requeueing
+	// stage-072 rework that lost its fix-queue delivery
+	// (contribute_fix_recover.go); guarded by fixQueueMu.
+	fixRecovery map[string]fixRecoveryState
 	// prOpenFn overrides the forge-cache lookup the fleet snapshot uses to
 	// drop merged/closed PRs from a contributor's rework; a test hook.
 	prOpenFn func(repo string, number int) (open, known bool)

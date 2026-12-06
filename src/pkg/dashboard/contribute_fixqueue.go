@@ -370,6 +370,7 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 			owners[user] = true
 		}
 	}
+	h.forgetFixRecoveryLocked(fixqueue.Key(full, number))
 	h.fixQueueMu.Unlock()
 	if sched == nil {
 		return
@@ -638,6 +639,11 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	// otherwise occupy the only slot forever: nothing dispatched, new work
 	// refused with fix_pr_in_flight. Put it back at the head of the queue.
 	h.releaseOrphanedFixes(user, sched)
+	// Open stage-072 rework that lost its delivery (hub restart, revoked
+	// dispatch, a relay that gave up earlier) goes back in the queue here,
+	// within its requeue budget, instead of waiting for the stage engine's
+	// re-nudge (hivecommons/hive#21890).
+	h.requeueLostRework(user, sched)
 	if !sched.Pending(user) {
 		return nil
 	}
@@ -698,8 +704,10 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 		}
 	}
 	if sched.CompleteDispatch(user, taskID) {
+		now := time.Now()
 		for _, pr := range prs {
 			h.forgetFixOwner(user, fixqueue.Key(pr.Repo, pr.Number))
+			h.holdFixRecovery(user, fixqueue.Key(pr.Repo, pr.Number), now)
 		}
 		// Refill the freed slot with the next queued fix.
 		if conns, online := h.liveConnectionsFor(user, time.Now()); online {
@@ -837,6 +845,7 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		if it.Attempts >= fixTaskMaxAttempts {
 			sched.RemoveFor(user, it.Repo, it.Number, fixRemoveRelayGaveUp)
 			h.forgetFixOwner(user, it.Key())
+			h.exhaustFixRecovery(user, it.Key(), it.HeadSHA, time.Now())
 			h.logger.Log(context.Background(), giveUpLevel, "[contribute-ws] fix-pr task failed; giving up on relay delivery", "username", user, "task", msg.TaskID, "pr", it.Key(), "attempts", it.Attempts, "reason", reason)
 			continue
 		}
