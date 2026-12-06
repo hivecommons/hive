@@ -213,11 +213,15 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 		EventDebounceS  *int    `json:"event_debounce_s"`
 		// PendingTTL is a Go duration; empty or "0" uses the default and a
 		// negative value disables expiry, exactly as the loader reads it.
-		PendingTTL                 *string `json:"pending_ttl"`
-		MaxRedispatch              *int    `json:"max_redispatch"`
-		HeadMaxRetries             *int    `json:"head_max_retries"`
-		OutOfScopeBacklogDisabled  *bool   `json:"out_of_scope_backlog_disabled"`
-		MaxOutOfScopeBacklogIssues *int    `json:"max_out_of_scope_backlog_issues"`
+		PendingTTL    *string `json:"pending_ttl"`
+		MaxRedispatch *int    `json:"max_redispatch"`
+		// SpareCIPending is review.spare_ci_pending in its YAML shape:
+		// "always", "never" or {"when_headroom_above": <pct>}
+		// (hivecommons/hive#21829). "always" clears it back to unset.
+		SpareCIPending             *config.ReviewSpareCIPending `json:"spare_ci_pending"`
+		HeadMaxRetries             *int                         `json:"head_max_retries"`
+		OutOfScopeBacklogDisabled  *bool                        `json:"out_of_scope_backlog_disabled"`
+		MaxOutOfScopeBacklogIssues *int                         `json:"max_out_of_scope_backlog_issues"`
 		// Perspectives and PerspectivePrompts travel together: a hive-defined
 		// perspective is only valid once its prompt exists, so validating one
 		// without the other would reject a correct pair sent in two requests.
@@ -504,6 +508,12 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if body.SpareCIPending != nil {
+		if err := body.SpareCIPending.Validate(); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 
 	// Validated against the real resolver rather than a copy of its rules, so
 	// what the API accepts is exactly what the hive will load. Rejected here
@@ -620,6 +630,15 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.AcknowledgeNoFind != nil {
 		cfg.Review.AcknowledgeNoFindings = *body.AcknowledgeNoFind
+	}
+	if body.SpareCIPending != nil {
+		if body.SpareCIPending.EffectiveMode() == config.ReviewSpareCIPendingAlways {
+			cfg.Review.SpareCIPending = nil
+		} else {
+			v := *body.SpareCIPending
+			v.Mode = v.EffectiveMode()
+			cfg.Review.SpareCIPending = &v
+		}
 	}
 	// Deliberately not validated against the repos' label sets: the hive
 	// governs many repos and a label present in one may be absent in another,

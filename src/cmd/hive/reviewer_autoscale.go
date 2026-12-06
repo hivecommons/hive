@@ -78,6 +78,22 @@ func (r *laneAutoscaleRuntime) Draining(name string) bool {
 	return r.ctrl != nil && r.ctrl.Draining(name)
 }
 
+// ProviderHeadroomPct is lowestProviderHeadroom over the wired headroom
+// reporter, or unknownProviderHeadroom when none is wired. The review
+// planner reads it for review.spare_ci_pending (hivecommons/hive#21829).
+func (r *laneAutoscaleRuntime) ProviderHeadroomPct() float64 {
+	if r == nil {
+		return unknownProviderHeadroom
+	}
+	r.mu.Lock()
+	h := r.headroom
+	r.mu.Unlock()
+	if h == nil {
+		return unknownProviderHeadroom
+	}
+	return lowestProviderHeadroom(h.HeadroomResponse())
+}
+
 // Status is the dashboard snapshot; Enabled is false when autoscale is off.
 func (r *laneAutoscaleRuntime) Status() autoscale.Status {
 	if r == nil {

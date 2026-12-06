@@ -116,3 +116,70 @@ func TestPlanDispatchPendingCIPROnlyReviewedWithSpareCapacity(t *testing.T) {
 		t.Fatalf("priority = %q, want %q", plan.ReviewKicks[1].Priority, ReviewPriorityCIPendingSpare)
 	}
 }
+
+// hivecommons/hive#21829: with review.spare_ci_pending holding (never, or
+// when_headroom_above with headroom at or below the threshold), a CI-pending
+// head is not dispatched even though a slot is free, and it is not reported
+// as waiting, so the reviewer autoscaler does not scale up for it. Once its
+// CI settles it is reviewed through the normal bands.
+func TestPlanDispatchHoldCIPendingSpareLeavesFreeSlotIdle(t *testing.T) {
+	opts := DispatchOptions{
+		RequireApproval:      true,
+		FanOut:               true,
+		CombinedPerspectives: true,
+		MaxParallelReviews:   10,
+		ProjectOrg:           "acme",
+		Agents:               []AgentCapability{reviewer("r1"), reviewer("r2")},
+		HoldCIPendingSpare:   true,
+	}
+	pending := dispatchPRNum(1, "sha1")
+	pending.CIPending = true
+	prs := []PullRequest{pending, dispatchPRNum(2, "sha2")}
+
+	plan := PlanDispatch(prs, Artifact{}, DispatchState{}, opts)
+	if got := kickNumbers(plan); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("kicks = %v, want PR 2 only (CI-pending PR 1 held with a free slot)", got)
+	}
+	if len(plan.HeldCIPending) != 1 || plan.HeldCIPending[0].Number != 1 || plan.HeldCIPending[0].HeadSHA != "sha1" {
+		t.Fatalf("held = %+v, want PR 1 at sha1", plan.HeldCIPending)
+	}
+	if got := waitingNumbers(plan); got[1] != "" {
+		t.Fatalf("held CI-pending PR 1 reported waiting: %+v", plan.Waiting)
+	}
+
+	// CI settled: the same head now takes a slot through the age band.
+	settled := pending
+	settled.CIPending = false
+	plan = PlanDispatch([]PullRequest{settled}, Artifact{}, DispatchState{}, opts)
+	if got := kickNumbers(plan); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("kicks = %v, want PR 1 once CI settled", got)
+	}
+	if plan.ReviewKicks[0].Priority != ReviewPriorityAge {
+		t.Fatalf("priority = %q, want %q", plan.ReviewKicks[0].Priority, ReviewPriorityAge)
+	}
+	if len(plan.HeldCIPending) != 0 {
+		t.Fatalf("held = %+v, want none once CI settled", plan.HeldCIPending)
+	}
+}
+
+// The default (option off) keeps today's behaviour: the spare slot goes to
+// the CI-pending head.
+func TestPlanDispatchCIPendingSpareDefaultStillSpendsSpareSlot(t *testing.T) {
+	opts := DispatchOptions{
+		RequireApproval:      true,
+		FanOut:               true,
+		CombinedPerspectives: true,
+		MaxParallelReviews:   10,
+		ProjectOrg:           "acme",
+		Agents:               []AgentCapability{reviewer("r1")},
+	}
+	pending := dispatchPRNum(1, "sha1")
+	pending.CIPending = true
+	plan := PlanDispatch([]PullRequest{pending}, Artifact{}, DispatchState{}, opts)
+	if got := kickNumbers(plan); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("kicks = %v, want PR 1", got)
+	}
+	if plan.ReviewKicks[0].Priority != ReviewPriorityCIPendingSpare || len(plan.HeldCIPending) != 0 {
+		t.Fatalf("priority = %q held = %+v", plan.ReviewKicks[0].Priority, plan.HeldCIPending)
+	}
+}

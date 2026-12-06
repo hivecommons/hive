@@ -14,6 +14,8 @@ import "time"
 // the rest in the caller's order (its queue rank, age within class), and
 // pending-CI heads last, so they take a slot only when one would otherwise
 // go unused this cycle.
+// review.spare_ci_pending (hivecommons/hive#21829) can keep that otherwise
+// unused slot idle instead: DispatchOptions.HoldCIPendingSpare.
 
 // Priority reasons, stamped onto DispatchKick.Priority and
 // PullRequest.Priority.

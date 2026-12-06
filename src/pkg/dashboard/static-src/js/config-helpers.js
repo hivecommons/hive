@@ -65,6 +65,29 @@
       markDirty('review', 'require_labels', parseReviewRequireLabels(text));
     }
 
+    // review.spare_ci_pending is "always", "never" or
+    // {when_headroom_above: <pct>} (hivecommons/hive#21829).
+    function reviewSpareCIPendingMode(rv) {
+      const v = rv && rv.spare_ci_pending;
+      if (v && typeof v === 'object') return 'when_headroom_above';
+      return v === 'never' ? 'never' : 'always';
+    }
+    function reviewSpareCIPendingPct(rv) {
+      const v = rv && rv.spare_ci_pending;
+      return v && typeof v === 'object' && v.when_headroom_above !== undefined ? v.when_headroom_above : '';
+    }
+    function markDirtyReviewSpareCIPending() {
+      const modeEl = document.getElementById('rv-spare-ci-pending-mode');
+      const pctEl = document.getElementById('rv-spare-ci-pending-pct');
+      const mode = modeEl ? modeEl.value : 'always';
+      if (mode === 'when_headroom_above') {
+        const pct = pctEl && pctEl.value !== '' ? Number(pctEl.value) : 50;
+        markDirty('review', 'spare_ci_pending', { when_headroom_above: pct });
+        return;
+      }
+      markDirty('review', 'spare_ci_pending', mode);
+    }
+
     function markDirtyReviewFixerFallbackAgents(text) {
       markDirty('review', 'fixer_fallback_agents', String(text || '').split(',').map(s => s.trim()).filter(Boolean));
     }

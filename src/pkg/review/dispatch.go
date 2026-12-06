@@ -274,8 +274,15 @@ type DispatchOptions struct {
 	DeltaRereview     bool
 	DeltaTrivialLines int
 	DeltaMaxAge       time.Duration
-	Agents            []AgentCapability
-	Now               time.Time
+	// HoldCIPendingSpare keeps a slot that would otherwise go unused off a
+	// head whose CI is still running (ReviewPriorityCIPendingSpare), so the
+	// slot stays idle instead (review.spare_ci_pending,
+	// hivecommons/hive#21829). The caller resolves the setting, including
+	// its provider-headroom threshold, into this one switch. The head is
+	// reviewed through the normal bands once its CI settles.
+	HoldCIPendingSpare bool
+	Agents             []AgentCapability
+	Now                time.Time
 }
 
 type DispatchState struct {
@@ -591,7 +598,19 @@ type DispatchPlan struct {
 	// failure. The caller logs them as a hive health problem for the
 	// operator; they are retried, never handed to the repo maintainer.
 	ReviewErrorEscalations []ReviewErrorRetry
-	State                  DispatchState
+	// HeldCIPending are the CI-pending heads DispatchOptions.HoldCIPendingSpare
+	// kept off a spare slot this cycle. They are not Waiting: a held head is
+	// no demand for another reviewer.
+	HeldCIPending []HeldCIPendingHead
+	State         DispatchState
+}
+
+// HeldCIPendingHead is one CI-pending head left unreviewed this cycle under
+// review.spare_ci_pending.
+type HeldCIPendingHead struct {
+	Repo    string
+	Number  int
+	HeadSHA string
 }
 
 // ReviewWait is one PR left waiting for a reviewer this cycle.
@@ -892,6 +911,17 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			case deltaModeDelta:
 				delta = ctx
 			}
+		}
+		// review.spare_ci_pending (hivecommons/hive#21829): a head reviewed
+		// while its CI runs is the head most likely to be pushed again, so
+		// a hive that pays for a spare review and not for an idle slot can
+		// keep the slot idle. Verdicts, fixes and trivial delta restamps
+		// above still apply; only a new review session is held.
+		if opts.HoldCIPendingSpare && pr.Priority == ReviewPriorityCIPendingSpare {
+			if len(pendingMissingPerspectives(plan.State, pr, opts.Perspectives.List(), delivered)) > 0 {
+				plan.HeldCIPending = append(plan.HeldCIPending, HeldCIPendingHead{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA})
+			}
+			continue
 		}
 		if availableSlots <= 0 {
 			if len(pendingMissingPerspectives(plan.State, pr, opts.Perspectives.List(), delivered)) > 0 {

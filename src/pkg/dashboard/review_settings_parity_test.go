@@ -83,6 +83,7 @@ func TestReviewSettingsRenderEveryKey(t *testing.T) {
 		{"review.human_decision_label", `data-arg0="review" data-arg1="human_decision_label" data-arg-types="s,s,w"`},
 		{"review.self_authored_decision_policy", `data-arg0="review" data-arg1="self_authored_decision_policy" data-arg-types="s,s,v"`},
 		{"review.max_reviews_per_head", `data-arg0="review" data-arg1="max_reviews_per_head" data-arg-types="s,s,N"`},
+		{"review.spare_ci_pending", `id="rv-spare-ci-pending-mode" data-change-action="markDirtyReviewSpareCIPending"`},
 		{"review.revise_verdicts_before", `data-arg0="review" data-arg1="revise_verdicts_before" data-arg-types="s,s,w"`},
 		{"review.event_driven", `data-arg0="review" data-arg1="event_driven_mode" data-arg-types="s,s,v"`},
 		{"review.event_debounce_s", `data-arg0="review" data-arg1="event_debounce_s" data-arg-types="s,s,N"`},
@@ -133,5 +134,48 @@ func TestReviewFixerFallbackConfigPut(t *testing.T) {
 	}
 	if s.deps.Config.Review.EffectiveFixerFallbackAfterUndeliverable() != 0 {
 		t.Fatal("empty list did not disable fallback routing")
+	}
+}
+
+// hivecommons/hive#21829: review.spare_ci_pending round-trips through PUT
+// /api/config/review in its YAML shape, a bad value is refused without
+// changing anything, and "always" clears it back to unset.
+func TestReviewSpareCIPendingConfigPut(t *testing.T) {
+	s := covApiServer(t)
+	for _, bad := range []map[string]any{
+		{"spare_ci_pending": "sometimes"},
+		{"spare_ci_pending": map[string]any{"when_headroom_above": 100}},
+		{"spare_ci_pending": map[string]any{"other": 1}},
+	} {
+		if rec := doPut(s, "/api/config/review", bad); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%v: expected 400, got %d", bad, rec.Code)
+		}
+	}
+	if s.deps.Config.Review.SpareCIPending != nil {
+		t.Fatalf("a rejected PUT changed the config: %+v", s.deps.Config.Review.SpareCIPending)
+	}
+	if rec := doPut(s, "/api/config/review", map[string]any{"spare_ci_pending": map[string]any{"when_headroom_above": 30}}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	if sc := s.deps.Config.Review.SpareCIPending; sc == nil || sc.Mode != "when_headroom_above" || sc.HeadroomAbovePct != 30 {
+		t.Fatalf("when_headroom_above not applied: %+v", sc)
+	}
+	if rec := doPut(s, "/api/config/review", map[string]any{"post_comments": true}); rec.Code != http.StatusOK {
+		t.Fatalf("partial PUT: %d", rec.Code)
+	}
+	if sc := s.deps.Config.Review.SpareCIPending; sc == nil || sc.HeadroomAbovePct != 30 {
+		t.Fatalf("partial PUT changed spare_ci_pending: %+v", sc)
+	}
+	if rec := doPut(s, "/api/config/review", map[string]any{"spare_ci_pending": "never"}); rec.Code != http.StatusOK {
+		t.Fatalf("never PUT: %d", rec.Code)
+	}
+	if sc := s.deps.Config.Review.SpareCIPending; sc == nil || sc.Mode != "never" {
+		t.Fatalf("never not applied: %+v", sc)
+	}
+	if rec := doPut(s, "/api/config/review", map[string]any{"spare_ci_pending": "always"}); rec.Code != http.StatusOK {
+		t.Fatalf("always PUT: %d", rec.Code)
+	}
+	if s.deps.Config.Review.SpareCIPending != nil {
+		t.Fatal("always did not clear the setting")
 	}
 }

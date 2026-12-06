@@ -9413,6 +9413,11 @@ type ReviewConfig struct {
 	// reviewer's memory of it have both moved on. Empty means
 	// DefaultReviewDeltaMaxAge.
 	DeltaMaxAge string `yaml:"delta_max_age,omitempty" json:"delta_max_age,omitempty"`
+	// SpareCIPending decides whether a review slot that would otherwise go
+	// unused is spent on a head whose CI is still running: always (nil, the
+	// default), never, or {when_headroom_above: <pct>} of the lowest provider
+	// headroom (hivecommons/hive#21829). See ReviewSpareCIPending.
+	SpareCIPending *ReviewSpareCIPending `yaml:"spare_ci_pending,omitempty" json:"spare_ci_pending,omitempty"`
 	// Evidence configures the facts the hive gathers before a review: the
 	// repository's own rule documents, named operator rules, and dependency
 	// vulnerability and release-age data (hivecommons/hive#19069). Per-repo
