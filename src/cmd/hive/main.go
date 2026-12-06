@@ -813,7 +813,7 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 			b.logger.Info("repo paused — agents will not write to it or be handed work on it", attrs...)
 		}
 	}
-	for _, warning := range config.PausedRepoWarnings(b.cfg) {
+	for _, warning := range config.NewPausedRepoWarnings(b.cfg) {
 		b.logger.Warn("per-repo pause config", "issue", warning)
 	}
 	// Per-repo custom agents (#6204). Name the scoped agents at boot: which
