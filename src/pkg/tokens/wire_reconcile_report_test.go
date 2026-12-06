@@ -192,6 +192,59 @@ func TestBuildWireReconcileReport_AllBuckets(t *testing.T) {
 	}
 }
 
+// TestBuildWireReconcileReport_CarriesBackend is the #21182 acceptance case:
+// the report attributes a wire-only CLI backend's usage to agent, backend and
+// model, and marks a row whose two sources named different backends as mixed.
+func TestBuildWireReconcileReport_CarriesBackend(t *testing.T) {
+	agg, rows := reconcileFixture()
+	report := buildWireReconcileReport(agg, rows)
+
+	// beta has wire usage only: the backend comes from the wire row.
+	beta := findReconcileRow(t, report.ByAgent, "beta", "")
+	if beta.Backend != "litellm" {
+		t.Errorf("beta backend = %q, want litellm (the wire route)", beta.Backend)
+	}
+	if beta.Buckets[ReconcileBucketWireOnlyNoTranscript] != 1 {
+		t.Errorf("beta buckets = %v, want wire_only_no_transcript=1", beta.Buckets)
+	}
+
+	// gamma has a transcript only: the backend comes from the session.
+	gamma := findReconcileRow(t, report.ByAgent, "gamma", "")
+	if gamma.Backend != "claude" {
+		t.Errorf("gamma backend = %q, want claude", gamma.Backend)
+	}
+
+	// alpha was observed on the wire (litellm) and from a transcript (claude),
+	// so the row states both rather than choosing one.
+	alpha := findReconcileRow(t, report.ByAgent, "alpha", "")
+	if alpha.Backend != reconcileBackendMixed {
+		t.Errorf("alpha backend = %q, want %q", alpha.Backend, reconcileBackendMixed)
+	}
+
+	// Per-model rows carry the same attribution.
+	mb := findReconcileRow(t, report.ByModel, "", "m-b")
+	if mb.Backend != "litellm" {
+		t.Errorf("m-b backend = %q, want litellm", mb.Backend)
+	}
+}
+
+// TestBuildWireReconcileReport_SameSideBackendConflictIsMixed covers two wire
+// observations of one agent/model that took different gateway routes.
+func TestBuildWireReconcileReport_SameSideBackendConflictIsMixed(t *testing.T) {
+	agg := &AggregateSummary{}
+	rows := []wireLedgerRow{
+		{RequestID: "r1", Agent: "omp", Backend: "litellm", Model: "m", InputTokens: 10,
+			StartedAt: "2026-01-01T00:00:00Z"},
+		{RequestID: "r2", Agent: "omp", Backend: "vllm", Model: "m", InputTokens: 10,
+			StartedAt: "2026-01-01T00:00:01Z"},
+	}
+	report := buildWireReconcileReport(agg, rows)
+	row := findReconcileRow(t, report.ByAgent, "omp", "")
+	if row.Backend != reconcileBackendMixed {
+		t.Errorf("backend = %q, want %q", row.Backend, reconcileBackendMixed)
+	}
+}
+
 // TestBuildWireReconcileReport_AbsentSideIsNullInJSON proves the missing
 // measurement is serialized as null, never as 0.
 func TestBuildWireReconcileReport_AbsentSideIsNullInJSON(t *testing.T) {
