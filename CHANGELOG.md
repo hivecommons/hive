@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.461.0)
+
+### Added
+
+- Add a "Boost for" duration picker and a banner (end time, issues taken so far, Stop button) to the dashboard Governor card for the owner-only timed boost.
+
 ## 2026-12-06 (v5.460.1)
 
 ### Fixed

@@ -1,1 +1,0 @@
-- Add a "Boost for" duration picker and a banner (end time, issues taken so far, Stop button) to the dashboard Governor card for the owner-only timed boost.
