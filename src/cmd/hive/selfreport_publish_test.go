@@ -479,6 +479,67 @@ func TestLogSelfReportFailureWarnsOncePerError(t *testing.T) {
 	}
 }
 
+// #21807: a failed upstream write backs off instead of re-attempting (and
+// re-warning) on every governor cycle, then retries once the backoff expires
+// and clears the pacing when it succeeds.
+func TestPublishWriteFailureBacksOffThenRetries(t *testing.T) {
+	srv := selfReportTestServer(t)
+	now := time.Date(2026, 12, 5, 22, 59, 0, 0, time.UTC)
+	calls := 0
+	w := &fakeSelfReportWriter{}
+	w.ensure = func(fleetreport.Report, github.FleetReportOptions) (github.FleetReportResult, error) {
+		calls++
+		if calls < 3 {
+			return github.FleetReportResult{}, errors.New(`Post "http://host.containers.internal:3021/api/selfreport/ingest": dial tcp 192.168.127.254:3021: connect: connection refused`)
+		}
+		return github.FleetReportResult{Number: 91, URL: "u91", Created: true}, nil
+	}
+	deps := selfReportDeps(w, &now)
+	fp := "fp-write-backoff"
+	t.Cleanup(func() { clearSelfReportFailure(selfReportWriteFailedMsg, fp) })
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	res := &fleetreport.Result{Reports: []fleetreport.Report{runtimeReport(fp, fleetreport.ClassRestartStorm)}}
+
+	publishFleetReportsWith(context.Background(), logger, srv, res, deps)
+	st := srv.FleetReportState()
+	retry := st.WriteRetries[fp]
+	if calls != 1 || retry.Attempts != 1 || !retry.NextAttemptAt.Equal(now.Add(selfReportWriteBaseBackoff)) {
+		t.Fatalf("first failure: calls=%d retry=%#v", calls, retry)
+	}
+	// Pacing is not an issue record: a failed write must not create an Open
+	// entry (it looked like "recorded as posted" to the publish contract).
+	if _, ok := st.Open[fp]; ok {
+		t.Fatalf("failed write created an open-issue entry: %#v", st.Open[fp])
+	}
+	// A cycle inside the backoff must not touch the writer or warn again.
+	publishFleetReportsWith(context.Background(), logger, srv, res, deps)
+	if calls != 1 {
+		t.Fatalf("write retried inside the backoff: calls=%d", calls)
+	}
+	if n := strings.Count(buf.String(), "level=WARN"); n != 1 {
+		t.Fatalf("warns = %d, want 1 (warn once per fingerprint/error):\n%s", n, buf.String())
+	}
+	// Once the backoff expires the retry runs and doubles the wait.
+	now = retry.NextAttemptAt
+	publishFleetReportsWith(context.Background(), logger, srv, res, deps)
+	st = srv.FleetReportState()
+	retry = st.WriteRetries[fp]
+	if calls != 2 || retry.Attempts != 2 || !retry.NextAttemptAt.Equal(now.Add(2*selfReportWriteBaseBackoff)) {
+		t.Fatalf("second failure: calls=%d retry=%#v", calls, retry)
+	}
+	// The third attempt succeeds, records the issue and clears the pacing.
+	now = retry.NextAttemptAt
+	publishFleetReportsWith(context.Background(), logger, srv, res, deps)
+	st = srv.FleetReportState()
+	if calls != 3 || st.Open[fp].Number != 91 {
+		t.Fatalf("recovery not recorded: calls=%d state=%#v", calls, st.Open[fp])
+	}
+	if _, ok := st.WriteRetries[fp]; ok {
+		t.Fatalf("success did not clear the retry pacing: %#v", st.WriteRetries[fp])
+	}
+}
+
 // #13827: a cleared comment GitHub refuses with a permanent 403 is tried
 // once, warned once and recorded as given up; later cycles never retry it.
 func TestPublishClearedCommentPermanentErrorIsTerminal(t *testing.T) {
