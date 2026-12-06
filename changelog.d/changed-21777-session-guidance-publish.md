@@ -1,1 +1,0 @@
-- Sessions: the guidance a new spek session receives names the hive publish action instead of `gh auth login` when `dashboard.sessions.publish` is on, and keeps the manual path when it is off (#21777, #21780).

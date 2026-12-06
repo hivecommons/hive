@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.458.1)
+
+### Changed
+
+- Sessions: the guidance a new spek session receives names the hive publish action instead of `gh auth login` when `dashboard.sessions.publish` is on, and keeps the manual path when it is off (#21777, #21780).
+
 ## 2026-12-06 (v5.458.0)
 
 ### Added
