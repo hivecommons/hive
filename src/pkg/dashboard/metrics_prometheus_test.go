@@ -26,8 +26,9 @@ func (m metricsSchedulerStub) GetLaneDepths() map[string]int                    
 func (m metricsSchedulerStub) ResolveTemplate(string) scheduler.TemplateResolution {
 	return scheduler.TemplateResolution{}
 }
-func (m metricsSchedulerStub) TemplateExists(string) (string, bool) { return "", false }
-func (m metricsSchedulerStub) ForContributor(kick string) string    { return kick }
+func (m metricsSchedulerStub) TemplateExists(string) (string, bool)      { return "", false }
+func (m metricsSchedulerStub) ForContributor(kick string) string         { return kick }
+func (m metricsSchedulerStub) ForContributorGuidance(kick string) string { return kick }
 
 func TestMetricsEnabledToggle(t *testing.T) {
 	for _, v := range []string{"1", "true", "TRUE", "yes", "on"} {

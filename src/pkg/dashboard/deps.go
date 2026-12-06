@@ -841,6 +841,8 @@ type SchedulerControl interface {
 	// ForContributor drops in-pod-only PR commands from a rendered kick
 	// (#21713).
 	ForContributor(kick string) string
+	// ForContributorGuidance is ForContributor for a role-guidance prompt.
+	ForContributorGuidance(kick string) string
 }
 
 // KnowledgePrimerStatus reports whether kicks are primed with knowledge
