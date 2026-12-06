@@ -132,10 +132,10 @@ func (s *Server) handleUpstreamWatchConfigPut(w http.ResponseWriter, r *http.Req
 	candidate.ApplyUpstreamWatchDefaults()
 
 	cfg.UpstreamWatch = candidate.UpstreamWatch
-	if err := s.saveConfig(); err != nil {
+	if status, err := s.saveConfigStrict(); err != nil {
 		cfg.UpstreamWatch = prev
 		s.logger.Error("failed to persist config", "error", err)
-		jsonError(w, "failed to persist config", http.StatusInternalServerError)
+		jsonError(w, err.Error(), status)
 		return
 	}
 	s.auditFromRequest(r, "config_upstream_watch", auditDetail(

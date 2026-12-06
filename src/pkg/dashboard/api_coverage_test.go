@@ -1505,7 +1505,8 @@ func TestHandleGovernorBudget_Success(t *testing.T) {
 }
 
 func TestHandleGovernorRepos_Success(t *testing.T) {
-	s, _ := apiServer(t)
+	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	// Replacing the repo set must name a default among the new repos (the
 	// always-exactly-one-default invariant), so send primaryRepo too.
 	rec := doPut(s, "/api/config/governor/repos", map[string]interface{}{"repos": []string{"repo1", "repo2"}, "primaryRepo": "repo1"})
@@ -1520,6 +1521,7 @@ func TestHandleGovernorRepos_Success(t *testing.T) {
 // qualified form would otherwise resolve to "myorg/myorg/new-repo".
 func TestHandleGovernorRepos_StripOrg(t *testing.T) {
 	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	rec := doPut(s, "/api/config/governor/repos", map[string]interface{}{"repos": []string{"myorg/new-repo"}, "primaryRepo": "myorg/new-repo"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
