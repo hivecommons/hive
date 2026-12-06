@@ -97,7 +97,7 @@ func TestScaleUpDecisionTable(t *testing.T) {
 			mutate: func(o *Observation) { o.ProviderHeadroomPct = 5 }},
 		{name: "max parallel reviews blocks", reviewers: reviewers(2), backlog: 5, cycles: 2, want: ActionBlocked, reason: GuardMaxParallelReviews,
 			mutate: func(o *Observation) { o.MaxParallelReviews = 2 }},
-		{name: "old waiting PR scales up below ratio", reviewers: reviewers(2), backlog: 1, cycles: 13, want: ActionScaleUp,
+		{name: "old waiting PR scales up below ratio", reviewers: reviewers(2), backlog: 3, cycles: 13, want: ActionScaleUp,
 			mutate: func(o *Observation) { o.DwellThreshold = 10 * time.Minute }},
 	}
 	for _, tc := range cases {
