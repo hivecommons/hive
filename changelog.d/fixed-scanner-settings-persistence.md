@@ -1,0 +1,1 @@
+- Scanner settings previews now disclose effective ceiling increases, and failed saves return an error without keeping the change in memory.

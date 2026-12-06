@@ -84,6 +84,7 @@ func (s *Server) handleScannerConfigPut(w http.ResponseWriter, r *http.Request) 
 	}
 
 	cfg := s.deps.Config
+	prev := cfg.Scanner.Autoscale
 	if a := body.Autoscale; a != nil {
 		next := cfg.Scanner.Autoscale
 		if a.Enabled != nil {
@@ -131,7 +132,6 @@ func (s *Server) handleScannerConfigPut(w http.ResponseWriter, r *http.Request) 
 		// lane silently wins at ExpandAgentReplicas (ValidateAutoscaleLanes).
 		// Stage the candidate and restore on refusal so a bad edit leaves the
 		// live config untouched.
-		prev := cfg.Scanner.Autoscale
 		cfg.Scanner.Autoscale = next
 		if err := cfg.ValidateAutoscaleLanes(); err != nil {
 			cfg.Scanner.Autoscale = prev
@@ -140,8 +140,11 @@ func (s *Server) handleScannerConfigPut(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	if err := s.saveConfig(); err != nil {
+	if status, err := s.saveConfigStrict(); err != nil {
+		cfg.Scanner.Autoscale = prev
 		s.logger.Error("failed to persist config after scanner update", "error", err)
+		jsonError(w, err.Error(), status)
+		return
 	}
 	s.auditFromRequest(r, "config_scanner", auditDetail("section", "scanner"), "")
 	// Resolve the lane immediately so the status block reflects the new band
