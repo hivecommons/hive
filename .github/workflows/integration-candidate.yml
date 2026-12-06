@@ -653,6 +653,11 @@ jobs:
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_contributor_claude_staging.sh
+    - name: Contributor containers do not stage the Copilot MCP writer lock (#21895)
+      working-directory: .
+      env:
+        HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+      run: bash src/deploy/test_contributor_copilot_staging.sh
     - name: A skip is fatal where the caller guarantees the precondition (#5388)
       working-directory: .
       run: bash src/deploy/test_skip_discipline.sh
