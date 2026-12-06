@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -39,6 +40,7 @@ func TestScannerConfigGet_ReturnsAutoscaleSection(t *testing.T) {
 func TestScannerConfigPut_OwnerOnlyAndValidation(t *testing.T) {
 	s := covApiServer(t)
 	cfg := s.deps.Config
+	cfg.SourcePath = filepath.Join(t.TempDir(), "hive.yaml")
 
 	// Non-owner cannot write, and the refusal leaves config untouched.
 	if rec := doPutNoRole(s, "/api/config/scanner", `{"autoscale":{"enabled":true,"max":2}}`); rec.Code != http.StatusForbidden {
@@ -113,5 +115,43 @@ func TestScannerConfigPut_OwnerOnlyAndValidation(t *testing.T) {
 	}
 	if cfg.Scanner.Autoscale.Enabled {
 		t.Fatal("disabled PUT left the lane enabled")
+	}
+}
+
+func TestScannerConfigPut_SaveFailureRollsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		sourcePath func(*testing.T) string
+		wantStatus int
+	}{
+		{
+			name: "no config source",
+			sourcePath: func(*testing.T) string {
+				return ""
+			},
+			wantStatus: http.StatusConflict,
+		},
+		{
+			name: "write failure",
+			sourcePath: func(t *testing.T) string {
+				return filepath.Join(t.TempDir(), "missing", "hive.yaml")
+			},
+			wantStatus: http.StatusInternalServerError,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := covApiServer(t)
+			cfg := s.deps.Config
+			cfg.Scanner.Autoscale = config.ScannerAutoscaleConfig{Enabled: true, Min: 1, Max: 3}
+			cfg.SourcePath = tc.sourcePath(t)
+
+			rec := doPut(s, "/api/config/scanner", map[string]any{"autoscale": map[string]any{"max": 4}})
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("PUT scanner = %d (%s), want %d", rec.Code, rec.Body.String(), tc.wantStatus)
+			}
+			if got := cfg.Scanner.Autoscale; got != (config.ScannerAutoscaleConfig{Enabled: true, Min: 1, Max: 3}) {
+				t.Fatalf("failed save left scanner settings mutated: %+v", got)
+			}
+		})
 	}
 }
