@@ -56,6 +56,14 @@ func TestDataVolumeReportCarriesUsageAndLastRun(t *testing.T) {
 		r.GuardTopDirs[0].Files != 5 || r.GuardTopDirs[0].Rule != "caches" || !r.GuardTopDirs[0].Partial {
 		t.Fatalf("guard details = %+v", r)
 	}
+	// false must be sent explicitly: absent means an older spoke to the hub.
+	if r.RelabelApplies == nil || *r.RelabelApplies {
+		t.Fatalf("relabel_applies = %v, want explicit false", r.RelabelApplies)
+	}
+	st.Usage.RelabelApplies = true
+	if r = dataVolumeReport(st); r.RelabelApplies == nil || !*r.RelabelApplies {
+		t.Fatalf("relabel_applies = %v, want true", r.RelabelApplies)
+	}
 }
 
 func TestRunSessionPrunesHonoursDisable(t *testing.T) {
