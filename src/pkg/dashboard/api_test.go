@@ -601,7 +601,8 @@ func TestHandleGovernorRemoveAgent_NotFound(t *testing.T) {
 }
 
 func TestHandleGovernorRepos(t *testing.T) {
-	s, _ := apiServer(t)
+	s, deps := apiServer(t)
+	writableConfig(t, deps.Config)
 	rec := doPut(s, "/api/config/governor/repos",
 		map[string]interface{}{"repos": []string{"repo1", "repo2"}, "primaryRepo": "repo1"})
 	if rec.Code != http.StatusOK {

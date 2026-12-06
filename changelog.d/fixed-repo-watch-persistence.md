@@ -1,0 +1,1 @@
+- Repository and upstream-watch settings now report config-save failures instead of claiming the changes were saved.

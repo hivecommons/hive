@@ -11,7 +11,9 @@ import (
 
 func govServer(t *testing.T) *Server {
 	t.Helper()
-	return covApiServer(t)
+	s := covApiServer(t)
+	writableConfig(t, s.deps.Config)
+	return s
 }
 
 func TestCovGov_Thresholds(t *testing.T) {
@@ -149,6 +151,59 @@ func TestCovGov_Repos(t *testing.T) {
 	}
 	if s.deps.Config.Project.Org != "myorg" {
 		t.Fatalf("org = %q, want myorg", s.deps.Config.Project.Org)
+	}
+}
+
+func TestGovernorReposSaveFailureRollsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		sourcePath func(*testing.T) string
+		wantStatus int
+	}{
+		{
+			name: "no config source",
+			sourcePath: func(*testing.T) string {
+				return ""
+			},
+			wantStatus: http.StatusConflict,
+		},
+		{
+			name: "write failure",
+			sourcePath: func(t *testing.T) string {
+				return filepath.Join(t.TempDir(), "missing", "hive.yaml")
+			},
+			wantStatus: http.StatusInternalServerError,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := govServer(t)
+			cfg := s.deps.Config
+			cfg.Project.Org = "myorg"
+			cfg.Project.Repos = []string{"repoA"}
+			cfg.Project.PrimaryRepo = "repoA"
+			cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "repoA", LabelDriven: true}}
+			cfg.UpstreamWatch = config.UpstreamWatchConfig{
+				Enabled: true,
+				Repos:   map[string]config.UpstreamWatchRepo{"repoA": {Upstream: "parent/repoA"}},
+			}
+			cfg.AutoMerge.SkipCurrentBase = []string{"myorg/repoA"}
+			cfg.SourcePath = tc.sourcePath(t)
+
+			rec := doPut(s, "/api/config/governor/repos", map[string]any{
+				"repos":       []string{"repoB"},
+				"primaryRepo": "repoB",
+			})
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("PUT repos = %d (%s), want %d", rec.Code, rec.Body.String(), tc.wantStatus)
+			}
+			if cfg.Project.Org != "myorg" || len(cfg.Project.Repos) != 1 || cfg.Project.Repos[0] != "repoA" ||
+				cfg.Project.PrimaryRepo != "repoA" || len(cfg.Project.RepoPolicies) != 1 ||
+				len(cfg.UpstreamWatch.Repos) != 1 || cfg.UpstreamWatch.Repos["repoA"].Upstream != "parent/repoA" ||
+				len(cfg.AutoMerge.SkipCurrentBase) != 1 || cfg.AutoMerge.SkipCurrentBase[0] != "myorg/repoA" {
+				t.Fatalf("failed save left config mutated: project=%+v watch=%+v auto_merge=%+v",
+					cfg.Project, cfg.UpstreamWatch, cfg.AutoMerge)
+			}
+		})
 	}
 }
 
