@@ -947,7 +947,7 @@ test('#16222 a launch line without --model/--effort does not report them to the 
   try {
     assert.strictEqual(relay.effectiveModel(), '');
     assert.strictEqual(relay.effectiveReasoningEffort(), '');
-    assert.deepStrictEqual(relay.progressModelFields(), {});
+    assert.deepStrictEqual(relay.progressModelFields(), { reasoning_effort: 'default' });
     assert.deepStrictEqual(relay.effectiveSelectionFields(), { cli_backend: 'claude' });
     relay.__setDetectedModel('claude-sonnet-5');
     assert.strictEqual(relay.effectiveModel(), 'claude-sonnet-5',

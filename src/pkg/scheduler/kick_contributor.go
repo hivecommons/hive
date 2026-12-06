@@ -48,6 +48,17 @@ var (
 // `hive-open-pr` replaced too, and a note is prepended when it names any other
 // in-pod relay command.
 func (s *Scheduler) ForContributor(kick string) string {
+	return s.forContributor(kick, true)
+}
+
+// ForContributorGuidance is ForContributor for a role-guidance prompt, which
+// carries no resident work list and so gets no relay-command note: the note
+// itself names resident commands.
+func (s *Scheduler) ForContributorGuidance(kick string) string {
+	return s.forContributor(kick, false)
+}
+
+func (s *Scheduler) forContributor(kick string, relayNote bool) string {
 	kick = strings.ReplaceAll(kick, ghAuthNoPushNote, contributorNoPushNote)
 	block := s.ghAuthInstructions()
 	rewritten := block
@@ -70,7 +81,7 @@ func (s *Scheduler) ForContributor(kick string) string {
 	kick = inPodPRCommandLine.ReplaceAllString(kick, "${1}<open the PR with "+contributorPRPath+">")
 	kick = inPodPRCodeSpan.ReplaceAllString(kick, contributorPRPath)
 	kick = inPodPRName.ReplaceAllString(kick, "${1}"+contributorPRPath+"${2}")
-	if inPodRelayed.MatchString(kick) {
+	if relayNote && inPodRelayed.MatchString(kick) {
 		kick = contributorRelayNote + kick
 	}
 	return kick

@@ -125,7 +125,7 @@ func (h *ContributeWSHub) roleKickPrompt(role string, task ghpkg.Issue) string {
 	sched := h.server.deps.Scheduler
 	// agentsmd runs first: it matches its clause by the tool name the scheduler
 	// rewrite replaces everywhere.
-	return sched.ForContributor(agentsmd.ForContributor(sched.BuildAgentGuidanceForTask(role, task)))
+	return sched.ForContributorGuidance(agentsmd.ForContributor(sched.BuildAgentGuidanceForTask(role, task)))
 }
 
 // buildRoleTaskPromptForContributor wraps the ordinary assignment prompt in the

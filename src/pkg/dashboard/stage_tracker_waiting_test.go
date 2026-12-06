@@ -157,8 +157,8 @@ func TestStageTrackerWaitingOnHuman_AuthorWaitIsNotTheOperators(t *testing.T) {
 		{Repo: "projectbluefin/server", Number: 704, Kind: "pr", Stage: stagelabels.NeedsAuthor.Number(), Author: "jeefy", AuthorKind: authorKindHuman, Finisher: finisherPerson},
 		// control: the grace ran out, so the operator is the fallback.
 		{Repo: "projectbluefin/server", Number: 702, Kind: "pr", Stage: stagelabels.NeedsAuthor.Number(), Author: "jeefy", AuthorKind: authorKindHuman, Takeover: &StageTrackerTakeover{GraceElapsed: true}},
-		// control: a filed-for-help issue still reaches the operator through the fallback.
-		{Repo: "projectbluefin/server", Number: 9, Kind: "issue", FiledForHelp: "outreach"},
+		// control: an owner-blocked issue still reaches the operator through the fallback.
+		{Repo: "projectbluefin/server", Number: 9, Kind: "issue", BlockedOwnerReason: "needs an owner action: set the topics"},
 	}
 	stageTrackerHumanCounts(items)
 	for _, i := range []int{0, 1, 2, 3} {
