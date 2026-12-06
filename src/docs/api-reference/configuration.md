@@ -105,6 +105,9 @@ JSON, see [Editing `hive.yaml`](../editing-hive-yaml.md#view-yaml-or-export-effe
 | `PUT` | `/api/config/governor/coverage-target` | Owner only | Governor Coverage Target | `pkg/dashboard/api.go:219` |
 | `POST` | `/api/config/governor/budget/reset` | Owner only | Governor Budget Reset | `pkg/dashboard/api.go:222` |
 | `PUT` | `/api/config/governor/watchdog` | Owner only | Governor Watchdog | `pkg/dashboard/api.go:227` |
+| `GET` | `/api/governor/boost` | Owner only | Timed boost state: `active`, `startedAt`, `expiresAt`, `startedBy`, `agents`, `autoscaleMax`, `issuesTaken` (kicks delivered to boosted agents since the start), `queueIssues`. See [agent-configuration.md](../agent-configuration.md#continuous-scheduling-configure-and-verify) | `pkg/dashboard/api_governor_boost.go` |
+| `POST` | `/api/governor/boost` | Owner only | Start or replace the boost: `{"duration":"2h","agents":["scanner"],"autoscaleMax":false}`; empty duration is 24h, range 1h–72h; `400` for a bad duration or unknown agent/role. Audited as `governor_boost_started` | `pkg/dashboard/api_governor_boost.go` |
+| `DELETE` | `/api/governor/boost` | Owner only | Stop the boost; a no-op when none runs. Audited as `governor_boost_stopped` | `pkg/dashboard/api_governor_boost.go` |
 | `GET` | `/api/config/escalation` | Owner only | Escalation Config Get | `pkg/dashboard/api.go:230` |
 | `PUT` | `/api/config/escalation` | Owner only | Escalation Config Set | `pkg/dashboard/api.go:231` |
 | `GET` | `/api/config/write-surface` | Owner only | Lane write allowlist (`write_surface.allowlist`, [#9587](https://github.com/hivecommons/hive/issues/9587)): `allowlist`, `ops`, `warnings` | `pkg/dashboard/api.go:544` |

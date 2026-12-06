@@ -140,7 +140,7 @@ func TestPersistStateRoundTripUsesInjectedPaths(t *testing.T) {
 	mgr.RestoreBreaker(true, []string{"worker"})
 
 	gov := governor.New(cfg.Governor, cfg.Agents, logger)
-	boost, err := gov.StartBoost(time.Hour, []string{"scanner"}, true)
+	boost, err := gov.StartBoost(time.Hour, []string{"scanner"}, true, "tester")
 	if err != nil {
 		t.Fatalf("StartBoost: %v", err)
 	}
