@@ -338,6 +338,60 @@
       </table>`;
     }
 
+    // Timed boost (#21676): owner-only control on the Governor card, backed by
+    // GET/POST/DELETE /api/governor/boost. govBoost is null until the first
+    // read; unavailable (not an owner, or no governor) hides the control.
+    const GOV_BOOST_DURATIONS = ['1h', '2h', '4h', '8h', '24h', '48h', '72h'];
+    let govBoost = null;
+    let govBoostDuration = '2h';
+    let govBoostBusy = false;
+    async function loadGovernorBoost() {
+      try {
+        const res = await fetch('/api/governor/boost');
+        govBoost = res.ok ? await res.json() : { unavailable: true };
+      } catch (_) {
+        govBoost = { unavailable: true };
+      }
+      renderGovernorFromLastStatus();
+    }
+    function setGovernorBoostDuration(value) {
+      if (GOV_BOOST_DURATIONS.includes(value)) govBoostDuration = value;
+    }
+    window.setGovernorBoostDuration = setGovernorBoostDuration;
+    async function govBoostRequest(method, body) {
+      if (govBoostBusy) return;
+      govBoostBusy = true;
+      try {
+        const opts = { method };
+        if (body) { opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify(body); }
+        const res = await fetch('/api/governor/boost', opts);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `server returned ${res.status}`);
+        govBoost = data;
+        showToast(method === 'DELETE' ? 'Boost stopped' : `Boost started for ${govBoostDuration}`, 'success');
+      } catch (err) {
+        showToast(`Boost failed: ${err.message}`, 'error');
+      } finally {
+        govBoostBusy = false;
+        renderGovernorFromLastStatus();
+      }
+    }
+    function startGovernorBoost() { return govBoostRequest('POST', { duration: govBoostDuration }); }
+    function stopGovernorBoost() { return govBoostRequest('DELETE'); }
+    window.startGovernorBoost = startGovernorBoost;
+    window.stopGovernorBoost = stopGovernorBoost;
+    function renderGovernorBoost() {
+      const b = govBoost;
+      if (!b || b.unavailable) return '';
+      if (b.active) {
+        const end = b.expiresAt ? new Date(b.expiresAt) : null;
+        const endText = end && !isNaN(end) ? end.toLocaleString() : 'unknown';
+        const by = b.startedBy ? ` by ${escapeHtml(b.startedBy)}` : '';
+        return `<div class="gov-boost gov-boost-active" role="status"><span>Boost active${by}: ends ${escapeHtml(endText)} · ${Number(b.issuesTaken) || 0} issues taken so far</span> <button type="button" class="hv-btn btn-danger btn-sm" data-action="stopGovernorBoost" ${govBoostBusy ? 'disabled' : ''}>Stop</button></div>`;
+      }
+      const opts = GOV_BOOST_DURATIONS.map(d => `<option value="${d}"${d === govBoostDuration ? ' selected' : ''}>${d}</option>`).join('');
+      return `<div class="gov-boost"><label>Boost for <select class="hv-btn btn-secondary btn-sm" data-change-action="setGovernorBoostDuration" data-arg-types="v" aria-label="Boost duration">${opts}</select></label> <button type="button" class="hv-btn btn-primary btn-sm" data-action="startGovernorBoost" ${govBoostBusy ? 'disabled' : ''} title="Run scanner agents at the continuous cadence for this long">Boost</button></div>`;
+    }
     function renderGovernorPRModelsTile() {
       const data = govPRModelsData && govPRModelsData.window === govPRModelsWindow ? govPRModelsData : null;
       const total = data?.total || 0;
@@ -529,6 +583,7 @@
       const holdSpark = sparkline('govHold');
       loadGovernorPRModels(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
+      if (govBoost === null) { govBoost = { unavailable: true }; loadGovernorBoost(); }
 
       const governorBody = `
         <div class="gov-title"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Governor section" aria-pressed="false">⠿</button>Governor</div>
@@ -570,6 +625,7 @@
           })()}
           <div class="gov-stat" title="NEXT RUN — when the governor next wakes up.&#10;&#10;WHAT: The next scheduled moment the governor will re-evaluate mode and kick any agents that are due.&#10;&#10;HOW: Computed from the last governor evaluation plus the effective evaluation interval, including API-budget stretch. If that moment has already passed while the timer is active, this tile says delayed instead of showing a stale past timestamp."><div class="label">next run</div><div class="val">${escapeHtml(formatGovernorNextRun(gov))}</div></div>
         </div>
+        ${renderGovernorBoost()}
         <div class="temp-gauge" style="cursor:pointer" data-action="gh5" title="Click to adjust governor thresholds">
           <div class="temp-gauge-label"><span>Pressure: ${govPressure} (${issueCount} issues + ${prCount} PRs)</span><span>max ${maxQ}</span></div>
           <div class="temp-gauge-track" style="background:${governorModeGradient(gaugeBounds)}">
