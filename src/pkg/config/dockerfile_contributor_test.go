@@ -268,3 +268,13 @@ func aptInstallsPackage(dockerfile, pkg string) bool {
 	}
 	return false
 }
+
+// The Copilot CLI is pinned via COPILOT_VERSION and installed globally, which
+// the non-root runtime user cannot write; its default auto-update would only
+// print an EACCES error in the pane (#21859).
+func TestContributorDockerfileDisablesCopilotAutoUpdate(t *testing.T) {
+	dockerfile := readContributorDockerfile(t)
+	if !strings.Contains(dockerfile, "\nENV COPILOT_AUTO_UPDATE=false\n") {
+		t.Fatal("Dockerfile.contributor must set ENV COPILOT_AUTO_UPDATE=false so the pinned Copilot CLI does not try to self-update")
+	}
+}

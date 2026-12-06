@@ -272,6 +272,10 @@ RUN npm install -g --ignore-scripts --no-fund --no-audit \
   && npm cache clean --force \
   && node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" \
   && claude --version
+# COPILOT_VERSION above is a deliberate supply-chain pin and the non-root
+# runtime user cannot write the global npm install, so Copilot CLI's default
+# self-update would only print an EACCES error in the pane (#21859).
+ENV COPILOT_AUTO_UPDATE=false
 # ld.so wrapper for the copilot platform binary (#17729) — see src/Dockerfile.
 COPY bin/install-copilot-exec-shim.sh /usr/local/bin/install-copilot-exec-shim.sh
 RUN chmod +x /usr/local/bin/install-copilot-exec-shim.sh && \
