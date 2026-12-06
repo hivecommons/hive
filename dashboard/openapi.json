@@ -8496,6 +8496,206 @@
         }
       }
     },
+    "/api/governor/boost": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Timed boost state",
+        "description": "Owner only. Reports the running timed boost: its end time, who started it and the issues taken so far. active is false, and the other fields are omitted, when no boost is running.",
+        "responses": {
+          "200": {
+            "description": "Boost state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "boolean"
+                    },
+                    "startedAt": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "startedBy": {
+                      "type": "string"
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "autoscaleMax": {
+                      "type": "boolean"
+                    },
+                    "issuesTaken": {
+                      "type": "integer"
+                    },
+                    "queueIssues": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Owner only"
+          },
+          "503": {
+            "description": "Governor unavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Start or replace the timed boost",
+        "description": "Owner only. Starts a boost, or replaces the running one. An empty duration is the 24h default; agents default to every scanner-role agent. Audited as governor_boost_started.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "duration": {
+                    "type": "string"
+                  },
+                  "agents": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "autoscaleMax": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Boost state after the start",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "boolean"
+                    },
+                    "startedAt": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "startedBy": {
+                      "type": "string"
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "autoscaleMax": {
+                      "type": "boolean"
+                    },
+                    "issuesTaken": {
+                      "type": "integer"
+                    },
+                    "queueIssues": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad duration or unknown agent"
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Owner only"
+          },
+          "503": {
+            "description": "Governor unavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Stop the timed boost",
+        "description": "Owner only. Ends the running boost; stopping when nothing is boosted is not an error. Audited as governor_boost_stopped.",
+        "responses": {
+          "200": {
+            "description": "Boost state after the stop (active is false)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "boolean"
+                    },
+                    "startedAt": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "startedBy": {
+                      "type": "string"
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "autoscaleMax": {
+                      "type": "boolean"
+                    },
+                    "issuesTaken": {
+                      "type": "integer"
+                    },
+                    "queueIssues": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Owner only"
+          },
+          "503": {
+            "description": "Governor unavailable"
+          }
+        }
+      }
+    },
     "/api/governor/pr-models": {
       "get": {
         "tags": [
