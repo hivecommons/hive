@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.455.3)
+
+### Fixed
+
+- The hub's file-count guard alert no longer says pod starts relabel every file when the hive reports that relabeling does not apply, such as on a bind-mounted `/data` subdirectory.
+
 ## 2026-12-06 (v5.455.2)
 
 ### Fixed
