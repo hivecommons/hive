@@ -264,7 +264,8 @@ type Governor struct {
 	kickOutcomes                  map[string]KickOutcomeRecord
 	budget                        BudgetInfo
 	now                           func() time.Time
-	boostObserver                 func(*BoostState)
+	boostObserver                 func(BoostEvent)
+	boostUsageGauge               UsageGauge
 	continuousAllowInitialCadence bool
 
 	// repoCount is how many repos this hive watches, used to scale the DEFAULT
@@ -421,25 +422,28 @@ func (g *Governor) EvaluateWithRepoDepths(queueIssues, queuePRs, queueHold, slaV
 	// released, so the observer never runs with g.mu held.
 	var pendingModeChange *ModeChange
 	var observer ModeChangeObserver
-	var boostExpired bool
-	var boostObserver func(*BoostState)
+	var boostEnded *BoostEvent
+	var boostObserver func(BoostEvent)
 	defer func() {
 		if pendingModeChange != nil && observer != nil {
 			observer(*pendingModeChange)
 		}
-		if boostExpired && boostObserver != nil {
-			boostObserver(nil)
+		if boostEnded != nil && boostObserver != nil {
+			boostObserver(*boostEnded)
 		}
 	}()
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	boostExpired = g.expireBoostLocked()
-	if boostExpired {
+	boostEnded = g.expireBoostLocked()
+	firstEval := g.state.LastEval.IsZero()
+	if boostEnded == nil {
+		boostEnded = g.stopBoostIfDoneLocked(queueIssues, queuePRs, !firstEval)
+	}
+	if boostEnded != nil {
 		boostObserver = g.boostObserver
 	}
-	firstEval := g.state.LastEval.IsZero()
 	g.state.QueueIssues = queueIssues
 	g.state.QueuePRs = queuePRs
 	g.state.QueueHold = queueHold
@@ -482,7 +486,7 @@ func (g *Governor) EvaluateWithRepoDepths(queueIssues, queuePRs, queueHold, slaV
 	}
 
 	g.updateCadences()
-	if modeChanged || boostExpired {
+	if modeChanged || boostEnded != nil {
 		g.syncContinuousModeStateLocked(g.now())
 	}
 
@@ -1459,6 +1463,9 @@ func (g *Governor) recordKick(agentName, repo, reason string, kickedAt time.Time
 	}
 	key := config.CadenceTargetKey(agentName, repo)
 	g.state.LastKick[key] = kickedAt
+	if g.boostSelectsLocked(agentName) {
+		g.state.Boost.IssuesTaken++
+	}
 	if _, ok := g.agents[agentName]; ok && g.agentContinuousInCurrentModeLocked(agentName) {
 		st := g.state.Continuous[agentName]
 		if !st.NextKick.IsZero() && !kickedAt.Before(st.NextKick) {
