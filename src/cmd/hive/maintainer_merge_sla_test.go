@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,5 +93,21 @@ func TestReadNeedsMaintainerMerge(t *testing.T) {
 	}
 	if readNeedsMaintainerMerge(filepath.Join(t.TempDir(), "missing.json")) != nil {
 		t.Fatal("missing file should yield nil")
+	}
+}
+
+func TestMaintainerMergeSLARaiseLogIsNotAWarning(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	store := loadMaintainerMergeSLAStore("")
+	rows := []maintainerMergeWaiting{maintainerMergeTestRow()}
+	runMaintainerMergeSLA(rows, store, nil, maintainerMergeTestStart, logger)
+	runMaintainerMergeSLA(rows, store, nil, maintainerMergeTestStart.Add(maintainerMergeEscalateAfter), logger)
+	out := buf.String()
+	if !strings.Contains(out, "raised to a person") {
+		t.Fatalf("raise was not logged: %q", out)
+	}
+	if strings.Contains(out, "level=WARN") || strings.Contains(out, "level=ERROR") {
+		t.Fatalf("expected policy outcome logged above info, which trips the self-report: %q", out)
 	}
 }
