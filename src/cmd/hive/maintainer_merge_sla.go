@@ -200,7 +200,11 @@ func runMaintainerMergeSLA(rows []maintainerMergeWaiting, store *maintainerMerge
 			send("Green PR waiting on a maintainer merge", maintainerMergeMessage(d))
 		}
 		if logger != nil {
-			logger.Warn("PR waiting on a maintainer merge raised to a person", "repo", d.Repo, "pr", d.Number,
+			// Info, not Warn: a policy-refused merge is an expected outcome that
+			// already reaches a person via send. A Warn per PR trips the fleet
+			// self-report (unclassified_error_repeated) when several cross the
+			// threshold together.
+			logger.Info("PR waiting on a maintainer merge raised to a person", "repo", d.Repo, "pr", d.Number,
 				"head_sha", d.HeadSHA, "waited", staleHoldDuration(d.Waited), "reason", d.Reason)
 		}
 	}
