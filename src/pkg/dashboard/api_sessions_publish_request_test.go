@@ -29,7 +29,9 @@ func (p *publishRequestRuntime) ReadPublishRequest(_, _, name string) (*crux.Use
 		return nil, p.err
 	}
 	var req crux.UserSessionPublishRequest
-	if err := json.Unmarshal(p.files[name], &req); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(p.files[name]))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		return nil, err
 	}
 	return &req, nil
