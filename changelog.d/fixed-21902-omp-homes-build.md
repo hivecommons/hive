@@ -1,1 +1,0 @@
-- Fix the v6 shared-CI break: `OmpAgentHomes` called the `containsPath` helper that the `slices.Contains` refactor had removed, and a forward-merged v5 backport redeclared `TestFixTaskProgressAfterReconnectIsNotRevoked`.

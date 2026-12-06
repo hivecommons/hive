@@ -11,6 +11,15 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v6.93.3)
+
+### Fixed
+
+- Betty now answers a weather question for a bare city name from the direct forecast source: a resolved place's forecast is kept in the model's context even when local knowledge and code-map hits fill the prompt, so "what is the weather in Albany?" no longer falls back to a web-search miss ([#21889](https://github.com/hivecommons/hive/issues/21889)). When several far-apart cities share the name, she asks which one she should use instead of silently picking one.
+- Fix the v6 shared-CI break: `OmpAgentHomes` called the `containsPath` helper that the `slices.Contains` refactor had removed, and a forward-merged v5 backport redeclared `TestFixTaskProgressAfterReconnectIsNotRevoked`.
+- A fix-pr task the relay runs as its primary task is no longer revoked with "no active lease for this task" on its first progress report, and a fix-pr dispatched before a relay reconnect is adopted by the new connection instead of being revoked mid-fix (backport of #21868, [#21901](https://github.com/hivecommons/hive/issues/21901)).
+- Contributor rework whose fix-pr delivery was lost (hub restart, dropped or revoked dispatch) is requeued at the relay's next ready with a bounded per-head budget instead of waiting for the stage engine's re-nudge, and the fleet card shows when that re-nudge is due once the budget is spent (#21890).
+
 ## 2026-12-06 (v6.93.2)
 
 ### Fixed
