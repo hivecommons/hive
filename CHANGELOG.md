@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.457.1)
+
+### Fixed
+
+- Log the per-repo `project.paused_repos` "not in project.repos" warning once per entry instead of on every config reload, so it no longer trips the self-report as a repeated unclassified error.
+
 ## 2026-12-06 (v5.457.0)
 
 ### Added
