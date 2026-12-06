@@ -40,6 +40,26 @@ func TestDerivePRFixerExhaustedParksAtNeedsDecision(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#21806: when the PR already waits on a person's decision,
+// the fixer's spent attempts do not count: it derives 085 for the decision,
+// never the fixer-exhausted park (and so never a re-author).
+func TestDerivePRFixerExhaustedOnHumanDecisionParksForDecision(t *testing.T) {
+	f := hiveFixingFacts(contributorLaneReasonChangesRequested)
+	f.PR.Pass = &PRPassFacts{AuthorIsApp: true, HumanDecisionBlocked: true, FixerExcluded: true}
+	d := DerivePR(f)
+	if d.Stage != stagelabels.NeedsDecision || d.Reason != StageReasonDecisionRequested {
+		t.Fatalf("decision-blocked: stage = %s reason = %q, want 085 %q", d.Stage, d.Reason, StageReasonDecisionRequested)
+	}
+	if d.Human == nil {
+		t.Fatal("decision-blocked 085 lost its human route")
+	}
+	// The decision blocker wins over a simultaneous exhaustion fact.
+	f.PR.Pass = &PRPassFacts{AuthorIsApp: true, HumanDecisionBlocked: true, FixerExhausted: 6, FixerExcluded: true}
+	if d := DerivePR(f); d.Stage != stagelabels.NeedsDecision || d.Reason != StageReasonDecisionRequested {
+		t.Fatalf("decision-blocked with exhaustion: stage = %s reason = %q", d.Stage, d.Reason)
+	}
+}
+
 func TestPreserveStageOnStaleDecisionAnswer(t *testing.T) {
 	obs := stageObservation{Lane: stageLaneSelf, HeadSHA: goldenHead, AuthorKind: authorkind.Hive}
 	fixing := stageVerdict{Stage: FixingStage(obs), Rank: stageRankOwned, Reason: StageReasonDecisionAnswered}

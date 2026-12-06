@@ -90,6 +90,22 @@ const (
 	selfReportClearedFailedMsg = "fleet report: cleared comment failed"
 )
 
+// Retry pacing for a report's own upstream write (#21807). The governor runs
+// the publisher every cycle; without pacing a hub or GitHub outage
+// re-attempts every pending report on every cycle, and each fingerprint's
+// first failure logs a WARN that the log feed keys on the message alone — six
+// reports failing once each read as one repeated defect. Back off
+// exponentially from selfReportWriteBaseBackoff up to
+// selfReportWriteMaxBackoff and keep retrying: unlike a "cleared" comment, a
+// report is never given up.
+const (
+	selfReportWriteBaseBackoff = time.Minute
+	selfReportWriteMaxBackoff  = 30 * time.Minute
+	// selfReportWriteMaxShift bounds the exponent so the shift cannot
+	// overflow for a very long outage.
+	selfReportWriteMaxShift = 8
+)
+
 // selfReportRelayTimeout bounds one relay POST.
 const selfReportRelayTimeout = 20 * time.Second
 
@@ -263,6 +279,11 @@ func publishFleetReportsWith(ctx context.Context, logger *slog.Logger, dashSrv *
 		if isObservation && open.Recovered {
 			open = fleetreport.OpenIssue{}
 		}
+		if retry, ok := state.WriteRetries[report.Fingerprint]; ok && !retry.NextAttemptAt.IsZero() && now.Before(retry.NextAttemptAt) {
+			// The last write failed; wait out its backoff. The report stays
+			// in the tracker, so the retry carries it again.
+			continue
+		}
 		if fleetreport.ClosedSuppressed(open, now, deps.limits) {
 			// Still observed on this build while the issue is closed: refresh
 			// the suppression so it outlives the build (#14256).
@@ -366,7 +387,7 @@ func publishFleetReportsWith(ctx context.Context, logger *slog.Logger, dashSrv *
 			}
 		}
 		if err != nil {
-			logSelfReportFailure(logger, selfReportWriteFailedMsg, report.Fingerprint, err, "class", report.Class)
+			recordSelfReportWriteFailure(logger, dashSrv, report, err, now)
 			continue
 		}
 		clearSelfReportFailure(selfReportWriteFailedMsg, report.Fingerprint)
@@ -375,6 +396,7 @@ func publishFleetReportsWith(ctx context.Context, logger *slog.Logger, dashSrv *
 			dashSrv.UpdateFleetReportState(func(st *fleetreport.State) {
 				o := st.Open[report.Fingerprint]
 				o.Number, o.URL, o.ClosedAt, o.ClosedObservedAt = write.Number, write.URL, write.ClosedAt, now.UTC()
+				delete(st.WriteRetries, report.Fingerprint)
 				st.Open[report.Fingerprint] = o
 			})
 			continue
@@ -393,6 +415,7 @@ func publishFleetReportsWith(ctx context.Context, logger *slog.Logger, dashSrv *
 			o.Class, o.Trigger, o.Deferred = report.Class, report.Trigger, ""
 			o.RollupOf = report.RollupOf
 			o.ClearedAttempts, o.ClearedNextAttemptAt, o.ClearedNotifyFailed = 0, time.Time{}, ""
+			delete(st.WriteRetries, report.Fingerprint)
 			if len(report.Evidence) > 0 {
 				o.Component = report.Evidence[0].Component
 			}
@@ -594,6 +617,30 @@ const (
 	selfReportClearedBaseBackoff = time.Minute
 	selfReportClearedMaxBackoff  = time.Hour
 )
+
+// recordSelfReportWriteFailure persists a failed upstream write and schedules
+// the fingerprint's next attempt with exponential backoff (#21807). Unlike a
+// cleared comment this never gives up: the report is still a real signal and
+// the tracker keeps carrying it. The retry state lives in State.WriteRetries,
+// NOT in Open, so a failed write does not look like an issue this hive has
+// posted; the success path deletes the entry.
+func recordSelfReportWriteFailure(logger *slog.Logger, dashSrv *dashboard.Server, report fleetreport.Report, err error, now time.Time) {
+	attempts := dashSrv.FleetReportState().WriteRetries[report.Fingerprint].Attempts + 1
+	shift := attempts - 1
+	if shift > selfReportWriteMaxShift {
+		shift = selfReportWriteMaxShift
+	}
+	backoff := selfReportWriteBaseBackoff << shift
+	if backoff > selfReportWriteMaxBackoff || backoff <= 0 {
+		backoff = selfReportWriteMaxBackoff
+	}
+	next := now.Add(backoff).UTC()
+	dashSrv.UpdateFleetReportState(func(st *fleetreport.State) {
+		st.WriteRetries[report.Fingerprint] = fleetreport.WriteRetry{Attempts: attempts, NextAttemptAt: next}
+	})
+	logSelfReportFailure(logger, selfReportWriteFailedMsg, report.Fingerprint, err,
+		"class", report.Class, "attempt", attempts, "next_attempt", next)
+}
 
 // recordSelfReportClearedFailure persists a failed cleared comment in the
 // fleet-report state. A permanent error (or the attempt cap) marks the

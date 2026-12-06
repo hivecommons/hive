@@ -188,6 +188,16 @@ type contributorLaneFixture struct {
 	// answers with, carrying updateMessage.
 	updateStatus  int
 	updateMessage string
+	// refsCreated records POST git/refs bodies (adoption branches);
+	// prsCreated records POST pulls bodies (superseding PRs); closed counts
+	// PATCH pulls/7 close requests.
+	refsCreated []map[string]any
+	prsCreated  []map[string]any
+	closed      int
+	// checkRuns overrides the default single green build run; when set,
+	// annotationsByRun serves GET check-runs/<id>/annotations.
+	checkRuns        []map[string]any
+	annotationsByRun map[int64][]map[string]any
 }
 
 func newContributorLaneAPI(t *testing.T, fx *contributorLaneFixture) *httptest.Server {
@@ -405,6 +415,12 @@ func newContributorLaneAPI(t *testing.T, fx *contributorLaneFixture) *httptest.S
 				statuses = []map[string]any{}
 			}
 			json.NewEncoder(w).Encode(statuses)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/commits/sha7/check-runs" && fx.checkRuns != nil:
+			json.NewEncoder(w).Encode(map[string]any{"total_count": len(fx.checkRuns), "check_runs": fx.checkRuns})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/check-runs/") && strings.HasSuffix(r.URL.Path, "/annotations"):
+			idText := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/check-runs/"), "/annotations")
+			id, _ := strconv.ParseInt(idText, 10, 64)
+			json.NewEncoder(w).Encode(fx.annotationsByRun[id])
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/commits/") && strings.HasSuffix(r.URL.Path, "/statuses"):
 			statuses := fx.earlierStatuses[strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/commits/"), "/statuses")]
 			if statuses == nil {
@@ -562,6 +578,30 @@ func newContributorLaneAPI(t *testing.T, fx *contributorLaneFixture) *httptest.S
 			}
 			fx.commentEdits = append(fx.commentEdits, payload.Body)
 			json.NewEncoder(w).Encode(map[string]any{"id": id, "body": payload.Body})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/git/refs":
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			fx.refsCreated = append(fx.refsCreated, payload)
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]any{"ref": payload["ref"], "object": map[string]any{"sha": payload["sha"]}})
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/pulls":
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			fx.prsCreated = append(fx.prsCreated, payload)
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]any{
+				"number":   99,
+				"html_url": "https://github.com/acme/widget/pull/99",
+				"head":     map[string]string{"sha": "sha7"},
+				"state":    "open",
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/acme/widget/pulls/7":
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			if payload["state"] == "closed" {
+				fx.closed++
+			}
+			json.NewEncoder(w).Encode(pull("sha7"))
 		case r.Method == http.MethodGet && otherPRCommentsNumber(r.URL.Path) > 0:
 			comments := fx.otherPRComments[otherPRCommentsNumber(r.URL.Path)]
 			if comments == nil {

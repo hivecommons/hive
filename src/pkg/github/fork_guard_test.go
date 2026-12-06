@@ -32,6 +32,38 @@ func TestForkGuardChecksFor(t *testing.T) {
 		// left only the runner's exit-code line, which proves nothing
 		// about forks, so the PR is not parked on it.
 		{name: "exit code only", fromFork: true, failing: []string{"Canary"}, excerpt: "Canary: Process completed with exit code 1."},
+		{
+			name:     "native-queue-policy with no creator login is structural",
+			fromFork: true,
+			failing:  []string{NativeQueuePolicyCheck},
+			excerpt:  NativeQueuePolicyCheck + ": Hive status provider is not configured (HIVE_PR_GATE_CREATOR_LOGIN is unset and .github/hive-pr-gate.json has no creator_login)",
+			want:     []string{NativeQueuePolicyCheck},
+		},
+		{
+			name:     "native-queue-policy missing hive status is structural",
+			fromFork: true,
+			failing:  []string{NativeQueuePolicyCheck},
+			excerpt:  NativeQueuePolicyCheck + ": Missing hive verify PR contents status on abc123",
+			want:     []string{NativeQueuePolicyCheck},
+		},
+		{
+			name:     "native-queue-policy content failure is not structural",
+			fromFork: true,
+			failing:  []string{NativeQueuePolicyCheck},
+			excerpt:  NativeQueuePolicyCheck + ": PR #7 is a draft",
+		},
+		{
+			name:     "structural phrase under another check name is not native-queue",
+			fromFork: true,
+			failing:  []string{"unit"},
+			excerpt:  "unit: Hive status provider is not configured",
+		},
+		{
+			name:     "native-queue structural plus another content failure is not structural",
+			fromFork: true,
+			failing:  []string{NativeQueuePolicyCheck, "unit"},
+			excerpt:  NativeQueuePolicyCheck + ": Missing hive verify PR contents status on abc123\nunit: TestFoo failed",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

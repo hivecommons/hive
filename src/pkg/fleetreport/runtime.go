@@ -136,6 +136,17 @@ const (
 	ClassStartupKickInterrupted = "startup_kick_interrupted"
 )
 
+// ClassSelfReportWriteFailed: the self-report publisher's own upstream write
+// (issue create/join/comment, or the hub relay) failed with a non-transient
+// error — a hub that rejects the credential, answers 4xx, or returns a body
+// the relay cannot decode. Transient transport failures (connection refused,
+// timeouts, DNS) never reach the feed: the publisher retries them with
+// backoff and the slogfeed filter keeps them local (#21807). Without this
+// class the constant message "fleet report: upstream write failed" is keyed
+// alone, so six fingerprint-distinct reports failing in one cycle read as one
+// repeated unclassified defect.
+const ClassSelfReportWriteFailed = "selfreport_upstream_write_failed"
+
 const (
 	// unclassifiedRepeatCount / unclassifiedRepeatWindow: the same unclassified
 	// error string must recur this many times inside the window before it
@@ -260,6 +271,7 @@ var Classes = map[string]ClassSpec{
 	ClassFeedbackIssueRefreshFailed:  {Component: "dashboard", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"feedback: issue refresh failed"}},
 	ClassBeadFactIngestFailed:        {Component: "knowledge", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"failed to ingest bead fact"}},
 	ClassSelfReportClearedFailed:     {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"fleet report: cleared comment failed"}},
+	ClassSelfReportWriteFailed:       {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"fleet report: upstream write failed"}},
 	ClassGitHubAppRepoNotCovered:     {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"installation does not cover every configured repo", "state=repo-not-covered"}},
 	ClassProxyConnectDialFailed:      {Component: "github-proxy", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"proxy: connect dial failed", "copilot sniff: upstream dial failed"}},
 	ClassProxyUpstreamDegraded:       {Component: "github-proxy", Severity: "medium", MinCount: unclassifiedRepeatCount, MinDuration: proxyUpstreamSustained, IdleClear: proxyUpstreamIdleClear, LogFed: true, Keywords: []string{"proxy upstream dial failed"}},

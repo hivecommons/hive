@@ -49,11 +49,22 @@ type GovernorConfig struct {
 	// MergeTrainStallWarnS is the stalled-train warning threshold in seconds
 	// (default DefaultMergeTrainStallWarnS; explicit zero disables warnings;
 	// hivecommons/hive#15395).
-	MergeTrainStallWarnS       int  `yaml:"merge_train_stall_warn_s,omitempty"`
-	mergeTrainStallWarnSet     bool `yaml:"-" json:"-"`
-	ConserveIntervalMultiplier int  `yaml:"conserve_interval_multiplier,omitempty"`
-	OptionalSweepEveryNCycles  int  `yaml:"optional_sweep_every_n_cycles,omitempty"`
-	APIBudgetPacing            bool `yaml:"api_budget_pacing,omitempty" json:"api_budget_pacing,omitempty"` // spread GitHub calls over the rate-limit window; off by default
+	MergeTrainStallWarnS   int  `yaml:"merge_train_stall_warn_s,omitempty"`
+	mergeTrainStallWarnSet bool `yaml:"-" json:"-"`
+	// MergeGateSelfSatisfyEnabled is the kill switch for the Prow merge-gate
+	// self-satisfaction pass (P0-1): nil means on, false disables it
+	// everywhere.
+	MergeGateSelfSatisfyEnabled *bool `yaml:"merge_gate_self_satisfy_enabled,omitempty" json:"merge_gate_self_satisfy_enabled,omitempty"`
+	// MergeGateSelfSatisfySoak is how long a PR (and its current head) must
+	// have existed before the pass may apply `lgtm`+`approved`. nil means
+	// DefaultMergeGateSelfSatisfySoak; 0 explicitly disables the pass.
+	MergeGateSelfSatisfySoak *time.Duration `yaml:"merge_gate_self_satisfy_soak,omitempty" json:"merge_gate_self_satisfy_soak,omitempty"`
+	// MergeGateSelfSatisfyMaxPerPass caps how many PRs one sweep pass
+	// labels. 0 or unset means DefaultMergeGateSelfSatisfyMaxPerPass.
+	MergeGateSelfSatisfyMaxPerPass int  `yaml:"merge_gate_self_satisfy_max_per_pass,omitempty" json:"merge_gate_self_satisfy_max_per_pass,omitempty"`
+	ConserveIntervalMultiplier     int  `yaml:"conserve_interval_multiplier,omitempty"`
+	OptionalSweepEveryNCycles      int  `yaml:"optional_sweep_every_n_cycles,omitempty"`
+	APIBudgetPacing                bool `yaml:"api_budget_pacing,omitempty" json:"api_budget_pacing,omitempty"` // spread GitHub calls over the rate-limit window; off by default
 	// ExplainMode is the hive-wide default explain mode for agents that leave
 	// their own explain_mode unset. "" means "no hive default configured", in
 	// which case ExplainModeEnvVar is consulted and then off — see

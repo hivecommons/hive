@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/review"
@@ -78,6 +81,7 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	opts.TrustedAuthorPolicy = trustedAuthorPolicyFunc(cfg)
 	opts.ContributorLanePolicy = contributorLanePolicyFunc(cfg)
 	opts.ContributorLaneVerdict = contributorLaneVerdictFunc(cfg, logger)
+	opts.ForkPRAutomation = forkPRAutomationPolicyFunc(cfg)
 	opts.ContributorRegistryTier = contributorRegistryTierFunc()
 	opts.StageLabelPolicy = stageLabelPolicyFunc(cfg)
 	opts.StageEngine = stageEngineOptions(cfg, logger)
@@ -106,6 +110,10 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	}
 	if cfg == nil {
 		return
+	}
+	opts.SelfSatisfyPolicy = func() automerge.SelfSatisfyPolicy {
+		enabled, soak, maxPerPass := cfg.MergeGateSelfSatisfy()
+		return automerge.SelfSatisfyPolicy{Enabled: enabled, Soak: soak, MaxPerPass: maxPerPass}
 	}
 	opts.SentinelLabel = func() string { return cfg.Sentinel.LabelOrDefault() }
 	opts.HiveSupersedingAutoMerge = func() bool { return cfg.AutoMerge.HiveSuperseding.AutoMergeEnabled() }
@@ -206,4 +214,18 @@ func repoLanesEvaluateFunc(cfg, live *config.Config) func(repo string) bool {
 		live = cfg
 	}
 	return func(repo string) bool { return live.RepoAutoMergeEnabled(repo) || live.RepoAutoMergeSwitchedOff(repo) }
+}
+
+// selfSatisfyAuditFunc journals each Prow merge-gate self-satisfaction. The
+// server is resolved on every call because it boots after the sweep options.
+func selfSatisfyAuditFunc(server func() *dashboard.Server) func(automerge.SelfSatisfyEvent) {
+	return func(e automerge.SelfSatisfyEvent) {
+		srv := server()
+		if srv == nil {
+			return
+		}
+		detail := fmt.Sprintf("repo=%s, pr=%d, head_sha=%s, author=%s, applied=%s, soak=%s",
+			e.Repo, e.Number, e.HeadSHA, e.Author, strings.Join(e.Labels, ","), e.Soak)
+		srv.AuditLogRecord("system", "merge-gate-self-satisfied", detail, "", e.Repo, e.Number)
+	}
 }

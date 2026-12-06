@@ -134,6 +134,33 @@ func repoWorkflowFenceScopeFunc(cfg *config.Config) func(repo string) string {
 	}
 }
 
+// forkPRAutomationPolicyFunc reads auto_merge.fork_prs live and applies the
+// process-wide HIVE_FORK_PR_AUTOMATION=0 kill switch.
+func forkPRAutomationPolicyFunc(cfg *config.Config) func() automerge.ForkPRAutomationPolicy {
+	return func() automerge.ForkPRAutomationPolicy {
+		if cfg == nil || envDisabled(os.Getenv("HIVE_FORK_PR_AUTOMATION")) {
+			return automerge.ForkPRAutomationPolicy{}
+		}
+		p := cfg.AutoMerge.ForkPRs
+		return automerge.ForkPRAutomationPolicy{
+			OKToTestEnabled:  p.OKToTest.IsEnabled(),
+			OKToTestMinAge:   p.OKToTest.EffectiveMinAge(),
+			OKToTestRepos:    p.OKToTest.RepoSet(),
+			RehomeEnabled:    p.Rehome.IsEnabled(),
+			RehomeMaxPerPass: p.Rehome.EffectiveMaxPerPass(),
+		}
+	}
+}
+
+// envDisabled reports whether v spells an explicit off switch.
+func envDisabled(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "0", "false", "off", "no", "disabled":
+		return true
+	}
+	return false
+}
+
 // stageLabelPolicyFunc reads governor.labels.stage live so a config reload
 // turns the stage reconciler on/off and re-times dwell without a restart.
 func stageLabelPolicyFunc(cfg *config.Config) func() automerge.StageLabelPolicy {

@@ -667,6 +667,7 @@
     "ContributeRejectUnknownModels": false,
     "ContributeMinReasoningEffort": "",
     "ContributeRejectUnknownEffort": false,
+    "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
     "ContributeCooldownEnabled": null,
     "ContributeCooldownHours": 0,
@@ -842,6 +843,10 @@
     "trusted_authors": {},
     "contributor_lane": {},
     "contributor_tier": {},
+    "fork_prs": {
+      "ok_to_test": {},
+      "rehome": {}
+    },
     "decision_gate": {},
     "merge_train": {},
     "native_merge_queue": {},
@@ -860,15 +865,15 @@
   },
   "customers": {
     "inference": {},
+    "mention_search": {},
     "avatars": {},
     "hub_import": {},
-    "profile_fill": {},
     "enrichment": {
       "gitdm": {},
       "devstats": {},
       "crowddev": {}
     },
-    "mention_search": {}
+    "profile_fill": {}
   },
   "ask": {
     "kapa": {},

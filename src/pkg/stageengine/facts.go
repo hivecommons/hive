@@ -409,6 +409,13 @@ type PRPassFacts struct {
 	// decides instead of the row claiming "Fixing" (or 074 adopted-by-hive)
 	// with nobody on it (hivecommons/hive#15744).
 	FixerExhausted int
+	// HumanDecisionBlocked is set when the PR's fixer is exhausted but
+	// what holds the PR is a person's decision (a requires_human verdict,
+	// a decision question, a decision lane reason, or a needs-decision
+	// label): the spent attempts do not count, so the PR parks at 085 for
+	// the decision instead of being re-authored or closed as superseded
+	// (hivecommons/hive#21806).
+	HumanDecisionBlocked bool
 	// Reauthoring is the issue the hive is re-authoring this PR for after
 	// its fixer gave up: the PR is closed as superseded and a fresh hive
 	// PR opens for that issue from the current base, so the PR stays on

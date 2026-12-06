@@ -105,6 +105,7 @@ var RateCapExemptKinds = map[Kind]bool{
 	KindIssueClose:           true,
 	KindSupersessionClose:    true,
 	KindIssueFile:            true,
+	KindSelfSatisfyApproval:  true,
 }
 
 // ContentDeduped reports whether the content layer applies to kind.

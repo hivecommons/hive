@@ -728,6 +728,27 @@ func (c *Client) prRequestTargetBlock(ctx context.Context, agent, owner, repo st
 	return refusal, true, nil
 }
 
+// IssueReauthorBlockReason reports why the hive could not open a fresh PR
+// for repo#number right now ("" when it could): the claim-target gate the
+// fresh PR's hive-open-pr request will meet refuses it while a live claim is
+// held by anyone other than agent (the agent that opened the PR being
+// re-authored), or while another author's open PR covers the issue. The
+// re-author pass asks before it closes the hive's PR as superseded
+// (hivecommons/hive#21806), so it never throws away a PR whose replacement
+// would be refused. A lookup failure is returned as an error; the caller
+// keeps the old PR open on it.
+func (c *Client) IssueReauthorBlockReason(ctx context.Context, repo string, number int, agent string) (string, error) {
+	if c == nil || c.client == nil {
+		return "", ErrNoGitHubClient
+	}
+	owner, name := c.prRequestRepo(repo)
+	refusal, blocked, err := c.prRequestTargetBlock(ctx, agent, owner, name, number, time.Now())
+	if err != nil || !blocked {
+		return "", err
+	}
+	return refusal.why(), nil
+}
+
 // isOwnTargetClaim reports whether claim is the requesting agent's own. A
 // bare agent name is only meaningful for kind=agent (or a legacy marker
 // without kind): a contributor's login can equal an agent name, and a

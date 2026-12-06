@@ -9,7 +9,6 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/review/autoscale"
@@ -43,7 +42,8 @@ type reviewerAutoscaleRuntime struct {
 	warned string
 }
 
-// SetHeadroomReporter wires the provider headroom probe when rotation is on.
+// SetHeadroomReporter wires the provider headroom probe: the rotation
+// manager when rotation is on, else the publish-only quota reading publisher.
 func (r *reviewerAutoscaleRuntime) SetHeadroomReporter(h rotation.HeadroomReporter) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -139,11 +139,7 @@ func (r *reviewerAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, 
 		Resources:           r.prober.Probe(now),
 		ProviderHeadroomPct: unknownProviderHeadroom,
 	}
-	cause, _, _, _ := dashboard.InferenceBudgetExceeded()
-	obs.ProviderBudgetExceeded = cause != ""
-	if r.headroom != nil {
-		obs.ProviderHeadroomPct = lowestProviderHeadroom(r.headroom.HeadroomResponse())
-	}
+	obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct = r.providerGuardInputs()
 	lane := make(map[string]bool, len(names))
 	for _, name := range names {
 		lane[name] = true
@@ -272,11 +268,17 @@ func (r *reviewerAutoscaleRuntime) reconcile(ctx context.Context, cfg *config.Co
 }
 
 // lowestProviderHeadroom is the smallest remaining quota across providers
-// with a reading, or unknownProviderHeadroom when none has one.
+// with a reading, or unknownProviderHeadroom when none has one. A failed
+// probe is no reading: its PctRemaining is 0 but it means "could not
+// measure", never "exhausted", so it must not trip the provider floor. A
+// stale last-good reading kept through a rate limit still counts.
 func lowestProviderHeadroom(resp rotation.HeadroomResponse) float64 {
 	lowest := float64(unknownProviderHeadroom)
 	for _, h := range resp.Providers {
 		if h.CapturedAt.IsZero() && !h.Available {
+			continue
+		}
+		if h.ProbeErr != nil && !h.Stale {
 			continue
 		}
 		pct := float64(h.PctRemaining)

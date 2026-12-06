@@ -1246,6 +1246,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		IntegrationAdmission:     dashSrv.IntegrationNativeAdmission,
 		IntegrationExecution:     dashSrv.IntegrationExecutionRoute,
 		IntegrationFilesObserved: dashSrv.IntegrationObserveFiles,
+		SelfSatisfyAudit:         selfSatisfyAuditFunc(func() *dashboard.Server { return dashSrv }),
 		// Review gate (#12592): the gate the ticker engine gets (main.go).
 		// Without it this engine's trusted-author lane merged a head
 		// governor.review_gate.mode: enforce (or review.require_approval)
@@ -3232,6 +3233,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	// switch's since time carries the request to re-check the hive's open
 	// blocking notes (own_threads_fixed_blocking.go).
 	verifyOwnBlockingNotes := fixedBlockingNotes.on(cfg)
+	providerBudgetExceeded, providerHeadroomPct := reviewerAutoscaler.providerGuardInputs()
 	plan := review.PlanDispatch(prs, artifact, state, review.DispatchOptions{
 		RecordedReports:      review.RecordedReportsFor("", recordedTargets),
 		RequireApproval:      cfg.Review.RequireApproval,
@@ -3281,6 +3283,11 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		DeltaMaxAge:           cfg.Review.EffectiveDeltaMaxAge(),
 		// review.own_threads.resolve_fixed_blocking (#21694).
 		VerifyOwnBlockingNotes: verifyOwnBlockingNotes,
+		// The provider floor the autoscalers hold scale-ups at also keeps
+		// spare slots off pending-CI heads (hivecommons/hive#21830).
+		ProviderBudgetExceeded: providerBudgetExceeded,
+		ProviderHeadroomKnown:  providerHeadroomPct >= 0,
+		ProviderHeadroomPct:    providerHeadroomPct,
 	})
 	for _, k := range plan.FixKicks {
 		if k.WorkflowsRouted {
@@ -3344,6 +3351,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, w := range plan.Waiting {
 		logger.Info("review dispatch waiting: perspectives still owed, no reviewer this cycle", "repo", w.Repo, "pr", w.Number, "head", w.HeadSHA, "reason", w.Reason)
 	}
+	logSpareCIPendingHeld(logger, plan.SpareCIPendingHeld, providerHeadroomPct)
 	for _, k := range plan.ReviewKicks {
 		logger.Info("review swarm kick planned", "repo", k.Repo, "pr", k.Number, "head", k.HeadSHA, "agent", k.Agent, "perspective", string(k.Perspective), "priority", k.Priority)
 	}

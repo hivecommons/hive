@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -277,6 +277,65 @@ func selfUpgradeBoundedRetry(r slog.Record) bool {
 		return true
 	}
 	return false
+}
+
+// selfReportWriteFailedMessage is the WARN cmd/hive's self-report publisher
+// logs when an upstream write (issue create/join/comment, or the hub relay)
+// fails (src/cmd/hive/selfreport_publish.go). Keep the two strings in sync.
+const selfReportWriteFailedMessage = "fleet report: upstream write failed"
+
+// selfReportUpstreamTransientSubstrings are the transport-level failures that
+// mean the upstream was briefly unreachable rather than rejecting the report.
+// Lower-case; matched against the record's error attribute.
+var selfReportUpstreamTransientSubstrings = []string{
+	"connection refused",
+	"connection reset by peer",
+	"no route to host",
+	"network is unreachable",
+	"i/o timeout",
+	"context deadline exceeded",
+	"client.timeout exceeded",
+	"tls handshake timeout",
+	"unexpected eof",
+	"no such host",
+	"temporary failure in name resolution",
+	"server misbehaving",
+	"broken pipe",
+}
+
+// selfReportUpstreamUnavailable reports whether r is the self-report
+// publisher failing to deliver a report because the upstream (the hub relay
+// or the report repo) was briefly unreachable. The publisher retries with
+// exponential backoff and the report itself stays pending, so this is
+// delivery noise, not a hive defect; filing it upstream is impossible while
+// the upstream is down and useless once it is back.
+//
+// It used to cross the repeat threshold on its own: the message is constant
+// across every report, and the feed keys on the message alone, so six
+// fingerprint-distinct reports failing in one governor cycle became one
+// unclassified_error_repeated issue (hivecommons/hive#21807). Non-transient
+// failures (a hub that rejects the credential or answers 4xx) are not
+// filtered here and are reported under ClassSelfReportWriteFailed. The WARN
+// stays in local logs.
+func selfReportUpstreamUnavailable(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != selfReportWriteFailedMessage {
+		return false
+	}
+	transient := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "error" && a.Key != "err" {
+			return true
+		}
+		text := strings.ToLower(a.Value.String())
+		for _, sub := range selfReportUpstreamTransientSubstrings {
+			if strings.Contains(text, sub) {
+				transient = true
+				return false
+			}
+		}
+		return true
+	})
+	return transient
 }
 
 // unidentifiedWriterMessagePrefix is the start of the WARN crux/proxy logs

@@ -768,20 +768,25 @@ func (e *Engine) emit(r Reply) bool {
 		// action reply): heard and ready now, from no model or lookup.
 		r.Timing = fixedTiming(e.d.Now())
 	}
+	// The answer state is recorded before the reply is sent: once the
+	// receiver has the reply it may act on the follow-up guards at once
+	// (followup.go), and they must already see this answer.
+	prevAt, prevText, prevAsked := e.lastAnswerAt, e.lastAnswerText, e.askedBackAt
+	if !stockTrigger(r.Trigger) {
+		e.lastAnswerAt = e.d.Now()
+		e.lastAnswerText = r.Text
+		if strings.HasSuffix(strings.TrimSpace(r.Text), "?") {
+			// She asked the person a question: the next short, non-small-talk
+			// line is its answer, part of the same question turn
+			// (signal.go turnIntent).
+			e.askedBackAt = e.d.Now()
+		}
+	}
 	select {
 	case e.out <- r:
-		if !stockTrigger(r.Trigger) {
-			e.lastAnswerAt = e.d.Now()
-			e.lastAnswerText = r.Text
-			if strings.HasSuffix(strings.TrimSpace(r.Text), "?") {
-				// She asked the person a question: the next short, non-small-talk
-				// line is its answer, part of the same question turn
-				// (signal.go turnIntent).
-				e.askedBackAt = e.d.Now()
-			}
-		}
 		return true
 	default:
+		e.lastAnswerAt, e.lastAnswerText, e.askedBackAt = prevAt, prevText, prevAsked
 		e.drop("reply_backlog")
 		return false
 	}
