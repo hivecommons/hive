@@ -1,9 +1,11 @@
 # Betty on Zoom without a Zoom app: dial-in, desktop companion, live stream
 
-**Status: design only.** Recommendation accepted in
-[#18596](https://github.com/hivecommons/hive/issues/18596); nothing on this
-page is built yet. The operator page for meetings as they work today is
-[`meetings.md`](../meetings.md); read it first. Related: meetings
+**Status: the recommendation is built.** Accepted in
+[#18596](https://github.com/hivecommons/hive/issues/18596); the desktop
+companion (2.2) shipped and is how Betty follows Zoom today, while phone
+dial-in (2.1) and the live stream (2.3) are not built. This page is the
+design record. The operator page for meetings as they work today, the
+companion included, is [`meetings.md`](../meetings.md); read it first. Related: meetings
 [#18284](https://github.com/hivecommons/hive/issues/18284), Betty
 [#18391](https://github.com/hivecommons/hive/issues/18391).
 
