@@ -212,6 +212,12 @@ type Status struct {
 	UpStreak     int       `json:"upStreak"`
 	DownStreak   int       `json:"downStreak"`
 	LastDecision *Decision `json:"lastDecision,omitempty"`
+	// Unprovisioned lists replicas the lane did not launch because their OS
+	// identity (hive-<name> user, private group, readable token cache) is
+	// missing, and RestartReason says what the operator must do
+	// (hivecommons/hive#21682). Both are filled by the hive's lane runtime.
+	Unprovisioned []string `json:"unprovisioned,omitempty"`
+	RestartReason string   `json:"restartReason,omitempty"`
 }
 
 // Controller holds the sustained-signal state between cycles.
