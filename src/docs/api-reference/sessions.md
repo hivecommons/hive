@@ -179,6 +179,7 @@ The repository is always the session record's `workspace_repo`, set by the hive 
 **Attribution.** GitHub shows the Hive App as the author, so every issue the publish files ends with a `<!-- hive:dashboard-actor kind=publish -->` note naming the person who asked and the session, the same pattern as the dashboard's label-action notes; a reused issue gets the note as a comment, edited in place on the next publish. Every publish that reaches GitHub is audited as `session_publish` (`session`, `repo`, `rfc`, `children`, `outcome=published|partial|failed`, and the error).
 
 Answers 201 `{ok, publish: {repo, rfc: {number, url, existed}, children: [{number, url, existed, linked, link_error}]}}`. A failed GitHub write stops the publish and answers 502 `{ok: false, error, publish}`, where `publish` lists what was filed before it; 503 when the hive has no GitHub client.
+**Session guidance.** The guide the hive queues as a new spek session's first Send follows `dashboard.sessions.publish`. On, it names this publish action and no longer sends the person to `gh auth login`. Off, it keeps the manual path: `spektacular publish <name>` with the person's own `gh auth login`, or copying the spec out and filing it by hand. The credential-free request helper and the hive-side pickup of a handed-over request are separate children of [#21733](https://github.com/hivecommons/hive/issues/21733) and the guidance does not mention them until they land.
 
 ## Limits
 

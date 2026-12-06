@@ -17,14 +17,18 @@ import (
 // (idle, or sessionStartupReadyNow) by the deadline it is dropped.
 //
 // The text describes only what the session can actually do. A session holds
-// no hive credential (crux/agent/usersession_workspace.go), so publishing an
-// RFC, pushing or opening a pull request needs the person's own login in the
-// terminal; the guidance says so instead of promising a hive-side publish.
-// Only the workspace repository ("org/repo", validated by config) and the
-// session id (lower-case hex) are interpolated: no person-supplied text.
+// no hive credential (crux/agent/usersession_workspace.go). With
+// dashboard.sessions.publish off, publishing an RFC, pushing or opening a pull
+// request needs the person's own login in the terminal, and the guidance says
+// so. With it on, the guidance names the hive's publish action (the hive files
+// the RFC and its child issues with its own credential, #21727) instead of
+// `gh auth login`; the session still pushes nothing. Only the workspace
+// repository ("org/repo", validated by config) and the session id (lower-case
+// hex) are interpolated: no person-supplied text.
 
 // sessionGuidanceTmpl is the guidance Send. %[1]s is the workspace repo and
-// %[2]s the session's branch.
+// %[2]s the session's branch, %[3]s the publish sentence for the hive's
+// dashboard.sessions.publish setting.
 const sessionGuidanceTmpl = "Hive session guide (sent by the hive when this session was created): " +
 	"this is an Inception (spek) session in a git worktree of %[1]s on branch %[2]s, with the spek skills installed. " +
 	"Walk the person through these steps one at a time and say which step you are on. " +
@@ -33,19 +37,29 @@ const sessionGuidanceTmpl = "Hive session guide (sent by the hive when this sess
 	"3) Handoff: do not implement the plan or change project code in this session unless the person explicitly asks you to. " +
 	"Tell them where the spec and plan are (under .spektacular/ in this worktree) and offer to commit them on %[2]s. " +
 	"This session holds no hive GitHub credential, so it cannot push, file issues or open pull requests by itself: " +
-	"`spektacular publish <name> --dry-run` previews the RFC issue and its child issues without any network call, " +
-	"and filing them (`spektacular publish <name>`) or pushing the branch needs the person's own login in this terminal (for example `gh auth login`); " +
-	"otherwise they can copy the spec out and file it by hand. " +
+	"`spektacular publish <name> --dry-run` previews the RFC issue and its child issues without any network call. " +
+	"%[3]s" +
 	"Start by explaining these steps in a few lines and asking what they want to spec, unless source material is sent to you next, in which case start the spec from it."
+
+// The publish sentence (%[3]s of sessionGuidanceTmpl), per dashboard.sessions.publish.
+const (
+	sessionGuidancePublishOn  = "To file the RFC, tell the person to use the hive's session publish action (the hive files the RFC issue and its child issues in this session's repository with its own credential and names them on each issue); they do not need to log in to GitHub here, and pushing the branch is not part of it. "
+	sessionGuidancePublishOff = "Filing them (`spektacular publish <name>`) or pushing the branch needs the person's own login in this terminal (for example `gh auth login`); otherwise they can copy the spec out and file it by hand. "
+)
 
 // sessionGuidance is the guidance Send for a session in repo's workspace, or
 // "" when the session has no workspace (no spek skills to point at).
-func sessionGuidance(repo, id string) string {
+// publishEnabled is Config.SessionsPublishEnabled().
+func sessionGuidance(repo, id string, publishEnabled bool) string {
 	repo = strings.TrimSpace(repo)
 	if repo == "" {
 		return ""
 	}
-	return fmt.Sprintf(sessionGuidanceTmpl, repo, sessionBranch(id))
+	publish := sessionGuidancePublishOff
+	if publishEnabled {
+		publish = sessionGuidancePublishOn
+	}
+	return fmt.Sprintf(sessionGuidanceTmpl, repo, sessionBranch(id), publish)
 }
 
 // sessionBranch is the branch a session's worktree starts on; it matches
@@ -57,7 +71,7 @@ func sessionBranch(id string) string {
 // queueSessionGuidance queues the guidance Send for a just-created session.
 // The queue worker is started once the session runs (startSessionInBackground).
 func (s *Server) queueSessionGuidance(id, user, repo string) {
-	text := sessionGuidance(repo, id)
+	text := sessionGuidance(repo, id, s.sessionPublishEnabled())
 	if text == "" {
 		return
 	}
