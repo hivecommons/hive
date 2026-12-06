@@ -261,6 +261,12 @@ func (c *Engine) mergeReviewGate(ctx context.Context, displayRepo, owner, repo, 
 		if !priorChecked {
 			approver, ok = c.latestTrustedHumanApproval(ctx, owner, repo, number, head)
 		}
+		if !ok && outcome == ReviewGateOutcomeRequiresHuman {
+			// A recorded `/hive decision approve`, or a `/hive approve`
+			// the verdict gate recorded this pass, answers requires_human on
+			// the head as an APPROVED review does (hivecommons/hive#21785).
+			approver, ok = c.recordedHumanApprovalForHead(ctx, owner, repo, number, head)
+		}
 		if ok {
 			humanApprover = approver
 			overrode = outcome
