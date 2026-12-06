@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.457.0)
+
+### Added
+
+- Projects can opt into a plain-text agent identity footer while Hive continues to recognize existing emoji footers.
+
 ## 2026-12-06 (v5.456.0)
 
 ### Added
