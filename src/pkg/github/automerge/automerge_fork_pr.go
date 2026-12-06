@@ -308,7 +308,7 @@ func (c *Engine) reconcileForkOKToTest(ctx context.Context, displayRepo, owner, 
 			"action":   "fork_ok_to_test",
 		},
 	}, func(ctx context.Context) (effects.Result, error) {
-		_, _, apiErr := c.gh.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{prowOkToTestLabel})
+		_, _, apiErr := c.gh.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{prowOkToTestLabel}) // writeback:gated
 		if apiErr != nil {
 			return effects.Result{}, effects.NotApplied(apiErr)
 		}
