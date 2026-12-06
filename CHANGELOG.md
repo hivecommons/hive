@@ -11,6 +11,68 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.461.3)
+
+### Fixed
+
+- Restrict manual fact creation to writable wiki layers and explain how to create a channel when none are configured.
+- Issue-link sweep summaries now identify whether a pause was caused by a GitHub search rate limit or DNS failure.
+- The dashboard's **Approve, let hive merge** (queue-merge) no longer queues a pull request that changes a path listed in `auto_merge.human_merge_paths`. It used to record an approval and post "hive merges it on its next merge pass" on a PR the merge sweeps skip forever with `human-merge-required`; it now answers 409 and points at **Merge as maintainer**, posting nothing ([#21803](https://github.com/hivecommons/hive/issues/21803)).
+
+## 2026-12-06 (v5.461.2)
+
+### Fixed
+
+- Scanner and reviewer autoscale turned on at runtime no longer start replicas that cannot read their GitHub token: the entrypoint provisions both lanes up to the replica cap at boot, and a replica whose OS identity is still missing is not launched, is audited once as `replica_identity_unprovisioned`, and is listed in `/api/status` with a restart hint (#21682).
+
+## 2026-12-06 (v5.461.1)
+
+### Fixed
+
+- Include the hub's heartbeat verification public key in self-hosted hive setup snippets.
+
+## 2026-12-06 (v5.461.0)
+
+### Added
+
+- Add a "Boost for" duration picker and a banner (end time, issues taken so far, Stop button) to the dashboard Governor card for the owner-only timed boost.
+
+## 2026-12-06 (v5.460.1)
+
+### Fixed
+
+- A `/hive decision` that says there is no agent work (`/hive decision no-work <why>`, or a decision whose text says "no agent work" / "not agent work") no longer un-parks the issue as actionable: the hive records the decision, leaves the issue open, keeps it out of the contributor queue with `needs-human`, and does not apply `approved-direction` or move it to `stage/010-actionable`, so contributors stop spending runs on it only to report `no_work_needed`. A later `/hive approve` still queues it ([#21746](https://github.com/hivecommons/hive/issues/21746)).
+
+## 2026-12-06 (v5.460.0)
+
+### Added
+
+- Add the owner-only `/api/governor/boost` start, stop and read API; a governor boost now ends early when the contributor queue is empty or the token budget (or, with no token budget, the subscription usage gauge) reaches `continuous_budget_pct`, and every boost start, stop and expiry is written to the audit log with who started it.
+
+## 2026-12-06 (v5.459.0)
+
+### Added
+
+- Sessions: a new dashboard route, `POST /api/sessions/{id}/publish-request`, files the RFC and child issues a session handed over in `.hive/outbound`, for the session creator, behind the same checks as the publish route (#21786).
+
+## 2026-12-06 (v5.458.1)
+
+### Changed
+
+- Sessions: the guidance a new spek session receives names the hive publish action instead of `gh auth login` when `dashboard.sessions.publish` is on, and keeps the manual path when it is off (#21777, #21780).
+
+## 2026-12-06 (v5.458.0)
+
+### Added
+
+- Sessions: a credential-free helper hands a session's `spektacular publish NAME --dry-run` payload to the hive as a data-only file under the session's own `.hive/outbound/` (written and read as the session uid, symlinks refused, no repo, branch or requester field), and reports the manual path when `dashboard.sessions.publish` is off (#21775).
+
+## 2026-12-06 (v5.457.2)
+
+### Fixed
+
+- `/hive approve` and `/hive decision` on a parked issue now also remove the `decision-needed` label, so the issue is no longer left on hold after "Un-parked" ([#21771](https://github.com/hivecommons/hive/issues/21771)).
+
 ## 2026-12-06 (v5.457.1)
 
 ### Fixed

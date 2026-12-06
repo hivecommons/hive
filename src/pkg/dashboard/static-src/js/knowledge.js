@@ -1607,13 +1607,15 @@
     }
 
     function kbOpenCreate() {
-      const layers = (_kbCache || {}).layers || [];
+      const layers = ((_kbCache || {}).layers || []).filter(l =>
+        l && l.type && l.url && l.type !== RESERVED_KB_CHANNEL && !String(l.type).startsWith('git_source:'));
       let layerOpts = '';
       for (const l of layers) {
         const sel = l.type === 'project' ? ' selected' : '';
         layerOpts += `<option value="${escapeHtml(l.type)}"${sel}>${escapeHtml(KB_LAYER_LABELS[l.type] || l.type)}</option>`;
       }
-      if (!layerOpts) layerOpts = '<option value="project">Project</option>';
+      if (!layerOpts) layerOpts = '<option value="" disabled selected>No writable wiki endpoints configured</option>';
+      const layerGuidance = layers.length ? '' : '<div class="muted-xs">Create a channel in Knowledge Sources instead.</div><button class="hv-btn btn-secondary nous-btn" data-action="kbOpenSubscriptions">Open Knowledge Sources (+ New channel)</button>';
 
       let typeOpts = '';
       for (const t of KB_FACT_TYPES) {
@@ -1639,12 +1641,13 @@
               <input id="kb-create-conf" type="number" min="0" max="1" step="0.1" value="0.7" class="field-input field-input-block">
             </label>
           </div>
+          ${layerGuidance}
           <label class="muted-note">Tags (comma-separated)
             <input id="kb-create-tags" type="text" class="kb-search-box mt-2" placeholder="react, testing, hooks">
           </label>
           <div class="row-end mt-4">
             <button class="hv-btn btn-secondary nous-btn nous-config-btn-cancel" data-action="kbCloseModal">Cancel</button>
-            <button class="hv-btn btn-primary nous-btn btn-blue" data-action="kbSubmitCreate">Create Fact</button>
+            <button class="hv-btn btn-primary nous-btn btn-blue" data-action="kbSubmitCreate"${layers.length ? '' : ' disabled'}>Create Fact</button>
           </div>
         </div>`;
       kbShowModal('New Fact', html);

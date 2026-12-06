@@ -2,6 +2,8 @@
        the reorder/collapse container so it does not draw a second frame. */
     .governor { margin-bottom: var(--sp-8); }
     .gov-title { font-size: var(--fs-lg); font-weight: 700; margin-bottom: var(--sp-4); }
+    .gov-boost { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-3) 0; }
+    .gov-boost-active { padding: var(--sp-2) var(--sp-3); border: 1px solid var(--green); border-radius: 6px; }
     .gov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--sp-4); }
     .gov-stat { font-size: 0.85rem; }
     .gov-stat .label {

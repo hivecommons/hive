@@ -37,6 +37,7 @@ func TestHandleKnowledgeCreate_StateAndDrainProvenance(t *testing.T) {
 		{"drain tag with a foreign tag", knowledge.CreateFactRequest{Title: "t", Body: "b", Layer: "drafts", Tags: append([]string{"security"}, drained...), State: "draft"}, http.StatusBadRequest},
 		{"drain tag with a path-like agent", knowledge.CreateFactRequest{Title: "t", Body: "b", Layer: "drafts", Tags: []string{"cli-memory", "agent:../x"}, State: "draft"}, http.StatusBadRequest},
 		{"draft into a layer with no channel", knowledge.CreateFactRequest{Title: "t", Body: "b", Layer: "project", State: "draft"}, http.StatusBadRequest},
+		{"create into read-only git source", knowledge.CreateFactRequest{Title: "t", Body: "b", Layer: "git_source:services-wiki"}, http.StatusBadRequest},
 	}
 	for _, tc := range rejected {
 		if rec := doPost(s, "/api/knowledge/create", tc.req); rec.Code != tc.code {

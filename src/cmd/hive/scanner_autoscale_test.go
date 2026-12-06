@@ -172,7 +172,7 @@ func TestScannerAutoscaleBoostSelection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gov := governor.New(cfg.Governor, cfg.Agents, logger)
-			if _, err := gov.StartBoost(time.Hour, []string{tc.selector}, true); err != nil {
+			if _, err := gov.StartBoost(time.Hour, []string{tc.selector}, true, "tester"); err != nil {
 				t.Fatal(err)
 			}
 			runtime := &laneAutoscaleRuntime{lane: autoscale.Lane{Name: "scanner"}}

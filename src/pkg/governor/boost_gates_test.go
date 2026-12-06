@@ -23,13 +23,13 @@ func TestBoostDefaultSelectionAndPauseGates(t *testing.T) {
 		"reviewer":  {Role: "reviewer", Enabled: true},
 	}, testLogger())
 	g.now = func() time.Time { return now }
-	if _, err := g.StartBoost(time.Hour, nil, false); err != nil {
+	if _, err := g.StartBoost(time.Hour, nil, false, "tester"); err != nil {
 		t.Fatal(err)
 	}
 	if !g.BoostSelects("worker") || g.BoostSelects("reviewer") {
 		t.Fatal("default boost must select scanner roles, not reviewer roles")
 	}
-	due := g.Evaluate(0, 0, 0, 0)
+	due := g.Evaluate(1, 0, 0, 0)
 	if _, ok := g.GetState().Cadences["off"]; ok {
 		t.Error("boost must not add a cadence entry for an off agent")
 	}
@@ -49,21 +49,27 @@ func TestBoostRespectsContinuousBudgetAndBackoff(t *testing.T) {
 	agents["scanner"] = config.AgentConfig{Role: "scanner", Enabled: true, ContinuousCooldown: time.Minute}
 	g := New(cfg, agents, testLogger())
 	g.now = func() time.Time { return now }
-	if _, err := g.StartBoost(time.Hour, nil, false); err != nil {
+	if _, err := g.StartBoost(time.Hour, nil, false, "tester"); err != nil {
 		t.Fatal(err)
 	}
 	g.SetBudgetLimit(100)
 	g.SeedBudget(100, nil, nil, now)
-	if contains(g.Evaluate(0, 0, 0, 0), "scanner") {
+	if contains(g.Evaluate(1, 0, 0, 0), "scanner") {
 		t.Fatal("boost bypassed budget")
 	}
+	if g.GetState().Boost != nil {
+		t.Fatal("boost must end once the budget guard trips")
+	}
 	g.SeedBudget(0, nil, nil, now)
+	if _, err := g.StartBoost(time.Hour, nil, false, "tester"); err != nil {
+		t.Fatal(err)
+	}
 	g.RecordKickFailure("scanner", errors.New("rate limited"), now)
-	if contains(g.Evaluate(0, 0, 0, 0), "scanner") {
+	if contains(g.Evaluate(1, 0, 0, 0), "scanner") {
 		t.Fatal("boost bypassed continuous failure backoff")
 	}
 	now = now.Add(time.Minute)
-	if !contains(g.Evaluate(0, 0, 0, 0), "scanner") {
+	if !contains(g.Evaluate(1, 0, 0, 0), "scanner") {
 		t.Fatal("boost did not resume after backoff")
 	}
 }

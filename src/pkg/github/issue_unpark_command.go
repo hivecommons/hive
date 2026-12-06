@@ -165,6 +165,28 @@ func (c unparkCommand) Approval() bool {
 	return false
 }
 
+// noAgentWorkDecision matches a decision that says the issue needs no agent
+// work: "no agent work", "not agent work" (hivecommons/hive#21746).
+var noAgentWorkDecision = regexp.MustCompile(`(?i)\bnot?[\s-]+agent[\s-]+work\b`)
+
+// NoAgentWork reports whether a `/hive decision` says there is no agent work:
+// the dedicated form `/hive decision no-work <why>`, or a decision whose text
+// says "no agent work". Such a decision is recorded but keeps the issue out of
+// the contributor queue (hivecommons/hive#21746).
+func (c unparkCommand) NoAgentWork() bool {
+	if c.Kind != unparkCommandDecision {
+		return false
+	}
+	text := strings.TrimSpace(c.DecisionText())
+	if words := strings.Fields(text); len(words) > 0 {
+		switch strings.ToLower(strings.TrimRight(words[0], ".:,;!")) {
+		case "no-work", "nowork":
+			return true
+		}
+	}
+	return noAgentWorkDecision.MatchString(text)
+}
+
 // DecisionText is what the author agent should follow: the full comment
 // body after the command when it has one, else the first-line decision.
 func (c unparkCommand) DecisionText() string {
@@ -651,6 +673,9 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 			audit(event)
 		}
 		return true, nil
+	}
+	if command.NoAgentWork() {
+		return c.recordNoAgentWorkDecision(ctx, displayRepo, owner, repo, number, labels, candidate, command, result)
 	}
 	needsHuman := unparkNeedsHumanOutcome{}
 	if hasIssueNeedsHumanLabel(labels) {
@@ -1531,4 +1556,47 @@ func isHeldAfterDecision(labels []string) bool {
 	return hasIssueNeedsHumanLabel(labels) && labelPresent(labels, HumanAckLabel) &&
 		!labelPresent(labels, NeedsDecisionStageLabel) && !labelPresent(labels, legacyIssueNeedsDecisionStageLabel) &&
 		!labelPresent(labels, issueNeedsDecisionLabel) && !labelPresent(labels, issueNeedsDirectionLabel)
+}
+
+// recordNoAgentWorkDecision answers a `/hive decision` that says there is no
+// agent work (hivecommons/hive#21746). Un-parking it applied
+// `approved-direction` and moved the issue to stage/010-actionable, so
+// contributors kept picking it up only to report no_work_needed. Instead the
+// decision ask labels come off, `needs-human` holds the issue open for a
+// person (the stage engine parks it at 045, out of the actionable set), no
+// approval label is added, and one marked reply says so. A later
+// `/hive approve` still un-parks it the usual way.
+func (c *Client) recordNoAgentWorkDecision(ctx context.Context, displayRepo, owner, repo string, number int, labels []string, candidate *gh.IssueComment, command unparkCommand, result *IssueUnparkSweepResult) (bool, error) {
+	for _, label := range unparkRemovableLabels {
+		if !labelPresent(labels, label) || stagelabels.IsStageLabel(label) {
+			continue
+		}
+		if err := c.removeIssueLabel(ctx, owner, repo, number, label); err != nil {
+			return false, err
+		}
+	}
+	if !hasIssueNeedsHumanLabel(labels) {
+		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{issueNeedsHumanLabel}); err != nil { // writeback:solicited follows a maintainer's `/hive decision` command
+			return false, fmt.Errorf("adding %s to %s/%s#%d: %w", issueNeedsHumanLabel, owner, repo, number, err)
+		}
+		c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
+			WriteTarget{Repo: owner + "/" + repo, Number: number}, "label", issueNeedsHumanLabel)
+	}
+	if err := c.StageFacts().Parked(ctx, c.IssueStageRef(owner+"/"+repo, number), issueNeedsHumanLabel); err != nil {
+		return false, err
+	}
+	notifyItemRefresh(owner+"/"+repo, number, false)
+	actor := safeGetLogin(candidate.GetUser())
+	decision := strings.TrimSpace(command.Decision)
+	body := fmt.Sprintf("Recorded: @%s decided there is no agent work here. Decision: %s\n\nThe issue stays open and out of the contributor queue: `%s` holds it for a person and `%s` is not applied. Reply `/hive approve` to queue it for agents later.",
+		actor, decision, issueNeedsHumanLabel, HumanAckLabel)
+	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), body); err != nil {
+		return false, err
+	}
+	result.Replies++
+	if c.logger != nil {
+		c.logger.Info("no-agent-work decision recorded; issue stays parked",
+			"repo", displayRepo, "issue", number, "actor", actor, "decision", decision)
+	}
+	return true, nil
 }

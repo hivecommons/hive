@@ -1088,7 +1088,18 @@ Set the mode's cadence to `continuous` (case-insensitive), for example `agents.s
 
 The manager waits for the CLI to return to its input prompt, records the turn end, and schedules the next kick at `ended_at + continuous_cooldown` (default `60s`). Enabling continuous on an idle agent, including by entering a continuous mode, schedules the first kick after one cooldown. When a non-continuous mode is selected, pending continuous work is cleared; an agent configured continuous only in other modes reports `continuousBlocked: "not_in_mode"`.
 
-The governor has groundwork for a temporary runtime boost for selected agents, including their replicas. An operator control to start or stop a boost is not yet available; it is planned in #21675. Once started, a boost runs selected agents continuously in the current mode until its expiry (default 24 hours; allowed range 1–72 hours), then restores their configured cadences without changing saved configuration. Its end time survives a restart. Boosts cost tokens at the continuous rate and remain subject to the same scheduling and budget gates.
+**Timed boost.** An owner can run selected agents continuously, in whatever mode the governor is in, for a limited time. By default a boost selects every `scanner`-role agent and its replicas; `agents` may name other agents or roles, such as `reviewer`, and `autoscaleMax` also runs their autoscaled lanes at `autoscale.max`. The duration defaults to 24 hours and may be 1–72 hours. A boost is runtime state with an end time, not a config edit: it survives a restart, and ending it restores the configured cadences without changing saved configuration. It is temporary and costs tokens at the continuous rate; holds, pauses, quota and rate-limit backoff, provider budget gates and every merge rule still apply.
+
+A boost ends at the first of:
+
+- its end time;
+- an empty contributor queue: no actionable issues, and for a selected agent that is not a scanner, no open PRs either;
+- the token budget reaching `continuous_budget_pct` for every agent it selects. When `governor.budget.total_tokens` is 0 the subscription usage gauge, the most-used provider's plan usage, is the budget;
+- an owner stopping it.
+
+Owner-only API: `GET /api/governor/boost` reads the state (`active`, `startedAt`, `expiresAt`, `startedBy`, `agents`, `autoscaleMax`, and `issuesTaken`, the kicks delivered to boosted agents since the start); `POST /api/governor/boost` with `{"duration":"2h","agents":["scanner"],"autoscaleMax":false}` starts or replaces the boost, answering `400` for a duration outside the range or an unknown agent or role; `DELETE /api/governor/boost` stops it. Every start, stop and end is written to the audit log as `governor_boost_started`, `governor_boost_stopped` (`reason=operator`, `queue_empty` or `budget`) or `governor_boost_expired`, with `started_by` naming who started the boost; an automatic end is recorded under the user `system`.
+
+Dashboard: owners see a **Boost for** control on the Governor card, a duration picker (1h to 72h, default 2h) and a **Boost** button that calls `POST /api/governor/boost`. While a boost runs, the card shows a banner with the end time, who started it, the issues taken so far, and a **Stop** button that calls `DELETE /api/governor/boost`. The control is hidden for non-owners.
 
 **Check it:** agent settings expose per-mode **Continuous**. The read-only Governor cadence table shows `∞ continuous`. `/api/status` reports `lastKickEnd`, `idleSince` while waiting, and the per-agent `continuousModes`, `continuousKicks`, and `continuousTokens` counters.
 

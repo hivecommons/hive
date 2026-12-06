@@ -2882,6 +2882,8 @@
        the reorder/collapse container so it does not draw a second frame. */
     .governor { margin-bottom: var(--sp-8); }
     .gov-title { font-size: var(--fs-lg); font-weight: 700; margin-bottom: var(--sp-4); }
+    .gov-boost { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-3) 0; }
+    .gov-boost-active { padding: var(--sp-2) var(--sp-3); border: 1px solid var(--green); border-radius: 6px; }
     .gov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--sp-4); }
     .gov-stat { font-size: 0.85rem; }
     .gov-stat .label {
@@ -35346,6 +35348,83 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       </table>`;
     }
 
+    // Timed boost (#21676): owner-only control on the Governor card, backed by
+    // GET/POST/DELETE /api/governor/boost. govBoost is null until the first
+    // read; unavailable (not an owner, or no governor) hides the control.
+    const GOV_BOOST_DURATIONS = ['1h', '2h', '4h', '8h', '24h', '48h', '72h'];
+    let govBoost = null;
+    let govBoostDuration = '2h';
+    let govBoostBusy = false;
+    // Re-read at most this often while rendering so issuesTaken and automatic
+    // expiry do not go stale between page loads.
+    const GOV_BOOST_REFRESH_MS = 30000;
+    let govBoostLoadedAt = 0;
+    let govBoostLoading = false;
+    async function loadGovernorBoost() {
+      if (govBoostLoading) return;
+      govBoostLoading = true;
+      const prev = govBoost && !govBoost.unavailable ? govBoost : null;
+      try {
+        const res = await fetch('/api/governor/boost');
+        govBoost = res.ok ? await res.json() : { unavailable: true };
+      } catch (_) {
+        // A transient failure on a refresh keeps the last known state.
+        govBoost = prev || { unavailable: true };
+      } finally {
+        govBoostLoading = false;
+        govBoostLoadedAt = Date.now();
+      }
+      renderGovernorFromLastStatus();
+    }
+    function governorBoostNeedsRefresh() {
+      if (govBoostLoading || govBoostBusy) return false;
+      const age = Date.now() - govBoostLoadedAt;
+      if (govBoost === null) return true;
+      if (govBoost.unavailable) return false;
+      if (age >= GOV_BOOST_REFRESH_MS) return true;
+      // Boost ran past its end time: pick up the server-side expiry promptly.
+      const end = govBoost.active && govBoost.expiresAt ? Date.parse(govBoost.expiresAt) : NaN;
+      return !isNaN(end) && end <= Date.now() && age >= 2000;
+    }
+    function setGovernorBoostDuration(value) {
+      if (GOV_BOOST_DURATIONS.includes(value)) govBoostDuration = value;
+    }
+    window.setGovernorBoostDuration = setGovernorBoostDuration;
+    async function govBoostRequest(method, body) {
+      if (govBoostBusy) return;
+      govBoostBusy = true;
+      try {
+        const opts = { method };
+        if (body) { opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify(body); }
+        const res = await fetch('/api/governor/boost', opts);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `server returned ${res.status}`);
+        govBoost = data;
+        govBoostLoadedAt = Date.now();
+        showToast(method === 'DELETE' ? 'Boost stopped' : `Boost started for ${govBoostDuration}`, 'success');
+      } catch (err) {
+        showToast(`Boost failed: ${err.message}`, 'error');
+      } finally {
+        govBoostBusy = false;
+        renderGovernorFromLastStatus();
+      }
+    }
+    function startGovernorBoost() { return govBoostRequest('POST', { duration: govBoostDuration }); }
+    function stopGovernorBoost() { return govBoostRequest('DELETE'); }
+    window.startGovernorBoost = startGovernorBoost;
+    window.stopGovernorBoost = stopGovernorBoost;
+    function renderGovernorBoost() {
+      const b = govBoost;
+      if (!b || b.unavailable) return '';
+      if (b.active) {
+        const end = b.expiresAt ? new Date(b.expiresAt) : null;
+        const endText = end && !isNaN(end) ? formatDashboardDateTime(end, undefined, 'unknown') : 'unknown';
+        const by = b.startedBy ? ` by ${escapeHtml(b.startedBy)}` : '';
+        return `<div class="gov-boost gov-boost-active" role="status"><span>Boost active${by}: ends ${escapeHtml(endText)} · ${Number(b.issuesTaken) || 0} issues taken so far</span> <button type="button" class="hv-btn btn-danger btn-sm" data-action="stopGovernorBoost" ${govBoostBusy ? 'disabled' : ''}>Stop</button></div>`;
+      }
+      const opts = GOV_BOOST_DURATIONS.map(d => `<option value="${d}"${d === govBoostDuration ? ' selected' : ''}>${d}</option>`).join('');
+      return `<div class="gov-boost"><label>Boost for <select class="hv-btn btn-secondary btn-sm" data-change-action="setGovernorBoostDuration" data-arg-types="v" aria-label="Boost duration">${opts}</select></label> <button type="button" class="hv-btn btn-primary btn-sm" data-action="startGovernorBoost" ${govBoostBusy ? 'disabled' : ''} title="Run scanner agents at the continuous cadence for this long">Boost</button></div>`;
+    }
     function renderGovernorPRModelsTile() {
       const data = govPRModelsData && govPRModelsData.window === govPRModelsWindow ? govPRModelsData : null;
       const total = data?.total || 0;
@@ -35537,6 +35616,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const holdSpark = sparkline('govHold');
       loadGovernorPRModels(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
+      if (governorBoostNeedsRefresh()) {
+        if (govBoost === null) govBoost = { unavailable: true };
+        loadGovernorBoost();
+      }
 
       const governorBody = `
         <div class="gov-title"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Governor section" aria-pressed="false">⠿</button>Governor</div>
@@ -35578,6 +35661,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           })()}
           <div class="gov-stat" title="NEXT RUN — when the governor next wakes up.&#10;&#10;WHAT: The next scheduled moment the governor will re-evaluate mode and kick any agents that are due.&#10;&#10;HOW: Computed from the last governor evaluation plus the effective evaluation interval, including API-budget stretch. If that moment has already passed while the timer is active, this tile says delayed instead of showing a stale past timestamp."><div class="label">next run</div><div class="val">${escapeHtml(formatGovernorNextRun(gov))}</div></div>
         </div>
+        ${renderGovernorBoost()}
         <div class="temp-gauge" style="cursor:pointer" data-action="gh5" title="Click to adjust governor thresholds">
           <div class="temp-gauge-label"><span>Pressure: ${govPressure} (${issueCount} issues + ${prCount} PRs)</span><span>max ${maxQ}</span></div>
           <div class="temp-gauge-track" style="background:${governorModeGradient(gaugeBounds)}">
@@ -48820,13 +48904,15 @@ function burnAreaChart() {
     }
 
     function kbOpenCreate() {
-      const layers = (_kbCache || {}).layers || [];
+      const layers = ((_kbCache || {}).layers || []).filter(l =>
+        l && l.type && l.url && l.type !== RESERVED_KB_CHANNEL && !String(l.type).startsWith('git_source:'));
       let layerOpts = '';
       for (const l of layers) {
         const sel = l.type === 'project' ? ' selected' : '';
         layerOpts += `<option value="${escapeHtml(l.type)}"${sel}>${escapeHtml(KB_LAYER_LABELS[l.type] || l.type)}</option>`;
       }
-      if (!layerOpts) layerOpts = '<option value="project">Project</option>';
+      if (!layerOpts) layerOpts = '<option value="" disabled selected>No writable wiki endpoints configured</option>';
+      const layerGuidance = layers.length ? '' : '<div class="muted-xs">Create a channel in Knowledge Sources instead.</div><button class="hv-btn btn-secondary nous-btn" data-action="kbOpenSubscriptions">Open Knowledge Sources (+ New channel)</button>';
 
       let typeOpts = '';
       for (const t of KB_FACT_TYPES) {
@@ -48852,12 +48938,13 @@ function burnAreaChart() {
               <input id="kb-create-conf" type="number" min="0" max="1" step="0.1" value="0.7" class="field-input field-input-block">
             </label>
           </div>
+          ${layerGuidance}
           <label class="muted-note">Tags (comma-separated)
             <input id="kb-create-tags" type="text" class="kb-search-box mt-2" placeholder="react, testing, hooks">
           </label>
           <div class="row-end mt-4">
             <button class="hv-btn btn-secondary nous-btn nous-config-btn-cancel" data-action="kbCloseModal">Cancel</button>
-            <button class="hv-btn btn-primary nous-btn btn-blue" data-action="kbSubmitCreate">Create Fact</button>
+            <button class="hv-btn btn-primary nous-btn btn-blue" data-action="kbSubmitCreate"${layers.length ? '' : ' disabled'}>Create Fact</button>
           </div>
         </div>`;
       kbShowModal('New Fact', html);
