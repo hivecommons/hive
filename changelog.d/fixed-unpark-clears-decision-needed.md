@@ -1,1 +1,0 @@
-- `/hive approve` and `/hive decision` on a parked issue now also remove the `decision-needed` label, so the issue is no longer left on hold after "Un-parked" ([#21771](https://github.com/hivecommons/hive/issues/21771)).

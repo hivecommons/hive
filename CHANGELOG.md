@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.457.2)
+
+### Fixed
+
+- `/hive approve` and `/hive decision` on a parked issue now also remove the `decision-needed` label, so the issue is no longer left on hold after "Un-parked" ([#21771](https://github.com/hivecommons/hive/issues/21771)).
+
 ## 2026-12-06 (v5.457.1)
 
 ### Fixed
