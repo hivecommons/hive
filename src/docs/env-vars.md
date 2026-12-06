@@ -380,6 +380,7 @@ new value at the same time.
 | `HIVE_CUSTOMERS_ENRICHMENT_CROWDDEV_TOKEN_FILE` | No | config `customers.enrichment.crowddev.token_file`, then `/data/secrets/customers_crowddev_token` | Where the keystore-sealed crowd.dev token lives. Settings writes it through `POST /api/customers/enrichment/settings`. |
 | `HIVE_SESSIONS_ENABLED` | No | config `dashboard.sessions.enabled` (default on) | Turns the dashboard Inception (spek) sessions feature (interactive CLI terminals, `/api/sessions`) on or off; `false` hides it, overriding config. Limits: `HIVE_SESSIONS_MAX`, `HIVE_SESSIONS_MAX_PER_USER`, `HIVE_SESSIONS_IDLE_TTL_HOURS`. Workspace: `HIVE_SESSIONS_WORKSPACE_REPO` (the `org/repo` sessions open in, default `project.org/primary_repo`), `HIVE_SESSIONS_WORKSPACE_DIR` (root of the one shared clone per repo, `<dir>/<org>/<repo>`, and of each session's own git worktree of it, `<dir>/.sessions/<id>/<org>/<repo>` on branch `hive-session/<id>`; sessions share commits and branches but not uncommitted edits or `.spektacular/` state; default `/data/session-sandbox/workspace`), `HIVE_SESSIONS_GID` (the sessions-only group that shares the clone, default 20000). Inbox seeds: `HIVE_SESSIONS_SEED_MAX_BYTES` (cap on one item's enveloped text in `.hive/inbox/`, default 524288); see [Sessions API](api-reference/sessions.md). |
 | `HIVE_SESSIONS_AUTOSTART` | No | config `dashboard.sessions.autostart` (default on) | Turns the session startup auto-answer on or off, overriding config: when a session starts the hive answers the vendor CLI's startup screens (first-run notice, trust for the session's folder, onboarding) so its first request runs unattended. It never answers a permission prompt or a login screen. `HIVE_SESSIONS_AUTOSTART_WINDOW_SEC` (default `90`) bounds how long it answers for after a start. See [Startup auto-answer](api-reference/sessions.md#startup-auto-answer). |
+| `HIVE_SESSIONS_PUBLISH` | No | config `dashboard.sessions.publish` (default off) | Opts this hive in to publishing a session's work on its behalf, overriding config: pushing only the session's own `hive-session/<id>` branch (never forced) and filing issues only in the session's own workspace repository. The session itself still holds no hive credential. Unset or `false` keeps publishing off (#21597). |
 | `HIVE_TTYD_HISTORY_LIMIT` | No | `50000` | Defense-in-depth history-limit raise applied at browser attach time; only affects panes created after attach. |
 | `HIVE_TMUX_PANE_WIDTH` | No | `200` | Column count agent tmux sessions are created with. A detached tmux session defaults to 80 columns because no attached client supplies a size. |
 | `HIVE_KICK_LOG_DIR` | No | `/data/logs/kicks` | Root directory per-kick log archives are written under. On the persistent volume so archives survive restarts, pod rolls, and image upgrades. |
@@ -581,6 +582,12 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 | `HIVE_MEETINGS_PERSONA_UNPROMPTED_MIN_CONFIDENCE` | No | `0.75` | Model confidence (0 to 1) an unprompted answer needs. |
 | `HIVE_MEETINGS_PERSONA_UNPROMPTED_QUEUE_DEPTH` | No | `3` | Room questions waiting for an answer at once. |
 | `HIVE_MEETINGS_PERSONA_UNPROMPTED_STALE_S` | No | `60` | Seconds after which a waiting room question is dropped. |
+| `HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S` | No | `60` | Seconds a weather question that named no place waits for the city (`meetings.persona.weather_slot_s`). |
+| `HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS` | No | `12` | Recent substantive turns a design request sees (`meetings.persona.design_context_turns`). |
+| `HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S` | No | `180` | Seconds after a design turn that a follow-up still belongs to the design conversation (`meetings.persona.design_thread_idle_s`). |
+| `HIVE_MEETINGS_PERSONA_GAPS_ENABLED` | No | `true` | Files unanswered meeting questions as GitHub issues; see [meetings.md](meetings.md#unanswered-questions) (`meetings.persona.gaps.enabled`). |
+| `HIVE_MEETINGS_PERSONA_GAPS_MAX_ROWS` | No | `500` | Most gaps kept in `gaps.json` (`meetings.persona.gaps.max_rows`). |
+| `HIVE_MEETINGS_PERSONA_GAPS_ISSUE_REPO` | No | meetings action default repo | `owner/repo` gap issues are filed in (`meetings.persona.gaps.issue_repo`). |
 | `HIVE_MEETINGS_PERSONA_ACTIONS_ENABLED` | No | `true` | Lets people ask the persona in a meeting to draft issues, RFCs, Spek sessions and knowledge notes; every draft waits for approval in the dashboard. |
 | `HIVE_MEETINGS_PERSONA_ACTIONS_TYPES` | No | `issue,rfc,spek,knowledge` | Comma-separated action types the persona may draft. |
 | `HIVE_MEETINGS_PERSONA_ACTIONS_DEFAULT_REPO` | No | `inbox.spek.repo`, then `project.primary_repo` | `owner/repo` a draft targets when the request names no monitored repo. |
@@ -597,6 +604,8 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 | `HIVE_MEETINGS_LLM_RATE_LIMIT_COOLDOWN_S` | No | `300` | Seconds the primary backend is passed over after a rate-limit failure that named no reset time. |
 | `HIVE_MEETINGS_LLM_TIMEOUT_MS` | No | `2500` | Per-call model timeout. |
 | `HIVE_MEETINGS_LLM_MAX_IN_FLIGHT` | No | `4` | Concurrent model calls across all meetings. |
+| `HIVE_MEETINGS_LLM_FAST_MODEL` | No | none | Faster model for short spoken answers (`meetings.llm.fast_model`). The endpoint must serve it; unset keeps every answer on the normal model. |
+| `HIVE_MEETINGS_LLM_VOICE_MAX_TOKENS` | No | `160` | Reply token cap for a spoken answer (`meetings.llm.voice_max_tokens`), bounded by the two-sentence voice limits anyway. |
 
 ### Mail receiver (`hive-mx`)
 

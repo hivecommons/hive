@@ -482,7 +482,7 @@ func HasAttributionTrailer(body string) bool {
 }
 
 // identityFooterLinePattern is the identity footer's agent and SHA line.
-const identityFooterLinePattern = "🐝 \\*\\*Hive Agent\\*\\*:(?: `[^`\\n]+`)?(?: \\| \\*\\*Instance:\\*\\* `[^`\\n]+`)? \\| \\*\\*SHA:\\*\\* `[^`\\n]+`"
+const identityFooterLinePattern = "(?:🐝 )?\\*\\*Hive Agent\\*\\*:(?: `[^`\\n]+`)?(?: \\| \\*\\*Instance:\\*\\* `[^`\\n]+`)? \\| \\*\\*SHA:\\*\\* `[^`\\n]+`"
 
 // attributionIdentityFooter matches only the terminal block emitted by
 // bin/gh-wrapper.sh's _identity_footer, not arbitrary trailing Markdown. The

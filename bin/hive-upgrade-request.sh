@@ -54,6 +54,25 @@
 # fallbacks. Unknown fields are ignored. The full contract, including the
 # dashboard side, is src/docs/dashboard-standalone-upgrades.md.
 #
+# RESTART REQUESTS (#21686). A request whose `action` is "restart" names no
+# image and restarts hive.service on the image it already runs:
+#
+#     {"action":"restart",
+#      "requester":"owner-login",
+#      "requested_at":"2026-12-05T11:04:05Z"}
+#
+# It is held to a STRICTER shape than an upgrade: exactly those three keys
+# (`action` required, each at most once), flat string values with no quote or
+# backslash, and nothing else. An image ref, an unknown field or a duplicated
+# key archives it to failed/ unapplied. The command it runs is fixed argv,
+# `systemctl --user restart hive.service` (rootless) or
+# `systemctl restart hive.service` (rootful), with the mode taken from the
+# host exactly as for upgrades; nothing in the request reaches that argv. The
+# staleness budget, move-before-result and real-directory rules are the same
+# ones every upgrade request goes through. The result of a dashboard restart
+# (hive-restart-*.json) is also published beside the request directory's
+# pending files so the container can show it.
+#
 # COMMANDS
 #
 #   apply     drain the request directory oldest-first, applying each request.
@@ -155,6 +174,14 @@ UPDATE_SCRIPT="${HIVE_PODMAN_UPDATE_SCRIPT:-${ROOT}/bin/hive-podman-update.sh}"
 # passed to podman, and never reaches a shell.
 REF_RE='^ghcr\.io/hivecommons/hive(:[A-Za-z0-9._-]{1,128}|@sha256:[0-9a-f]{64})$'
 
+# The whole accepted shape of a restart request, matched against the body with
+# its line breaks and tabs flattened to spaces: one flat object of one to three
+# string pairs, each key one of the three restart keys, and no value that can
+# hide a quote or an escape. Per-key counts are checked separately.
+RESTART_UNIT="hive.service"
+RESTART_PAIR='[[:space:]]*"(action|requester|requested_at)"[[:space:]]*:[[:space:]]*"[^"\\]*"[[:space:]]*'
+RESTART_RE="^[[:space:]]*[{]${RESTART_PAIR}(,${RESTART_PAIR}){0,2}[}][[:space:]]*\$"
+
 # --- reading a request ------------------------------------------------------
 #
 # The request is read ONCE into REQUEST_BODY, and only after the same checks
@@ -237,6 +264,44 @@ write_result() {
   ( set -o noclobber; printf '%s\n' "$result" > "$path" ) 2>/dev/null
 }
 
+# The regular files directly in a directory whose names match a glob, as
+# NUL-terminated paths ordered by mtime: pass -n for oldest first, -rn for
+# newest first. NUL rather than newline, so every name comes back as exactly
+# the one path find printed.
+files_by_mtime() {
+  local dir="$1" glob="$2" order="$3" line
+  while IFS= read -r -d '' line; do
+    printf '%s\0' "${line#* }"
+  done < <(find "$dir" -maxdepth 1 -type f -name "$glob" -printf '%T@ %p\0' 2>/dev/null | sort -z "$order")
+}
+
+# done/ and failed/ are 0700, so the container cannot read a result there. For
+# a dashboard restart request only, a copy of the result is also published in
+# the request directory as <request>.json.result, which the path unit's *.json
+# glob does not match. It is written under an unguessable temporary name in the
+# request directory itself (never through an archive directory) and renamed
+# into place: rename(2) replaces whatever sits at the final name, never
+# follows it.
+publish_restart_result() {
+  local base="$1" result="$2" tmp count=0 entry
+  case "$base" in
+    hive-restart-*.json) ;;
+    *) return 0 ;;
+  esac
+  tmp="$(mktemp -u "${REQUEST_DIR}/.publish-XXXXXXXXXXXX" 2>/dev/null)" || tmp=""
+  if [ -z "$tmp" ] || ! ( umask 022; write_result "$tmp" "$result" ) \
+     || ! mv -fT "$tmp" "${REQUEST_DIR}/${base}.result" 2>/dev/null; then
+    [ -n "$tmp" ] && rm -f "$tmp" 2>/dev/null
+    warn "could not publish the result of $(printable "$base") for the dashboard"
+    return 0
+  fi
+  while IFS= read -r -d '' entry; do
+    count=$(( count + 1 ))
+    [ "$count" -gt "$ARCHIVE_KEEP" ] && rm -f "$entry" 2>/dev/null
+  done < <(files_by_mtime "$REQUEST_DIR" 'hive-restart-*.json.result' -rn)
+  return 0
+}
+
 # Archive, then record. In this order: the file leaves the watched directory
 # before any result is written, so hive-upgrade.path cannot re-trigger on a
 # request that has already been handled.
@@ -258,6 +323,7 @@ archive_request() {
   if [ ! -e "$dest" ] && [ ! -L "$dest" ] && mv -f "$file" "$dest" 2>/dev/null; then
     write_result "${dest}.result" "$result" \
       || warn "could not record the result for $(basename "$dest"); something already occupied ${dest}.result"
+    publish_restart_result "$base" "$result"
   else
     # If it cannot be moved it must at least not be replayed.
     rm -f "$file" 2>/dev/null
@@ -269,11 +335,86 @@ prune_archive() {
   local dir="$1" entry count=0
   [ -d "$dir" ] || return 0
   # Newest first; everything past the keep budget goes, result file included.
-  while IFS= read -r entry; do
+  while IFS= read -r -d '' entry; do
     count=$(( count + 1 ))
     [ "$count" -gt "$ARCHIVE_KEEP" ] && rm -f "$entry" "${entry}.result" 2>/dev/null
-  done < <(find "$dir" -maxdepth 1 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null \
-             | sort -rn | cut -d' ' -f2-)
+  done < <(files_by_mtime "$dir" '*.json' -rn)
+}
+
+# A request is a restart request when it asks for one anywhere in its body.
+# Deciding on "anywhere" rather than on the first `action` key means a body
+# that also smuggles a second action, an image ref or anything else is routed
+# to the strict restart check below and refused there, never to the upgrade
+# path. A request with no restart action is an upgrade request, unchanged.
+is_restart_request() {
+  # A herestring, not a pipe into grep -q: under pipefail an early grep exit
+  # could EPIPE the writer and turn a match into a miss.
+  grep -Eq '"action"[[:space:]]*:[[:space:]]*"restart"' \
+    <<<"$(printf '%s' "$REQUEST_BODY" | tr '\n\r\t' '   ')"
+}
+
+# Number of times KEY appears as a key in the flattened body. Values cannot
+# contain a quote (RESTART_RE), so a `"key":` match is always a key.
+restart_key_count() {
+  grep -oE "\"$1\"[[:space:]]*:" <<<"$2" | wc -l
+}
+
+# Prints the rejection reason and returns 1 when the body is anything but the
+# exact restart shape; returns 0 silently when it is.
+restart_request_rejection() {
+  local flat
+  flat="$(printf '%s' "$REQUEST_BODY" | tr '\n\r\t' '   ')"
+  if grep -Eq '"(target_ref|ref|image)"[[:space:]]*:' <<<"$flat"; then
+    printf '%s\n' "a restart request names no image"
+    return 1
+  fi
+  if ! [[ "$flat" =~ $RESTART_RE ]]; then
+    printf '%s\n' "a restart request carries only action, requester and requested_at as plain strings"
+    return 1
+  fi
+  if [ "$(restart_key_count action "$flat")" -ne 1 ] \
+     || [ "$(restart_key_count requester "$flat")" -gt 1 ] \
+     || [ "$(restart_key_count requested_at "$flat")" -gt 1 ]; then
+    printf '%s\n' "a restart request names each field at most once"
+    return 1
+  fi
+  return 0
+}
+
+# Fixed argv. The manager comes from the host (ROOTFUL above), never from the
+# request, and no byte of the request is passed to systemctl.
+restart_hive_service() {
+  if [ "$ROOTFUL" -eq 1 ]; then
+    systemctl restart "$RESTART_UNIT"
+  else
+    systemctl --user restart "$RESTART_UNIT"
+  fi
+}
+
+apply_restart() {
+  local file="$1" reason requester requested_at
+  if ! reason="$(restart_request_rejection)"; then
+    bad "restart request refused: ${reason}; refusing to run systemctl"
+    archive_request "$file" "$FAILED_DIR" "rejected: malformed restart request"
+    return 1
+  fi
+  requester="$(printable "$(request_field requester)")"
+  requested_at="$(printable "$(request_field requested_at)")"
+  [ -n "$requester" ] || requester="unknown"
+  [ -n "$requested_at" ] || requested_at="unknown"
+
+  ok "restart of ${RESTART_UNIT} (requested by ${requester} at ${requested_at})"
+  say ""
+  # Same reasoning as the upgrade path: with Notify=healthy a restart that
+  # returns 0 means Hive came back healthy on the image it already runs.
+  if restart_hive_service; then
+    ok "restart of ${RESTART_UNIT} completed"
+    archive_request "$file" "$DONE_DIR" "ok: restarted ${RESTART_UNIT}"
+    return 0
+  fi
+  bad "restart of ${RESTART_UNIT} did not end healthy; see the output above"
+  archive_request "$file" "$FAILED_DIR" "failed: restart ${RESTART_UNIT}"
+  return 1
 }
 
 apply_one() {
@@ -298,6 +439,11 @@ apply_one() {
   if ! read_request "$file"; then
     archive_request "$file" "$FAILED_DIR" "rejected: unreadable request"
     return 1
+  fi
+
+  if is_restart_request; then
+    apply_restart "$file"
+    return $?
   fi
 
   # The dashboard writes target_ref/requested_at (src/pkg/dashboard); the
@@ -365,12 +511,11 @@ cmd_apply() {
   local rc=0 handled=0 file
   # Oldest first: requests are applied in the order they were made, so a
   # double-click lands on the newer ref last rather than first.
-  while IFS= read -r file; do
+  while IFS= read -r -d '' file; do
     [ -n "$file" ] || continue
     handled=$(( handled + 1 ))
     apply_one "$file" || rc="$EX_CONFIG"
-  done < <(find "$REQUEST_DIR" -maxdepth 1 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null \
-             | sort -n | cut -d' ' -f2-)
+  done < <(files_by_mtime "$REQUEST_DIR" '*.json' -n)
 
   say ""
   if [ "$handled" -eq 0 ]; then
@@ -397,16 +542,18 @@ cmd_status() {
   pending="$(find "$REQUEST_DIR" -maxdepth 1 -type f -name '*.json' 2>/dev/null | wc -l)"
   say "  pending: ${pending}"
 
-  local dir entry
+  local dir entry shown
   for dir in "$DONE_DIR" "$FAILED_DIR"; do
     [ -d "$dir" ] || continue
     say ""
     say "  $(basename "$dir")/ (newest first)"
-    while IFS= read -r entry; do
+    shown=0
+    while IFS= read -r -d '' entry; do
       [ -n "$entry" ] || continue
-      printf '        %s  %s\n' "$(basename "$entry")" "$(cat "${entry}.result" 2>/dev/null)"
-    done < <(find "$dir" -maxdepth 1 -type f -name '*.json' -printf '%T@ %p\n' 2>/dev/null \
-               | sort -rn | cut -d' ' -f2- | head -n5)
+      shown=$(( shown + 1 ))
+      [ "$shown" -gt 5 ] && break
+      printf '        %s  %s\n' "$(printable "$(basename "$entry")")" "$(printable "$(cat "${entry}.result" 2>/dev/null)")"
+    done < <(files_by_mtime "$dir" '*.json' -rn)
   done
   return 0
 }

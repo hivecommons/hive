@@ -88,6 +88,19 @@ HIVE_UID_MAP_RUNTIME="${HIVE_UID_MAP_RUNTIME:-/var/run/hive/uid-map.json}"
 HIVE_UID_ISOLATION_MARKER_DIR="${HIVE_UID_ISOLATION_MARKER_DIR:-/data/.hive/uid-isolation}"
 export HIVE_UID_ISOLATION_REVISION HIVE_UID_ISOLATION_MARKER_DIR HIVE_UID_MAP_PERSISTED HIVE_UID_MAP_RUNTIME
 
+# hive_agent_name_reserved <name> succeeds when hive-<name> is a system user or
+# group of the image, so provisioning that agent would add it to, or renumber,
+# an identity that is not its own (#21648, #21649):
+#   launch      hive-launch gates the setuid-root su-exec helper (Dockerfile)
+#   transcribe  hive-transcribe is the isolated audio decoder user (Dockerfile)
+# Keep in sync with reservedAgentNames in src/pkg/config/reserved_agent_names.go.
+hive_agent_name_reserved() {
+  case "$1" in
+    launch|transcribe) return 0 ;;
+  esac
+  return 1
+}
+
 hive_uid_isolation_marker_path() {
   echo "${HIVE_UID_ISOLATION_MARKER_DIR}/agent-$1.ready"
 }
@@ -141,6 +154,7 @@ hive_run_uid_isolation_migration() {
 
   printf '%s\n' "$AGENT_UID_LINES" | while IFS="$(printf '\t')" read -r _agent_name _agent_uid; do
     [ -n "$_agent_name" ] || continue
+    hive_agent_name_reserved "$_agent_name" && continue
     _agent_data_root="${HIVE_DATA_ROOT:-/data}"
     _agent_dir="${_agent_data_root}/agents/${_agent_name}"
     _agent_marker="$(hive_uid_isolation_marker_path "$_agent_uid")"
@@ -478,18 +492,27 @@ hive_ensure_agent_user() {
 # `alias` or a slug of <backend>-<model>. head_names mirrors
 # config.ReviewHeadAgentName / reviewHeadSlug / ReviewHead.EffectiveAlias.
 #
-# Reviewer autoscale (#14685): review.reviewers.autoscale grows the lane's
-# base agent up to `max` replicas at runtime, so those names are pre-created
-# here too. autoscale_lane mirrors config.ReviewerAutoscaleAgent (the
-# configured agent, else the first name-sorted enabled role:reviewer agent,
-# else review.reviewer_agents[0]) and the default/ceiling mirror
-# DefaultReviewerAutoscaleMax / MaxAgentReplicas.
+# Reviewer autoscale (#14685) and scanner autoscale (#21236) grow a lane's
+# base agent with replicas at runtime, so those names are pre-created here
+# too. autoscale_lane mirrors config.ReviewerAutoscaleAgent (the configured
+# agent, else the first name-sorted enabled role:reviewer agent, else
+# review.reviewer_agents[0]); scanner_autoscale_lane mirrors
+# config.ScannerAutoscaleAgent.
+#
+# Both lanes are provisioned up to MaxAgentReplicas whether or not autoscale
+# is enabled at boot, and whatever `max` says (#21682). The Settings switch,
+# PUT /api/config/scanner and the admin MCP can turn autoscale on and raise
+# `max` without a restart (#21297, #21375), and only this script, running as
+# root at container start, can create the replicas' identities. Gating on the
+# boot-time `enabled` left a lane turned on later with no user, group or
+# token file, so its replicas hit token_cache_unavailable on every gh call.
+# A name a lane never reaches costs an idle user, group, empty agent dir and
+# empty token cache; no token is written until that agent launches.
 hive_collect_agent_names() {
   HIVE_COLLECT_CONFIG="$1" python3 - <<'PY'
 import glob, json, os, yaml
 
 MAX_REPLICAS = 5  # config.MaxAgentReplicas
-AUTOSCALE_DEFAULT_MAX = 4  # config.DefaultReviewerAutoscaleMax
 
 def replica_names(name, spec, floor=0):
     if not isinstance(spec, dict):
@@ -504,16 +527,9 @@ def replica_names(name, spec, floor=0):
     return ['%s-%d' % (name, i) for i in range(2, n + 1)]
 
 def scanner_autoscale_lane(cfg, agent_specs):
-    # #21236: mirror config.ScannerAutoscaleAgent / ScannerAutoscaleConfig.
-    sc = cfg.get('scanner') if isinstance(cfg.get('scanner'), dict) else {}
-    auto = sc.get('autoscale') if isinstance(sc.get('autoscale'), dict) else {}
-    if not auto.get('enabled'):
-        return None, 0
-    try:
-        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
-    except (TypeError, ValueError):
-        mx = AUTOSCALE_DEFAULT_MAX
-    mx = min(mx, MAX_REPLICAS)
+    # #21236: mirror config.ScannerAutoscaleAgent. #21682: no gate on
+    # `enabled` and the cap is always MaxAgentReplicas (see above).
+    mx = MAX_REPLICAS
     if 'scanner' in agent_specs:
         return 'scanner', mx
     for name in sorted(agent_specs):
@@ -526,13 +542,8 @@ def autoscale_lane(cfg, agent_specs):
     review = cfg.get('review') if isinstance(cfg.get('review'), dict) else {}
     reviewers = review.get('reviewers') if isinstance(review.get('reviewers'), dict) else {}
     auto = reviewers.get('autoscale') if isinstance(reviewers.get('autoscale'), dict) else {}
-    if not auto.get('enabled'):
-        return None, 0
-    try:
-        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
-    except (TypeError, ValueError):
-        mx = AUTOSCALE_DEFAULT_MAX
-    mx = min(mx, MAX_REPLICAS)
+    # #21682: no gate on `enabled` and the cap is always MaxAgentReplicas.
+    mx = MAX_REPLICAS
     lane = str(auto.get('agent') or '').strip()
     if lane:
         return (lane if lane in agent_specs else None), mx
@@ -2238,6 +2249,10 @@ BASHRC
     printf '%s\n' "$AGENT_UID_LINES" | while IFS="$(printf '\t')" read -r agent_name AGENT_UID; do
       [ -z "$agent_name" ] && continue
       [ -n "$AGENT_UID" ] || continue
+      if hive_agent_name_reserved "$agent_name"; then
+        echo "[entrypoint] ERROR: agent name ${agent_name} is reserved (hive-${agent_name} is a system user or group); not provisioning it, rename the agent"
+        continue
+      fi
       hive_ensure_agent_user "$agent_name" "$AGENT_UID"
       mkdir -p "/data/agents/${agent_name}"
       hive_reown_agent_paths_if_needed "$agent_name" "$AGENT_UID"

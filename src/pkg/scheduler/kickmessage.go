@@ -743,6 +743,12 @@ const issuePriorityNote = "Issue priority: human-filed and priority-labelled iss
 
 func issuePriorityMarker(issue github.Issue) string {
 	if issue.AuthorIsHuman {
+		if label := github.ActionableIssuePriorityLabel(issue); label != "" {
+			// "[human, priority/critical-urgent]": the priority_order label
+			// that ranked it inside tier 0 (#21461), so the order is
+			// auditable from the kick line alone.
+			return "[human, " + label + "]"
+		}
 		return "[human]"
 	}
 	if issue.HumanAcknowledged {

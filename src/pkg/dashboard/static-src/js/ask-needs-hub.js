@@ -25,10 +25,10 @@
       hiveRememberModalOpen(overlay);
       const docs = dashboardDocsHref('hub-deployment', 'registering-spokes-to-your-hub');
       overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-needs-hub-title">
-        <div id="ask-needs-hub-title" class="hive-dialog-title">Ask Hive needs the hub</div>
+        <div id="ask-needs-hub-title" class="hive-dialog-title">Ask Hive needs a key</div>
         <div class="hive-dialog-body long modal-scroll">
-          <p>To use Ask Hive, register this hive with the Hive Commons hub. Questions go through the hub, which keeps the Kapa.ai key: no key is distributed to, or stored on, this hive.</p>
-          <p class="config-help">Bringing your own Kapa.ai project? <a href="#" data-action="askOpenOwnKeySettings" data-prevent="1">Use your own key</a> (set in hive.yaml; see the Ask Hive section in Settings, Features).</p>
+          <p>Registering this hive with the Hive Commons hub does not turn Ask Hive on by itself. It works through the hub only when that hub serves registered hives, and this hive opts in with <code>ask.enabled: true</code> and <code>ask.mode: hub</code> in hive.yaml. The Kapa.ai key stays on the hub.</p>
+          <p class="config-help">The sure way today: use your own Kapa.ai key. Set <code>ask.kapa.api_key_file</code> in hive.yaml (see the Ask Hive section in Settings, Features). <a href="#" data-action="askOpenOwnKeySettings" data-prevent="1">Open Features</a></p>
         </div>
         <div class="hive-dialog-buttons">
           <a class="hv-btn btn-secondary hive-dialog-btn" href="${docs}" target="_blank" rel="noopener noreferrer">Read the docs</a>

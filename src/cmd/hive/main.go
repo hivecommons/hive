@@ -813,7 +813,7 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 			b.logger.Info("repo paused — agents will not write to it or be handed work on it", attrs...)
 		}
 	}
-	for _, warning := range config.PausedRepoWarnings(b.cfg) {
+	for _, warning := range config.NewPausedRepoWarnings(b.cfg) {
 		b.logger.Warn("per-repo pause config", "issue", warning)
 	}
 	// Per-repo custom agents (#6204). Name the scoped agents at boot: which
@@ -1865,21 +1865,22 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		// and AgentPrimaryRepo to the ones a given agent serves (#6204) — so a
 		// pause taken or a scope edited mid-run reaches the next agent launch
 		// without rebuilding this context.
-		Repos:              b.cfg.Project.Repos,
-		RepoPaused:         b.cfg.IsRepoPaused,
-		AgentRepos:         b.cfg.ReposForAgent,
-		AgentPrimaryRepo:   b.cfg.PrimaryRepoForAgent,
-		PrimaryRepoName:    b.cfg.Project.PrimaryRepo,
-		ACMMLevel:          b.acmmLevel,
-		PRsAllowed:         b.cfg.Project.PRsAllowed(),
-		RepoPRRefusal:      b.sandboxRepoPRRefusal,
-		PolicyDir:          b.policyDirPath,
-		SharedUIDReadToken: b.cfg.GitHub.SharedUIDReadToken,
-		AppAuthoredPRs:     b.cfg.GitHub.AppAuthoredPRsEnabled(),
-		AppBotLogin:        b.cfg.GitHub.BotLogin(),
-		AppBotUserID:       b.appBotUserIDResolver(),
-		BobSessionPrefix:   b.cfg.Governor.Bob.SessionPrefix,
-		NonGitHubForge:     b.nonGitHubForge,
+		Repos:                b.cfg.Project.Repos,
+		RepoPaused:           b.cfg.IsRepoPaused,
+		AgentRepos:           b.cfg.ReposForAgent,
+		AgentPrimaryRepo:     b.cfg.PrimaryRepoForAgent,
+		PrimaryRepoName:      b.cfg.Project.PrimaryRepo,
+		ACMMLevel:            b.acmmLevel,
+		PRsAllowed:           b.cfg.Project.PRsAllowed(),
+		RepoPRRefusal:        b.sandboxRepoPRRefusal,
+		PolicyDir:            b.policyDirPath,
+		SharedUIDReadToken:   b.cfg.GitHub.SharedUIDReadToken,
+		AppAuthoredPRs:       b.cfg.GitHub.AppAuthoredPRsEnabled(),
+		AppBotLogin:          b.cfg.GitHub.BotLogin(),
+		AppBotUserID:         b.appBotUserIDResolver(),
+		BobSessionPrefix:     b.cfg.Governor.Bob.SessionPrefix,
+		NonGitHubForge:       b.nonGitHubForge,
+		PlainTextAgentFooter: func() bool { return b.cfg.Project.PlainTextAgentFooter },
 		InferenceDefaultModel: func(backend string) string {
 			return b.cfg.Governor.DefaultInferenceModel(backend)
 		},
@@ -2566,6 +2567,9 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 			b.gov.SetMode(governor.Mode(b.saved.GovernorMode))
 			b.logger.Info("governor mode restored", "mode", b.saved.GovernorMode)
 		}
+		if b.saved.Boost != nil {
+			b.gov.SeedBoost(b.saved.Boost)
+		}
 		if len(b.saved.LastKicks) > 0 {
 			b.gov.SeedLastKicks(b.saved.LastKicks)
 			b.logger.Info("governor last kicks restored", "agents", len(b.saved.LastKicks))
@@ -2709,7 +2713,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// Monthly per-repo complexity/static-analysis snapshot (RFC #12062,
 	// #12363). Report-only: it writes evidence files and never touches merge
 	// eligibility.
-	b.startComplexityRunner(newComplexityRunner(b.cfg, b.currentGitHubClient, b.logger))
+	b.startComplexityRunner(b.withRefactorBeads(newComplexityRunner(b.cfg, b.currentGitHubClient, b.logger)))
 
 	// Wire ioscan input enforcement (opt-in via ioscan.enabled) to the dashboard
 	// audit log so a blocked/redacted issue title surfaces in the existing
@@ -3544,6 +3548,10 @@ func (b *boot) bootSupervision() {
 		// relay would hold on (see rotation.NewContributorReadingPublisher).
 		b.quotaReadingPublisher = rotation.NewContributorReadingPublisher(b.quotaPoolDir, b.quotaAccount)
 		b.quotaReadingPublisher.Start(b.ctx)
+		// The provider floor (scale-ups, spare pending-CI reviews) reads the
+		// same readings the owner's usage gauge shows (hivecommons/hive#21830).
+		reviewerAutoscaler.SetHeadroomReporter(b.quotaReadingPublisher)
+		scannerAutoscaler.SetHeadroomReporter(b.quotaReadingPublisher)
 		b.logger.Info("contributor quota reading publisher enabled (publish-only; provider rotation disabled)",
 			"pool_dir", b.quotaPoolDir, "explicit_pool_dir", b.explicitQuotaPoolDir)
 	}
@@ -3717,7 +3725,18 @@ func attachReviewLinksForDashboard(payload *dashboard.StatusPayload, logger *slo
 // callbacks, publishes the GitHub App banner state, installs the Re-check
 // callback, and starts the installation-discovery, banner self-heal and
 // inception watcher loops.
-func (b *boot) bootDashboardAPI() { b.bootDashboardAPIWith(defaultBootDashboardAPIDeps()) }
+func (b *boot) bootDashboardAPI() {
+	b.gov.SetBoostUsageGauge(b.boostUsageGauge)
+	b.gov.SetBoostObserver(func(ev governor.BoostEvent) {
+		b.dashSrv.AuditBoostEvent(ev)
+		persistState(b.agentMgr, b.gov, b.cfg, spokeStatePath, b.logger, b.dashSrv, b.wd)
+		select {
+		case b.reviewWake <- struct{}{}:
+		default:
+		}
+	})
+	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps())
+}
 
 // bootDashboardAPIWith is bootDashboardAPI with its long-lived effects
 // injected; see bootDashboardAPIDeps.
@@ -7195,11 +7214,17 @@ func restartEventsFromSnapshot(events []snapshot.AgentRestartEvent) []crux.Resta
 // this var cannot race a goroutine still reading it.
 var persistPathsForRuntime = defaultPersistPaths
 
+// Serialize snapshots so an older concurrent save cannot overwrite a boost
+// change after its synchronous persistence has completed.
+var persistStateMu sync.Mutex
+
 func persistState(agentMgr crux.Runtime, gov *governor.Governor, cfg *config.Config, path string, logger *slog.Logger, dashSrv *dashboard.Server, wd *watchdog.Reconciler) {
 	persistStateWithPaths(agentMgr, gov, cfg, path, logger, dashSrv, wd, persistPathsForRuntime())
 }
 
 func persistStateWithPaths(agentMgr crux.Runtime, gov *governor.Governor, cfg *config.Config, path string, logger *slog.Logger, dashSrv *dashboard.Server, wd *watchdog.Reconciler, paths persistPaths) {
+	persistStateMu.Lock()
+	defer persistStateMu.Unlock()
 	statuses := agentMgr.AllStatuses()
 	agents := make(map[string]snapshot.AgentState, len(statuses))
 	for name, proc := range statuses {
@@ -7269,6 +7294,7 @@ func persistStateWithPaths(agentMgr crux.Runtime, gov *governor.Governor, cfg *c
 	state := &snapshot.PersistedState{
 		Agents:               agents,
 		GovernorMode:         string(govState.Mode),
+		Boost:                govState.Boost,
 		BudgetLimit:          budget.WeeklyLimit,
 		BudgetIgnored:        budget.IgnoredAgents,
 		BudgetIgnoreAll:      budget.IgnoreAll,

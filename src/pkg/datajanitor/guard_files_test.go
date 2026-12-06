@@ -2,6 +2,7 @@ package datajanitor
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -115,6 +116,127 @@ func TestCacheUnitsAreRemovedWhole(t *testing.T) {
 		t.Fatalf("copilot versions: previous exists=%v, newest exists=%v", exists(prev), exists(cur))
 	}
 }
+func TestSharedHomeDeepGoModules(t *testing.T) {
+	forceWalk(t)
+	f := newFixture(t)
+	mod := filepath.Join(f.root, "home", "go", "pkg", "mod")
+	units := []string{
+		filepath.Join(mod, "github.com", "org", "repo", "v2@v2.0.0"),
+		filepath.Join(mod, "github.com", "aws", "sdk", "service", "s3@v1.0.0"),
+		filepath.Join(mod, "example.com", "a", "b", "c", "d", "module@v1.0.0"),
+		filepath.Join(mod, "example.com", "a", "b", "c", "d", "e", "module@v1.0.0"),
+	}
+	for _, p := range units {
+		write(t, filepath.Join(p, "old"), "old")
+		age(t, p, ancient)
+	}
+	f.janitor(f.settings()).RunOnce(context.Background(), TriggerSchedule)
+	for _, p := range units {
+		if exists(p) {
+			t.Errorf("idle module kept: %s", p)
+		}
+	}
+}
+
+
+func TestPerAgentHomeCaches(t *testing.T) {
+	forceWalk(t)
+	f := newFixture(t)
+	home := filepath.Join(f.root, "home", "agents", "quality")
+	files := []string{
+		filepath.Join(home, ".npm", "_cacache", "content-v2", "old"),
+		filepath.Join(home, "go", "pkg", "mod", "cache", "download", "example.com", "old.zip"),
+	}
+	for _, p := range files {
+		write(t, p, "old")
+		age(t, p, ancient)
+	}
+	units := []string{
+		filepath.Join(home, ".npm", "_npx", "abc"),
+		filepath.Join(home, "go", "pkg", "mod", "example.com", "mod@v1.0.0"),
+		filepath.Join(home, "go", "pkg", "mod", "example.com", "org", "mod@v1.0.0"),
+		filepath.Join(home, "go", "pkg", "mod", "github.com", "org", "repo", "v2@v2.0.0"),
+		filepath.Join(home, "go", "pkg", "mod", "github.com", "aws", "aws-sdk-go-v2", "service", "s3@v1.0.0"),
+		filepath.Join(home, "go", "pkg", "mod", "go.opentelemetry.io", "otel", "exporters", "otlp", "otlpmetric", "otlpmetrichttp@v1.47.0"),
+		filepath.Join(home, "go", "pkg", "mod", "example.com", "a", "b", "c", "d", "e", "module@v1.0.0"),
+	}
+	for _, p := range units {
+		write(t, filepath.Join(p, "old"), "old")
+		age(t, p, ancient)
+	}
+	live := filepath.Join(home, ".npm", "_npx", "live")
+	write(t, filepath.Join(live, "old"), "old")
+	age(t, live, ancient)
+	write(t, filepath.Join(live, "recent"), "recent")
+	credential := filepath.Join(home, ".npmrc")
+	write(t, credential, "credential")
+	age(t, credential, ancient)
+	python := filepath.Join(home, ".local", "share", "uv", "python", "cpython-3.12")
+	write(t, filepath.Join(python, "bin", "python"), "interpreter")
+	age(t, python, ancient)
+
+	f.janitor(f.settings()).RunOnce(context.Background(), TriggerSchedule)
+	for _, p := range append(files, units...) {
+		if exists(p) {
+			t.Errorf("idle cache entry kept: %s", p)
+		}
+	}
+	if !exists(filepath.Join(live, "old")) || !exists(filepath.Join(live, "recent")) {
+		t.Error("recently written cache unit was not kept whole")
+	}
+	if !exists(credential) {
+		t.Error("agent credential was removed")
+	}
+	if !exists(filepath.Join(python, "bin", "python")) {
+		t.Error("uv interpreter used by virtual environments was removed")
+	}
+}
+
+func TestPerAgentCacheParentSwapCannotDeleteProtectedData(t *testing.T) {
+	forceWalk(t)
+	root := t.TempDir()
+	cache := filepath.Join(root, "home", "agents", "quality", ".npm", "_npx")
+	first := filepath.Join(cache, "a")
+	second := filepath.Join(cache, "knowledge")
+	marker := filepath.Join(root, "knowledge", "important")
+	write(t, filepath.Join(first, "old"), "old")
+	write(t, filepath.Join(second, "old"), "old")
+	write(t, marker, "keep")
+	age(t, first, ancient)
+	age(t, second, ancient)
+	age(t, filepath.Dir(marker), ancient)
+
+	s := DefaultSettings(root)
+	s.DeleteBatchFiles = 1
+	s.DeletePause = time.Second
+	swapped := false
+	j := New(s, nil, WithClock(func() time.Time { return testNow }),
+		WithSleep(func(context.Context, time.Duration) {
+			if swapped {
+				return
+			}
+			swapped = true
+			if err := os.Rename(cache, cache+"-moved"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(root, cache); err != nil {
+				t.Fatal(err)
+			}
+		}))
+	rep := j.RunOnce(context.Background(), TriggerSchedule)
+	if !swapped {
+		t.Fatal("janitor did not reach the deletion pause")
+	}
+	if rr := rep.Rules[RuleCaches]; rr == nil || rr.Selected != 2 || rr.Removed != 1 || rr.Failed != 1 {
+		t.Fatalf("cache report = %+v, want one removal and one failed swapped path", rr)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("protected data changed: %v", err)
+	}
+	if !exists(filepath.Join(cache+"-moved", "knowledge", "old")) {
+		t.Fatal("second cache entry was unexpectedly removed")
+	}
+}
 
 func TestDeletionIsThrottled(t *testing.T) {
 	forceWalk(t)
@@ -126,7 +248,7 @@ func TestDeletionIsThrottled(t *testing.T) {
 	var removedAtSleep []int
 	count := 0
 	j := New(s, nil, WithGit(f.git), WithClock(func() time.Time { return testNow }), WithAgents(fixtureAgents),
-		WithRemover(func(string) error { count++; return nil }),
+		WithRemover(func(*os.File, string) error { count++; return nil }),
 		WithSleep(func(_ context.Context, d time.Duration) {
 			sleeps = append(sleeps, d)
 			removedAtSleep = append(removedAtSleep, count)

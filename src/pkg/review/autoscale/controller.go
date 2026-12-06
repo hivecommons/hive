@@ -64,6 +64,8 @@ const (
 	SaturationFraction = 0.5
 	// MinProviderHeadroomPct is the provider quota remaining below which a
 	// scale-up is refused; a new reviewer would only burn the last of it.
+	// Below it the review dispatcher also stops spending spare slots on
+	// pending-CI heads (ProviderGuard, hivecommons/hive#21830).
 	MinProviderHeadroomPct = 10.0
 	// mibBytes converts the cgroup's byte counters to the MiB config unit.
 	mibBytes = 1024 * 1024
@@ -158,6 +160,9 @@ type Observation struct {
 	// ProviderHeadroomPct is the lowest remaining quota across providers;
 	// negative when unknown.
 	ProviderHeadroomPct float64
+	// BoostToMax requests the configured maximum without waiting for backlog.
+	// Scale-up guards and cooldown still apply.
+	BoostToMax bool
 	// ExcludedPREvidence is how many candidate issues this cycle were left
 	// out of WaitingKeys because an open PR already covers them (#21427).
 	// It is reported in the decision reason so an operator can see why the
@@ -209,6 +214,12 @@ type Status struct {
 	UpStreak     int       `json:"upStreak"`
 	DownStreak   int       `json:"downStreak"`
 	LastDecision *Decision `json:"lastDecision,omitempty"`
+	// Unprovisioned lists replicas the lane did not launch because their OS
+	// identity (hive-<name> user, private group, readable token cache) is
+	// missing, and RestartReason says what the operator must do
+	// (hivecommons/hive#21682). Both are filled by the hive's lane runtime.
+	Unprovisioned []string `json:"unprovisioned,omitempty"`
+	RestartReason string   `json:"restartReason,omitempty"`
 }
 
 // Controller holds the sustained-signal state between cycles.
@@ -328,7 +339,13 @@ func (c *Controller) observe(obs Observation) Decision {
 	min, max := c.cfg.EffectiveMin(), c.cfg.EffectiveMax()
 
 	behind := c.behind(serving, obs.DwellThreshold)
-	idle := c.backlog == 0 && obs.InFlight < active
+	// Idle: not behind, a replica is free, and one fewer could still hold the
+	// backlog. A lane with a steady trickle never reaches zero (#21804).
+	spare := serving - 1
+	if spare < 0 {
+		spare = 0
+	}
+	idle := !behind && obs.InFlight < active && c.backlog <= c.cfg.EffectiveTargetBacklog()*spare
 	if behind {
 		c.upStreak++
 		c.downStreak = 0
@@ -338,6 +355,35 @@ func (c *Controller) observe(obs Observation) Decision {
 	} else {
 		c.upStreak = 0
 		c.downStreak = 0
+	}
+	// Lowering max below the serving count drains the surplus one replica per
+	// cooldown, whatever the backlog (#21804).
+	if serving > max && !obs.Now.Before(c.lastAction.Add(c.cfg.EffectiveCooldown())) {
+		if name, ok := c.highestActive(obs.Reviewers); ok {
+			c.draining[name] = true
+			c.downStreak = 0
+			c.lastAction = obs.Now
+			c.target = serving - 1
+			return Decision{Action: ActionDrain, From: serving, To: serving - 1, Agent: name, Reason: fmt.Sprintf("above max %d", max)}
+		}
+	}
+	if obs.BoostToMax {
+		c.downStreak = 0
+		if name, ok := c.highestDraining(obs.Reviewers); ok && serving < max {
+			delete(c.draining, name)
+			c.lastAction = obs.Now
+			c.target = serving + 1
+			return Decision{Action: ActionUndrain, From: serving, To: serving + 1, Agent: name, Reason: "boost to maximum"}
+		}
+		if active < max {
+			if guard := c.scaleUpGuard(obs, active, serving, max); guard != "" {
+				return Decision{Action: ActionBlocked, From: serving, To: serving + 1, Reason: guard}
+			}
+			c.lastAction = obs.Now
+			c.target = active + 1
+			return Decision{Action: ActionScaleUp, From: active, To: active + 1, Reason: "boost to maximum"}
+		}
+		return Decision{Action: ActionHold, From: active, To: active, Reason: "boost to maximum"}
 	}
 
 	// A drained reviewer whose turn ended is retired before anything else:
@@ -352,7 +398,7 @@ func (c *Controller) observe(obs Observation) Decision {
 	reason := c.reason()
 	if behind && c.upStreak >= c.cfg.EffectiveScaleUpCycles() {
 		// Demand came back while a reviewer was draining: keep it.
-		if name, ok := c.highestDraining(obs.Reviewers); ok {
+		if name, ok := c.highestDraining(obs.Reviewers); ok && serving < max {
 			delete(c.draining, name)
 			c.upStreak = 0
 			c.lastAction = obs.Now
@@ -444,11 +490,8 @@ func (c *Controller) scaleUpGuard(obs Observation, active, serving, max int) str
 	if saturated(obs.Reviewers) {
 		return GuardSaturated
 	}
-	if obs.ProviderBudgetExceeded {
-		return GuardProviderBudget
-	}
-	if obs.ProviderHeadroomPct >= 0 && obs.ProviderHeadroomPct < MinProviderHeadroomPct {
-		return GuardProviderHeadroom
+	if guard := ProviderGuard(obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct); guard != "" {
+		return guard
 	}
 	if obs.MaxParallelReviews > 0 && active >= obs.MaxParallelReviews {
 		return GuardMaxParallelReviews
@@ -460,6 +503,22 @@ func (c *Controller) scaleUpGuard(obs Observation, active, serving, max int) str
 		if obs.Resources.FreeMemMB() < c.cfg.EffectiveMemPerReplicaMB() {
 			return GuardMemory
 		}
+	}
+	return ""
+}
+
+// ProviderGuard is the provider half of the scale-up guards:
+// GuardProviderBudget while the inference budget latch is set,
+// GuardProviderHeadroom while the lowest provider headroom is below
+// MinProviderHeadroomPct, else "". A negative headroomPct means no provider
+// has a reading and never fires. The review dispatch planner applies the same
+// floor to its spare reviews of pending-CI heads (hivecommons/hive#21830).
+func ProviderGuard(budgetExceeded bool, headroomPct float64) string {
+	if budgetExceeded {
+		return GuardProviderBudget
+	}
+	if headroomPct >= 0 && headroomPct < MinProviderHeadroomPct {
+		return GuardProviderHeadroom
 	}
 	return ""
 }

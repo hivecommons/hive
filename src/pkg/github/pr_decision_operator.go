@@ -580,9 +580,17 @@ func ProwManagedLabels(labels []string) bool {
 const prDecisionApproveBody = "approve"
 
 func (c *Client) warnOperatorApproval(what, repo string, number int, head string, err error) {
-	if c.logger != nil {
-		c.logger.Warn("dashboard approval: "+what, "repo", repo, "pr", number, "head", head, "error", err)
+	if c.logger == nil {
+		return
 	}
+	// A reporting budget that ran out is transient: the native approval
+	// stands, ReportingError carries it and the reconcile retries. Warning
+	// per timeout fed the repeated-error self-reporter (#21828).
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		c.logger.Info("dashboard approval: "+what+"; will retry", "repo", repo, "pr", number, "head", head, "error", err)
+		return
+	}
+	c.logger.Warn("dashboard approval: "+what, "repo", repo, "pr", number, "head", head, "error", err)
 }
 
 // RecordOperatorPullRequestDecision records a maintainer's direction on an

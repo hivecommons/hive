@@ -56,12 +56,26 @@ type pending struct {
 	stages stageTimes
 	// design marks a turn of the design conversation (design.go).
 	design bool
+	// direct is an answer the engine can give without the model
+	// (direct_answer.go); cacheHit marks retrieval served from the cache.
+	direct   *Answer
+	cacheHit bool
+	// promptBytes is the prompt size the model was asked with, and
+	// promptSnippets the context snippets it carried.
+	promptBytes    int
+	promptSnippets int
+	// answerToQuestion marks a design turn answering a question she asked
+	// on the previous turn: a statement there is a decision she can be held
+	// to (design.go).
+	answerToQuestion bool
 }
 
 type retrieval struct {
 	id       int
 	snips    []Snippet
 	outcomes []SourceOutcome
+	// cache reports that the result came from the meeting's retrieval cache.
+	cache bool
 }
 
 // rememberTopic records a topic as answered, for dedupe.
@@ -176,6 +190,15 @@ func (e *Engine) onLine(l Line) {
 		// room question: the room-question path is quiet and would drop
 		// it with no ack when no non-public source answers.
 		if e.weatherPlaceContinuation(corrected, now) || e.followsHerAnswer(corrected, now) {
+			if !e.followUpAllowed(l.Who, corrected, now) {
+				// Continuation-shaped, but the other half of a human-to-human
+				// exchange: it belongs to the room, not to her. Falling
+				// through to the room-question path would answer it from the
+				// hive's sources, so it is dropped (followup.go, #21619).
+				e.remember(l, now)
+				e.drop("human_aside")
+				return
+			}
 			t := e.match.MatchDirect(corrected, true)
 			t.FollowUp = true
 			trig = t
@@ -304,6 +327,10 @@ func (e *Engine) onLine(l Line) {
 		}
 		e.emit(rep)
 	case trig.Addressed:
+		// Remember who asked: a later un-named line from the same speaker is
+		// the continuation of the exchange with her, not a human-to-human
+		// aside (followup.go).
+		e.lastAskedWho = l.Who
 		e.addressed(l, trig, now)
 	case question:
 		e.question(l, topic, now)
@@ -344,9 +371,16 @@ func (e *Engine) addressed(l Line, trig Trigger, now time.Time) {
 	e.listening(l, trig, now)
 	if designRecall(trig.Rest) && e.design.hasNotes() {
 		// "Summarize the design we agreed on" is answered from the running
-		// design notes, never from a lookup that has nothing to find.
-		e.emit(Reply{Kind: replyKind(trig), Text: e.designSummary(trig.VoiceWanted), Trigger: TriggerAddressed,
-			Question: l.Text, VoiceWanted: trig.VoiceWanted, Timing: fixedTiming(now)})
+		// design notes, never from a lookup that has nothing to find. Asked
+		// by voice, the spoken form is a brief and the full summary (every
+		// decision) goes to chat: one clipped line must never be the whole
+		// record the room gets (hivecommons/hive#21470).
+		rep := Reply{Kind: replyKind(trig), Text: e.designSummaryText(), Trigger: TriggerAddressed,
+			Question: l.Text, VoiceWanted: trig.VoiceWanted, Timing: fixedTiming(now)}
+		if trig.VoiceWanted {
+			rep.Spoken = e.designSummaryVoice()
+		}
+		e.emit(rep)
 		return
 	}
 	if q := trig.Clarify; q != "" {
@@ -359,7 +393,11 @@ func (e *Engine) addressed(l Line, trig Trigger, now time.Time) {
 	early := e.hadEarlyAck(l.Who, now)
 	immediate := e.s.AckDelay <= 0
 	acked := false
-	if trig.VoiceWanted && e.d.LLM != nil && !e.takeEarlyAck(l.Who, now) && immediate {
+	// A question the hive answers itself gets its answer, not a filler line
+	// in front of it (direct_answer.go).
+	_, local := DirectLocal(l.Text, now)
+	local = local && e.directAnswers()
+	if trig.VoiceWanted && e.d.LLM != nil && !local && !e.takeEarlyAck(l.Who, now) && immediate {
 		// Speak at once so the room knows she heard; the answer follows.
 		e.emit(Reply{Kind: KindVoice, Text: e.ackFor(l.Who), Trigger: TriggerAck, Question: l.Text, VoiceWanted: true})
 		acked = true
@@ -368,10 +406,15 @@ func (e *Engine) addressed(l Line, trig Trigger, now time.Time) {
 	p.waited, p.thoughts = true, thoughts
 	e.noteQueue(now)
 	if trig.VoiceWanted && e.d.LLM != nil {
-		if immediate || early {
-			// Acknowledged from the partial transcript, or just now.
-			p.stages.ackAt, p.stages.earlyAck = now, early
-		} else if !acked {
+		switch {
+		case early:
+			// Acknowledged from the partial transcript, before the line.
+			p.stages.ackAt, p.stages.earlyAck = now, true
+		case acked:
+			p.stages.ackAt = now
+		case !immediate:
+			// With immediate acks a local answer goes out with none: its
+			// answer is the first audio, so no watchdog is armed either.
 			e.armAckWatchdog(p)
 		}
 	}
@@ -557,6 +600,19 @@ func (e *Engine) retrieve(p *pending, query string, allowPublic bool) {
 	if !allowPublic {
 		rs = withoutPublic(rs)
 	}
+	// A question the hive can answer itself (the clock, arithmetic, a unit
+	// conversion) needs no retrieval at all: skip it so the answer is not
+	// held by sources that could not improve it.
+	if e.directAnswers() {
+		if a, ok := DirectLocal(p.line.Text, e.d.Now()); ok {
+			p.direct = &a
+			p.retrieved = true
+			if p.waited {
+				e.proceed(p)
+			}
+			return
+		}
+	}
 	if len(rs) == 0 || len(terms) == 0 {
 		p.retrieved = true
 		if p.waited {
@@ -564,8 +620,26 @@ func (e *Engine) retrieve(p *pending, query string, allowPublic bool) {
 		}
 		return
 	}
+	// A room question must never be served a public result (and an
+	// addressed one must not be denied the web because the same words were
+	// asked in the room): the cache keeps the two apart.
+	key := "local|" + cacheKey(query)
+	if allowPublic {
+		key = "public|" + cacheKey(query)
+	}
+	now := e.d.Now()
 	go func() {
+		if snips, ok := e.rcache.get(key, now); ok {
+			select {
+			case e.retrieved <- retrieval{id: id, snips: snips, cache: true}:
+			case <-e.ctx.Done():
+			}
+			return
+		}
 		snips, outcomes := GatherWithOutcomes(e.ctx, rs, query, terms, e.s.RetrieveTimeout)
+		if len(snips) > 0 {
+			e.rcache.put(key, snips, e.d.Now())
+		}
 		select {
 		case e.retrieved <- retrieval{id: id, snips: snips, outcomes: outcomes}:
 		case <-e.ctx.Done():
@@ -631,17 +705,22 @@ func (e *Engine) proceed(p *pending) {
 			e.finish(p, reason)
 			return
 		}
-		if len(p.snips) == 0 {
-			// No source produced a usable answer: record the knowledge gap
-			// (a failing source is an outage, not a gap).
-			e.recordGapIfUnanswered(p, Turn{HasContext: false, Outcomes: p.outcomes})
-			e.finish(p, "no_hits")
-			return
-		}
+	}
+	if p.direct == nil && !p.addressed && len(p.snips) == 0 {
+		// No source produced a usable answer: record the knowledge gap
+		// (a failing source is an outage, not a gap).
+		e.recordGapIfUnanswered(p, Turn{HasContext: false, Outcomes: p.outcomes})
+		e.finish(p, "no_hits")
+		return
 	}
 	if e.exhausted.Load() {
 		delete(e.pending, p.id)
 		e.budgetSkip(p.line, p.addressed)
+		return
+	}
+	if p.direct != nil {
+		p.asking = true
+		e.onAnswer(p, answered{ans: *p.direct, done: now})
 		return
 	}
 	if e.d.LLM == nil {
@@ -668,13 +747,22 @@ func (e *Engine) proceed(p *pending) {
 	p.design = p.addressed && e.designTurn(p, now)
 	if p.design {
 		recent = e.design.context(e.s.DesignTurns)
+		// Her previous turn asked the person something (answered within the
+		// clarify window): this turn's statement is its answer, a decision
+		// (design.go). Read here, before turnIntent clears the mark.
+		p.answerToQuestion = !e.askedBackAt.IsZero() && now.Sub(e.askedBackAt) <= clarifyWindow
 	}
 	system := e.systemPrompt()
 	var extra []string
 	if p.design {
 		extra = append(extra, e.designPromptNote())
 	}
-	prompt := answerPrompt(mode, p.line.Who, p.line.Text, p.snips, recent, p.addressed && p.trig.VoiceWanted, extra...) + e.degradedNote()
+	// Only the useful part of the context reaches the model: duplicates are
+	// dropped and the prompt has a named cap (direct_answer.go), so a long
+	// prefill is not paid on a voice answer.
+	ctxSnips := compactSnippets(p.snips)
+	prompt := answerPrompt(mode, p.line.Who, p.line.Text, ctxSnips, recent, p.addressed && p.trig.VoiceWanted, extra...) + e.degradedNote()
+	p.promptBytes, p.promptSnippets = len(prompt), len(ctxSnips)
 	id := p.id
 	p.stages.modelStart = now
 	stream := e.canStreamReplies(p)
@@ -686,9 +774,19 @@ func (e *Engine) proceed(p *pending) {
 		var speech string
 		var truncated bool
 		var firstToken, firstAudio time.Time
-		if stream {
+		switch {
+		case stream:
 			raw, err, speech, truncated, firstToken, firstAudio = e.completeStreaming(ctx, system, prompt)
-		} else {
+		case p.trig.VoiceWanted:
+			// A short spoken answer goes to the meeting's fast model when
+			// one is configured (meetings.llm.fast_model).
+			if fast, ok := e.d.LLM.(FastLLM); ok {
+				raw, err = fast.CompleteFast(ctx, system, prompt)
+			} else {
+				raw, err = e.d.LLM.Complete(ctx, system, prompt)
+			}
+			firstToken = e.d.Now()
+		default:
 			raw, err = e.d.LLM.Complete(ctx, system, prompt)
 			firstToken = e.d.Now()
 		}

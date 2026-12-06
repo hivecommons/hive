@@ -226,11 +226,39 @@ temporary name in the same directory and then `rename(2)`d into place, so the
 {"target_ref":"ghcr.io/hivecommons/hive:a1b2c3d","requester":"owner-login","requested_at":"2026-10-03T11:04:05Z"}
 ```
 
-`target_ref` is required and is exactly what the dashboard publishes (see
+For an upgrade, `target_ref` is required and is exactly what the dashboard publishes (see
 "Host request bridge" above). `requester` and `requested_at` are advisory:
 they are recorded with the result and nothing is decided from them. The legacy
 spellings `ref` and `requestedAt` are accepted for hand-written requests.
-Unknown fields are ignored.
+Unknown fields are ignored in an upgrade request.
+
+#### Restart requests
+
+The owner-only `POST /api/self-restart` publishes a request that names no image
+and restarts `hive.service` on the image it already runs:
+
+```json
+{"action":"restart","requester":"owner-login","requested_at":"2026-12-05T11:04:05Z"}
+```
+
+Any request containing `"action":"restart"` is held to a stricter shape: only
+these three keys (`action` required, each at most once), as flat strings with no
+quote or backslash. There is no `target_ref`; an image field (`target_ref`,
+`ref`, `image`), an unknown field, a duplicated key or a nested value archives
+the request to `failed/` unapplied. The host runs
+`systemctl --user restart hive.service` (rootless) or
+`systemctl restart hive.service` (rootful).
+
+**Existing installs must refresh the host helper first.** The host runs its own
+installed copy of `hive-upgrade-request.sh`, which a new image does not update.
+A copy without restart support archives the request to `failed/` as
+`rejected: disallowed ref`, and nothing restarts. The dashboard cannot see the
+host copy's version, so it still returns `accepted` and audits the request. From
+an up-to-date checkout that includes restart support, run:
+
+```sh
+bin/hive-podman-update.sh reconcile apply --rootless   # or --rootful
+```
 
 Each handled request is **moved** into `done/` or `failed/` beside a
 `.result` file before its outcome is recorded, so neither a success nor a
@@ -250,6 +278,8 @@ hive-upgrade-request.sh status
 Everything in a request was written by the container and is treated as
 untrusted input:
 
+- A restart request lets the container restart `hive.service` (as root on a
+  rootful install). The command is fixed argv; nothing in the request reaches it.
 - The ref is matched against the same closed allow-list
   `bin/hive-dashboard-upgrade-helper.sh` uses — `ghcr.io/hivecommons/hive` by
   tag or by `sha256` digest, and nothing else. A ref that does not match never
@@ -270,13 +300,55 @@ untrusted input:
 - The container's entire capability across this boundary is "cause
   `hive-upgrade-request.sh` to run".
 
-The bridge changes **where** an upgrade runs, not what it does: it still
+For upgrades, the bridge changes **where** one runs, not what it does: it still
 delegates to `bin/hive-podman-update.sh upgrade <ref>`, which is `pin` on a
 host that is not tracking the registry and `podman auto-update` semantics
 (unchanged timer, unchanged `AutoUpdate=registry` drop-in) on one that is —
 see [podman-auto-update.md](podman-auto-update.md) and gap 3 of
 [#10344](https://github.com/hivecommons/hive/issues/10344) for why a plain
 `pin` would silently disable tracking.
+
+#### Restart hive button
+
+Owners see **Restart hive** beside Upgrade on the Version panel. It asks for
+confirmation, because a restart interrupts every running agent turn, then calls
+`POST /api/self-restart`. `GET /api/self-restart` (owner only) tells the panel
+whether to enable it. The button is disabled, with the reason and the command to
+run by hand, when:
+
+- Podman/Quadlet: the bridge is not available (no writable request directory or
+  no explicit manager mode).
+- Kubernetes: the RBAC precheck fails, or an upgrade is in progress.
+- Docker Compose (`docker compose restart hive`) and unknown runtimes.
+
+The `done/` and `failed/` archives are `0700`, so for restart requests filed by
+the dashboard (`hive-restart-*.json`) the host helper also publishes
+`<request>.json.result` at the top of the request directory, mode `0644`. The
+panel shows the newest one. If none appears, refresh the host helper as above
+and run `hive-upgrade-request.sh status` on the host.
+
+## Kubernetes restart
+
+On Kubernetes, `POST /api/self-restart` needs no bridge: the spoke restarts
+itself the way `kubectl rollout restart` does. It first runs the same RBAC
+precheck as a self-upgrade (get, then a dry-run patch of its own
+`deployment/hive`), then sends one strategic-merge PATCH to
+`/apis/apps/v1/namespaces/<namespace>/deployments/hive` with the pod's service
+account that sets only the pod template annotation
+`kubectl.kubernetes.io/restartedAt` to the current RFC3339 time. The image and
+every other field are left alone, and no RBAC beyond what self-upgrade already
+needs is required.
+
+- If the precheck fails, nothing is patched and the response (`409`) carries
+  the precheck reason followed by
+  `kubectl rollout restart deployment/hive -n <namespace>` to run instead.
+- While an upgrade is in progress (draining, pulling, rolling or verifying),
+  the restart is refused with `409`.
+- A successful restart is audited as `hive_restart_requested` with the
+  requester and returns `{"status":"restarting"}`.
+
+The hub's upgrade history does not record dashboard restarts yet; that needs a
+hub change.
 
 ## Seeing the upgrade animation for every roll
 

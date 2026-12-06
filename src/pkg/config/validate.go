@@ -34,7 +34,8 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return fmt.Errorf("project.org is required")
 	}
 	// Repos can be empty — L1 inception starts with just an idea, no repo.
-	if opts.RequireAgents && len(c.Agents) == 0 {
+	// A hive whose only agents had reserved names must still boot.
+	if opts.RequireAgents && len(c.Agents) == 0 && !c.droppedReservedAgents {
 		return fmt.Errorf("at least one agent must be configured")
 	}
 	if err := ValidateWritingGuide(c.Project.WritingGuide); err != nil {
@@ -380,6 +381,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		// routes that agent through it, matched case-insensitively to mirror
 		// ResolveGateway.
 		label := agentSourceLabel(name, agent.SourceFile())
+		if err := ValidateAgentNameNotReserved(name); err != nil {
+			return fmt.Errorf("agent %s: %w", label, err)
+		}
 		if err := c.Governor.ValidateBackend(agent.Backend); err != nil {
 			return fmt.Errorf("agent %s: %w", label, err)
 		}

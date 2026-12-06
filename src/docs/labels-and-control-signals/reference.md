@@ -635,7 +635,7 @@ A merged PR covered only part of the issue ([#11931](https://github.com/hivecomm
 
 A `hive/likely-done` / already-done claim from a merged PR was checked and the issue is NOT finished ([#11931](https://github.com/hivecommons/hive/issues/11931)): the agent that verified it labels the issue (`src/pkg/scheduler/kickmessage.go` "verify once" instruction) so later kicks say "already verified — implement the rest" and the claim sync never re-applies `hive/likely-done` from the same stale claim (`src/pkg/github/prclaims.go`). Merged-PR evidence, orthogonal to the stage: the issue keeps moving `010 → 020 → 030 → 040` as new work starts.
 
-**Who applies it:** Agent (verify-once kick) / Hive.
+**Who applies it:** Agent (verify-once kick) / Hive. An accepted `/hive approve` or `/hive decision` (or `Decision:` line) that removes `hive/likely-done` also adds it.
 
 **Checked by:** Verify-once kick path, PR-claim label sync and close-on-merge. **When:** Verify-once kick, claim sync.
 
@@ -647,7 +647,7 @@ A `hive/likely-done` / already-done claim from a merged PR was checked and the i
 
 **Applies to:** Issues. **Kind:** Hard suppress (the 045 park); dashboard one-click Close.
 
-The verify-close lane. The scanner's verify-once note ends with a machine-readable verdict, `<!-- hive:verification verdict=complete prs=19172,19179 -->` (nothing left; `prs` names the merged PRs that delivered it) or `<!-- hive:verification verdict=partial prs=19172 -->` (work remains). For an open issue labelled `hive/partially-addressed`, the issue stage sweep reads the marker from the hive's own comments only (an agent note is relayed under the hive identity; a marker anyone else writes is ignored) and, once two reads `verifyCloseSettleInterval` (15 minutes, the tracker auto-close's settle interval) apart see the same evidence: closes the issue as *completed* with an evidence comment citing the merged PRs when every cited PR (the marker's plus the merged claim's) is merged and no PR linked from the timeline is still open; otherwise applies this label with one status note naming the unmet guard (a cited PR not merged, an open linked PR, notes that disagree, no cited PR, more than 20 PRs, or a human-filed bug whose reporter confirms the close). `verdict=partial` adds `hive/verified-open` instead. Never touched: a held or `hive/tracking` issue, an umbrella or tracker (the tracker auto-close owns those), a decomposed parent with an open child, an issue a person reopened, and an issue a person took out of the lane by removing this label. While the label is on, the issue derives `stage/045-needs-decision`, no agent is offered it, and the activity monitor row asks *The scanner verified this issue complete* and leads with **Close as completed** (one click, `decide:close-issue`). For an issue in a **synced copy** (its default branch carries `.hive-sync`, naming the source-of-truth repository and `hive_sha`), a bare PR number in the verdict resolves against the source repository and the close additionally requires that synced sha on the copy's default branch; the evidence comment names the source repository, the sha and the branch (hivecommons/crux#175).
+The verify-close lane. The scanner's verify-once note ends with a machine-readable verdict, `<!-- hive:verification verdict=complete prs=19172,19179 -->` (nothing left; `prs` names the merged PRs that delivered it) or `<!-- hive:verification verdict=partial prs=19172 -->` (work remains). For an open issue labelled `hive/partially-addressed`, the issue stage sweep reads the marker from the hive's own comments only (an agent note is relayed under the hive identity; a marker anyone else writes is ignored) and, once two reads `verifyCloseSettleInterval` (15 minutes, the tracker auto-close's settle interval) apart see the same evidence: closes the issue as *completed* with an evidence comment citing the merged PRs when every cited PR (the marker's plus the merged claim's) is merged and no PR linked from the timeline is still open; otherwise applies this label with one status note naming the unmet guard (a cited PR not merged, an open linked PR, notes that disagree, no cited PR, more than 20 PRs, or a human-filed bug whose reporter confirms the close). `verdict=partial` adds `hive/verified-open` instead. Never touched: a held or `hive/tracking` issue, an umbrella or tracker (the tracker auto-close owns those), a decomposed parent with an open child, an issue a person reopened, and an issue a person took out of the lane by removing this label. While the label is on, the issue derives `stage/045-needs-decision`, no agent is offered it, and the activity monitor row asks *The scanner verified this issue complete* and leads with **Close as completed** (one click, `decide:close-issue`). For an issue in a **synced copy** (its default branch carries `.hive-sync`, naming the source-of-truth repository and `hive_sha`), a bare PR number in the verdict resolves against the source repository and the close additionally requires that synced sha on the copy's default branch; the evidence comment names the source repository, the sha and the branch (hivecommons/crux#175). When Hive accepts a person's approval or decision, verification verdicts older than its acceptance reply no longer count.
 
 **Who applies it:** Hive.
 
@@ -1003,7 +1003,7 @@ A child the issue-request relay itself linked as a GitHub sub-issue inherits ack
 
 **Applies to:** Human-filed issues. **Kind:** Soft ordering.
 
-Human-filed issues with these labels go to tier 0 in kick lists.
+Human-filed issues with these labels go to tier 0 in kick lists. Inside tier 0, issues are ordered by `governor.labels.priority_order` (default `priority/critical-urgent`, then `priority/important-soon`; an explicit `[]` turns it off), then oldest first. The kick line names the label that ranked an issue, for example `[human, priority/critical-urgent]` (#21461).
 
 **Who applies it:** Human/Hive.
 
@@ -1011,7 +1011,7 @@ Human-filed issues with these labels go to tier 0 in kick lists.
 
 **Release or override.** Remove label
 
-**Configuration and implementation.** `HIVE_ACTIONABLE_PRIORITY_LABELS` (`src/pkg/github/client.go:4665-4698`)
+**Configuration and implementation.** `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0) (`src/pkg/github/client.go:4665-4698`)
 
 ### Retired names and compatibility signals
 

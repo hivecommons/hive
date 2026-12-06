@@ -126,6 +126,7 @@ js/tracker-display.js
 js/agent-cards.js
 js/banners.js
 js/github-reachability.js
+js/governor-pr-models-effort.js
 js/governor-view.js
 js/repos.js
 js/overview.js
@@ -173,6 +174,7 @@ js/tooltips-dialogs.js
 js/plan-agent-controls.js
 js/acmm.js
 js/version.js
+js/version-restart.js
 js/sse-bootstrap.js
 js/ask.js
 js/ask-needs-hub.js

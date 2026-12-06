@@ -148,6 +148,14 @@ func (c *Engine) markUnauthorized(ctx context.Context, displayRepo, owner, repo 
 // needed: the in-memory state for this PR goes, and the label comes off the
 // PR when it wears it. It is a no-op when the PR carries no mark (so every
 // lane tick may call it), and leaves a mark for a different step alone.
+//
+// Each sweep builds a fresh Engine, so the in-memory map rarely knows which
+// step put the label on (hivecommons/hive#21743): the stage pass marks
+// rerun-shared-ci on one Engine and the contributor lane clears
+// approve-workflow-runs on another. When the map cannot vouch for the
+// label, the durable per-step comment markers decide: another step's note
+// naming the current head keeps the label on. That costs one comment list
+// only on a labelled PR the map knows nothing about.
 func (c *Engine) clearUnauthorized(ctx context.Context, displayRepo, owner, repo string, pr *gh.PullRequest, number int, step string) {
 	if c == nil || c.gh == nil || number <= 0 {
 		return
@@ -171,6 +179,17 @@ func (c *Engine) clearUnauthorized(ctx context.Context, displayRepo, owner, repo
 		c.debug("lane unauthorized: label removal left to a write-capable lane", "repo", displayRepo, "pr", number, "label", unauthorizedLabel, "step", step)
 		return
 	}
+	if labelled && !had {
+		other, err := c.otherUnauthorizedStepOnHead(ctx, owner, repo, number, pr.GetHead().GetSHA(), step)
+		if err != nil {
+			c.debug("lane unauthorized: label left on, step markers unreadable", "repo", displayRepo, "pr", number, "step", step, "error", err)
+			return
+		}
+		if other != "" {
+			c.debug("lane unauthorized: label left on for another step", "repo", displayRepo, "pr", number, "step", step, "held_by", other)
+			return
+		}
+	}
 	if labelled {
 		if _, err := c.gh.Issues.RemoveLabelForIssue(hgithub.WithRESTCaller(ctx, unauthorizedRESTCaller), owner, repo, number, url.PathEscape(unauthorizedLabel)); err != nil && !isGitHubStatus(err, http.StatusNotFound) {
 			c.warn("lane unauthorized: could not remove label", "repo", displayRepo, "pr", number, "label", unauthorizedLabel, "error", err)
@@ -178,6 +197,45 @@ func (c *Engine) clearUnauthorized(ctx context.Context, displayRepo, owner, repo
 		}
 	}
 	c.info("lane unauthorized cleared", "repo", displayRepo, "pr", number, "head", pr.GetHead().GetSHA(), "step", step)
+}
+
+// otherUnauthorizedStepOnHead returns the step of the hive's own
+// hive:unauthorized note, for a step other than step, that names headSHA,
+// or "" when none does. A note for an earlier head no longer holds the
+// label: the head moved on and that step re-marks if it is still blocked.
+func (c *Engine) otherUnauthorizedStepOnHead(ctx context.Context, owner, repo string, number int, headSHA, step string) (string, error) {
+	if strings.TrimSpace(headSHA) == "" {
+		return "", nil
+	}
+	found, err := c.findOwnMarkerComment(ctx, owner, repo, number, func(body string) bool {
+		other := unauthorizedCommentStep(body)
+		return other != "" && other != step && parseUnauthorizedAttempts(body).covers(headSHA)
+	})
+	if err != nil || found == nil {
+		return "", err
+	}
+	return unauthorizedCommentStep(found.GetBody()), nil
+}
+
+// unauthorizedCommentStep returns the step a hive:unauthorized note's marker
+// names, in either the current or the per-head legacy form, or "" when body
+// is not such a note.
+func unauthorizedCommentStep(body string) string {
+	first, _, _ := strings.Cut(body, "\n")
+	rest, ok := strings.CutPrefix(first, unauthorizedMarkerPrefix+" ")
+	if !ok {
+		return ""
+	}
+	rest, ok = strings.CutSuffix(rest, " -->")
+	if !ok {
+		return ""
+	}
+	for _, f := range strings.Fields(rest) {
+		if s, ok := strings.CutPrefix(f, "step="); ok {
+			return s
+		}
+	}
+	return ""
 }
 
 // addUnauthorizedLabel provisions the label once per repository (colour and

@@ -155,6 +155,10 @@ type Settings struct {
 	// Companion marks a desktop companion meeting (the host's own mic): in
 	// auto mode it is always a 1:1.
 	Companion bool
+	// RetrievalCacheTTL and RetrievalCacheSize bound the meeting's retrieval
+	// cache (cache.go); zero means the defaults.
+	RetrievalCacheTTL  time.Duration
+	RetrievalCacheSize int
 	// DesignTurns is how many recent substantive turns a design request
 	// sees (meetings.persona.design_context_turns).
 	DesignTurns int
@@ -360,12 +364,21 @@ type Engine struct {
 	// lastAnswerAt is when she last answered anything (attribution.go).
 	queueNoteAt  time.Time
 	lastAnswerAt time.Time
+	// lastAnswerText is her last non-stock reply and lastAskedWho the
+	// speaker whose request produced it: a follow-up in a group must continue
+	// that reply or come from that speaker when a human-to-human exchange
+	// has happened since (followup.go).
+	lastAnswerText string
+	lastAskedWho   string
 	// askedBackAt is when her last non-stock reply ended with a question, so
 	// the next short, non-small-talk line is read as its answer for intent
 	// classification (signal.go turnIntent).
 	askedBackAt time.Time
 	// lastToneAt is when the last listening tone was asked for (tone.go).
 	lastToneAt time.Time
+	// rcache reuses a retrieval for the same normalized question within its
+	// TTL (cache.go).
+	rcache *retrievalCache
 	// roster is the meeting's current non-bot participants by name
 	// (oneonone.go); oneOnOne is whether every line is addressed to her, and
 	// modeSwitchAt when the mode last switched (debounced).
@@ -430,6 +443,7 @@ func New(s Settings, d Deps) *Engine {
 		retrieved: make(chan retrieval, inboxDepth),
 		answers:   make(chan answered, inboxDepth),
 		pending:   map[int]*pending{},
+		rcache:    newRetrievalCache(s.RetrievalCacheTTL, s.RetrievalCacheSize),
 		roster:    map[string]bool{},
 		earlyAck:  map[string]time.Time{}, lastSpoken: map[string]spokenRequest{},
 		done: make(chan struct{}),
@@ -758,6 +772,7 @@ func (e *Engine) emit(r Reply) bool {
 	case e.out <- r:
 		if !stockTrigger(r.Trigger) {
 			e.lastAnswerAt = e.d.Now()
+			e.lastAnswerText = r.Text
 			if strings.HasSuffix(strings.TrimSpace(r.Text), "?") {
 				// She asked the person a question: the next short, non-small-talk
 				// line is its answer, part of the same question turn
@@ -811,7 +826,7 @@ func (e *Engine) run() {
 			}
 		case r := <-e.retrieved:
 			if p := e.pending[r.id]; p != nil {
-				p.snips, p.outcomes, p.retrieved = r.snips, r.outcomes, true
+				p.snips, p.outcomes, p.retrieved, p.cacheHit = r.snips, r.outcomes, true, r.cache
 				p.stages.retrievedAt = e.d.Now()
 				e.proceed(p)
 			}

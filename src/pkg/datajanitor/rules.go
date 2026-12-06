@@ -636,7 +636,7 @@ func (sel *selector) removeEmptyDirs(roots []string, cutoff time.Time, g guard) 
 				continue
 			}
 			// Remove fails on a non-empty directory, which is the point.
-			if os.Remove(dirs[i]) == nil {
+			if withParent(sel.s.DataRoot, dirs[i], removeEmptyAnchored) == nil {
 				removed++
 			}
 		}

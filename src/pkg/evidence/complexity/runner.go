@@ -82,6 +82,10 @@ type Runner struct {
 	// DefaultStartDelay.
 	StartDelay time.Duration
 	Logger     *slog.Logger
+	// OnWritten, when set, is called with each snapshot this runner wrote,
+	// after it is on disk. The refactor-bead filer hangs off it
+	// (hivecommons/hive#21517).
+	OnWritten func(ctx context.Context, s Snapshot)
 }
 
 // RunResult summarises one pass.
@@ -171,6 +175,13 @@ func (r *Runner) RunOnce(ctx context.Context) RunResult {
 		default:
 			res.Written = append(res.Written, repo)
 			r.logger().Info("complexity snapshot written", "repo", repo, "month", res.Month, "path", path)
+			if r.OnWritten != nil {
+				if s, lerr := Load(path); lerr == nil {
+					r.OnWritten(ctx, s)
+				} else {
+					r.logger().Warn("complexity snapshot reload failed", "repo", repo, "error", lerr)
+				}
+			}
 			if n, perr := Prune(r.Root, repo, r.retain()); perr != nil {
 				r.logger().Warn("complexity snapshot prune failed", "repo", repo, "error", perr)
 			} else if n > 0 {

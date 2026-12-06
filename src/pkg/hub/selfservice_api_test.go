@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/spoke"
 )
 
 const (
@@ -298,8 +300,19 @@ func TestSelfServiceAPIRegisterHappyPath(t *testing.T) {
 	if resp.Hive.OwnershipCheckedAt.IsZero() {
 		t.Fatal("OwnershipCheckedAt not stamped")
 	}
+	publicKey := ssoPublicKeyFromSeed(env.s.ssoSigningSeedForHive(resp.Hive.ID, time.Now()))
+	signed := &HeartbeatResponse{OK: true}
+	response := httptest.NewRecorder()
+	env.s.signHeartbeatResponse(response, signed, resp.Hive.ID)
+	body, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := spoke.NewVerifier(spoke.ModeEnforce, nil).Verify([]string{publicKey}, resp.Hive.ID, body, response.Header().Get(spoke.SigHeader), time.Now()); !result.Accepted || !result.Signed {
+		t.Fatalf("snippet key cannot verify heartbeat: %+v", result)
+	}
 	for name, snippet := range map[string]string{"compose": resp.Snippets.DockerCompose, "podman": resp.Snippets.Podman, "k8s": resp.Snippets.Kubernetes} {
-		for _, want := range []string{"HIVE_HUB_URL", "HIVE_ID", "HIVE_HEARTBEAT_KEY", resp.Key, resp.Hive.ID} {
+		for _, want := range []string{"HIVE_HUB_URL", "HIVE_ID", "HIVE_HEARTBEAT_KEY", "HIVE_SSO_PUBLIC_KEY", publicKey, resp.Key, resp.Hive.ID} {
 			if !strings.Contains(snippet, want) {
 				t.Errorf("%s snippet lacks %q", name, want)
 			}

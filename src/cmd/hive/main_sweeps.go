@@ -2869,6 +2869,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	if reviewBots.Enabled() {
 		reviewBotLogins = reviewBots.Logins
 	}
+	providerBudgetExceeded, providerHeadroomPct := reviewerAutoscaler.providerGuardInputs()
 	plan := review.PlanDispatch(prs, artifact, state, review.DispatchOptions{
 		RequireApproval:      cfg.Review.RequireApproval,
 		FanOut:               cfg.Review.FanOut,
@@ -2905,6 +2906,11 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		DeltaRereview:         cfg.Review.DeltaRereviewEnabled(),
 		DeltaTrivialLines:     cfg.Review.EffectiveDeltaTrivialLines(),
 		DeltaMaxAge:           cfg.Review.EffectiveDeltaMaxAge(),
+		// The provider floor the autoscalers hold scale-ups at also keeps
+		// spare slots off pending-CI heads (hivecommons/hive#21830).
+		ProviderBudgetExceeded: providerBudgetExceeded,
+		ProviderHeadroomKnown:  providerHeadroomPct >= 0,
+		ProviderHeadroomPct:    providerHeadroomPct,
 	})
 	for _, k := range plan.FixKicks {
 		if slices.Contains(cfg.Review.EffectiveFixerFallbackAgents(), k.Agent) {
@@ -2954,6 +2960,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, w := range plan.Waiting {
 		logger.Info("review dispatch waiting: perspectives still owed, no reviewer this cycle", "repo", w.Repo, "pr", w.Number, "head", w.HeadSHA, "reason", w.Reason)
 	}
+	logSpareCIPendingHeld(logger, plan.SpareCIPendingHeld, providerHeadroomPct)
 	for _, k := range plan.ReviewKicks {
 		logger.Info("review swarm kick planned", "repo", k.Repo, "pr", k.Number, "head", k.HeadSHA, "agent", k.Agent, "perspective", string(k.Perspective), "priority", k.Priority)
 	}
