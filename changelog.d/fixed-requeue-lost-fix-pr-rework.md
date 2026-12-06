@@ -1,1 +1,0 @@
-- Contributor rework whose fix-pr delivery was lost (hub restart, dropped or revoked dispatch) is requeued at the relay's next ready with a bounded per-head budget instead of waiting for the stage engine's re-nudge, and the fleet card shows when that re-nudge is due once the budget is spent (#21890).
