@@ -542,6 +542,42 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 	return true
 }
 
+// adoptInFlightFixTask records on c a fix-pr dispatch the scheduler still
+// books to c's contributor but that c never saw assigned (the relay
+// reconnected on a new socket). It reports whether taskID was such a
+// dispatch; the task then holds no lease, like any fix-pr task.
+func (h *ContributeWSHub) adoptInFlightFixTask(c *ContributorConnection, taskID string) bool {
+	if c == nil || c.profile == nil || taskID == "" {
+		return false
+	}
+	for _, d := range h.fixQueue().InFlight(c.profile.GitHubUsername) {
+		if d.ID != taskID || len(d.Items) == 0 {
+			continue
+		}
+		prs := make([]WSFixPR, 0, len(d.Items))
+		for _, it := range d.Items {
+			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, URL: it.URL, HeadSHA: it.HeadSHA, Title: it.Title})
+		}
+		assign := &WSTaskAssign{
+			TaskID: d.ID, Kind: taskKindFixPR, Mode: string(d.Mode),
+			Repo: prs[0].Repo, Number: prs[0].Number, Title: prs[0].Title, URL: prs[0].URL, FixPRs: prs,
+		}
+		c.mu.Lock()
+		if c.fixTasks == nil {
+			c.fixTasks = map[string]*WSTaskAssign{}
+		}
+		if c.fixTasksAt == nil {
+			c.fixTasksAt = map[string]time.Time{}
+		}
+		c.fixTasks[d.ID] = assign
+		c.fixTasksAt[d.ID] = d.At
+		c.mu.Unlock()
+		h.logger.Info("[contribute-ws] fix-pr task resumed on a new connection", "username", c.profile.GitHubUsername, "task", d.ID)
+		return true
+	}
+	return false
+}
+
 // heldFixTaskIDs returns the fix-pr task IDs every live connection of user
 // currently holds.
 func (h *ContributeWSHub) heldFixTaskIDs(user string) map[string]bool {

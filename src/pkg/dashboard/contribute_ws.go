@@ -3811,9 +3811,27 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				s.contributor.mu.Unlock()
 				return
 			}
+			// A fix-pr task handed out at a task boundary runs as the
+			// relay's primary task and reports progress like one, but it
+			// is tracked in fixTasks and holds no lease. It is not a resume
+			// claim: revoking it killed the fix mid-run.
+			if _, fix := s.contributor.fixTasks[msg.TaskID]; fix {
+				s.contributor.mu.Unlock()
+				return
+			}
 			identity := identityOf(s.contributor)
 			canonRepo := h.canonicalRepoKey(msg.Repo)
 			s.contributor.mu.Unlock()
+
+			// After a 1006 reconnect this connection never saw the
+			// task_assign, but the scheduler still books the fix-pr
+			// dispatch to this contributor (completeFixTask does the same
+			// fallback). Adopt it instead of revoking the fix mid-run; a
+			// fix-pr the scheduler no longer holds falls through to the
+			// lease check and is refused.
+			if h.adoptInFlightFixTask(s.contributor, msg.TaskID) {
+				return
+			}
 
 			lease := h.lookupLease(identity, msg.TaskID, canonRepo, msg.Number, msg.TaskGen, time.Now())
 			if lease == nil {
