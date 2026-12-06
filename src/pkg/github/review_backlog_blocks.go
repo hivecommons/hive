@@ -73,6 +73,61 @@ func blockedOnReviewedPRNote(repo string, pr int) string {
 	return b.String()
 }
 
+// blockedOnTwinPRNote parks a review-backlog item filed beside a same-file
+// twin (#13906) on the open PR that closes the twin and changes the cited
+// file (hivecommons/hive#21651). It is posted as a comment, which the blocked
+// sweep reads the blocked-on marker from.
+func blockedOnTwinPRNote(repo string, pr, twin int, file string, filesKnown bool) string {
+	var b strings.Builder
+	b.WriteString(BlockedOnMarker(repo, pr))
+	how := "changes that file"
+	if !filesKnown {
+		how = "may change that file (its changed files could not be read)"
+	}
+	fmt.Fprintf(&b, "\n**Blocked on PR #%d.** Open PR #%d closes #%d, which cites the same file (`%s`), and %s, so this finding is probably being fixed there. Do not start a second fix: when the PR merges the hive checks whether the finding is still on the base branch, closing this item as completed if its file or symbol is gone and lifting the block otherwise, and if the PR is closed without merging this item is unblocked for re-triage.", pr, pr, twin, strings.TrimSpace(file), how)
+	return b.String()
+}
+
+// reviewBacklogTwinFixPR reports the open PR that closes sameFileAs (the
+// same-file twin a new review-backlog item was filed beside) when that PR
+// changes the finding's file, or its changed files cannot be read, so the new
+// item must not be actionable while that fix is in flight
+// (hivecommons/hive#21651). The PR comes from the open-PR link index the
+// pre-dispatch guard already keeps per repo; a listing failure fails open,
+// as the guard does, because there is no PR to park the item on. The
+// reviewed PR itself is never returned: the caller parks items on it before
+// the item is filed.
+func (c *Client) reviewBacklogTwinFixPR(ctx context.Context, repo string, sameFileAs int, file string, reviewed int) (pr int, filesKnown bool, ok bool) {
+	if sameFileAs <= 0 || strings.TrimSpace(file) == "" {
+		return 0, false, false
+	}
+	link, found, err := c.OpenPRLinkingIssue(ctx, repo, sameFileAs)
+	if err != nil {
+		c.logger.Info("review backlog: open-PR lookup for same-file twin failed; item left as filed",
+			slog.String("repo", repo), slog.Int("twin", sameFileAs), slog.String("error", err.Error()))
+		return 0, false, false
+	}
+	if !found || link.PRNumber <= 0 || link.PRNumber == reviewed {
+		return 0, false, false
+	}
+	touched, known := c.newReviewBacklogChangedFilesProbe(repo, link.PRNumber)(ctx, file)
+	if known && !touched {
+		return 0, false, false
+	}
+	return link.PRNumber, known, true
+}
+
+// blockReviewBacklogOnTwinPR posts the blocked-on-twin note on a filed
+// GitHub item and adds `blocked`. The
+// note goes first: a hive-applied `blocked` with no marker is lifted as a
+// defect, while a marker with no label is inert.
+func (c *Client) blockReviewBacklogOnTwinPR(ctx context.Context, sink ReviewBacklogSink, repo string, ref ReviewBacklogRef, pr, twin int, file string, filesKnown bool) error {
+	if err := sink.AppendToItem(ctx, repo, ref, blockedOnTwinPRNote(repo, pr, twin, file, filesKnown)); err != nil {
+		return err
+	}
+	return c.ensureReviewBacklogLabels(ctx, repo, ref.Number, []string{BlockedLabel})
+}
+
 func reviewBacklogLiftNote(repo string, pr int) string {
 	return fmt.Sprintf("%s\nUnblocked: %s#%d merged and the finding's file is still on the base branch. This item is actionable now; check the finding still applies first, and close it without a PR if it is already fixed.", blockedUnblockedMarker, repo, pr)
 }

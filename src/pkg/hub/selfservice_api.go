@@ -37,6 +37,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 const (
@@ -653,11 +655,20 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 		if res.admin {
 			continue
 		}
-		reason, msg := selfServiceStoredTokenRefusal(repo, res)
+		if !appProofTried {
+			appProof, appProofTried = s.newSelfServiceAppProof(checker, token), true
+		}
+		// Installing the App only helps when this hub holds an App key to check
+		// the role through; otherwise the message must not send users to it.
+		installURL := ""
+		if appProof != nil {
+			installURL = s.selfServiceAppInstallURL(appProof.keys)
+		}
+		reason, msg := selfServiceStoredTokenRefusalFor(repo, res, installURL, appProof != nil)
+		if reason != selfServiceReasonUnverifiable {
+			installURL = ""
+		}
 		if reason == selfServiceReasonUnverifiable {
-			if !appProofTried {
-				appProof, appProofTried = s.newSelfServiceAppProof(checker, token), true
-			}
 			if appProof != nil {
 				verdict, appID, err := appProof.repoAdmin(r.Context(), owner, name)
 				switch {
@@ -667,7 +678,7 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 					s.logger.Info("self-service registration: admin role verified through the hub GitHub App", "user", login, "hive", id, "repo", repo, "app_id", appID)
 					continue
 				case verdict == selfServiceAppNotAdmin:
-					reason, msg = selfServiceReasonNotAdmin, fmt.Sprintf("your GitHub account is not an admin of %s", repo)
+					reason, msg, installURL = selfServiceReasonNotAdmin, fmt.Sprintf("your GitHub account is not an admin of %s", repo), ""
 				}
 			}
 		}
@@ -678,7 +689,11 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 		s.auditSelfServiceRefused(login, id, auditReason, "repo", repo, "github_status", res.status)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg, "repo": repo, "reason": reason})
+		body := map[string]string{"error": msg, "repo": repo, "reason": reason}
+		if installURL != "" {
+			body["install_url"] = installURL
+		}
+		_ = json.NewEncoder(w).Encode(body)
 		return false
 	}
 	return true
@@ -695,13 +710,47 @@ const (
 // permissions; that proves nothing about the user's role and must not read as
 // a verdict.
 func selfServiceStoredTokenRefusal(repo string, res selfServiceRepoAdminResult) (reason, msg string) {
+	return selfServiceStoredTokenRefusalFor(repo, res, "", true)
+}
+
+// selfServiceAppInstallURL is the install page of the hub's own github.com App:
+// the slug of the first App key the hub holds, else the public default.
+func (s *HubServer) selfServiceAppInstallURL(keys []fleetAppKey) string {
+	slug := config.DefaultGitHubAppSlug
+	if len(keys) > 0 {
+		if k := normalizeFleetAppSlug(keys[0].AppID, keys[0].AppSlug); k != "" {
+			slug = k
+		}
+	}
+	return config.DefaultGitHubBaseURL + "/apps/" + url.PathEscape(slug) + "/installations/new"
+}
+
+// selfServiceStoredTokenRefusalFor is selfServiceStoredTokenRefusal with the
+// App advice made honest: installURL (when set) is spelled out so a user need
+// not search GitHub for the App, and appCheck=false (the hub holds no App key)
+// drops the advice to install an App that could not change the outcome.
+func selfServiceStoredTokenRefusalFor(repo string, res selfServiceRepoAdminResult, installURL string, appCheck bool) (reason, msg string) {
 	if res.status == http.StatusOK && res.permissionsReported {
 		return selfServiceReasonNotAdmin, fmt.Sprintf("your GitHub account is not an admin of %s", repo)
 	}
-	const fix = "This does not mean you are not an admin. Check the owner/name spelling, then install the Hive GitHub App on the repo so the hub can check your role through it and retry; for an org that restricts OAuth apps you can instead approve the Hive OAuth app for that org at github.com/settings/applications, then sign out and back in and retry"
+	install := "install the Hive GitHub App on the repo"
+	if installURL != "" {
+		install = fmt.Sprintf("install the Hive GitHub App on the repo (open %s and select %s)", installURL, repo)
+	}
+	oauth := "for an org that restricts OAuth apps, approve the Hive OAuth app for that org at github.com/settings/applications, then sign out and back in and retry"
+	var fix string
+	if appCheck {
+		fix = "This does not mean you are not an admin. Check the owner/name spelling, then " + install + " so the hub can check your role through it and retry; for an org that restricts OAuth apps you can instead approve the Hive OAuth app for that org at github.com/settings/applications, then sign out and back in and retry"
+	} else {
+		fix = "This does not mean you are not an admin. Check the owner/name spelling and retry; " + oauth
+	}
 	switch {
 	case res.status == http.StatusForbidden && res.ssoRequired:
-		msg = fmt.Sprintf("could not verify your admin role on %s: the org requires SAML single sign-on for your sign-in token. Authorize it for the org, or install the Hive GitHub App on the repo, then retry", repo)
+		if appCheck {
+			msg = fmt.Sprintf("could not verify your admin role on %s: the org requires SAML single sign-on for your sign-in token. Authorize it for the org, or %s, then retry", repo, install)
+		} else {
+			msg = fmt.Sprintf("could not verify your admin role on %s: the org requires SAML single sign-on for your sign-in token. Authorize it for the org, then retry", repo)
+		}
 	case res.status == http.StatusOK:
 		msg = fmt.Sprintf("could not verify your admin role on %s: GitHub did not report your permissions (the org restricts third-party app access). %s", repo, fix)
 	default:

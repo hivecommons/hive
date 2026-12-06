@@ -40,3 +40,18 @@ func TestComplexityConfig(t *testing.T) {
 		t.Fatal("nested default must be on")
 	}
 }
+
+func TestComplexityRefactorBeadsConfig(t *testing.T) {
+	if (ComplexityConfig{}).RefactorBeads {
+		t.Error("refactor beads must be off by default")
+	}
+	if got := (ComplexityConfig{}).RefactorBeadsWeeklyCapOrDefault(); got != 3 {
+		t.Errorf("default weekly cap = %d, want 3", got)
+	}
+	if got := (ComplexityConfig{RefactorBeadsWeeklyCap: -1}).RefactorBeadsWeeklyCapOrDefault(); got != 3 {
+		t.Errorf("negative weekly cap = %d, want default 3", got)
+	}
+	if got := (ComplexityConfig{RefactorBeadsWeeklyCap: 5}).RefactorBeadsWeeklyCapOrDefault(); got != 5 {
+		t.Errorf("configured weekly cap = %d, want 5", got)
+	}
+}

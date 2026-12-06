@@ -285,6 +285,8 @@ escalation.release_when_green_label # stale-hold opt-in release label; yaml/env 
 escalation.stale_hold_after # stale-hold threshold; yaml or HIVE_STALE_HOLD_AFTER, Settings control pending (#19839)
 escalation.stale_hold_labels[] # stale-hold watched labels; yaml-only, Settings control pending (#19839)
 evidence.complexity.enabled # TODO #11854
+evidence.complexity.refactor_beads # TODO #11854
+evidence.complexity.refactor_beads_weekly_cap # TODO #11854
 evidence.complexity.static_analysis # TODO #11854
 forgejo.integration.audiences.<key> # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
 forgejo.integration.contributor_audiences.<key> # Forgejo contributor JWT signer setup is yaml-only
@@ -378,6 +380,7 @@ governor.labels.author.hive # label-name override; yaml-only (#12581)
 governor.labels.author.human # label-name override; yaml-only (#12581)
 governor.labels.decision_needed # label-name override; yaml-only (#18468)
 governor.labels.exempt[] # TODO #11854
+governor.labels.priority_order[] # tier-0 issue priority order; yaml-only, Settings control pending (#21461)
 governor.labels.ready_for_review # label-name override; yaml-only (#18468)
 governor.labels.stage.dco.required.<key> # TODO #12542
 governor.litellm.api_key_env # TODO #11854
@@ -598,6 +601,7 @@ project.label_driven_approval_labels[] # TODO #11854
 project.label_driven_supersede_park_actors[] # TODO #11854
 project.label_driven_trust_org_members # TODO #11854
 project.label_driven_trusted_bots[] # TODO #11854
+project.plain_text_agent_footer # footer formatting is configured in hive.yaml; Settings control pending
 project.paused_repos[].at # TODO #11854
 project.paused_repos[].by # TODO #11854
 project.paused_repos[].reason # TODO #11854
@@ -852,3 +856,9 @@ meetings.persona.improve.enabled # config/env-only: turns Betty's continual-impr
 meetings.persona.weather_slot_s # config/env-only: how long a weather question waits for its city (HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S); a per-meeting timing detail, edited in hive.yaml, not a Settings control
 meetings.persona.design_context_turns # config/env-only: how many recent turns a design conversation sees (HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS); edited in hive.yaml, not a Settings control yet
 meetings.persona.design_thread_idle_s # config/env-only: how long after a design turn the thread still counts as active (HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S); edited in hive.yaml, not a Settings control yet
+agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)
+agent_sandbox.failed_workspace_retention_s # TODO #21499 (failed-kick workspace TTL; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.enabled # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.dir # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.max_entries # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.max_bytes # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)

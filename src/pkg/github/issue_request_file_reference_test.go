@@ -20,6 +20,7 @@ func TestCommentFileReferenceError(t *testing.T) {
 	}{
 		{"@reply-6119971561.md", true},
 		{"@reply-6120639973.md" + fileReferenceTestFooter, true},
+		{"@reply-6120639973.md" + strings.Replace(fileReferenceTestFooter, "🐝 **Hive Agent**", "**Hive Agent**", 1), true},
 		{"@reply.md\r\n" + strings.ReplaceAll(fileReferenceTestFooter, "\n", "\r\n"), true},
 		{"@octocat", false},
 		{"@octocat" + fileReferenceTestFooter, false},

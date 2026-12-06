@@ -109,13 +109,20 @@ func parseReviewBacklogFoldedComment(body string) (reviewBacklogFoldedItem, bool
 // did not tick it off. When the host closed as not_planned or duplicate, the
 // decision is taken to cover the findings that match the host (same
 // category and symbol or nearby line, reviewBacklogFoldMatches), so only an
-// unchecked item unrelated to the host is split out.
+// unchecked item unrelated to the host is split out. A host with no
+// category must cite the item's file and share a symbol or an overlapping
+// title: a nearby line, enough to fold into an open one
+// (hivecommons/hive#21651), does not show the rejection covered the item.
 func reviewBacklogSplitEligible(item reviewBacklogFoldedItem, stateReason, hostTitle, hostBody string) bool {
 	if item.Checked {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(stateReason)) {
 	case "not_planned", "duplicate":
+		if reviewBacklogItemCategory(hostTitle, hostBody) == "" {
+			return !(reviewBacklogCitesFile(item.Finding, hostTitle+"\n"+hostBody) &&
+				reviewBacklogSameSubject(item.Finding, hostTitle))
+		}
 		return !reviewBacklogFoldMatches(item.Perspective, item.Finding, hostTitle, hostBody)
 	}
 	return true

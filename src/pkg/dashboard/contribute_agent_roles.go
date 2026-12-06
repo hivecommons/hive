@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hivecommons/hive/crux/agentsmd"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -106,7 +107,12 @@ func (h *ContributeWSHub) roleKickPrompt(role string) string {
 	if role == "" || h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Scheduler == nil {
 		return ""
 	}
-	return h.server.deps.Scheduler.BuildAgentMessageFromLastActionable(role)
+	// The spoke kick is written for an in-pod agent; contributors have no
+	// hive-open-pr (hivecommons/hive#21713).
+	sched := h.server.deps.Scheduler
+	// agentsmd runs first: it matches its clause by the tool name the scheduler
+	// rewrite replaces everywhere.
+	return sched.ForContributor(agentsmd.ForContributor(sched.BuildAgentMessageFromLastActionable(role)))
 }
 
 // buildRoleTaskPromptForContributor wraps the ordinary assignment prompt in the

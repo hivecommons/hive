@@ -190,6 +190,7 @@ type State struct {
 	Cadences      map[string]AgentCadence    `json:"-"`
 	LastKick      map[string]time.Time       `json:"last_kick"`
 	Continuous    map[string]ContinuousState `json:"continuous,omitempty"`
+	Boost         *BoostState                `json:"boost,omitempty"`
 	PendingKicks  []string                   `json:"pending_kicks,omitempty"`
 	LastEval      time.Time                  `json:"last_eval"`
 	SLAViolations int                        `json:"sla_violations"`
@@ -263,6 +264,8 @@ type Governor struct {
 	kickOutcomes                  map[string]KickOutcomeRecord
 	budget                        BudgetInfo
 	now                           func() time.Time
+	boostObserver                 func(BoostEvent)
+	boostUsageGauge               UsageGauge
 	continuousAllowInitialCadence bool
 
 	// repoCount is how many repos this hive watches, used to scale the DEFAULT
@@ -419,16 +422,28 @@ func (g *Governor) EvaluateWithRepoDepths(queueIssues, queuePRs, queueHold, slaV
 	// released, so the observer never runs with g.mu held.
 	var pendingModeChange *ModeChange
 	var observer ModeChangeObserver
+	var boostEnded *BoostEvent
+	var boostObserver func(BoostEvent)
 	defer func() {
 		if pendingModeChange != nil && observer != nil {
 			observer(*pendingModeChange)
+		}
+		if boostEnded != nil && boostObserver != nil {
+			boostObserver(*boostEnded)
 		}
 	}()
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	boostEnded = g.expireBoostLocked()
 	firstEval := g.state.LastEval.IsZero()
+	if boostEnded == nil {
+		boostEnded = g.stopBoostIfDoneLocked(queueIssues, queuePRs, !firstEval)
+	}
+	if boostEnded != nil {
+		boostObserver = g.boostObserver
+	}
 	g.state.QueueIssues = queueIssues
 	g.state.QueuePRs = queuePRs
 	g.state.QueueHold = queueHold
@@ -471,7 +486,7 @@ func (g *Governor) EvaluateWithRepoDepths(queueIssues, queuePRs, queueHold, slaV
 	}
 
 	g.updateCadences()
-	if modeChanged {
+	if modeChanged || boostEnded != nil {
 		g.syncContinuousModeStateLocked(g.now())
 	}
 
@@ -716,16 +731,25 @@ func (g *Governor) updateCadences() {
 
 func (g *Governor) addCadenceForTarget(cadences map[string]AgentCadence, modeName, agentName, repo string) {
 	cadence, ok := g.resolveCadence(modeName, agentName)
-	if !ok || strings.EqualFold(strings.TrimSpace(cadence.Interval()), cadenceValueOff) {
+	if ok && strings.EqualFold(strings.TrimSpace(cadence.Interval()), cadenceValueOff) {
+		return
+	}
+	if ok && cadence.IsPaused() {
+		key := config.CadenceTargetKey(agentName, repo)
+		cadences[key] = AgentCadence{Agent: agentName, Repo: repo, Paused: true}
+		return
+	}
+	if g.boostSelectsLocked(agentName) {
+		if ok && cadence.Validate() != nil {
+			return
+		}
+		cadence, ok = config.NewIntervalCadence(config.CadenceModeContinuous), true
+	}
+	if !ok {
 		return
 	}
 
 	key := config.CadenceTargetKey(agentName, repo)
-	if cadence.IsPaused() {
-		cadences[key] = AgentCadence{Agent: agentName, Repo: repo, Paused: true}
-		return
-	}
-
 	if err := cadence.Validate(); err != nil {
 		g.logger.Warn("invalid cadence — agent will receive no timer kicks until fixed",
 			"agent", agentName,
@@ -1124,6 +1148,9 @@ func (g *Governor) agentContinuousInCurrentModeLocked(agentName string) bool {
 	if !ok {
 		return false
 	}
+	if g.boostSelectsLocked(agentName) {
+		return true
+	}
 	modeName := modeToConfigKey(g.state.Mode)
 	cadence, _ := g.resolveCadence(modeName, agentName)
 	return ac.ContinuousInMode(modeName, cadence)
@@ -1436,6 +1463,9 @@ func (g *Governor) recordKick(agentName, repo, reason string, kickedAt time.Time
 	}
 	key := config.CadenceTargetKey(agentName, repo)
 	g.state.LastKick[key] = kickedAt
+	if g.boostSelectsLocked(agentName) {
+		g.state.Boost.IssuesTaken++
+	}
 	if _, ok := g.agents[agentName]; ok && g.agentContinuousInCurrentModeLocked(agentName) {
 		st := g.state.Continuous[agentName]
 		if !st.NextKick.IsZero() && !kickedAt.Before(st.NextKick) {
@@ -1554,6 +1584,7 @@ func (g *Governor) GetState() State {
 		Cadences:            cadences,
 		LastKick:            lastKick,
 		Continuous:          continuous,
+		Boost:               g.activeBoostCopyLocked(),
 		PendingKicks:        append([]string(nil), g.state.PendingKicks...),
 		LastEval:            g.state.LastEval,
 		SLAViolations:       g.state.SLAViolations,

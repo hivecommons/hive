@@ -286,3 +286,17 @@ func TestRepoPause_HandWrittenEntryHasNoTimestamp(t *testing.T) {
 		t.Errorf("By = %q, want empty for an unattributed entry", rp.By)
 	}
 }
+
+// The warning is derived from config alone, so a reload path repeats it. Each
+// stale entry must be reported once, not every cycle.
+func TestNewPausedRepoWarnings_ReportsOnce(t *testing.T) {
+	cfg := newPauseTestConfig(t, "console")
+	cfg.HiveID = "dedupe-test-hive"
+	cfg.Project.PausedRepos = []RepoPause{{Repo: "dedupe-typo-repo"}}
+	if got := NewPausedRepoWarnings(cfg); len(got) != 1 {
+		t.Fatalf("first call = %v, want 1 warning", got)
+	}
+	if got := NewPausedRepoWarnings(cfg); len(got) != 0 {
+		t.Errorf("second call = %v, want none (already reported)", got)
+	}
+}

@@ -30,14 +30,26 @@ func TestKickTellsReviewerHowToDeliverTheVerdict(t *testing.T) {
 	})
 
 	t.Run("comments disabled entirely", func(t *testing.T) {
-		// Deliberately NOT instructed here. The relay authorizer gates on the
-		// same push capability as opening a PR, so a hive that does not let its
-		// reviewer comment would have every record_verdict denied. Naming the
-		// command would only manufacture denials; see
-		// TestPromptOmitsPublishByDefault for the compatibility contract.
 		got := BuildPerspectivePromptWith(PerspectiveCorrectness, pr, PromptOptions{PostComments: false})
-		if strings.Contains(got, "hive-review") {
-			t.Fatalf("comments-off prompt must stay free of the relay:\n%s", got)
+		if !strings.Contains(got, "hive-review 1121 --repo projectbluefin/common --record-verdict --verdict-file") {
+			t.Fatalf("comments-off prompt must record the verdict:\n%s", got)
+		}
+		if strings.Contains(got, "--comment --body-file") {
+			t.Fatalf("comments-off prompt must not request a comment:\n%s", got)
+		}
+	})
+	t.Run("comments disabled with review bots", func(t *testing.T) {
+		got := BuildPerspectivePromptWith(PerspectiveCorrectness, pr, PromptOptions{ReviewBotLogins: []string{"example-bot"}})
+		if !strings.Contains(got, "in your verdict summary") || strings.Contains(got, "Your review comment is the only place") {
+			t.Fatalf("record-only review must direct bot-thread answers to the verdict:\n%s", got)
+		}
+	})
+
+	t.Run("combined comments disabled", func(t *testing.T) {
+		got := BuildCombinedPrompt(pr, []Perspective{PerspectiveCorrectness, PerspectiveSecurity}, PromptOptions{})
+		if !strings.Contains(got, "hive-review 1121 --repo projectbluefin/common --record-verdict --verdict-file") ||
+			!strings.Contains(got, "ONE JSON array") || strings.Contains(got, "--comment --body-file") {
+			t.Fatalf("combined comments-off prompt must record the array without a comment:\n%s", got)
 		}
 	})
 }

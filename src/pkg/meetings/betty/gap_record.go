@@ -3,6 +3,7 @@ package betty
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -161,6 +162,11 @@ func (e *Engine) gapRecord(question string, reason GapReason, sources []SourceOu
 // for her). A line that is greeting, apology, farewell, acknowledgement or
 // other small talk is not a gap either, even when it was misheard as
 // addressed or carries a rhetorical question mark.
+//
+// Two more kinds of talk between people reach her in a 1:1 or as a follow-up
+// and are not gaps: a check of what the others can see or hear ("are hey are
+// you seeing this", #21617), and a spoken remark that never named her and
+// asks nothing ("us east started about four minutes ago", #21618).
 func (e *Engine) gapWorthy(p *pending) bool {
 	if !p.addressed {
 		return false
@@ -168,7 +174,42 @@ func (e *Engine) gapWorthy(p *pending) bool {
 	if isSmallTalk(p.line.Text) || isSmallTalk(gapQuestion(p)) {
 		return false
 	}
+	if perceptionCheck.MatchString(strings.Join(words(gapQuestion(p)), " ")) {
+		return false
+	}
+	if p.line.Spoken && !p.trig.ByName && !e.isQuestion(p) && !carriesAsk(gapQuestion(p)) {
+		return false
+	}
 	return len(words(p.trig.Rest)) >= minQuestionWords || e.isQuestion(p)
+}
+
+// perceptionCheck matches a whole line that only asks whether the others can
+// see or hear something, with any stuttered lead-in. It is anchored at both
+// ends, so a question that goes on ("can you see this error in the release
+// job") does not match.
+var perceptionCheck = regexp.MustCompile(`^(?:(?:hey|so|ok|okay|um|uh|are|can|do) )*(?:are|can|do) (?:you|y'all) (?:guys |all )?(?:see|seeing|hear|hearing) (?:this|that|it|me|us|my screen)$`)
+
+// askWords mark a request or an indirect question anywhere in a line, since
+// speech-to-text often drops the "?" and people lead in before asking.
+var askWords = map[string]bool{
+	"what": true, "what's": true, "whats": true, "why": true, "how": true, "how's": true, "hows": true,
+	"when": true, "where": true, "where's": true, "wheres": true, "which": true, "who": true, "who's": true, "whos": true,
+	"tell": true, "explain": true, "show": true, "give": true, "find": true, "check": true, "look": true,
+	"summarize": true, "summarise": true, "remind": true, "help": true, "please": true,
+	"need": true, "wonder": true, "wondering": true, "question": true,
+}
+
+// carriesAsk reports whether a line reads as a question or a request.
+func carriesAsk(text string) bool {
+	if IsQuestion(text) {
+		return true
+	}
+	for _, w := range words(text) {
+		if askWords[w] {
+			return true
+		}
+	}
+	return false
 }
 
 // gapQuestion is the question as asked: the corrected addressed request, or

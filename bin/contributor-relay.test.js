@@ -328,6 +328,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const tmpDir = fs.mkdtempSync(path.join(scratchRoot, 'relay-test-'));
   process.env.HIVE_TASK_FILE = path.join(tmpDir, 'contributor-task.json');
   process.env.HIVE_GH_TOKEN_CACHE = path.join(tmpDir, 'gh-token.cache');
+  process.env.HIVE_CONTRIBUTOR_FOOTER_FILE = path.join(tmpDir, 'footer');
   // Point the headless status file at the test's tmp dir so probe writes don't
   // clobber a real one and can be asserted on.
   const headlessStatusFile = statusFile || path.join(tmpDir, 'headless-status.json');
@@ -1733,8 +1734,9 @@ test('claude reports the same effort it launched with (#8377)', () => {
   try {
     bogus.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
     const auth = bogus.__sent.find(m => m.type === 'auth_response');
-    assert.strictEqual(auth.reasoning_effort, undefined,
-      'a value claude rejects is dropped from argv, so it must not be reported as in effect');
+    assert.strictEqual(auth.reasoning_effort, 'default',
+      'a value claude rejects is dropped from argv, so claude runs at its own default and that is what is reported (#21723)');
+    assert.doesNotMatch(bogus.buildLaunchCommand(), /--effort/, 'the reported default must never become a launch flag');
   } finally { teardown(bogus); }
 });
 
@@ -2513,18 +2515,21 @@ test('#19993 headless progress and terminal reports refresh codex rollout models
   const dir = path.join(root, 'sessions', '2026', '11', '26');
   fs.mkdirSync(dir, { recursive: true });
   const rollout = (name, model) => fs.writeFileSync(path.join(dir, `rollout-${name}.jsonl`), JSON.stringify({ type: 'turn_context', payload: { model } }) + '\n');
+  // #21736: only rollouts modified after the relay started count.
+  const touch = (name) => fs.utimesSync(path.join(dir, `rollout-${name}.jsonl`), new Date(Date.now() + 60000), new Date(Date.now() + 60000));
+  const write = (name, model) => { rollout(name, model); touch(name); };
   try {
     for (const outcome of ['complete', 'failed']) {
-      rollout('01', 'gpt-old');
+      write('01', 'gpt-old');
       const relay = loadRelay({ backend: 'codex', mode: 'headless', env: { CODEX_HOME: root }, execFileResult: { defer: true } });
       try {
         const task = { task_id: `codex-${outcome}`, task_gen: 2, kind: 'issue', repo: 'x/y', number: 1 };
         relay.setCurrentTask(task);
         relay.runHeadlessTask(task);
-        rollout('02', 'gpt-progress');
+        write('02', 'gpt-progress');
         relay.headlessProgressTick(task);
         assert.strictEqual(headlessProgressFrames(relay, task.task_id).pop().model, 'gpt-progress');
-        rollout('03', 'gpt-terminal');
+        write('03', 'gpt-terminal');
         relay.__completeDeferredExecFile(outcome === 'failed' ? Object.assign(new Error('failed'), { code: 1 }) : null);
         const terminal = relay.__sent.find(m => m.type === `task_${outcome}`);
         assert.strictEqual(terminal.model, 'gpt-terminal');
@@ -2537,6 +2542,79 @@ test('#19993 headless progress and terminal reports refresh codex rollout models
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+// ---------------------------------------------------------------------------
+// #21723: report the effort the CLI actually used when AGENT_REASONING_EFFORT
+// is unset. codex records it in $CODEX_HOME/config.toml
+// (`model_reasoning_effort`, the key the relay's own -c flag overrides); a
+// backend that records none reports "default"; the env var always wins.
+// ---------------------------------------------------------------------------
+
+function codexHomeWithConfig(toml) {
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-codex-effort-'));
+  if (toml !== null) fs.writeFileSync(path.join(root, 'config.toml'), toml);
+  return root;
+}
+
+function authEffort(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return auth.reasoning_effort;
+}
+
+test('#21723 codex reports the effort from config.toml when AGENT_REASONING_EFFORT is unset', () => {
+  const root = codexHomeWithConfig('model = "gpt-6.1-terra"\nmodel_reasoning_effort = "high"\n\n[profiles.fast]\nmodel_reasoning_effort = "low"\n');
+  const relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: root } });
+  try {
+    assert.strictEqual(relay.detectCodexEffort(), 'high', 'only the top-level key counts, not a profile table');
+    assert.strictEqual(authEffort(relay), 'high');
+    assert.strictEqual(relay.progressModelFields().reasoning_effort, 'high', 'progress reports carry the same effort');
+    assert.doesNotMatch(relay.buildLaunchCommand(), /model_reasoning_effort/,
+      'a detected effort is a report, never fed back to codex as a -c override');
+  } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('#21723 codex reports "default" when config.toml sets no effort', () => {
+  for (const toml of [null, 'model = "gpt-6.1-terra"\n', 'model_reasoning_effort = "turbo"\n']) {
+    const root = codexHomeWithConfig(toml);
+    const relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: root } });
+    try {
+      assert.strictEqual(authEffort(relay), 'default', `config ${JSON.stringify(toml)} records no codex effort`);
+      assert.strictEqual(relay.progressModelFields().reasoning_effort, 'default');
+      assert.doesNotMatch(relay.buildLaunchCommand(), /model_reasoning_effort/, '"default" must never become a -c override');
+    } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+test('#21723 AGENT_REASONING_EFFORT wins over the effort in codex config.toml', () => {
+  const root = codexHomeWithConfig('model_reasoning_effort = "high"\n');
+  const relay = loadRelay({ backend: 'codex', reasoningEffort: 'low', env: { CODEX_HOME: root } });
+  try {
+    assert.strictEqual(authEffort(relay), 'low');
+    assert.strictEqual(relay.progressModelFields().reasoning_effort, 'low');
+    assert.match(relay.buildLaunchCommand(), /model_reasoning_effort="low"/);
+  } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('#21723 backends with no recorded effort report "default" and launch without an effort flag', () => {
+  for (const backend of ['copilot', 'bob', 'claude', 'muse']) {
+    const relay = loadRelay({ backend });
+    try {
+      assert.strictEqual(authEffort(relay), 'default', `${backend} with no effort set must report the backend default`);
+      assert.strictEqual(relay.progressModelFields().reasoning_effort, 'default');
+      assert.strictEqual(relay.effectiveReasoningEffort(), '', `${backend}: the launch effort stays empty`);
+      assert.doesNotMatch(relay.buildLaunchCommand(), /--effort|--reasoning-effort|default/,
+        `${backend}: "default" must never reach the CLI`);
+    } finally { teardown(relay); }
+  }
+});
+
+test('#21723 the env var still wins on a backend with no recorded effort', () => {
+  const relay = loadRelay({ backend: 'copilot', reasoningEffort: 'medium' });
+  try {
+    assert.strictEqual(authEffort(relay), 'medium');
+  } finally { teardown(relay); }
+});
 
 test('#7778 a headless task arms the progress timer and renews the hub lease while its child runs', () => {
   const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
@@ -2819,17 +2897,19 @@ test('auth_response defaults reasoning_effort to low for agy with model', () => 
   } finally { teardown(relay); }
 });
 
-test('auth_response omits reasoning_effort when empty and not agy-with-model', () => {
+test('auth_response reports reasoning_effort "default" when none is set and claude records none (#21723)', () => {
   const relay = loadRelay({ env: { AGENT_BACKEND: 'claude', AGENT_MODEL: 'claude-sonnet-5' } });
   try {
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.ok(auth, 'expected auth_response');
-    assert.strictEqual(auth.reasoning_effort, undefined);
+    assert.strictEqual(auth.reasoning_effort, 'default');
+    assert.strictEqual(relay.effectiveReasoningEffort(), '', 'the launch effort stays empty');
+    assert.doesNotMatch(relay.buildLaunchCommand(), /--effort/, '"default" must never reach claude as --effort');
   } finally { teardown(relay); }
 });
 
-test('auth_response reports NO effort for agy without a model — agy is given no --effort flag there', () => {
+test('auth_response reports the default effort for agy without a model — agy is given no --effort flag there', () => {
   // agy only receives --effort when it also receives --model (buildLaunchCommand
   // pairs them deliberately). Reporting a raw AGENT_REASONING_EFFORT in that case
   // would advertise to the dashboard an effort agy never actually applied.
@@ -2838,8 +2918,9 @@ test('auth_response reports NO effort for agy without a model — agy is given n
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.ok(auth, 'expected auth_response');
-    assert.strictEqual(auth.reasoning_effort, undefined,
-      'no --effort reaches agy without a model, so nothing should be reported');
+    assert.strictEqual(auth.reasoning_effort, 'default',
+      'no --effort reaches agy without a model, so agy runs at its own default (#21723)');
+    assert.doesNotMatch(relay.buildLaunchCommand(), /--effort/);
   } finally { teardown(relay); }
 });
 
@@ -6065,14 +6146,14 @@ test('#7760: a bare omp with no advisor and no session reports config default an
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
-test('#7760: an omp with nothing readable degrades to exactly today\'s empty report', () => {
+test('#7760: an omp with nothing readable degrades to an empty model and the default effort', () => {
   const fx = makeOmpFixture({});
   const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
   try {
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.strictEqual(auth.model, '');
-    assert.strictEqual(auth.reasoning_effort, undefined);
+    assert.strictEqual(auth.reasoning_effort, 'default', 'no effort recorded anywhere: omp runs at its own default (#21723)');
     assert.strictEqual(auth.advisor_model, undefined);
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
@@ -6266,7 +6347,7 @@ test('#7922: a ready-looking omp whose configured provider credential is disable
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
     assert.strictEqual(auth.model, '');
-    assert.strictEqual(auth.reasoning_effort, undefined);
+    assert.strictEqual(auth.reasoning_effort, 'default');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -6481,7 +6562,8 @@ test('#4117: unsupported backends detect nothing and degrade to today\'s behavio
   fs.rmSync(fx.root, { recursive: true, force: true });
 });
 
-function makeCodexHome(files, config) {
+// mtime defaults to just after any relay this test loads has started (#21736).
+function makeCodexHome(files, config, mtime = new Date(Date.now() + 60000)) {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratchRoot, 'codex-detect-'));
@@ -6489,6 +6571,7 @@ function makeCodexHome(files, config) {
     const file = path.join(root, 'sessions', rel);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, lines.map(l => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') + '\n');
+    fs.utimesSync(file, mtime, mtime);
   }
   if (config !== undefined) fs.writeFileSync(path.join(root, 'config.toml'), config);
   return root;
@@ -6534,6 +6617,94 @@ test('#18714: explicit AGENT_MODEL means the codex detector is not used', () => 
     teardown(relay);
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// #21736: only the newest rollout written since the relay started is read.
+const codexFiller = (bytes) => Array.from({ length: Math.ceil(bytes / 1024) },
+  () => ({ type: 'response_item', payload: { type: 'function_call_output', output: 'x'.repeat(1024) } }));
+
+function withCodexRelay(root, opts, fn) {
+  const relay = loadRelay({ backend: 'codex', model: '', ...opts, env: { CODEX_HOME: root } });
+  try { fn(relay); } finally {
+    teardown(relay);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('#21736: codex finds the model before the tail of the newest rollout', () => {
+  const root = makeCodexHome({
+    '2026/11/16/rollout-2026-11-16T10-00-00-aaa.jsonl': [codexTurn('old-model')],
+    '2026/11/17/rollout-2026-11-17T10-00-00-bbb.jsonl': [codexTurn('new-model'), ...codexFiller(200 * 1024)],
+  });
+  withCodexRelay(root, {}, (relay) => {
+    assert.strictEqual(relay.refreshDetectedModel(), 'new-model');
+  });
+});
+
+test('#21736: codex never takes the model from an older rollout', () => {
+  const root = makeCodexHome({
+    '2026/11/16/rollout-2026-11-16T10-00-00-aaa.jsonl': [codexTurn('old-model')],
+    '2026/11/17/rollout-2026-11-17T10-00-00-bbb.jsonl': codexFiller(1024),
+  }, 'model = "cfg-model"\n');
+  withCodexRelay(root, {}, (relay) => {
+    assert.strictEqual(relay.refreshDetectedModel(), 'cfg-model');
+  });
+});
+
+test('#21736: codex ignores rollouts older than the relay and says it used config.toml', () => {
+  const root = makeCodexHome({
+    '2026/09/19/rollout-2026-09-19T06-01-08-aaa.jsonl': [codexTurn('old-model')],
+  }, 'model = "cfg-model"\n', new Date(Date.now() - 3600000));
+  withCodexRelay(root, {}, (relay) => {
+    const logs = [];
+    const origLog = console.log;
+    console.log = (...args) => logs.push(args.join(' '));
+    try {
+      assert.strictEqual(relay.refreshDetectedModel(), 'cfg-model');
+    } finally {
+      console.log = origLog;
+    }
+    assert.ok(logs.some(l => l.includes('codex config.toml (no session transcript yet): cfg-model')), logs.join('\n'));
+  });
+});
+
+test('#21736: codex effort comes from turn_context, then config.toml, and the env var wins', () => {
+  const turn = { type: 'turn_context', payload: { model: 'm', effort: 'high' } };
+  const config = 'model = "cfg-model"\nmodel_reasoning_effort = "max"\n';
+  const rel = '2026/11/17/rollout-x.jsonl';
+  for (const [files, reasoningEffort, want] of [
+    [{ [rel]: [turn] }, '', 'high'],
+    [{}, '', 'max'],
+    [{ [rel]: [turn] }, 'low', 'low'],
+  ]) {
+    withCodexRelay(makeCodexHome(files, config), { reasoningEffort }, (relay) => {
+      relay.refreshDetectedModel();
+      assert.strictEqual(relay.progressModelFields().reasoning_effort, want);
+    });
+  }
+});
+
+test('#21736: codex reads at most the cap from a rollout, then falls back to config.toml', () => {
+  const cap = 1024 * 1024;
+  const root = makeCodexHome({
+    '2026/11/17/rollout-x.jsonl': [codexTurn('beyond-cap'), ...codexFiller(2 * cap)],
+  }, 'model = "cfg-model"\n');
+  withCodexRelay(root, {}, (relay) => {
+    const rolloutIno = fs.statSync(path.join(root, 'sessions', '2026/11/17/rollout-x.jsonl')).ino;
+    const origRead = fs.readSync;
+    let bytes = 0;
+    fs.readSync = (fd, ...args) => {
+      const n = origRead(fd, ...args);
+      if (fs.fstatSync(fd).ino === rolloutIno) bytes += n;
+      return n;
+    };
+    try {
+      assert.strictEqual(relay.detectRunningModel(), 'cfg-model');
+    } finally {
+      fs.readSync = origRead;
+    }
+    assert.strictEqual(bytes, cap);
+  });
 });
 
 test('#4117: detection failure (missing log root) is silent and reports no model', () => {
@@ -14366,6 +14537,68 @@ const FIX_PR_TASK = (id, extra = {}) => ({
   prompt: 'Fix PR foo/bar#99 on its existing branch', ...extra,
 });
 
+test('footer setting follows interactive assignments and preemptions without leaking across hubs', () => {
+  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    const footer = path.join(relay.__tmpDir, 'footer');
+    const value = () => fs.readFileSync(footer, 'utf8').trim();
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'issue-a', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary', plain_text_agent_footer: true }), hubA);
+    assert.strictEqual(value(), 'true');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-b', { mode: 'preempt' })), hubB);
+    assert.strictEqual(value(), 'false', 'missing fix setting means false, not the primary hub setting');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-c', { mode: 'preempt', plain_text_agent_footer: true })), hubB);
+    assert.strictEqual(value(), 'false', 'a deferred fix must not change the active fix');
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} fix-b`]);
+    assert.strictEqual(value(), 'true', 'the deferred fix gets its own setting');
+    const sendsBeforeResume = relay.__tmuxSends().length;
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} fix-c`]);
+    assert.strictEqual(value(), 'true', 'the primary setting is restored');
+    assert.ok(relay.__tmuxSends().slice(sendsBeforeResume).some(s => s.includes('fix interrupt is settled') && s.includes('Resume foo/bar#1')));
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'issue-a', reason: 'test' }), hubA);
+    assert.ok(!fs.existsSync(footer), 'revocation clears the session setting');
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'issue-next', kind: 'issue', repo: 'foo/bar', number: 2, title: 'next' }), hubA);
+    assert.strictEqual(value(), 'false', 'an older hub without the field defaults to false');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('footer setting is isolated for headless and parallel children', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'headless', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary', plain_text_agent_footer: true }), hubA);
+    const primary = relay.__execFileCalls.find(c => c.bin === 'claude');
+    assert.strictEqual(primary.opts.env.HIVE_PLAIN_TEXT_AGENT_FOOTER, 'true');
+    assert.strictEqual(primary.opts.env.HIVE_CONTRIBUTOR_FOOTER_MODE, 'environment');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('parallel')), hubB);
+    const fix = relay.__execFileCalls.filter(c => c.bin === 'claude').at(-1);
+    assert.notStrictEqual(fix, primary);
+    assert.strictEqual(fix.opts.env.HIVE_PLAIN_TEXT_AGENT_FOOTER, 'false');
+    assert.strictEqual(fix.opts.env.HIVE_CONTRIBUTOR_FOOTER_MODE, 'environment');
+    assert.strictEqual(primary.opts.env.HIVE_PLAIN_TEXT_AGENT_FOOTER, 'true');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('footer setting and interrupt state clear when the primary is revoked during preemption', () => {
+  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    const sent = [];
+    hubB.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary', plain_text_agent_footer: true }), hubA);
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix', { mode: 'preempt' })), hubB);
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'primary', reason: 'test' }), hubA);
+    assert.strictEqual(relay.fixPRState().preempting, null);
+    assert.ok(sent.some(m => m.type === 'task_failed' && m.task_id === 'fix'));
+    assert.ok(!fs.existsSync(path.join(relay.__tmpDir, 'footer')));
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#12436 relay advertises fix_pr_interrupt_v1, and parallel_sessions only with a headless backend', () => {
   const headless = loadRelay({ backend: 'claude', env: { HIVE_MAX_PARALLEL_FIXES: '2' } });
   try {
@@ -14465,6 +14698,21 @@ test('#12436 preempt: the interactive primary is told to park, fix and resume; t
     assert.ok(failed && /cannot reproduce/.test(failed.reason), JSON.stringify(sent));
     assert.strictEqual(relay.fixPRState().preempting, null);
     assert.strictEqual(relay.getCurrentTask().task_id, 't-primary');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#21712 a fix-pr running as the primary interactive task is asked for HIVE_VERDICT', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    hub.ws = { readyState: 1, send: () => {} };
+    relay.setCliReady(true);
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-solo')), hub);
+    assert.strictEqual(relay.getCurrentTask().task_id, 'fix-solo', 'with no task running the fix is the primary task');
+    const typed = relay.__tmuxSends().slice(sendsBefore).join('\n');
+    assert.ok(typed.includes('HIVE_VERDICT: complete - <short reason>'), `primary fix prompt must ask for the verdict: ${typed}`);
   } finally { console.log = log; teardown(relay); }
 });
 

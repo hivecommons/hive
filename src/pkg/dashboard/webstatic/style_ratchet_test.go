@@ -26,11 +26,11 @@ type styleRatchetCounts struct {
 // removes raw styling — but they must not go UP.
 var styleRatchetBaselines = map[string]styleRatchetCounts{
 	"operator static/index.html": {
-		inlineStyles:   1403,
+		inlineStyles:   1334,
 		rawColors:      134,
-		rawFontSizes:   591,
-		rawPadding:     204,
-		rawBorderRadii: 174},
+		rawFontSizes:   566,
+		rawPadding:     202,
+		rawBorderRadii: 171},
 	"contributor landing": {
 		inlineStyles:   86,
 		rawColors:      106,

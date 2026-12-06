@@ -702,6 +702,9 @@ type SchedulerControl interface {
 	// the prompt editor and the general-settings guard (#7390).
 	ResolveTemplate(agentName string) scheduler.TemplateResolution
 	TemplateExists(templateName string) (source string, ok bool)
+	// ForContributor drops in-pod-only PR commands from a rendered kick
+	// (#21713).
+	ForContributor(kick string) string
 }
 
 // KnowledgePrimerStatus reports whether kicks are primed with knowledge

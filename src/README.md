@@ -133,6 +133,10 @@ ioscan:
   canaries: false      # default: false; plant per-kick canaries and audit/block leaks
 ```
 
+Set `project.plain_text_agent_footer: true` to omit emoji from attribution
+footers added by the agent GitHub wrapper. The default is `false`; attribution
+text remains present. Changes apply when an agent is next launched.
+
 ### Custom stylesheets
 
 The ClankeR leaderboard, the spoke dashboard, and the read-only `/snapshot`

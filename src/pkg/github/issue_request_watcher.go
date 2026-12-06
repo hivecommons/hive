@@ -1024,6 +1024,13 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		if err == nil {
 			resp.OK = true
 			resp.Number = req.Number
+			if !closedPR {
+				// A close that leaves has-open-pr, hive/partially-addressed,
+				// hive/verified-open or stage state behind contradicts the
+				// closed issue (hivecommons/crux#175). Provenance labels
+				// (agent/*, kind/*) stay.
+				c.stripStaleVerifiedCloseLabels(ctx, req.Repo, req.Number)
+			}
 		}
 	default: // "issue"
 		var res CreateIssueResult
@@ -1390,6 +1397,14 @@ func hiveDecisionDowngradeNote(question string) string {
 // the create call; the stage engine owns them from the first sweep on.
 func (c *Client) issueCreateLabels(req IssueRequest, body string) (labels []string, createBody string, d issueDecisionDowngrade) {
 	labels, createBody = req.Labels, body
+	if hiveIssueRequestActor(req.Agent, req.Labels) && summaryAsksMaintainerDecision(body) {
+		// A hive-filed issue whose Summary asks a maintainer to decide,
+		// confirm or accept is parked on the configured decision label
+		// (hivecommons/hive#21747). The Summary names a person, so the
+		// decision policy does not downgrade this park, with or without
+		// --needs-decision.
+		return appendLabelIfMissing(labels, c.needsDecisionLabel()), createBody, d
+	}
 	if !req.NeedsDecision {
 		return labels, createBody, d
 	}

@@ -24,6 +24,21 @@ A self-hosted hive is complete on its own. Listing it on a hub is optional and g
 
 The dialog gives you these three, already filled in. Each sets `HIVE_HUB_URL`, `HIVE_ID`, `HIVE_HEARTBEAT_KEY` and `HIVE_SSO_PUBLIC_KEY`. The heartbeat key authenticates the spoke to the hub; the public key verifies signed hub responses. Do not set `HIVE_HUB_SECRET`; a self-service hive never has one.
 
+The heartbeat key authenticates your spoke **to** the hub. `HIVE_SSO_PUBLIC_KEY`
+is the hub's hex-encoded Ed25519 public key, which the spoke uses to verify the
+hub's signed **response**. It is not the heartbeat key. During a hub signing-key
+rotation, ask the operator for the previous public key as well and set it as
+`HIVE_SSO_PUBLIC_KEY_PREV`. Never put the hub's private key or master secret on
+the spoke.
+
+**The same key also lets the hub sign people in to your hive.** The spoke uses
+`HIVE_SSO_PUBLIC_KEY` to accept sign-in handoffs from the hub as well as to
+check heartbeat responses. Once it is set, anyone who can sign with the hub's
+key, including a hub admin, can open your dashboard through the hub, and may get
+owner access. To limit who can sign in, set `dashboard.authorized_users`. If you
+do not want hub sign-in at all, leave `HIVE_SSO_PUBLIC_KEY` unset: heartbeats
+still work, but the spoke cannot check that responses really came from the hub.
+
 Docker Compose:
 
 ```yaml
@@ -77,6 +92,15 @@ and `HIVE_SSO_PUBLIC_KEY` on the spoke. See the
 
 Open **Self-hosted hives** and click **Rotate key** on the entry. The hub mints a new key and shows it once, the same way as at registration. The previous key keeps working for ten minutes so a running spoke can be updated without a gap; after that only the new key is accepted. Rotate if the key was lost, pasted somewhere it should not have been, or if you suspect it leaked.
 
+With the default `env` keystore, `HIVE_HEARTBEAT_KEY` is also fallback key
+material for secrets at rest when neither `HIVE_SECRETS_KEY_FILE` nor
+`HIVE_SECRETS_KEY` is set. The encryption key is derived separately; rotating
+the heartbeat key still changes the sealing key. Preserve the old heartbeat key
+as `HIVE_HEARTBEAT_KEY_PREVIOUS` while existing secrets are re-sealed, or use a
+separate secrets key. Keep old key material until migration is complete; see
+[secrets at rest](env-vars.md#secrets-at-rest-keystore) and
+[rotation guidance](hub-deployment.md#master-rotation-and-spokes-that-hold-only-derived-keys).
+
 ## Remove the hive
 
 Click **Remove** on the entry. The key stops working at once and the listing disappears. Your hive keeps running; only the hub entry is gone. A hub admin can also remove any self-service hive.
@@ -98,5 +122,6 @@ A registered hive that sends no accepted heartbeat for 24 hours (the hub's defau
 - **403 naming a repo.** You do not have admin permission on that repo under the GitHub account you signed in with. Fix the permission or remove the repo from the list.
 - **429.** You are at the per-user cap. Remove an entry you no longer use.
 - **The hive never shows as online.** Check that `HIVE_HUB_URL`, `HIVE_ID` and `HIVE_HEARTBEAT_KEY` are set on the spoke and that `HIVE_ID` matches the registered ID exactly. The spoke logs `hub heartbeat rejected status=401` when the key does not match; rotate and paste the new key.
-- **Heartbeat response reports `bad-signature`.** Check the hub's `HIVE_SSO_PUBLIC_KEY` on the spoke with the hub operator. The heartbeat bearer is not the response verification key. A mismatch may also indicate tampering; do not disable verification to resolve it.
+- **`heartbeat verify` reports `bad-signature`.** This checks the hub's response signature, not the bearer key sent to the hub. Snippets from before this setup change set only `HIVE_HUB_URL`, `HIVE_ID` and `HIVE_HEARTBEAT_KEY`, so they did not install the response-verification key. Check that the trusted `HIVE_SSO_PUBLIC_KEY` (and, during rotation, `HIVE_SSO_PUBLIC_KEY_PREV`) matches the hub's signing generation and is available to the spoke. A missing, malformed or stale key, a modified response, or a wrong hub can all cause this warning. In the default `log-only` mode the response is accepted without verified authenticity; in `enforce` mode it is rejected. Do not treat acceptance as proof of a valid signature. The hub's delegation-key endpoint publishes a different key and is not the heartbeat verification key.
+- **`feedback: hub bundle relay failed` with status 503.** This is a separate feedback relay request; the status alone does not establish why the hub could not handle it or whether it is related to heartbeat verification. Ask the hub operator to inspect the feedback service and its logs.
 - **The entry disappeared.** It expired after the hub's heartbeat window. Register again.

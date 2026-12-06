@@ -2,13 +2,11 @@ package betty
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/meetings"
 	"github.com/hivecommons/hive/pkg/meetings/improve"
-	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
 // Queue thresholds.
@@ -58,12 +56,22 @@ type pending struct {
 	stages stageTimes
 	// design marks a turn of the design conversation (design.go).
 	design bool
+	// direct is an answer the engine can give without the model
+	// (direct_answer.go); cacheHit marks retrieval served from the cache.
+	direct   *Answer
+	cacheHit bool
+	// promptBytes is the prompt size the model was asked with, and
+	// promptSnippets the context snippets it carried.
+	promptBytes    int
+	promptSnippets int
 }
 
 type retrieval struct {
 	id       int
 	snips    []Snippet
 	outcomes []SourceOutcome
+	// cache reports that the result came from the meeting's retrieval cache.
+	cache bool
 }
 
 // rememberTopic records a topic as answered, for dedupe.
@@ -171,6 +179,27 @@ func (e *Engine) onLine(l Line) {
 			trig.Addressed, trig.ByName, trig.Rest = true, true, rest
 		}
 	}
+	if !trig.Addressed && !trig.Intro && l.Spoken && !e.oneOnOne {
+		// A spoken question that continues her answer, or a place named
+		// inside the active weather exchange, is hers even in a group
+		// without her name (followup.go, direct_weather.go). It is not a
+		// room question: the room-question path is quiet and would drop
+		// it with no ack when no non-public source answers.
+		if e.weatherPlaceContinuation(corrected, now) || e.followsHerAnswer(corrected, now) {
+			if !e.followUpAllowed(l.Who, corrected, now) {
+				// Continuation-shaped, but the other half of a human-to-human
+				// exchange: it belongs to the room, not to her. Falling
+				// through to the room-question path would answer it from the
+				// hive's sources, so it is dropped (followup.go, #21619).
+				e.remember(l, now)
+				e.drop("human_aside")
+				return
+			}
+			t := e.match.MatchDirect(corrected, true)
+			t.FollowUp = true
+			trig = t
+		}
+	}
 	if trig.Addressed || trig.Intro {
 		l.Text = corrected
 	}
@@ -185,14 +214,18 @@ func (e *Engine) onLine(l Line) {
 	if !trig.Intro {
 		// A line that is only a farewell, apology, greeting or small
 		// acknowledgement is social, not a request: no ack, no research
-		// (chitchat.go). A farewell in a 1:1 gets one light goodbye.
+		// (chitchat.go). A farewell gets one light goodbye.
 		subject := l.Text
 		if trig.Addressed {
 			subject = trig.Rest
 		}
 		if kind := e.chitChatKindOf(subject); kind != chitNone {
 			e.remember(l, now)
-			if kind == chitFarewell && trig.Addressed && e.oneOnOne {
+			if kind == chitFarewell && trig.Addressed {
+				// A farewell gets the one fixed goodbye, in a 1:1 and in a
+				// group alike: never a research ack first (testing-betty
+				// conference battery: "Okay Betty, we're good, bye." opened
+				// with "Let me see.").
 				e.emit(Reply{Kind: replyKind(trig), Text: phrasesFor(e.s.Persona.Language).goodbyeLine(),
 					Trigger: TriggerAddressed, Question: l.Text, VoiceWanted: trig.VoiceWanted})
 				return
@@ -246,18 +279,32 @@ func (e *Engine) onLine(l Line) {
 		return
 	}
 	if trig.Addressed && !trig.Intro {
-		if e.weatherFill(l, &trig, now) {
+		switch {
+		case e.travelFollow(&trig, now):
+			// "Yeah, and how long by car." after a distance answer reuses
+			// the two places and asks the direct source for a bounded
+			// driving estimate (direct_distance.go).
+			l.Text = trig.Rest
+		case e.weatherFill(l, &trig, now):
 			// This line filled the city slot of the weather question she
 			// just asked; answer it as that question (direct_weather.go).
 			l.Text = trig.Rest
-		} else if e.weatherFollow(l, &trig, now) {
+		case e.weatherFollow(l, &trig, now):
 			// A weather follow-up ("what about the weekend") or a place
 			// correction ("actually make that Carmel, New York") reuses the
 			// weather thread's place and answers from the direct weather
 			// source (direct_weather.go).
 			l.Text = trig.Rest
-		} else if weatherNeedsPlace(trig.Rest) {
+		case e.weatherPlaceFollow(l.Who, &trig, now):
+			// A place named inside the active weather exchange, or a
+			// misheard spelling of the place already in it ("Caramel, New
+			// York." for "Carmel"), becomes the weather question's place.
+			l.Text = trig.Rest
+		case weatherNeedsPlace(trig.Rest):
 			e.rememberWeatherSlot(l.Who, now)
+		}
+		if from, to, ok := travelPlaces(cleanQuery(trig.Rest).Query); ok {
+			e.rememberTravelThread(from, to, now)
 		}
 		if place, ok := weatherPlace(cleanQuery(trig.Rest).Query); ok && place != "" {
 			e.rememberWeatherThread(l.Who, place, now)
@@ -276,6 +323,10 @@ func (e *Engine) onLine(l Line) {
 		}
 		e.emit(rep)
 	case trig.Addressed:
+		// Remember who asked: a later un-named line from the same speaker is
+		// the continuation of the exchange with her, not a human-to-human
+		// aside (followup.go).
+		e.lastAskedWho = l.Who
 		e.addressed(l, trig, now)
 	case question:
 		e.question(l, topic, now)
@@ -331,7 +382,11 @@ func (e *Engine) addressed(l Line, trig Trigger, now time.Time) {
 	early := e.hadEarlyAck(l.Who, now)
 	immediate := e.s.AckDelay <= 0
 	acked := false
-	if trig.VoiceWanted && e.d.LLM != nil && !e.takeEarlyAck(l.Who, now) && immediate {
+	// A question the hive answers itself gets its answer, not a filler line
+	// in front of it (direct_answer.go).
+	_, local := DirectLocal(l.Text, now)
+	local = local && e.directAnswers()
+	if trig.VoiceWanted && e.d.LLM != nil && !local && !e.takeEarlyAck(l.Who, now) && immediate {
 		// Speak at once so the room knows she heard; the answer follows.
 		e.emit(Reply{Kind: KindVoice, Text: e.ackFor(l.Who), Trigger: TriggerAck, Question: l.Text, VoiceWanted: true})
 		acked = true
@@ -340,10 +395,15 @@ func (e *Engine) addressed(l Line, trig Trigger, now time.Time) {
 	p.waited, p.thoughts = true, thoughts
 	e.noteQueue(now)
 	if trig.VoiceWanted && e.d.LLM != nil {
-		if immediate || early {
-			// Acknowledged from the partial transcript, or just now.
-			p.stages.ackAt, p.stages.earlyAck = now, early
-		} else if !acked {
+		switch {
+		case early:
+			// Acknowledged from the partial transcript, before the line.
+			p.stages.ackAt, p.stages.earlyAck = now, true
+		case acked:
+			p.stages.ackAt = now
+		case !immediate:
+			// With immediate acks a local answer goes out with none: its
+			// answer is the first audio, so no watchdog is armed either.
 			e.armAckWatchdog(p)
 		}
 	}
@@ -529,6 +589,19 @@ func (e *Engine) retrieve(p *pending, query string, allowPublic bool) {
 	if !allowPublic {
 		rs = withoutPublic(rs)
 	}
+	// A question the hive can answer itself (the clock, arithmetic, a unit
+	// conversion) needs no retrieval at all: skip it so the answer is not
+	// held by sources that could not improve it.
+	if e.directAnswers() {
+		if a, ok := DirectLocal(p.line.Text, e.d.Now()); ok {
+			p.direct = &a
+			p.retrieved = true
+			if p.waited {
+				e.proceed(p)
+			}
+			return
+		}
+	}
 	if len(rs) == 0 || len(terms) == 0 {
 		p.retrieved = true
 		if p.waited {
@@ -536,8 +609,26 @@ func (e *Engine) retrieve(p *pending, query string, allowPublic bool) {
 		}
 		return
 	}
+	// A room question must never be served a public result (and an
+	// addressed one must not be denied the web because the same words were
+	// asked in the room): the cache keeps the two apart.
+	key := "local|" + cacheKey(query)
+	if allowPublic {
+		key = "public|" + cacheKey(query)
+	}
+	now := e.d.Now()
 	go func() {
+		if snips, ok := e.rcache.get(key, now); ok {
+			select {
+			case e.retrieved <- retrieval{id: id, snips: snips, cache: true}:
+			case <-e.ctx.Done():
+			}
+			return
+		}
 		snips, outcomes := GatherWithOutcomes(e.ctx, rs, query, terms, e.s.RetrieveTimeout)
+		if len(snips) > 0 {
+			e.rcache.put(key, snips, e.d.Now())
+		}
 		select {
 		case e.retrieved <- retrieval{id: id, snips: snips, outcomes: outcomes}:
 		case <-e.ctx.Done():
@@ -603,17 +694,22 @@ func (e *Engine) proceed(p *pending) {
 			e.finish(p, reason)
 			return
 		}
-		if len(p.snips) == 0 {
-			// No source produced a usable answer: record the knowledge gap
-			// (a failing source is an outage, not a gap).
-			e.recordGapIfUnanswered(p, Turn{HasContext: false, Outcomes: p.outcomes})
-			e.finish(p, "no_hits")
-			return
-		}
+	}
+	if p.direct == nil && !p.addressed && len(p.snips) == 0 {
+		// No source produced a usable answer: record the knowledge gap
+		// (a failing source is an outage, not a gap).
+		e.recordGapIfUnanswered(p, Turn{HasContext: false, Outcomes: p.outcomes})
+		e.finish(p, "no_hits")
+		return
 	}
 	if e.exhausted.Load() {
 		delete(e.pending, p.id)
 		e.budgetSkip(p.line, p.addressed)
+		return
+	}
+	if p.direct != nil {
+		p.asking = true
+		e.onAnswer(p, answered{ans: *p.direct, done: now})
 		return
 	}
 	if e.d.LLM == nil {
@@ -646,7 +742,12 @@ func (e *Engine) proceed(p *pending) {
 	if p.design {
 		extra = append(extra, e.designPromptNote())
 	}
-	prompt := answerPrompt(mode, p.line.Who, p.line.Text, p.snips, recent, p.addressed && p.trig.VoiceWanted, extra...) + e.degradedNote()
+	// Only the useful part of the context reaches the model: duplicates are
+	// dropped and the prompt has a named cap (direct_answer.go), so a long
+	// prefill is not paid on a voice answer.
+	ctxSnips := compactSnippets(p.snips)
+	prompt := answerPrompt(mode, p.line.Who, p.line.Text, ctxSnips, recent, p.addressed && p.trig.VoiceWanted, extra...) + e.degradedNote()
+	p.promptBytes, p.promptSnippets = len(prompt), len(ctxSnips)
 	id := p.id
 	p.stages.modelStart = now
 	stream := e.canStreamReplies(p)
@@ -658,9 +759,19 @@ func (e *Engine) proceed(p *pending) {
 		var speech string
 		var truncated bool
 		var firstToken, firstAudio time.Time
-		if stream {
+		switch {
+		case stream:
 			raw, err, speech, truncated, firstToken, firstAudio = e.completeStreaming(ctx, system, prompt)
-		} else {
+		case p.trig.VoiceWanted:
+			// A short spoken answer goes to the meeting's fast model when
+			// one is configured (meetings.llm.fast_model).
+			if fast, ok := e.d.LLM.(FastLLM); ok {
+				raw, err = fast.CompleteFast(ctx, system, prompt)
+			} else {
+				raw, err = e.d.LLM.Complete(ctx, system, prompt)
+			}
+			firstToken = e.d.Now()
+		default:
 			raw, err = e.d.LLM.Complete(ctx, system, prompt)
 			firstToken = e.d.Now()
 		}
@@ -692,7 +803,21 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 	}
 	switch {
 	case a.err != nil:
-		e.recordTurn(classifyIntent(p.line.Text), p.line.Text, Reply{}, p, &a, improve.OutcomeTransportFailure, now)
+		// A room question the model could not answer is answered with the
+		// truthful reason, in chat: a model outage is never silence and
+		// never "I'm not sure" (failure.go).
+		f := ClassifyFailure(a.err)
+		e.recordModelFailure(f, now)
+		e.log.Warn("[meetings] room question: model failed; saying so", "kind", string(f.Kind), "error", a.err)
+		rep := Reply{Kind: KindChat, Text: f.line(e.s.Persona.Language), Trigger: TriggerQuestion, Question: p.line.Text,
+			Timing: e.timing(p, true, now)}
+		e.attributeReply(p, &rep, "", now)
+		if e.emit(rep) {
+			e.posts = append(e.posts, now)
+			e.lastPost = now
+			e.total++
+		}
+		e.recordTurn(classifyIntent(p.line.Text), p.line.Text, rep, p, &a, improve.OutcomeTransportFailure, now)
 		e.finish(p, "model_failed")
 		return
 	case text == "" || a.ans.Confidence < e.s.MinConfidence:
@@ -704,6 +829,7 @@ func (e *Engine) onAnswer(p *pending, a answered) {
 		e.finish(p, reason)
 		return
 	}
+	e.recordModelOK(now)
 	rep := Reply{Text: citeSources(e.s.Persona.Language, text, a.ans.Sources, p.snips), Trigger: TriggerQuestion, Question: p.line.Text,
 		NeedsResearch: a.ans.NeedsResearch, Sources: a.ans.Sources, Timing: e.timing(p, false, now)}
 	e.recordGapIfUnanswered(p, Turn{
@@ -769,6 +895,9 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	text := composeAnswer(a.ans, p.trig.VoiceWanted, e.degraded.Load())
 	unsure := false
 	outcome := improve.OutcomeAnswered
+	if a.err == nil && strings.TrimSpace(a.ans.Answer) != "" {
+		e.recordModelOK(e.d.Now())
+	}
 	if a.speech != "" {
 		// Sentences went out while the model was still generating: the
 		// record is the composed answer, or what was said when the JSON
@@ -777,38 +906,31 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 			text = a.speech
 		}
 	} else if a.err != nil || text == "" {
-		var rl *meetllm.RateLimitError
-		if errors.As(a.err, &rl) {
-			// The model is rate-limited, not unsure: say so honestly
-			// instead of "I'm not sure", which blames her knowledge
-			// (hivecommons/hive#21228).
-			attrs := []any{"backend", rl.Backend, "error", a.err}
-			if !rl.ResetAt.IsZero() {
-				attrs = append(attrs, "retry_after", rl.ResetAt.UTC().Format(time.RFC3339))
-			}
-			e.log.Warn("[meetings] meetings LLM backend rate-limited; answering from what she has", attrs...)
-			text = phrasesFor(e.s.Persona.Language).rateLimited
-			// A rate limit is a transport failure, not a knowledge gap: the
-			// improvement loop excludes it from quality clustering.
-			outcome = improve.OutcomeTransportFailure
-		} else {
-			e.log.Info("[meetings] persona answer unavailable; replying unsure", "error", a.err)
-			text = fallbackUnsure
-			unsure = true
-			if p.design {
-				// A design turn is never answered "I'm not sure": she says
-				// what she can reason from the discussion, or asks for the
-				// constraint that unblocks her (design.go).
-				text = e.designNoAnswer(e.d.Now())
-				unsure = false
-			}
-			if a.err != nil {
-				// A model failure is a transport problem, not ignorance.
-				outcome = improve.OutcomeTransportFailure
-			} else {
-				outcome = improve.OutcomeGap
-			}
+		// The model produced no answer. Say why, truthfully and briefly:
+		// a failed call is never "I'm not sure", which blames what she
+		// knows (hivecommons/hive#21228, live meeting test).
+		f := ClassifyFailure(a.err)
+		if a.err == nil {
+			f = ClassifyFailure(errEmptyAnswer)
 		}
+		e.recordModelFailure(f, e.d.Now())
+		attrs := []any{"kind", string(f.Kind), "error", a.err}
+		if !f.RetryAfter.IsZero() {
+			attrs = append(attrs, "retry_after", f.RetryAfter.UTC().Format(time.RFC3339))
+		}
+		e.log.Warn("[meetings] persona answer unavailable; saying so truthfully", attrs...)
+		switch {
+		case p.design && a.err == nil:
+			// A design turn is never answered "I'm not sure": she says
+			// what she can reason from the discussion, or asks for the
+			// constraint that unblocks her (design.go).
+			text = e.designNoAnswer(e.d.Now())
+		default:
+			text = f.line(e.s.Persona.Language)
+		}
+		// A model failure is a transport problem, not ignorance: the
+		// improvement loop excludes it from quality clustering.
+		outcome = improve.OutcomeTransportFailure
 	}
 	rep := Reply{Kind: replyKind(p.trig), Text: text, Trigger: TriggerAddressed, Question: p.line.Text, VoiceWanted: p.trig.VoiceWanted,
 		NeedsResearch: a.ans.NeedsResearch, Sources: a.ans.Sources}
@@ -842,21 +964,25 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	// reading the person picks, not on more research.
 	if a.err == nil && weak && !live && e.d.CanResearch && !e.degraded.Load() && !p.thoughts && !p.design && e.isQuestion(p) && !IsHiveStatusQuestion(p.trig.Rest) &&
 		!AnsweredLocally(p.snips) && a.ans.Clarify == "" {
-		dig := phrasesFor(e.s.Persona.Language).digIn
+		dig := e.digIn()
 		rep.Text = dig
 		if answer := clipFn(a.ans.Answer); answer != "" && a.ans.Confidence >= e.s.MinConfidence {
 			rep.Text = answer + " " + dig
 		}
 		rep.NeedsResearch = true
 		rep.Research = clip(researchQuery(p), maxResearchQuery)
-		if rep.Text == dig && !p.stages.ackAt.IsZero() {
-			// She already said "one moment" out loud: a spoken "I'll dig
-			// into that" right after is a second ack back to back (Meet
-			// test). It goes to chat; the follow-up is still spoken.
+		rep.AckOnly = rep.Text == dig
+		if rep.AckOnly && !p.stages.ackAt.IsZero() {
+			// She already said "one moment" out loud: a spoken "Looking."
+			// right after is a second ack back to back (Meet test). It
+			// goes to chat; the follow-up is still spoken.
 			rep.Kind = KindChat
 		}
 	}
-	if a.err == nil && rep.Research == "" && text != "" {
+	// A truthful failure line carries no unsure hedge: it is not an answer
+	// the model gave with low confidence, it is an explanation that the
+	// model gave none (vouch would wrap it: "I'm not sure, but ...").
+	if a.err == nil && a.ans.Answer != "" && rep.Research == "" && text != "" {
 		rep.Text = e.vouch(p, a.ans, rep.Text, live)
 		text = rep.Text
 		if p.trig.VoiceWanted {
@@ -865,10 +991,16 @@ func (e *Engine) onAddressedAnswer(p *pending, a answered) {
 	}
 	e.attributeReply(p, &rep, a.ans.Topic, e.d.Now())
 	rep.Timing = e.timing(p, a.err != nil || a.ans.Answer == "", e.d.Now())
+	// An empty reply from a call that did not error is still a failed
+	// answer (truncated), not a gap in what she knows.
+	modelErr := a.err
+	if modelErr == nil && strings.TrimSpace(text) == "" {
+		modelErr = errEmptyAnswer
+	}
 	e.recordGapIfUnanswered(p, Turn{
 		HasContext:         len(p.snips) > 0,
 		Outcomes:           p.outcomes,
-		ModelErr:           a.err,
+		ModelErr:           modelErr,
 		Answered:           text != "" && a.err == nil,
 		UsedSources:        a.ans.Sources,
 		LocalAnswer:        live || AnsweredLocally(p.snips),

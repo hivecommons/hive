@@ -24801,7 +24801,19 @@
               "maximum": 1000,
               "default": 5
             },
-            "description": "Sample-size threshold for the ranked list. The server default is HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, or 5 when unset."
+            "description": "Sample-size threshold for the ranked list. The server default is dashboard.effective_models.min_merged_prs, else HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, or 5 when unset."
+          },
+          {
+            "name": "min_runs",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            },
+            "description": "Minimum recorded task runs for the ranked list. The server default is dashboard.effective_models.min_runs, else HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS, or 0 (no minimum) when unset."
           }
         ],
         "responses": {
@@ -24819,6 +24831,9 @@
                       "type": "string"
                     },
                     "min_merged_prs": {
+                      "type": "integer"
+                    },
+                    "min_runs": {
                       "type": "integer"
                     },
                     "ranked": {
@@ -39269,6 +39284,50 @@
         }
       }
     },
+    "/api/self-restart": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Restart the hive on its current image",
+        "description": "Files one restart request for the Podman/Quadlet host bridge, which restarts hive.service without changing the image. The request is accepted, not completed, when this returns. A host helper installed before restart support rejects it; refresh existing installs with bin/hive-podman-update.sh reconcile apply. On Kubernetes, after the self-upgrade RBAC precheck, patches the spoke's own deployment/hive setting only the kubectl.kubernetes.io/restartedAt pod template annotation and returns status restarting. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Restart request accepted for the host bridge, or the Kubernetes rollout started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "runtime": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "409": {
+            "description": "Runtime is not Podman/Quadlet or Kubernetes, the host bridge is not configured or available, the Kubernetes RBAC precheck failed (reason plus the kubectl rollout restart command), or an upgrade is in progress"
+          },
+          "500": {
+            "description": "Config not loaded, or the request could not be written"
+          },
+          "502": {
+            "description": "The Kubernetes API refused the restart PATCH"
+          }
+        }
+      }
+    },
     "/api/upgrade/announce": {
       "post": {
         "tags": [
@@ -42489,6 +42548,206 @@
           },
           "403": {
             "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/governor/boost": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Get timed boost",
+        "description": "Returns the running timed governor boost: when it started and ends, who started it, the boosted agents and the issues taken so far. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Boost state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "boolean",
+                      "description": "True while a boost is running. The other boost fields are omitted when false."
+                    },
+                    "startedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "startedBy": {
+                      "type": "string"
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "autoscaleMax": {
+                      "type": "boolean"
+                    },
+                    "issuesTaken": {
+                      "type": "integer"
+                    },
+                    "queueIssues": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "503": {
+            "description": "Governor unavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Start timed boost",
+        "description": "Starts or replaces a timed boost that runs the selected agents at the continuous cadence until it expires or a stop condition (empty contributor queue, token budget reached) ends it early. An empty duration is the 24h default; agents default to every scanner-role agent. The start is written to the audit log. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "duration": {
+                    "type": "string",
+                    "description": "Go duration such as 2h. Empty means 24h."
+                  },
+                  "agents": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "autoscaleMax": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Boost started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "boolean",
+                      "description": "True while a boost is running. The other boost fields are omitted when false."
+                    },
+                    "startedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "startedBy": {
+                      "type": "string"
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "autoscaleMax": {
+                      "type": "boolean"
+                    },
+                    "issuesTaken": {
+                      "type": "integer"
+                    },
+                    "queueIssues": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, duration or agent selection"
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "503": {
+            "description": "Governor unavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Stop timed boost",
+        "description": "Ends the running timed boost and writes the stop to the audit log. Stopping when no boost is running is not an error: the response reports active=false. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Boost stopped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "boolean",
+                      "description": "True while a boost is running. The other boost fields are omitted when false."
+                    },
+                    "startedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "startedBy": {
+                      "type": "string"
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "autoscaleMax": {
+                      "type": "boolean"
+                    },
+                    "issuesTaken": {
+                      "type": "integer"
+                    },
+                    "queueIssues": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "503": {
+            "description": "Governor unavailable"
           }
         }
       }
@@ -49452,6 +49711,289 @@
                         }
                       }
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/sessions/{id}/publish": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "File the session's RFC issue and child issues on GitHub, hive-side (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true. The hive files the RFC issue and then each child issue in the session's own workspace repository (the session record's workspace_repo, never a repository the request chooses), with the hive's own GitHub credential; the session never receives a credential. Only the session's creator may publish (a write role and a signed-in identity are required; owning the hive or sharing the session is not enough). A cross-site request is refused and the body must be application/json. The body is capped at 1 MiB, each title at 200 characters and each body at 48 KiB, with at most 20 children. `repo`, when given, must equal the session's repository. Each new child says `Part of #<rfc>` and is linked as a GitHub sub-issue of the RFC. Every issue carries a `hive:dashboard-actor kind=publish` note naming the person who asked; an open issue the exact-title dedupe reused gets the note as a comment. HTML comment openers in the session's text are escaped so it cannot plant hive markers. Audited as session_publish. Answers 201 {ok, publish: {repo, rfc, children}}.",
+        "responses": {
+          "201": {
+            "description": "The RFC and every child were filed (or reused)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "publish": {
+                      "type": "object",
+                      "properties": {
+                        "repo": {
+                          "type": "string"
+                        },
+                        "rfc": {
+                          "type": "object",
+                          "properties": {
+                            "number": {
+                              "type": "integer"
+                            },
+                            "url": {
+                              "type": "string"
+                            },
+                            "existed": {
+                              "type": "boolean"
+                            },
+                            "linked": {
+                              "type": "boolean"
+                            },
+                            "link_error": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "children": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "number": {
+                                "type": "integer"
+                              },
+                              "url": {
+                                "type": "string"
+                              },
+                              "existed": {
+                                "type": "boolean"
+                              },
+                              "linked": {
+                                "type": "boolean"
+                              },
+                              "link_error": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, unknown field, missing title or body, a title or body over its cap, a repeated title, or more than 20 children"
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, a cross-site request, the read role, a caller who is not the session's creator, or a request naming another repository"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session has no workspace repository, the repository is paused, or a publish from this session is already running"
+          },
+          "413": {
+            "description": "The request body is larger than 1 MiB"
+          },
+          "415": {
+            "description": "The body is not declared application/json"
+          },
+          "502": {
+            "description": "A GitHub write failed; body {ok:false, error, publish} lists what was filed before it"
+          },
+          "503": {
+            "description": "The hive has no GitHub client"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "rfc": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "body": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "children": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string"
+                        },
+                        "body": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/sessions/{id}/publish-request": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "File the request a session handed over, hive-side (opt-in, session creator only)",
+        "description": "Off unless dashboard.sessions.publish is true (the file is not read when off). Reads <cwd>/.hive/outbound/publish-NAME.json as the session's uid (a symlink anywhere on the path is refused with 409; the file is strictly decoded, so it cannot name a repository, branch or requester) and files its RFC and children exactly like POST /api/sessions/{id}/publish, behind the same boundary: a signed-in creator with a write role, the repository from the session record, the same caps, the repository pause and one publish at a time. Audited as session_publish. Answers 201 {ok, publish: {repo, rfc, children}}.",
+        "responses": {
+          "201": {
+            "description": "The RFC and every child were filed (or reused)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "publish": {
+                      "type": "object",
+                      "properties": {
+                        "repo": {
+                          "type": "string"
+                        },
+                        "rfc": {
+                          "type": "object",
+                          "properties": {
+                            "number": {
+                              "type": "integer"
+                            },
+                            "url": {
+                              "type": "string"
+                            },
+                            "existed": {
+                              "type": "boolean"
+                            },
+                            "linked": {
+                              "type": "boolean"
+                            },
+                            "link_error": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "children": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "number": {
+                                "type": "integer"
+                              },
+                              "url": {
+                                "type": "string"
+                              },
+                              "existed": {
+                                "type": "boolean"
+                              },
+                              "linked": {
+                                "type": "boolean"
+                              },
+                              "link_error": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, no name, a missing or invalid request file, or an issue over its caps"
+          },
+          "401": {
+            "description": "No signed-in user on the request"
+          },
+          "403": {
+            "description": "Publishing is turned off, a cross-site request, the read role, a caller who is not the session's creator, or a request naming another repository"
+          },
+          "404": {
+            "description": "Unknown session, a private session of someone else, or sessions disabled"
+          },
+          "409": {
+            "description": "The session has no workspace repository, the repository is paused, a publish is already running, or the outbound path is a symlink"
+          },
+          "415": {
+            "description": "The body is not declared application/json"
+          },
+          "501": {
+            "description": "The hive's session runtime cannot read a publish request"
+          },
+          "502": {
+            "description": "A GitHub write failed; body {ok:false, error, publish} lists what was filed before it"
+          },
+          "503": {
+            "description": "The hive has no GitHub client"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
                   }
                 }
               }

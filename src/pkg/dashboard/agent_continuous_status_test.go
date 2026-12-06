@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/governor"
 )
 
@@ -68,6 +68,38 @@ func TestAgentStatusContinuousNotInMode(t *testing.T) {
 	}
 	if agents[0].ContinuousBlocked != "not_in_mode" {
 		t.Fatalf("continuousBlocked = %q, want not_in_mode", agents[0].ContinuousBlocked)
+	}
+}
+
+func TestAgentStatusBoost(t *testing.T) {
+	now := time.Now()
+	end, next := now.Add(-time.Minute), now.Add(time.Minute)
+	cfg := &config.Config{
+		AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{
+			"scanner-1": {Enabled: true, ReplicaOf: "scanner", Role: "scanner"},
+		}},
+		Governor: config.GovernorConfig{Modes: map[string]config.ModeConfig{
+			"busy":  {Cadences: map[string]config.Cadence{"scanner-1": "15m"}},
+			"surge": {Cadences: map[string]config.Cadence{"scanner-1": "continuous"}},
+		}},
+	}
+	statuses := map[string]*crux.Process{"scanner-1": {Name: "scanner-1", Config: cfg.Agents["scanner-1"], State: crux.StateRunning}}
+	state := governor.State{Mode: governor.ModeBusy, Boost: &governor.BoostState{ExpiresAt: now.Add(time.Hour)}, Continuous: map[string]governor.ContinuousState{
+		"scanner-1": {NextKick: next, LastKickEnd: end, Blocked: "budget"},
+	}}
+	a := buildAgents(statuses, cfg, state)[0]
+	if !a.Continuous || a.ContinuousBlocked != "budget" || a.NextKickAt != next.UTC().Format(time.RFC3339) || a.IdleSince == "" {
+		t.Fatalf("boosted status: %+v", a)
+	}
+	state.Boost.ExpiresAt = now.Add(-time.Second)
+	a = buildAgents(statuses, cfg, state)[0]
+	if a.Continuous || a.ContinuousBlocked != "not_in_mode" {
+		t.Fatalf("expired boost status: %+v", a)
+	}
+	state.Boost.ExpiresAt = now.Add(time.Hour)
+	cfg.Governor.Modes["busy"] = config.ModeConfig{Cadences: map[string]config.Cadence{"scanner-1": "off"}}
+	if a = buildAgents(statuses, cfg, state)[0]; a.Continuous {
+		t.Fatalf("off cadence reported continuous: %+v", a)
 	}
 }
 

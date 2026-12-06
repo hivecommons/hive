@@ -1023,6 +1023,21 @@ importance:
   `session_autostart`. `dashboard.sessions.autostart: false` or
   `HIVE_SESSIONS_AUTOSTART=false` turns it off. See
   [Startup auto-answer](api-reference/sessions.md#startup-auto-answer).
+- **Publishing stays hive-side.** With `dashboard.sessions.publish: true`
+  (off by default; `HIVE_SESSIONS_PUBLISH` overrides the file), the session's creator can ask
+  the hive to file the session's RFC issue and child issues
+  (`POST /api/sessions/{id}/publish`). The hive writes them with its own
+  GitHub credential in the dashboard process; no credential is ever placed
+  in the session, so the rule that no session holds a hive credential still
+  holds. The issues go only to the session record's own workspace
+  repository (a request naming another one is refused), only for the
+  session's creator (not a hive owner acting on someone else's session, not
+  another user of a shared session), never without a signed-in identity,
+  never cross-site, with a bounded body and at most 20 children. Each issue
+  names the person who asked in a `hive:dashboard-actor kind=publish` note,
+  hidden `<!--` markers in the session's text are escaped, and every publish
+  is audited as `session_publish`. See
+  [Publishing from a session](api-reference/sessions.md#publishing-from-a-session).
 - **Resume ids** never start with `-` and a resume command may carry only the
   vendor binary, a fixed set of resume words and a flag-free id, so a planted
   transcript name cannot add `--dangerously-skip-permissions`.
@@ -1048,6 +1063,8 @@ file, never token material), `session_created`, `session_started` (the
 outcome of the background start), `session_autostart` (how the startup auto-answer ended and which
 screens it answered), `session_closed`, `session_renamed`, `session_input` and
 `session_upload` record the user and session id (never input text).
+`session_publish` records the user, session id, repository, the issues filed
+and the outcome (or the refused repository).
 `session_input` is written when a queued Send is actually typed into the pane,
 as the user who queued it, so attribution follows the sender, not the moment
 of delivery. `session_keyboard` records every keyboard hand-over (`from`,

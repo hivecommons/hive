@@ -625,6 +625,12 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// See api_config_scanner.go (hivecommons/hive#21296).
 	s.mux.HandleFunc("GET /api/config/scanner", s.handleScannerConfigGet)
 	s.mux.HandleFunc("PUT /api/config/scanner", s.handleScannerConfigPut)
+	// Restart the hive on its current image through the host bridge (#21686,
+	// deployment_restart.go). Registered last for the same reason.
+	s.registerHiveRestartRoutes()
+	// Timed governor boost: start, stop and read (#21675,
+	// api_governor_boost.go). Registered last for the same reason.
+	s.registerGovernorBoostRoutes()
 }
 
 var (

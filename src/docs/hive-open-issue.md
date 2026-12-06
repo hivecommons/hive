@@ -129,6 +129,20 @@ To retract an issue you filed by mistake, use `hive-open-issue close --repo
 <owner/repo> <number>` — it goes through the watcher with the App token, so it
 works even when the agent's own scoped token cannot edit or comment.
 
+The same call closes an issue you verified complete, including one filed in a
+different repository from where the fix landed. Close only when the verifying
+PR is merged, the change is confirmed on the target repository's default
+branch (for a **synced copy** such as `hivecommons/crux`, the `.hive-sync` file
+at that branch names the source-of-truth repository and the synced `hive_sha`),
+no open PR still references the issue, and no draft/RFC dependency is pending.
+Post one summary naming the PR and the evidence; never repeat "closing left to
+a maintainer". The close strips stale `has-open-pr`,
+`hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`,
+`stage/stalled` and other `stage/*` labels and keeps provenance labels
+(`agent/*`, `kind/*`). See
+[labels-and-control-signals.md](labels-and-control-signals/reference.md)
+for the sweep's side.
+
 ### `issue` (default)
 
 `--repo`, `--title`, and `--body` are all required — an empty body is treated
@@ -215,6 +229,25 @@ issues tells the agent to pass the flag rather than name the label, so parking
 no longer depends on which lane filed the issue or on the label's name in this
 hive. The flag only applies to a create; on any other kind the script exits
 `2` and writes nothing.
+
+##### A Summary line that asks a maintainer parks without the flag
+
+A create the hive files itself (the request names an agent or carries an
+`agent/*` label) also parks when its Summary asks a person to rule
+([#21747](https://github.com/hivecommons/hive/issues/21747)). The watcher reads
+the first `What I need from you` line above the first `---` rule (the whole body
+if there is no rule), or the next non-empty line when the label stands alone. It
+parks when that answer has `maintainer(s)` or `owner(s)` followed by
+`decide(s)`, `confirm(s)` or `accept(s)`, optionally joined by `to`, `must`,
+`should`, `needs to`, `has to` or `have to` — for example "A maintainer accepts
+the shared recipe set design." Answers such as "Nothing" or "Review the PR" do
+not match.
+
+Such an issue gets the configured needs-decision label with or without
+`--needs-decision`, needs no `Risk:` line, and is never downgraded:
+`project.agent_issue_decision_policy: resolve` does not apply to it. To keep an
+engineering question actionable, take the decision yourself and do not ask a
+maintainer or owner for it on that line.
 
 ### `comment`
 

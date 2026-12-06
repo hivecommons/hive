@@ -514,7 +514,7 @@ func TestDelegatedDecisionStuckReportsNoEffect(t *testing.T) {
 		t.Fatalf("why = %q", res.Why)
 	}
 	labels := optionLabels(res.Options)
-	for _, want := range []string{"Merge now as maintainer", "Re-run decision", "Close as superseded", "Send back for a new commit"} {
+	for _, want := range []string{"Merge now as maintainer", "Re-run decision", "Close as superseded", "Leave a changes-requested review on GitHub"} {
 		if !strings.Contains(strings.Join(labels, "|"), want) || !strings.Contains(res.Next, want) {
 			t.Fatalf("options %v / next %q missing %q", labels, res.Next, want)
 		}
@@ -527,6 +527,16 @@ func TestDelegatedDecisionStuckReportsNoEffect(t *testing.T) {
 	}
 	if rerun == nil || !rerun.Enabled {
 		t.Fatalf("re-run option = %+v", rerun)
+	}
+	// A person's PR has no agent to carry a direction (#21557).
+	var sendBack *StageTrackerDecisionOption
+	for i := range res.Options {
+		if res.Options[i].Action == decisionActionDirection {
+			sendBack = &res.Options[i]
+		}
+	}
+	if sendBack == nil || sendBack.Enabled || sendBack.ReasonIfDisabled != decisionWhyNoDirectionCarrier {
+		t.Fatalf("send-back option = %+v", sendBack)
 	}
 	// One follow-up comment, plain words, stalled marker, never a decision.
 	if len(mock.comments) != 1 || len(mock.added) != 0 {
@@ -1183,5 +1193,40 @@ func TestDelegatedAdvisoryClosesAsCompletedOrKeepsOpen(t *testing.T) {
 	}
 	if job.Result == nil || !strings.Contains(job.Result.Outcome, "Kept open") || !strings.Contains(job.Result.Outcome, "1/2 resolved") || strings.Contains(job.Result.Next, "Stays at") {
 		t.Fatalf("result = %+v", job.Result)
+	}
+}
+
+// TestDelegatedStuckSendBackNeedsACarrier covers hivecommons/hive#21557:
+// send back is enabled only when the direction is accepted (hive or clanker
+// PR, not adoption alone); issues keep Give direction.
+func TestDelegatedStuckSendBackNeedsACarrier(t *testing.T) {
+	cases := []struct {
+		name    string
+		in      delegatedecision.Input
+		enabled bool
+		label   string
+	}{
+		{"person PR", delegatedecision.Input{Kind: delegatedecision.KindPR}, false, "Send back for a new commit"},
+		{"hive PR", delegatedecision.Input{Kind: delegatedecision.KindPR, HiveAuthored: true}, true, "Send back for a new commit"},
+		{"adopted PR", delegatedecision.Input{Kind: delegatedecision.KindPR, AdoptedByHive: true}, false, "Send back for a new commit"},
+		{"clanker PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/clanker"}}, true, "Send back for a new commit"},
+		{"hive-labelled PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/hive"}}, true, "Send back for a new commit"},
+		{"human-labelled PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/human"}}, false, "Send back for a new commit"},
+		{"issue", delegatedecision.Input{Kind: delegatedecision.KindIssue}, true, "Give direction"},
+	}
+	for _, tc := range cases {
+		found := false
+		for _, o := range delegatedStuckOptions(tc.in, delegatedecision.Decision{}, true, "", config.AuthorLabelsConfig{}) {
+			if o.Action != decisionActionDirection {
+				continue
+			}
+			found = true
+			if o.Enabled != tc.enabled || o.Label != tc.label || (o.ReasonIfDisabled == "") != tc.enabled {
+				t.Errorf("%s: option = %+v", tc.name, o)
+			}
+		}
+		if !found {
+			t.Errorf("%s: no direction option", tc.name)
+		}
 	}
 }

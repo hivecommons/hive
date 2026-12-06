@@ -313,6 +313,8 @@ type Config struct {
 	// dashboard can raise a banner for each. Runtime-only; see
 	// DegradeContradictingLaunchCmds.
 	LaunchCmdDegradations []LaunchCmdDegradation `yaml:"-" json:"-"`
+	// droppedReservedAgents records that dropReservedAgents removed an agent.
+	droppedReservedAgents bool
 	// AgentFilePauses maps each agent held paused by `paused: true` in its
 	// per-agent file (/data/agent-configs/<name>.yaml) to that file's path,
 	// so boot can tell the owner WHICH layer paused it instead of an opaque
@@ -1261,6 +1263,8 @@ type ProjectConfig struct {
 	AIAuthor    string   `yaml:"ai_author"`
 	PrimaryRepo string   `yaml:"primary_repo"`
 	OpenPRs     *bool    `yaml:"open_prs,omitempty"`
+	// PlainTextAgentFooter omits emoji from agent attribution footers.
+	PlainTextAgentFooter bool `yaml:"plain_text_agent_footer,omitempty" json:"plain_text_agent_footer,omitempty"`
 	// Forge selects the source forge for this project: "github" (default) or
 	// "gitlab". It is additive — an absent value means GitHub, so existing
 	// GitHub-only configs are unaffected. Use ForgeKind() to read it with the
@@ -3251,6 +3255,14 @@ type LabelsConfig struct {
 	// guard, an owner-only delegated decision). Defaults to
 	// DefaultDecisionNeededLabel. Blank or `hold` keeps the default.
 	DecisionNeeded string `yaml:"decision_needed,omitempty"`
+	// PriorityOrder ranks human-filed issues inside the actionable tier
+	// (tier 0: any HIVE_ACTIONABLE_PRIORITY_LABELS label), highest priority
+	// first; issues carrying none of these labels follow, oldest first
+	// (hivecommons/hive#21461). Absent uses
+	// github.DefaultActionablePriorityOrder (priority/critical-urgent, then
+	// priority/important-soon); an explicit empty list turns the ordering
+	// off. It does not admit issues to tier 0 on its own.
+	PriorityOrder []string `yaml:"priority_order,omitempty"`
 }
 
 // Default hive gate label names (hivecommons/hive#18468); they match
@@ -5825,6 +5837,8 @@ type DashboardConfig struct {
 	StageTracker DashboardStageTrackerConfig `yaml:"stage_tracker,omitempty" json:"stage_tracker,omitempty"`
 	// Sessions configures the interactive Sessions terminals (default off).
 	Sessions DashboardSessionsConfig `yaml:"sessions,omitempty" json:"sessions,omitempty"`
+	// EffectiveModels is the minimum sample before a model is ranked (#21606).
+	EffectiveModels DashboardEffectiveModelsConfig `yaml:"effective_models,omitempty" json:"effective_models,omitempty"`
 	// AttributeLabelActions posts one comment, kept up to date under a
 	// hidden marker, on an issue or PR whose labels the dashboard changed
 	// for a person (hold added/released, triage accepted, needs-human or
@@ -6519,6 +6533,7 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 	// when the base entry carries the same stale launch_cmd. Drop it here
 	// rather than let validation exit the process.
 	cfg.DegradeContradictingLaunchCmds()
+	cfg.dropReservedAgents()
 	// A claude or copilot agent carrying the other CLI's spelling of its
 	// Claude model id is rejected by its CLI; rewrite it.
 	cfg.NormalizeModelIDConventions()
@@ -8341,6 +8356,14 @@ func (c *Config) validateSaveGuard() error {
 	if len(c.Agents) == 0 && len(c.RemovedAgents) == 0 {
 		log.Printf("WARNING: config.Save() blocked — no agents configured and no tombstones, would corrupt hive.yaml")
 		return fmt.Errorf("no agents configured")
+	}
+	// The loader drops an agent with a reserved name, so persisting one would
+	// silently lose it at the next boot.
+	for name := range c.Agents {
+		if err := ValidateAgentNameNotReserved(name); err != nil {
+			log.Printf("WARNING: config.Save() blocked — %v", err)
+			return err
+		}
 	}
 	// A backend/launch_cmd contradiction written here is a config the loader
 	// will reject on the next boot. Refuse it now, while the caller can still
