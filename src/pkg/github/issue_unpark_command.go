@@ -1576,7 +1576,7 @@ func (c *Client) recordNoAgentWorkDecision(ctx context.Context, displayRepo, own
 		}
 	}
 	if !hasIssueNeedsHumanLabel(labels) {
-		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{issueNeedsHumanLabel}); err != nil {
+		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{issueNeedsHumanLabel}); err != nil { // writeback:solicited follows a maintainer's `/hive decision` command
 			return false, fmt.Errorf("adding %s to %s/%s#%d: %w", issueNeedsHumanLabel, owner, repo, number, err)
 		}
 		c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
