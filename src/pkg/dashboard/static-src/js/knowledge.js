@@ -1607,15 +1607,19 @@
     }
 
     function kbOpenCreate() {
+      // Offer every channel CreateFact can write to: configured wiki endpoints
+      // and connected local channels (Stats reports those without a url). The
+      // reserved automation channel and read-only git-source pseudo-layers are
+      // never writable (#21678).
       const layers = ((_kbCache || {}).layers || []).filter(l =>
-        l && l.type && l.url && l.type !== RESERVED_KB_CHANNEL && !String(l.type).startsWith('git_source:'));
+        l && l.type && l.type !== RESERVED_KB_CHANNEL && !String(l.type).startsWith('git_source:'));
       let layerOpts = '';
       for (const l of layers) {
         const sel = l.type === 'project' ? ' selected' : '';
         layerOpts += `<option value="${escapeHtml(l.type)}"${sel}>${escapeHtml(KB_LAYER_LABELS[l.type] || l.type)}</option>`;
       }
-      if (!layerOpts) layerOpts = '<option value="" disabled selected>No writable wiki endpoints configured</option>';
-      const layerGuidance = layers.length ? '' : '<div class="muted-xs">Create a channel in Knowledge Sources instead.</div><button class="hv-btn btn-secondary nous-btn" data-action="kbOpenSubscriptions">Open Knowledge Sources (+ New channel)</button>';
+      if (!layerOpts) layerOpts = '<option value="" disabled selected>No writable channel configured</option>';
+      const layerGuidance = layers.length ? '' : '<div class="muted-xs">Create a channel in Knowledge Sources, then try again.</div><button class="hv-btn btn-secondary nous-btn" data-action="kbOpenSubscriptions">Open Knowledge Sources (+ New channel)</button>';
 
       let typeOpts = '';
       for (const t of KB_FACT_TYPES) {

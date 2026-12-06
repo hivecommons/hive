@@ -38,6 +38,8 @@ func TestHandleKnowledgeCreate_StateAndDrainProvenance(t *testing.T) {
 		{"drain tag with a path-like agent", knowledge.CreateFactRequest{Title: "t", Body: "b", Layer: "drafts", Tags: []string{"cli-memory", "agent:../x"}, State: "draft"}, http.StatusBadRequest},
 		{"draft into a layer with no channel", knowledge.CreateFactRequest{Title: "t", Body: "b", Layer: "project", State: "draft"}, http.StatusBadRequest},
 		{"create into read-only git source", knowledge.CreateFactRequest{Title: "t", Body: "b", Layer: "git_source:services-wiki"}, http.StatusBadRequest},
+		{"create into the reserved automation channel", knowledge.CreateFactRequest{Title: "t", Body: "b", Layer: "bead-synth-wiki"}, http.StatusBadRequest},
+		{"draft into the reserved automation channel", knowledge.CreateFactRequest{Title: "t", Body: "b", Layer: "bead-synth-wiki", State: "draft"}, http.StatusBadRequest},
 	}
 	for _, tc := range rejected {
 		if rec := doPost(s, "/api/knowledge/create", tc.req); rec.Code != tc.code {
@@ -78,5 +80,41 @@ func TestHandleKnowledgeCreate_StateAndDrainProvenance(t *testing.T) {
 	// No state keeps the old default path (the remote project layer).
 	if rec := doPost(s, "/api/knowledge/create", knowledge.CreateFactRequest{Title: "plain", Body: "b"}); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"approved"`) {
 		t.Fatalf("default create: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHandleKnowledgeCreate_WritesLocalChannel covers #21678: New Fact can
+// target a connected local channel, which Stats reports without a url, and
+// the reserved automation channel is refused server-side.
+func TestHandleKnowledgeCreate_WritesLocalChannel(t *testing.T) {
+	s, deps, wiki := apiServerWithKnowledge(t)
+	defer wiki.Close()
+	vault := t.TempDir()
+	if err := deps.Knowledge.ConnectVault(vault, "notes"); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := doPost(s, "/api/knowledge/create", knowledge.CreateFactRequest{Title: "Local note", Body: "Written to a local channel.", Layer: "notes"})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"approved"`) {
+		t.Fatalf("local-channel create: %d %s", rec.Code, rec.Body.String())
+	}
+	files, _ := filepath.Glob(filepath.Join(vault, "*.md"))
+	if len(files) != 1 {
+		t.Fatalf("channel has %v, want one entry", files)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "state: draft") {
+		t.Fatalf("local-channel fact was written as a draft:\n%s", data)
+	}
+	if !strings.Contains(string(data), "Written to a local channel.") {
+		t.Fatalf("local-channel fact has no body:\n%s", data)
+	}
+
+	rec = doPost(s, "/api/knowledge/create", knowledge.CreateFactRequest{Title: "Nope", Body: "b", Layer: "bead-synth-wiki"})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "reserved for automation") {
+		t.Fatalf("reserved-channel create: %d %s, want 400 with a reserved-channel message", rec.Code, rec.Body.String())
 	}
 }

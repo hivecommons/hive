@@ -369,6 +369,9 @@ var (
 	// ErrReadOnlyLayer is returned by CreateFact when the target is a
 	// read-only source such as a git repository.
 	ErrReadOnlyLayer = errors.New("knowledge layer is read-only")
+	// ErrReservedChannel is returned by CreateFact when the target is the
+	// automation channel the bead synthesizer owns.
+	ErrReservedChannel = errors.New("knowledge channel is reserved for automation")
 )
 
 // ParseCreateState validates the state a fact is created in. Empty means
@@ -393,6 +396,11 @@ func (k *KnowledgeAPI) CreateFact(ctx context.Context, req CreateFactRequest) er
 	if err != nil {
 		return err
 	}
+	// The reserved automation channel is never a user write target, whatever
+	// the requested state; the bead synthesizer owns it (#3581, #21678).
+	if strings.EqualFold(strings.TrimSpace(req.Layer), reservedVaultName) {
+		return fmt.Errorf("%w: %q cannot accept facts; pick or create another channel", ErrReservedChannel, reservedVaultName)
+	}
 	fact := ExtractedFact{
 		Title:      req.Title,
 		Body:       req.Body,
@@ -409,6 +417,17 @@ func (k *KnowledgeAPI) CreateFact(ctx context.Context, req CreateFactRequest) er
 	layer := LayerType(req.Layer)
 	if strings.HasPrefix(string(layer), "git_source:") {
 		return fmt.Errorf("%w: %s cannot accept facts", ErrReadOnlyLayer, layer)
+	}
+	// A connected local channel is writable too. Mirror ImportFacts and prefer
+	// it over a remote endpoint of the same name, so a hive with only local
+	// channels (the common spoke case) can still create facts (#21678).
+	if v := k.vaultByName(string(layer)); v != nil {
+		if err := v.WriteFacts([]ExtractedFact{fact}); err != nil {
+			return fmt.Errorf("writing fact to channel %q: %w", layer, err)
+		}
+		k.triggerVaultReindex(v.RootDir())
+		k.logger.Info("fact created", "title", req.Title, "channel", layer, "type", req.Type)
+		return nil
 	}
 	client := k.clientForLayer(layer)
 	if client == nil {
