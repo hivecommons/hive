@@ -1032,6 +1032,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Agents                       | `agent.pause`, `agent.resume`, `agent.nudge`, `agent.restart`, `agent.add`, `agent.remove`, `agent.model`, `agent.backend`, `agent.effort`, `agent.interaction_tier`, `agent.settings`, `agent.github_api_hourly_cap`, `agent.cadences` |
 | GitHub                       | `github.agent_api_hourly_cap`, `github.settings`                                                                                                                                                                                        |
 | Fleet                        | `fleet.autonomy_level`                                                                                                                                                                                                                  |
+| Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
 | Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                                           |
 | Issue filter                 | `project.issue_filter`                                                                                                                                                                                                                  |
@@ -1053,6 +1054,22 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
+
+`hive.restart` takes no arguments: preview with
+`{"operation":"hive.restart","args":{}}`, then confirm the returned ID. The
+preview reads `version_read` and names the Podman/Quadlet host bridge or
+Kubernetes deployment restart patch. It warns that every running agent turn
+is interrupted and that the operation merges, approves and closes nothing
+itself. An unknown runtime, Docker Compose, or an unavailable Podman bridge
+is refused rather than substituted with an upgrade.
+
+Confirmation checks the deployment again, then calls the existing owner-only
+`POST /api/self-restart`. Kubernetes RBAC and upgrade-in-progress checks remain
+in that endpoint. Podman requires a host bridge helper with restart support;
+an older helper rejects the request. The reply acknowledges a request, not a
+completed restart, and the connection may close. Reconnect and check
+`version_read.startedAt` for a new process start before retrying. `hive.upgrade`
+is not exposed; the self-upgrade exclusion is unchanged.
 
 The two GitHub API cap operations change the API proxy's per-agent hourly
 cap, the same settings as the dashboard's Forge App and agent General
