@@ -999,9 +999,13 @@ The report is **diagnostic only**. It changes no total, gates nothing, and
 mutates neither the ledger nor the token aggregate. A row is never a budget
 input; the P2 merge remains the only code that decides a total.
 
-Each row carries `wire_tokens`, `transcript_tokens`, `delta_tokens` (wire minus
-transcript), the same three as list-price costs, the count of wire requests and
-transcript sessions, and two count maps:
+Each row names the `agent`, its `backend` and the `model`, carries
+`wire_tokens`, `transcript_tokens`, `delta_tokens` (wire minus transcript), the
+same three as list-price costs, the count of wire requests and transcript
+sessions, and two count maps. `backend` is the route an observation recorded: a
+wire row's proxy backend (the gateway an agent was routed through) or a
+transcript session's backend; it reads `mixed` when the two sources, or two
+observations on one side, named different backends:
 
 - `winners` counts, per source (`wire`, `transcript`, `reconciled`), the
   observations the P2 rule takes from that source.
@@ -1033,6 +1037,37 @@ because P4 cannot observe whether a request was metered or subscription
 covered, `cost_basis` is `list_price_estimate`, and a model with no price has
 no cost figure rather than `$0` (it is named in `unknown_price_models`). The
 `caveat` field says the same thing in the payload.
+
+#### CLI-only backends whose local account cannot be read (#21182)
+
+Some CLI backends keep no sign-in Hive can read: Omnigent runs `--server
+local` and picks its harness at run time, and omp without an auth broker keeps
+its accounts in a per-agent SQLite `agent.db` Hive deliberately has no driver
+for. For these backends, **the wire ledger is the supported usage source**.
+Their identity card stays as it is (it shows no account, or omp's broker host);
+the ledger gives their token usage, not their account.
+
+The rule is the same P2 precedence above, applied to every agent:
+
+- An `omp` (or Omnigent) session routed through Hive's inference path produces
+  one wire row per request. Because the agent has no readable transcript, the
+  rows are counted as `wire`: the agent appears in **usage by sandbox** and
+  **cost per session** with `measure_source: "wire"` and
+  `pr_attribution: "none"`, in the Cost total at agent level, and in the
+  **wire-only** row under cost by repo. `GET /api/cost/reconcile` lists it
+  under `wire_only_no_transcript` with its `agent`, `backend` and `model`.
+- If Hive can read a transcript for the agent, the transcript wins and the
+  wire rows add nothing (no double count).
+- Only inference that traverses **this hive's own proxy** is visible. An agent
+  that talks straight to a provider, or authenticates through an external
+  broker that bypasses the hive, produces no wire rows: its spend is
+  **invisible**, not zero. In omp's case `OMP_AUTH_BROKER_URL` selects broker
+  mode; the broker holds the sign-in, so whether usage is measured depends on
+  whether the inference request itself still goes through Hive's proxy.
+
+Enabling the knob is the whole configuration: `tokens.wire_ledger.enabled:
+true` (or `HIVE_WIRE_USAGE_LEDGER=1`). No extra dependency is added and the
+image stays CGO-free.
 
 ### Inference endpoint fallbacks
 
