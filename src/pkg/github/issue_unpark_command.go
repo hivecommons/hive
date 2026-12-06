@@ -45,10 +45,14 @@ var unparkRemovableLabels = []string{NeedsDecisionStageLabel, legacyIssueNeedsDe
 // queue skips. An accepted `/hive approve` / `/hive decision` sends the issue
 // back to work, so they come off with the park labels; left on, the issue
 // looks ready but is never offered (hivecommons/hive#21752).
+// The configured decision-needed gate label comes off too: its only meaning
+// is "waiting for a human decision", which the command just supplied, and
+// left on it holds the issue after the un-park (hivecommons/hive#21771).
+// `hold` stays: it has several independent sources.
 // The already-done label is configurable, so the configured name comes off as
 // well as the default one, which the contributor queue also still skips.
 func (c *Client) unparkDoneVerdictLabels() []string {
-	labels := []string{AlreadyDoneLabel, LikelyDoneLabel}
+	labels := []string{AlreadyDoneLabel, LikelyDoneLabel, DecisionNeededLabelName()}
 	if configured := c.configuredAlreadyDoneLabel(); !labelPresent(labels, configured) {
 		labels = append(labels, configured)
 	}
