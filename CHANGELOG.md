@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.465.1)
+
+### Fixed
+
+- opencode agents no longer crash-loop with ENOENT on `.local/share/opencode/log`: the per-agent log directory is now pre-created at launch (#21872).
+
 ## 2026-12-06 (v5.465.0)
 
 ### Added
