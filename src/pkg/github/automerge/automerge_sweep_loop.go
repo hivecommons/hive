@@ -830,8 +830,8 @@ func (c *Engine) sweepPass(ctx context.Context, maxMerges int, acmmAllowed bool,
 		}
 	}
 	// Prow merge-gate self-satisfaction (P0-1): after the lanes have recorded
-	// their holds and before the stage pass, label green, clean, soaked
-	// hive-owned/trusted PRs `lgtm`+`approved` so Tide can merge them without
+	// their holds and before the stage pass, label green, conflict-free,
+	// soaked hive-owned/trusted PRs `lgtm`+`approved` so Tide can merge them without
 	// an operator tab. It never merges. Gated on the same L6 authority that
 	// allows self-merge, so an L4/L5 hive cannot approve its way past its
 	// hold policy.

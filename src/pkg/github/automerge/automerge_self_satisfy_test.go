@@ -22,21 +22,24 @@ import (
 	hgithub "github.com/hivecommons/hive/pkg/github"
 )
 
+func boolPtr(v bool) *bool { return &v }
+
 func TestSelfSatisfySkipReasonEligibilityMatrix(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-time.Hour)
 	base := selfSatisfyFacts{
-		State:          "open",
-		BaseRef:        "v5",
-		DefaultBranch:  "v5",
-		Labels:         []string{"author/hive"},
-		CreatedAt:      old,
-		HeadPushedAt:   old,
-		Now:            now,
-		Soak:           15 * time.Minute,
-		HeadSHA:        "head1",
-		MergeableState: "clean",
-		RequireClean:   true,
+		State:            "open",
+		BaseRef:          "v5",
+		DefaultBranch:    "v5",
+		Labels:           []string{"author/hive"},
+		CreatedAt:        old,
+		HeadPushedAt:     old,
+		Now:              now,
+		Soak:             15 * time.Minute,
+		HeadSHA:          "head1",
+		MergeableState:   "clean",
+		Mergeable:        boolPtr(true),
+		RequireMergeable: true,
 	}
 	tests := []struct {
 		name   string
@@ -70,11 +73,19 @@ func TestSelfSatisfySkipReasonEligibilityMatrix(t *testing.T) {
 			f.CreatedAt = old
 			f.HeadPushedAt = now.Add(-time.Minute)
 		}, want: "head-soaking"},
-		{name: "conflicting", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "dirty" }, want: "not-clean"},
-		{name: "blocked", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "blocked" }, want: "not-clean"},
-		{name: "behind", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "behind" }, want: "not-clean"},
-		{name: "unstable", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "unstable" }, want: "not-clean"},
-		{name: "unknown on the fresh read", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "" }, want: "not-clean"},
+		{name: "blocked is the missing-label state, not a conflict", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "blocked" }, want: ""},
+		{name: "unstable is Tide pending, not a conflict", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "unstable" }, want: ""},
+		{name: "conflicting", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "dirty" }, want: "not-mergeable"},
+		{name: "behind", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "behind" }, want: "not-mergeable"},
+		{name: "unknown on the fresh read", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "unknown" }, want: "not-mergeable"},
+		{name: "mergeable false", mutate: func(f *selfSatisfyFacts) { f.Mergeable = boolPtr(false) }, want: "not-mergeable"},
+		{name: "mergeable absent on the fresh read", mutate: func(f *selfSatisfyFacts) { f.Mergeable = nil }, want: "not-mergeable"},
+		{name: "other state on the fresh read", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "has_hooks" }, want: "not-mergeable"},
+		{name: "list payload without mergeable state is rechecked later", mutate: func(f *selfSatisfyFacts) {
+			f.MergeableState = ""
+			f.Mergeable = nil
+			f.RequireMergeable = false
+		}, want: ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,20 +140,21 @@ func (t *selfSatisfyTransport) AddLabels(_ context.Context, repo string, number 
 }
 
 type selfSatisfyPRSpec struct {
-	Number      int
-	State       string
-	Draft       bool
-	BaseRef     string
-	BaseBranch  string
-	Labels      []string
-	Head        string
-	Author      string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	Mergeable   string
-	Files       []string
-	CheckStatus string
-	CheckConc   string
+	Number        int
+	State         string
+	Draft         bool
+	BaseRef       string
+	BaseBranch    string
+	Labels        []string
+	Head          string
+	Author        string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	Mergeable     string
+	MergeableBool *bool
+	Files         []string
+	CheckStatus   string
+	CheckConc     string
 }
 
 func (s selfSatisfyPRSpec) head() string {
@@ -165,6 +177,10 @@ func (s selfSatisfyPRSpec) listJSON() map[string]any {
 	for _, l := range s.Labels {
 		labels = append(labels, map[string]string{"name": l})
 	}
+	mergeable := true
+	if s.MergeableBool != nil {
+		mergeable = *s.MergeableBool
+	}
 	return map[string]any{
 		"number":          s.Number,
 		"state":           state,
@@ -175,6 +191,7 @@ func (s selfSatisfyPRSpec) listJSON() map[string]any {
 		"labels":          labels,
 		"created_at":      s.CreatedAt,
 		"updated_at":      s.UpdatedAt,
+		"mergeable":       mergeable,
 		"mergeable_state": s.Mergeable,
 	}
 }
@@ -353,6 +370,41 @@ func TestSelfSatisfyPassAppliesExactLabels(t *testing.T) {
 	}
 	if len(*events) != 1 || (*events)[0].HeadSHA != "head7" || (*events)[0].Repo != "acme/widget" {
 		t.Fatalf("audit events = %+v, want one naming acme/widget#7 head7", *events)
+	}
+}
+
+// A green PR on a protected Prow branch reads `blocked` while it waits for
+// lgtm/approved and `unstable` while only Tide is pending; neither is a
+// conflict. The mergeable boolean is the conflict test.
+func TestSelfSatisfyPassMergeabilityStates(t *testing.T) {
+	tests := []struct {
+		name      string
+		state     string
+		mergeable *bool
+		wantCalls int
+	}{
+		{name: "clean", state: "clean", wantCalls: 1},
+		{name: "blocked waiting on labels", state: "blocked", wantCalls: 1},
+		{name: "unstable waiting on Tide", state: "unstable", wantCalls: 1},
+		{name: "dirty", state: "dirty", wantCalls: 0},
+		{name: "behind", state: "behind", wantCalls: 0},
+		{name: "unknown", state: "unknown", wantCalls: 0},
+		{name: "mergeable false", state: "blocked", mergeable: boolPtr(false), wantCalls: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+				Number: 7, Labels: []string{"author/hive"}, Mergeable: tc.state, MergeableBool: tc.mergeable,
+			}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+			if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+				t.Fatalf("pass error = %v", err)
+			}
+			transport.mu.Lock()
+			defer transport.mu.Unlock()
+			if len(transport.calls) != tc.wantCalls {
+				t.Fatalf("label writes = %d, want %d (state=%q mergeable=%v)", len(transport.calls), tc.wantCalls, tc.state, tc.mergeable)
+			}
+		})
 	}
 }
 

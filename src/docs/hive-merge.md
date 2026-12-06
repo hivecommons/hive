@@ -884,8 +884,10 @@ A PR is labelled only when all of these hold:
 
 - it is open, not draft, and its base is the repository's default branch (v5
   on hivecommons/hive);
-- GitHub reports it `mergeable_state: clean` (not dirty, blocked, behind or
-  unstable);
+- GitHub reports it conflict-free: `mergeable: true` and not
+  `mergeable_state: dirty`, `behind` or `unknown`. A green protected-branch PR
+  waiting on `lgtm`/`approved` reads `blocked`, and one waiting only on Tide
+  reads `unstable`; both are eligible once the required checks are green.
 - every required check on the current head is success/skipped/neutral, using
   the same required-check source as the merge lanes (`tide` itself is ignored);
 - it carries neither `lgtm` nor `approved` yet, and this head has not already

@@ -12,9 +12,10 @@ package automerge
 // same account pushed, so the labels cannot be relayed as comments; they have
 // to be applied through the API.
 //
-// This pass does exactly one write: on a PR that is already green, clean and
-// eligible it adds `lgtm` and `approved` through the normal label-write path.
-// It NEVER merges — Tide does, with its own presubmits and merge commit. The
+// This pass does exactly one write: on a PR that is already green, conflict
+// free and eligible it adds `lgtm` and `approved` through the normal
+// label-write path. It NEVER merges — Tide does, with its own presubmits and
+// merge commit. The
 // PR must be the hive's own (`author/hive`) or a trusted author's
 // (`role/trusted`); contributor and newcomer PRs keep waiting for a human
 // review. A soak (governor.merge_gate_self_satisfy_soak) and a per-pass cap
@@ -104,9 +105,15 @@ type selfSatisfyFacts struct {
 	LastAppliedHead string
 	HeadSHA         string
 	MergeableState  string
-	// RequireClean is set on the fresh-read decision, where GitHub has
-	// computed mergeability: only `clean` is eligible, never unknown.
-	RequireClean bool
+	// Mergeable is GitHub's mergeable boolean: true means no conflicts.
+	// The conflict test is this boolean, not mergeable_state == "clean":
+	// on a protected Prow branch a green PR missing lgtm/approved reads
+	// `blocked`, and one waiting only on Tide reads `unstable`.
+	Mergeable *bool
+	// RequireMergeable is set on the fresh-read decision, where GitHub has
+	// computed mergeability: the boolean must be true and the state must be
+	// one of clean/unstable/blocked.
+	RequireMergeable bool
 }
 
 // selfSatisfyAuthorEligible reports whether the PR is the hive's own or a
@@ -178,11 +185,26 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	if !f.HeadPushedAt.IsZero() && f.Now.Sub(f.HeadPushedAt) < soak {
 		return "head-soaking"
 	}
-	if state := strings.ToLower(strings.TrimSpace(f.MergeableState)); state != "" && state != "clean" {
-		return "not-clean"
+	// A green protected-branch PR missing lgtm/approved is `blocked`; one
+	// waiting only on Tide is `unstable`. Neither is a conflict, so the
+	// conflict test is the mergeable boolean plus the states GitHub uses for
+	// "cannot merge as-is" (dirty/behind/unknown).
+	if f.Mergeable != nil && !*f.Mergeable {
+		return "not-mergeable"
 	}
-	if f.RequireClean && !strings.EqualFold(strings.TrimSpace(f.MergeableState), "clean") {
-		return "not-clean"
+	switch state := strings.ToLower(strings.TrimSpace(f.MergeableState)); state {
+	case "dirty", "behind", "unknown":
+		return "not-mergeable"
+	}
+	if f.RequireMergeable {
+		if f.Mergeable == nil || !*f.Mergeable {
+			return "not-mergeable"
+		}
+		switch strings.ToLower(strings.TrimSpace(f.MergeableState)) {
+		case "clean", "unstable", "blocked":
+		default:
+			return "not-mergeable"
+		}
 	}
 	return ""
 }
@@ -335,19 +357,20 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				continue
 			}
 			facts := selfSatisfyFacts{
-				State:           pr.GetState(),
-				Draft:           pr.GetDraft(),
-				BaseRef:         pr.GetBase().GetRef(),
-				DefaultBranch:   pr.GetBase().GetRepo().GetDefaultBranch(),
-				Labels:          labelNames(pr.Labels),
-				CreatedAt:       pr.GetCreatedAt().Time,
-				HeadPushedAt:    c.headPushedAt(ctx, owner, repo, number, head, pr),
-				Now:             c.now(),
-				Soak:            policy.Soak,
-				HeadSHA:         head,
-				LastAppliedHead: c.selfSatisfyLastApplied(owner, repo, number),
-				MergeableState:  pr.GetMergeableState(),
-				RequireClean:    true,
+				State:            pr.GetState(),
+				Draft:            pr.GetDraft(),
+				BaseRef:          pr.GetBase().GetRef(),
+				DefaultBranch:    pr.GetBase().GetRepo().GetDefaultBranch(),
+				Labels:           labelNames(pr.Labels),
+				CreatedAt:        pr.GetCreatedAt().Time,
+				HeadPushedAt:     c.headPushedAt(ctx, owner, repo, number, head, pr),
+				Now:              c.now(),
+				Soak:             policy.Soak,
+				HeadSHA:          head,
+				LastAppliedHead:  c.selfSatisfyLastApplied(owner, repo, number),
+				MergeableState:   pr.GetMergeableState(),
+				Mergeable:        pr.Mergeable,
+				RequireMergeable: true,
 			}
 			if facts.DefaultBranch == "" {
 				result.Skipped++

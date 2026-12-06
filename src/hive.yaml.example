@@ -477,7 +477,8 @@ governor:
 
   # Prow merge-gate self-satisfaction (P0-1). On a Prow-managed repo Tide
   # merges only with `lgtm` + `approved`. After the soak this pass applies both
-  # labels to a green, clean, non-draft PR by author/hive or role/trusted, so a
+  # labels to a green, conflict-free, non-draft PR by author/hive or
+  # role/trusted, so a
   # human no longer has to. It never merges; Tide does. PRs carrying a hold,
   # needs-human, 045/085 decision, conflicts-with-open-pr or WIP label, and
   # ADOPTERS/llm-d PRs, are left alone.
