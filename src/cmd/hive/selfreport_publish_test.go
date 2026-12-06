@@ -502,9 +502,15 @@ func TestPublishWriteFailureBacksOffThenRetries(t *testing.T) {
 	res := &fleetreport.Result{Reports: []fleetreport.Report{runtimeReport(fp, fleetreport.ClassRestartStorm)}}
 
 	publishFleetReportsWith(context.Background(), logger, srv, res, deps)
-	o := srv.FleetReportState().Open[fp]
-	if calls != 1 || o.WriteAttempts != 1 || !o.WriteNextAttemptAt.Equal(now.Add(selfReportWriteBaseBackoff)) {
-		t.Fatalf("first failure: calls=%d state=%#v", calls, o)
+	st := srv.FleetReportState()
+	retry := st.WriteRetries[fp]
+	if calls != 1 || retry.Attempts != 1 || !retry.NextAttemptAt.Equal(now.Add(selfReportWriteBaseBackoff)) {
+		t.Fatalf("first failure: calls=%d retry=%#v", calls, retry)
+	}
+	// Pacing is not an issue record: a failed write must not create an Open
+	// entry (it looked like "recorded as posted" to the publish contract).
+	if _, ok := st.Open[fp]; ok {
+		t.Fatalf("failed write created an open-issue entry: %#v", st.Open[fp])
 	}
 	// A cycle inside the backoff must not touch the writer or warn again.
 	publishFleetReportsWith(context.Background(), logger, srv, res, deps)
@@ -515,18 +521,22 @@ func TestPublishWriteFailureBacksOffThenRetries(t *testing.T) {
 		t.Fatalf("warns = %d, want 1 (warn once per fingerprint/error):\n%s", n, buf.String())
 	}
 	// Once the backoff expires the retry runs and doubles the wait.
-	now = o.WriteNextAttemptAt
+	now = retry.NextAttemptAt
 	publishFleetReportsWith(context.Background(), logger, srv, res, deps)
-	o = srv.FleetReportState().Open[fp]
-	if calls != 2 || o.WriteAttempts != 2 || !o.WriteNextAttemptAt.Equal(now.Add(2*selfReportWriteBaseBackoff)) {
-		t.Fatalf("second failure: calls=%d state=%#v", calls, o)
+	st = srv.FleetReportState()
+	retry = st.WriteRetries[fp]
+	if calls != 2 || retry.Attempts != 2 || !retry.NextAttemptAt.Equal(now.Add(2*selfReportWriteBaseBackoff)) {
+		t.Fatalf("second failure: calls=%d retry=%#v", calls, retry)
 	}
-	// The third attempt succeeds and clears the pacing.
-	now = o.WriteNextAttemptAt
+	// The third attempt succeeds, records the issue and clears the pacing.
+	now = retry.NextAttemptAt
 	publishFleetReportsWith(context.Background(), logger, srv, res, deps)
-	o = srv.FleetReportState().Open[fp]
-	if calls != 3 || o.Number != 91 || o.WriteAttempts != 0 || !o.WriteNextAttemptAt.IsZero() {
-		t.Fatalf("recovery not recorded: calls=%d state=%#v", calls, o)
+	st = srv.FleetReportState()
+	if calls != 3 || st.Open[fp].Number != 91 {
+		t.Fatalf("recovery not recorded: calls=%d state=%#v", calls, st.Open[fp])
+	}
+	if _, ok := st.WriteRetries[fp]; ok {
+		t.Fatalf("success did not clear the retry pacing: %#v", st.WriteRetries[fp])
 	}
 }
 

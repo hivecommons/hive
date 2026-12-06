@@ -271,9 +271,9 @@ func publishFleetReportsWith(ctx context.Context, logger *slog.Logger, dashSrv *
 		if isObservation && open.Recovered {
 			open = fleetreport.OpenIssue{}
 		}
-		if !open.WriteNextAttemptAt.IsZero() && now.Before(open.WriteNextAttemptAt) {
-			// The last write failed transiently; wait out its backoff. The
-			// report stays in the tracker, so the retry carries it again.
+		if retry, ok := state.WriteRetries[report.Fingerprint]; ok && !retry.NextAttemptAt.IsZero() && now.Before(retry.NextAttemptAt) {
+			// The last write failed; wait out its backoff. The report stays
+			// in the tracker, so the retry carries it again.
 			continue
 		}
 		if fleetreport.ClosedSuppressed(open, now, deps.limits) {
@@ -378,7 +378,7 @@ func publishFleetReportsWith(ctx context.Context, logger *slog.Logger, dashSrv *
 			}
 		}
 		if err != nil {
-			recordSelfReportWriteFailure(logger, dashSrv, report, open, err, now)
+			recordSelfReportWriteFailure(logger, dashSrv, report, err, now)
 			continue
 		}
 		clearSelfReportFailure(selfReportWriteFailedMsg, report.Fingerprint)
@@ -387,7 +387,7 @@ func publishFleetReportsWith(ctx context.Context, logger *slog.Logger, dashSrv *
 			dashSrv.UpdateFleetReportState(func(st *fleetreport.State) {
 				o := st.Open[report.Fingerprint]
 				o.Number, o.URL, o.ClosedAt, o.ClosedObservedAt = write.Number, write.URL, write.ClosedAt, now.UTC()
-				o.WriteAttempts, o.WriteNextAttemptAt = 0, time.Time{}
+				delete(st.WriteRetries, report.Fingerprint)
 				st.Open[report.Fingerprint] = o
 			})
 			continue
@@ -406,7 +406,7 @@ func publishFleetReportsWith(ctx context.Context, logger *slog.Logger, dashSrv *
 			o.Class, o.Trigger, o.Deferred = report.Class, report.Trigger, ""
 			o.RollupOf = report.RollupOf
 			o.ClearedAttempts, o.ClearedNextAttemptAt, o.ClearedNotifyFailed = 0, time.Time{}, ""
-			o.WriteAttempts, o.WriteNextAttemptAt = 0, time.Time{}
+			delete(st.WriteRetries, report.Fingerprint)
 			if len(report.Evidence) > 0 {
 				o.Component = report.Evidence[0].Component
 			}
@@ -612,10 +612,11 @@ const (
 // recordSelfReportWriteFailure persists a failed upstream write and schedules
 // the fingerprint's next attempt with exponential backoff (#21807). Unlike a
 // cleared comment this never gives up: the report is still a real signal and
-// the tracker keeps carrying it. The attempt count is reset by the success
-// path.
-func recordSelfReportWriteFailure(logger *slog.Logger, dashSrv *dashboard.Server, report fleetreport.Report, open fleetreport.OpenIssue, err error, now time.Time) {
-	attempts := open.WriteAttempts + 1
+// the tracker keeps carrying it. The retry state lives in State.WriteRetries,
+// NOT in Open, so a failed write does not look like an issue this hive has
+// posted; the success path deletes the entry.
+func recordSelfReportWriteFailure(logger *slog.Logger, dashSrv *dashboard.Server, report fleetreport.Report, err error, now time.Time) {
+	attempts := dashSrv.FleetReportState().WriteRetries[report.Fingerprint].Attempts + 1
 	shift := attempts - 1
 	if shift > selfReportWriteMaxShift {
 		shift = selfReportWriteMaxShift
@@ -626,9 +627,7 @@ func recordSelfReportWriteFailure(logger *slog.Logger, dashSrv *dashboard.Server
 	}
 	next := now.Add(backoff).UTC()
 	dashSrv.UpdateFleetReportState(func(st *fleetreport.State) {
-		o := st.Open[report.Fingerprint]
-		o.WriteAttempts, o.WriteNextAttemptAt = attempts, next
-		st.Open[report.Fingerprint] = o
+		st.WriteRetries[report.Fingerprint] = fleetreport.WriteRetry{Attempts: attempts, NextAttemptAt: next}
 	})
 	logSelfReportFailure(logger, selfReportWriteFailedMsg, report.Fingerprint, err,
 		"class", report.Class, "attempt", attempts, "next_attempt", next)

@@ -148,6 +148,18 @@ type State struct {
 	Open     map[string]OpenIssue      `json:"open,omitempty"`
 	// Filings records NEW issue creations (for the daily cap / min gap).
 	Filings []time.Time `json:"filings,omitempty"`
+	// WriteRetries paces the retry of a failed upstream write per
+	// fingerprint. It is deliberately separate from Open: a failed write
+	// must not look like an issue this hive has posted (#21807).
+	WriteRetries map[string]WriteRetry `json:"write_retries,omitempty"`
+}
+
+// WriteRetry is the backoff state for one fingerprint whose upstream write
+// failed (#21807). A report is never given up: the backoff is capped and the
+// attempt repeats until it succeeds, which deletes the entry.
+type WriteRetry struct {
+	Attempts      int       `json:"attempts,omitempty"`
+	NextAttemptAt time.Time `json:"next_attempt_at,omitempty"`
 }
 
 type CriterionState struct {
@@ -193,14 +205,6 @@ type OpenIssue struct {
 	ClearedAttempts      int       `json:"cleared_attempts,omitempty"`
 	ClearedNextAttemptAt time.Time `json:"cleared_next_attempt_at,omitempty"`
 	ClearedNotifyFailed  string    `json:"cleared_notify_failed,omitempty"`
-	// WriteAttempts / WriteNextAttemptAt pace retries of the report's own
-	// upstream write (create/join/comment, or the hub relay) after a
-	// transient failure, so a brief hub or GitHub outage backs off instead
-	// of re-attempting every pending report on every governor cycle
-	// (#21807). A report is never given up: the backoff is capped and the
-	// attempt repeats until it succeeds.
-	WriteAttempts      int       `json:"write_attempts,omitempty"`
-	WriteNextAttemptAt time.Time `json:"write_next_attempt_at,omitempty"`
 }
 
 type Report struct {

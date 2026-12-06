@@ -252,14 +252,19 @@ func TestSelfReportUpstreamWriteFailureFeedClass(t *testing.T) {
 				}
 				return
 			}
-			if len(*seen) != 1 {
-				t.Fatalf("observations = %+v, want one class observation", *seen)
+			// Every record is observed; they all carry the one class and the
+			// one message key, so the tracker counts them as a single
+			// condition instead of merging unrelated report fingerprints.
+			if len(*seen) != 6 {
+				t.Fatalf("observations = %d, want one per record (6)", len(*seen))
 			}
-			if got := (*seen)[0].class; got != tc.class {
-				t.Fatalf("class = %q, want %q (never unclassified_error_repeated)", got, tc.class)
-			}
-			if (*seen)[0].class == fleetreport.ClassUnclassifiedRepeated {
-				t.Fatal("delivery failure still filed as unclassified_error_repeated")
+			for _, o := range *seen {
+				if o.class != tc.class {
+					t.Fatalf("class = %q, want %q (never unclassified_error_repeated)", o.class, tc.class)
+				}
+				if o.key != fleetreport.NormalizeMessage(selfReportWriteFailedMessage) {
+					t.Fatalf("key = %q, want the message key", o.key)
+				}
 			}
 		})
 	}
