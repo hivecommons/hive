@@ -1799,15 +1799,16 @@ jobs:
     - name: Report coverage not required for this diff
       if: ${{ needs.tests-required-context-scope.result == 'success' && needs.tests-required-context-scope.outputs.run-tests != 'true' }}
       run: echo "No v2 coverage paths changed; reporting required coverage context success."
-    - name: Fail if scope failed or a required test shard did not complete
-      if: ${{ needs.tests-required-context-scope.result != 'success' || (needs.tests-required-context-scope.outputs.run-tests == 'true' && (needs.tests-test-hub.result != 'success' || needs.tests-test-sliced.result != 'success' || needs.tests-test-agent.result != 'success' || needs.tests-test-rest.result != 'success')) }}
-      run: |
-        if [ "${{ needs.tests-required-context-scope.result }}" != success ]; then
-          echo "::error::required-context-scope failed; refusing to report coverage success without a diff verdict"
-          exit 1
-        fi
-        echo "::error::Coverage requires successful test shards (hub=${{ needs.tests-test-hub.result }}, sliced=${{ needs.tests-test-sliced.result }}, agent=${{ needs.tests-test-agent.result }}, rest=${{ needs.tests-test-rest.result }})"
-        exit 1
+    - name: Classify test shard results before scoring
+      id: shard-check
+      if: ${{ needs.tests-required-context-scope.result != 'success' || needs.tests-required-context-scope.outputs.run-tests == 'true' }}
+      env:
+        SCOPE_RESULT: ${{ needs.tests-required-context-scope.result }}
+        TEST_HUB_RESULT: ${{ needs.tests-test-hub.result }}
+        TEST_SLICED_RESULT: ${{ needs.tests-test-sliced.result }}
+        TEST_AGENT_RESULT: ${{ needs.tests-test-agent.result }}
+        TEST_REST_RESULT: ${{ needs.tests-test-rest.result }}
+      run: "set -euo pipefail\n\nif [ \"${SCOPE_RESULT:-}\" != success ]; then\n  echo \"::error::required-context-scope failed; refusing to report coverage success without a diff verdict\"\n  exit 1\nfi\n\n# Shards that emit a coverage profile. `test-dashboard-shuffle` emits\n# none, so it is not required to score coverage \u2014 the `test` aggregate\n# still fail-closes on it.\nnames=(test-hub test-sliced test-agent test-rest)\nresults=(\n  \"${TEST_HUB_RESULT:-}\"\n  \"${TEST_SLICED_RESULT:-}\"\n  \"${TEST_AGENT_RESULT:-}\"\n  \"${TEST_REST_RESULT:-}\"\n)\n\nfailures=()\nskipped=()\ncancelled=()\nunknown=()\nfor i in \"${!names[@]}\"; do\n  printf '%-15s %s\\n' \"${names[$i]}:\" \"${results[$i]:-<missing>}\"\n  case \"${results[$i]:-}\" in\n    success) ;;\n    failure) failures+=(\"${names[$i]}\") ;;\n    skipped) skipped+=(\"${names[$i]}\") ;;\n    cancelled) cancelled+=(\"${names[$i]}\") ;;\n    *) unknown+=(\"${names[$i]}=${results[$i]:-<missing>}\") ;;\n  esac\ndone\n\njoin_by_comma() {\n  local IFS=', '\n  echo \"$*\"\n}\n\nif [ \"${#failures[@]}\" -gt 0 ] || [ \"${#skipped[@]}\" -gt 0 ] || [ \"${#unknown[@]}\" -gt 0 ]; then\n  if [ \"${#failures[@]}\" -gt 0 ]; then\n    echo \"::error::Failing shard(s): $(join_by_comma \"${failures[@]}\"). Coverage cannot be scored until every test shard passes; fix the failing test, not the coverage floor.\"\n  fi\n  if [ \"${#skipped[@]}\" -gt 0 ]; then\n    echo \"::error::Skipped shard(s): $(join_by_comma \"${skipped[@]}\"). A skipped shard means tests may not have run, so coverage cannot be scored.\"\n  fi\n  if [ \"${#unknown[@]}\" -gt 0 ]; then\n    echo \"::error::Unknown shard result(s): $(join_by_comma \"${unknown[@]}\").\"\n  fi\n  if [ \"${#cancelled[@]}\" -gt 0 ]; then\n    echo \"Cancelled shard(s) were also present: $(join_by_comma \"${cancelled[@]}\"). They do not mask the failed, skipped, or unknown result above.\"\n  fi\n  if [ -n \"${GITHUB_STEP_SUMMARY:-}\" ]; then\n    {\n      echo \"## Coverage gate: shards did not complete\"\n      echo \"\"\n      echo \"Coverage was not scored. This is a test-shard problem, not a coverage shortfall; the per-package floor was never evaluated.\"\n    } >> \"$GITHUB_STEP_SUMMARY\"\n  fi\n  exit 1\nfi\n\n# `tests/skip-coverage-on-cancelled` \u2014 generate-integration-ci.py\n# appends a hard failure to this branch for candidate CI, where every\n# shard must complete (see the `test` job's candidate override).\nif [ \"${#failures[@]}\" -eq 0 ] && [ \"${#skipped[@]}\" -eq 0 ] && [ \"${#unknown[@]}\" -eq 0 ] && [ \"${#cancelled[@]}\" -gt 0 ]; then\n  echo \"::error::Candidate coverage shards must all complete\"; exit 1\n  message=\"Coverage not scored: shard(s) did not complete: $(join_by_comma \"${cancelled[@]}\"). No test failure was observed, so this is an infrastructure cancellation (for example a superseded PR run), not a coverage shortfall. This run is not complete coverage evidence.\"\n  echo \"::warning title=Infrastructure cancellation::$message\"\n  echo \"skip_scoring=true\" >> \"$GITHUB_OUTPUT\"\n  if [ -n \"${GITHUB_STEP_SUMMARY:-}\" ]; then\n    {\n      echo \"## Coverage gate: not scored\"\n      echo \"\"\n      echo \"\u26A0\uFE0F $message\"\n    } >> \"$GITHUB_STEP_SUMMARY\"\n  fi\n  exit 0\nfi\n\necho \"All coverage-producing shards succeeded.\"\n"
     - name: Decide what coverage to score
       id: cov-scope
       if: ${{ needs.tests-required-context-scope.outputs.run-tests == 'true' }}
@@ -1823,22 +1824,22 @@ jobs:
           echo "score=true" >> "$GITHUB_OUTPUT"
         fi
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      if: ${{ steps.cov-scope.outputs.score == 'true' }}
+      if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
       with:
         persist-credentials: false
     - name: Warm shared Go tool cache (serialize the cold-cache population)
-      if: ${{ steps.cov-scope.outputs.score == 'true' }}
+      if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: ${{ steps.cov-scope.outputs.score == 'true' }}
+      if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
       with:
         cache: false
         go-version-file: src/go.mod
     - name: Download Go modules (retry transient proxy resets)
-      if: ${{ steps.cov-scope.outputs.score == 'true' }}
+      if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
       uses: ./.github/actions/go-mod-download-retry
     - name: List packages present in checkout
-      if: ${{ steps.cov-scope.outputs.score == 'true' }}
+      if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
       working-directory: src
       env:
         SELECTION: ${{ needs.tests-list-packages.outputs.selection }}
@@ -1862,14 +1863,14 @@ jobs:
             | { grep . || true; } | LC_ALL=C sort -u > ../no-test-pkgs.txt
         fi
     - name: Download shard coverage artifacts
-      if: ${{ steps.cov-scope.outputs.score == 'true' }}
+      if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         pattern: test-shard-*
         path: shards
         merge-multiple: true
     - name: Check per-package coverage
-      if: ${{ steps.cov-scope.outputs.score == 'true' }}
+      if: ${{ steps.cov-scope.outputs.score == 'true' && steps.shard-check.outputs.skip_scoring != 'true' }}
       working-directory: shards
       env:
         SELECTION: ${{ needs.tests-list-packages.outputs.selection }}
