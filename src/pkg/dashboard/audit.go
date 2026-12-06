@@ -127,6 +127,8 @@ var auditSensitiveActions = map[string]bool{
 	"finding_publication_refused":           true,
 	"gh_auth_logout":                        true,
 	"gh_auth_start":                         true,
+	"governor_boost_started":                true,
+	"governor_boost_stopped":                true,
 	"github_link_refused":                   true,
 	"github_link_revoked":                   true,
 	"github_link_session":                   true,

@@ -3722,7 +3722,9 @@ func attachReviewLinksForDashboard(payload *dashboard.StatusPayload, logger *slo
 // callback, and starts the installation-discovery, banner self-heal and
 // inception watcher loops.
 func (b *boot) bootDashboardAPI() {
-	b.gov.SetBoostObserver(func(*governor.BoostState) {
+	b.gov.SetBoostUsageGauge(b.boostUsageGauge)
+	b.gov.SetBoostObserver(func(ev governor.BoostEvent) {
+		b.dashSrv.AuditBoostEvent(ev)
 		persistState(b.agentMgr, b.gov, b.cfg, spokeStatePath, b.logger, b.dashSrv, b.wd)
 		select {
 		case b.reviewWake <- struct{}{}:

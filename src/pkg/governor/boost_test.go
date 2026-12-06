@@ -29,23 +29,23 @@ func TestBoostReplicasExpiresWithoutChangingConfig(t *testing.T) {
 	}
 	g := New(cfg, agents, slog.Default())
 	g.now = func() time.Time { return now }
-	g.Evaluate(0, 0, 0, 0)
+	g.Evaluate(1, 0, 0, 0)
 	g.RecordKick("scanner")
 	g.RecordKick("scanner-2")
 	g.RecordKick("reviewer")
 	for _, name := range []string{"scanner", "scanner-2", "reviewer"} {
 		g.RecordKickOutcome(name, KickOutcomeEnded, "done", now, now)
 	}
-	boost, err := g.StartBoost(2*time.Hour, []string{"scanner"}, false)
+	boost, err := g.StartBoost(2*time.Hour, []string{"scanner"}, false, "tester")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !boost.ExpiresAt.Equal(now.Add(2 * time.Hour)) {
 		t.Fatalf("expiry = %v", boost.ExpiresAt)
 	}
-	g.Evaluate(0, 0, 0, 0)
+	g.Evaluate(1, 0, 0, 0)
 	now = now.Add(2 * time.Minute)
-	due := g.Evaluate(0, 0, 0, 0)
+	due := g.Evaluate(1, 0, 0, 0)
 	for _, name := range []string{"scanner", "scanner-2"} {
 		found := false
 		for _, got := range due {
@@ -63,11 +63,11 @@ func TestBoostReplicasExpiresWithoutChangingConfig(t *testing.T) {
 		}
 	}
 	now = boost.ExpiresAt
-	g.Evaluate(0, 0, 0, 0)
+	g.Evaluate(1, 0, 0, 0)
 	if g.GetState().Boost != nil {
 		t.Fatal("boost remains active at expiry")
 	}
-	for _, name := range g.Evaluate(0, 0, 0, 0) {
+	for _, name := range g.Evaluate(1, 0, 0, 0) {
 		if name == "scanner" || name == "scanner-2" {
 			t.Errorf("replica %s remains continuous after expiry", name)
 		}
@@ -92,13 +92,13 @@ func TestBoostDurationBoundsAndRestart(t *testing.T) {
 		return g
 	}
 	for _, duration := range []time.Duration{time.Hour - time.Nanosecond, 72*time.Hour + time.Nanosecond, -time.Hour} {
-		if _, err := makeGovernor().StartBoost(duration, nil, false); err == nil {
+		if _, err := makeGovernor().StartBoost(duration, nil, false, "tester"); err == nil {
 			t.Errorf("duration %v accepted", duration)
 		}
 	}
 	for _, duration := range []time.Duration{0, time.Hour, 72 * time.Hour} {
 		g := makeGovernor()
-		state, err := g.StartBoost(duration, nil, false)
+		state, err := g.StartBoost(duration, nil, false, "tester")
 		if err != nil {
 			t.Fatalf("duration %v: %v", duration, err)
 		}
@@ -111,7 +111,7 @@ func TestBoostDurationBoundsAndRestart(t *testing.T) {
 		}
 	}
 	g := makeGovernor()
-	state, err := g.StartBoost(2*time.Hour, []string{"scanner"}, false)
+	state, err := g.StartBoost(2*time.Hour, []string{"scanner"}, false, "tester")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestBoostDurationBoundsAndRestart(t *testing.T) {
 		t.Fatalf("restored boost = %+v, want expiry %v", got, state.ExpiresAt)
 	}
 	now = state.ExpiresAt
-	restarted.Evaluate(0, 0, 0, 0)
+	restarted.Evaluate(1, 0, 0, 0)
 	if restarted.GetState().Boost != nil {
 		t.Fatal("restored boost did not expire")
 	}
