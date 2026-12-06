@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // hivecommons/hive#21713: contributor containers have no hive-open-pr, so the
@@ -31,7 +33,7 @@ func TestRoleKickPromptPrecedenceOmitsInPodPRTool(t *testing.T) {
 		t.Fatalf("in-pod kick lost its precedence wording: %q", got)
 	}
 
-	got := hub.roleKickPrompt("scanner")
+	got := hub.roleKickPrompt("scanner", ghpkg.Issue{})
 	if strings.Contains(got, "hive-open-pr") {
 		t.Errorf("contributor role prompt still names hive-open-pr: %q", got)
 	}
@@ -64,7 +66,7 @@ func TestRoleKickPromptGHAuthOmitsInPodPRTool(t *testing.T) {
 		t.Fatalf("in-pod kick has no PR-opening bullet, so this test proves nothing: %q", got)
 	}
 
-	got := hub.roleKickPrompt("scanner")
+	got := hub.roleKickPrompt("scanner", ghpkg.Issue{})
 	if strings.Contains(got, "hive-open-pr") {
 		t.Errorf("contributor role prompt still names hive-open-pr: %q", got)
 	}
