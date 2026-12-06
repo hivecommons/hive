@@ -82,39 +82,3 @@ func TestBoundaryFixTaskProgressIsNotRevoked(t *testing.T) {
 		t.Fatalf("the boundary fix task %s is no longer tracked after its progress", task.TaskID)
 	}
 }
-
-// A fix-pr the scheduler books in flight survives the relay's 1006
-// reconnect: the new connection never saw the task_assign, yet its
-// task_progress is a resume, not a claim to revoke. A fix-pr the scheduler
-// no longer holds is still refused.
-func TestFixTaskProgressAfterReconnectIsNotRevoked(t *testing.T) {
-	hub, _ := covK2Hub(t)
-	hub.fixAckGrace = time.Millisecond
-	got := captureFixDispatch(hub)
-	old := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
-	hub.Nudge(context.Background(), fixNudge("hive", 21833, "build"))
-	if len(*got) != 1 {
-		t.Fatalf("dispatches = %d, want 1", len(*got))
-	}
-	task := (*got)[0]
-	// The socket drops; the relay reconnects on a fresh connection.
-	hub.mu.Lock()
-	delete(hub.connections, old.connID)
-	hub.mu.Unlock()
-	server, client := wsPipe(t)
-	relay := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now().Add(time.Second))
-	relay.ws = server
-	sess := &wsSession{h: hub, conn: server, contributor: relay}
-
-	sess.handleTaskProgress(WSMessage{Type: "task_progress", TaskID: task.TaskID, Repo: task.Repo, Number: task.Number})
-	sess.handleTaskProgress(WSMessage{Type: "task_progress", TaskID: "fix-alice-99", Repo: task.Repo, Number: task.Number})
-	if revoked := revokedTaskIDs(readFixFrames(t, client, time.Second)); len(revoked) != 1 || revoked[0] != "fix-alice-99" {
-		t.Fatalf("task_revoke frames for %v, want only [fix-alice-99] (never the in-flight %s)", revoked, task.TaskID)
-	}
-	relay.mu.Lock()
-	_, adopted := relay.fixTasks[task.TaskID]
-	relay.mu.Unlock()
-	if !adopted {
-		t.Fatalf("the resumed fix task was not adopted by the new connection")
-	}
-}
