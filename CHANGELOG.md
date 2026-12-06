@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v6.90.1)
+
+### Fixed
+
+- A trusted merger's `/hive approve` reply to a requires_human reviewer verdict on the current head now clears the self-authored review gate and moves the PR off `stage/085-needs-decision`, the same as a GitHub Approve review on that head ([#21785](https://github.com/hivecommons/hive/issues/21785)). The automerge sweep used to log "review verdict hold released by a person" and then hold the same head at `review-gate:requires-human`, with the stage route still reporting the decision as unanswered. The sweep now records the reply as the merger's approval of the head, which the review gate and the stage route both read, and the review gate also honours a recorded `/hive decision approve` on the head. A reply from someone who is not a trusted merger still releases the verdict hold only.
+
 ## 2026-12-06 (v6.90.0)
 
 ### Added
