@@ -1,1 +1,0 @@
-- Inception (spek) sessions can opt in to a hive-side publish action (`dashboard.sessions.publish`, off by default): `POST /api/sessions/{id}/publish` files the session's RFC issue and child issues in the session's own repository with the hive's credential, for the session's creator only, so sessions still never hold a credential (#21727).

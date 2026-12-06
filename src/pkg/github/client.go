@@ -165,6 +165,10 @@ type Client struct {
 	// per-issue opt-in markers activate the gate.
 	reporterConfirmationMu      sync.RWMutex
 	reporterConfirmationEnabled func() bool
+	// alreadyDoneLabel reads the configured
+	// hub.contribute_already_done_label; see SetAlreadyDoneLabelFunc.
+	alreadyDoneLabelMu sync.RWMutex
+	alreadyDoneLabel   func() string
 	// supersededAutoClosePolicy gates the hive-authored superseded PR
 	// auto-close (pr_superseded_hive_autoclose.go); nil means on.
 	supersededAutoCloseMu     sync.Mutex
@@ -4231,6 +4235,29 @@ func (c *Client) SetReporterConfirmationEnabledFunc(fn func() bool) {
 	c.reporterConfirmationMu.Lock()
 	defer c.reporterConfirmationMu.Unlock()
 	c.reporterConfirmationEnabled = fn
+}
+
+// SetAlreadyDoneLabelFunc installs a live read of the configured
+// already-done label (hub.contribute_already_done_label).
+func (c *Client) SetAlreadyDoneLabelFunc(fn func() string) {
+	if c == nil {
+		return
+	}
+	c.alreadyDoneLabelMu.Lock()
+	defer c.alreadyDoneLabelMu.Unlock()
+	c.alreadyDoneLabel = fn
+}
+
+func (c *Client) configuredAlreadyDoneLabel() string {
+	c.alreadyDoneLabelMu.RLock()
+	fn := c.alreadyDoneLabel
+	c.alreadyDoneLabelMu.RUnlock()
+	if fn != nil {
+		if label := strings.TrimSpace(fn()); label != "" {
+			return label
+		}
+	}
+	return AlreadyDoneLabel
 }
 
 func (c *Client) reporterConfirmationGateDefaultEnabled() bool {

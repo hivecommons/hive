@@ -36,11 +36,8 @@ func TestMeasureUsageSharedFSCountsDataTree(t *testing.T) {
 	}
 }
 
-// A dedicated network mount keeps the relabel wording; an own local mount does
-// only under Kubernetes.
+// Subdirectory mounts do not imply Kubernetes relabeling, unlike dedicated volumes.
 func TestRelabelWordingOnlyWhereRelevant(t *testing.T) {
-	oldK := inKubernetes
-	t.Cleanup(func() { inKubernetes = oldK })
 	root := t.TempDir()
 
 	stubStatfs(t, fsStat{UsedInodes: 1, Network: true})
@@ -49,13 +46,18 @@ func TestRelabelWordingOnlyWhereRelevant(t *testing.T) {
 		t.Fatalf("network mount should keep the relabel wording: %+v", u)
 	}
 	stubStatfs(t, fsStat{UsedInodes: 1})
-	inKubernetes = func() bool { return false }
-	if u, _ = MeasureUsage(root, 0, 0, testNow); u.RelabelApplies {
-		t.Fatalf("own mount off Kubernetes: %+v", u)
-	}
-	inKubernetes = func() bool { return true }
+	t.Setenv("KUBERNETES_SERVICE_HOST", "127.0.0.1")
 	if u, _ = MeasureUsage(root, 0, 0, testNow); !u.RelabelApplies {
-		t.Fatalf("own mount on Kubernetes: %+v", u)
+		t.Fatalf("dedicated local mount on Kubernetes: %+v", u)
+	}
+	stubStatfs(t, fsStat{UsedInodes: 1, Shared: true, SubdirMount: true})
+	if u, _ = MeasureUsage(root, 0, 0, testNow); u.RelabelApplies {
+		t.Fatalf("subdirectory mount on Kubernetes: %+v", u)
+	}
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	stubStatfs(t, fsStat{UsedInodes: 1})
+	if u, _ = MeasureUsage(root, 0, 0, testNow); u.RelabelApplies {
+		t.Fatalf("dedicated local mount outside Kubernetes: %+v", u)
 	}
 }
 
