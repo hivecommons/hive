@@ -1,1 +1,0 @@
-- Issue-link sweep summaries now identify whether a pause was caused by a GitHub search rate limit or DNS failure.
