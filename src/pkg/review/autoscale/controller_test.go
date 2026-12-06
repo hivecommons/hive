@@ -117,6 +117,57 @@ func TestScaleUpDecisionTable(t *testing.T) {
 	}
 }
 
+func TestBoostToMaxRespectsGuards(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*Observation)
+		reason string
+	}{
+		{"cpu", func(o *Observation) { o.Resources = Resources{Known: true, CPULimit: 8, CPUUsed: 7.5} }, GuardCPU},
+		{"memory", func(o *Observation) {
+			o.Resources = Resources{Known: true, CPULimit: 8, MemLimitSet: true, MemLimitMB: 4096, MemUsedMB: 3000}
+		}, GuardMemory},
+		{"saturated", func(o *Observation) { o.Reviewers[0].Saturated = true }, GuardSaturated},
+		{"budget", func(o *Observation) { o.ProviderBudgetExceeded = true }, GuardProviderBudget},
+		{"headroom", func(o *Observation) { o.ProviderHeadroomPct = 5 }, GuardProviderHeadroom},
+		{"parallel", func(o *Observation) { o.MaxParallelReviews = 1 }, GuardMaxParallelReviews},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := New(testCfg(), "reviewer")
+			o := obsAt(0, reviewers(1), 0)
+			o.BoostToMax = true
+			tc.mutate(&o)
+			if d := c.Observe(o); d.Action != ActionBlocked || d.Reason != tc.reason {
+				t.Fatalf("decision = %+v, want blocked by %s", d, tc.reason)
+			}
+		})
+	}
+}
+
+func TestBoostToMaxAndReturnToAutoscaling(t *testing.T) {
+	c := New(testCfg(), "reviewer")
+	boost := func(o *Observation) { o.BoostToMax = true }
+	if d := drive(c, 0, 1, reviewers(1), 0, boost); d.Action != ActionScaleUp || d.To != 2 {
+		t.Fatalf("first scale: %+v", d)
+	}
+	if d := drive(c, 1, 1, reviewers(2), 0, boost); d.Action != ActionBlocked || d.Reason != GuardCooldown {
+		t.Fatalf("cooldown: %+v", d)
+	}
+	if d := drive(c, 5, 1, reviewers(2), 0, boost); d.Action != ActionScaleUp || d.To != 3 {
+		t.Fatalf("second scale: %+v", d)
+	}
+	if d := drive(c, 10, 5, reviewers(3), 0, boost); d.Action != ActionHold || c.Draining("reviewer-3") {
+		t.Fatalf("maximum: %+v", d)
+	}
+	if d := drive(c, 15, 3, reviewers(3), 0, nil); d.Action != ActionDrain || d.Agent != "reviewer-3" {
+		t.Fatalf("after boost: %+v", d)
+	}
+	if d := drive(c, 18, 1, reviewers(3), 0, boost); d.Action != ActionUndrain || c.Draining("reviewer-3") {
+		t.Fatalf("boost undrain: %+v", d)
+	}
+}
+
 func TestCooldownBlocksSecondScaleUp(t *testing.T) {
 	c := New(testCfg(), "reviewer")
 	if d := drive(c, 0, 2, reviewers(1), 5, nil); d.Action != ActionScaleUp {

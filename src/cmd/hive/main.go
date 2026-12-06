@@ -2567,6 +2567,9 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 			b.gov.SetMode(governor.Mode(b.saved.GovernorMode))
 			b.logger.Info("governor mode restored", "mode", b.saved.GovernorMode)
 		}
+		if b.saved.Boost != nil {
+			b.gov.SeedBoost(b.saved.Boost)
+		}
 		if len(b.saved.LastKicks) > 0 {
 			b.gov.SeedLastKicks(b.saved.LastKicks)
 			b.logger.Info("governor last kicks restored", "agents", len(b.saved.LastKicks))
@@ -3718,7 +3721,16 @@ func attachReviewLinksForDashboard(payload *dashboard.StatusPayload, logger *slo
 // callbacks, publishes the GitHub App banner state, installs the Re-check
 // callback, and starts the installation-discovery, banner self-heal and
 // inception watcher loops.
-func (b *boot) bootDashboardAPI() { b.bootDashboardAPIWith(defaultBootDashboardAPIDeps()) }
+func (b *boot) bootDashboardAPI() {
+	b.gov.SetBoostObserver(func(*governor.BoostState) {
+		persistState(b.agentMgr, b.gov, b.cfg, spokeStatePath, b.logger, b.dashSrv, b.wd)
+		select {
+		case b.reviewWake <- struct{}{}:
+		default:
+		}
+	})
+	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps())
+}
 
 // bootDashboardAPIWith is bootDashboardAPI with its long-lived effects
 // injected; see bootDashboardAPIDeps.
@@ -7196,11 +7208,17 @@ func restartEventsFromSnapshot(events []snapshot.AgentRestartEvent) []crux.Resta
 // this var cannot race a goroutine still reading it.
 var persistPathsForRuntime = defaultPersistPaths
 
+// Serialize snapshots so an older concurrent save cannot overwrite a boost
+// change after its synchronous persistence has completed.
+var persistStateMu sync.Mutex
+
 func persistState(agentMgr crux.Runtime, gov *governor.Governor, cfg *config.Config, path string, logger *slog.Logger, dashSrv *dashboard.Server, wd *watchdog.Reconciler) {
 	persistStateWithPaths(agentMgr, gov, cfg, path, logger, dashSrv, wd, persistPathsForRuntime())
 }
 
 func persistStateWithPaths(agentMgr crux.Runtime, gov *governor.Governor, cfg *config.Config, path string, logger *slog.Logger, dashSrv *dashboard.Server, wd *watchdog.Reconciler, paths persistPaths) {
+	persistStateMu.Lock()
+	defer persistStateMu.Unlock()
 	statuses := agentMgr.AllStatuses()
 	agents := make(map[string]snapshot.AgentState, len(statuses))
 	for name, proc := range statuses {
@@ -7270,6 +7288,7 @@ func persistStateWithPaths(agentMgr crux.Runtime, gov *governor.Governor, cfg *c
 	state := &snapshot.PersistedState{
 		Agents:               agents,
 		GovernorMode:         string(govState.Mode),
+		Boost:                govState.Boost,
 		BudgetLimit:          budget.WeeklyLimit,
 		BudgetIgnored:        budget.IgnoredAgents,
 		BudgetIgnoreAll:      budget.IgnoreAll,

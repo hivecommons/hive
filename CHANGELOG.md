@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.455.2)
+
+### Fixed
+
+- An accepted `/hive approve` or `/hive decision` that sends a parked issue back to work now also removes `hive/already-done` (or the configured `hub.contribute_already_done_label`) and `hive/likely-done`, so the contributor queue offers the issue instead of skipping it. `hive/verified-open` is recorded when `hive/likely-done` comes off so it stays off, verification verdicts older than Hive's acceptance reply no longer close the issue, and label-driven repositories keep done labels a person added.
+- Fix data janitor file and byte accounting on bind-mounted `/data` subdirectories such as local-path volumes. Usage is counted from the mounted tree instead of the backing filesystem. On these mounts the byte guard is evaluated only if `data.janitor.capacity_bytes` or a CephFS quota is set. Per-agent Go and npm caches are cleaned only where the janitor can read the agent home; private (`0700`) homes are not cleaned.
+
+## 2026-12-06 (v5.455.1)
+
+### Fixed
+
+- An issue the hive files itself whose Summary "What I need from you" line asks a maintainer or owner to decide, confirm or accept now starts parked on the configured needs-decision label, as if `--needs-decision` had been passed, instead of entering the contributor queue first ([#21747](https://github.com/hivecommons/hive/issues/21747)).
+
 ## 2026-12-06 (v5.455.0)
 
 ### Added

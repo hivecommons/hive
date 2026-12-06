@@ -1,1 +1,0 @@
-- An issue the hive files itself whose Summary "What I need from you" line asks a maintainer or owner to decide, confirm or accept now starts parked on the configured needs-decision label, as if `--needs-decision` had been passed, instead of entering the contributor queue first ([#21747](https://github.com/hivecommons/hive/issues/21747)).
