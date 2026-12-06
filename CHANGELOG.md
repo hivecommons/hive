@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v6.88.4)
+
+### Fixed
+
+- A fork pull request at `stage/090-ready-for-human-merge` with a red required check no longer flips in and out of Your turn or lands in "No rule matched (hive bug)". The required-check run is now picked the same way whatever order GitHub lists the runs in, so a newer passing run of the same check from another branch cannot sometimes hide the PR's own red run, and the Overview card lists such a PR under its author with the failing check named (hivecommons/hive#21753).
+
 ## 2026-12-06 (v6.88.3)
 
 ### Fixed
