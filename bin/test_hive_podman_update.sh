@@ -1342,6 +1342,47 @@ touch -d '2 hours ago' "$REQ_DIR/restart.json"
 out="$(run_restart --rootless)"; rc=$?
 check "a stale restart request is archived unapplied" \
   '[ "$rc" = 78 ] && [ ! -s "$RESTART_LOG" ] && grep -qF "rejected: stale" "$REQ_DIR"/failed/*-restart.json.result'
+# The dashboard cannot read the 0700 archives, so the result of its own
+# restart requests is also published in the request directory.
+reset_restart
+printf '{"action":"restart"}\n' >"$REQ_DIR/hive-restart-1.json"
+out="$(umask 077; run_restart --rootless)"; rc=$?
+check "a dashboard restart result is published for the container to read" \
+  '[ "$rc" = 0 ] && grep -qFx "ok: restarted hive.service" "$REQ_DIR/hive-restart-1.json.result" && [ "$(stat -c %a "$REQ_DIR/hive-restart-1.json.result")" = 644 ]'
+
+reset_restart
+ln -s "$VICTIM" "$REQ_DIR/hive-restart-2.json.result"
+printf '{"action":"restart"}\n' >"$REQ_DIR/hive-restart-2.json"
+out="$(run_restart --rootless)"; rc=$?
+check "publishing a result replaces a planted link without writing through it" \
+  '[ "$(cat "$VICTIM")" = "host file" ] && [ ! -L "$REQ_DIR/hive-restart-2.json.result" ]'
+
+# Pruning must treat a result name holding a newline as one path.
+reset_restart
+PRUNE_CWD="${TEST_TMP}/prune-cwd"
+rm -rf "$PRUNE_CWD"; mkdir -p "$PRUNE_CWD"
+: >"$PRUNE_CWD/bystander.json.result"
+odd="$REQ_DIR/hive-restart-odd"$'\n'"bystander.json.result"
+: >"$odd"
+touch -d '2 hours ago' "$odd"
+printf '{"action":"restart"}\n' >"$REQ_DIR/hive-restart-3.json"
+out="$(cd "$PRUNE_CWD" && HIVE_UPGRADE_REQUEST_ARCHIVE_KEEP=1 run_restart --rootless)"; rc=$?
+check "pruning published results removes only entries in the request directory" \
+  '[ "$rc" = 0 ] && [ -e "$PRUNE_CWD/bystander.json.result" ] && [ ! -e "$odd" ]'
+check "publishing a result leaves no temporary file behind" \
+  '[ -z "$(find "$REQ_DIR" -name ".publish-*")" ]'
+
+# Draining must treat a request name holding a newline as one path too, and
+# never act on a path spelled inside the name, resolved against its cwd.
+reset_restart
+rm -rf "$PRUNE_CWD"; mkdir -p "$PRUNE_CWD"
+printf 'host file\n' >"$PRUNE_CWD/bystander"
+odd="$REQ_DIR/odd"$'\n'"1 bystander"$'\n'".json"
+printf 'x\n' >"$odd"
+out="$(cd "$PRUNE_CWD" && run_restart --rootless)"; rc=$?
+check "a request name holding a newline never reaches a file outside the request directory" \
+  '[ "$(cat "$PRUNE_CWD/bystander" 2>/dev/null)" = "host file" ] && [ ! -e "$odd" ]'
+
 unset RESTART_LOG FAKE_RESTART_SYSTEMCTL_RC
 unset REQ_DIR FAKE_UPDATE VICTIM HOST_DIR
 
