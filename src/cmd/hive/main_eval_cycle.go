@@ -1045,11 +1045,11 @@ func runEvalCycle(
 	// Size the reviewer lane to what the planner just left waiting
 	// (hivecommons/hive#14685). A replica added here takes kicks from the
 	// next cycle on; a retire only lands once the reviewer is idle.
-	reviewerAutoscaler.Run(ctx, cfg, reviewPlan, agentMgr, gov, logger, time.Now())
+	reviewerAutoscaler.withAudit(dashSrv).Run(ctx, cfg, reviewPlan, agentMgr, gov, logger, time.Now())
 	// Size the scanner lane to the unclaimed actionable backlog
 	// (hivecommons/hive#21236), same controller and guard order as the
 	// reviewer lane above.
-	scannerAutoscaler.RunScanner(ctx, cfg, actionable, agentMgr, gov, logger, time.Now())
+	scannerAutoscaler.withAudit(dashSrv).RunScanner(ctx, cfg, actionable, agentMgr, gov, logger, time.Now())
 	auditWithheldReviewFixes(reviewPlan, dashSrv, logger)
 	if ghClient != nil {
 		postReviewAcknowledgements(ctx, reviewAckPosterFor(cfg, ghClient, logger), reviewPlan, logger)

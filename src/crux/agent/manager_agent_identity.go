@@ -126,7 +126,7 @@ func (m *Manager) ensureAgentIdentity(ctx context.Context, agent *AgentProcess) 
 		return nil
 	}
 	if !agentIdentityNameRe.MatchString(agent.Name) {
-		return fmt.Errorf("agent %s has no OS identity (%v) and its name cannot be provisioned at runtime; restart the hive container so the entrypoint provisions it before launch", agent.Name, probeErr)
+		return fmt.Errorf("agent %s has no OS identity (%v) and its name cannot be provisioned at runtime; restart the hive container so the entrypoint provisions it before launch: %w", agent.Name, probeErr, crux.ErrAgentIdentityUnprovisioned)
 	}
 	m.logger.Info("provisioning OS identity for agent added at runtime",
 		"agent", agent.Name, "uid", agent.UID, "reason", probeErr.Error())
@@ -140,7 +140,7 @@ func (m *Manager) ensureAgentIdentity(ctx context.Context, agent *AgentProcess) 
 		if runErr != nil {
 			detail = outputErr("provisioning failed", runErr, out).Error() + "; " + detail
 		}
-		return fmt.Errorf("agent %s cannot launch: its OS user, private group or token cache is missing and runtime provisioning did not complete (%s); restart the hive container so the entrypoint provisions it before launch", agent.Name, detail)
+		return fmt.Errorf("agent %s cannot launch: its OS user, private group or token cache is missing and runtime provisioning did not complete (%s); restart the hive container so the entrypoint provisions it before launch: %w", agent.Name, detail, crux.ErrAgentIdentityUnprovisioned)
 	}
 	m.logger.Info("provisioned OS identity for agent added at runtime",
 		"agent", agent.Name, "uid", agent.UID, "user", "hive-"+agent.Name, "token_cache", cachePath)
