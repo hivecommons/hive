@@ -51,18 +51,12 @@ const (
 	userSessionPublishMaxFileBytes  = 1 << 20
 )
 
-// UserSessionPublishIssue is one issue of a publish request.
-type UserSessionPublishIssue struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
-}
-
-// UserSessionPublishRequest is the whole content of an outbound publish
-// request file. It deliberately has no repo, branch or requester field.
-type UserSessionPublishRequest struct {
-	RFC      UserSessionPublishIssue   `json:"rfc"`
-	Children []UserSessionPublishIssue `json:"children"`
-}
+// UserSessionPublishIssue and UserSessionPublishRequest live in crux so the
+// hive (pkg/dashboard) can name them without importing crux/agent.
+type (
+	UserSessionPublishIssue   = crux.UserSessionPublishIssue
+	UserSessionPublishRequest = crux.UserSessionPublishRequest
+)
 
 // userSessionOutboundWriteScript (run as the session uid): $1 the session
 // cwd, $2 the file name; the content arrives on stdin. Same shape as

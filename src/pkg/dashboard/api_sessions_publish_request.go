@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/agent"
 )
 
 // Session publish request (hivecommons/hive#21786, part of #21776). POST
@@ -30,7 +29,7 @@ import (
 // session's handed-over publish request. It is separate from SessionRuntime so
 // the existing fakes do not change; *agent.UserSessionRuntime satisfies it.
 type sessionPublishRequestReader interface {
-	ReadPublishRequest(id, workspace, name string) (*agent.UserSessionPublishRequest, error)
+	ReadPublishRequest(id, workspace, name string) (*crux.UserSessionPublishRequest, error)
 }
 
 // sessionPublishRequestBody is the body of POST

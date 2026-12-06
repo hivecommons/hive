@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"bytes"
 	"net/http"
 	"net/http/httptest"
@@ -8,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/agent"
 )
 
 // Session publish request (hivecommons/hive#21786): the dashboard files the
@@ -23,12 +23,16 @@ type publishRequestRuntime struct {
 	reads int
 }
 
-func (p *publishRequestRuntime) ReadPublishRequest(_, _, name string) (*agent.UserSessionPublishRequest, error) {
+func (p *publishRequestRuntime) ReadPublishRequest(_, _, name string) (*crux.UserSessionPublishRequest, error) {
 	p.reads++
 	if p.err != nil {
 		return nil, p.err
 	}
-	return agent.ParseUserSessionPublishRequest(p.files[name])
+	var req crux.UserSessionPublishRequest
+	if err := json.Unmarshal(p.files[name], &req); err != nil {
+		return nil, err
+	}
+	return &req, nil
 }
 
 const goodPublishRequest = `{"rfc":{"title":"RFC: better widgets","body":"The spec."},"children":[{"title":"Part one","body":"Do one."}]}`
