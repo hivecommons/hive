@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.455.0)
+
+### Added
+
+- Inception (spek) sessions can opt in to a hive-side publish action (`dashboard.sessions.publish`, off by default): `POST /api/sessions/{id}/publish` files the session's RFC issue and child issues in the session's own repository with the hive's credential, for the session's creator only, so sessions still never hold a credential (#21727).
+
+### Fixed
+
+- An issue that only quotes the `<!-- hive:tracking -->` marker or a `<!-- gh-aw-… -->` marker in a code span or fenced block is no longer treated as a tracking issue and silently left out of the work queue ([#21695](https://github.com/hivecommons/hive/issues/21695)).
+- The `hive:unauthorized` label no longer flaps on a PR blocked at `rerun-shared-ci`: the `approve-workflow-runs` clear now leaves the label on while another step's comment marker names the current head, instead of trusting an in-memory map that each sweep rebuilds empty ([#21743](https://github.com/hivecommons/hive/issues/21743)).
+- Runs a contributor's own AI account refused (spend limit, not logged in) are now recorded as `environment` failures even when the relay sends no failure kind, and no longer count against the model in Operations "Most effective models" or the run-stats `failure_rate` ([#21751](https://github.com/hivecommons/hive/issues/21751)).
+- Changing the model or reasoning effort of an agent with replicas now applies to every replica and restarts the running ones (a replica with a model pin keeps its pinned model); the same change aimed at a replica through `/api/model` or `/api/effort` is refused with a message naming the base agent (#21721).
+- fix: agents added at runtime on a UID-isolated install now get their OS user, private group and token cache before launch, and refuse to launch with a restart hint when that cannot be provisioned (#21602)
+
 ## 2026-12-05 (v5.454.1)
 
 ### Fixed
