@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.465.5)
+
+### Fixed
+
+- Betty now answers a weather question for a bare city name from the direct forecast source: a resolved place's forecast is kept in the model's context even when local knowledge and code-map hits fill the prompt, so "what is the weather in Albany?" no longer falls back to a web-search miss ([#21889](https://github.com/hivecommons/hive/issues/21889)). When several far-apart cities share the name, she asks which one she should use instead of silently picking one.
+
 ## 2026-12-06 (v5.465.4)
 
 ### Fixed
