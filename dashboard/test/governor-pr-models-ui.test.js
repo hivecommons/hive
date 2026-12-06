@@ -257,7 +257,7 @@ test('Split by effort gives each (model, effort) pair its own row, rank and numb
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext([
-    "let govPRModelsSort = 'effectiveness';",
+    "let govPRModelsSort = 'effectiveness'; let govPRModelsColumnSort = { key: '', dir: 'desc' };",
     'function renderGovernorFromLastStatus() { renders++; }',
     'let govPRModelsSplitEffort = loadGovernorPRModelsSplitEffort();',
     ...['loadGovernorPRModelsSplitEffort', 'setGovernorPRModelsSplitEffort', 'governorPRModelEffortRows', 'governorPRModelUnattributed', 'governorPRModelRows'].map(extractFunction),
