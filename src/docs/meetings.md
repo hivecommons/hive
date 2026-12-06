@@ -228,7 +228,7 @@ The desktop companion ([hivecommons/quorum-companion](https://github.com/hivecom
 | `GET /api/companion/info` | Consent notice and version, sample rate, channels, `max_chunk_bytes`, `speech_disclosure`. |
 | `POST /api/companion/meetings` | `{title, app, host_name, consent_version, consent_attested: true, speech_allowed}` (`speech_allowed` optional, default false); 201 with the meeting record. |
 | `POST /api/companion/meetings/{id}/audio?channel=call\|mic&seq=N` | One PCM chunk; per channel in order from 0; 409 with `expected_seq` on a gap; a resend answers `duplicate: true`. |
-| `GET /api/companion/meetings/{id}/replies?after=N` | Betty's lines after the cursor, `next_seq`, the meeting `state`, and `tone` (true once when the window should play the listening chime now; Quorum's `say.tone`); after the meeting ended, its last unfetched lines once. |
+| `GET /api/companion/meetings/{id}/replies?after=N` | Betty's lines after the cursor, `next_seq`, the meeting `state`, and `tone` (true once when the window should play the listening chime now; Quorum's `say.tone`); Quorum's `speech` (`{id, text, audio, duration_ms}`, a base64 WAV clip to play) and `cancel_speech` (the id of a clip to stop now, barge-in) are passed through unchanged when Quorum sends them and absent otherwise; after the meeting ended, its last unfetched lines once. |
 | `POST /api/companion/meetings/{id}/end` | Ends the meeting after transcribing buffered speech. |
 
 The dashboard's ● Record ([Recording into the Inbox](inbox-recording.md)) stays the no-install option: it records a Chromium tab's audio and is transcribed after the recording ends, so Betty cannot answer during the call, and it cannot hear a desktop meeting app.
