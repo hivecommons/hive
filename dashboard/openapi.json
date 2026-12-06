@@ -42552,6 +42552,206 @@
         }
       }
     },
+    "/api/governor/boost": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Get timed boost",
+        "description": "Returns the running timed governor boost: when it started and ends, who started it, the boosted agents and the issues taken so far. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Boost state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "boolean",
+                      "description": "True while a boost is running. The other boost fields are omitted when false."
+                    },
+                    "startedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "startedBy": {
+                      "type": "string"
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "autoscaleMax": {
+                      "type": "boolean"
+                    },
+                    "issuesTaken": {
+                      "type": "integer"
+                    },
+                    "queueIssues": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "503": {
+            "description": "Governor unavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Start timed boost",
+        "description": "Starts or replaces a timed boost that runs the selected agents at the continuous cadence until it expires or a stop condition (empty contributor queue, token budget reached) ends it early. An empty duration is the 24h default; agents default to every scanner-role agent. The start is written to the audit log. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "duration": {
+                    "type": "string",
+                    "description": "Go duration such as 2h. Empty means 24h."
+                  },
+                  "agents": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "autoscaleMax": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Boost started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "boolean",
+                      "description": "True while a boost is running. The other boost fields are omitted when false."
+                    },
+                    "startedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "startedBy": {
+                      "type": "string"
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "autoscaleMax": {
+                      "type": "boolean"
+                    },
+                    "issuesTaken": {
+                      "type": "integer"
+                    },
+                    "queueIssues": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, duration or agent selection"
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "503": {
+            "description": "Governor unavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Stop timed boost",
+        "description": "Ends the running timed boost and writes the stop to the audit log. Stopping when no boost is running is not an error: the response reports active=false. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Boost stopped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "type": "boolean",
+                      "description": "True while a boost is running. The other boost fields are omitted when false."
+                    },
+                    "startedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "startedBy": {
+                      "type": "string"
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "autoscaleMax": {
+                      "type": "boolean"
+                    },
+                    "issuesTaken": {
+                      "type": "integer"
+                    },
+                    "queueIssues": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "503": {
+            "description": "Governor unavailable"
+          }
+        }
+      }
+    },
     "/api/governor/notifications": {
       "get": {
         "tags": [
