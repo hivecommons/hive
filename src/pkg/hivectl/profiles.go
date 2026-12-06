@@ -330,17 +330,17 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	}
 	claudePath := filepath.Join(dir, "claude-config.json")
 	claudeConfig, err := os.ReadFile(filepath.Join(s.dir, "claude-config.json"))
-	switch {
-	case errors.Is(err, os.ErrNotExist):
+	if errors.Is(err, os.ErrNotExist) {
 		if err := os.Remove(claudePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", fmt.Errorf("remove stale isolated Claude configuration: %w", err)
 		}
-	case err != nil:
+		return dir, nil
+	}
+	if err != nil {
 		return "", fmt.Errorf("read source Claude configuration: %w", err)
-	default:
-		if err := instance.writeFile(claudePath, "claude-config-*.json.tmp", claudeConfig); err != nil {
-			return "", fmt.Errorf("write isolated Claude configuration: %w", err)
-		}
+	}
+	if err := instance.writeFile(claudePath, "claude-config-*.json.tmp", claudeConfig); err != nil {
+		return "", fmt.Errorf("write isolated Claude configuration: %w", err)
 	}
 	return dir, nil
 }
