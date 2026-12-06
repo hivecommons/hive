@@ -1048,6 +1048,7 @@ func runAutoMergeSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *c
 		TrustedAuthorPolicy:      trustedAuthorPolicyFunc(cfg),
 		ContributorLanePolicy:    contributorLanePolicyFunc(cfg),
 		ContributorLaneVerdict:   contributorLaneVerdictFunc(cfg, logger),
+		ForkPRAutomation:         forkPRAutomationPolicyFunc(cfg),
 		ContributorRegistryTier:  contributorRegistryTierFunc(),
 		StageLabelPolicy:         stageLabelPolicyFunc(cfg),
 		StageEngine:              stageEngineOptions(cfg, logger),

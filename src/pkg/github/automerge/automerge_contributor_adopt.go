@@ -452,6 +452,8 @@ func adoptionBodyCause(reason string) string {
 		return "adopted in place, re-homed because a review finding on the adopted head sat unaddressed past the stage dwell"
 	case AdoptReasonDCORehome:
 		return "adopted in place, re-homed for DCO repair"
+	case AdoptReasonForkGateRehome:
+		return "re-homed from a fork because the repository's admission gate refuses fork heads"
 	case AdoptReasonOperator:
 		return "adopted at a maintainer's request"
 	}

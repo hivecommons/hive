@@ -83,6 +83,8 @@ func adoptionCloseFirstCause(reason string) string {
 		return "its commits needed a sign-off only a hive-owned branch can carry"
 	case AdoptReasonInPlaceStalled, AdoptReasonRebaseRehome, AdoptReasonPushRehome:
 		return "the hive could not finish it on the contributor's branch"
+	case AdoptReasonForkGateRehome:
+		return "the repository's admission gate refuses fork heads, so its branch must live in the repository"
 	}
 	return "CI stayed red and the author was unavailable"
 }
