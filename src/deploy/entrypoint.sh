@@ -498,6 +498,14 @@ hive_ensure_agent_user() {
 # configured agent, else the first name-sorted enabled role:reviewer agent,
 # else review.reviewer_agents[0]) and the default/ceiling mirror
 # DefaultReviewerAutoscaleMax / MaxAgentReplicas.
+#
+# Autoscale switched on at runtime (#21682): since #21297 and #21375 the
+# Settings switch, PUT /api/config/scanner and the admin MCP can turn scanner
+# or reviewer autoscale on without a restart. Both lanes are therefore
+# provisioned whether or not autoscale is on at boot: with autoscale on, up to
+# its `max` as before; with it off, up to MaxAgentReplicas, since `max` can
+# change with the switch. A name the lane never reaches costs an idle user,
+# group and empty token cache; no token is written until that agent launches.
 hive_collect_agent_names() {
   HIVE_COLLECT_CONFIG="$1" python3 - <<'PY'
 import glob, json, os, yaml
@@ -517,17 +525,22 @@ def replica_names(name, spec, floor=0):
         return []
     return ['%s-%d' % (name, i) for i in range(2, n + 1)]
 
-def scanner_autoscale_lane(cfg, agent_specs):
-    # #21236: mirror config.ScannerAutoscaleAgent / ScannerAutoscaleConfig.
-    sc = cfg.get('scanner') if isinstance(cfg.get('scanner'), dict) else {}
-    auto = sc.get('autoscale') if isinstance(sc.get('autoscale'), dict) else {}
+def autoscale_cap(auto):
+    # #21682: a lane that is off at boot can be switched on at runtime with
+    # any `max`, so provision it to the ceiling.
     if not auto.get('enabled'):
-        return None, 0
+        return MAX_REPLICAS
     try:
         mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
     except (TypeError, ValueError):
         mx = AUTOSCALE_DEFAULT_MAX
-    mx = min(mx, MAX_REPLICAS)
+    return min(mx, MAX_REPLICAS)
+
+def scanner_autoscale_lane(cfg, agent_specs):
+    # #21236: mirror config.ScannerAutoscaleAgent / ScannerAutoscaleConfig.
+    sc = cfg.get('scanner') if isinstance(cfg.get('scanner'), dict) else {}
+    auto = sc.get('autoscale') if isinstance(sc.get('autoscale'), dict) else {}
+    mx = autoscale_cap(auto)
     if 'scanner' in agent_specs:
         return 'scanner', mx
     for name in sorted(agent_specs):
@@ -540,13 +553,7 @@ def autoscale_lane(cfg, agent_specs):
     review = cfg.get('review') if isinstance(cfg.get('review'), dict) else {}
     reviewers = review.get('reviewers') if isinstance(review.get('reviewers'), dict) else {}
     auto = reviewers.get('autoscale') if isinstance(reviewers.get('autoscale'), dict) else {}
-    if not auto.get('enabled'):
-        return None, 0
-    try:
-        mx = int(auto.get('max') or 0) or AUTOSCALE_DEFAULT_MAX
-    except (TypeError, ValueError):
-        mx = AUTOSCALE_DEFAULT_MAX
-    mx = min(mx, MAX_REPLICAS)
+    mx = autoscale_cap(auto)
     lane = str(auto.get('agent') or '').strip()
     if lane:
         return (lane if lane in agent_specs else None), mx

@@ -1,6 +1,9 @@
 package crux
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 // ErrRuntimeUnavailable marks a Runtime call that could not reach the
 // runtime at all (a sidecar whose `crux serve` is gone), as opposed to one
@@ -15,6 +18,20 @@ var ErrRuntimeUnavailable = errors.New("crux runtime unavailable")
 // configuration condition, not a transient failure; pkg/github aliases it as
 // ErrAppNotInstalled and the runtime classifies it separately.
 var ErrGitHubAppNotInstalled = errors.New("github app has no installation for this hive's org")
+
+// ErrAgentIdentityUnprovisioned means Start refused an agent because its
+// hive-<name> user, private group or token cache is missing and runtime
+// provisioning (#21602) could not create them. The fix is a container
+// restart, so the entrypoint provisions the identity before launch.
+var ErrAgentIdentityUnprovisioned = errors.New("agent OS identity not provisioned")
+
+// IsAgentIdentityUnprovisioned reports whether err is a Start refusal for a
+// missing agent identity. It also matches by message, because a sidecar
+// runtime returns the error over HTTP without the wrapped sentinel.
+func IsAgentIdentityUnprovisioned(err error) bool {
+	return err != nil && (errors.Is(err, ErrAgentIdentityUnprovisioned) ||
+		strings.Contains(err.Error(), ErrAgentIdentityUnprovisioned.Error()))
+}
 
 // ConditionReporter receives the runtime's self-reported error conditions:
 // a (class, key) pair observed with a message and a scrubbed diagnostics

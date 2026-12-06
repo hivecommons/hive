@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/config"
 )
 
@@ -131,6 +132,10 @@ func TestStartRefusesAgentWhoseIdentityCannotBeProvisioned(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "restart the hive container") {
 		t.Fatalf("Start() error = %v, want it to tell the operator to restart the hive container", err)
+	}
+	// #21682: the autoscalers recognise this refusal to skip the replica.
+	if !crux.IsAgentIdentityUnprovisioned(err) {
+		t.Fatalf("Start() error = %v, want it to wrap crux.ErrAgentIdentityUnprovisioned", err)
 	}
 	if len(f.runs) != 1 {
 		t.Fatalf("root helper ran %d times, want 1 provisioning attempt", len(f.runs))

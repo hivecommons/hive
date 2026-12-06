@@ -212,6 +212,11 @@ type Status struct {
 	UpStreak     int       `json:"upStreak"`
 	DownStreak   int       `json:"downStreak"`
 	LastDecision *Decision `json:"lastDecision,omitempty"`
+	// IdentityUnprovisioned lists replicas the lane skipped because their
+	// OS identity is not provisioned, and Reason says a restart fixes it
+	// (#21682).
+	IdentityUnprovisioned []string `json:"identityUnprovisioned,omitempty"`
+	Reason                string   `json:"reason,omitempty"`
 }
 
 // Controller holds the sustained-signal state between cycles.

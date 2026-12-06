@@ -50,16 +50,16 @@ expect() {
   fi
 }
 
-expect "agents without replicas are listed as-is" "quality scanner" <<'YAML'
+expect "agents without replicas are listed as-is" "fixer quality" <<'YAML'
 agents:
-  scanner: {backend: claude}
+  fixer: {backend: claude}
   quality: {backend: claude, replicas: 1}
 YAML
 
-expect "replicas: 3 adds <agent>-2 and <agent>-3" "code-reviewer code-reviewer-2 code-reviewer-3 scanner" <<'YAML'
+expect "replicas: 3 adds <agent>-2 and <agent>-3" "code-reviewer code-reviewer-2 code-reviewer-3 fixer" <<'YAML'
 agents:
   code-reviewer: {backend: claude, replicas: 3}
-  scanner: {backend: codex}
+  fixer: {backend: codex}
 YAML
 
 expect "replicas: 5 (the maximum) expands fully" "a a-2 a-3 a-4 a-5" <<'YAML'
@@ -105,9 +105,9 @@ YAML
 # #14685: review.reviewers.autoscale grows the lane's base agent up to `max`
 # at runtime, so the entrypoint pre-creates those names (mirrors
 # config.ReviewerAutoscaleAgent and DefaultReviewerAutoscaleMax).
-expect "autoscale expands the role:reviewer lane to max" "reviewer reviewer-2 reviewer-3 scanner" <<'YAML'
+expect "autoscale expands the role:reviewer lane to max" "fixer reviewer reviewer-2 reviewer-3" <<'YAML'
 agents:
-  scanner: {backend: codex}
+  fixer: {backend: codex}
   reviewer: {backend: claude, role: reviewer, replicas: 2}
 review:
   reviewers:
@@ -140,12 +140,23 @@ review:
     autoscale: {enabled: true}
 YAML
 
-expect "autoscale off expands nothing extra" "reviewer reviewer-2" <<'YAML'
+# #21682: autoscale can be switched on at runtime (#21297, #21375), so a lane
+# that is off at boot is still provisioned, up to MaxAgentReplicas.
+expect "reviewer autoscale off still provisions the lane to the replica cap" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5" <<'YAML'
 agents:
   reviewer: {backend: claude, role: reviewer, replicas: 2}
 review:
   reviewers:
     autoscale: {enabled: false, max: 4}
+YAML
+
+expect "reviewer autoscale off provisions review.reviewer_agents[0]" "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5" <<'YAML'
+agents:
+  reviewer: {backend: claude}
+review:
+  reviewer_agents: [reviewer]
+  reviewers:
+    autoscale: {enabled: false}
 YAML
 
 expect "an empty config prints nothing" "" <<'YAML'
@@ -160,6 +171,9 @@ agents:
   reviewer: {backend: claude, role: reviewer}
 scanner:
   autoscale: {enabled: true, max: 3}
+review:
+  reviewers:
+    autoscale: {enabled: true, max: 1}
 YAML
 
 expect "scanner and reviewer lanes expand independently" "reviewer reviewer-2 scanner scanner-2" <<'YAML'
@@ -180,37 +194,43 @@ scanner:
   autoscale: {enabled: true, max: 9}
 YAML
 
-expect "scanner autoscale off expands nothing extra" "scanner scanner-2" <<'YAML'
+# #21682: same for the scanner lane, whether autoscale is off or absent.
+expect "scanner autoscale off still provisions the lane to the replica cap" "scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
 agents:
   scanner: {backend: claude, replicas: 2}
 scanner:
   autoscale: {enabled: false, max: 4}
 YAML
 
+expect "scanner autoscale absent still provisions the lane to the replica cap" "scanner scanner-2 scanner-3 scanner-4 scanner-5" <<'YAML'
+agents:
+  scanner: {backend: claude}
+YAML
+
 # #16803: the runtime applies the ACMM pack from the config's acmm_level or the
 # persisted level (planACMMBoot), not only HIVE_LEVEL, so pack agents need a
 # pre-created token cache in all three cases.
-expect "no ACMM level adds no pack agents" "scanner" <<'YAML'
+expect "no ACMM level adds no pack agents" "fixer" <<'YAML'
 agents:
-  scanner: {backend: claude}
+  fixer: {backend: claude}
 YAML
 
-expect "config acmm_level adds the pack agents" "architect scanner strategist" <<'YAML'
+expect "config acmm_level adds the pack agents" "architect fixer strategist" <<'YAML'
 acmm_level: 5
 agents:
-  scanner: {backend: claude}
+  fixer: {backend: claude}
 YAML
 
 printf '{"acmm_level": 5}\n' > "$HIVE_STATE_FILE"
-expect "persisted acmm_level adds the pack agents" "architect scanner strategist" <<'YAML'
+expect "persisted acmm_level adds the pack agents" "architect fixer strategist" <<'YAML'
 agents:
-  scanner: {backend: claude}
+  fixer: {backend: claude}
 YAML
 rm -f "$HIVE_STATE_FILE"
 
-HIVE_LEVEL=5 expect "HIVE_LEVEL adds the pack agents" "architect scanner strategist" <<'YAML'
+HIVE_LEVEL=5 expect "HIVE_LEVEL adds the pack agents" "architect fixer strategist" <<'YAML'
 agents:
-  scanner: {backend: claude}
+  fixer: {backend: claude}
 YAML
 
 echo "Results: $PASS passed, $FAIL failed"

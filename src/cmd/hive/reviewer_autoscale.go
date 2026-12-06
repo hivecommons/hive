@@ -52,6 +52,8 @@ type laneAutoscaleRuntime struct {
 	prober   *autoscale.Prober
 	headroom rotation.HeadroomReporter
 	status   autoscale.Status
+	// unprovisioned holds replicas skipped for a missing OS identity (#21682).
+	unprovisioned map[string]bool
 }
 
 // SetHeadroomReporter wires the provider headroom probe when rotation is on.
@@ -79,7 +81,7 @@ func (r *laneAutoscaleRuntime) Status() autoscale.Status {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.status
+	return r.withIdentityReason(r.status)
 }
 
 // withholdDraining removes draining replicas from the cadence kick list,
@@ -230,9 +232,7 @@ func (r *laneAutoscaleRuntime) reconcile(ctx context.Context, cfg *config.Config
 	enabled := cfg.EnabledAgents()
 	for _, added := range agentMgr.ReconcileAgents(withResearchAgents(enabled)) {
 		if ac, ok := cfg.Agents[added]; ok && !ac.OnDemand {
-			if err := agentMgr.Start(ctx, added); err != nil {
-				logger.Warn(r.lane.Label()+" autoscale: failed to start replica", "agent", added, "error", err)
-			}
+			r.startReplica(ctx, agentMgr, logger, added)
 		}
 	}
 	if gov != nil {
