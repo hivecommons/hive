@@ -660,7 +660,9 @@ func (c *Engine) StartSelfAuthoredAutoMergeSweep(ctx context.Context, maxMerges 
 		close(done)
 		return done
 	}
-	if !acmmAllowed && !c.currentTrustedAuthorPolicy().Enabled && !c.currentContributorLanePolicy().Enabled {
+	forkPolicy := c.currentForkPRAutomationPolicy()
+	if !acmmAllowed && !c.currentTrustedAuthorPolicy().Enabled && !c.currentContributorLanePolicy().Enabled &&
+		!forkPolicy.OKToTestEnabled && !forkPolicy.RehomeEnabled {
 		level := "unset"
 		if acmmLevel != nil {
 			level = fmt.Sprintf("%d", *acmmLevel)
@@ -841,6 +843,11 @@ func (c *Engine) sweepPass(ctx context.Context, maxMerges int, acmmAllowed bool,
 		} else if selfResult.Applied > 0 {
 			c.info("self-satisfy merge gate pass complete", "applied", selfResult.Applied, "seen", selfResult.Seen, "skipped", selfResult.Skipped, "cause", cause)
 		}
+	}
+	if forkResult, forkErr := c.SweepForkPRAutomation(ctx, targets); forkErr != nil {
+		c.warn("fork-pr automation sweep failed", "error", forkErr, "cause", cause)
+	} else if forkResult.OKToTest+forkResult.Rehomed > 0 {
+		c.info("fork-pr automation swept", "seen", forkResult.Seen, "ok_to_test", forkResult.OKToTest, "rehomed", forkResult.Rehomed, "skipped", forkResult.Skipped)
 	}
 	if stageResult, stageErr := c.ApplyStageLabels(ctx); stageErr != nil {
 		c.warn("stage labels reconcile failed", "error", stageErr, "items", stageResult.Items, "writes", stageResult.Writes)

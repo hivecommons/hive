@@ -9806,6 +9806,13 @@ type AutoMergeConfig struct {
 	// ContributorTier controls automatic contributor trust ratchets used by
 	// the contributor lane.
 	ContributorTier ContributorTierAutoMergeConfig `yaml:"contributor_tier,omitempty" json:"contributor_tier,omitempty"`
+	// ForkPRs governs the two automatic actions Hive takes on a pull request
+	// whose head lives in a fork: releasing Prow's presubmits with the
+	// `ok-to-test` label, and re-homing a PR whose only failure is the
+	// structural fork-head refusal of `native-queue-policy`. Both default ON;
+	// `auto_merge.fork_prs.*.enabled: false` turns either off, and the
+	// process-wide `HIVE_FORK_PR_AUTOMATION=0` kill switch turns both off.
+	ForkPRs ForkPRAutomationConfig `yaml:"fork_prs,omitempty" json:"fork_prs,omitempty"`
 	// HumanMergePaths maps owner/repo to glob patterns (same syntax as
 	// intent.guardrail_path_patterns) for paths a person must merge. Unset
 	// means no such paths. This key only declares the paths; enforcement
@@ -10181,6 +10188,91 @@ type ContributorLaneAutoMergeConfig struct {
 	// the PR hive:unauthorized and parks it for a person's merge click.
 	// false keeps every workflow-path PR a person's merge.
 	OwnerApprovalReleasesWorkflowFence *bool `yaml:"owner_approval_releases_workflow_fence,omitempty" json:"owner_approval_releases_workflow_fence,omitempty"`
+}
+
+// DefaultForkOKToTestMinAge is how long a fork PR must exist before Hive
+// releases Prow's presubmits with `ok-to-test` when no age is configured.
+const DefaultForkOKToTestMinAge = 5 * time.Minute
+
+// DefaultForkRehomeMaxPerPass caps automatic fork-PR re-homes per sweep pass
+// when no cap is configured.
+const DefaultForkRehomeMaxPerPass = 1
+
+// ForkPRAutomationConfig is auto_merge.fork_prs.*: the two automatic actions
+// Hive may take on a pull request whose head lives in a fork. Both default
+// ON and both are independently switchable; HIVE_FORK_PR_AUTOMATION=0 is the
+// process-wide kill switch for the pair.
+type ForkPRAutomationConfig struct {
+	// OKToTest releases Prow's presubmits on a non-draft, non-held fork PR
+	// by applying the `ok-to-test` label once per head SHA.
+	OKToTest ForkOKToTestConfig `yaml:"ok_to_test,omitempty" json:"ok_to_test,omitempty"`
+	// Rehome re-homes a fork PR whose only failing check is the structural
+	// fork-head refusal of `native-queue-policy` onto a same-repository
+	// branch, preserving the contributor's commits and sign-off.
+	Rehome ForkRehomeConfig `yaml:"rehome,omitempty" json:"rehome,omitempty"`
+}
+
+// ForkOKToTestConfig is auto_merge.fork_prs.ok_to_test.*.
+type ForkOKToTestConfig struct {
+	// Enabled turns the label on. nil/unset means ON.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// MinAgeMinutes is the soak before a fork PR is labelled. 0/unset means
+	// DefaultForkOKToTestMinAge. Negative values also mean the default.
+	MinAgeMinutes int `yaml:"min_age_minutes,omitempty" json:"min_age_minutes,omitempty"`
+	// Repos restricts the label to these repositories (bare name or
+	// owner/repo). Empty means every watched repository.
+	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty"`
+}
+
+// IsEnabled reports whether ok-to-test labelling is on (default ON).
+func (c ForkOKToTestConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// EffectiveMinAge returns the configured soak, or DefaultForkOKToTestMinAge.
+func (c ForkOKToTestConfig) EffectiveMinAge() time.Duration {
+	if c.MinAgeMinutes <= 0 {
+		return DefaultForkOKToTestMinAge
+	}
+	return time.Duration(c.MinAgeMinutes) * time.Minute
+}
+
+// RepoSet normalizes Repos to a lower-cased set of bare and owner/repo names.
+func (c ForkOKToTestConfig) RepoSet() map[string]bool {
+	if len(c.Repos) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(c.Repos))
+	for _, repo := range c.Repos {
+		repo = strings.ToLower(strings.TrimSpace(repo))
+		if repo == "" {
+			continue
+		}
+		out[repo] = true
+		if _, name, ok := strings.Cut(repo, "/"); ok && name != "" {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// ForkRehomeConfig is auto_merge.fork_prs.rehome.*.
+type ForkRehomeConfig struct {
+	// Enabled turns automatic re-homing on. nil/unset means ON.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// MaxPerPass caps re-homes per sweep pass. 0/unset means
+	// DefaultForkRehomeMaxPerPass.
+	MaxPerPass int `yaml:"max_per_pass,omitempty" json:"max_per_pass,omitempty"`
+}
+
+// IsEnabled reports whether automatic re-homing is on (default ON).
+func (c ForkRehomeConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// EffectiveMaxPerPass returns the configured cap, or
+// DefaultForkRehomeMaxPerPass, and never a negative value.
+func (c ForkRehomeConfig) EffectiveMaxPerPass() int {
+	if c.MaxPerPass <= 0 {
+		return DefaultForkRehomeMaxPerPass
+	}
+	return c.MaxPerPass
 }
 
 // Contributor-lane auto-promotion scopes

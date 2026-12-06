@@ -2214,6 +2214,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		TrustedAuthorPolicy:      trustedAuthorPolicyFunc(b.cfg),
 		ContributorLanePolicy:    contributorLanePolicyFunc(b.cfg),
 		ContributorLaneVerdict:   contributorLaneVerdictFunc(b.cfg, b.logger),
+		ForkPRAutomation:         forkPRAutomationPolicyFunc(b.cfg),
 		ContributorRegistryTier:  contributorRegistryTierFunc(),
 		StageLabelPolicy:         stageLabelPolicyFunc(b.cfg),
 		StageEngine:              stageEngineOptions(b.cfg, b.logger),
