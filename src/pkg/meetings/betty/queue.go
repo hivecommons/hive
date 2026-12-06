@@ -797,7 +797,7 @@ func (e *Engine) proceed(p *pending) {
 		if speech != "" && err == nil {
 			// The model asked a question back: say it after the answer it
 			// already said (answer.go composes the same pair in text).
-			if q := clipSentences(speakable(a.Clarify), 1, clarifyMaxChars); q != "" && e.speakStream(e.ctx, q) {
+			if q := clipSentences(speakable(a.Clarify), 1, clarifyMaxChars); q != "" && !clarifyRepeatsAnswer(speech, q) && e.speakStream(e.ctx, q) {
 				speech += " " + q
 			}
 		}
