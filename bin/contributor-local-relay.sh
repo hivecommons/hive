@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Local-mode contributor helpers, sourced by the Justfile's contribute-hive
-# (local branch) and contribute-stop recipes. Kept in one file so the logic is
+# (local branch), contribute-stop and named-instance recipes. Kept in one file so the logic is
 # exercised by tests (src/pkg/dashboard/contribute_local_relay_preflight_test.go)
 # instead of living only inside recipe bodies.
 #
 #   hive_relay_pid_file             path of the relay's pid record
+#   hive_instance_name NAME         validated, lowercased instance identity
+#   hive_instance_tmux_session NAME tmux session name for an instance
 #   hive_live_local_relay [file]    "PID SESSION" of a live local relay, or rc 1
 #   hive_refuse_if_local_relay_running [file]
 #                                   rc 1 + message when a local relay is live
@@ -17,6 +19,18 @@
 # reads (relayPIDFileName in src/pkg/hivectl/profiles.go).
 hive_relay_pid_file() {
   printf '%s\n' "${HIVE_RELAY_PID_FILE:-${HIVE_CONTRIBUTOR_CONFIG_DIR:-${HOME}/.config/hive}/contributor-relay.pid}"
+}
+
+# Profile names are unique case-insensitively and hivectl resolves them that
+# way, so an instance's identity (its config dir, container and tmux session)
+# is the lowercased name: every spelling of one profile addresses one instance.
+hive_instance_name() {
+  local name="${1:-}"
+  if [[ ! "$name" =~ ^[A-Za-z0-9._-]{1,64}$ || "$name" == "." || "$name" == ".." ]]; then
+    echo "ERROR: Invalid hive profile name '${name}'." >&2
+    return 1
+  fi
+  printf '%s\n' "$name" | LC_ALL=C tr 'A-Z' 'a-z'
 }
 
 # Dots are tmux target separators; escape underscores first to avoid collisions
@@ -99,7 +113,9 @@ hive_stop_local_relay() {
     kill -KILL "$pid" 2>/dev/null || true
   fi
   if [[ -n "$session" ]] && command -v tmux >/dev/null 2>&1; then
-    tmux kill-session -t "$session" 2>/dev/null || true
+    # "=" matches the name exactly; a bare name falls back to a prefix match
+    # and would kill hive-acme-2 when hive-acme is already gone.
+    tmux kill-session -t "=$session" 2>/dev/null || true
   fi
   rm -f "$file"
   echo "Stopped local relay (PID ${pid}${session:+, tmux session ${session}})."

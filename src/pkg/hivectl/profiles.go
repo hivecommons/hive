@@ -256,10 +256,12 @@ func DefaultProfileStore() (*ProfileStore, error) {
 	return NewProfileStore(filepath.Join(home, ".config", "hive")), nil
 }
 
-// ProjectProfile writes a one-profile runtime config under instances/<name>.
-// It deliberately excludes every other profile and projects the selected
-// profile's backend/model so concurrent relays cannot share Hive credentials
-// or selection state.
+// ProjectProfile writes a one-profile runtime config under
+// instances/<lowercased name>. Profile names are unique case-insensitively, so
+// every spelling of one profile shares one instance identity, matching the
+// launcher's container and tmux names. It deliberately excludes every other
+// profile and projects the selected profile's backend/model so concurrent
+// relays cannot share Hive credentials or selection state.
 func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	set, _, err := s.LoadOrMigrate()
 	if err != nil {
@@ -283,7 +285,7 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 		RepoScopeVersion: set.RepoScopeVersion,
 		Profiles:         []Profile{*profile},
 	}
-	dir := filepath.Join(s.dir, "instances", profile.Name)
+	dir := filepath.Join(s.dir, "instances", strings.ToLower(profile.Name))
 	instance := NewProfileStore(dir)
 	if err := os.MkdirAll(dir, profilesDirMode); err != nil {
 		return "", fmt.Errorf("create isolated hive config dir %s: %w", dir, err)

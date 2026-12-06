@@ -1104,12 +1104,15 @@ Use another terminal for management. These examples target only `bluefin`:
 | Stop its container or local relay | `just contribute-stop bluefin` |
 
 Quitting the viewer does not stop the relay. Stop can interrupt current work;
-wait for it to finish first if you want to avoid that. Container instances are
-named `hive-contributor-<profile>`, and local instances use tmux session
-`hive-<profile>` with `_` encoded as `_5f` and `.` as `_2e` to avoid tmux
-target separators and name collisions. Use the original profile name in
-management commands. The names `.` and `..` cannot be used for instances;
-rename those source profiles first.
+wait for it to finish first if you want to avoid that. Instance names are
+case-insensitive, like profile names: `<profile>` here is the lowercased
+profile name, so `Acme` and `acme` address the same instance. Container
+instances are named `hive-contributor-<profile>`, and local instances use tmux
+session `hive-<profile>` with `_` encoded as `_5f` and `.` as `_2e` to avoid
+tmux target separators and name collisions. Hive addresses that session by its
+exact name, so stopping `acme` never reaches `hive-acme-2`. Use the profile
+name, in any case, in management commands. The names `.` and `..` cannot be
+used for instances; rename those source profiles first.
 
 **Always include the profile name when stopping one instance.** The legacy
 `just contribute-stop` without a name stops all contributor containers,
@@ -1135,7 +1138,7 @@ and are likewise replaced on its next launch.
 #### Files, limits, and troubleshooting
 
 The source profiles stay in `~/.config/hive/profiles.yml`. Each instance gets
-`~/.config/hive/instances/<profile>/` containing its one-profile `profiles.yml`,
+`~/.config/hive/instances/<profile>/` (lowercased) containing its one-profile `profiles.yml`,
 generated `contributor.env`, and a copy of `gh-auth.env`. The projection also
 carries the base `HIVE_LITELLM_ENDPOINT` and, when present, `claude-config.json`
 saved by setup. Restarting refreshes these settings and removes stale copies

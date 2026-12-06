@@ -1638,7 +1638,7 @@ contribute-hive backend="" mode="docker": check-version
         # a reading is coming that nothing will write.
         [[ -n "${QUOTA_PUBLISHER_PID:-}" ]] && kill "$QUOTA_PUBLISHER_PID" 2>/dev/null || true
         [[ -n "${KNOWLEDGE_REFRESH_PID:-}" ]] && kill "$KNOWLEDGE_REFRESH_PID" 2>/dev/null || true
-        tmux kill-session -t "$TMUX_SESSION" 2>/dev/null || true
+        tmux kill-session -t "=$TMUX_SESSION" 2>/dev/null || true
         exit 0
       }
       trap cleanup SIGTERM SIGINT EXIT
@@ -1662,13 +1662,15 @@ contribute-hive backend="" mode="docker": check-version
       # Headless backends (cline, opencode, or CONTRIBUTOR_MODE=headless) get no
       # pane: the relay runs one CLI process per task and never reads tmux.
       if [[ "$BACKEND" != "cline" && "${CONTRIBUTOR_MODE:-}" != "headless" ]]; then
-      tmux kill-session -t "$TMUX_SESSION" 2>/dev/null || true
+      # "=name" targets match exactly ("=name:" for pane commands). A bare name
+      # falls back to a prefix match, so hive-acme could hit hive-acme-2.
+      tmux kill-session -t "=$TMUX_SESSION" 2>/dev/null || true
       tmux new-session -d -s "$TMUX_SESSION" -x 200 -y 50 -c "$HIVE_WORKSPACE_DIR"
-      tmux send-keys -t "$TMUX_SESSION" "cd $(printf %q "$HIVE_AGENT_CWD") && $AGENT_LAUNCH_CMD" Enter
+      tmux send-keys -t "=${TMUX_SESSION}:" "cd $(printf %q "$HIVE_AGENT_CWD") && $AGENT_LAUNCH_CMD" Enter
 
       # Surface a poisoned tmux server rather than letting the backend die a
       # silent, unexplained death 30 seconds into its first task.
-      PANE_PATH="$(tmux display-message -p -t "$TMUX_SESSION" '#{pane_current_path}' 2>/dev/null || echo '')"
+      PANE_PATH="$(tmux display-message -p -t "=${TMUX_SESSION}:" '#{pane_current_path}' 2>/dev/null || echo '')"
       case "$PANE_PATH" in
         *"(deleted)"|"")
           echo "WARNING: this tmux server's working directory no longer exists (pane reports: ${PANE_PATH:-unknown})." >&2
@@ -2768,17 +2770,18 @@ contribute-hive backend="" mode="docker": check-version
 contribute-hive-instance profile backend="" mode="docker":
     #!/usr/bin/env bash
     set -euo pipefail
-    PROFILE="{{profile}}"
-    if [[ ! "$PROFILE" =~ ^[A-Za-z0-9._-]{1,64}$ || "$PROFILE" == "." || "$PROFILE" == ".." ]]; then
-      echo "ERROR: Invalid hive profile name '${PROFILE}'." >&2
-      exit 1
-    fi
+    source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
+    PROFILE="$(hive_instance_name "{{profile}}")"
     BASE_CONFIG_DIR="{{config_dir}}"
     if [[ ! -f "${BASE_CONFIG_DIR}/gh-auth.env" ]]; then
       echo "Not set up yet. Run: just contribute-setup <cli>"
       exit 1
     fi
     INSTANCE_DIR="$(./bin/hivectl-bootstrap.sh hives instance "$PROFILE")"
+    if [[ "$(basename -- "$INSTANCE_DIR")" != "$PROFILE" ]]; then
+      echo "ERROR: hivectl projected ${INSTANCE_DIR}, not instances/${PROFILE}; update hivectl." >&2
+      exit 1
+    fi
     cp -- "${BASE_CONFIG_DIR}/gh-auth.env" "${INSTANCE_DIR}/gh-auth.env"
     chmod 600 "${INSTANCE_DIR}/gh-auth.env"
     HIVE_CONTRIBUTOR_CONFIG_DIR="${INSTANCE_DIR}" \
@@ -2791,11 +2794,9 @@ contribute-status instance="":
     set -euo pipefail
     CONFIG_DIR="{{config_dir}}"
     if [[ -n "{{instance}}" ]]; then
-      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
-        echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
-        exit 1
-      fi
-      CONFIG_DIR="${CONFIG_DIR}/instances/{{instance}}"
+      source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
+      INSTANCE="$(hive_instance_name "{{instance}}")"
+      CONFIG_DIR="${CONFIG_DIR}/instances/${INSTANCE}"
     fi
     # Resolve the hub from contributor.env BEFORE deriving any URL from it.
     # {{hive_hub}} is just's PARSE-time value and cannot see the config file this
@@ -2847,11 +2848,9 @@ contribute-watch instance="":
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ -n "{{instance}}" ]]; then
-      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
-        echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
-        exit 1
-      fi
-      export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}/instances/{{instance}}"
+      source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
+      INSTANCE="$(hive_instance_name "{{instance}}")"
+      export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}/instances/${INSTANCE}"
     fi
     exec ./bin/hivectl-bootstrap.sh tui --watch
 
@@ -2859,11 +2858,9 @@ contribute-watch instance="":
 contribute-hive-instance-command instance *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
-      echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
-      exit 1
-    fi
-    export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}/instances/{{instance}}"
+    source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
+    INSTANCE="$(hive_instance_name "{{instance}}")"
+    export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}/instances/${INSTANCE}"
     exec ./bin/hivectl-bootstrap.sh hives {{ARGS}}
 
 # Configure where your contributor works (Hives overlay).
@@ -2931,12 +2928,10 @@ contribute-stop instance="":
     #!/usr/bin/env bash
     if [[ -n "{{instance}}" ]]; then
       set -euo pipefail
-      if [[ ! "{{instance}}" =~ ^[A-Za-z0-9._-]{1,64}$ || "{{instance}}" == "." || "{{instance}}" == ".." ]]; then
-        echo "ERROR: Invalid hive profile name '{{instance}}'." >&2
-        exit 1
-      fi
-      INSTANCE_CONTAINER="hive-contributor-{{instance}}"
-      INSTANCE_CONFIG_DIR="{{config_dir}}/instances/{{instance}}"
+      source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
+      INSTANCE="$(hive_instance_name "{{instance}}")"
+      INSTANCE_CONTAINER="hive-contributor-${INSTANCE}"
+      INSTANCE_CONFIG_DIR="{{config_dir}}/instances/${INSTANCE}"
       STOPPED=false
       for RT in docker podman; do
         command -v "$RT" >/dev/null 2>&1 || continue
@@ -2952,7 +2947,6 @@ contribute-stop instance="":
           fi
         fi
       done
-      source "{{justfile_directory()}}/bin/contributor-local-relay.sh"
       INSTANCE_PID_FILE="${INSTANCE_CONFIG_DIR}/contributor-relay.pid"
       if hive_stop_local_relay "$INSTANCE_PID_FILE"; then STOPPED=true; fi
       $STOPPED && echo "Stopped instance {{instance}}." || echo "Instance {{instance}} is not running."
