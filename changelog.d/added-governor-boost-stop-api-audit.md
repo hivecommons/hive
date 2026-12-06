@@ -1,1 +1,0 @@
-- Add the owner-only `/api/governor/boost` start, stop and read API; a governor boost now ends early when the contributor queue is empty or the token budget (or, with no token budget, the subscription usage gauge) reaches `continuous_budget_pct`, and every boost start, stop and expiry is written to the audit log with who started it.
