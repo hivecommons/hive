@@ -59,6 +59,17 @@ func TestStampAgentComment(t *testing.T) {
 			t.Errorf("trailer not parseable above the footer: %+v %v", meta, ok)
 		}
 	})
+	t.Run("plain identity footer remains terminal", func(t *testing.T) {
+		footer := strings.Replace(testReplyFooter, "🐝 **Hive Agent**", "**Hive Agent**", 1)
+		got := c.StampAgentComment("quality", "Fixed."+footer)
+		want := "Fixed.\n\n" + trailer + footer
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+		if again := c.StampAgentComment("quality", got); again != got {
+			t.Errorf("re-stamp changed %q to %q", got, again)
+		}
+	})
 	t.Run("empty body and unknown agent pass through", func(t *testing.T) {
 		if got := c.StampAgentComment("quality", "  \n"); got != "  \n" {
 			t.Errorf("empty body = %q", got)

@@ -97,6 +97,9 @@ func BuildCombinedPrompt(pr PullRequest, perspectives []Perspective, opts Prompt
 		b.WriteString(buildHeadFanOutInstruction(pr, perspectives, opts.ReviewBackend, opts.ReviewModel))
 	} else if opts.PostComments {
 		b.WriteString(buildCombinedPublishInstruction(pr, perspectives, opts))
+	} else {
+		b.WriteString(buildRecordOnlyInstruction(pr))
+		fmt.Fprintf(&b, "The verdict file carries all %d verdicts as ONE JSON array, including the clean ones, recorded with a single --record-verdict call. A perspective missing from the array is dispatched to you again.\n", len(perspectives))
 	}
 	b.WriteString(buildProposeOnlyInstruction(pr, opts))
 

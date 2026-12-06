@@ -12940,10 +12940,27 @@
       selfServiceShow(document.getElementById('ss-submit'), true);
       selfServiceSetBusy(false);
     }
-    function selfServiceSetError(msg) {
+    var SELFSERVICE_INSTALL_URL_RE = /^https:\/\/github\.com\/apps\/[A-Za-z0-9-]+\/installations\/new$/;
+    /* installUrl is server-provided; it is linked only when it is the exact
+       github.com App install page, and only through DOM nodes (no innerHTML). */
+    function selfServiceSetError(msg, installUrl) {
       var el = document.getElementById('ss-error');
       if (!el) return;
-      el.textContent = msg || '';
+      el.textContent = '';
+      msg = msg || '';
+      var at = installUrl && SELFSERVICE_INSTALL_URL_RE.test(installUrl) ? msg.indexOf(installUrl) : -1;
+      if (at >= 0) {
+        var a = document.createElement('a');
+        a.href = installUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = installUrl;
+        el.appendChild(document.createTextNode(msg.slice(0, at)));
+        el.appendChild(a);
+        el.appendChild(document.createTextNode(msg.slice(at + installUrl.length)));
+      } else {
+        el.textContent = msg;
+      }
       selfServiceShow(el, !!msg);
     }
     function selfServiceSetBusy(busy) {
@@ -12987,7 +13004,7 @@
         loadSelfServiceHives();
         return;
       }
-      selfServiceSetError(selfServiceErrorMessage(resp.status, data));
+      selfServiceSetError(selfServiceErrorMessage(resp.status, data), data && data.install_url ? String(data.install_url) : '');
     }
     /* Maps the API's status codes to one inline sentence. The server's own
        error text is preferred when present (the 403 names the refused repo);

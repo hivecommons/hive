@@ -131,7 +131,11 @@ func (s *Scheduler) assembleKick(a kickAssembly, message string) string {
 	message = s.addMaintainerNotes(message, a.issues)
 	message = s.addCustomerContext(message, a.issues)
 	message = s.addMergePolicy(message, a.repo, a.issues, a.actionable)
-	message = s.addTimeoutPostmortem(a.agent, a.repo, message)
+	// Not scoped to a.repo (#21436): a sandbox run records the hive's primary
+	// repo as org/repo whatever the kick targeted, while a.repo is the cadence
+	// target as configured (often a short name), so a repo filter would drop
+	// every timeout from a repo-scoped kick.
+	message = s.addTimeoutPostmortem(a.agent, "", message)
 	message = s.addQuestionAnswerContract(a.agent, message, a.issues)
 	message = addInProgressClaimRuleText(message, a.issues, s.inProgressClaimRuleFor(a.agent))
 	if a.idleReason == "" {

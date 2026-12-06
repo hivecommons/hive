@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/crux/sandbox"
 )
 
 func TestIsSkippedEntry(t *testing.T) {
@@ -80,6 +82,83 @@ func TestRemoveTreeReadOnlyDir(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("expected dir to be removed")
+	}
+}
+
+func TestRemoveTreeAsOwnerReadOnlySymlink(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(root, "commands")
+	shim := "#!/bin/sh\nshift\nprintf '%s\\n' \"$1\" >> \"$CLEANUP_COMMAND_LOG\"\nexec \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "su-exec"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CLEANUP_COMMAND_LOG", logPath)
+
+	outside := filepath.Join(root, "outside")
+	if err := os.Mkdir(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(outside, 0o755) })
+	externalFile := filepath.Join(outside, "file")
+	if err := os.WriteFile(externalFile, []byte("keep"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(outside, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	tree := filepath.Join(root, "workspace")
+	module := filepath.Join(tree, "pkg", "mod")
+	if err := os.MkdirAll(module, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(module, "file"), []byte("module"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(module, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(module, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(module, 0o755) })
+
+	if err := removeTreeAsOwner(tree, "test-owner"); err != nil {
+		t.Fatalf("owner removal failed: %v", err)
+	}
+	if _, err := os.Lstat(tree); !os.IsNotExist(err) {
+		t.Fatalf("workspace remains: %v", err)
+	}
+	commands, err := os.ReadFile(logPath)
+	if err != nil || string(commands) != "chmod\nrm\n" {
+		t.Fatalf("owner commands = %q, err = %v; want chmod then rm", commands, err)
+	}
+	info, err := os.Stat(outside)
+	if err != nil || info.Mode().Perm() != 0o555 {
+		t.Fatalf("symlink target permissions changed: info = %v, err = %v", info, err)
+	}
+	data, err := os.ReadFile(externalFile)
+	if err != nil || string(data) != "keep" {
+		t.Fatalf("symlink target contents = %q, err = %v", data, err)
+	}
+	link := filepath.Join(root, "root-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeTreeAsOwner(link, "test-owner"); err != nil {
+		t.Fatalf("owner removal of symlink failed: %v", err)
+	}
+	info, err = os.Stat(outside)
+	if err != nil || info.Mode().Perm() != 0o555 {
+		t.Fatalf("root symlink target permissions changed: info = %v, err = %v", info, err)
+	}
+	commands, err = os.ReadFile(logPath)
+	if err != nil || string(commands) != "chmod\nrm\nrm\n" {
+		t.Fatalf("owner commands = %q, err = %v; want no chmod for root symlink", commands, err)
 	}
 }
 
@@ -412,4 +491,64 @@ func TestLogRemoveFailureWarnsOncePerPermError(t *testing.T) {
 
 func fmtWrapPerm(err error) error {
 	return errors.Join(err, os.ErrPermission)
+}
+
+// TestSweepSkipsLiveSandboxWorkspace is the #21499 liveness guard: a kick that
+// has run longer than the sweep threshold must not lose its workspace.
+func TestSweepSkipsLiveSandboxWorkspace(t *testing.T) {
+	root := t.TempDir()
+	setAgentWorkspaceRootForTest(t, root)
+	ws := filepath.Join(root, sandboxWorkspaceDirName, "deps-quality-1700000000000000000")
+	if err := os.MkdirAll(ws, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-3 * workspaceFailedMaxAge())
+	if err := os.Chtimes(ws, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	sandbox.MarkActive(ws)
+	sweepWorkspaces(sweepTestLogger(), nil)
+	sandbox.ClearActive(ws)
+
+	if _, err := os.Stat(ws); err != nil {
+		t.Fatalf("live workspace was removed by the sweep: %v", err)
+	}
+
+	// Once the kick ends, the same tree is stale and reaped.
+	if err := os.Chtimes(ws, old, old); err != nil {
+		t.Fatal(err)
+	}
+	sweepWorkspaces(sweepTestLogger(), nil)
+	if _, err := os.Stat(ws); !os.IsNotExist(err) {
+		t.Fatalf("idle stale workspace was not removed: %v", err)
+	}
+}
+
+// TestSweepUsesFailedTTLForSandboxRoot pins the split: sandbox workspaces get
+// the long failed-kick TTL, other agent scratch still uses the short one.
+func TestSweepUsesFailedTTLForSandboxRoot(t *testing.T) {
+	root := t.TempDir()
+	setAgentWorkspaceRootForTest(t, root)
+	threeHoursAgo := time.Now().Add(-3 * time.Hour)
+
+	sandboxWS := filepath.Join(root, sandboxWorkspaceDirName, "deps-quality-1700000000000000000")
+	scratch := filepath.Join(root, "scanner", "scratch-dir")
+	for _, p := range []string{sandboxWS, scratch} {
+		if err := os.MkdirAll(p, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, threeHoursAgo, threeHoursAgo); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sweepWorkspaces(sweepTestLogger(), nil)
+
+	if _, err := os.Stat(sandboxWS); err != nil {
+		t.Fatalf("3h-old failed sandbox workspace should survive the 48h TTL: %v", err)
+	}
+	if _, err := os.Stat(scratch); !os.IsNotExist(err) {
+		t.Fatalf("3h-old scratch dir should be swept at the 2h default: %v", err)
+	}
 }

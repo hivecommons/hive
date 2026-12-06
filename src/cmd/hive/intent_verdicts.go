@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -252,8 +253,14 @@ func fetchIntentIssueTexts(ctx context.Context, ghClient *github.Client, default
 		if !ok || owner == "" || repoName == "" {
 			continue
 		}
-		issue, _, err := client.Issues.Get(ctx, owner, repoName, ref.Number)
+		issue, resp, err := client.Issues.Get(ctx, owner, repoName, ref.Number)
 		if err != nil {
+			// A missing or inaccessible ref (GitHub does not say which) must
+			// not drop the evidence of the refs after it (#21642).
+			if resp != nil && resp.Response != nil &&
+				(resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone) {
+				continue
+			}
 			return out, fmt.Errorf("getting linked issue %s#%d: %w", repo, ref.Number, err)
 		}
 		out = append(out, intent.TextEvidence{

@@ -82,6 +82,7 @@ agents.<key>.display_name # TODO #11854
 agents.<key>.emoji # TODO #11854
 agents.<key>.enabled # TODO #11854
 agents.<key>.explain_mode # TODO #11854
+agents.<key>.github_api_hourly_cap # TODO #11854
 agents.<key>.id # TODO #11854
 agents.<key>.include_repos # TODO #11854
 agents.<key>.jev_mode # TODO #11854
@@ -206,11 +207,18 @@ agents.cli_memory.auto_memory # TODO #11854
 agents.cli_memory.clear_on_kick # TODO #11854
 agents.cli_memory.drain_on_write # TODO #11854
 agents.cli_memory.drain_to_knowledge # TODO #11854
+agents.github_api_hourly_cap # TODO #11854
 agents.session_recycle.enabled # TODO #11854
 agents.session_recycle.max_age # TODO #11854
 agents.session_recycle.max_rss_mb # TODO #11854
 agents.session_recycle.min_idle # TODO #11854
 auto_merge.credit_issue_authors # merge-time Co-authored-by credit (#14581); yaml-only
+auto_merge.allow_unprotected_base[] # TODO #11854
+auto_merge.human_merge_paths.<key> # TODO #11854
+auto_merge.human_merge_pin_only.<key>.enabled # bounded pin-only human-merge policy (#16262); yaml-only
+auto_merge.human_merge_pin_only.<key>.kinds[] # bounded pin-only human-merge policy (#16262); yaml-only
+auto_merge.human_merge_pin_only.<key>.paths[] # bounded pin-only human-merge policy (#16262); yaml-only
+auto_merge.human_merge_pin_only.<key>.trusted_authors[] # bounded pin-only human-merge policy (#16262); yaml-only
 auto_merge.human_merge_title_prefixes[] # breaking-titled PRs wait for a human; yaml-only
 auto_merge.human_merge_labels[] # needs-owner-merge PRs wait for a human; yaml-only
 auto_merge.decision_gate.enabled # credential-path PRs wait for a person's decision; yaml-only
@@ -224,26 +232,22 @@ auto_merge.native_merge_queue.skip_current_base_gate # explicit current-base byp
 auto_merge.pr_gate.mode # PR-contents gate posted by the hive, default off (#19038); yaml-only
 auto_merge.pr_gate.repos[] # PR-contents gate repo scope (#19038); yaml-only
 auto_merge.hive_superseding.auto_merge # hive-authored superseding PRs auto-merge without an operator decision; yaml-only
-auto_merge.queue_on_approve_and_unhold[] # per-repo L5 opt-in; yaml-only (#13629)
+auto_merge.no_ci_ok[] # TODO #11854
 auto_merge.repos.<key>.required_checks[] # TODO #11854
+auto_merge.require_current_base[] # current-base gate per-repo "on" override, written by the Repos tab (#15335)
 auto_merge.required_checks[] # TODO #11854
 auto_merge.skip_current_base[] # current-base gate per-repo "off" override, written by the Repos tab (#15335)
+auto_merge.squash_only[] # merge-method policy; yaml-only
 auto_merge.trusted_authors.exclude_labels[] # TODO #11854
 auto_merge.trusted_authors.repos[] # TODO #11854
 auto_merge.trusted_bot_authors[] # TODO #11854
 classification.review_bots.logins[] # TODO #11854
 classification.review_bots.max_attempts_per_thread # TODO #11854
 classification.review_bots.resolve_after_fix # TODO #11854
-code_scanning.repos.<key>.exclude_rules[] # per-repository override: set through PUT /api/config/code-scanning, the admin MCP or hive.yaml; the Features tab shows it and keeps it on save
-code_scanning.repos.<key>.include_tools[] # per-repository override: set through PUT /api/config/code-scanning, the admin MCP or hive.yaml; the Features tab shows it and keeps it on save
-code_scanning.repos.<key>.max_new_issues_per_run # per-repository override: set through PUT /api/config/code-scanning, the admin MCP or hive.yaml; the Features tab shows it and keeps it on save
-code_scanning.repos.<key>.min_severity # per-repository override: set through PUT /api/config/code-scanning, the admin MCP or hive.yaml; the Features tab shows it and keeps it on save
 compliance.frameworks[] # TODO #11854
-data.nous_dir # TODO #11854
 contribute.token_idle_max # TODO #11854
 contribute.token_max_age # TODO #11854
 convergence.mutation.max_writers_per_target # boundary capacity tuning; yaml-only (#14645)
-dashboard.kick_failure_threshold # deep-health tuning knob, no Settings control (#17908)
 dashboard.matrix.enabled # experimental default-off Matrix block; gates the header tab via /api/status, no Settings control (#15862, #16042)
 dashboard.matrix.exclude_paths[] # experimental default-off Matrix block; nothing reads it yet (#15862)
 dashboard.matrix.repos[] # experimental default-off Matrix block; nothing reads it yet (#15862)
@@ -272,6 +276,7 @@ data.janitor.size_guard_percent # data janitor knob set in hive.yaml (docs/data-
 data.janitor.tmp_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.transcript_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.worktree_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
+decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot owner writes (#21368)
 debug.pprof_addr # loopback-only pprof bind address, operator/debug knob, not a Settings control (#14681)
 dedupe.advisory_autoclose # advisory-checklist sweep; yaml-only (#15754)
 deployment.runtime # set via HIVE_DEPLOYMENT_RUNTIME env var or auto-detected, not a Settings control (#14072)
@@ -280,6 +285,8 @@ escalation.release_when_green_label # stale-hold opt-in release label; yaml/env 
 escalation.stale_hold_after # stale-hold threshold; yaml or HIVE_STALE_HOLD_AFTER, Settings control pending (#19839)
 escalation.stale_hold_labels[] # stale-hold watched labels; yaml-only, Settings control pending (#19839)
 evidence.complexity.enabled # TODO #11854
+evidence.complexity.refactor_beads # TODO #11854
+evidence.complexity.refactor_beads_weekly_cap # TODO #11854
 evidence.complexity.static_analysis # TODO #11854
 forgejo.integration.audiences.<key> # Forgejo JWT signer setup is yaml-only for now; see docs/forge-app-setup.md (#19679)
 forgejo.integration.contributor_audiences.<key> # Forgejo contributor JWT signer setup is yaml-only
@@ -323,9 +330,10 @@ governor.budget.coins.<key>.budget # TODO #11854
 governor.budget.coins.<key>.label # TODO #11854
 governor.budget.coins.<key>.tokens_per_coin # TODO #11854
 governor.budget.coins.<key>.usd_per_coin # TODO #11854
+governor.ci.auto_approve_workflow_actors[] # trusted workflow-approval actors (#16603); yaml-only
+governor.ci.auto_approve_workflows # gated workflow auto-approval flag (#16603); yaml-only
 governor.ci_failure_kick_cooldown_s # webhook CI-failure kick cooldown (#15291); yaml-only
 governor.ci_failure_webhook_kick # webhook CI-failure kick flag (#15291); yaml-only
-governor.dependency_bot_rebase_after_s # stranded dependency-bot PR window (bot_rebase_request); yaml-only
 governor.inference_resilience.connect_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.idle_stream_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.response_header_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
@@ -372,6 +380,7 @@ governor.labels.author.hive # label-name override; yaml-only (#12581)
 governor.labels.author.human # label-name override; yaml-only (#12581)
 governor.labels.decision_needed # label-name override; yaml-only (#18468)
 governor.labels.exempt[] # TODO #11854
+governor.labels.priority_order[] # tier-0 issue priority order; yaml-only, Settings control pending (#21461)
 governor.labels.ready_for_review # label-name override; yaml-only (#18468)
 governor.labels.stage.dco.required.<key> # TODO #12542
 governor.litellm.api_key_env # TODO #11854
@@ -588,7 +597,11 @@ project.issue_filter.reporter_trust.trusted_associations[] # TODO #11854
 project.issue_filter.reporter_trust.trusted_logins[] # TODO #11854
 project.issue_filter.reporter_trust.untrusted_require_labels[] # TODO #11854
 project.issue_filter.require_labels[] # TODO #11854
+project.label_driven_approval_labels[] # TODO #11854
 project.label_driven_supersede_park_actors[] # TODO #11854
+project.label_driven_trust_org_members # TODO #11854
+project.label_driven_trusted_bots[] # TODO #11854
+project.plain_text_agent_footer # footer formatting is configured in hive.yaml; Settings control pending
 project.paused_repos[].at # TODO #11854
 project.paused_repos[].by # TODO #11854
 project.paused_repos[].reason # TODO #11854
@@ -603,11 +616,12 @@ project.repo_policies[].acmm_last_automatic.repo # TODO #11854
 project.repo_policies[].acmm_last_automatic.to # TODO #11854
 project.repo_policies[].acmm_level # TODO #11854
 project.repo_policies[].acmm_pinned # TODO #11854
+project.repo_policies[].auto_merge # TODO #11854
 project.repo_policies[].companion_repos[] # TODO #11854
 project.repo_policies[].forge # TODO #11854
 project.repo_policies[].forge_url # TODO #11854
-project.repo_policies[].release_on_approve # TODO #12635
-project.repo_policies[].release_version_source # TODO #12635
+project.repo_policies[].label_driven # TODO #11854
+project.repo_policies[].label_driven_approval_labels[] # TODO #11854
 project.repo_policies[].label_driven_supersede_park_actors[] # TODO #11854
 project.repo_policies[].repo # TODO #11854
 project.repo_policies[].reporter_trust_hold # TODO #11854
@@ -616,13 +630,7 @@ project.repo_policies[].self_authorization_hold # TODO #11854
 project.repos[] # TODO #11854
 providers.status.enabled # TODO #11854
 removed_agents[] # TODO #11854
-repeat_failure.enabled # yaml-only until the check reaches the dashboard (#14550)
-repeat_failure.exclude[] # yaml-only until the check reaches the dashboard (#14550)
-repeat_failure.threshold # yaml-only until the check reaches the dashboard (#14550)
-repeat_failure.window_s # yaml-only until the check reaches the dashboard (#14550)
 repos.<key>.agents_md_max_bytes # TODO #18495 (per-repo AGENTS.md cap; Settings control pending)
-retro.lesson_confidence_cap # TODO #11854
-retro.lesson_confidence_step # TODO #11854
 repos.<key>.review_preflight.block_severity # TODO #19069 (review preflight; Settings control pending)
 repos.<key>.review_preflight.cache_ttl # TODO #19069 (review preflight; Settings control pending)
 repos.<key>.review_preflight.dependencies # TODO #19069 (review preflight; Settings control pending)
@@ -732,29 +740,14 @@ forgestate.freshness_bound_s # yaml-only until readers migrate (#13373)
 forgestate.reconcile_interval_s # yaml-only until readers migrate (#13373)
 forgestate.search_budget # yaml-only until readers migrate (#13373)
 scanner.skip_issues_with_open_pr # open-PR dispatch guard (#14799); yaml-only
-search.enabled # portfolio search indexer (#14635); yaml-only
-search.health.security_doc_max_age # repo health score (#14638); yaml-only
-search.health.stale_after # repo health score (#14638); yaml-only
-search.health.weights.ci_pass_rate # repo health score (#14638); yaml-only
-search.health.weights.dependency_freshness # repo health score (#14638); yaml-only
-search.health.weights.review_verdict_mix # repo health score (#14638); yaml-only
-search.health.weights.revert_followup_rate # repo health score (#14638); yaml-only
-search.health.weights.security_doc_rot # repo health score (#14638); yaml-only
-search.health.weights.signoff_rate # repo health score (#14638); yaml-only
-search.health.weights.stale_issue_ratio # repo health score (#14638); yaml-only
-search.health.weights.time_to_merge # repo health score (#14638); yaml-only
-search.max_index_bytes_per_repo # portfolio search indexer (#14635); yaml-only
-search.max_memory_bytes # portfolio search indexer (#14635); yaml-only
-search.retention # portfolio search indexer (#14635); yaml-only
 security.sensitive_paths[] # TODO #15640
 self_experiments.scheduler.enabled # TODO #11854
 self_experiments.scheduler.interval_s # TODO #11854
 self_experiments.scheduler.mode # TODO #11854
-shared_ci_issues.enabled # shared-CI tracking issue sweep; yaml-only
-shared_ci_issues.min_prs # shared-CI tracking issue sweep; yaml-only
 session_taint.max_decisions # bound on the in-memory decision ring; yaml-only (#18987)
 session_taint.max_labels_per_session # bound on labels per session; yaml-only (#18987)
 session_taint.max_sessions # bound on tracked sessions; yaml-only (#18987)
+shared_ci_rerun.enabled # TODO #11854
 skills.default[] # hive-wide default skills; yaml-only for now, Settings control pending (TODO #11854)
 swarm.themes.<key>.call_to_arms # TODO #11854
 swarm.themes.<key>.event_name # TODO #11854
@@ -797,114 +790,8 @@ variables.security.http_timeout_s # TODO #11854
 write_surface.allowlist.<key> # TODO #11854
 write_surface.enforce[] # TODO #11854
 write_surface.neutralize_mentions[] # TODO #11854
-
-# v5→v6 top-up: leaves added before Settings UI coverage.
-advisor.daily_budget_tokens # TODO #11854
-advisor.enabled # TODO #11854
-advisor.instructions # TODO #11854
-advisor.max_consecutive_blocks # TODO #11854
-advisor.model # TODO #11854
-advisor.timeout_s # TODO #11854
-agents.<key>.advisor.backend # TODO #11854
-agents.<key>.advisor.daily_budget_tokens # TODO #11854
-agents.<key>.advisor.enabled # TODO #11854
-agents.<key>.advisor.instructions # TODO #11854
-agents.<key>.advisor.max_consecutive_blocks # TODO #11854
-agents.<key>.advisor.model # TODO #11854
-agents.<key>.advisor.timeout_s # TODO #11854
-agents.<key>.mode_owner # TODO #11854
-agents.<key>.standby.auto_dispatch # TODO #11854
-agents.<key>.standby.daily_cap_per_contributor # TODO #11854
-agents.<key>.standby.enabled # TODO #11854
-agents.<key>.standby.min_model_capability # TODO #11854
-agents.<key>.task_mcp.drop_stuffed_context # TODO #11854
-classifier.backend # TODO #11854
-classifier.jev.api_key_env # TODO #11854
-classifier.jev.decisions[] # TODO #11854
-classifier.jev.endpoint # TODO #11854
-classifier.jev.min_confidence # TODO #11854
-classifier.jev.model # TODO #11854
-classifier.jev.provider # TODO #11854
-classifier.jev.timeout # TODO #11854
-classifier.mode # TODO #11854
-deployment.runtime # TODO #11854
-fleet.run_wait_amber_seconds # TODO #11854
-governor.work_source.external.auth_token # TODO #11854
-governor.work_source.external.base_url # TODO #11854
-governor.work_source.external.ca_bundle # TODO #11854
-governor.work_source.external.display_name # TODO #11854
-governor.work_source.external.hold_labels[] # TODO #11854
-governor.work_source.external.name # TODO #11854
-governor.work_source.external.repos[] # TODO #11854
-governor.work_source.external.timeout_seconds # TODO #11854
-governor.work_source.gitea.assignee # TODO #11854
-governor.work_source.gitea.base_url # TODO #11854
-governor.work_source.gitea.hold_labels[] # TODO #11854
-governor.work_source.gitea.labels[] # TODO #11854
-governor.work_source.gitea.org # TODO #11854
-governor.work_source.gitea.repos[].repo # TODO #11854
-governor.work_source.gitea.repos[].work_repo # TODO #11854
-governor.work_source.gitea.states[] # TODO #11854
-governor.work_source.gitea.token # TODO #11854
-governor.work_source.gitea.token_env # TODO #11854
-governor.work_source.gitlab.assignee # TODO #11854
-governor.work_source.gitlab.base_url # TODO #11854
-governor.work_source.gitlab.hold_labels[] # TODO #11854
-governor.work_source.gitlab.labels[] # TODO #11854
-governor.work_source.gitlab.org # TODO #11854
-governor.work_source.gitlab.repos[].repo # TODO #11854
-governor.work_source.gitlab.repos[].work_repo # TODO #11854
-governor.work_source.gitlab.states[] # TODO #11854
-governor.work_source.gitlab.token # TODO #11854
-governor.work_source.gitlab.token_env # TODO #11854
-governor.work_source.jira.transitions.<key> # TODO #11854
-governor.work_source.linear.transitions.<key> # TODO #11854
-hub.nps_detractor_issues.enabled # TODO #11854
-hub.nps_detractor_issues.repo # TODO #11854
-hub.nps_timing.dismiss_retry_days # TODO #11854
-hub.nps_timing.max_dismissals # TODO #11854
-hub.nps_timing.min_sessions # TODO #11854
-hub.nps_timing.reprompt_days # TODO #11854
-hub.nps_timing.returning_engagement_seconds # TODO #11854
-hub.nps_timing.second_session_engagement_seconds # TODO #11854
-hub.standby_allow_private_repos # TODO #11854
-hub.standby_contributors[] # TODO #11854
-hub.standby_item_tiers[].label # TODO #11854
-hub.standby_item_tiers[].repo # TODO #11854
-hub.standby_item_tiers[].signal # TODO #11854
-hub.standby_item_tiers[].tier # TODO #11854
-hub.standby_model_tiers[].advisor_model # TODO #11854
-hub.standby_model_tiers[].advisor_reasoning_effort # TODO #11854
-hub.standby_model_tiers[].backend # TODO #11854
-hub.standby_model_tiers[].model # TODO #11854
-hub.standby_model_tiers[].reasoning_effort # TODO #11854
-hub.standby_model_tiers[].tier # TODO #11854
-hub.task_mcp_dependencies_limit # TODO #11854
-hub.task_mcp_history_limit # TODO #11854
-hub.task_mcp_knowledge_limit # TODO #11854
-hub.task_mcp_related_work_recency_days # TODO #11854
-model_roles.<key>.backend # TODO #11854
-model_roles.<key>.model # TODO #11854
-model_roles.<key>.reasoning_effort # TODO #11854
-planning.design_approved_status # TODO #11854
-planning.design_requested_status # TODO #11854
-project.merge_front_timeout # TODO #11854
-project.red_main_threshold # TODO #11854
-project.repo_policies[].merge_strategy # TODO #11854
-project.repo_policies[].merge_front_timeout # TODO #11854
-project.repo_policies[].max_open_held_prs # per-repo opt-in; yaml-only (#13645)
-project.repo_policies[].red_main_threshold # TODO #11854
-project.repo_policies[].release_on_approve # TODO #11854
-runs.spektacular.hub_executor.backend # TODO #11854
-runs.spektacular.hub_executor.enabled # TODO #11854
-runs.spektacular.hub_executor.identity # TODO #11854
-runs.spektacular.hub_executor.max_concurrent # TODO #11854
-runs.spektacular.hub_executor.model # TODO #11854
-runs.spektacular.hub_executor.timeout_seconds # TODO #11854
-runs.spektacular.interview # TODO #11854
-task_mcp.launch_token_ttl # TODO #11854
-task_mcp.lease_rate_limit_per_minute # TODO #11854
-upstream_watch.repos.<key>.start_from # TODO #11854
+writeback.kinds.<key>.own_only # policy-file knob; the Settings matrix shows it read-only as the kind's scope
+writeback.kinds.<key>.unlabeled_min_level # policy-file knob; the Settings matrix shows it read-only in the kind's scope
 governor.hotspot_enabled # merge-hotspot advisor; yaml-only
 governor.hotspot_window_days # merge-hotspot advisor; yaml-only
 governor.hotspot_min_prs # merge-hotspot advisor; yaml-only
@@ -934,16 +821,6 @@ inbox.recording.max_seconds # see inbox.recording.enabled
 inbox.recording.max_bytes # see inbox.recording.enabled
 inbox.recording.quota_bytes # see inbox.recording.enabled
 inbox.recording.idle_finalize_minutes # see inbox.recording.enabled
-# Advisory engine phase 1 (#18464): YAML-only and default off; Settings control pending.
-advisory_engine.allow_training_providers_for_private # TODO #18464
-advisory_engine.enabled # TODO #18464
-advisory_engine.gateways[].daily_cap # TODO #18464
-advisory_engine.gateways[].model # TODO #18464
-advisory_engine.gateways[].name # TODO #18464
-advisory_engine.items_per_cycle # TODO #18464
-advisory_engine.max_turns # TODO #18464
-advisory_engine.mode # TODO #18464
-governor.gateways[].trains_on_inputs # TODO #18464
 agent_sandbox.substrate.broker.audience # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agent_sandbox.substrate.broker.enabled # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agent_sandbox.substrate.broker.gateway_client_ca_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
@@ -979,3 +856,9 @@ meetings.persona.improve.enabled # config/env-only: turns Betty's continual-impr
 meetings.persona.weather_slot_s # config/env-only: how long a weather question waits for its city (HIVE_MEETINGS_PERSONA_WEATHER_SLOT_S); a per-meeting timing detail, edited in hive.yaml, not a Settings control
 meetings.persona.design_context_turns # config/env-only: how many recent turns a design conversation sees (HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS); edited in hive.yaml, not a Settings control yet
 meetings.persona.design_thread_idle_s # config/env-only: how long after a design turn the thread still counts as active (HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S); edited in hive.yaml, not a Settings control yet
+agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)
+agent_sandbox.failed_workspace_retention_s # TODO #21499 (failed-kick workspace TTL; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.enabled # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.dir # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.max_entries # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+agent_sandbox.venv_cache.max_bytes # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)

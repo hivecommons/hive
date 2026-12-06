@@ -25,6 +25,7 @@ const (
 type governorPRModelsResponse struct {
 	Window       string                               `json:"window"`
 	MinMergedPRs int                                  `json:"min_merged_prs"`
+	MinRuns      int                                  `json:"min_runs"`
 	Total        int                                  `json:"total"`
 	Buckets      []governorPRModelBucket              `json:"buckets"`
 	Unknown      int                                  `json:"unknown"`
@@ -155,12 +156,16 @@ type governorPRModelSource struct {
 	governorPRModelSliceStats
 }
 
-// governorPRModelEffort is one effort= value within a bucket.
+// governorPRModelEffort is one effort= value within a bucket. Effectiveness
+// ranks the (model, effort) pair on its own, with run stats from run records
+// at that effort, under the same sample rule as the bucket (#21605).
 type governorPRModelEffort struct {
 	Effort string `json:"effort"`
 	PRs    int    `json:"prs"`
 	Merged int    `json:"merged"`
 	governorPRModelSliceStats
+	Rework        governorPRModelRework         `json:"rework"`
+	Effectiveness *governorPRModelEffectiveness `json:"effectiveness,omitempty"`
 }
 
 // governorPRModelSliceStats are the outcome and rework figures shared by a
@@ -262,7 +267,7 @@ type governorPRModelAgentBucket struct {
 
 func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) {
 	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
-	minMergedPRs := effectiveModelsMinMergedPRs()
+	sample := s.effectiveModelsSample()
 	actionable := s.lastActionableForPRModels()
 	// Live attributed PRs plus the persisted history's closed ones, so the
 	// 30d/All windows keep PRs the bounded live scan no longer lists.
@@ -275,8 +280,9 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&resp.Coverage, history, attributed, windowDur, now)
-	effective := aggregateEffectiveModelsFromPRAggregation(resp, aggregateEffectiveRunStats(runs, effectiveModelsFilterAll), effectiveModelsFilterAll, minMergedPRs)
-	applyGovernorPRModelEffectiveness(&resp, effective, minMergedPRs)
+	effective := aggregateEffectiveModelsFromPRAggregationSample(resp, aggregateEffectiveRunStats(runs, effectiveModelsFilterAll), effectiveModelsFilterAll, sample)
+	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
+	applyGovernorPRModelEffortEffectiveness(&resp, aggregateEffectiveRunStatsByEffort(runs), sample)
 	launchCost, launchCostReady := s.launchCostSnapshotForPRModels()
 	applyGovernorPRModelHiveCost(&resp, attributed, launchCost, launchCostReady, now)
 	w.Header().Set("Content-Type", "application/json")
@@ -500,7 +506,7 @@ func governorPRModelEffortKey(effort string) string {
 func finishGovernorPRModelEfforts(m map[string]*governorPRModelSliceState) []governorPRModelEffort {
 	out := make([]governorPRModelEffort, 0, len(m))
 	for effort, st := range m {
-		out = append(out, governorPRModelEffort{Effort: effort, PRs: st.prs, Merged: st.merged, governorPRModelSliceStats: st.finish()})
+		out = append(out, governorPRModelEffort{Effort: effort, PRs: st.prs, Merged: st.merged, governorPRModelSliceStats: st.finish(), Rework: st.rework.finish()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].PRs != out[j].PRs {
@@ -539,24 +545,29 @@ func applyGovernorPRModelEffectiveness(resp *governorPRModelsResponse, effective
 		if !ok {
 			continue
 		}
-		resp.Buckets[i].Effectiveness = governorPRModelEffectiveness{
-			Rank:               row.EffectivenessRank,
-			Eligible:           row.EffectivenessRank > 0,
-			Unattributed:       row.Unattributed,
-			Score:              row.Score,
-			MergedPRs:          row.MergedPRs,
-			FirstPassMerged:    row.FirstPassMerged,
-			FirstPassMergeRate: row.FirstPassMergeRate,
-			RunCount:           row.RunCount,
-			VerifiedPRRunRate:  row.VerifiedPRRunRate,
-			FailureRate:        row.FailureRate,
-			NothingToShipRate:  row.NothingToShipRate,
+		resp.Buckets[i].Effectiveness = governorPRModelEffectivenessFor(row)
+	}
+}
 
-			FirstPassMergeRateCI: wilsonCI(row.FirstPassMerged, row.MergedPRs),
-			VerifiedPRRunRateCI:  wilsonCI(rateCount(row.VerifiedPRRunRate, row.RunCount), row.RunCount),
-			FailureRateCI:        wilsonCI(rateCount(row.FailureRate, row.RunCount), row.RunCount),
-			NothingToShipRateCI:  wilsonCI(rateCount(row.NothingToShipRate, row.RunCount), row.RunCount),
-		}
+// governorPRModelEffectivenessFor renders one ranked or unranked row.
+func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPRModelEffectiveness {
+	return governorPRModelEffectiveness{
+		Rank:               row.EffectivenessRank,
+		Eligible:           row.EffectivenessRank > 0,
+		Unattributed:       row.Unattributed,
+		Score:              row.Score,
+		MergedPRs:          row.MergedPRs,
+		FirstPassMerged:    row.FirstPassMerged,
+		FirstPassMergeRate: row.FirstPassMergeRate,
+		RunCount:           row.RunCount,
+		VerifiedPRRunRate:  row.VerifiedPRRunRate,
+		FailureRate:        row.FailureRate,
+		NothingToShipRate:  row.NothingToShipRate,
+
+		FirstPassMergeRateCI: wilsonCI(row.FirstPassMerged, row.MergedPRs),
+		VerifiedPRRunRateCI:  wilsonCI(rateCount(row.VerifiedPRRunRate, row.RunCount), row.RunCount),
+		FailureRateCI:        wilsonCI(rateCount(row.FailureRate, row.RunCount), row.RunCount),
+		NothingToShipRateCI:  wilsonCI(rateCount(row.NothingToShipRate, row.RunCount), row.RunCount),
 	}
 }
 

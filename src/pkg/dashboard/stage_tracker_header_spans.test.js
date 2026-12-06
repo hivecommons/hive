@@ -176,8 +176,9 @@ test('the issue title sits inline after its chips on the first line, not on a li
   assert.match(container, /flex-wrap: wrap/, 'chips may still wrap when a line is genuinely full');
   const t = rule('.ham-head-main > .ham-title');
   assert.match(t, /flex: 1 1 0/, 'a zero flex-basis keeps the title on the chip line and fills the rest of it (a max-content basis drops the whole title to line 2)');
-  assert.match(t, /min-width: 0/);
-  assert.match(t, /white-space: normal/, 'the title wraps its own words only when there is no room');
+  assert.match(t, /min-width: 12ch/, 'a readable floor makes the chip line wrap below the title instead of squeezing it (hivecommons/hive#21481)');
+  assert.match(t, /white-space: nowrap; overflow: hidden; text-overflow: ellipsis/, 'one line with an ellipsis keeps the row height bounded');
+  assert.doesNotMatch(t, /overflow-wrap: anywhere/);
   const prRef = rule('.ham-head-cols .ham-seg.ham-head-pr > .ham-pr-ref, .ham-head-cols .ham-seg.ham-head-pr > .ham-pr-line');
   assert.match(prRef, /flex: 1 1 0; min-width: min\(100%, 20em\)/, 'the PR ref shares its line with the right-anchored pills');
   assert.match(rule('.ham-head-pr .ham-pr-title'), /flex: 1 1 0/);

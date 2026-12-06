@@ -154,6 +154,124 @@ func TestPreserveNeedsDecisionOnSameHead(t *testing.T) {
 	}
 }
 
+// A fork PR parked at 085 on a blocker neither its author nor the hive can
+// clear keeps that stage and reason on an unchanged head, whichever routing
+// pass runs: the reviewer verdict route (red guarded check), the
+// author-association skip (060) and the contributor-lane sweep that hit
+// the unauthorized rerun. Before, each pass applied its own stage and the
+// PR flipped between 060, 072 and 085 (hivecommons/hive#21584).
+func TestUnclearableBlockerHoldsAcrossPasses(t *testing.T) {
+	head := "00066e53"
+	obs := stageObservation{
+		Lane:            stageLaneContributor,
+		HeadSHA:         head,
+		HeadRepo:        "HuntedRaven7/utah-packages",
+		AuthorKind:      authorkind.Clanker,
+		ForkGuardChecks: []string{"Canary"},
+		Detail: stageDetail{
+			VerdictKnown: true,
+			Verdict:      ContributorLaneVerdict{Configured: true, Verdict: "approve", Approved: true},
+		},
+	}
+	type pass struct {
+		name    string
+		reason  string
+		verdict stageVerdict
+	}
+	passes := []pass{
+		{"reviewer verdict route", "check-failing:Canary", stageVerdict{Stage: stagelabels.ReturnedToContributor, Rank: stageRankOwned}},
+		{"author-association skip", "contributor-lane:author-association", stageVerdict{Stage: stagelabels.Reviewed, Rank: stageRankOwned}},
+		{"contributor-lane sweep", "unauthorized:rerun-shared-ci", stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}},
+		{"fork-guard classification", "fork-guard:Canary", stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: "fork-guard:Canary"}},
+	}
+	for _, first := range []string{"fork-guard:Canary", "unauthorized:rerun-shared-ci"} {
+		t.Run(first, func(t *testing.T) {
+			prev := stagelabels.Record{Stage: stagelabels.NeedsDecision, Reason: first, ActivityHead: head}
+			for round := 0; round < 3; round++ {
+				for _, p := range passes {
+					o := obs
+					o.Reason = p.reason
+					got, ok := PreserveNeedsDecisionOnSameHead(prev, true, o, p.verdict)
+					if !ok || got.Stage != stagelabels.NeedsDecision || got.Reason != first {
+						t.Fatalf("round %d, %s: got %+v, ok=%v; want 085 %q", round, p.name, got, ok, first)
+					}
+					prev.Stage, prev.Reason = got.Stage, got.Reason
+				}
+			}
+		})
+	}
+
+	prev := stagelabels.Record{Stage: stagelabels.NeedsDecision, Reason: "fork-guard:Canary", ActivityHead: head}
+	redCanary := passes[0]
+	o := obs
+	o.Reason = redCanary.reason
+
+	// A new head is new information.
+	pushed := o
+	pushed.HeadSHA = "14104331"
+	if got, ok := PreserveNeedsDecisionOnSameHead(prev, true, pushed, redCanary.verdict); ok {
+		t.Fatalf("new head kept the park: %+v", got)
+	}
+	// A maintainer acting on the head releases it.
+	approved := o
+	approved.Detail.HumanApprover, approved.Detail.HumanApprovalHead = "maintainer", head
+	if got, ok := PreserveNeedsDecisionOnSameHead(prev, true, approved, redCanary.verdict); ok {
+		t.Fatalf("maintainer approval kept the park: %+v", got)
+	}
+	// The guarded run went green: the head moves on.
+	green := o
+	green.Reason = "contributor-lane:author-association"
+	if got, ok := PreserveNeedsDecisionOnSameHead(prev, true, green, stageVerdict{Stage: stagelabels.ReadyForHumanMerge, Rank: stageRankOwned, Human: true}); ok {
+		t.Fatalf("green head kept the park: %+v", got)
+	}
+	// Author work other than red CI, and a different 085 cause, stand.
+	conflict := o
+	conflict.Reason = "conflicting"
+	if got, ok := PreserveNeedsDecisionOnSameHead(prev, true, conflict, stageVerdict{Stage: stagelabels.ReturnedToContributor, Rank: stageRankOwned}); ok {
+		t.Fatalf("conflict kept the park: %+v", got)
+	}
+	decision := o
+	decision.Reason = StageReasonVerdictRequiresHuman
+	if got, ok := PreserveNeedsDecisionOnSameHead(prev, true, decision, stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: StageReasonVerdictRequiresHuman}); ok {
+		t.Fatalf("requires_human verdict replaced by the fork guard: %+v", got)
+	}
+}
+
+// A red check the fork guard does not name may be the author's to fix, so it
+// releases the park; the guarded ones alone keep it (hivecommons/hive#21584).
+func TestForkGuardParkReleasedByUnrelatedRedCheck(t *testing.T) {
+	head := "00066e53"
+	prev := stagelabels.Record{Stage: stagelabels.NeedsDecision, Reason: "fork-guard:Canary,build (linux, arm64)", ActivityHead: head}
+	returned := stageVerdict{Stage: stagelabels.ReturnedToContributor, Rank: stageRankOwned}
+	skip := stageVerdict{Stage: stagelabels.Reviewed, Rank: stageRankOwned}
+	optional := func(names ...string) stageDetail { return stageDetail{RedChecks: names, RedChecksHead: head} }
+	for _, tc := range []struct {
+		name    string
+		reason  string
+		detail  stageDetail
+		verdict stageVerdict
+		held    bool
+	}{
+		{"guarded required check", "required-check-failing:Canary", stageDetail{}, returned, true},
+		{"guarded matrix check", "check-failing:build (linux, arm64)", stageDetail{}, returned, true},
+		{"guarded optional checks", "check-failing:Canary", optional("Canary"), returned, true},
+		{"unrelated required check", "required-check-failing:unit", stageDetail{}, returned, false},
+		{"unrelated check", "check-failing:unit", stageDetail{}, returned, false},
+		{"unrelated optional verdict reason", "contributor-lane:soaking", stageDetail{},
+			stageVerdict{Stage: stagelabels.Fixing, Rank: stageRankOwned, Reason: "optional-check-failing:unit"}, false},
+		{"unrelated optional beside guarded", "check-failing:Canary", optional("Canary", "unit"), returned, false},
+		{"unrelated optional on a skip", "contributor-lane:author-association", optional("unit"), skip, false},
+		{"unrelated optional on another head", "check-failing:Canary", stageDetail{RedChecks: []string{"unit"}, RedChecksHead: "older"}, returned, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			obs := stageObservation{Lane: stageLaneContributor, HeadSHA: head, Reason: tc.reason, Detail: tc.detail}
+			if got, ok := PreserveNeedsDecisionOnSameHead(prev, true, obs, tc.verdict); ok != tc.held {
+				t.Fatalf("held=%v (%+v), want %v", ok, got, tc.held)
+			}
+		})
+	}
+}
+
 // Store's per-head transition dampener refuses the 4th move between two
 // stages within 30 minutes; Reconcile must report that as a suppressed
 // transition at the previous stage and write nothing (#16974).

@@ -244,6 +244,18 @@ func TestPolicyGuardrailsPresent(t *testing.T) {
 			fragment: "DO NOT clone repos",
 			why:      "the advisory brainstorm agent must not clone or run init commands",
 		},
+		{
+			name:     "scanner closes a verified cross-repo issue itself",
+			file:     "scanner.md",
+			fragment: "## Closing an Issue You Verified Complete",
+			why:      "stops the crux#175 loop of 'verified complete, closing left to a maintainer' when the fix landed in a source repo and synced",
+		},
+		{
+			name:     "telemetry closes a verified cross-repo finding itself",
+			file:     "telemetry-full.md",
+			fragment: "## Closing a Finding You Verified Complete",
+			why:      "stops the crux#175 loop when a telemetry finding's fix landed in the source repository",
+		},
 	}
 
 	for _, tc := range cases {

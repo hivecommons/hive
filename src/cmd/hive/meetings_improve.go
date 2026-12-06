@@ -10,6 +10,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/meetings"
 	"github.com/hivecommons/hive/pkg/meetings/betty"
 	"github.com/hivecommons/hive/pkg/meetings/improve"
@@ -149,4 +150,18 @@ func wireMeetingsImprove(cfg *config.Config, store *meetings.Store, gh func() im
 		Logger: logger,
 	})
 	return improve.NewService(st, pass, persona.Improve.Interval, logger)
+}
+
+// improveHeartbeatSummary converts the loop's summary into the hub
+// heartbeat block the hub aggregates across the fleet.
+func improveHeartbeatSummary(sum improve.Summary) *spoke.HeartbeatImprove {
+	out := &spoke.HeartbeatImprove{Open: sum.Open, Filed: sum.Filed, Resolved: sum.Resolved, Themes: sum.Themes}
+	for _, d := range sum.Deltas {
+		hd := spoke.HeartbeatImproveDelta{Theme: d.Theme, RateBefore: d.RateBefore, RateAfter: d.RateAfter, DeltaPts: d.DeltaPts}
+		if !d.MeasuredAt.IsZero() {
+			hd.MeasuredAt = d.MeasuredAt.UTC().Format(time.RFC3339)
+		}
+		out.Deltas = append(out.Deltas, hd)
+	}
+	return out
 }

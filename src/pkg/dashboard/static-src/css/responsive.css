@@ -1,3 +1,16 @@
+    /* A filtered topbar establishes the containing block for fixed menus;
+       the scrolling strip then clips them. A mask also clips descendants.
+       Drop both effects while a phone menu is open so it can escape. */
+    @media (max-width: 768px), (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+      .oc-topbar:has(#oc-gh-user-menu:not([hidden]), #oc-help-menu:not([hidden])) {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+      .oc-topbar-right[data-overflow-start="true"]:has(#oc-gh-user-menu:not([hidden]), #oc-help-menu:not([hidden])) {
+        -webkit-mask-image: none;
+        mask-image: none;
+      }
+    }
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .hive-dialog-overlay.has-modal-sheet { padding: var(--sp-0); align-items: stretch; justify-content: stretch; overflow: hidden; }
       .hive-dialog.modal-sheet {

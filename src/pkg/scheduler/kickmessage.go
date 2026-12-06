@@ -214,9 +214,9 @@ func (s *Scheduler) formatIssueListWithPolicyForAgent(issues []github.Issue, ref
 				b.WriteString(fmt.Sprintf(" (%s)", issue.ClaimContext.PRURL))
 			}
 			if hasIssueLabel(issue.Labels, github.VerifiedOpenLabel) {
-				b.WriteString(fmt.Sprintf("; already verified (%s): remaining work is confirmed — do NOT re-verify, implement the rest (no repeat of the initial verification); when nothing remains, end your note with `%s` (hive closes it, or parks it for a person to close)", github.VerifiedOpenLabel, github.VerificationMarker(github.VerificationVerdictComplete, issue.ClaimContext.PRNumber)))
+				b.WriteString(fmt.Sprintf("; already verified (%s): remaining work is confirmed — do NOT re-verify, implement the rest (no repeat of the initial verification); when nothing remains, end your note with `%s` (hive closes it, or parks it for a person to close); if the issue is filed in another repository, close it yourself with `hive-open-issue close --repo <owner/repo> <n>` once the verifying PR is merged and the change is on that repository's default branch (for a synced copy, its `.hive-sync` names the source and sha), and post one summary — never repeat \"closing left to a maintainer\"", github.VerifiedOpenLabel, github.VerificationMarker(github.VerificationVerdictComplete, issue.ClaimContext.PRNumber)))
 			} else {
-				b.WriteString(fmt.Sprintf("; verify once: close the issue if resolved, otherwise add only the label `%s` (hive removes %s itself; do not remove any `hive/` label), report the verification only after the label request's result says ok, and implement the remainder (hive then stops asking); end the verification note with `%s` when nothing is left (hive closes it, or parks it for a person to close) or `%s` when work remains; context: %s",
+				b.WriteString(fmt.Sprintf("; verify once: close the issue if resolved, otherwise add only the label `%s` (hive removes %s itself; do not remove any `hive/` label), report the verification only after the label request's result says ok, and implement the remainder (hive then stops asking); end the verification note with `%s` when nothing is left (hive closes it, or parks it for a person to close) or `%s` when work remains; for an issue filed in another repository, close it yourself with `hive-open-issue close --repo <owner/repo> <n>` once the PR is merged and the change is on that repo's default branch (a synced copy names its source and sha in `.hive-sync`) and post one summary instead of leaving it to a maintainer; context: %s",
 					github.VerifiedOpenLabel, github.LikelyDoneLabel, github.VerificationMarker(github.VerificationVerdictComplete, issue.ClaimContext.PRNumber), github.VerificationMarker(github.VerificationVerdictPartial, issue.ClaimContext.PRNumber), reason))
 			}
 			b.WriteString("\n")
@@ -865,6 +865,12 @@ const issuePriorityNote = "Issue priority: human-filed and priority-labelled iss
 
 func issuePriorityMarker(issue github.Issue) string {
 	if issue.AuthorIsHuman {
+		if label := github.ActionableIssuePriorityLabel(issue); label != "" {
+			// "[human, priority/critical-urgent]": the priority_order label
+			// that ranked it inside tier 0 (#21461), so the order is
+			// auditable from the kick line alone.
+			return "[human, " + label + "]"
+		}
 		return "[human]"
 	}
 	if issue.HumanAcknowledged {

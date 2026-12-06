@@ -64,6 +64,17 @@ func IsLegacyHumanMergePathHoldNotice(body string) bool {
 // callers may treat it as a standing verdict rather than a transient fault.
 var ErrIncompletePRFileList = errors.New("incomplete PR file list")
 
+// PRHumanMergePathMatches lists the PR's complete changed-file set and returns
+// the filenames matching patterns. It lets callers outside this package apply
+// auto_merge.human_merge_paths without importing pkg/intent.
+func PRHumanMergePathMatches(ctx context.Context, client *gh.Client, owner, repo string, pr *gh.PullRequest, patterns []string) ([]string, error) {
+	files, err := ListPRChangedFiles(ctx, client, owner, repo, pr)
+	if err != nil {
+		return nil, err
+	}
+	return intent.HumanMergePathMatches(files, patterns), nil
+}
+
 // ListPRChangedFiles returns the complete changed-file list of pr. It pages
 // through the files API and refuses an incomplete list (GitHub reported more
 // changed files than the API returned): a policy check on a partial list could

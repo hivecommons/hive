@@ -1047,6 +1047,7 @@ func TestGitHubRateLimitStormLogsWithoutFleetReport(t *testing.T) {
 		{0, "failed to fetch check runs", []any{"error", "GET https://api.github.com/repos/o/r/commits/abc/check-runs: 403 API rate limit of 5000 still exceeded until 2026-10-28 17:42:28 -0400 EDT, not making remote request."}},
 		{16784, "issue activity fetch skipped", []any{"repo", "xfce-linux", "error", "github REST budget below reserve 500; skipping issue activity for xfce-linux"}},
 		{16784, "CI trail fetch skipped", []any{"error", "github REST budget below reserve 500; skipping CI trail for org/repo#1"}},
+		{21714, "skipping MTTR issue fetch; GitHub REST budget below reserve", []any{"issue", 1639, "reserve", 500}},
 	}
 	for _, tc := range cases {
 		logger, seen, out := newFeed(t)
@@ -1626,6 +1627,37 @@ func TestInferenceProxyUIDClaimRefusalNotReported(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#21308: the destination guard refusing a tunnel to a private
+// address is designed policy and must not file a fleet issue, while refusals of
+// other address classes keep reporting.
+func TestPrivateTunnelRefusalNotReported(t *testing.T) {
+	for _, msg := range []string{
+		"proxy: CONNECT refused — destination is not globally routable",
+		"proxy: transparent tunnel refused — destination is not globally routable",
+	} {
+		now := time.Date(2026, 12, 4, 4, 40, 0, 0, time.UTC)
+		tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+		var out bytes.Buffer
+		logger := slog.New(NewWithObserver(slog.NewJSONHandler(&out, nil), tr.Observe))
+		for i := 0; i < 10; i++ {
+			logger.Warn(msg, "agent", "scanner", "host", "172.30.0.1:443", "target", "172.30.0.1:443", "class", "private")
+			now = now.Add(time.Second)
+		}
+		if ev := tr.Evidence(); len(ev) != 0 {
+			t.Fatalf("%q: private refusal produced evidence: %+v", msg, ev)
+		}
+		if n := strings.Count(out.String(), "\n"); n != 10 {
+			t.Fatalf("%q: wrapped handler saw %d records, want 10", msg, n)
+		}
+		for i := 0; i < 5; i++ {
+			logger.Warn(msg, "agent", "scanner", "host", "169.254.169.254:80", "target", "169.254.169.254:80", "class", "link-local")
+		}
+		if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassProxyTunnelRefused || ev[0].Count != 5 {
+			t.Fatalf("%q: link-local refusals = %+v", msg, ev)
+		}
+	}
+}
+
 // #15333: keep repeated translator identity refusals visible under their own
 // gateway class, without treating them as backend credential failures.
 func TestInferenceCallerUnidentifiedFeedThresholdAndClear(t *testing.T) {
@@ -1755,6 +1787,39 @@ func TestReviewRetryServerErrorLogsWithoutFleetReport(t *testing.T) {
 			}
 			if n := strings.Count(out.String(), "\n"); n != 8 {
 				t.Errorf("wrapped handler saw %d records, want 8", n)
+			}
+		})
+	}
+}
+
+func TestStageLabelGitHubDNSFailureFeedClass(t *testing.T) {
+	const pr = "stage labels: write failed"
+	const issue = "issue stage labels: write failed"
+	const dns = `stage engine: write tuna-os/Tavern#414: Get "https://api.github.com/repos/tuna-os/Tavern/issues/414": dial tcp: lookup api.github.com on 10.89.0.1:53: server misbehaving`
+	for _, tc := range []struct {
+		name, msg, err, class string
+		bound                 bool
+	}{
+		{"pr", pr, dns, fleetreport.ClassGitHubFetchTransient, false},
+		{"issue bound error", issue, dns, fleetreport.ClassGitHubFetchTransient, true},
+		{"other message", "other failure", dns, fleetreport.ClassUnclassifiedRepeated, false},
+		{"other host", pr, strings.ReplaceAll(dns, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated, false},
+		{"other dns failure", pr, strings.Replace(dns, "server misbehaving", "no such host", 1), fleetreport.ClassUnclassifiedRepeated, false},
+		{"other error", issue, "write failed", fleetreport.ClassUnclassifiedRepeated, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			if tc.bound {
+				logger = logger.With("error", tc.err)
+				logger.Warn(tc.msg)
+			} else {
+				logger.Warn(tc.msg, "error", tc.err)
+			}
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), tc.msg) || !strings.Contains((*seen)[0].diagnostics, tc.err) {
+				t.Fatalf("lost error detail: log=%s observation=%+v", out.String(), (*seen)[0])
 			}
 		})
 	}
@@ -1933,5 +1998,35 @@ func TestPRRequestPolicyRejectedStaysInLogsWithoutFleetReport(t *testing.T) {
 	logger.Error(msg, "gate", "claim")
 	if len(*seen) != 1 {
 		t.Fatalf("error-level records must remain reportable: %+v", *seen)
+	}
+}
+
+// hivecommons/hive#21438: a platform refusing the bot's join (a missing Discord
+// permission) is the operator's to fix and must not file an issue, while other
+// join failures keep reporting.
+func TestMeetingJoinBlockedStaysInLogs(t *testing.T) {
+	now := time.Date(2026, 12, 4, 20, 24, 0, 0, time.UTC)
+	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+	var out bytes.Buffer
+	logger := slog.New(NewWithObserver(slog.NewJSONHandler(&out, nil), tr.Observe))
+	messages := []string{"[meetings] approving a platform join request failed", "[meetings] auto-approving join request"}
+	for _, msg := range messages {
+		for i := 0; i < 10; i++ {
+			logger.Warn(msg, "error", errors.New("quorum meeting.join: blocked: the bot has no permission to connect to that voice channel: missing View Channel"))
+			now = now.Add(time.Second)
+		}
+	}
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("blocked join produced evidence: %+v", ev)
+	}
+	if !strings.Contains(out.String(), "missing View Channel") {
+		t.Fatalf("blocked join warning missing from local log: %s", out.String())
+	}
+	for i := 0; i < 10; i++ {
+		logger.Warn(messages[0], "error", errors.New("quorum meeting.join: upstream_error: tool reported failure without an error"))
+		now = now.Add(time.Second)
+	}
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("other join failures = %+v", ev)
 	}
 }

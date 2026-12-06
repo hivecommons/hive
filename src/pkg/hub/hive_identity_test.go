@@ -247,11 +247,12 @@ func TestMixedForgeClusterResolvesBothWays(t *testing.T) {
 func TestNoCallSiteResolvesIdentityIndependently(t *testing.T) {
 	// Files allowed to read cluster.GitHubAppID directly, with the reason.
 	allowed := map[string]string{
-		"hive_identity.go":   "the resolver itself",
-		"cluster_app_key.go": "the key store: indexes keys BY app_id and compares against the resolved one",
-		"saas_provision.go":  "guards the no-App-configured case before delegating to the resolver",
-		"saas.go":            "renders cluster config for the admin UI; not a hive identity decision",
-		"drift.go":           "compares a spoke's reported app_id against the cluster's for display",
+		"hive_identity.go":         "the resolver itself",
+		"cluster_app_key.go":       "the key store: indexes keys BY app_id and compares against the resolved one",
+		"saas_provision.go":        "guards the no-App-configured case before delegating to the resolver",
+		"saas.go":                  "renders cluster config for the admin UI; not a hive identity decision",
+		"drift.go":                 "compares a spoke's reported app_id against the cluster's for display",
+		"selfservice_app_proof.go": "enumerates public cluster App keys for repository ownership proof, not a hive identity decision",
 	}
 	entries, err := os.ReadDir("./")
 	if err != nil {

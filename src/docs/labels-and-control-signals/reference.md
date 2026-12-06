@@ -793,10 +793,12 @@ A `hive/likely-done` / already-done claim from a merged PR was checked and the i
 The two verdicts never stand together. When the label relay adds `hive/verified-open` it removes `hive/already-done` and `hive/likely-done`, and a contributor's verified already-done removes `hive/verified-open`. An issue that already wears both (projectbluefin/testsuite#1023: already-done at 01:47Z, verified-open at 03:13Z) is settled by the issue stage sweep from the issue's label events: the later add stands and the other label comes off, through the write-back gate (`src/pkg/github/done_verdict_labels.go`). Only the default `hive/already-done` spelling is reconciled, not a renamed `hub.contribute_already_done_label`.
 
 **Who applies it:** Agent (verify-once kick) / Hive.
+**Who applies it:** Agent (verify-once kick) / Hive. An accepted `/hive approve` or `/hive decision` (or `Decision:` line) that removes `hive/likely-done` also adds it.
 
 **Checked by:** Verify-once kick path, PR-claim label sync, close-on-merge, the label relay and the issue stage sweep. **When:** Verify-once kick, claim sync, the relay's add, every issue stage sweep.
 
 **Release or override.** Human removes when the issue is really done, or close-on-merge closes the issue. A later verified `hive/already-done` removes it, and the issue stage sweep keeps the later of the two verdicts when both are worn
+**Release or override.** Human removes when the issue is really done, close-on-merge closes the issue, or the scanner closes it once its verification finds nothing left and the change is confirmed on the target repository's default branch. For an issue filed in a **synced copy** (a repository published from a source-of-truth tree, such as `hivecommons/crux` from hive's `src/crux`), the verifying PR is merged in the source repository and the copy's `.hive-sync` at its default branch names that source and the synced `hive_sha`; the evidence cites both (hivecommons/crux#175). The close strips `has-open-pr`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`, `stage/stalled` and every other `stage/*` label and keeps provenance labels such as `agent/*` and `kind/*`.
 
 **Configuration and implementation.** Fixed label (`src/pkg/github/prclaims.go` `VerifiedOpenLabel`, `src/cmd/hive/verifyonce.go`)
 
@@ -804,7 +806,7 @@ The two verdicts never stand together. When the label relay adds `hive/verified-
 
 **Applies to:** Issues. **Kind:** Hard suppress (the 045 park); dashboard one-click Close.
 
-The verify-close lane. The scanner's verify-once note ends with a machine-readable verdict, `<!-- hive:verification verdict=complete prs=19172,19179 -->` (nothing left; `prs` names the merged PRs that delivered it) or `<!-- hive:verification verdict=partial prs=19172 -->` (work remains). For an open issue labelled `hive/partially-addressed`, the issue stage sweep reads the marker from the hive's own comments only (an agent note is relayed under the hive identity; a marker anyone else writes is ignored) and, once two reads `verifyCloseSettleInterval` (15 minutes, the tracker auto-close's settle interval) apart see the same evidence: closes the issue as *completed* with an evidence comment citing the merged PRs when every cited PR (the marker's plus the merged claim's) is merged and no PR linked from the timeline is still open; otherwise applies this label with one status note naming the unmet guard (a cited PR not merged, an open linked PR, notes that disagree, no cited PR, more than 20 PRs, or a human-filed bug whose reporter confirms the close). `verdict=partial` adds `hive/verified-open` instead. Never touched: a held or `hive/tracking` issue, an umbrella or tracker (the tracker auto-close owns those), a decomposed parent with an open child, an issue a person reopened, and an issue a person took out of the lane by removing this label. While the label is on, the issue derives `stage/045-needs-decision`, no agent is offered it, and the activity monitor row asks *The scanner verified this issue complete* and leads with **Close as completed** (one click, `decide:close-issue`).
+The verify-close lane. The scanner's verify-once note ends with a machine-readable verdict, `<!-- hive:verification verdict=complete prs=19172,19179 -->` (nothing left; `prs` names the merged PRs that delivered it) or `<!-- hive:verification verdict=partial prs=19172 -->` (work remains). For an open issue labelled `hive/partially-addressed`, the issue stage sweep reads the marker from the hive's own comments only (an agent note is relayed under the hive identity; a marker anyone else writes is ignored) and, once two reads `verifyCloseSettleInterval` (15 minutes, the tracker auto-close's settle interval) apart see the same evidence: closes the issue as *completed* with an evidence comment citing the merged PRs when every cited PR (the marker's plus the merged claim's) is merged and no PR linked from the timeline is still open; otherwise applies this label with one status note naming the unmet guard (a cited PR not merged, an open linked PR, notes that disagree, no cited PR, more than 20 PRs, or a human-filed bug whose reporter confirms the close). `verdict=partial` adds `hive/verified-open` instead. Never touched: a held or `hive/tracking` issue, an umbrella or tracker (the tracker auto-close owns those), a decomposed parent with an open child, an issue a person reopened, and an issue a person took out of the lane by removing this label. While the label is on, the issue derives `stage/045-needs-decision`, no agent is offered it, and the activity monitor row asks *The scanner verified this issue complete* and leads with **Close as completed** (one click, `decide:close-issue`). For an issue in a **synced copy** (its default branch carries `.hive-sync`, naming the source-of-truth repository and `hive_sha`), a bare PR number in the verdict resolves against the source repository and the close additionally requires that synced sha on the copy's default branch; the evidence comment names the source repository, the sha and the branch (hivecommons/crux#175). When Hive accepts a person's approval or decision, verification verdicts older than its acceptance reply no longer count.
 
 **Who applies it:** Hive.
 
@@ -1170,7 +1172,7 @@ A child the issue-request relay itself linked as a GitHub sub-issue inherits ack
 
 **Applies to:** Human-filed issues. **Kind:** Soft ordering.
 
-Human-filed issues with these labels go to tier 0 in kick lists.
+Human-filed issues with these labels go to tier 0 in kick lists. Inside tier 0, issues are ordered by `governor.labels.priority_order` (default `priority/critical-urgent`, then `priority/important-soon`; an explicit `[]` turns it off), then oldest first. The kick line names the label that ranked an issue, for example `[human, priority/critical-urgent]` (#21461).
 
 **Who applies it:** Human/Hive.
 
@@ -1178,7 +1180,7 @@ Human-filed issues with these labels go to tier 0 in kick lists.
 
 **Release or override.** Remove label
 
-**Configuration and implementation.** `HIVE_ACTIONABLE_PRIORITY_LABELS` (`src/pkg/github/client.go:4665-4698`)
+**Configuration and implementation.** `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0) (`src/pkg/github/client.go:4665-4698`)
 
 ### Retired names and compatibility signals
 

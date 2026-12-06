@@ -160,7 +160,9 @@
     .ham-head-main { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-width: 0; }
     .ham-head-main > .ham-badge { flex: 0 1 auto; }
     /* The title fills whatever is left of the first line beside its chips
-       (flex-basis 0) and only wraps its own words when there is no room;
+       (flex-basis 0) and keeps a 12ch floor so the chip line wraps below it
+       instead of squeezing it to a sliver (hivecommons/hive#21481); it stays
+       one line with an ellipsis, the full title riding its title= tooltip;
        with a max-content basis (flex: 0 1 auto) a wrapping flex container
        drops the whole title onto a second line as soon as it cannot fit
        entirely, even with half the row free (hivecommons/hive#16454). */
@@ -526,8 +528,8 @@
        work — muted, never stale-tinted, read then close. */
     .ham-seg.active.ham-open-advisory { background: var(--surface-2); color: var(--muted); }
     .ham-seg.active.ham-open-advisory .ham-seg-t::before { content: 'ⓘ'; margin-right: var(--sp-1); }
-    /* Needs human (an Open issue only a person can move, such as one an agent
-       filed for outside help): calm attention tint, not red, and the later
+    /* Needs human (an Open issue only a person can move, such as one with
+       an owner-action blocker): calm attention tint, not red, and the later
        stages are not applicable rather than a stalled strip. */
     .ham-seg.active.ham-open-needs-human { background: color-mix(in srgb, var(--status-attention) 22%, var(--surface-2)); color: var(--text); }
     .ham-seg.active.ham-open-needs-human .ham-seg-t::before { content: '\1F64B'; margin-right: var(--sp-1); }

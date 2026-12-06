@@ -563,7 +563,7 @@ func HasAttributionTrailer(body string) bool {
 // bin/gh-wrapper.sh's _identity_footer, shared by the terminal-block regex
 // and the per-line check ParseAttributionTrailer applies to a footer that is
 // no longer last.
-const identityFooterLinePattern = "🐝 \\*\\*Hive Agent\\*\\*:(?: `[^`\\n]+`)?(?: \\| \\*\\*Instance:\\*\\* `[^`\\n]+`)? \\| \\*\\*SHA:\\*\\* `[^`\\n]+`"
+const identityFooterLinePattern = "(?:🐝 )?\\*\\*Hive Agent\\*\\*:(?: `[^`\\n]+`)?(?: \\| \\*\\*Instance:\\*\\* `[^`\\n]+`)? \\| \\*\\*SHA:\\*\\* `[^`\\n]+`"
 
 // attributionIdentityFooter matches only the terminal block emitted by
 // bin/gh-wrapper.sh's _identity_footer, not arbitrary trailing Markdown. The

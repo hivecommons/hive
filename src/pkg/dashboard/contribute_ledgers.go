@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/hivecommons/hive/pkg/decisionpolicy"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -254,6 +255,7 @@ type noWorkVerdictRecord struct {
 	AlreadyDoneUnverified bool      `json:"already_done_unverified,omitempty"`
 	Blocked               bool      `json:"blocked,omitempty"`
 	WrongBase             bool      `json:"wrong_base,omitempty"`
+	OwnerAction           bool      `json:"owner_action,omitempty"`
 	TargetBranch          string    `json:"target_branch,omitempty"`
 }
 
@@ -974,13 +976,23 @@ func (h *ContributeWSHub) markTaskCompletedVerdictKeySignal(key string, prURL, v
 		// left alone: it exists to escalate, and this is already the ceiling.
 		cooldown = withPRCooldown
 		reason = truncateReasonBytes(reason)
+		// A one-shot owner write is re-nudged on a cadence rather than held
+		// for the full cooldown (#21368); a longer cooldown is never shortened
+		// past the nudge interval, a shorter one is left alone.
+		ownerAction := verdict == completionVerdictNeedsDecision && decisionpolicy.IsOwnerAction(reason)
+		if ownerAction {
+			if nudge := h.configuredOwnerActionNudge(); nudge < cooldown {
+				cooldown = nudge
+			}
+		}
 		h.noWorkVerdicts[key] = noWorkVerdictRecord{
 			RecordedAt:    time.Now(),
-			SuppressHours: withPRCooldown.Hours(),
+			SuppressHours: cooldown.Hours(),
 			Reporter:      reporter,
 			Reason:        reason,
 			Blocked:       verdict == completionVerdictBlocked,
 			NeedsDecision: verdict == completionVerdictNeedsDecision,
+			OwnerAction:   ownerAction,
 		}
 		verdictLedgerDirty = true
 	} else {

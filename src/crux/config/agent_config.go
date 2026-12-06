@@ -462,9 +462,12 @@ type AgentSandboxConfig struct {
 	// Publish gates what a sandboxed run may publish; see SandboxPublishConfig.
 	Publish *SandboxPublishConfig `yaml:"publish,omitempty" json:"publish,omitempty"`
 	// Preflight (node health) and Setup (workspace setup) run before the agent on the job runtime.
-	Preflight *SandboxPreflightConfig `yaml:"preflight,omitempty" json:"preflight,omitempty"`
-	Setup     *SandboxSetupConfig     `yaml:"setup,omitempty" json:"setup,omitempty"`
-	PidsLimit int                     `yaml:"pids_limit,omitempty" json:"pids_limit,omitempty"` // Podman --pids-limit; <=0 keeps the 4096 default (#19479)
+	Preflight                 *SandboxPreflightConfig `yaml:"preflight,omitempty" json:"preflight,omitempty"`
+	Setup                     *SandboxSetupConfig     `yaml:"setup,omitempty" json:"setup,omitempty"`
+	PidsLimit                 int                     `yaml:"pids_limit,omitempty" json:"pids_limit,omitempty"` // Podman --pids-limit; <=0 keeps the 4096 default (#19479)
+	MaxConcurrent             int                     `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty"`
+	FailedWorkspaceRetentionS int                     `yaml:"failed_workspace_retention_s,omitempty" json:"failed_workspace_retention_s,omitempty"`
+	VenvCache                 *SandboxVenvCacheConfig `yaml:"venv_cache,omitempty" json:"venv_cache,omitempty"`
 }
 
 // SandboxPublishConfig is the deterministic preflight hive runs before it

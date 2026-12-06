@@ -10,9 +10,8 @@ import (
 
 // One state for "blocked on a person, not on an agent". The tracker already
 // had several pieces of it (the needs-human pill, 045/085 decisions, 015
-// triage, 090 human merge, the unauthorized pill); an issue an agent filed
-// for outside help, and a PR held by a hive gate label, showed up as a
-// stalled "Open · since 4h" row or as a plain hold instead. The payload now
+// triage, 090 human merge, the unauthorized pill); a PR held by a hive
+// gate label, for one, showed up as a plain hold instead. The payload now
 // carries needs_human_why on every row a person must move, naming which
 // kind of wait it is and the one-line reason, and sets needs_human, so the
 // chip, the count, the filter and the waiting-on-you list all agree. The
@@ -22,9 +21,6 @@ import (
 
 // Sources of a Needs human wait (StageTrackerNeedsHumanWhy.Source).
 const (
-	// needsHumanSourceFiledForHelp: an agent filed the issue for outside
-	// help (the body's filed-for-help marker) and nobody has claimed it.
-	needsHumanSourceFiledForHelp = "filed-for-help"
 	// needsHumanSourceDecision: a decision was requested and is unanswered.
 	needsHumanSourceDecision = "decision-pending"
 	// needsHumanSourceLevelGate: the PR is held for a maintainer by the
@@ -67,12 +63,6 @@ const (
 	needsHumanReasonHiveHold           = "held by the hive until a maintainer lifts it"
 )
 
-// stageTrackerFiledForHelpReason is the one-line reason of a filed-for-help
-// issue, naming the filing agent.
-func stageTrackerFiledForHelpReason(agent string) string {
-	return "filed for help by " + agent + ": needs a person outside the hive"
-}
-
 // stageTrackerGateLabel returns the hive gate label the item wears, "" when
 // none, and whether it is the level gate's (ready-for-review) rather than a
 // decision gate.
@@ -107,9 +97,6 @@ func stageTrackerNeedsHumanWhyFor(it StageTrackerItem) *StageTrackerNeedsHumanWh
 		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceDecision, Reason: stageTrackerDecisionReason(it)}
 	}
 	held := stageTrackerOnHold(it)
-	if it.Kind == "issue" && it.FiledForHelp != "" && !it.Mirrored && it.Stage < trackerNumberClaimed && !held {
-		return &StageTrackerNeedsHumanWhy{Source: needsHumanSourceFiledForHelp, Reason: stageTrackerFiledForHelpReason(it.FiledForHelp)}
-	}
 	if it.BlockedOwnerReason != "" && !held {
 		// A `blocked` issue whose blocker is a person's action (the
 		// owner-action blocked-on marker): the reason line is already

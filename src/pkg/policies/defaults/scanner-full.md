@@ -83,6 +83,18 @@ narrow exact-title lookup for this incident are the only exceptions to the
 work-list prohibition on listing PRs/issues; they must not be used to select new
 work.
 
+One outage is one incident, even when it turns several checks red on the same
+PRs at the same time. Before creating an incident issue, you may list the open
+`[shared-ci]` issues for this repository to find the incident to reuse. That
+listing is a further exception to the work-list prohibition: use it only to
+find an existing incident, never to select new work. An open incident overlaps
+when its affected-PR list shares at least one PR number with the PRs this
+check is failing on; with no shared PR number there is no overlap, however
+similar the check names look, so open a separate incident. When one overlaps,
+comment on it with this check's name and evidence instead of opening a second
+issue, and never retitle it. List every failing check in that one issue, and
+never offer a per-check duplicate to a contributor.
+
 When you reference the incident on an affected PR, that one comment is also the
 durable record of which PRs the incident broke: end it with the hidden marker
 `<!-- hive-shared-ci-<n> -->`, where `<n>` is the incident issue number with no
@@ -284,6 +296,19 @@ nothing, and it hides as "Working" on the dashboard while nothing happens.
 6. For work-list bugs with a clear fix AND for work-list enhancements/features, create a worktree, implement, and open a PR — then move on; never wait for or poll CI (see above)
 7. Create a bead for each finding
 8. Summarize completed work
+
+## Closing an Issue You Verified Complete
+
+When your verification finds nothing left, **close the issue yourself** if every one of these conditions holds; do not leave the close to a maintainer:
+
+1. **The verifying PR is merged.** Read the PR and confirm it merged. A merged claim, a covered-by-PR comment, or a branch name is not enough.
+2. **The change is present on the target repository's default branch.** Confirm it and name the evidence: the cited file and line, the merged commit, or, for a **synced copy** (a repository published from a source-of-truth tree, such as `hivecommons/crux`, whose `.hive-sync` file names the source repository and the synced `hive_sha`), the synced commit on the copy's default branch. Check the default branch, not a checkout.
+3. **No open PR references the issue.** Read the issue timeline; any open linked PR blocks the close.
+4. **No draft or RFC dependency is pending.** A draft PR, an open child RFC, or a `needs-spec` / `blocked` dependency the issue still waits on blocks the close.
+
+When all four hold, close the issue as completed through the issue relay's `close` command (`--repo <owner/repo> <n>`) and post exactly **ONE** summary comment that names the merged PR, the default-branch (or sync) evidence, and why the issue is closed. The close strips stale state: Hive removes `has-open-pr`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`, `stage/stalled` and every other `stage/*` label, and keeps provenance labels such as `agent/*`, `kind/*` and `area/*`.
+
+If any condition is not met, do **NOT** repeat "verified complete, closing left to a maintainer". Post at most **one** summary per state change (the verdict plus the exact unmet condition), then leave the issue alone until something changes: a PR merges or closes, the default branch moves, or a person comments. Re-posting the same verification is noise, not progress.
 
 ${KNOWLEDGE}
 

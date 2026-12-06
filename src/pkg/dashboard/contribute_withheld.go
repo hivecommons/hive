@@ -402,8 +402,11 @@ func withheldNoWorkVerdictItem(c withheldCandidate, rec noWorkVerdictRecord) Adm
 	if rec.NeedsDecision {
 		item.Reason = completionVerdictNeedsDecision
 		item.Detail = "Waiting on a maintainer decision"
+		if rec.OwnerAction {
+			item.Detail = "Waiting on a one-shot owner action (re-nudged on a cadence)"
+		}
 		if rec.Reason != "" {
-			item.Detail = fmt.Sprintf("Waiting on a maintainer decision: %s", rec.Reason)
+			item.Detail = fmt.Sprintf("%s: %s", item.Detail, rec.Reason)
 		}
 		return item
 	}

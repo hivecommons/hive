@@ -413,6 +413,8 @@ func TestFixQueueGiveUpLevelFollowsFailureCause(t *testing.T) {
 	}{
 		{"expired CLI OAuth session", WSMessage{Reason: "headless CLI exited with error: code 1: Failed to authenticate: OAuth session expired and could not be refreshed"}, slog.LevelInfo},
 		{"declared environment failure", WSMessage{Reason: "headless CLI exited with error: code 1", FailureKind: TaskFailureKindEnvironment}, slog.LevelInfo},
+		{"CLI organization spend limit", WSMessage{Reason: "headless CLI exited with error: code 1: You've hit your org's monthly spend limit · ask your admin to raise it at https://claude.ai/admin-settings/usage · your weekly limit resets Dec 8, 3pm (UTC)"}, slog.LevelInfo},
+		{"task mentioning spend limit", WSMessage{Reason: "tests failed: monthly spend limit calculation incorrect"}, slog.LevelWarn},
 		{"work failure", WSMessage{Reason: "headless CLI exited with error: code 1: tests still failing"}, slog.LevelWarn},
 	}
 	for _, tc := range cases {

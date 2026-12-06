@@ -10,6 +10,20 @@ import (
 type DecisionsConfig struct {
 	// Delegate is the "Let hive decide" owner-delegate decider.
 	Delegate DelegateDecisionConfig `yaml:"delegate,omitempty" json:"delegate,omitempty"`
+	// OwnerActionNudgeInterval (`decisions.owner_action_nudge_interval`) is
+	// how often a needs-decision item whose action is a one-shot owner write
+	// (repo settings, org config) is re-nudged instead of being held for the
+	// full cooldown (hivecommons/hive#21368). A Go duration string; default 72h.
+	OwnerActionNudgeInterval string `yaml:"owner_action_nudge_interval,omitempty" json:"owner_action_nudge_interval,omitempty"`
+}
+
+// DefaultOwnerActionNudgeInterval is the owner_action_nudge_interval default.
+const DefaultOwnerActionNudgeInterval = 72 * time.Hour
+
+// OwnerActionNudgeIntervalDuration parses OwnerActionNudgeInterval, falling
+// back to the default when unset or unparsable.
+func (c DecisionsConfig) OwnerActionNudgeIntervalDuration() time.Duration {
+	return parseDurationOr(c.OwnerActionNudgeInterval, DefaultOwnerActionNudgeInterval)
 }
 
 // DelegateDecisionConfig (`decisions.delegate:`) gates the activity monitor's

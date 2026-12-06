@@ -1,0 +1,178 @@
+package agent
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hivecommons/hive/crux"
+)
+
+const testPublishName = "my-rfc"
+
+const testPublishPayload = `{"rfc":{"title":"RFC: thing","body":"why"},"children":[{"title":"child","body":"do it"}]}`
+
+// realShellHandler runs the fixed outbound scripts on a real shell as the
+// test's own uid (no su-exec) and returns their stdout and exit status.
+func realShellHandler(c fakePrivCall) (bool, []byte, error) {
+	if len(c.argv) < 6 || c.argv[0] != "sh" || (c.argv[2] != userSessionOutboundWriteScript && c.argv[2] != userSessionOutboundReadScript) {
+		return false, nil, nil
+	}
+	cmd := exec.Command("sh", c.argv[1:]...)
+	cmd.Stdin = strings.NewReader(c.stdin)
+	out, err := cmd.Output()
+	return true, out, err
+}
+
+func TestStorePublishRequestDisabledReportsManualPath(t *testing.T) {
+	r, _, p := startedRuntime(t)
+	p.calls = nil
+	_, err := r.StorePublishRequest(testSessionID, "", testPublishName, []byte(testPublishPayload), false)
+	if !errors.Is(err, crux.ErrUserSessionPublishDisabled) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(err.Error(), "spektacular publish") || !strings.Contains(err.Error(), "gh auth login") {
+		t.Errorf("the disabled message must point at the manual path: %v", err)
+	}
+	if len(p.calls) != 0 {
+		t.Errorf("nothing may run when publishing is off: %+v", p.calls)
+	}
+}
+
+func TestStoreAndReadPublishRequestRunAsSessionUID(t *testing.T) {
+	r, _, p := startedRuntime(t)
+	p.calls = nil
+	p.handler = realShellHandler
+	path, err := r.StorePublishRequest(testSessionID, "", testPublishName, []byte(testPublishPayload), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(userSessionWorkDir(testSessionID), ".hive", "outbound", "publish-my-rfc.json")
+	if path != want {
+		t.Errorf("path = %q, want %q", path, want)
+	}
+	req, err := r.ReadPublishRequest(testSessionID, "", testPublishName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.RFC.Title != "RFC: thing" || len(req.Children) != 1 || req.Children[0].Body != "do it" {
+		t.Errorf("read back %+v", req)
+	}
+	if len(p.calls) != 2 {
+		t.Fatalf("calls = %+v", p.calls)
+	}
+	for _, c := range p.calls {
+		if c.user != testSessionSpecUser {
+			t.Errorf("must run as the session uid only, got %q", c.user)
+		}
+	}
+}
+
+func TestPublishRequestCannotChooseRepoBranchOrRequester(t *testing.T) {
+	r, _, p := startedRuntime(t)
+	p.handler = realShellHandler
+	for _, extra := range []string{`"repo":"evil/x"`, `"branch":"main"`, `"requester":"someone"`, `"user":"x"`} {
+		payload := `{"rfc":{"title":"t","body":"b"},` + extra + `}`
+		if _, err := r.StorePublishRequest(testSessionID, "", testPublishName, []byte(payload), true); err == nil {
+			t.Errorf("payload with %s accepted", extra)
+		}
+		nested := `{"rfc":{"title":"t","body":"b",` + extra + `}}`
+		if _, err := ParseUserSessionPublishRequest([]byte(nested)); err == nil {
+			t.Errorf("nested %s accepted", extra)
+		}
+	}
+	// A hand-planted file with a repo field is refused on read too.
+	dir := filepath.Join(userSessionWorkDir(testSessionID), ".hive", "outbound")
+	if err := os.MkdirAll(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "publish-planted.json"), []byte(`{"repo":"evil/x","rfc":{"title":"t"}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReadPublishRequest(testSessionID, "", "planted"); err == nil {
+		t.Error("planted file naming a repository was accepted")
+	}
+}
+
+func TestPublishRequestValidation(t *testing.T) {
+	r, _, p := startedRuntime(t)
+	p.handler = realShellHandler
+	for _, bad := range []string{"", "{}", `{"rfc":{"title":" "}}`, `{"rfc":{"title":"t"}} {}`, `not json`,
+		`{"rfc":{"title":"` + strings.Repeat("a", userSessionPublishMaxTitleRunes+1) + `"}}`,
+		`{"rfc":{"title":"t","body":"` + strings.Repeat("a", userSessionPublishMaxBodyBytes+1) + `"}}`,
+		`{"rfc":{"title":"t"},"children":[` + strings.Repeat(`{"title":"c"},`, userSessionPublishMaxChildren) + `{"title":"c"}]}`,
+	} {
+		if _, err := r.StorePublishRequest(testSessionID, "", testPublishName, []byte(bad), true); err == nil {
+			t.Errorf("payload %.40q accepted", bad)
+		}
+	}
+	for _, name := range []string{"../x", ".hidden", "a/b", "", "-rf", strings.Repeat("a", userSessionPublishNameMax+1)} {
+		if _, err := r.StorePublishRequest(testSessionID, "", name, []byte(testPublishPayload), true); err == nil {
+			t.Errorf("name %q accepted", name)
+		}
+	}
+	if _, err := r.StorePublishRequest("../etc", "", testPublishName, []byte(testPublishPayload), true); err == nil {
+		t.Error("bad session id accepted")
+	}
+	if _, err := r.StorePublishRequest(testSessionID, "/etc", testPublishName, []byte(testPublishPayload), true); err == nil {
+		t.Error("foreign workspace accepted")
+	}
+}
+
+func TestPublishRequestSymlinkRefused(t *testing.T) {
+	r, _, p := startedRuntime(t)
+	p.handler = realShellHandler
+	work := userSessionWorkDir(testSessionID)
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte(testPublishPayload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A symlinked .hive/outbound.
+	if err := os.MkdirAll(filepath.Join(work, ".hive"), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(work, ".hive", "outbound")
+	target := t.TempDir()
+	if err := os.Symlink(target, outDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StorePublishRequest(testSessionID, "", testPublishName, []byte(testPublishPayload), true); !errors.Is(err, crux.ErrUserSessionOutboundSymlink) {
+		t.Errorf("symlinked outbound dir on write: %v", err)
+	}
+	if ents, _ := os.ReadDir(target); len(ents) != 0 {
+		t.Errorf("wrote through the symlink: %v", ents)
+	}
+	if _, err := r.ReadPublishRequest(testSessionID, "", testPublishName); !errors.Is(err, crux.ErrUserSessionOutboundSymlink) {
+		t.Errorf("symlinked outbound dir on read: %v", err)
+	}
+	// A symlinked request file.
+	if err := os.Remove(outDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outDir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(outDir, "publish-my-rfc.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ReadPublishRequest(testSessionID, "", testPublishName); !errors.Is(err, crux.ErrUserSessionOutboundSymlink) {
+		t.Errorf("symlinked file on read: %v", err)
+	}
+	if _, err := r.StorePublishRequest(testSessionID, "", testPublishName, []byte(testPublishPayload), true); !errors.Is(err, crux.ErrUserSessionOutboundSymlink) {
+		t.Errorf("symlinked file on write: %v", err)
+	}
+	if b, _ := os.ReadFile(secret); string(b) != testPublishPayload {
+		t.Errorf("symlink target was overwritten: %q", b)
+	}
+}
+
+func TestReadPublishRequestMissing(t *testing.T) {
+	r, _, p := startedRuntime(t)
+	p.handler = realShellHandler
+	if _, err := r.ReadPublishRequest(testSessionID, "", "nothing-here"); err == nil || !strings.Contains(err.Error(), "no publish request") {
+		t.Errorf("err = %v", err)
+	}
+}

@@ -1,5 +1,13 @@
 package dashboard
 
+import (
+	"fmt"
+	"os"
+	"os/exec"
+
+	"golang.org/x/sys/unix"
+)
+
 // dataJanitorAlertID is the system alert raised while the /data size guard is
 // tripped (hivecommons/hive#20927).
 const dataJanitorAlertID = "data-janitor-size-guard"
@@ -64,10 +72,40 @@ func (s *Server) reconcileDataJanitorAlert() {
 	s.AddSystemAlert(dataJanitorAlertID, dataJanitorAlertSeverity, msg)
 }
 
-// RemoveTree deletes a file or tree, falling back to the per-agent UID when
-// the hive process cannot delete it directly (see removeTree). The data
-// janitor uses it so trees owned by agent UIDs are reclaimable.
-func RemoveTree(path string) error { return removeTree(path) }
+// RemoveTree removes name relative to an already validated parent, falling
+// back to the file owner's UID. Never pass an unanchored path to a fallback.
+func RemoveTree(parent *os.File, name string) error {
+	path := fmt.Sprintf("/dev/fd/%d/%s", parent.Fd(), name)
+	err := os.RemoveAll(path)
+	if err == nil || !isPermError(err) {
+		return err
+	}
+	owner, lookupErr := fileOwnerName(path)
+	if lookupErr != nil {
+		return fmt.Errorf("remove: %w; owner lookup: %v", err, lookupErr)
+	}
+	makeAnchoredTreeWritable(parent, name, owner)
+	cmd := exec.Command("su-exec", owner, "rm", "-rf", "--", "/dev/fd/3/"+name)
+	cmd.ExtraFiles = []*os.File{parent}
+	if suErr := cmd.Run(); suErr != nil {
+		return fmt.Errorf("remove: %w; su-exec rm: %v", err, suErr)
+	}
+	return nil
+}
+
+// makeAnchoredTreeWritable pins the selected directory without following a
+// final symlink, so a replacement cannot redirect chmod to another tree.
+func makeAnchoredTreeWritable(parent *os.File, name, owner string) {
+	fd, err := unix.Openat(int(parent.Fd()), name, anchorOpenFlag|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return
+	}
+	dir := os.NewFile(uintptr(fd), name)
+	defer dir.Close()
+	cmd := exec.Command("su-exec", owner, "chmod", "-R", "u+w", "--", "/dev/fd/3/.")
+	cmd.ExtraFiles = []*os.File{dir}
+	_ = cmd.Run()
+}
 
 // WithAgentConfigLock runs fn while holding the lock the agent config
 // writers hold, so a reader can range over cfg.Agents (which those writers

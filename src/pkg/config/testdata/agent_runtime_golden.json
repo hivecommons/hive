@@ -243,7 +243,8 @@
         "Hive": ""
       },
       "ReadyForReview": "",
-      "DecisionNeeded": ""
+      "DecisionNeeded": "",
+      "PriorityOrder": null
     },
     "Sensing": {
       "GHRatePatterns": [
@@ -509,7 +510,8 @@
     },
     "issue_bands": {},
     "stage_tracker": {},
-    "sessions": {}
+    "sessions": {},
+    "effective_models": {}
   },
   "Data": {
     "MetricsDir": "/data/metrics",

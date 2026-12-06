@@ -166,3 +166,68 @@ func TestSelfRestartRefusesOtherRuntimes(t *testing.T) {
 		t.Fatalf("refused restart audited %d times", n)
 	}
 }
+
+func getSelfRestart(t *testing.T, srv *Server) selfRestartStatus {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/self-restart", nil)
+	markOwnerRequest(req)
+	w := httptest.NewRecorder()
+	srv.handleSelfRestartStatus(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d (body=%s)", w.Code, w.Body.String())
+	}
+	var got selfRestartStatus
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestSelfRestartStatusReportsBridgeAndResult(t *testing.T) {
+	dir := t.TempDir()
+	srv := restartTestServer(t, config.DeploymentConfig{
+		Runtime: deploymentRuntimePodmanQuadlet, PodmanMode: podmanModeRootless, UpgradeRequestDir: dir,
+	})
+	if got := getSelfRestart(t, srv); !got.Supported || got.Pending || got.Result != nil {
+		t.Fatalf("idle bridge status = %+v", got)
+	}
+	if w := postSelfRestart(srv, true); w.Code != http.StatusOK {
+		t.Fatalf("restart status = %d", w.Code)
+	}
+	if got := getSelfRestart(t, srv); !got.Pending {
+		t.Fatalf("filed request not reported pending: %+v", got)
+	}
+	name := "hive-restart-1.json.result"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("ok: restarted hive.service\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := getSelfRestart(t, srv)
+	if got.Result == nil || got.Result.Request != "hive-restart-1.json" || got.Result.Result != "ok: restarted hive.service" {
+		t.Fatalf("result = %+v", got.Result)
+	}
+}
+
+func TestSelfRestartStatusDisabledReasonAndCommand(t *testing.T) {
+	for runtime, command := range map[string]string{
+		deploymentRuntimePodmanQuadlet: "systemctl --user restart hive.service",
+		deploymentRuntimeDockerCompose: "docker compose restart hive",
+		deploymentRuntimeUnknown:       "systemctl --user restart hive.service",
+	} {
+		srv := restartTestServer(t, config.DeploymentConfig{Runtime: runtime, PodmanMode: podmanModeRootless})
+		got := getSelfRestart(t, srv)
+		if got.Supported || got.Reason == "" || !strings.Contains(got.Command, command) {
+			t.Errorf("%s: status = %+v, want disabled with command %q", runtime, got, command)
+		}
+	}
+}
+
+func TestSelfRestartStatusIsOwnerOnly(t *testing.T) {
+	srv := restartTestServer(t, config.DeploymentConfig{Runtime: deploymentRuntimeDockerCompose})
+	req := httptest.NewRequest(http.MethodGet, "/api/self-restart", nil)
+	req.Header.Set("X-Hive-Role", "read-write")
+	w := httptest.NewRecorder()
+	srv.handleSelfRestartStatus(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", w.Code)
+	}
+}

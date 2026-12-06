@@ -761,6 +761,21 @@ func TestBuildGenericMessage_WithIssues(t *testing.T) {
 	}
 }
 
+// A human-filed issue ranked by governor.labels.priority_order names the
+// label in its kick marker (hivecommons/hive#21461).
+func TestIssuePriorityMarker_NamesPriorityLabel(t *testing.T) {
+	github.SetActionablePriorityOrder(nil)
+	t.Cleanup(func() { github.SetActionablePriorityOrder(nil) })
+	urgent := github.Issue{Repo: "repo", Number: 1, Author: "alice", AuthorIsHuman: true, Labels: []string{"bug", "priority/critical-urgent"}}
+	if got := issuePriorityMarker(urgent); got != "[human, priority/critical-urgent]" {
+		t.Fatalf("marker = %q, want [human, priority/critical-urgent]", got)
+	}
+	plain := github.Issue{Repo: "repo", Number: 2, Author: "bob", AuthorIsHuman: true, Labels: []string{"bug"}}
+	if got := issuePriorityMarker(plain); got != "[human]" {
+		t.Fatalf("marker = %q, want [human]", got)
+	}
+}
+
 // A hive-filed child the relay split out of an approved parent (#9840) ranks
 // in the acknowledged tier and the kick line names the parent, so a reader
 // can check the claim without opening the issue.

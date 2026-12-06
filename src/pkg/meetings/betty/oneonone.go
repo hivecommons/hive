@@ -53,8 +53,16 @@ func (e *Engine) onParticipants(names []string) {
 	e.updateMode(e.d.Now())
 }
 
-// oneOnOneWanted reports whether the meeting calls for 1:1 mode now.
+// oneOnOneWanted reports whether the meeting calls for 1:1 mode now. A sticky
+// explicit mode command (mode.go) outranks both the config and the
+// participant count until the user resets it.
 func (e *Engine) oneOnOneWanted() bool {
+	switch e.manualMode {
+	case ModeOneOnOne:
+		return true
+	case ModeGroup:
+		return false
+	}
 	switch e.s.OneOnOne {
 	case config.MeetingsPersonaOneOnOneNever:
 		return false
@@ -92,11 +100,12 @@ func (e *Engine) updateMode(now time.Time) {
 }
 
 // forHer reports whether p is still a request for her. A line that named her
-// always is; a line that was hers only because the meeting was a 1:1 stops
-// being one when others join, so its ack and its answer are both dropped
-// (chitchat.go, queue.go).
+// always is, and so is a conversational follow-up to her own answer
+// (followup.go); a line that was hers only because the meeting was a 1:1
+// stops being one when others join, so its ack and its answer are both
+// dropped (chitchat.go, queue.go).
 func (e *Engine) forHer(p *pending) bool {
-	return p.trig.ByName || e.oneOnOne
+	return p.trig.ByName || p.trig.FollowUp || e.oneOnOne
 }
 
 // oneOnOnePromptNote is appended to the persona's system prompt while the

@@ -184,6 +184,10 @@ type Client struct {
 	// per-issue opt-in markers activate the gate.
 	reporterConfirmationMu      sync.RWMutex
 	reporterConfirmationEnabled func() bool
+	// alreadyDoneLabel reads the configured
+	// hub.contribute_already_done_label; see SetAlreadyDoneLabelFunc.
+	alreadyDoneLabelMu sync.RWMutex
+	alreadyDoneLabel   func() string
 	// supersededAutoClosePolicy gates the hive-authored superseded PR
 	// auto-close (pr_superseded_hive_autoclose.go); nil means on.
 	supersededAutoCloseMu     sync.Mutex
@@ -4603,6 +4607,29 @@ func (c *Client) SetReporterConfirmationEnabledFunc(fn func() bool) {
 	c.reporterConfirmationEnabled = fn
 }
 
+// SetAlreadyDoneLabelFunc installs a live read of the configured
+// already-done label (hub.contribute_already_done_label).
+func (c *Client) SetAlreadyDoneLabelFunc(fn func() string) {
+	if c == nil {
+		return
+	}
+	c.alreadyDoneLabelMu.Lock()
+	defer c.alreadyDoneLabelMu.Unlock()
+	c.alreadyDoneLabel = fn
+}
+
+func (c *Client) configuredAlreadyDoneLabel() string {
+	c.alreadyDoneLabelMu.RLock()
+	fn := c.alreadyDoneLabel
+	c.alreadyDoneLabelMu.RUnlock()
+	if fn != nil {
+		if label := strings.TrimSpace(fn()); label != "" {
+			return label
+		}
+	}
+	return AlreadyDoneLabel
+}
+
 func (c *Client) reporterConfirmationGateDefaultEnabled() bool {
 	if c == nil {
 		return false
@@ -6033,17 +6060,99 @@ func ActionablePriorityLabels() []string {
 	return labels
 }
 
+// DefaultActionablePriorityOrder is the default governor.labels.priority_order
+// (hivecommons/hive#21461): inside tier 0 an issue carrying an earlier label
+// ranks ahead of one carrying a later label, and both rank ahead of tier-0
+// issues that carry none of them.
+var DefaultActionablePriorityOrder = []string{
+	"priority/critical-urgent",
+	"priority/important-soon",
+}
+
+var actionablePriorityOrder = struct {
+	sync.RWMutex
+	labels []string
+	set    bool
+}{}
+
+// SetActionablePriorityOrder installs governor.labels.priority_order, highest
+// priority first. nil restores DefaultActionablePriorityOrder; an explicit
+// empty list turns the ordering off (tier 0 is then oldest first, as before
+// #21461). Blank entries are dropped.
+func SetActionablePriorityOrder(labels []string) {
+	actionablePriorityOrder.Lock()
+	defer actionablePriorityOrder.Unlock()
+	if labels == nil {
+		actionablePriorityOrder.labels = nil
+		actionablePriorityOrder.set = false
+		return
+	}
+	cleaned := make([]string, 0, len(labels))
+	for _, label := range labels {
+		if label = strings.TrimSpace(label); label != "" {
+			cleaned = append(cleaned, label)
+		}
+	}
+	actionablePriorityOrder.labels = cleaned
+	actionablePriorityOrder.set = true
+}
+
+// ActionablePriorityOrder returns the effective priority order, highest first.
+func ActionablePriorityOrder() []string {
+	actionablePriorityOrder.RLock()
+	defer actionablePriorityOrder.RUnlock()
+	if !actionablePriorityOrder.set {
+		return append([]string(nil), DefaultActionablePriorityOrder...)
+	}
+	return append([]string(nil), actionablePriorityOrder.labels...)
+}
+
+// ActionableIssuePriorityLabel returns the priority_order label that ranks
+// issue inside tier 0, or "" when the issue is not in tier 0 or carries none
+// of them. Kick lines show it so operators can see why an issue came first.
+func ActionableIssuePriorityLabel(issue Issue) string {
+	if actionableIssueRankTier(issue, makeLabelSet(ActionablePriorityLabels())) != 0 {
+		return ""
+	}
+	order := ActionablePriorityOrder()
+	if rank := actionableIssuePriorityRank(issue, order); rank < len(order) {
+		return order[rank]
+	}
+	return ""
+}
+
+// actionableIssuePriorityRank is the index in order of the first (highest)
+// priority label issue carries, or len(order) when it carries none.
+func actionableIssuePriorityRank(issue Issue, order []string) int {
+	have := makeLabelSet(issue.Labels)
+	for i, label := range order {
+		if _, ok := have[strings.ToLower(strings.TrimSpace(label))]; ok {
+			return i
+		}
+	}
+	return len(order)
+}
+
 // RankActionableIssues orders the actionable issue snapshot for kick
 // presentation only: human-filed work first, hive-filed work with cheap human
-// acknowledgement next, and the remaining hive-filed backlog last. Counts are
-// unchanged; oldest-first order is preserved within each tier.
+// acknowledgement next, and the remaining hive-filed backlog last. Inside
+// tier 0 issues are ordered by governor.labels.priority_order (#21461).
+// Counts are unchanged; oldest-first order is preserved otherwise.
 func RankActionableIssues(issues []Issue) {
 	priorityLabels := makeLabelSet(ActionablePriorityLabels())
+	order := ActionablePriorityOrder()
 	sort.SliceStable(issues, func(i, j int) bool {
 		leftTier := actionableIssueRankTier(issues[i], priorityLabels)
 		rightTier := actionableIssueRankTier(issues[j], priorityLabels)
 		if leftTier != rightTier {
 			return leftTier < rightTier
+		}
+		if leftTier == 0 {
+			leftRank := actionableIssuePriorityRank(issues[i], order)
+			rightRank := actionableIssuePriorityRank(issues[j], order)
+			if leftRank != rightRank {
+				return leftRank < rightRank
+			}
 		}
 		return issues[i].AgeMinutes > issues[j].AgeMinutes
 	})

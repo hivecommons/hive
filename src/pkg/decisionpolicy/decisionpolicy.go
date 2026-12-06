@@ -167,3 +167,23 @@ var nonRiskTerms = []string{
 	"organisation", "organization", "numbering", "numbered", "renumber", "adr", "v6-only",
 	"app pr", "contributor branch", "supersede", "simplest additive", "backward-compatible",
 }
+
+// OwnerActionMarker is the token a needs-decision reason carries when the
+// only thing the item waits on is a one-shot owner write (a repository
+// setting or an organisation config change) that no agent credential can
+// perform. Such an item is re-nudged on a cadence instead of closing
+// unactioned (hivecommons/hive#21368).
+const OwnerActionMarker = "owner-action"
+
+var ownerActionPattern = regexp.MustCompile(`(?i)(?:` +
+	`(?:^|[\s\[(])owner[-\s]action\b|` +
+	`\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?)\s+(?:settings?|config(?:uration)?)\b.{0,60}\b(?:owner|admin)\b|` +
+	`\b(?:owner|admin)\b.{0,60}\b(?:repo(?:sitory)?|org(?:ani[sz]ation)?)\s+(?:settings?|config(?:uration)?)\b` +
+	`)`)
+
+// IsOwnerAction reports whether a needs-decision reason names a one-shot
+// owner write: it carries the explicit owner-action marker, or describes a
+// repository/organisation settings change only an owner or admin can make.
+func IsOwnerAction(reason string) bool {
+	return ownerActionPattern.MatchString(reason)
+}

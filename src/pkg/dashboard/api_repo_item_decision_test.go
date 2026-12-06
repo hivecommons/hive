@@ -43,11 +43,13 @@ type repoItemDecisionMock struct {
 	// prNoMaintainerEdits clears maintainer_can_modify on PR #8.
 	prNoMaintainerEdits bool
 	workflowPath        string
-	prMergeState        string
-	prHeadSHA           string
-	updates             int
-	prRedCI             bool
-	prNoCI              bool
+	// prFiles are the filenames GET pulls/8/files lists.
+	prFiles      []string
+	prMergeState string
+	prHeadSHA    string
+	updates      int
+	prRedCI      bool
+	prNoCI       bool
 	// prTidePending is hivecommons/hive#15722's head: every check green,
 	// only the tide merge-metadata context pending (GitHub: "unstable").
 	prTidePending bool
@@ -186,6 +188,12 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "state": "open", "body": m.prBody, "labels": prLabels, "user": author, "mergeable": mergeState != "dirty", "mergeable_state": mergeState, "maintainer_can_modify": !m.prNoMaintainerEdits,
 				"head": map[string]any{"sha": headSHA, "ref": m.prHeadRef, "repo": map[string]any{"full_name": headRepo}},
 				"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "testorg/testrepo"}}})
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/pulls/8/files"):
+			files := make([]map[string]any, 0, len(m.prFiles))
+			for _, f := range m.prFiles {
+				files = append(files, map[string]any{"filename": f, "status": "modified"})
+			}
+			_ = json.NewEncoder(w).Encode(files)
 		case r.Method == http.MethodGet && strings.Contains(path, "/compare/"):
 			files := []map[string]string{}
 			if m.workflowPath != "" {

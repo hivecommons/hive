@@ -640,6 +640,9 @@ func (c *Client) HandleWebhookEvent(event string, payload []byte) (WebhookEventR
 	res.ConfiguredRepo = configured
 	aliases := webhookRepoAliases(configured, p.Repository.FullName)
 	sharedWebhookTracker().recordEvent(aliases)
+	if event == "branch_protection_rule" {
+		sharedBranchNotProtectedCache.invalidateRepo(p.Repository.FullName)
+	}
 
 	res.Item = webhookItemHint(event, p)
 	if n, ok := webhookTouchedIssue(event, p); ok {

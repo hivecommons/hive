@@ -1596,6 +1596,7 @@ func (s *Server) handleAgentConfigModels(w http.ResponseWriter, r *http.Request)
 	} else if restarted {
 		resp["restarted"] = true
 	}
+	s.propagateModelsUpdate(name, agentCfg, u)
 	resp["minStatusSeq"] = s.refreshAndPersistSeq()
 	jsonResponse(w, resp)
 }

@@ -12,14 +12,14 @@ import (
 // login alone cannot say "the hive opened this": the owner may also file
 // things there by hand. What can is the marker every hive-authored body
 // carries: the "— hive:" attribution trailer the hive's own writers append
-// (AppendTrailer), or the 🐝 **Hive Agent** identity footer bin/gh-wrapper.sh
-// adds to what an agent files through gh. pkg/authorkind reads the same two
-// marks; this file exposes them to the remote-item poller together with the
-// agent name they carry.
+// (AppendTrailer), or the **Hive Agent** identity footer (with or without the
+// legacy 🐝 prefix) bin/gh-wrapper.sh adds to what an agent files through gh.
+// pkg/authorkind reads the same two marks; this file exposes them to the
+// remote-item poller together with the agent name they carry.
 
 // identityFooterAgent captures the agent display name the gh-wrapper footer
-// names, when it names one: `🐝 **Hive Agent**: \`name\“.
-var identityFooterAgent = regexp.MustCompile("🐝 \\*\\*Hive Agent\\*\\*:[ \\t]*`([^`\\n]+)`")
+// names, when it names one.
+var identityFooterAgent = regexp.MustCompile("(?:🐝 )?\\*\\*Hive Agent\\*\\*:[ \\t]*`([^`\\n]+)`")
 
 // HasHiveIdentityFooter reports whether body ends with the gh-wrapper identity
 // footer.
@@ -39,10 +39,11 @@ func HiveMarkerAgent(body string) (agent string, marked bool) {
 			agent = a
 		}
 	}
-	if HasHiveIdentityFooter(body) {
+	normalized := strings.ReplaceAll(body, "\r\n", "\n")
+	if loc := attributionIdentityFooter.FindStringIndex(normalized); loc != nil {
 		marked = true
 		if agent == "" {
-			if m := identityFooterAgent.FindStringSubmatch(body); m != nil {
+			if m := identityFooterAgent.FindStringSubmatch(normalized[loc[0]:loc[1]]); m != nil {
 				agent = strings.TrimSpace(m[1])
 			}
 		}

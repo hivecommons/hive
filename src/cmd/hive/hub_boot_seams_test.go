@@ -167,9 +167,8 @@ func TestShutdownHubOnSignalShutsDownGracefully(t *testing.T) {
 	}
 }
 
-// TestShutdownHubOnSignalReturnsOnClosedChannel proves the goroutine cannot
-// leak: runHubWithDeps calls signal.Stop and the channel is abandoned, so the
-// watcher must also survive a close without shutting the server down.
+// TestShutdownHubOnSignalReturnsOnClosedChannel verifies that stopping the
+// signal watcher without a signal does not shut down the server.
 func TestShutdownHubOnSignalReturnsOnClosedChannel(t *testing.T) {
 	isolateHubServer(t)
 	logger, logs := capturingLogger()
@@ -218,6 +217,64 @@ func (s *stubDeps) deps(serveErr error) hubDeps {
 			s.fatalCalls.Add(1)
 			s.fatalCode.Store(int32(code))
 		},
+	}
+}
+
+type blockingShutdownHandler struct {
+	slog.Handler
+	started chan struct{}
+	release chan struct{}
+}
+
+func (h *blockingShutdownHandler) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "hub received signal, shutting down gracefully" {
+		close(h.started)
+		<-h.release
+	}
+	return h.Handler.Handle(ctx, record)
+}
+
+func TestRunHubWithDepsWaitsForSignalShutdown(t *testing.T) {
+	isolateHubServer(t)
+	t.Setenv("HIVE_GITHUB_TOKEN", "")
+	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	logger := slog.New(&blockingShutdownHandler{
+		Handler: slog.NewTextHandler(&bytes.Buffer{}, nil),
+		started: started,
+		release: release,
+	})
+	st := &stubDeps{}
+	deps := st.deps(http.ErrServerClosed)
+	deps.serve = func(*hub.HubServer, int) error {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Errorf("send SIGTERM: %v", err)
+			return err
+		}
+		<-started
+		return http.ErrServerClosed
+	}
+	configPath := filepath.Join(t.TempDir(), "none.yaml")
+	go func() {
+		defer close(done)
+		runHubWithDeps(context.Background(), logger, configPath, deps)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("signal shutdown did not start")
+	}
+	select {
+	case <-done:
+		close(release)
+		t.Fatal("runHubWithDeps returned before signal shutdown completed")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runHubWithDeps did not return after shutdown completed")
 	}
 }
 

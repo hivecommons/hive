@@ -17,6 +17,8 @@ type ProjectContext struct {
 	ACMMLevel       int
 	PRsAllowed      bool
 	PolicyDir       string
+	// PlainTextAgentFooter is read at launch so config changes apply to new sessions.
+	PlainTextAgentFooter func() bool
 	// GHHost is the bare hostname of the source forge when it is NOT public
 	// github.com (e.g. "github.ibm.com" for a GHE spoke), derived from the
 	// configured github.api_url. Exported to agents as GH_HOST so the gh CLI

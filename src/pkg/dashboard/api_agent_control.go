@@ -535,12 +535,19 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 	name := s.resolveAgentParam(r.PathValue("agent"))
 	model := sanitizeString(r.PathValue("model"))
 
+	// propagateToReplicas rewrites cfg.Agents.
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+
 	proc := s.runningAgentProcess(name)
 	if proc == nil {
 		if _, ok := s.configuredAgent(name); !ok {
 			jsonError(w, s.unknownAgentMessage(name), http.StatusBadRequest)
 			return
 		}
+	}
+	if s.refuseReplicaTarget(w, name, "model") {
+		return
 	}
 
 	// A dotted claude- id sent for a claude agent is refused as typed, before
@@ -570,6 +577,7 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 		// layers so it applies when the agent starts (#18905).
 		s.claimAgentFieldOwnership(name, model, "")
 		s.noteModelIDNormalization(name, modelWarning)
+		s.propagateToReplicas(name, model)
 		s.deps.Logger.Info("audit: model saved for agent not running", "agent", name, "model", model, "trigger", "dashboard-api")
 		s.auditFromRequest(r, "set_model", auditDetail("model", model), name)
 		minStatusSeq := s.refreshAndPersistSeq()
@@ -586,6 +594,8 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 	// apply (which runs on every restart) does not reconcile it away.
 	s.claimAgentFieldOwnership(name, model, "")
 	s.noteModelIDNormalization(name, modelWarning)
+
+	s.propagateToReplicas(name, model)
 
 	s.deps.Logger.Info("audit: model set", "agent", name, "model", model, "trigger", "dashboard-api")
 	s.auditFromRequest(r, "set_model", auditDetail("model", model), name)
@@ -625,9 +635,16 @@ func (s *Server) handleEffortSet(w http.ResponseWriter, r *http.Request) {
 		effort = ""
 	}
 
+	// Held from the read through propagateToReplicas, which rewrites cfg.Agents.
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+
 	agentCfg, ok := s.deps.Config.Agents[name]
 	if !ok {
 		jsonError(w, "agent not found", http.StatusNotFound)
+		return
+	}
+	if s.refuseReplicaTarget(w, name, "reasoning effort") {
 		return
 	}
 
@@ -664,6 +681,8 @@ func (s *Server) handleEffortSet(w http.ResponseWriter, r *http.Request) {
 			s.logger.Error("failed to persist agent overlay after effort update", "agent", name, "error", err)
 		}
 	}
+
+	s.propagateToReplicas(name, "")
 
 	s.deps.Logger.Info("audit: reasoning effort set", "agent", name, "effort", effort, "trigger", "dashboard-api")
 	s.auditFromRequest(r, "set_reasoning_effort", auditDetail("reasoning_effort", effort), name)

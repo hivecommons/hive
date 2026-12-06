@@ -79,6 +79,16 @@ type SandboxKickSpec struct {
 	EnvAllowlist []string
 	NetworkMode  string
 	Timeout      time.Duration
+	// TeardownOnSuccess removes the per-kick workspace as soon as the kick's
+	// artifacts are collected. Failed workspaces are left for the workspace
+	// sweep, which keeps them for the configured debugging TTL.
+	TeardownOnSuccess bool
+	// VenvCacheDir is the shared, content-addressed venv cache root. Empty
+	// disables the shared cache for this kick (the runtime cannot mount it).
+	VenvCacheDir string
+	// venvDir is the cache entry this kick's .venv links to, set by workspace
+	// prep. Unexported: it is derived, never configured.
+	venvDir string
 	// PidsLimit is passed to every launch (agent run and publish.verify);
 	// zero keeps sandbox.DefaultPidsLimit (config agent_sandbox.pids_limit).
 	PidsLimit int
@@ -234,8 +244,7 @@ type SandboxExecutor struct {
 	onStarted      func()
 }
 
-func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, brokerState *substrateBrokerState) (SandboxKickResult, error) {
-	var res SandboxKickResult
+func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, brokerState *substrateBrokerState) (res SandboxKickResult, runErr error) {
 	if spec.Timeout <= 0 {
 		spec.Timeout = DefaultSandboxKickTimeout
 	}
@@ -257,6 +266,36 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		return res, err
 	}
 	res.Workspace, res.Branch, res.BaseSHA = workspace, spec.Branch, baseSHA
+	// Share one content-addressed .venv across kicks for the same
+	// repo+lockfile instead of building ~53k files per kick (#21499). A
+	// failure here only loses the cache: the kick still runs.
+	if strings.TrimSpace(spec.Stage) == "" {
+		e.prepareVenvForKick(&spec, workspace)
+	}
+	// One writer per cache entry: concurrent kicks for the same repo+lockfile
+	// must not populate the same venv at once.
+	if spec.venvDir != "" {
+		releaseVenv := sandbox.LockVenv(spec.venvDir)
+		defer releaseVenv()
+	}
+	// Keep the workspace and its cache entry out of both reapers while the
+	// kick runs. A long kick must never be deleted by an age-based sweep.
+	sandbox.MarkActive(workspace)
+	defer sandbox.ClearActive(workspace)
+	if spec.venvDir != "" {
+		sandbox.MarkActive(spec.venvDir)
+		defer sandbox.ClearActive(spec.venvDir)
+	}
+	// Teardown is driven by the kick's own end, not by mtime guessing. It is
+	// registered after the liveness defers so it runs BEFORE they release the
+	// paths (defers are LIFO), keeping the tree protected through removal.
+	if spec.TeardownOnSuccess && strings.TrimSpace(spec.Stage) == "" {
+		defer func() {
+			if runErr == nil {
+				e.teardownWorkspace(spec, res)
+			}
+		}()
+	}
 	if strings.TrimSpace(spec.Stage) != "" {
 		source := runStageSourceRepo(spec)
 		defer func() {
@@ -313,20 +352,25 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		var once sync.Once
 		notifyStarted = func() { once.Do(e.onStarted) }
 	}
+	launchEnv := mergeSandboxEnv(mergeSandboxEnv(mergeSandboxEnv(spool.sandboxEnv(), inferenceEnv), relayEnv), sandboxGitIdentityEnv(spec))
+	launchEnv = mergeSandboxEnv(launchEnv, sandboxVenvEnv(spec))
 	sres, runErr := e.launcher().Run(runCtx, sandbox.LaunchSpec{
 		Broker:         brokerLaunch,
 		Image:          spec.Image,
 		Name:           sandbox.LaunchName(spec.Agent),
 		Workspace:      workspace,
 		WorkspaceMount: sandbox.DefaultWorkspaceMount,
-		WorkDir:        sandbox.DefaultWorkspaceMount,
-		Command:        command,
-		Env:            mergeSandboxEnv(mergeSandboxEnv(mergeSandboxEnv(spool.sandboxEnv(), inferenceEnv), relayEnv), sandboxGitIdentityEnv(spec)),
-		EnvAllowlist:   spec.EnvAllowlist,
-		NetworkMode:    spec.NetworkMode,
-		PidsLimit:      spec.PidsLimit,
-		ClineProvider:  provider,
-		OnStarted:      notifyStarted,
+		// The cache is bind-mounted at the same absolute path in the sandbox
+		// so the workspace's .venv symlink resolves there.
+		VenvCacheDir:  spec.VenvCacheDir,
+		WorkDir:       sandbox.DefaultWorkspaceMount,
+		Command:       command,
+		Env:           launchEnv,
+		EnvAllowlist:  spec.EnvAllowlist,
+		NetworkMode:   spec.NetworkMode,
+		PidsLimit:     spec.PidsLimit,
+		ClineProvider: provider,
+		OnStarted:     notifyStarted,
 		// hive-review and the other sandbox-safe relays come from hive, not
 		// the project image (#18512).
 		Relays: true,
@@ -335,6 +379,10 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 	// run was accepted; do not infer acceptance from queueing alone.
 	if runErr == nil && notifyStarted != nil {
 		notifyStarted()
+	}
+	// Deferred so publish verify below still sees the venv (#21499).
+	if strings.TrimSpace(spec.Stage) == "" && runCtx.Err() == nil && ctx.Err() == nil {
+		defer e.pruneFinishedKick(spec.Agent, workspace)
 	}
 	if provider != nil {
 		sres.Stdout = provider.Redact(sres.Stdout)
@@ -624,34 +672,6 @@ func writeTranscript(path string, res sandbox.Result) error {
 // can tell "the agent said its run failed" from an infrastructure error.
 var ErrSandboxRunReportedFailure = errors.New("sandbox run reported failure")
 
-// sandboxPublishWithheld returns why the run's commits must not be published,
-// or "" when the gate is open. The order matters for the message an operator
-// reads: the agent's own words first, the exit code second.
-// tailRunes keeps the last max runes of s.
-func tailRunes(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return "…" + string(r[len(r)-max:])
-}
-
-func sandboxPublishWithheld(res SandboxKickResult) string {
-	if res.ReportStatus.PublishBlocked() {
-		reason := "agent report status=" + string(res.ReportStatus)
-		if res.Report != nil && strings.TrimSpace(res.Report.Summary) != "" {
-			reason += ": " + truncateRunes(strings.TrimSpace(res.Report.Summary), sandboxWithheldReasonMax)
-		}
-		return reason
-	}
-	// A completed Job whose pod could not be read has no exit code; that is
-	// not a failure, and the guessed 0 it used to carry was not a fact either.
-	if code := res.Sandbox.ExitCode; code != 0 && code != kubejob.ExitCodeUnknown {
-		return fmt.Sprintf("sandbox exited %d", res.Sandbox.ExitCode)
-	}
-	return ""
-}
-
 // collectAgentReport finds the agent's report in the workspace. The third
 // value is the report's status: from the validated report when it parses,
 // else read straight from the JSON so an agent that wrote
@@ -691,6 +711,15 @@ func collectAgentReport(workspace string) (string, *outputschema.AgentReport, ou
 		}
 	}
 	return "", nil, ""
+}
+
+// sandboxVenvEnv points uv at the shared cache entry even if a setup command
+// replaces the .venv symlink (#21499).
+func sandboxVenvEnv(spec SandboxKickSpec) map[string]string {
+	if spec.venvDir == "" {
+		return nil
+	}
+	return map[string]string{sandbox.VenvProjectEnvironmentEnv: spec.venvDir}
 }
 
 func (e *SandboxExecutor) launcher() sandbox.Launcher {

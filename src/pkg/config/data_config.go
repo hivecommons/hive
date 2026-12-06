@@ -81,7 +81,8 @@ type DataJanitorConfig struct {
 	SizeGuardCheckMinutes    int  `yaml:"size_guard_check_minutes,omitempty" json:"size_guard_check_minutes,omitempty"`
 	SizeGuardCooldownMinutes int  `yaml:"size_guard_cooldown_minutes,omitempty" json:"size_guard_cooldown_minutes,omitempty"`
 	// CapacityBytes overrides the volume size the guard divides by. 0 reads
-	// the CephFS quota, then statfs.
+	// the CephFS quota, then statfs. For a bind-mounted subdirectory, statfs
+	// is not used, so the byte guard requires a quota or this override.
 	CapacityBytes int64 `yaml:"capacity_bytes,omitempty" json:"capacity_bytes,omitempty"`
 
 	// Extra paths (absolute, under /data) added to the built-in lists.

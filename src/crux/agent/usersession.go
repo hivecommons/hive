@@ -126,6 +126,9 @@ type UserSessionRuntime struct {
 	// (usersession_workspace.go); cloneMinter mints its scoped token.
 	git         gitRunFunc
 	cloneMinter pushbroker.TokenMinter
+	// privStream runs the session-uid bundle step of a hive-side branch push
+	// (usersession_publish.go) with its stdout streamed to a file.
+	privStream privStreamFunc
 	// forgeRemotes names the forge and minter of a repo that is not on
 	// github.com (SetForgeRemotes); nil keeps every repo on github.com.
 	forgeRemotes pushbroker.ForgeRemoteResolver
@@ -153,15 +156,16 @@ func NewUserSessionRuntime(logger *slog.Logger) *UserSessionRuntime {
 		logger = slog.Default()
 	}
 	return &UserSessionRuntime{
-		logger:   logger,
-		run:      execUserSessionTmux,
-		priv:     execUserSessionPriv,
-		statUID:  statPathUID,
-		lookPath: exec.LookPath,
-		environ:  os.Environ,
-		now:      time.Now,
-		git:      execUserSessionGit,
-		orphaned: procClientOrphaned,
+		logger:     logger,
+		run:        execUserSessionTmux,
+		priv:       execUserSessionPriv,
+		statUID:    statPathUID,
+		lookPath:   exec.LookPath,
+		environ:    os.Environ,
+		now:        time.Now,
+		git:        execUserSessionGit,
+		orphaned:   procClientOrphaned,
+		privStream: execUserSessionPrivStream,
 	}
 }
 

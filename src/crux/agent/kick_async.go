@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -182,6 +183,18 @@ func (m *Manager) SendKickAsync(name string, message string) (started bool, err 
 	if m.agentSandboxEnabledLocked(agent) {
 		sErr := m.startSandboxKickLocked(agent, message, "sandbox-kick")
 		recordKickFailureLocked(agent, sErr)
+		if errors.Is(sErr, errSandboxAtCapacity) {
+			// Queue an over-cap kick instead of failing it (#21499).
+			_, qerr := m.enqueueKickLocked(name, "", message)
+			m.mu.Unlock()
+			if qerr != nil {
+				return false, qerr
+			}
+			if _, fresh := m.kickDispatches.begin(name); fresh {
+				m.kickDispatches.settle(name, KickPhaseDelivered, "")
+			}
+			return true, nil
+		}
 		m.mu.Unlock()
 		if sErr != nil {
 			return false, sErr

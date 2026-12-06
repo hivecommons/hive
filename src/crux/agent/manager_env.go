@@ -279,11 +279,13 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 	if displayName == "" {
 		displayName = agent.Name
 	}
+	plainFooter := m.project.PlainTextAgentFooter != nil && m.project.PlainTextAgentFooter()
 	vars := []agentEnvPair{
 		{"HIVE_AGENT", agent.Name, false},
 		{"HIVE_AGENT_DISPLAY_NAME", displayName, false},
 		{"HIVE_BACKEND", backend, false},
 		{"HIVE_MODEL", model, false},
+		{"HIVE_PLAIN_TEXT_AGENT_FOOTER", strconv.FormatBool(plainFooter), false},
 	}
 	if backend == "opencode" && strings.TrimSpace(model) != "" {
 		// The opencode TUI has no --model flag; inline config selects it.

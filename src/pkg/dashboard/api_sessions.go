@@ -196,6 +196,8 @@ func (s *Server) registerSessionRoutes() {
 	s.mux.HandleFunc("POST /api/sessions/{id}/keyboard", s.handleSessionKeyboard)
 	s.mux.HandleFunc("DELETE /api/sessions/{id}/input/{queue_id}", s.handleSessionInputCancel)
 	s.mux.HandleFunc("POST /api/sessions/{id}/seed", s.handleSessionSeed)
+	s.mux.HandleFunc("POST /api/sessions/{id}/publish", s.handleSessionPublish)
+	s.mux.HandleFunc("POST /api/sessions/{id}/publish-request", s.handleSessionPublishRequest)
 }
 
 // sessionsRuntime returns the runtime when the feature is enabled and wired.
@@ -629,6 +631,9 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 			}()
 		}
 	}
+	// The spek guidance Send is queued before the start, so it is delivered
+	// ahead of an Inbox seed (api_sessions_guidance.go).
+	s.queueSessionGuidance(id, actor.user, repo)
 	spec := crux.UserSessionSpec{ID: id, Vendor: vendor.ID, UIDSlot: rec.UIDSlot, WorkspaceRepo: repo, SpektacularBinary: s.sessionsSpektacularBinary()}
 	go s.startSessionInBackground(rt, st, spec, actor.user, sessionStatusFailed)
 	jsonStatusResponse(w, http.StatusAccepted, resp)
@@ -684,6 +689,10 @@ func (s *Server) startSessionInBackground(rt SessionRuntime, st *sessionStore, s
 	// first-run screens altogether.
 	spec.SeedOnboarding = s.deps.Config.SessionsAutostart()
 	err := rt.Start(spec)
+	// Anything queued while the session was preparing (the spek guidance)
+	// is delivered once it runs, or dropped by the worker if it never does.
+	// Deferred first so it runs after sessionsMu is released.
+	defer s.ensureSessionQueueWorker(rt, st, spec.ID)
 	now := time.Now().UTC().Format(time.RFC3339)
 	s.sessionsMu.Lock()
 	defer s.sessionsMu.Unlock()
