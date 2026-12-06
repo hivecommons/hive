@@ -1,0 +1,1 @@
+- A fix-pr task the relay runs as its primary task is no longer revoked with "no active lease for this task" on its first progress report, and a fix-pr dispatched before a relay reconnect is adopted by the new connection instead of being revoked mid-fix (backport of #21868, [#21901](https://github.com/hivecommons/hive/issues/21901)).
