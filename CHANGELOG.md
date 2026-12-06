@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.458.0)
+
+### Added
+
+- Sessions: a credential-free helper hands a session's `spektacular publish NAME --dry-run` payload to the hive as a data-only file under the session's own `.hive/outbound/` (written and read as the session uid, symlinks refused, no repo, branch or requester field), and reports the manual path when `dashboard.sessions.publish` is off (#21775).
+
 ## 2026-12-06 (v5.457.2)
 
 ### Fixed
