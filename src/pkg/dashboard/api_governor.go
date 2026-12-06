@@ -3201,7 +3201,31 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 	prevAPIURL := s.deps.Config.GitHub.APIURL
 	prevSelfAuthHold := s.deps.Config.GitHub.SelfAuthorizationHold
 	prevReporterTrustHold := s.deps.Config.GitHub.ReporterTrustHold
-	prevRepoPolicies := append([]config.RepoPolicy(nil), s.deps.Config.Project.RepoPolicies...)
+	prevProject := s.deps.Config.Project
+	prevProject.Repos = append([]string(nil), prevProject.Repos...)
+	prevProject.RepoPolicies = cloneGovernorRepoPolicies(prevProject.RepoPolicies)
+	prevProject.LabelDrivenApprovalLabels = append([]string(nil), prevProject.LabelDrivenApprovalLabels...)
+	prevProject.LabelDrivenTrustedBots = append([]string(nil), prevProject.LabelDrivenTrustedBots...)
+	prevUpstreamWatch := cloneGovernorUpstreamWatch(s.deps.Config.UpstreamWatch)
+	prevAutoMerge := s.deps.Config.AutoMerge
+	prevAutoMerge.RequireCurrentBase = append([]string(nil), prevAutoMerge.RequireCurrentBase...)
+	prevAutoMerge.SkipCurrentBase = append([]string(nil), prevAutoMerge.SkipCurrentBase...)
+	prevKickLimits := s.deps.Config.Governor.KickLimits
+	rollback := func() {
+		s.deps.Config.SetProjectOrg(prevOrg)
+		s.deps.Config.Project = prevProject
+		s.deps.Config.UpstreamWatch = prevUpstreamWatch
+		s.deps.Config.AutoMerge = prevAutoMerge
+		s.deps.Config.Governor.KickLimits = prevKickLimits
+		s.deps.Config.GitHub.BaseURL = prevBaseURL
+		s.deps.Config.GitHub.APIURL = prevAPIURL
+		s.deps.Config.UpdateGitHubLive(func(g *config.GitHubConfig) { g.SelfAuthorizationHold = prevSelfAuthHold })
+		s.deps.Config.GitHub.ReporterTrustHold = prevReporterTrustHold
+		if s.deps.GHClient != nil {
+			s.deps.GHClient.SetOrg(prevOrg)
+			s.deps.GHClient.SetRepos(prevRepos)
+		}
+	}
 
 	spokeHost := s.hiveForgeHost()
 	validateRepos := prevRepos
@@ -3247,6 +3271,7 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 		for _, repo := range body.Repos {
 			repo = sanitizeString(repo)
 			if repo == "" || strings.Contains(repo, "..") || strings.ContainsAny(repo, "<>\"';&|") {
+				rollback()
 				jsonError(w, fmt.Sprintf("invalid repo name: %s", repo), http.StatusBadRequest)
 				return
 			}
@@ -3276,6 +3301,8 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var primaryRepoChanged bool
+	var primaryRepoForReset string
 	if body.PrimaryRepo != nil {
 		newPrimary := sanitizeString(*body.PrimaryRepo)
 		if parsed, err := url.Parse(newPrimary); err == nil && parsed.Scheme != "" && parsed.Host != "" {
@@ -3290,10 +3317,9 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 		oldPrimary := s.deps.Config.Project.PrimaryRepo
 		s.deps.Config.Project.PrimaryRepo = newPrimary
 		if newPrimary != oldPrimary {
+			primaryRepoChanged = true
+			primaryRepoForReset = newPrimary
 			s.logger.Info("primary repo changed", "from", oldPrimary, "to", newPrimary)
-			if s.deps.AdvisoryResetFunc != nil {
-				go s.deps.AdvisoryResetFunc(newPrimary)
-			}
 		}
 	}
 
@@ -3312,18 +3338,7 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if primary == "" || !inList {
-			s.deps.Config.SetProjectOrg(prevOrg)
-			s.deps.Config.Project.Repos = prevRepos
-			s.deps.Config.Project.PrimaryRepo = prevPrimary
-			s.deps.Config.GitHub.BaseURL = prevBaseURL
-			s.deps.Config.GitHub.APIURL = prevAPIURL
-			s.deps.Config.UpdateGitHubLive(func(g *config.GitHubConfig) { g.SelfAuthorizationHold = prevSelfAuthHold })
-			s.deps.Config.GitHub.ReporterTrustHold = prevReporterTrustHold
-			s.deps.Config.Project.RepoPolicies = prevRepoPolicies
-			if s.deps.GHClient != nil {
-				s.deps.GHClient.SetOrg(prevOrg)
-				s.deps.GHClient.SetRepos(prevRepos)
-			}
+			rollback()
 			jsonError(w, "set a default repo before saving — one of the monitored repos must be marked as the default (the repo where the advisory issue is maintained)", http.StatusBadRequest)
 			return
 		}
@@ -3383,8 +3398,14 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 		s.deps.Config.Governor.KickLimits.MaxPRs = &v
 	}
 
-	if err := s.saveConfig(); err != nil {
+	if status, err := s.saveConfigStrict(); err != nil {
+		rollback()
 		s.logger.Error("failed to persist config", "error", err)
+		jsonError(w, err.Error(), status)
+		return
+	}
+	if primaryRepoChanged && s.deps.AdvisoryResetFunc != nil {
+		go s.deps.AdvisoryResetFunc(primaryRepoForReset)
 	}
 	if s.deps.EnumerateFunc != nil {
 		go s.deps.EnumerateFunc()
@@ -3392,6 +3413,31 @@ func (s *Server) handleGovernorRepos(w http.ResponseWriter, r *http.Request) {
 	s.auditFromRequest(r, "config_governor_repos", auditDetail("section", "repos"), "")
 	s.refreshAndPersist()
 	okResponse(w, map[string]string{"status": "updated"})
+}
+
+func cloneGovernorRepoPolicies(in []config.RepoPolicy) []config.RepoPolicy {
+	out := append([]config.RepoPolicy(nil), in...)
+	for i := range out {
+		out[i].LabelDrivenApprovalLabels = append([]string(nil), out[i].LabelDrivenApprovalLabels...)
+		out[i].LabelDrivenSupersedeParkActors = append([]string(nil), out[i].LabelDrivenSupersedeParkActors...)
+		out[i].CompanionRepos = append([]string(nil), out[i].CompanionRepos...)
+		out[i].SentinelSensitivePaths = append([]string(nil), out[i].SentinelSensitivePaths...)
+	}
+	return out
+}
+
+func cloneGovernorUpstreamWatch(in config.UpstreamWatchConfig) config.UpstreamWatchConfig {
+	if in.Repos == nil {
+		return in
+	}
+	out := in
+	out.Repos = make(map[string]config.UpstreamWatchRepo, len(in.Repos))
+	for key, repo := range in.Repos {
+		repo.Sources = append([]string(nil), repo.Sources...)
+		repo.PRLabels = append([]string(nil), repo.PRLabels...)
+		out.Repos[key] = repo
+	}
+	return out
 }
 
 type parsedGovernorRepoRef struct {

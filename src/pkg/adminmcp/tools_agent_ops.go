@@ -43,6 +43,7 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, contributorQueueWriteOps()...)
 	ops = append(ops, advisorWriteOps()...)
 	ops = append(ops, agentSettingsWriteOps()...)
+	ops = append(ops, hiveRestartOp{})
 	return append(ops, governorWriteOps()...)
 }
 

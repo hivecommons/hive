@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,7 @@ func upstreamWatchConfigServer(t *testing.T) (*Server, *Dependencies) {
 			"repo1": {Upstream: "up/stream", Sources: []string{"releases", "prs"}, Label: "upstream/port"},
 		},
 	}
+	deps.Config.SourcePath = filepath.Join(t.TempDir(), "hive.yaml")
 	return s, deps
 }
 
@@ -196,6 +198,45 @@ func TestUpstreamWatchConfigPutPersistsAndAudits(t *testing.T) {
 	entries := s.audit.RecentWithPrefixSince(time.Now().Add(-time.Minute), "config_upstream_watch")
 	if len(entries) != 1 || !strings.Contains(entries[0].Detail, "repos=2") || !strings.Contains(entries[0].Detail, "enabled=true") {
 		t.Errorf("change not audited as expected: %+v", entries)
+	}
+}
+
+func TestUpstreamWatchConfigPutSaveFailureRollsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		sourcePath func(*testing.T) string
+		wantStatus int
+	}{
+		{
+			name: "no config source",
+			sourcePath: func(*testing.T) string {
+				return ""
+			},
+			wantStatus: http.StatusConflict,
+		},
+		{
+			name: "write failure",
+			sourcePath: func(t *testing.T) string {
+				return filepath.Join(t.TempDir(), "missing", "hive.yaml")
+			},
+			wantStatus: http.StatusInternalServerError,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, deps := upstreamWatchConfigServer(t)
+			deps.Config.SourcePath = tc.sourcePath(t)
+			before := cloneGovernorUpstreamWatch(deps.Config.UpstreamWatch)
+
+			rec := doPutRaw(s, upstreamWatchConfigPath, `{"enabled":false,"repos":{"repo2":{"upstream":"origin/thing"}}}`)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("PUT = %d (%s), want %d", rec.Code, rec.Body.String(), tc.wantStatus)
+			}
+			if got := deps.Config.UpstreamWatch; got.Enabled != before.Enabled ||
+				got.Interval != before.Interval || len(got.Repos) != len(before.Repos) ||
+				got.Repos["repo1"].Upstream != before.Repos["repo1"].Upstream {
+				t.Fatalf("failed save left upstream watch mutated: %+v", got)
+			}
+		})
 	}
 }
 
