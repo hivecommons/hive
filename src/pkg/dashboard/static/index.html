@@ -48904,15 +48904,19 @@ function burnAreaChart() {
     }
 
     function kbOpenCreate() {
+      // Offer every channel CreateFact can write to: configured wiki endpoints
+      // and connected local channels (Stats reports those without a url). The
+      // reserved automation channel and read-only git-source pseudo-layers are
+      // never writable (#21678).
       const layers = ((_kbCache || {}).layers || []).filter(l =>
-        l && l.type && l.url && l.type !== RESERVED_KB_CHANNEL && !String(l.type).startsWith('git_source:'));
+        l && l.type && l.type !== RESERVED_KB_CHANNEL && !String(l.type).startsWith('git_source:'));
       let layerOpts = '';
       for (const l of layers) {
         const sel = l.type === 'project' ? ' selected' : '';
         layerOpts += `<option value="${escapeHtml(l.type)}"${sel}>${escapeHtml(KB_LAYER_LABELS[l.type] || l.type)}</option>`;
       }
-      if (!layerOpts) layerOpts = '<option value="" disabled selected>No writable wiki endpoints configured</option>';
-      const layerGuidance = layers.length ? '' : '<div class="muted-xs">Create a channel in Knowledge Sources instead.</div><button class="hv-btn btn-secondary nous-btn" data-action="kbOpenSubscriptions">Open Knowledge Sources (+ New channel)</button>';
+      if (!layerOpts) layerOpts = '<option value="" disabled selected>No writable channel configured</option>';
+      const layerGuidance = layers.length ? '' : '<div class="muted-xs">Create a channel in Knowledge Sources, then try again.</div><button class="hv-btn btn-secondary nous-btn" data-action="kbOpenSubscriptions">Open Knowledge Sources (+ New channel)</button>';
 
       let typeOpts = '';
       for (const t of KB_FACT_TYPES) {
@@ -66211,7 +66215,8 @@ function burnAreaChart() {
       }
       html += '<a class="avatar-menu-item" href="https://github.com/hivecommons/hive/releases" target="_blank" rel="noopener noreferrer">Changelog / release notes ↗</a>';
       html += '<div class="avatar-menu-divider"></div>';
-      html += '<div class="oc-version-actions">' + upgradeActionHTML + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyVersionHashFromMenu">Copy SHA</button><button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyVersionFromMenu">Copy version details</button></div>';
+      const restart = typeof versionRestartHTML === 'function' ? versionRestartHTML(window._versionRestart, window._hiveRole) : { button: '', note: '' };
+      html += '<div class="oc-version-actions">' + upgradeActionHTML + restart.button + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyVersionHashFromMenu">Copy SHA</button><button type="button" class="hv-btn btn-secondary btn-sm" data-action="copyVersionFromMenu">Copy version details</button></div>' + restart.note;
       return html;
     }
 
@@ -66481,6 +66486,7 @@ function burnAreaChart() {
         positionVersionMenu();
         const first = menu.querySelector('button, a, [tabindex]:not([tabindex="-1"])');
         if (first) first.focus();
+        if (typeof versionRestartRefresh === 'function') versionRestartRefresh();
       }
     }
 
@@ -67018,6 +67024,85 @@ function burnAreaChart() {
       }
     }
     // startVersionCheck() — deferred to _deferredInit
+    // Restart hive button on the Version panel (#21692). Owner only; the state
+    // comes from GET /api/self-restart.
+    const VERSION_RESTART_POLL_MS = 3000;
+    const VERSION_RESTART_POLL_MAX = 200;
+
+    function versionRestartHTML(st, role) {
+      if (role !== 'owner' || !st) return { button: '', note: '' };
+      const enabled = st.supported === true && !st.pending;
+      const title = enabled ? 'Restart this hive on the image it already runs' : (st.pending ? 'A restart request is waiting for the host' : String(st.reason || 'restart is not available'));
+      const button = '<button type="button" class="hv-btn btn-secondary btn-sm"' + (enabled ? ' data-action="restartHive"' : ' disabled aria-disabled="true"') + ' title="' + escapeHtml(title) + '">Restart hive</button>';
+      const lines = [];
+      if (st.supported !== true) {
+        lines.push(escapeHtml(title) + (st.command ? ' Run: <code>' + escapeHtml(st.command) + '</code>' : ''));
+      } else if (st.pending) {
+        lines.push(escapeHtml(title));
+      }
+      if (st.result && st.result.result) {
+        lines.push('Last restart request: ' + escapeHtml(st.result.result) + (st.result.at ? ' (' + escapeHtml(st.result.at) + ')' : ''));
+      }
+      return { button: button, note: lines.map(function(l) { return '<div class="oc-version-upgrade-note" role="note">' + l + '</div>'; }).join('') };
+    }
+
+    async function versionRestartRefresh() {
+      if (window._hiveRole !== 'owner') return null;
+      try {
+        const res = await fetch('/api/self-restart');
+        if (!res.ok) return null;
+        window._versionRestart = await res.json();
+      } catch (_) {
+        return null;
+      }
+      renderVersionSurfaces(window._lastVersionData || {}, window._lastVersionContext || {});
+      positionVersionMenuIfOpen();
+      return window._versionRestart;
+    }
+
+    // The host publishes the result after hive is back, so failed polls while
+    // it is down are expected.
+    function versionRestartAwaitResult(previous, attempt) {
+      if (attempt >= VERSION_RESTART_POLL_MAX) {
+        showToast('No restart result from the host yet. Check it there with hive-upgrade-request.sh status', 'error');
+        return;
+      }
+      setTimeout(async function() {
+        const st = await versionRestartRefresh();
+        const result = st && st.result;
+        if (result && result.request !== previous) {
+          showToast('Restart result: ' + result.result, String(result.result).indexOf('ok:') === 0 ? 'success' : 'error');
+          return;
+        }
+        versionRestartAwaitResult(previous, attempt + 1);
+      }, VERSION_RESTART_POLL_MS);
+    }
+
+    async function restartHive() {
+      const st = window._versionRestart || {};
+      const proceed = await hiveConfirm({
+        title: 'Restart ' + versionHiveDisplayName(window._lastVersionData) + '?',
+        message: 'This interrupts every running agent turn. Hive restarts on the image it already runs; nothing is upgraded.',
+        confirmLabel: 'Restart hive',
+        danger: true
+      });
+      if (!proceed) return;
+      const previous = st.result ? st.result.request : '';
+      try {
+        const resp = await fetch('/api/self-restart', { method: 'POST' });
+        const body = await resp.json().catch(function() { return {}; });
+        if (!resp.ok) {
+          showToast('Restart failed: ' + (body.error || resp.statusText), 'error');
+          versionRestartRefresh();
+          return;
+        }
+        showToast(body.message || 'Restart requested', 'info');
+        versionRestartRefresh();
+        if (body.status === 'accepted') versionRestartAwaitResult(previous, 0);
+      } catch (e) {
+        showToast('Restart error: ' + e.message, 'error');
+      }
+    }
     var _eventSource = null;
     var _eventSourceReconnectTimer = null;
     var _sseLastFrameAtMs = 0;
@@ -67421,10 +67506,10 @@ function burnAreaChart() {
       hiveRememberModalOpen(overlay);
       const docs = dashboardDocsHref('hub-deployment', 'registering-spokes-to-your-hub');
       overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-needs-hub-title">
-        <div id="ask-needs-hub-title" class="hive-dialog-title">Ask Hive needs the hub</div>
+        <div id="ask-needs-hub-title" class="hive-dialog-title">Ask Hive needs a key</div>
         <div class="hive-dialog-body long modal-scroll">
-          <p>To use Ask Hive, register this hive with the Hive Commons hub. Questions go through the hub, which keeps the Kapa.ai key: no key is distributed to, or stored on, this hive.</p>
-          <p class="config-help">Bringing your own Kapa.ai project? <a href="#" data-action="askOpenOwnKeySettings" data-prevent="1">Use your own key</a> (set in hive.yaml; see the Ask Hive section in Settings, Features).</p>
+          <p>Registering this hive with the Hive Commons hub does not turn Ask Hive on by itself. It works through the hub only when that hub serves registered hives, and this hive opts in with <code>ask.enabled: true</code> and <code>ask.mode: hub</code> in hive.yaml. The Kapa.ai key stays on the hub.</p>
+          <p class="config-help">The sure way today: use your own Kapa.ai key. Set <code>ask.kapa.api_key_file</code> in hive.yaml (see the Ask Hive section in Settings, Features). <a href="#" data-action="askOpenOwnKeySettings" data-prevent="1">Open Features</a></p>
         </div>
         <div class="hive-dialog-buttons">
           <a class="hv-btn btn-secondary hive-dialog-btn" href="${docs}" target="_blank" rel="noopener noreferrer">Read the docs</a>

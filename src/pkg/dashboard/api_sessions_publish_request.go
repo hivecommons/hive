@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -24,6 +25,12 @@ import (
 // field), so the repository and the requester always come from the record and
 // the request. The hive reads the file as the session's uid and no credential
 // is involved on the session side.
+//
+// Like /api/sessions/{id}/publish with "push": true (#21732), the route also
+// pushes the session's own hive-session/<id> branch before it files anything
+// (#21787): the branch comes from the session id through sessionBranch, never
+// from the file or the body, and authorizeSessionPublish checks it. A failed
+// push files no issue.
 
 // sessionPublishRequestReader is the optional runtime interface that reads a
 // session's handed-over publish request. It is separate from SessionRuntime so
@@ -87,7 +94,7 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 		jsonError(w, "name is required", http.StatusBadRequest)
 		return
 	}
-	if err := authorizeSessionPublish(s.deps.Config, &rec, actor, sessionPublishRequest{Repo: repo}); err != nil {
+	if err := authorizeSessionPublish(s.deps.Config, &rec, actor, sessionPublishRequest{Repo: repo, Branch: sessionBranch(rec.ID)}); err != nil {
 		s.auditSession(user, auditSessionPublish, auditDetail("session", rec.ID, "repo", repo, "outcome", sessionPublishOutcomeRefused))
 		jsonError(w, err.Error(), http.StatusForbidden)
 		return
@@ -125,15 +132,30 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 		jsonError(w, "this hive has no GitHub client to publish with", http.StatusServiceUnavailable)
 		return
 	}
+	pusher, ok := rt.(sessionBranchPusher)
+	if !ok {
+		jsonError(w, "this hive cannot push a session's branch", http.StatusServiceUnavailable)
+		return
+	}
 	if !s.beginSessionPublish(rec.ID) {
 		jsonError(w, "a publish from this session is already running", http.StatusConflict)
 		return
 	}
 	defer s.endSessionPublish(rec.ID)
 
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sessionPublishTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sessionPublishPushTimeout)
 	defer cancel()
-	res, err := s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children)
+	res := sessionPublishResult{Repo: repo, Children: []sessionPublishedIssue{}}
+	branch := sessionBranch(rec.ID)
+	commit, err := pusher.PushSessionBranch(ctx, rec.ID, repo)
+	if err != nil {
+		err = fmt.Errorf("pushing %s: %w", branch, err)
+	} else {
+		res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
+		pushed := res.Push
+		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), rfc, children)
+		res.Push = pushed
+	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)
 	if err != nil {
 		if s.logger != nil {

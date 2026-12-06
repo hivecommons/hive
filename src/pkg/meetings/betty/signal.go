@@ -88,7 +88,7 @@ func classifyIntent(text string) string {
 func (e *Engine) turnIntent(p *pending, now time.Time) string {
 	intent := classifyIntent(p.line.Text)
 	if p.addressed && intent == improve.IntentChat && !isSmallTalk(p.line.Text) &&
-		!e.askedBackAt.IsZero() && now.Sub(e.askedBackAt) <= clarifyWindow {
+		clarifyPending(e.askedBackAt, now) && plausibleClarifyAnswer(p.line.Text, nil) {
 		intent = improve.IntentQuestion
 	}
 	e.askedBackAt = time.Time{}

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // Regression tests seeded from the testing-betty conference-cadence battery
@@ -100,7 +102,15 @@ func TestFollowUpAdjacencyMatrix(t *testing.T) {
 // ack, no answer and spend no model call.
 func TestCorrectionChainQuickRepliesStaySilent(t *testing.T) {
 	llm := &fakeLLM{}
-	r := newRig(t, testSettings(), llm)
+	s := testSettings()
+	// The room questions in the chain ("Albany, New York?") wait AnswerWait
+	// on a real timer for someone else to answer them. With the short test
+	// wait, a scheduling stall while the lines are still being fed let that
+	// timer mature before the human reply that answers the question was
+	// read, so the engine spent a model call. Keep the wait well above any
+	// stall; the test below waits for the engine to read every line first.
+	s.AnswerWait = time.Second
+	r := newRig(t, s, llm)
 	r.e.ObserveParticipants([]string{"Dana", "Alex", "Sam"})
 	r.e.Observe(Line{Who: "Dana", Text: "Betty, when does the release ship?", Spoken: true})
 	if rep := r.reply(); rep.Trigger != TriggerAck {
@@ -118,7 +128,9 @@ func TestCorrectionChainQuickRepliesStaySilent(t *testing.T) {
 	r.e.Observe(Line{Who: "Dana", Text: "The quorum repo, the meeting notes live there.", Spoken: true})
 	r.e.Observe(Line{Who: "Alex", Text: "The console repo?", Spoken: true})
 	r.e.Observe(Line{Who: "Alex", Text: "And is it the console repo?", Spoken: true})
-	r.none(3 * testWait)
+	// Lines are read in order, so the last aside drop means all were read.
+	testutil.Eventually(t, 5*time.Second, func() bool { return r.drops.get("human_aside") >= 2 }, "human_aside drops")
+	r.none(s.AnswerWait + 3*testWait)
 
 	if n := llm.n(); n != 1 {
 		t.Fatalf("the human-to-human replies spent model calls: %d calls, want only the first answer", n)

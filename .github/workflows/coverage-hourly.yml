@@ -590,10 +590,18 @@ jobs:
             // The title must not claim a shortfall the body contradicts:
             // triage reads titles first (#9664 audit). Both keep the
             // [Coverage] prefix the dedupe below matches on.
+            //
+            // A package that could not be SCORED (tests failing, no test
+            // files) is not a package below its floor. Titling both "packages
+            // below 90% threshold" is how #21800 sent agents looking for a
+            // coverage shortfall when the real cause was one failing test
+            // (#9664, #3903, #2191 before it).
             const title = cancelled
               ? `[Coverage] gate job cancelled before a coverage verdict`
               : neverMeasured
               ? `[Coverage] gate job failed before measuring coverage`
+              : cannotScore
+              ? `[Coverage] packages could not be scored (tests failing or no test files)`
               : `[Coverage] packages below 90% threshold`;
             const body = `## Coverage gate failed\n\n`
               + `- **Measured:** \`${measuredRef}\` @ \`${measuredSha}\`\n`

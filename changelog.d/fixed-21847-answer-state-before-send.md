@@ -1,0 +1,1 @@
+- Betty now records her last answer before the reply is delivered, so a quick human-to-human reply right after her answer is reliably read as an aside instead of racing the follow-up guard ([#21847](https://github.com/hivecommons/hive/issues/21847)).

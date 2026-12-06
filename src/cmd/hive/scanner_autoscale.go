@@ -9,7 +9,6 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/review/autoscale"
@@ -100,11 +99,7 @@ func (r *laneAutoscaleRuntime) RunScanner(ctx context.Context, cfg *config.Confi
 		Resources:           r.prober.Probe(now),
 		ProviderHeadroomPct: unknownProviderHeadroom,
 	}
-	cause, _, _, _ := dashboard.InferenceBudgetExceeded()
-	obs.ProviderBudgetExceeded = cause != ""
-	if r.headroom != nil {
-		obs.ProviderHeadroomPct = lowestProviderHeadroom(r.headroom.HeadroomResponse())
-	}
+	obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct = r.providerGuardInputs()
 	for _, name := range names {
 		rv := autoscale.Reviewer{Name: name, Index: cfg.Agents[name].ReplicaIndex}
 		if agentMgr != nil {
