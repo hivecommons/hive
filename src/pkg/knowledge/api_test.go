@@ -3,9 +3,11 @@ package knowledge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -138,6 +140,23 @@ func TestCreateFact_NoEndpoint(t *testing.T) {
 	})
 	if err == nil {
 		t.Error("expected error when no endpoint configured")
+	}
+}
+
+func TestCreateFact_ReadOnlyGitSource(t *testing.T) {
+	api := &KnowledgeAPI{
+		config: KnowledgeConfig{Enabled: true},
+		logger: testLogger(),
+	}
+
+	err := api.CreateFact(context.Background(), CreateFactRequest{
+		Title: "test", Body: "body", Layer: "git_source:services-wiki",
+	})
+	if !errors.Is(err, ErrReadOnlyLayer) {
+		t.Fatalf("error = %v, want ErrReadOnlyLayer", err)
+	}
+	if !strings.Contains(err.Error(), "git_source:services-wiki cannot accept facts") {
+		t.Fatalf("error = %v, want a clear read-only-layer message", err)
 	}
 }
 

@@ -366,6 +366,9 @@ var (
 	// ErrFactExists is returned by CreateFact for a draft fact whose title
 	// maps to an entry that already exists in the channel.
 	ErrFactExists = errors.New("a fact with this title already exists")
+	// ErrReadOnlyLayer is returned by CreateFact when the target is a
+	// read-only source such as a git repository.
+	ErrReadOnlyLayer = errors.New("knowledge layer is read-only")
 )
 
 // ParseCreateState validates the state a fact is created in. Empty means
@@ -404,6 +407,9 @@ func (k *KnowledgeAPI) CreateFact(ctx context.Context, req CreateFactRequest) er
 	}
 
 	layer := LayerType(req.Layer)
+	if strings.HasPrefix(string(layer), "git_source:") {
+		return fmt.Errorf("%w: %s cannot accept facts", ErrReadOnlyLayer, layer)
+	}
 	client := k.clientForLayer(layer)
 	if client == nil {
 		return fmt.Errorf("layer %s has no configured endpoint", req.Layer)

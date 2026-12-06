@@ -1,0 +1,1 @@
+- Scanner and reviewer autoscale turned on at runtime no longer start replicas that cannot read their GitHub token: the entrypoint provisions both lanes up to the replica cap at boot, and a replica whose OS identity is still missing is not launched, is audited once as `replica_identity_unprovisioned`, and is listed in `/api/status` with a restart hint (#21682).

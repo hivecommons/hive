@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-06 (v5.461.1)
+
+### Fixed
+
+- Include the hub's heartbeat verification public key in self-hosted hive setup snippets.
+
 ## 2026-12-06 (v5.461.0)
 
 ### Added
