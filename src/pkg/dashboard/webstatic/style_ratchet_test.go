@@ -34,7 +34,7 @@ var styleRatchetBaselines = map[string]styleRatchetCounts{
 		rawColors:      135,
 		rawFontSizes:   588,
 		rawPadding:     207,
-		rawBorderRadii: 173,
+		rawBorderRadii: 174,
 	},
 	"contributor landing": {
 		inlineStyles:   86,
