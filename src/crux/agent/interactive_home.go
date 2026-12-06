@@ -185,6 +185,12 @@ var xdgDataSharedBridges = []string{filepath.Join("opencode", "auth.json")}
 // the per-agent one is pre-created at provisioning time too.
 const gooseLogsStateRel = "goose/logs/cli"
 
+// opencodeLogDataRel is the log directory opencode creates under
+// $XDG_DATA_HOME on startup. It does a non-recursive mkdir and exits 1 with
+// ENOENT when opencode/ is missing, so the per-agent one is pre-created at
+// provisioning time (#21872).
+const opencodeLogDataRel = "opencode/log"
+
 // agentXDGDataHome returns the per-agent $XDG_DATA_HOME for a given HOME.
 func agentXDGDataHome(home string) string {
 	return filepath.Join(home, xdgDataHomeRel)
@@ -361,6 +367,7 @@ func (m *Manager) setupAgentXDGDirs(agentName, home string, uid int) {
 		agentXDGDataHome(home),
 		agentXDGStateHome(home),
 		filepath.Join(agentXDGStateHome(home), gooseLogsStateRel),
+		filepath.Join(agentXDGDataHome(home), opencodeLogDataRel),
 	}
 	for _, dir := range dirs {
 		if err := mkdirAllNoFollow(sharedAgentHome, dir, interactiveHomeDirMode); err != nil {
