@@ -475,6 +475,17 @@ governor:
   conserve_interval_multiplier: 2         # Eval interval multiplier in API budget conserve mode
   optional_sweep_every_n_cycles: 1        # Run optional sweeps every Nth normal cycle (1 = every cycle)
 
+  # Prow merge-gate self-satisfaction (P0-1). On a Prow-managed repo Tide
+  # merges only with `lgtm` + `approved`. After the soak this pass applies both
+  # labels to a green, conflict-free, non-draft PR by author/hive or
+  # role/trusted, so a
+  # human no longer has to. It never merges; Tide does. PRs carrying a hold,
+  # needs-human, 045/085 decision, conflicts-with-open-pr or WIP label, and
+  # ADOPTERS/llm-d PRs, are left alone.
+  # merge_gate_self_satisfy_enabled: true # default on; false is the kill switch
+  # merge_gate_self_satisfy_soak: 15m     # PR and current head age; 0 disables the pass
+  # merge_gate_self_satisfy_max_per_pass: 3
+
   # First-time contributor welcome (see docs/good-first-issue.md#welcoming-first-time-contributors).
   # When a human whose GitHub author_association is FIRST_TIME_CONTRIBUTOR /
   # FIRST_TIMER opens a PR, post one comment (per author per repo, marker

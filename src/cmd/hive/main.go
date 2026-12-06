@@ -2220,6 +2220,18 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		SentinelLabel:            func() string { return b.cfg.Sentinel.LabelOrDefault() },
 		HiveSupersedingAutoMerge: func() bool { return b.cfg.AutoMerge.HiveSuperseding.AutoMergeEnabled() },
 		SweepTrigger:             b.sweepTrigger,
+		SelfSatisfyPolicy: func() automerge.SelfSatisfyPolicy {
+			enabled, soak, maxPerPass := b.cfg.MergeGateSelfSatisfy()
+			return automerge.SelfSatisfyPolicy{Enabled: enabled, Soak: soak, MaxPerPass: maxPerPass}
+		},
+		SelfSatisfyAudit: func(e automerge.SelfSatisfyEvent) {
+			if b.dashSrv == nil {
+				return
+			}
+			detail := fmt.Sprintf("repo=%s, pr=%d, head_sha=%s, author=%s, applied=%s, soak=%s",
+				e.Repo, e.Number, e.HeadSHA, e.Author, strings.Join(e.Labels, ","), e.Soak)
+			b.dashSrv.AuditLogRecord("system", "merge-gate-self-satisfied", detail, "", e.Repo, e.Number)
+		},
 	}
 	if forgeOpenPRs != nil {
 		autoMergeOpts.OpenPRs = forgeOpenPRs

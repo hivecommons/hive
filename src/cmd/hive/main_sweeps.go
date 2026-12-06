@@ -1051,6 +1051,18 @@ func runAutoMergeSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *c
 		ContributorRegistryTier:  contributorRegistryTierFunc(),
 		StageLabelPolicy:         stageLabelPolicyFunc(cfg),
 		StageEngine:              stageEngineOptions(cfg, logger),
+		SelfSatisfyPolicy: func() automerge.SelfSatisfyPolicy {
+			enabled, soak, maxPerPass := cfg.MergeGateSelfSatisfy()
+			return automerge.SelfSatisfyPolicy{Enabled: enabled, Soak: soak, MaxPerPass: maxPerPass}
+		},
+		SelfSatisfyAudit: func(e automerge.SelfSatisfyEvent) {
+			if dashSrv == nil {
+				return
+			}
+			detail := fmt.Sprintf("repo=%s, pr=%d, head_sha=%s, author=%s, applied=%s, soak=%s",
+				e.Repo, e.Number, e.HeadSHA, e.Author, strings.Join(e.Labels, ","), e.Soak)
+			dashSrv.AuditLogRecord("system", "merge-gate-self-satisfied", detail, "", e.Repo, e.Number)
+		},
 	}
 	syncStageEngineMode(cfg, ghClient, logger)
 	// hivecommons/hive#12436: the contribute hub is the stage-072 nudge sink

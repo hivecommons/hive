@@ -87,6 +87,10 @@ const (
 	KindIssueFile Kind = "issue_file"
 	// KindCIRerun re-runs a workflow or posts `/ok-to-test` on a PR.
 	KindCIRerun Kind = "ci_rerun"
+	// KindSelfSatisfyApproval applies Prow's `lgtm` + `approved` to a green,
+	// clean PR the hive authored or a trusted author owns, so Tide merges it
+	// without an operator tab (automerge_self_satisfy.go). It never merges.
+	KindSelfSatisfyApproval Kind = "self_satisfy_approval"
 )
 
 // KindPolicy is the per-kind rule. A write of this kind on an item the hive
@@ -145,6 +149,7 @@ func DefaultKinds() map[Kind]KindPolicy {
 		KindWelcomeComment:       {MinLevel: 5, RequireLabel: true, UnlabeledMinLevel: 6},
 		KindIssueFile:            {MinLevel: 3},
 		KindCIRerun:              {MinLevel: 6, RequireLabel: true},
+		KindSelfSatisfyApproval:  {MinLevel: 6},
 	}
 }
 
@@ -170,7 +175,7 @@ func IsKind(s string) bool {
 // labels-only admits it; issues-only does not).
 func (k Kind) IsLabelKind() bool {
 	switch k {
-	case KindStageLabel, KindCoveredByPRLabel, KindVerdictLabel:
+	case KindStageLabel, KindCoveredByPRLabel, KindVerdictLabel, KindSelfSatisfyApproval:
 		return true
 	}
 	return false

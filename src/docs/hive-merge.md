@@ -868,6 +868,50 @@ switch, repository allow-list (select none for all watched repos), required
 role (`merger` or `owner`), GitHub permission requirement, and excluded labels
 so hosted spokes can opt in without editing `hive.yaml`.
 
+### Prow merge-gate self-satisfaction (`lgtm` + `approved`)
+
+On a Prow-managed repository Tide merges only after the PR carries both
+`lgtm` and `approved` from an account other than its author. A hive PR can be
+green and still sit waiting for a person to add two labels, and Prow refuses
+`/lgtm` on a PR the same account pushed, so the labels cannot be relayed as
+comments. The self-satisfaction pass
+(`src/pkg/github/automerge/automerge_self_satisfy.go`, run after the merge
+lanes and before the stage pass) applies the two labels through the normal
+label-write path. It **never merges**: Tide still runs its presubmits and
+performs the merge.
+
+A PR is labelled only when all of these hold:
+
+- it is open, not draft, and its base is the repository's default branch (v5
+  on hivecommons/hive);
+- GitHub reports it conflict-free: `mergeable: true` and not
+  `mergeable_state: dirty`, `behind` or `unknown`. A green protected-branch PR
+  waiting on `lgtm`/`approved` reads `blocked`, and one waiting only on Tide
+  reads `unstable`; both are eligible once the required checks are green.
+- every required check on the current head is success/skipped/neutral, using
+  the same required-check source as the merge lanes (`tide` itself is ignored);
+- it carries neither `lgtm` nor `approved` yet, and this head has not already
+  been labelled by the pass;
+- it wears no `do-not-merge/*`, `hold`, `needs-human`,
+  `stage/045-needs-decision`, `stage/085-needs-decision`,
+  `conflicts-with-open-pr` or WIP label;
+- its author is the hive's own (`author/hive`) or a trusted author
+  (`role/trusted`) — newcomer and contributor PRs keep waiting for a human;
+- it is older than the soak, and its current head is too, so a new push
+  re-arms the pass only after another soak;
+- it does not change `ADOPTERS.md`, and it is not in an `llm-d` repository.
+
+The write is recorded under the `self_satisfy_approval` write-back kind and
+one audit record names the repo, PR, head and labels applied. At most
+`merge_gate_self_satisfy_max_per_pass` PRs are labelled per pass.
+
+```yaml
+governor:
+  merge_gate_self_satisfy_enabled: true   # default on; false is the kill switch
+  merge_gate_self_satisfy_soak: 15m       # PR and head age before labelling; 0 disables
+  merge_gate_self_satisfy_max_per_pass: 3
+```
+
 ### Contributor-lane auto-merge
 
 `auto_merge.contributor_lane` is a fourth sweep tier, **default on**, for PRs
