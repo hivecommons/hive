@@ -132,7 +132,9 @@ measurements come from a walk.
 
 `usage.relabel_applies` is true for CephFS, network mounts, and a dedicated volume under
 Kubernetes. Only then does the file-guard warning say that every pod start relabels each
-file; elsewhere it says only that a large tree slows backups and scans.
+file; elsewhere it says only that a large tree slows backups and scans. The
+heartbeat carries the same flag, so the hub's fleet alert follows it too. For a
+spoke too old to send it, the hub keeps the relabel wording.
 
 The measurement source is reported as `usage.source`: `cephfs`, `statfs`,
 `statfs+walk` or `walk`. statfs arithmetic saturates instead of wrapping, so an
