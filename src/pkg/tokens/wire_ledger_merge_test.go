@@ -195,6 +195,114 @@ func TestWireLedger_WireOnlyAgentCounted(t *testing.T) {
 	assertNoDuplicateRequestIDs(t, agg)
 }
 
+// TestWireLedger_CLIOnlyBackendSourcedFromWire is the #21182 source-selection
+// case: a CLI backend whose local account Hive cannot read (omp, omnigent, or
+// any CLI that writes no transcript Hive can scan) has its usage sourced from
+// the wire ledger. The wire rows are priced through the gateway alias
+// (backend normalised to "inference") and carry measure_source=wire, so the
+// Cost view names the agent instead of leaving its spend uncounted.
+func TestWireLedger_CLIOnlyBackendSourcedFromWire(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "session-a.jsonl", strings.Join([]string{
+		`{"role":"user","message":"scanner triage"}`,
+		`{"model":"m1","input_tokens":100,"output_tokens":20}`,
+	}, "\n")+"\n")
+
+	agg, err := CollectFromDir(dir, DefaultAgentDetector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcriptTokens := agg.TotalTokens
+
+	// Two requests from a CLI-only agent, recorded by the proxy.
+	rows := []wireLedgerRow{
+		{RequestID: "omp-1", Agent: "omp", Backend: "litellm", Provider: "litellm", Model: "m-omp",
+			InputTokens: 120, OutputTokens: 30, Attempts: 1, Outcome: "ok",
+			StartedAt: "2026-01-01T00:00:00Z", EndedAt: "2026-01-01T00:00:01Z",
+			MeasureSource: "wire", BillingBasis: "unknown"},
+		{RequestID: "omp-2", Agent: "omp", Backend: "litellm", Provider: "litellm", Model: "m-omp",
+			InputTokens: 50, Attempts: 1, Outcome: "ok",
+			StartedAt: "2026-01-01T00:00:02Z", EndedAt: "2026-01-01T00:00:03Z",
+			MeasureSource: "wire", BillingBasis: "unknown"},
+	}
+	mergeWireLedger(agg, rows, discardLogger())
+
+	const wantWire = int64(200)
+	if got := agg.TotalTokens; got != transcriptTokens+wantWire {
+		t.Fatalf("TotalTokens = %d, want %d (transcript + wire)", got, transcriptTokens+wantWire)
+	}
+	if agg.ByAgent["omp"] != wantWire {
+		t.Fatalf("ByAgent[omp] = %d, want %d", agg.ByAgent["omp"], wantWire)
+	}
+	var wireSession *SessionSummary
+	for i := range agg.Sessions {
+		if agg.Sessions[i].Agent == "omp" {
+			wireSession = &agg.Sessions[i]
+		}
+	}
+	if wireSession == nil {
+		t.Fatal("wire session for the CLI-only agent missing")
+	}
+	// The raw gateway backend is normalised for pricing, not for attribution.
+	if wireSession.Backend != BackendInference {
+		t.Errorf("backend = %q, want %q (gateway-priced)", wireSession.Backend, BackendInference)
+	}
+	if wireSession.MeasureSource != string(MeasureSourceWire) {
+		t.Errorf("MeasureSource = %q, want wire", wireSession.MeasureSource)
+	}
+	if got := PRAttributionFor(wireSession.MeasureSource); got != PRAttributionNone {
+		t.Errorf("PRAttributionFor(%q) = %q, want none", wireSession.MeasureSource, got)
+	}
+	if wireSession.Messages != len(rows) {
+		t.Errorf("Messages = %d, want one per wire request (%d)", wireSession.Messages, len(rows))
+	}
+	if got := agg.ByAgentDetail["omp"]; got == nil || got.MeasureSource != string(MeasureSourceWire) {
+		t.Errorf("ByAgentDetail[omp] provenance = %+v, want wire", got)
+	}
+	assertNoDuplicateRequestIDs(t, agg)
+}
+
+// TestWireLedger_CLIOnlyBackendTranscriptCoversNoDoubleCount is the #21182
+// no-double-count case for the same backend class: when a transcript session
+// for the agent already covers the wire requests, the transcript wins and the
+// wire rows add nothing, exactly as for any other agent (P2 precedence).
+func TestWireLedger_CLIOnlyBackendTranscriptCoversNoDoubleCount(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "session-omp.jsonl", strings.Join([]string{
+		`{"role":"user","message":"omp triage"}`,
+		`{"model":"m-omp","input_tokens":100,"output_tokens":0}`,
+	}, "\n")+"\n")
+
+	// The session carries no timestamps, so its window covers every request from
+	// the agent: the conservative transcript-wins fallback.
+	agg, err := CollectFromDir(dir, func(string) string { return "omp" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := agg.TotalTokens
+
+	rows := []wireLedgerRow{{
+		RequestID: "omp-1", Agent: "omp", Backend: "litellm", Model: "m-omp",
+		InputTokens: 1000, OutputTokens: 500,
+		StartedAt: "2026-01-01T00:00:00Z", EndedAt: "2026-01-01T00:00:01Z",
+	}}
+	mergeWireLedger(agg, rows, discardLogger())
+
+	if agg.TotalTokens != before {
+		t.Fatalf("TotalTokens = %d, want %d (one observation, not summed)", agg.TotalTokens, before)
+	}
+	if agg.SessionCount != 1 {
+		t.Fatalf("SessionCount = %d, want 1", agg.SessionCount)
+	}
+	if agg.ByAgentDetail["omp"] == nil || agg.ByAgentDetail["omp"].MeasureSource != string(MeasureSourceTranscript) {
+		t.Errorf("ByAgentDetail[omp] provenance = %+v, want transcript", agg.ByAgentDetail["omp"])
+	}
+	if agg.ByMeasureSource[string(MeasureSourceWire)] != 0 {
+		t.Errorf("wire tokens leaked into ByMeasureSource: %v", agg.ByMeasureSource)
+	}
+	assertNoDuplicateRequestIDs(t, agg)
+}
+
 func TestWireLedger_SameSessionBothWaysCountedOnce(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "session-a.jsonl", strings.Join([]string{

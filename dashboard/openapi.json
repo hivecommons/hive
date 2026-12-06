@@ -50189,6 +50189,10 @@
           "agent": {
             "type": "string"
           },
+          "backend": {
+            "type": "string",
+            "description": "The route the observations recorded: a wire row's proxy backend (for a CLI-only agent, the gateway it was routed through) or a transcript session's backend. \"mixed\" when the sources, or two observations on one side, named different backends. Omitted when none was recorded."
+          },
           "model": {
             "type": "string"
           },
