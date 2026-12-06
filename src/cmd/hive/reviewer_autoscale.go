@@ -139,7 +139,7 @@ func (r *reviewerAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, 
 		Resources:           r.prober.Probe(now),
 		ProviderHeadroomPct: unknownProviderHeadroom,
 	}
-	obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct = r.providerGuardInputs()
+	obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct = r.providerGuardInputsLocked()
 	lane := make(map[string]bool, len(names))
 	for _, name := range names {
 		lane[name] = true

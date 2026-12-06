@@ -25,6 +25,12 @@ func (r *reviewerAutoscaleRuntime) providerGuardInputs() (budgetExceeded bool, h
 	return providerGuardInputsFrom(reporter)
 }
 
+// providerGuardInputsLocked is providerGuardInputs for a caller that already
+// holds r.mu (Run).
+func (r *reviewerAutoscaleRuntime) providerGuardInputsLocked() (budgetExceeded bool, headroomPct float64) {
+	return providerGuardInputsFrom(r.headroom)
+}
+
 func (r *scannerAutoscaleRuntime) providerGuardInputs() (budgetExceeded bool, headroomPct float64) {
 	if r == nil {
 		return providerGuardInputsFrom(nil)
