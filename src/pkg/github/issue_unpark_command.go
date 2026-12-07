@@ -706,6 +706,7 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		c.logger.Info("issue un-parked by maintainer reply",
 			"repo", displayRepo, "issue", number, "actor", actor, "decision", decision)
 	}
+	c.onIssueApprovalAccepted(ctx, owner, repo, issue, comments, candidate, command, actor)
 	return true, nil
 }
 
@@ -878,6 +879,7 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 	if audit != nil {
 		audit(event)
 	}
+	c.onIssueApprovalAccepted(ctx, owner, repo, issue, nil, candidate, command, actor)
 	return true, nil
 }
 

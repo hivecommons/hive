@@ -68,7 +68,9 @@ func (c *Client) RecordOperatorIssueDecision(ctx context.Context, repo string, n
 		return IssueUnparkEvent{}, err
 	}
 	decision = strings.TrimSpace(decision)
+	command := unparkCommand{Kind: unparkCommandDecision, Decision: decision}
 	if decision == "" {
+		command.Kind = unparkCommandApprove
 		decision = "go with the recommendation"
 	}
 	body := renderUnparkAcceptedReply(actor, decision, hasIssueNeedsHumanLabel(labels), needsHuman) +
@@ -80,5 +82,6 @@ func (c *Client) RecordOperatorIssueDecision(ctx context.Context, repo string, n
 	if c.logger != nil {
 		c.logger.Info("issue un-parked by dashboard decision", "repo", event.Repo, "issue", number, "actor", actor, "decision", decision)
 	}
+	c.onIssueApprovalAccepted(ctx, owner, name, issue, nil, nil, command, actor)
 	return event, nil
 }

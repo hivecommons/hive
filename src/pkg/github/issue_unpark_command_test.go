@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -85,6 +86,10 @@ type unparkServer struct {
 	// it as open — a closed issue the closed-issue sweep finds via
 	// ?state=closed.
 	register func(unparkWireIssue)
+	// dispatches records each repository_dispatch body POSTed to the repo
+	// (hivecommons/hive#22018); dispatchStatus, when non-zero, answers them.
+	dispatches     []string
+	dispatchStatus int
 	// orgLookups counts membership lookups, permLookups permission lookups.
 	orgLookups, permLookups, timelineReads int
 }
@@ -232,6 +237,15 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 				byNum[n] = iss
 			}
 			_ = json.NewEncoder(w).Encode(resp)
+
+		case path == "dispatches" && r.Method == http.MethodPost:
+			raw, _ := io.ReadAll(r.Body)
+			rec.dispatches = append(rec.dispatches, string(raw))
+			status := rec.dispatchStatus
+			if status == 0 {
+				status = http.StatusNoContent
+			}
+			w.WriteHeader(status)
 
 		case strings.HasPrefix(path, "issues/comments/") && r.Method == http.MethodPatch:
 			var id int64
