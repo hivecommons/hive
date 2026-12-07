@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.96.1)
+
+### Fixed
+
+- **A red dependency-bot PR is asked to rebase once the repository fix the hive asked for has merged** ([#21969](https://github.com/hivecommons/hive/issues/21969)). With `auto_merge.dependency_bot_red_issue` on, the hive files a repository issue for a bot PR whose bump needs a change in the repository and tells people a rebase alone will not fix it. When that issue later closed as completed, nothing asked the bot to refresh its branch, so the PR stayed red on its old head until a person ticked the rebase/retry box. The dependency-bot sweep now reads the issue it filed (at most hourly, a few reads per pass) while the PR is still red, and once it closes as completed ticks the Renovate rebase/retry box once, through the same `bot_rebase_request` gate and safety checks as the stale-red pass (no one else's commits on the branch; a PR parked by the hive's own red-CI hand-off only when the App added its needs-human). Dependabot is still never asked, and a PR with no rebase/retry box is left as before.
+
 ## 2026-12-07 (v6.96.0)
 
 ### Added
