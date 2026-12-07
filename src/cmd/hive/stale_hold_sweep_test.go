@@ -333,3 +333,50 @@ func TestGetStaleHoldStore(t *testing.T) {
 		t.Fatal("stale-hold store must be a non-nil singleton")
 	}
 }
+
+// TestRunStaleHoldSweepRaisesPassedDatedHold is #22014: a held issue whose
+// title pins a date that has passed reaches a person on the first pass after
+// the date, once, and the hold itself is left alone.
+func TestRunStaleHoldSweepRaisesPassedDatedHold(t *testing.T) {
+	cfg := escalationTestConfig()
+	w := &fakeHoldWriter{}
+	rec := &fakeLifecycleRecorder{store: timeline.NewStore()}
+	var sent []sentNotice
+	ctx := context.Background()
+	act := &github.ActionableResult{}
+	act.Hold.Items = []github.HoldItem{
+		{Repo: "widgets", Number: staleHoldTestNumber, Type: "issue", Title: "cut over on 2026-11-16", Labels: []string{"hold"}},
+		{Repo: "widgets", Number: staleHoldTestNumber + 1, Type: "pr", Title: "flip on 2027-02-01", Labels: []string{"hold"}},
+		{Repo: "widgets", Number: staleHoldTestNumber + 2, Type: "issue", Title: "held, no date", Labels: []string{"hold"}},
+	}
+	deps := staleHoldTestDeps(w, stalehold.Load(""), rec, &sent, time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC))
+	deps.dated = stalehold.LoadDated("")
+
+	runStaleHoldSweep(ctx, cfg, act, deps, discardLogger())
+	if len(sent) != 1 {
+		t.Fatalf("want one reconciliation notice, got %v", sent)
+	}
+	for _, want := range []string{"acme/widgets#19", "2026-11-16", "Close it", "re-pin", "does not lift"} {
+		if !strings.Contains(sent[0].message, want) {
+			t.Errorf("notice %q is missing %q", sent[0].message, want)
+		}
+	}
+	j, ok := rec.store.Journey("widgets#19")
+	if !ok || j.Current != timeline.KindBlocked {
+		t.Fatalf("journey = %+v ok=%v", j, ok)
+	}
+	if st := j.Stages[timeline.KindBlocked]; st == nil || st.Attrs["reason"] != datedHoldBlockedReason || st.Attrs["pinned_date"] != "2026-11-16" {
+		t.Fatalf("blocked stage = %+v", j.Stages[timeline.KindBlocked])
+	}
+	deps.now = deps.now.Add(time.Hour)
+	runStaleHoldSweep(ctx, cfg, act, deps, discardLogger())
+	if len(sent) != 1 {
+		t.Fatalf("raised again: %v", sent)
+	}
+	if len(w.removed) != 0 || len(w.added) != 0 || len(w.comments) != 0 {
+		t.Fatalf("forge writes on a dated hold: removed=%v added=%v comments=%v", w.removed, w.added, w.comments)
+	}
+	if getDatedHoldStore() == nil || getDatedHoldStore() != getDatedHoldStore() {
+		t.Fatal("dated-hold store must be a non-nil singleton")
+	}
+}

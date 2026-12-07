@@ -1,0 +1,1 @@
+- lanes: a held issue or PR whose title pins a date (YYYY-MM-DD) is raised once for reconciliation (notification plus a `dated-hold-expired` blocked journey stage) on the first pass after that date; the hold itself is never lifted (#22014)
