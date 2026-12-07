@@ -597,3 +597,35 @@ func TestFleetReworkCompleteFixOnReconnectedSocket(t *testing.T) {
 		t.Fatal("an unknown task id is not a fix task")
 	}
 }
+
+// A repository whose display name is short ("hive") must still queue the
+// fix under the canonical owner/repo, so the in-flight fix suppresses the
+// stage store's owner/repo#N record (hivecommons/hive#21984).
+func TestFleetReworkNudgeUsesCanonicalRepoNotDisplay(t *testing.T) {
+	hub, _, store := reworkHub(t)
+	got := captureFixDispatch(hub)
+	now := time.Now()
+	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+	store.Observe(stagelabels.Key("hivecommons/hive", 21983), stagelabels.ReturnedToContributor, "check-failing:build")
+	store.NoteAuthor(stagelabels.Key("hivecommons/hive", 21983), "alice")
+
+	nd := fixNudge("hive", 21983, "build")
+	nd.Owner = "hivecommons"
+	nd.Display = "hive"
+	hub.Nudge(context.Background(), nd)
+	if len(*got) != 1 {
+		t.Fatalf("preempt dispatch expected, got %d", len(*got))
+	}
+	if repo := (*got)[0].Repo; repo != "hivecommons/hive" {
+		t.Fatalf("fix task repo = %q, want hivecommons/hive", repo)
+	}
+	inFlight := hub.fixQueue().InFlight("alice")
+	if len(inFlight) != 1 || len(inFlight[0].Items) != 1 || inFlight[0].Items[0].Repo != "hivecommons/hive" {
+		t.Fatalf("in-flight fix item: %+v", inFlight)
+	}
+
+	fc := snapshotFor(t, hub, "alice")
+	if fc.PendingRework != 0 || len(fc.PendingReworkPRs) != 0 || fc.PendingReworkBlocked != "" {
+		t.Fatalf("in-flight fix must not read as blocked pending rework: %+v", fc.FleetRework)
+	}
+}
