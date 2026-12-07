@@ -194,6 +194,9 @@ type sessionQueueItem struct {
 	// Sends nobody asked for: typed into a trust or sign-in screen, their
 	// Enter would answer it unattended.
 	IdleOnly bool
+	// StartupReady accepts sessionStartupReadyNow besides an idle prompt,
+	// like IdleOnly, but still fails open at the deadline.
+	StartupReady bool
 }
 
 // sessionQueueItemView is the item as listed to the browser: never the text.
@@ -365,7 +368,7 @@ func (s *Server) runSessionQueue(rt SessionRuntime, st *sessionStore, id string)
 			s.popSessionQueueHead(id, item.ID)
 			continue
 		}
-		waited, idle := s.waitSessionIdle(rt, rec.ID, rec.Vendor, item.ID, item.IdleOnly)
+		waited, idle := s.waitSessionIdle(rt, rec.ID, rec.Vendor, item.ID, item.IdleOnly || item.StartupReady)
 		// The session may have ended, or the queue been dropped, while waiting.
 		if rec, found = st.get(id); !found || rec.Status != sessionStatusRunning || !s.sessionQueueHeadIs(id, item.ID) {
 			s.popSessionQueueHead(id, item.ID)
@@ -405,7 +408,7 @@ func (s *Server) sessionQueueHeadIs(id, itemID string) bool {
 
 // waitSessionIdle blocks until the pane looks idle, the fail-open deadline
 // passes or the item is gone from the queue, and returns how long it waited.
-func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string, idleOnly bool) (time.Duration, bool) {
+func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string, acceptReady bool) (time.Duration, bool) {
 	start := s.sessionQueueNow()
 	// The fail-open deadline only starts once the startup auto-answer lets go:
 	// while the CLI is on a startup, login or permission screen a delivery
@@ -414,7 +417,7 @@ func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string, i
 	deadline := s.sessionQueueNow().Add(s.sessionQueueDeadline())
 	for {
 		text, err := rt.Capture(id, sessionIdleCaptureLines)
-		if err == nil && (sessionPaneIdle(vendor, text) || idleOnly && s.sessionStartupReadyNow(rt, id, vendor, text)) {
+		if err == nil && (sessionPaneIdle(vendor, text) || acceptReady && s.sessionStartupReadyNow(rt, id, vendor, text)) {
 			return s.sessionQueueNow().Sub(start), true
 		}
 		if !s.sessionQueueNow().Before(deadline) || !s.sessionQueueHeadIs(id, itemID) {

@@ -217,3 +217,30 @@ func TestSessionGuidanceStartedButNotReadyNow(t *testing.T) {
 		})
 	}
 }
+
+// A session created from Inbox items gets the guidance and the seed
+// instruction in ONE Send, guidance first, so the agent's first message names
+// the source material. Queued separately, the guidance reached the agent alone
+// and it asked the person what to spec before the item arrived (#21996).
+func TestSessionCreateWithSeedSendsGuidanceWithTheItem(t *testing.T) {
+	e := newSessionTestEnv(t, true)
+	withSeedInbox(t, e)
+	withGuidanceWorkspace(t, e)
+	rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]any{"name": "nate v2", "group": "inbox", "vendor": "claude", "seed_items": []map[string]string{{"source": "plaud", "id": "rec-2"}}})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("create with seed = %d: %s", rec.Code, rec.Body.String())
+	}
+	id, _ := decodeSessionJSON(t, rec)["session"].(map[string]any)["id"].(string)
+	e.waitSeedDeliveryQuiet(t, id)
+	typed := e.rt.typedTexts()
+	if len(typed) != 1 {
+		t.Fatalf("typed %d Sends %q, want the guidance and the item in one", len(typed), typed)
+	}
+	guidance := sessionGuidance("acme/widgets", id, false)
+	if !strings.HasPrefix(typed[0], guidance+" ") {
+		t.Errorf("first Send does not start with the guidance: %q", typed[0])
+	}
+	if !strings.Contains(typed[0], ".hive/inbox/plaud-rec-2.md") || !strings.Contains(typed[0], "spek-new") {
+		t.Errorf("first Send does not name the Inbox item: %q", typed[0])
+	}
+}

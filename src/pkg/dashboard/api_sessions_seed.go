@@ -70,6 +70,12 @@ type sessionSeed struct {
 	user    string
 	files   []sessionSeedFile
 	waiting []inbox.Item
+	// guidance is the spek guidance Send (api_sessions_guidance.go) of a
+	// session created with this seed. It is sent in the same Send as the
+	// seed instruction, ahead of it, so the agent's first message already
+	// names the source material (#21996). Empty for a seed into a session
+	// that is already running.
+	guidance string
 }
 
 func (sd *sessionSeed) waitingKeys() []string {
@@ -247,11 +253,18 @@ func (s *Server) deliverSessionSeedFiles(rt SessionRuntime, st *sessionStore, id
 			return sessionSeedResult{}, fmt.Errorf("writing %s into the session: %w", f.rel, err)
 		}
 	}
-	text, err := crux.SanitizeUserSessionInput(inbox.SessionInstruction(seed.rels()))
+	instruction := inbox.SessionInstruction(seed.rels())
+	if seed.guidance != "" {
+		instruction = seed.guidance + " " + instruction
+	}
+	text, err := crux.SanitizeUserSessionInput(instruction)
 	if err != nil {
 		return sessionSeedResult{}, err
 	}
-	item, pos, ok := s.enqueueSessionInput(rec.ID, sessionQueueItem{User: seed.user, Text: text, Submit: true})
+	// A Send carrying the guidance is delivered on the same ready prompt the
+	// guidance alone was (StartupReady), but, being the person's request, it
+	// still fails open instead of being dropped.
+	item, pos, ok := s.enqueueSessionInput(rec.ID, sessionQueueItem{User: seed.user, Text: text, Submit: true, StartupReady: seed.guidance != ""})
 	if !ok {
 		return sessionSeedResult{}, errSessionSeedQueueFull
 	}

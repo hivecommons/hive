@@ -1,0 +1,1 @@
+- Starting a new Inception (spek) session from an Inbox item now gives the agent the item: the spek guidance and the seed instruction go in one Send, so the agent no longer asks what to spec before the item arrives ([#21996](https://github.com/hivecommons/hive/issues/21996)).

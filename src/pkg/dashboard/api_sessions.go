@@ -610,11 +610,17 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditSession(actor.user, auditSessionCreated, auditDetail("session", id, "vendor", vendor.ID, "status", sessionStatusPreparing))
 	resp := map[string]any{"ok": true, "session": rec.view(&crux.UserSessionProbe{}, rt)}
+	guidanceInSeed := false
 	if seed != nil {
 		// Parked under sessionsMu before the start goroutine exists, which
 		// takes it under the same lock once the session is running.
 		if len(seed.files) > 0 {
-			s.setPendingSessionSeedLocked(id, &sessionSeed{user: seed.user, files: seed.files})
+			// The spek guidance travels in the seed's own Send: queued on its
+			// own it reached the agent first, alone, and the agent asked the
+			// person what to spec before the Inbox item arrived (#21996).
+			guidance := sessionGuidance(repo, id, s.sessionPublishEnabled())
+			s.setPendingSessionSeedLocked(id, &sessionSeed{user: seed.user, files: seed.files, guidance: guidance})
+			guidanceInSeed = guidance != ""
 		}
 		resp["seed"] = map[string]any{"items": len(seed.files) + len(seed.waiting), "files": seed.rels(), "waiting": seed.waitingKeys(), "status": "pending"}
 		if len(seed.waiting) > 0 {
@@ -632,8 +638,11 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The spek guidance Send is queued before the start, so it is delivered
-	// ahead of an Inbox seed (api_sessions_guidance.go).
-	s.queueSessionGuidance(id, actor.user, repo)
+	// ahead of an Inbox seed (api_sessions_guidance.go), unless it is part
+	// of the seed's Send.
+	if !guidanceInSeed {
+		s.queueSessionGuidance(id, actor.user, repo)
+	}
 	spec := crux.UserSessionSpec{ID: id, Vendor: vendor.ID, UIDSlot: rec.UIDSlot, WorkspaceRepo: repo, SpektacularBinary: s.sessionsSpektacularBinary()}
 	go s.startSessionInBackground(rt, st, spec, actor.user, sessionStatusFailed)
 	jsonStatusResponse(w, http.StatusAccepted, resp)

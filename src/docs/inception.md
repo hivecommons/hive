@@ -42,6 +42,11 @@ copying the spec out and filing it by hand. The session's credential-free
 request helper and the hive-side pickup of its handed-over request are still
 being built (#21733), so the guidance does not describe them yet.
 
+A session started from Inbox items (**🔗 Share ▾ → Hive → spek…**, new
+session) gets the guidance and the request to spec those items in one Send,
+so the agent starts the spec from the item instead of asking what to spec
+(#21996).
+
 ## Retired: the inception API, watcher and brainstorm inception mode
 
 The old ACMM L1 inception workflow (a fixed `capture → clarify → structure →
