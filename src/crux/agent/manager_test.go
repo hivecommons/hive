@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux/agentlimits"
 	"github.com/hivecommons/hive/crux/config"
 )
 
@@ -45,6 +46,8 @@ var productionPlukRunDir string
 
 func TestMain(m *testing.M) {
 	defaultTmuxSocket = fmt.Sprintf("ht%d", os.Getpid())
+	// Never move the test runner's processes into real cgroups.
+	newAgentLimitsController = func() *agentlimits.Controller { return nil }
 
 	dir, err := os.MkdirTemp(".", ".hive-agent-stubs-*")
 	if err != nil {

@@ -44,7 +44,14 @@ type LaunchSpec struct {
 	NetworkNone    bool
 	ReadOnly       bool
 	// PidsLimit caps processes in the container; zero means DefaultPidsLimit.
-	PidsLimit     int
+	PidsLimit int
+	// MemoryLimit is podman --memory in bytes; zero passes no memory limit.
+	// MemorySwap is podman --memory-swap (memory plus swap) in bytes; it is
+	// only passed with MemoryLimit, and zero leaves podman's default.
+	MemoryLimit int64
+	MemorySwap  int64
+	// CPUs is podman --cpus; zero passes no CPU limit (#22206).
+	CPUs          float64
 	ClineProvider *cline.ProviderFile
 	// OnStarted reports that the launcher accepted the run, not merely that
 	// the manager queued it. Called at most once.
@@ -224,6 +231,15 @@ func PodmanArgs(spec LaunchSpec) ([]string, error) {
 		pids = DefaultPidsLimit
 	}
 	args = append(args, "--pids-limit="+strconv.Itoa(pids))
+	if spec.MemoryLimit > 0 {
+		args = append(args, "--memory="+strconv.FormatInt(spec.MemoryLimit, 10))
+		if spec.MemorySwap >= spec.MemoryLimit {
+			args = append(args, "--memory-swap="+strconv.FormatInt(spec.MemorySwap, 10))
+		}
+	}
+	if spec.CPUs > 0 {
+		args = append(args, "--cpus="+strconv.FormatFloat(spec.CPUs, 'f', -1, 64))
+	}
 	if posture.RequireHardened(os.Getenv) {
 		// Not a secret, so the value may sit on the command line; the
 		// sandbox entry point fails the kick on any containment gap.

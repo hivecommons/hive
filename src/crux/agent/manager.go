@@ -12,6 +12,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 
+	"github.com/hivecommons/hive/crux/agentlimits"
 	"github.com/hivecommons/hive/crux/claude"
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/effects"
@@ -838,6 +839,11 @@ type Manager struct {
 	oomKillsPrimed       bool
 	crashOOMSuspect      map[string]bool
 	oomKillFilesOverride []string
+	// Per-agent memory/CPU cgroups (resource_limits.go, #22206).
+	resourceLimitsOnce   sync.Once
+	resourceLimits       *agentlimits.Controller
+	resourceLimitsWarn   sync.Once
+	resourceLimitsAgents atomic.Int64
 	sandboxConfig        config.AgentSandboxConfig
 	sandboxLauncher      sandbox.Launcher
 	// sandboxActive counts sandbox kicks whose workspace currently exists.

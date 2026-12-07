@@ -272,6 +272,7 @@ func validateTmuxKillSessionArgs(args []string) error {
 
 func (m *Manager) ensureTmuxSession(agent *AgentProcess) error {
 	if m.tmuxSessionExistsForAgent(agent) {
+		m.applyResourceLimits(agent)
 		return nil
 	}
 
@@ -360,6 +361,10 @@ func (m *Manager) ensureTmuxSession(agent *AgentProcess) error {
 	}
 
 	m.logger.Info("tmux session created", "name", agent.Name, "session", agent.tmuxSession, "uid", agent.UID, "socket", agent.tmuxSocket)
+
+	// After the respawn above: the fresh pane shell is the process every
+	// CLI launched by send-keys is forked from.
+	m.applyResourceLimits(agent)
 
 	// Attach pluk publisher if available — streams structured events
 	// from the agent's tmux output to a JSONL log for subscribers.

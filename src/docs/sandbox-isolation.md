@@ -786,7 +786,7 @@ Beyond the credential-free sandbox above, Hive's isolation model is defense in d
 
 ## Containment posture (#19457, #19458)
 
-Podman sandbox runs always pass `--cap-drop=all`, `--security-opt=no-new-privileges` and `--pids-limit` (default 4096, which is above podman's own 2048 so dependency-heavy builds and test runs fit; set `agent_sandbox.pids_limit` to change it for every run, publish.verify included).
+Podman sandbox runs always pass `--cap-drop=all`, `--security-opt=no-new-privileges` and `--pids-limit` (default 4096, which is above podman's own 2048 so dependency-heavy builds and test runs fit; set `agent_sandbox.pids_limit` to change it for every run, publish.verify included). Agent sandbox runs (publish.verify included) also pass `--memory`, `--memory-swap` and `--cpus` with the same per-agent limits the default tmux path puts on each agent's cgroup; `HIVE_AGENT_MEMORY_MAX`, `HIVE_AGENT_CPU_MAX` and `HIVE_AGENT_RESOURCE_LIMITS=off` change or remove them ([#22206](https://github.com/hivecommons/hive/issues/22206), see `src/docs/env-vars.md`).
 
 Hive checks `/proc/self/status` (`NoNewPrivs`, `CapEff`, `Seccomp`) and the root filesystem at boot (a root filesystem `statfs` cannot inspect is a gap too), and the sandbox entry point (the relay preflight) checks the same status fields inside the sandbox. A status file either check cannot read counts as a gap, so strict mode fails closed when containment cannot be verified. Every gap is logged as a warning. Set `HIVE_REQUIRE_HARDENED=1` to make any gap fatal. Hive itself then refuses to start, and a Podman agent kick that goes through the relay preflight exits with status 78. Strict mode is not enforced everywhere:
 
