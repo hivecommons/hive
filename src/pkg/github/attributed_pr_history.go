@@ -110,6 +110,12 @@ type attributedPRRecord struct {
 	Backend    string        `json:"backend,omitempty"`
 	Model      string        `json:"model,omitempty"`
 	Effort     string        `json:"effort,omitempty"`
+	Advisor    string        `json:"advisor,omitempty"`
+	AdvisorEff string        `json:"advisor_effort,omitempty"`
+	PWPlanner  string        `json:"prewalk_planner,omitempty"`
+	PWPlanEff  string        `json:"prewalk_planner_effort,omitempty"`
+	PWExec     string        `json:"prewalk_executor,omitempty"`
+	PWExecEff  string        `json:"prewalk_executor_effort,omitempty"`
 	State      string        `json:"state,omitempty"`
 	CreatedAt  time.Time     `json:"created_at,omitzero"`
 	ClosedAt   time.Time     `json:"closed_at,omitzero"`
@@ -137,22 +143,28 @@ func (r *attributedPRRecord) reworkPending() bool {
 
 func (r *attributedPRRecord) pullRequest() PullRequest {
 	return PullRequest{
-		Repo:           r.Repo,
-		Number:         r.Number,
-		Title:          r.Title,
-		URL:            r.URL,
-		Labels:         append([]string(nil), r.Labels...),
-		CreatedAt:      r.CreatedAt,
-		ClosedAt:       r.ClosedAt,
-		MergedAt:       r.MergedAt,
-		State:          r.State,
-		HiveAttributed: true,
-		HiveAgent:      r.Agent,
-		HiveBackend:    r.Backend,
-		HiveModel:      r.Model,
-		HiveEffort:     r.Effort,
-		Supersedes:     r.Supersedes,
-		Rework:         r.Rework,
+		Repo:                      r.Repo,
+		Number:                    r.Number,
+		Title:                     r.Title,
+		URL:                       r.URL,
+		Labels:                    append([]string(nil), r.Labels...),
+		CreatedAt:                 r.CreatedAt,
+		ClosedAt:                  r.ClosedAt,
+		MergedAt:                  r.MergedAt,
+		State:                     r.State,
+		HiveAttributed:            true,
+		HiveAgent:                 r.Agent,
+		HiveBackend:               r.Backend,
+		HiveModel:                 r.Model,
+		HiveEffort:                r.Effort,
+		HiveAdvisor:               r.Advisor,
+		HiveAdvisorEffort:         r.AdvisorEff,
+		HivePrewalkPlanner:        r.PWPlanner,
+		HivePrewalkPlannerEffort:  r.PWPlanEff,
+		HivePrewalkExecutor:       r.PWExec,
+		HivePrewalkExecutorEffort: r.PWExecEff,
+		Supersedes:                r.Supersedes,
+		Rework:                    r.Rework,
 	}
 }
 
@@ -167,6 +179,12 @@ func attributedPRRecordFrom(pr PullRequest) *attributedPRRecord {
 		Backend:    pr.HiveBackend,
 		Model:      pr.HiveModel,
 		Effort:     pr.HiveEffort,
+		Advisor:    pr.HiveAdvisor,
+		AdvisorEff: pr.HiveAdvisorEffort,
+		PWPlanner:  pr.HivePrewalkPlanner,
+		PWPlanEff:  pr.HivePrewalkPlannerEffort,
+		PWExec:     pr.HivePrewalkExecutor,
+		PWExecEff:  pr.HivePrewalkExecutorEffort,
 		State:      pr.State,
 		CreatedAt:  utcOrZero(pr.CreatedAt),
 		ClosedAt:   utcOrZero(pr.ClosedAt),
