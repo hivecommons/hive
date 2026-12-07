@@ -187,7 +187,7 @@ func TestForgeWebhookRepoManaged(t *testing.T) {
 		{"Team/App", true},
 		{"group/nested", true},
 		{"team/extra", true},
-		{"app", false},  // bare name with an org configured needs the org prefix
+		{"app", false}, // bare name with an org configured needs the org prefix
 		{"team/other", false},
 		{"", false},
 	}
