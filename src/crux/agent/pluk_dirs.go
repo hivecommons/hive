@@ -265,7 +265,7 @@ var plukPatternsDir = "/opt/hive/pluk-patterns"
 
 // hivePlukPatternBackends lists backends whose pattern file is shipped in
 // plukPatternsDir and must be passed to pluk via --patterns-dir.
-var hivePlukPatternBackends = map[string]struct{}{"omp": {}}
+var hivePlukPatternBackends = map[string]struct{}{"omp": {}, "pi": {}}
 
 var plukNoPatternsWarned sync.Map
 
