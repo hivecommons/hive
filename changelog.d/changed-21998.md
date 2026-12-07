@@ -1,1 +1,0 @@
-- tokens: add pinned-rows mechanism to price table refresh (#21998)
