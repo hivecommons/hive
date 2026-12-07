@@ -1,0 +1,1 @@
+- Agents on the `pi` backend are now classified by pluk: the image ships `pi.patterns` and `pluk watch` is pointed at it, so pi sessions emit working, error, rate-limit and login events instead of only `raw_output` ([#22030](https://github.com/hivecommons/hive/issues/22030)). Idle detection is not covered: pi draws its footer both idle and while working.
