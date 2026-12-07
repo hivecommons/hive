@@ -17,7 +17,10 @@ jobs:
   # The reusable workflow thanks every merged PR unconditionally; the gate
   # keeps the comment for a person's first merged PR only (#17863). Rules and
   # knobs: src/scripts/feedback-gate.sh.
-  gate:
+  # Not named `gate`: that check name belongs to docker.yml and is required
+  # evidence for native-queue-policy, which takes the newest check run of that
+  # name; this job's skipped run on an open PR could win and fail admission.
+  thank-gate:
     if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -43,6 +46,6 @@ jobs:
         run: bash src/scripts/feedback-gate.sh
 
   feedback:
-    needs: gate
-    if: needs.gate.outputs.post == 'true'
+    needs: thank-gate
+    if: needs.thank-gate.outputs.post == 'true'
     uses: hivecommons/infra/.github/workflows/reusable-feedback.yml@f1c0b61675386f54e63c04cf07b3aa933cc963eb # hivecommons/infra main as of 2026-09-02
