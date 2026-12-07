@@ -5075,7 +5075,8 @@ function detectBobModel() {
 //                                  detectors read
 //   ~/.omp/agent/sessions/<slug>/<ts>_<id>/__advisor.jsonl
 //                                  the advisor's sidecar session; its assistant
-//                                  records carry {"provider": ..., "model": ...}
+//                                  records carry {"message": {"provider": ...,
+//                                  "model": ...}} (older omp: at the top level)
 //
 // A selection is spelled `provider/model[:effort]`; the suffix is omp's
 // thinking level. The primary comes from the newest session's model_change
@@ -5083,7 +5084,9 @@ function detectBobModel() {
 // config.yml's modelRoles.default as the fallback; its effort comes from the
 // config spelling, since the session record carries none. The advisor comes
 // from config.yml's modelRoles.advisor when the advisor is enabled, or from a
-// __advisor.jsonl sidecar next to the newest session when one exists. Both are
+// __advisor.jsonl sidecar next to the newest session when one exists; an
+// assistant turn in that sidecar counts even when config.yml says the advisor
+// is off (#21975), since the staged launch config can be stale. Both are
 // reported as `provider/model` — provider travels inside the model, as for pi —
 // with the effort split off into its own field. Anything not found degrades
 // to '' and is omitted from the wire, so a bare omp with no advisor renders
@@ -5395,23 +5398,49 @@ function detectOmpSelection() {
     const candidate = path.join(newest.slice(0, -'.jsonl'.length), '__advisor.jsonl');
     try { if (fs.statSync(candidate).isFile()) sidecar = candidate; } catch (_) {}
   }
-  if (config.advisorEnabled !== false && (config.advisorEnabled === true || sidecar)) {
+  // #21975: the sidecar belongs to the newest session, so an advisor turn in
+  // it is evidence that the advisor reviewed THIS run, whatever the staged
+  // launch config said. Without such a turn, `advisor.enabled: false` still
+  // means no advisor, and an enabled one is only the configured selection.
+  const used = sidecar ? ompAdvisorSidecarModel(sidecar) : '';
+  if (used || (config.advisorEnabled !== false && (config.advisorEnabled === true || sidecar))) {
     out.advisorModel = advisorFromConfig.model;
     out.advisorEffort = advisorFromConfig.effort;
-    if (sidecar) {
+    if (used) {
+      out.advisorModel = used;
+      if (advisorFromConfig.model !== out.advisorModel) out.advisorEffort = '';
+    }
+  }
+  if (used) {
+    // Off now, used earlier: config.yml was rewritten to turn the advisor off
+    // after its last recorded turn. The model stays for this run's
+    // attribution, but the advisor is not claimed to be on.
+    if (config.advisorEnabled === false) {
       try {
-        for (const obj of tailLinesReversed(sidecar)) {
-          if (obj && looksLikeModelName(obj.model)) {
-            const provider = typeof obj.provider === 'string' && obj.provider && !obj.model.includes('/') ? `${obj.provider}/` : '';
-            out.advisorModel = `${provider}${obj.model}`;
-            if (advisorFromConfig.model !== out.advisorModel) out.advisorEffort = '';
-            break;
-          }
-        }
+        if (fs.statSync(path.join(OMP_AGENT_DIR, 'config.yml')).mtimeMs > fs.statSync(sidecar).mtimeMs) out.advisorOffNow = true;
       } catch (_) {}
     }
   }
   return out;
+}
+
+// ompAdvisorSidecarModel returns `provider/model` from the newest assistant
+// record in an __advisor.jsonl sidecar, or '' when it holds none. Current omp
+// nests provider and model under `message` (#21975); older versions wrote
+// them at the top level, and both are accepted. A record that names a
+// non-assistant role is not evidence that the advisor answered.
+function ompAdvisorSidecarModel(sidecar) {
+  try {
+    for (const obj of tailLinesReversed(sidecar)) {
+      if (!obj || typeof obj !== 'object') continue;
+      const rec = obj.message && typeof obj.message === 'object' && looksLikeModelName(obj.message.model) ? obj.message : obj;
+      if (!looksLikeModelName(rec.model)) continue;
+      if (typeof rec.role === 'string' && rec.role !== 'assistant') continue;
+      const provider = typeof rec.provider === 'string' && rec.provider && !rec.model.includes('/') ? `${rec.provider}/` : '';
+      return `${provider}${rec.model}`;
+    }
+  } catch (_) {}
+  return '';
 }
 
 const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel, bob: detectBobModel, codex: () => detectCodexSelection().model, omp: () => detectOmpSelection().model };
@@ -5440,6 +5469,9 @@ let detectedModel = '';
 let detectedEffort = '';
 let detectedAdvisorModel = '';
 let detectedAdvisorEffort = '';
+// True when omp's advisor answered in this session but config.yml was later
+// rewritten to turn it off (#21975): used earlier, off now.
+let detectedAdvisorOffNow = false;
 // omp prewalk's planner and executor (#21253): the model that reads and plans,
 // then the one omp switches to at the first edit. Both '' unless prewalk is on.
 let detectedPrewalk = { plannerModel: '', plannerEffort: '', executorModel: '', executorEffort: '' };
@@ -5482,6 +5514,7 @@ function detectRunningSelection() {
       plannerEffort: sanitizeDeclaredValue(sel.plannerEffort || ''),
       executorModel: sanitizeDeclaredValue(sel.executorModel || ''),
       executorEffort: sanitizeDeclaredValue(sel.executorEffort || ''),
+      advisorOffNow: sel.advisorOffNow === true,
     };
   } catch (_) { return null; }
 }
@@ -5507,6 +5540,7 @@ function refreshDetectedModel() {
         : `${BACKEND} session transcript`;
     console.log(`Detected running model from ${from}: ${m}`);
   }
+  detectedAdvisorOffNow = !!(sel && sel.advisorOffNow);
   if (sel) {
     detectedEffort = sel.effort;
     if (sel.advisorModel !== detectedAdvisorModel || sel.advisorEffort !== detectedAdvisorEffort) {
@@ -5540,7 +5574,8 @@ function refreshDetectedModel() {
 // Prewalk is 'enabled' when a pair was detected, 'disabled' when config.yml
 // turns it off or omits it, and '' (unknown) when it is on but the pair could
 // not be resolved. The advisor is 'enabled' when one was detected, 'disabled'
-// only when config.yml sets `advisor.enabled: false`, else ''. Every other
+// only when config.yml sets `advisor.enabled: false` and the session shows no
+// advisor turn, else ''. Every other
 // backend reports neither.
 function ompRoleStates() {
   if (BACKEND !== 'omp') return { prewalk: '', advisor: '' };
@@ -5548,8 +5583,12 @@ function ompRoleStates() {
   let prewalk = '';
   if (detectedPrewalk.plannerModel && detectedPrewalk.executorModel) prewalk = 'enabled';
   else if (fs.existsSync(file) && !parseOmpPrewalkConfig(file).enabled) prewalk = 'disabled';
+  // #21975: advisor turns in this session's own sidecar outrank the staged
+  // launch config; turned off after those turns, the state is left unknown
+  // rather than claimed on or off, so the run keeps its advisor attribution.
   let advisor = '';
-  if (detectedAdvisorModel) advisor = 'enabled';
+  if (detectedAdvisorOffNow) advisor = '';
+  else if (detectedAdvisorModel) advisor = 'enabled';
   else if (parseOmpConfig(file).advisorEnabled === false) advisor = 'disabled';
   return { prewalk, advisor };
 }
