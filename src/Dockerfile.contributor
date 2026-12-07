@@ -35,7 +35,7 @@
 # QEMU emulation for the foreign arch costs minutes per build for no benefit —
 # a pure-Go static binary cross-compiles exactly.
 ARG BASE_REGISTRY=mirror.gcr.io/library
-FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:f2c872bcee949b7be9c490efd02b48a8a2fbf947cdf533f1c58525ec9d8170fd AS quota-publisher-builder
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS quota-publisher-builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
@@ -579,9 +579,9 @@ RUN for attempt in 1 2 3; do \
 # inject a tampered toolchain. Bump GO_SHA256_AMD64/ARM64 whenever GO_VERSION
 # changes — the values come from https://go.dev/dl/?mode=json for that version.
 ARG TARGETARCH
-ARG GO_VERSION=1.27.3
-ARG GO_SHA256_AMD64=65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40
-ARG GO_SHA256_ARM64=a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49
+ARG GO_VERSION=1.27.4
+ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64) GO_SHA256="$GO_SHA256_AMD64" ;; \

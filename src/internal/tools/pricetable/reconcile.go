@@ -63,6 +63,9 @@ type result struct {
 	Changes    []change
 	Verified   []string
 	Unverified []unverified
+	// Pinned rows are hand-set from the vendor's own pricing page and were
+	// deliberately skipped by the refresh.
+	Pinned []string
 	// Suspect rows keep their current value; the quote tripped a plausibility
 	// rule and needs a human decision.
 	Suspect []suspect
@@ -76,6 +79,30 @@ func (r *result) Changed() bool {
 	return len(r.Changes) > 0 || r.NewDate != r.OldDate
 }
 
+// isPinned reports whether an entry's leading comment marks it as a
+// hand-set/vendor-pinned row that should never be overwritten by the
+// automated OpenRouter refresh. The convention is that such rows cite the
+// vendor's own pricing page and note that OpenRouter's quote differs (e.g.,
+// "the vendor page wins" or a vendor URL + "OpenRouter quotes").
+func isPinned(comment string) bool {
+	if comment == "" {
+		return false
+	}
+	lower := strings.ToLower(comment)
+	// Explicit "vendor page wins" statement.
+	if strings.Contains(lower, "vendor page wins") {
+		return true
+	}
+	// Vendor URL cited AND OpenRouter quoted as different.
+	vendorDomains := []string{"platform.kimi.ai", "ai.google.dev", "ai.google.com"}
+	for _, dom := range vendorDomains {
+		if strings.Contains(lower, dom) && strings.Contains(lower, "openrouter quotes") {
+			return true
+		}
+	}
+	return false
+}
+
 // reconcile compares every table row against the catalogue and decides what
 // to write. Rows absent from the catalogue keep their current price and are
 // listed as unverified; priceTableDate moves to today when any price changed,
@@ -86,6 +113,12 @@ func (r *result) Changed() bool {
 func reconcile(t *table, c *catalogue, today string, staleAfterDays int) *result {
 	r := &result{OldDate: t.Date, NewDate: t.Date}
 	for _, e := range t.Entries {
+		// Skip pinned rows: their values are hand-set from the vendor's
+		// own pricing page and must not be overwritten by OpenRouter.
+		if isPinned(e.Comment) {
+			r.Pinned = append(r.Pinned, e.Key)
+			continue
+		}
 		if ids, ok := c.Ambiguous[e.Key]; ok {
 			r.Unverified = append(r.Unverified, unverified{e.Key, "several catalogue ids normalise to this key: " + strings.Join(ids, ", ")})
 			continue
@@ -352,6 +385,15 @@ func renderReport(r *result, source string) string {
 			fmt.Fprintf(&b, " %s |\n", strings.Join(s.Rules, "; "))
 		}
 		b.WriteString("\n")
+	}
+
+	fmt.Fprintf(&b, "### Pinned (hand-set from vendor page) (%d)\n\n", len(r.Pinned))
+	if len(r.Pinned) > 0 {
+		b.WriteString("These rows are hand-set from the vendor's own pricing page; the OpenRouter quote was deliberately not used. The refresh leaves them untouched.\n\n")
+		b.WriteString(backtickList(r.Pinned))
+		b.WriteString("\n\n")
+	} else {
+		b.WriteString("No pinned rows.\n\n")
 	}
 
 	fmt.Fprintf(&b, "### Verified unchanged (%d)\n\n", len(r.Verified))

@@ -3430,7 +3430,7 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 		c.recordWriteAudit(AuditActionSentinelBlockedApproval, InvocationMeta{Agent: AttributionAgentGovernor},
 			WriteTarget{Repo: full, Number: number},
 			"agent", queuedBy, "label", blocked)
-		return res, fmt.Errorf("approving PR: %s label blocks Hive approval and auto-merge", blocked)
+		return res, fmt.Errorf("approving PR: %w", sentinelBlockedApprovalError{label: blocked})
 	}
 	if err := c.gateChangesRequested(ctx, full, number, ChangesRequestedGateActionApprove, PRAuditPathQueue,
 		changesRequestedGateOptions{allowOverride: true, supersedesOwn: true}); err != nil {
