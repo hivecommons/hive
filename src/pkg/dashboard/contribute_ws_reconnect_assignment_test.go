@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // contribute_ws_reconnect_assignment_test.go is the regression suite for
@@ -388,16 +390,14 @@ func TestReconnect22208_ResumeBetweenCheckAndHedgeLeavesNoReleaseCooldown(t *tes
 // action for user.
 func waitForActivityRow(t *testing.T, h *ContributeWSHub, user, action string, window time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(window)
-	for time.Now().Before(deadline) {
+	testutil.Eventually(t, window, func() bool {
 		for _, e := range h.RecentActivity() {
 			if e.Username == user && e.Action == action {
-				return
+				return true
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("no %q activity row for %s within %s", action, user, window)
+		return false
+	}, "no %q activity row for %s within %s", action, user, window)
 }
 
 // TestReconnect5322_ClearReleaseCooldownWillNotLaunderARealFailure is the security/
