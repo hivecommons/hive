@@ -125,7 +125,8 @@ func TestConfirmRequestAsksWhichDetails(t *testing.T) {
 	if llm.n() != 0 {
 		t.Fatalf("a bare confirmation must not spend a model call: %d", llm.n())
 	}
-	time.Sleep(200 * time.Millisecond)
+	// The confirmation branch emits before any gap path, so the store is
+	// already final when the reply arrives; no wait is needed.
 	if got := store.List(); len(got) != 0 {
 		t.Fatalf("confirmation request recorded as a gap: %+v", got)
 	}
@@ -168,7 +169,9 @@ dictated:
 	if rep.Text != want {
 		t.Fatalf("reply %q, want %q", rep.Text, want)
 	}
-	time.Sleep(200 * time.Millisecond)
+	// The dictation's gap gate runs synchronously before its reply is
+	// emitted, so the store is already final here; the confirmation branch
+	// starts no gap path at all.
 	if got := store.List(); len(got) != 0 {
 		t.Fatalf("dictation exchange recorded as gaps: %+v", got)
 	}
