@@ -201,7 +201,7 @@ func (s *Server) handleReviewPipelineSendToHuman(w http.ResponseWriter, r *http.
 		jsonError(w, fmt.Sprintf("applying %s: %v", config.DefaultNeedsHumanLabel, err), http.StatusBadGateway)
 		return
 	}
-	posted, err := gh.IssueCommentsContain(r.Context(), repo, number, reviewLoopMarker)
+	posted, err := gh.HasReviewLoopHandOffNotice(r.Context(), repo, number)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadGateway)
 		return

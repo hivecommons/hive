@@ -106,6 +106,24 @@ func (c *Client) clearExecutedDecisionNeedsHuman(ctx context.Context, repo strin
 // label, but a person asked for it, so it is a person's hand-off.
 const ReviewLoopHandOffMarker = "<!-- hive-review-loop -->"
 
+// HasReviewLoopHandOffNotice reports whether repo#number already carries
+// the App-authored send-to-human hand-off comment. It applies the same
+// author check the executed-decision release uses, so the dashboard never
+// skips posting its own marker because a non-App comment quotes it: a
+// planted marker would otherwise leave the label without an App-authored
+// notice, and the release would lift a person's hand-off.
+func (c *Client) HasReviewLoopHandOffNotice(ctx context.Context, repo string, number int) (bool, error) {
+	if c == nil {
+		return false, ErrNoGitHubClient
+	}
+	owner, name := c.splitRepo(repo)
+	comments, err := c.listIssueComments(ctx, owner, name, number)
+	if err != nil {
+		return false, err
+	}
+	return hasReviewLoopHandOffNotice(comments, c.appBotLogin), nil
+}
+
 func hasReviewLoopHandOffNotice(comments []*gh.IssueComment, appBotLogin string) bool {
 	for _, comment := range comments {
 		if comment == nil {
