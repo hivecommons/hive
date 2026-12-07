@@ -11,7 +11,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   # The reusable workflow thanks every merged PR unconditionally; the gate
@@ -48,4 +47,9 @@ jobs:
   feedback:
     needs: thank-gate
     if: needs.thank-gate.outputs.post == 'true'
+    # Write scope only on the job that posts the thank-you comment; a
+    # called workflow gets no more than its calling job grants.
+    permissions:
+      contents: read
+      pull-requests: write
     uses: hivecommons/infra/.github/workflows/reusable-feedback.yml@f1c0b61675386f54e63c04cf07b3aa933cc963eb # hivecommons/infra main as of 2026-09-02
