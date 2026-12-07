@@ -172,7 +172,7 @@ func TestSensitivePathWorkflowJobLogicOnlyDoesNotAlert(t *testing.T) {
 		}
 	}
 	stepKeys := hunkPatch("",
-		`jobs:`,
+		` jobs:`,
 		`   test:`,
 		`     steps:`,
 		`       - name: Test`,
