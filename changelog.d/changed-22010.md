@@ -1,0 +1,1 @@
+- dashboard: add close button to code activity reader for mobile (#22010)
