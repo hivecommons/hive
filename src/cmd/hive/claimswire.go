@@ -255,8 +255,32 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		default:
 			reason, err = gh.IssueClaimBlockReason(ctx, req.Repo, req.Issue)
 		}
-		if err != nil || reason != "" || req.Kind != claims.KindContributor {
+		if err != nil || reason != "" {
 			return reason, err
+		}
+		if req.Kind == claims.KindAgent {
+			// An agent never supersedes a person: an owner or maintainer
+			// claim made outside the ledger (assignee, `/claim` comment,
+			// hand-applied hive/claimed-by-human) refuses an agent's new
+			// claim exactly as a KindHuman ledger entry would, whatever
+			// order the scanner pass and the person's claim arrived in
+			// (hivecommons/hive#22153). A renewal is left alone: the agent
+			// already holds the issue. A lookup failure admits, as for a
+			// contributor: unknown is not a verdict.
+			if held {
+				return "", nil
+			}
+			human, herr := gh.IssueHumanClaimReason(ctx, req.Repo, req.Issue, req.Holder)
+			if herr != nil {
+				return "", nil
+			}
+			if _, ok := claims.ParseHumanClaimReason(human); ok {
+				return human, nil
+			}
+			return "", nil
+		}
+		if req.Kind != claims.KindContributor {
+			return "", nil
 		}
 		// A person's claim outside the ledger (assignee, `/claim` comment,
 		// hand-applied hive/claimed-by-human) outranks a contributor: it
