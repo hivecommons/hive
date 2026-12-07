@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 
@@ -34,10 +35,15 @@ func (c *Client) SetHeadApproved(fn func(repo string, number int, head string) b
 //   - a person (or anyone but the App bot) applied the current `needs-human`:
 //     only a person lifts a person's hand-off;
 //   - a hold, decision or supersession park is also present, or a
-//     reporter-trust / self-authorization notice explains the park;
+//     reporter-trust / self-authorization notice explains the park, or a
+//     person handed the PR off from the dashboard (ReviewLoopHandOffMarker:
+//     the App applies that label, but a person asked for it);
 //   - the fix-loop ledger records another hand-off reason (or no ledger check
 //     is installed);
-//   - the head did not move after the label, or the new head is not approved;
+//   - the head was not pushed after the label (judged by GitHub's own
+//     check-suite creation time for the head, never the client-set commit
+//     date; a head with no check suite fails closed), or the new head is not
+//     approved;
 //   - any read fails.
 func (c *Client) clearExecutedDecisionNeedsHuman(ctx context.Context, repo string, pr *gh.PullRequest, labels []string) []string {
 	if c == nil || pr == nil || HasHoldLabel(labels) || !hasExactLabel(labels, issueNeedsHumanLabel) || strings.TrimSpace(c.appBotLogin) == "" {
@@ -66,16 +72,12 @@ func (c *Client) clearExecutedDecisionNeedsHuman(ctx context.Context, repo strin
 	if !ok || applied.At.IsZero() || !strings.EqualFold(safeGetLogin(applied.Actor), c.appBotLogin) {
 		return labels
 	}
-	commit, _, err := c.client.Git.GetCommit(ctx, owner, name, head)
-	if err != nil {
-		return labels
-	}
-	movedAt := commit.GetCommitter().GetDate().Time
-	if movedAt.IsZero() || !movedAt.After(applied.At) {
+	pushedAt, ok, err := c.headFirstSeenAt(ctx, owner, name, head)
+	if err != nil || !ok || !pushedAt.After(applied.At) {
 		return labels
 	}
 	comments, err := c.listIssueComments(ctx, owner, name, number)
-	if err != nil || hasReporterTrustNotice(comments, c.appBotLogin) || hasSelfAuthorizationNotice(comments, c.appBotLogin) {
+	if err != nil || hasReporterTrustNotice(comments, c.appBotLogin) || hasSelfAuthorizationNotice(comments, c.appBotLogin) || hasReviewLoopHandOffNotice(comments, c.appBotLogin) {
 		return labels
 	}
 	// Recheck the live ledger immediately before the gated write.
@@ -86,4 +88,49 @@ func (c *Client) clearExecutedDecisionNeedsHuman(ctx context.Context, repo strin
 		return labels
 	}
 	return removeIssueLabel(labels, issueNeedsHumanLabel)
+}
+
+// ReviewLoopHandOffMarker stamps the comment the dashboard's send-to-human
+// action posts alongside the `needs-human` it applies. The App applies that
+// label, but a person asked for it, so it is a person's hand-off.
+const ReviewLoopHandOffMarker = "<!-- hive-review-loop -->"
+
+func hasReviewLoopHandOffNotice(comments []*gh.IssueComment, appBotLogin string) bool {
+	for _, comment := range comments {
+		if comment == nil {
+			continue
+		}
+		if strings.TrimSpace(appBotLogin) != "" && !strings.EqualFold(safeGetLogin(comment.GetUser()), appBotLogin) {
+			continue
+		}
+		if strings.Contains(comment.GetBody(), ReviewLoopHandOffMarker) {
+			return true
+		}
+	}
+	return false
+}
+
+// headFirstSeenAt reports when GitHub first saw sha in the repository: the
+// earliest creation time among its check suites, a server-set time a client
+// clock cannot skew. ok is false when the commit has no check suite.
+func (c *Client) headFirstSeenAt(ctx context.Context, owner, repo, sha string) (time.Time, bool, error) {
+	opts := &gh.ListCheckSuiteOptions{ListOptions: gh.ListOptions{PerPage: 100}}
+	var first time.Time
+	for {
+		suites, resp, err := c.client.Checks.ListCheckSuitesForRef(ctx, owner, repo, sha, opts)
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		for _, suite := range suites.CheckSuites {
+			at := suite.GetCreatedAt().Time
+			if !at.IsZero() && (first.IsZero() || at.Before(first)) {
+				first = at
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
+	}
+	return first, !first.IsZero(), nil
 }

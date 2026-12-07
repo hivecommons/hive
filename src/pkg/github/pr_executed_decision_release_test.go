@@ -24,6 +24,7 @@ func TestClearExecutedDecisionNeedsHuman(t *testing.T) {
 		name                                                       string
 		personApplied, sameHead, notApproved, escalated, trustNote bool
 		decisionLabel, noVerdictCheck, eventsFail, commitFail      bool
+		handOffNote, noSuites                                      bool
 		wantClear                                                  bool
 	}{
 		{name: "hive park, decision executed on new head", wantClear: true},
@@ -35,7 +36,9 @@ func TestClearExecutedDecisionNeedsHuman(t *testing.T) {
 		{name: "decision park also present", decisionLabel: true},
 		{name: "no verdict lookup fails closed", noVerdictCheck: true},
 		{name: "timeline unavailable", eventsFail: true},
-		{name: "commit unavailable", commitFail: true},
+		{name: "check suites unavailable", commitFail: true},
+		{name: "head with no check suite fails closed", noSuites: true},
+		{name: "dashboard send-to-human hand-off", handOffNote: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			removes := 0
@@ -56,20 +59,30 @@ func TestClearExecutedDecisionNeedsHuman(t *testing.T) {
 						{"event": "unlabeled", "label": map[string]string{"name": "needs-human"}, "actor": map[string]string{"login": testHiveAppBotLogin, "type": "Bot"}, "created_at": "2026-12-07T06:30:00Z"},
 						{"event": "labeled", "label": map[string]string{"name": "needs-human"}, "actor": map[string]string{"login": actor, "type": kind}, "created_at": "2026-12-07T07:00:00Z"},
 					})
-				case "/repos/o/r/git/commits/newhead":
+				case "/repos/o/r/commits/newhead/check-suites":
 					if tc.commitFail {
 						w.WriteHeader(http.StatusNotFound)
 						return
 					}
-					at := "2026-12-07T14:57:49Z"
-					if tc.sameHead {
-						at = "2026-12-07T06:58:38Z"
+					suites := []map[string]any{
+						{"id": 1, "created_at": "2026-12-07T14:58:10Z"},
+						{"id": 2, "created_at": "2026-12-07T14:57:59Z"},
 					}
-					json.NewEncoder(w).Encode(map[string]any{"sha": "newhead", "committer": map[string]string{"name": "a", "date": at}})
+					if tc.sameHead {
+						// One suite after the park must not hide the push before it.
+						suites = append(suites, map[string]any{"id": 3, "created_at": "2026-12-07T06:58:40Z"})
+					}
+					if tc.noSuites {
+						suites = nil
+					}
+					json.NewEncoder(w).Encode(map[string]any{"total_count": len(suites), "check_suites": suites})
 				case "/repos/o/r/issues/11/comments":
 					comments := []map[string]any{}
 					if tc.trustNote {
 						comments = append(comments, map[string]any{"body": ReporterTrustNoticeMarker, "created_at": "2026-12-07T07:00:01Z", "user": map[string]string{"login": testHiveAppBotLogin}})
+					}
+					if tc.handOffNote {
+						comments = append(comments, map[string]any{"body": ReviewLoopHandOffMarker + "\n## Sent to a human", "created_at": "2026-12-07T07:00:01Z", "user": map[string]string{"login": testHiveAppBotLogin}})
 					}
 					json.NewEncoder(w).Encode(comments)
 				case "/repos/o/r/issues/11/labels/needs-human":
