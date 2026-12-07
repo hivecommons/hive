@@ -8,6 +8,7 @@ function loadConfig() {
     botToken: process.env.DISCORD_BOT_TOKEN || '',
     channelPrimary: process.env.DISCORD_CHANNEL_PRIMARY || '',
     channelAlerts: process.env.DISCORD_CHANNEL_ALERTS || '',
+    askChannelId: process.env.DISCORD_ASK_CHANNEL || '',
     dashboardUrl: process.env.HIVE_DASHBOARD_URL || 'http://localhost:3001',
     metricsDir: process.env.HIVE_METRICS_DIR || '/var/run/hive-metrics',
     postPipelineResults: true,
@@ -24,6 +25,9 @@ function loadConfig() {
       if (d.channels) {
         config.channelPrimary = config.channelPrimary || d.channels.primary || '';
         config.channelAlerts = config.channelAlerts || d.channels.alerts || '';
+      }
+      if (d.ask && d.ask.channel_id) {
+        config.askChannelId = config.askChannelId || String(d.ask.channel_id);
       }
       if (d.command_prefix) config.commandPrefix = d.command_prefix;
       if (d.post_pipeline_results === false) config.postPipelineResults = false;
