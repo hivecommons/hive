@@ -359,3 +359,32 @@ func TestMatchPatternNamesTheFirstMatchingEntry(t *testing.T) {
 		t.Fatalf("nil matcher matched %q", p)
 	}
 }
+
+// A committed .hiveignore (#22189): comments and blank lines are skipped,
+// an invalid line is reported and left out without dropping the others, and
+// a duplicate is kept once.
+func TestParseFile(t *testing.T) {
+	content := "# out of scope for the hive\n\n  apps/sandbox/**  \r\n#personal-*\npersonal-*\n**\n!apps/keep/**\n.github/**\npersonal-*\n"
+	patterns, invalid := ParseFile(content)
+	if want := []string{"apps/sandbox/**", "personal-*"}; strings.Join(patterns, ",") != strings.Join(want, ",") {
+		t.Fatalf("patterns = %q, want %q", patterns, want)
+	}
+	if len(invalid) != 3 {
+		t.Fatalf("invalid = %+v, want 3 entries", invalid)
+	}
+	wantLines := []int{6, 7, 8}
+	for i, inv := range invalid {
+		if inv.Line != wantLines[i] || inv.Err == nil {
+			t.Errorf("invalid[%d] = %+v, want line %d with an error", i, inv, wantLines[i])
+		}
+	}
+}
+
+func TestParseFileEmpty(t *testing.T) {
+	for _, content := range []string{"", "\n\n", "# only a comment\n", "   \n# x\n"} {
+		patterns, invalid := ParseFile(content)
+		if patterns != nil || invalid != nil {
+			t.Errorf("ParseFile(%q) = %q, %+v; want nothing", content, patterns, invalid)
+		}
+	}
+}

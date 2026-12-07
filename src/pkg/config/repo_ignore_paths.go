@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/hivecommons/hive/pkg/pathignore"
 )
@@ -107,11 +108,82 @@ func compileRepoIgnorePatterns(paths []string) *pathignore.Matcher {
 	return actual.(*pathignore.Matcher)
 }
 
-// RepoIgnoreMatcher compiles repo's ignore list. A repo with no list (or an
-// empty one) returns an empty matcher whose Match always answers false, so
-// callers need no nil check and the default-off path is a no-op.
+// RepoIgnoreFileSource returns the validated patterns of repo's committed
+// .hiveignore (hivecommons/hive#22189), or nil when the file is missing,
+// empty or unreadable. repo is org-qualified. The GitHub client installs it
+// (pkg/github repo_hiveignore.go) and caches the read with a TTL.
+type RepoIgnoreFileSource func(repo string) []string
+
+var repoIgnoreFileSource atomic.Pointer[RepoIgnoreFileSource]
+
+// SetRepoIgnoreFileSource installs (or, with nil, removes) the .hiveignore
+// reader. Unset is the default and means only the operator list applies.
+func SetRepoIgnoreFileSource(fn RepoIgnoreFileSource) {
+	if fn == nil {
+		repoIgnoreFileSource.Store(nil)
+		return
+	}
+	repoIgnoreFileSource.Store(&fn)
+}
+
+// RepoIgnoreFilePaths returns the patterns repo's committed .hiveignore
+// adds, normalized, or nil when no source is installed or the file declares
+// nothing. Patterns already on the operator list are not repeated, so the
+// dashboard can show the file's contribution next to the editable list.
+func (c *Config) RepoIgnoreFilePaths(repo string) []string {
+	if c == nil {
+		return nil
+	}
+	fn := repoIgnoreFileSource.Load()
+	if fn == nil {
+		return nil
+	}
+	full := QualifyRepo(c.Project.Org, strings.TrimSpace(repo))
+	if full == "" {
+		return nil
+	}
+	file := normalizeIgnorePaths((*fn)(full))
+	if len(file) == 0 {
+		return nil
+	}
+	operator := make(map[string]bool)
+	for _, p := range c.RepoIgnorePaths(repo) {
+		operator[p] = true
+	}
+	out := make([]string, 0, len(file))
+	for _, p := range file {
+		if !operator[p] {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// EffectiveRepoIgnorePaths is the union of repo's operator list
+// (repo_policies[].ignore_paths) and its committed .hiveignore, operator
+// entries first. A union only ever adds patterns, so neither source can
+// widen the hive's scope by removing the other's entries, and with no file
+// the result is exactly the operator list.
+func (c *Config) EffectiveRepoIgnorePaths(repo string) []string {
+	operator := c.RepoIgnorePaths(repo)
+	file := c.RepoIgnoreFilePaths(repo)
+	if len(file) == 0 {
+		return operator
+	}
+	out := make([]string, 0, len(operator)+len(file))
+	out = append(out, operator...)
+	return append(out, file...)
+}
+
+// RepoIgnoreMatcher compiles repo's ignore list: the operator list plus the
+// committed .hiveignore. A repo with neither returns an empty matcher whose
+// Match always answers false, so callers need no nil check and the
+// default-off path is a no-op.
 func (c *Config) RepoIgnoreMatcher(repo string) *pathignore.Matcher {
-	paths := c.RepoIgnorePaths(repo)
+	paths := c.EffectiveRepoIgnorePaths(repo)
 	if len(paths) == 0 {
 		return &pathignore.Matcher{}
 	}
@@ -353,7 +425,7 @@ func adoptOverlayRepoIgnorePaths(cfg, overlay *Config) {
 // when the repo has none. A lane handed this block is told plainly that the
 // paths are not its work, so it neither reviews nor files issues about them.
 func (c *Config) IgnorePathsPromptSection(repo string) string {
-	paths := c.RepoIgnorePaths(repo)
+	paths := c.EffectiveRepoIgnorePaths(repo)
 	if len(paths) == 0 {
 		return ""
 	}

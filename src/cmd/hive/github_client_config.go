@@ -190,6 +190,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// search) and by the PR relay's all-ignored refusal, so a dashboard edit
 	// applies without a restart. nil-safe and off until a repo sets a list.
 	client.SetRepoPathIgnored(b.cfg.RepoPathIgnored)
+	// A committed .hiveignore (#22189) adds to that list as a union. The
+	// reader is process-wide and follows the latest configured client, so a
+	// rebuilt client keeps it; missing, empty or unreadable files add nothing.
+	config.SetRepoIgnoreFileSource(client.RepoHiveignorePatterns)
 	// Per-lane mention sanitizing for relay-posted bodies (#9587), same
 	// live-config contract.
 	client.SetMentionNeutralizeFunc(b.cfg.WriteSurfaceNeutralizesMentions)

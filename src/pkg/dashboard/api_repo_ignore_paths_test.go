@@ -93,3 +93,36 @@ func TestRepoIgnorePathsEndpointRejectsBadInput(t *testing.T) {
 		t.Fatalf("a rejected save changed the list: %v", got)
 	}
 }
+
+// A committed .hiveignore (#22189) shows on Settings → Repos as filePatterns,
+// separate from the editable operator list, which it never changes.
+func TestRepoIgnorePathsPayloadShowsFilePatterns(t *testing.T) {
+	srv := newFullServer(t)
+	cfg := srv.deps.Config
+	config.SetRepoIgnoreFileSource(func(repo string) []string {
+		if repo == "testrepo" || strings.HasSuffix(repo, "/testrepo") {
+			return []string{"apps/sandbox/**", "personal-*"}
+		}
+		return nil
+	})
+	t.Cleanup(func() { config.SetRepoIgnoreFileSource(nil) })
+
+	if _, err := cfg.SetRepoIgnorePathsForRepoAndSave("testrepo", []string{"apps/sandbox/**"}); err != nil {
+		t.Fatal(err)
+	}
+	e := repoIgnorePathsPayload(cfg, "testrepo")
+	if got := strings.Join(e["patterns"].([]string), ","); got != "apps/sandbox/**" {
+		t.Fatalf("patterns = %q, want the operator list only", got)
+	}
+	if got := strings.Join(e["filePatterns"].([]string), ","); got != "personal-*" {
+		t.Fatalf("filePatterns = %q, want the file's additions", got)
+	}
+	if !cfg.RepoPathIgnored("testrepo", "apps/personal-blog/x.yaml") {
+		t.Fatal("file-sourced pattern not in force")
+	}
+
+	config.SetRepoIgnoreFileSource(nil)
+	if fp, _ := repoIgnorePathsPayload(cfg, "testrepo")["filePatterns"].([]string); fp == nil || len(fp) != 0 {
+		t.Fatalf("filePatterns with no file = %#v, want an empty array", fp)
+	}
+}

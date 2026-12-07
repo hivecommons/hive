@@ -70,6 +70,7 @@ func (s *Server) handleRepoIgnorePaths(w http.ResponseWriter, r *http.Request) {
 		"ok":           true,
 		"repo":         repo,
 		"patterns":     cfg.RepoIgnorePaths(body.Repo),
+		"filePatterns": nonNilPatterns(cfg.RepoIgnoreFilePaths(body.Repo)),
 		"changed":      changed,
 		"persisted":    err == nil,
 		"minStatusSeq": floor,
@@ -77,12 +78,21 @@ func (s *Server) handleRepoIgnorePaths(w http.ResponseWriter, r *http.Request) {
 }
 
 // repoIgnorePathsPayload is one repo's entry on GET /api/config/governor
-// (Settings → Repos). patterns is always an array, never null, so the
-// editor's empty state is the absence of lines rather than an absent field.
+// (Settings → Repos). patterns is the editable operator list; filePatterns
+// is what the repo's committed .hiveignore adds (#22189), shown read-only
+// because it is changed by a commit to the repo, not here. Both are always
+// arrays, never null, so the editor's empty state is the absence of lines
+// rather than an absent field.
 func repoIgnorePathsPayload(cfg *config.Config, repo string) map[string]any {
-	patterns := cfg.RepoIgnorePaths(repo)
-	if patterns == nil {
-		patterns = []string{}
+	return map[string]any{
+		"patterns":     nonNilPatterns(cfg.RepoIgnorePaths(repo)),
+		"filePatterns": nonNilPatterns(cfg.RepoIgnoreFilePaths(repo)),
 	}
-	return map[string]any{"patterns": patterns}
+}
+
+func nonNilPatterns(patterns []string) []string {
+	if patterns == nil {
+		return []string{}
+	}
+	return patterns
 }
