@@ -576,6 +576,34 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 -----------------------------------------------------------------------------
 
+Package:  github.com/cenkalti/backoff/v7
+Version:  v7.0.3
+License:  MIT
+Source:   https://github.com/cenkalti/backoff/blob/v7.0.3/LICENSE
+
+The MIT License (MIT)
+
+Copyright (c) 2014 Cenk Altı
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+-----------------------------------------------------------------------------
+
 Package:  github.com/cespare/xxhash/v2
 Version:  v2.3.0
 License:  MIT
@@ -1863,9 +1891,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/grpc-ecosystem/grpc-gateway/v2
-Version:  v2.30.0
+Version:  v2.34.0
 License:  BSD-3-Clause
-Source:   https://github.com/grpc-ecosystem/grpc-gateway/blob/v2.30.0/LICENSE
+Source:   https://github.com/grpc-ecosystem/grpc-gateway/blob/v2.34.0/LICENSE
 
 Copyright (c) 2015, Gengo, Inc.
 All rights reserved.
@@ -3828,9 +3856,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  go.opentelemetry.io/auto/sdk
-Version:  v1.2.1
+Version:  v1.2.2
 License:  Apache-2.0
-Source:   https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.1/sdk/LICENSE
+Source:   https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.2/sdk/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -4037,9 +4065,9 @@ Source:   https://github.com/open-telemetry/opentelemetry-go-instrumentation/blo
 -----------------------------------------------------------------------------
 
 Package:  go.opentelemetry.io/otel
-Version:  v1.47.0
+Version:  v1.48.0
 License:  Apache-2.0
-Source:   https://github.com/open-telemetry/opentelemetry-go/blob/v1.47.0/LICENSE
+Source:   https://github.com/open-telemetry/opentelemetry-go/blob/v1.48.0/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -4513,9 +4541,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  go.opentelemetry.io/otel/exporters/otlp/otlptrace
-Version:  v1.47.0
+Version:  v1.48.0
 License:  Apache-2.0
-Source:   https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/v1.47.0/exporters/otlp/otlptrace/LICENSE
+Source:   https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/v1.48.0/exporters/otlp/otlptrace/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -4751,9 +4779,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp
-Version:  v1.47.0
+Version:  v1.48.0
 License:  Apache-2.0
-Source:   https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/otlptracehttp/v1.47.0/exporters/otlp/otlptrace/otlptracehttp/LICENSE
+Source:   https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/otlptracehttp/v1.48.0/exporters/otlp/otlptrace/otlptracehttp/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -4989,9 +5017,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  go.opentelemetry.io/otel/log
-Version:  v1.47.0
+Version:  v1.48.0
 License:  Apache-2.0
-Source:   https://github.com/open-telemetry/opentelemetry-go/blob/log/v1.47.0/log/LICENSE
+Source:   https://github.com/open-telemetry/opentelemetry-go/blob/log/v1.48.0/log/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -5227,9 +5255,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  go.opentelemetry.io/otel/metric
-Version:  v1.47.0
+Version:  v1.48.0
 License:  Apache-2.0
-Source:   https://github.com/open-telemetry/opentelemetry-go/blob/metric/v1.47.0/metric/LICENSE
+Source:   https://github.com/open-telemetry/opentelemetry-go/blob/metric/v1.48.0/metric/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -5465,9 +5493,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  go.opentelemetry.io/otel/sdk
-Version:  v1.47.0
+Version:  v1.48.0
 License:  Apache-2.0
-Source:   https://github.com/open-telemetry/opentelemetry-go/blob/sdk/v1.47.0/sdk/LICENSE
+Source:   https://github.com/open-telemetry/opentelemetry-go/blob/sdk/v1.48.0/sdk/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -5703,9 +5731,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  go.opentelemetry.io/otel/sdk/metric
-Version:  v1.47.0
+Version:  v1.48.0
 License:  Apache-2.0
-Source:   https://github.com/open-telemetry/opentelemetry-go/blob/sdk/metric/v1.47.0/sdk/metric/LICENSE
+Source:   https://github.com/open-telemetry/opentelemetry-go/blob/sdk/metric/v1.48.0/sdk/metric/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -5941,9 +5969,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  go.opentelemetry.io/otel/trace
-Version:  v1.47.0
+Version:  v1.48.0
 License:  Apache-2.0
-Source:   https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.47.0/trace/LICENSE
+Source:   https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.48.0/trace/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -6414,9 +6442,9 @@ THE SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  go.yaml.in/yaml/v3
-Version:  v3.0.5
+Version:  v3.0.6
 License:  MIT
-Source:   https://github.com/yaml/go-yaml/blob/v3.0.5/LICENSE
+Source:   https://github.com/yaml/go-yaml/blob/v3.0.6/LICENSE
 
 
 This project is covered by two different licenses: MIT and Apache.
@@ -6472,9 +6500,9 @@ limitations under the License.
 -----------------------------------------------------------------------------
 
 Package:  golang.org/x/crypto
-Version:  v0.58.0
+Version:  v0.59.0
 License:  BSD-3-Clause
-Source:   https://cs.opensource.google/go/x/crypto/+/v0.58.0:LICENSE
+Source:   https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -6506,10 +6534,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 -----------------------------------------------------------------------------
 
-Package:  golang.org/x/exp
-Version:  v0.0.0-20240823005443-9b4947da3948
+Package:  golang.org/x/exp/slices
+Version:  v0.0.0-20261113113407-e3970619a1a4
 License:  BSD-3-Clause
-Source:   https://cs.opensource.google/go/x/exp/+/9b4947da:LICENSE
+Source:   https://cs.opensource.google/go/x/exp/+/e3970619:LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -6577,9 +6605,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  golang.org/x/net
-Version:  v0.62.0
+Version:  v0.63.0
 License:  BSD-3-Clause
-Source:   https://cs.opensource.google/go/x/net/+/v0.62.0:LICENSE
+Source:   https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -6787,9 +6815,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  google.golang.org/genproto/googleapis/api
-Version:  v0.0.0-20260928230214-8a89bd6388cc
+Version:  v0.0.0-20261202194610-22e8acf14972
 License:  Apache-2.0
-Source:   https://github.com/googleapis/go-genproto/blob/8a89bd6388cc/googleapis/api/LICENSE
+Source:   https://github.com/googleapis/go-genproto/blob/22e8acf14972/googleapis/api/LICENSE
 
 
                                  Apache License
@@ -6997,9 +7025,9 @@ Source:   https://github.com/googleapis/go-genproto/blob/8a89bd6388cc/googleapis
 -----------------------------------------------------------------------------
 
 Package:  google.golang.org/genproto/googleapis/rpc
-Version:  v0.0.0-20260928230214-8a89bd6388cc
+Version:  v0.0.0-20261202194610-22e8acf14972
 License:  Apache-2.0
-Source:   https://github.com/googleapis/go-genproto/blob/8a89bd6388cc/googleapis/rpc/LICENSE
+Source:   https://github.com/googleapis/go-genproto/blob/22e8acf14972/googleapis/rpc/LICENSE
 
 
                                  Apache License
