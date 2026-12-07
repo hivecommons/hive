@@ -1,0 +1,1 @@
+- The dashboard's Inception (spek) session menu offers **Publish spec…** when `dashboard.sessions.publish` is on, so a session's creator can file the handed-over RFC and its child issues (`POST /api/sessions/{id}/publish-request`) without leaving the dashboard; `GET /api/sessions` now reports the setting as `publish` (#22045).

@@ -6833,8 +6833,25 @@ function isAlreadyDoneNoWork(noWork) {
   return alreadyDoneVerdictFields(noWork.reason).verdict_reason_kind === ALREADY_DONE_REASON_KIND;
 }
 
+// PANE_BORDER_CHROME_RE matches the frame and scrollbar glyphs a TUI draws at
+// the edge of its pane (box drawing U+2500-U+257F, the left one-eighth block
+// some backends use as a gutter, and an ASCII pipe), together with the padding
+// around them. hivecommons/hive#22046: the Copilot CLI pads a short verdict
+// line to the pane width and closes it with a heavy vertical (U+2503), so the
+// captured reason was `v6`, 178 spaces, then `┃`.
+const PANE_BORDER_CHROME_TRAILING_RE = /[\s\u2500-\u257F\u258E|]+$/;
+const PANE_BORDER_CHROME_LEADING_RE = /^[\s\u2500-\u257F\u258E|]+/;
+
+// stripPaneBorderChrome removes TUI border chrome and padding from both ends
+// of a captured pane value. Chrome in the middle of the text is left alone.
+function stripPaneBorderChrome(text) {
+  return String(text || '').replace(PANE_BORDER_CHROME_TRAILING_RE, '').replace(PANE_BORDER_CHROME_LEADING_RE, '');
+}
+
+// wrongBaseTarget accepts exactly `vN` (optionally `target:vN`). Border chrome
+// is stripped first (#22046); anything else after the branch still fails.
 function wrongBaseTarget(reason) {
-  const match = /^(?:target(?: branch)?\s*[:=]\s*)?(v[0-9]+)$/i.exec(String(reason || '').trim());
+  const match = /^(?:target(?: branch)?\s*[:=]\s*)?(v[0-9]+)$/i.exec(stripPaneBorderChrome(reason));
   return match ? match[1].toLowerCase() : undefined;
 }
 
@@ -6916,7 +6933,9 @@ function detectHiveVerdicts(lines, wanted) {
     const m = VERDICT_RE.exec(lines[i]);
     if (!m) continue;
     const emphasis = m[1] || '';
-    let reason = (m[3] || '').trim();
+    // #22046: a TUI may pad the line to the pane width and close it with a
+    // border glyph; that chrome is not part of the reason.
+    let reason = (m[3] || '').replace(PANE_BORDER_CHROME_TRAILING_RE, '').trim();
     // A matching Markdown delimiter at the far end closes the optional
     // leading emphasis; it is not part of the human-readable reason. Only
     // remove it when an opener was present, so an ordinary reason ending in
@@ -10927,6 +10946,8 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     redactTokens,
     captureTmuxLines,
     detectNoWorkVerdict,
+    stripPaneBorderChrome,
+    wrongBaseTarget,
     detectPRURL,
     // Every PR URL on the pane, ranked for verification (hivecommons/hive#7789).
     detectPRURLs,
