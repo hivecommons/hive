@@ -37,8 +37,9 @@ func (m *Manager) agentLimitsController() *agentlimits.Controller {
 }
 
 // agentCountForLimits is the fleet size per-agent limits are derived from.
-// Callers of ensureTmuxSession may already hold m.mu, so it never blocks:
-// when the lock is busy it reuses the last count it saw.
+// Callers of ensureTmuxSession may already hold m.mu (the restart paths
+// do), so it never blocks: when the lock is busy it returns the count
+// recorded by the last change to m.agents (noteAgentCountLocked).
 func (m *Manager) agentCountForLimits() int {
 	if m.mu.TryRLock() {
 		n := len(m.agents)
@@ -47,6 +48,12 @@ func (m *Manager) agentCountForLimits() int {
 		return n
 	}
 	return int(m.resourceLimitsAgents.Load())
+}
+
+// noteAgentCountLocked records len(m.agents) for agentCountForLimits.
+// Every add or remove of an agent calls it with m.mu held.
+func (m *Manager) noteAgentCountLocked() {
+	m.resourceLimitsAgents.Store(int64(len(m.agents)))
 }
 
 // applyResourceLimits moves the agent's tmux panes, and everything already
@@ -100,12 +107,14 @@ func sandboxMemorySwap(lim agentlimits.Limits) int64 {
 
 // sandboxResourceLimits are the per-agent limits passed to a Podman sandbox
 // run as --memory/--memory-swap/--cpus; the zero value when turned off.
-func (m *Manager) sandboxResourceLimits() agentlimits.Limits {
+// agents is the fleet size: the caller holds m.mu, so it passes
+// len(m.agents) rather than relying on agentCountForLimits.
+func (m *Manager) sandboxResourceLimits(agents int) agentlimits.Limits {
 	ctl := m.agentLimitsController()
 	if ctl == nil {
 		return agentlimits.Limits{}
 	}
-	lim, ok, _ := agentlimits.Resolve(os.Getenv, ctl.Probe(), m.agentCountForLimits())
+	lim, ok, _ := agentlimits.Resolve(os.Getenv, ctl.Probe(), agents)
 	if !ok {
 		return agentlimits.Limits{}
 	}

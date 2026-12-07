@@ -1010,6 +1010,7 @@ func NewManagerWithOptions(agents map[string]config.AgentConfig, logger *slog.Lo
 		}
 		m.idToName[agentID] = name
 	}
+	m.noteAgentCountLocked()
 
 	return m
 }
@@ -1474,6 +1475,7 @@ func (m *Manager) Stop(name string) error {
 func (m *Manager) AddAgent(name string, cfg config.AgentConfig) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.noteAgentCountLocked()
 	cfg = withTaskMCPConnection(cfg, m.project.TaskMCPURL, taskmcp.LaunchScope{}, "")
 
 	if !AgentAvailableAtACMMLevel(name, m.project.ACMMLevel) {
@@ -1525,6 +1527,7 @@ func (m *Manager) AddAgent(name string, cfg config.AgentConfig) {
 }
 
 func (m *Manager) removeAgentsBelowACMMGateLocked(level int) {
+	defer m.noteAgentCountLocked()
 	for name, existing := range m.agents {
 		if AgentAvailableAtACMMLevel(name, level) {
 			continue
@@ -1545,6 +1548,7 @@ func (m *Manager) removeAgentsBelowACMMGateLocked(level int) {
 func (m *Manager) ReconcileAgents(configs map[string]config.AgentConfig) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.noteAgentCountLocked()
 	var added []string
 	allowedConfigs := make(map[string]config.AgentConfig, len(configs))
 
@@ -1623,6 +1627,7 @@ func (m *Manager) ReconcileAgents(configs map[string]config.AgentConfig) []strin
 func (m *Manager) RemoveAgent(name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.noteAgentCountLocked()
 
 	agent, ok := m.agents[name]
 	if !ok {
