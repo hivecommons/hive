@@ -108,7 +108,13 @@ type TaskRunRecord struct {
 	// and its effort (hivecommons/hive#7760), when the relay reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
 	AdvisorEffort string `json:"advisor_effort,omitempty"`
-	Role          string `json:"role,omitempty"`
+	// RunConfig is the versioned configuration the task ran under
+	// (hivecommons/hive#21931): executor, prewalk and advisor, each with its
+	// own state and effort, plus which roles were observed doing work. Nil on
+	// records written before it existed; read those through
+	// EffectiveRunConfig, which reports them as legacy/unknown.
+	RunConfig *RunConfig `json:"run_config,omitempty"`
+	Role      string     `json:"role,omitempty"`
 	// Outcome is "completed", "failed" (which terminal message arrived) or
 	// "abandoned" (none did — see the outcome constants).
 	Outcome string `json:"outcome"`
@@ -519,6 +525,10 @@ func readTaskRunsForUser(path, username string, window time.Duration, limit int)
 		}
 		if want != "" && strings.ToLower(rec.Username) != want {
 			continue
+		}
+		if rec.RunConfig == nil {
+			legacy := legacyRunConfig(rec)
+			rec.RunConfig = &legacy
 		}
 		out = append(out, rec)
 	}

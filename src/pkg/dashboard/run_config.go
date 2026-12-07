@@ -1,0 +1,286 @@
+package dashboard
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strconv"
+	"strings"
+)
+
+// runConfigVersion is the schema version written on every new RunConfig
+// (hivecommons/hive#21931). Bump it when a field's meaning changes, so a
+// reader can tell which contract a stored record was written under. Version 0
+// is reserved for the legacy view of records written before RunConfig existed.
+const runConfigVersion = 1
+
+// Role states as recorded on a RunConfig. Enabled and disabled reuse the
+// relay vocabulary (roleStateEnabled / roleStateDisabled); unknown is spelled
+// out so an explicit off never reads the same as an omitted report.
+const runRoleStateUnknown = "unknown"
+
+// Observed role usage for one run, distinct from the configured state.
+const (
+	runRoleUsed        = "used"         // seen doing work on this task
+	runRoleNotObserved = "not_observed" // configured, never seen running for this task
+	runRoleOff         = "off"          // explicitly disabled
+	runRoleUnknown     = "unknown"      // no evidence either way (older relay, legacy record)
+)
+
+// Configuration modes, the human-facing split of runs by assistance.
+const (
+	runModeSolo           = "solo"
+	runModePrewalk        = "prewalk"
+	runModeAdvisor        = "advisor"
+	runModePrewalkAdvisor = "prewalk+advisor"
+	runModeUnknown        = "unknown"
+)
+
+// RunConfigRole is one assisting role (prewalk planner or advisor): its
+// state and, when enabled, the model and effort it was configured with.
+type RunConfigRole struct {
+	State  string `json:"state"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+// RunConfigUsage is which roles were observed doing work for the task, as
+// opposed to which were configured. A planning-only failure records the
+// planner as used and the executor as not observed.
+type RunConfigUsage struct {
+	Executor string `json:"executor"`
+	Planner  string `json:"planner"`
+	Advisor  string `json:"advisor"`
+}
+
+// RunConfig is the versioned configuration a task ran under
+// (hivecommons/hive#21931). It is captured from the connection's per-task
+// snapshot at the moment the run is recorded, never from the contributor's
+// mutable profile, and stored on TaskRunRecord so it survives the
+// contributor leaving and the hub restarting. The flat Model / Effort /
+// AdvisorModel / AdvisorEffort fields on the record are unchanged.
+type RunConfig struct {
+	Version int `json:"version"`
+	// Legacy marks a view synthesized for a record written before RunConfig
+	// existed. Such a record is never classified as solo.
+	Legacy         bool           `json:"legacy,omitempty"`
+	Backend        string         `json:"backend,omitempty"`
+	ExecutorModel  string         `json:"executor_model,omitempty"`
+	ExecutorEffort string         `json:"executor_effort,omitempty"`
+	Prewalk        RunConfigRole  `json:"prewalk"`
+	Advisor        RunConfigRole  `json:"advisor"`
+	Usage          RunConfigUsage `json:"usage"`
+	Mode           string         `json:"mode"`
+	// ID is a stable identity derived from the configured fields only
+	// (version, backend, executor, prewalk, advisor). Usage is evidence about
+	// one run and does not change it, so the prewalk handoff cannot split a
+	// run into two configurations.
+	ID string `json:"id"`
+}
+
+// normalizeRunRoleState maps a connection role state onto the recorded
+// vocabulary: "" (never reported) becomes unknown.
+func normalizeRunRoleState(state string) string {
+	switch state {
+	case roleStateEnabled, roleStateDisabled:
+		return state
+	}
+	return runRoleStateUnknown
+}
+
+// runConfigMode classifies a configuration. Only two known states make a
+// definite mode; any unknown role leaves the mode unknown rather than
+// guessing that missing metadata meant "off".
+func runConfigMode(prewalk, advisor string) string {
+	pw, adv := prewalk == roleStateEnabled, advisor == roleStateEnabled
+	pwOff, advOff := prewalk == roleStateDisabled, advisor == roleStateDisabled
+	switch {
+	case pw && adv:
+		return runModePrewalkAdvisor
+	case pw && advOff:
+		return runModePrewalk
+	case pwOff && adv:
+		return runModeAdvisor
+	case pwOff && advOff:
+		return runModeSolo
+	}
+	return runModeUnknown
+}
+
+// runConfigID derives the stable identity. Models and efforts are compared
+// case-insensitively but otherwise verbatim, so a quantization or context tag
+// such as ":128k" stays part of the identity.
+func runConfigID(rc RunConfig) string {
+	norm := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	role := func(r RunConfigRole) string {
+		if r.State != roleStateEnabled {
+			return r.State
+		}
+		return r.State + ":" + norm(r.Model) + "@" + norm(r.Effort)
+	}
+	canon := strings.Join([]string{
+		"v" + strconv.Itoa(rc.Version),
+		norm(rc.Backend),
+		norm(rc.ExecutorModel) + "@" + norm(rc.ExecutorEffort),
+		"prewalk=" + role(rc.Prewalk),
+		"advisor=" + role(rc.Advisor),
+	}, "|")
+	sum := sha256.Sum256([]byte(canon))
+	prefix := "rc" + strconv.Itoa(rc.Version) + "-"
+	if rc.Legacy {
+		prefix = "legacy-"
+	}
+	return prefix + hex.EncodeToString(sum[:8])
+}
+
+// finalize fills the derived fields (Mode, ID).
+func (rc RunConfig) finalize() RunConfig {
+	rc.Mode = runConfigMode(rc.Prewalk.State, rc.Advisor.State)
+	rc.ID = runConfigID(rc)
+	return rc
+}
+
+// runConfigLocked captures the run configuration of the task taskID that c
+// holds or just finished. The caller holds c.mu (or is otherwise the only
+// writer). completed says the relay reported the task done, which is
+// evidence that the solo executor did run.
+//
+// The executor is the prewalk executor when a prewalk pair is configured,
+// not whichever model happened to be running when the run ended: a
+// planning-only failure still names the executor that was configured, and
+// records it as not observed.
+func (h *ContributeWSHub) runConfigLocked(c *ContributorConnection, taskID string, completed bool) *RunConfig {
+	if c == nil {
+		return nil
+	}
+	rc := RunConfig{
+		Version:        runConfigVersion,
+		Backend:        c.cliBackend,
+		ExecutorModel:  c.model,
+		ExecutorEffort: c.reasoningEffort,
+		Prewalk:        RunConfigRole{State: normalizeRunRoleState(c.prewalk.State)},
+		Advisor:        RunConfigRole{State: normalizeRunRoleState(c.advisorState)},
+	}
+	// An advisor model with no state came from a relay that predates the
+	// explicit state; sending the model is what "enabled" meant then.
+	if rc.Advisor.State == runRoleStateUnknown && c.advisorModel != "" {
+		rc.Advisor.State = roleStateEnabled
+	}
+	if rc.Advisor.State == roleStateEnabled {
+		rc.Advisor.Model, rc.Advisor.Effort = c.advisorModel, c.advisorEffort
+	}
+	sawProgress := taskID != "" && c.tmuxOutputTask == taskID
+	handoff := h.prewalkHandoffSeen(taskID)
+	if c.prewalk.paired() {
+		rc.Prewalk.State = roleStateEnabled
+		rc.Prewalk.Model, rc.Prewalk.Effort = c.prewalk.PlannerModel, c.prewalk.PlannerEffort
+		rc.ExecutorModel, rc.ExecutorEffort = c.prewalk.ExecutorModel, c.prewalk.ExecutorEffort
+		switch {
+		case handoff:
+			rc.Usage.Planner, rc.Usage.Executor = runRoleUsed, runRoleUsed
+		case sawProgress && c.prewalk.Phase == prewalkPhasePlanning:
+			rc.Usage.Planner, rc.Usage.Executor = runRoleUsed, runRoleNotObserved
+		default:
+			rc.Usage.Planner, rc.Usage.Executor = runRoleNotObserved, runRoleNotObserved
+		}
+	} else {
+		// Enabled with no reported pair names no planner, so nothing tells
+		// its work apart from the executor's: unknown, like no report.
+		rc.Usage.Planner = runRoleUnknown
+		if rc.Prewalk.State == roleStateDisabled {
+			rc.Usage.Planner = runRoleOff
+		}
+		if completed || sawProgress {
+			rc.Usage.Executor = runRoleUsed
+		} else {
+			rc.Usage.Executor = runRoleNotObserved
+		}
+	}
+	switch rc.Advisor.State {
+	case roleStateDisabled:
+		rc.Usage.Advisor = runRoleOff
+	case roleStateEnabled:
+		// The relay does not report advisor invocations, so an enabled
+		// advisor is configured, not observed.
+		rc.Usage.Advisor = runRoleNotObserved
+	default:
+		rc.Usage.Advisor = runRoleUnknown
+	}
+	out := rc.finalize()
+	return &out
+}
+
+// legacyRunConfig is the view of a record written before RunConfig existed.
+// Prewalk is unknown (it was never recorded); the advisor is enabled only
+// when the record named one, and unknown otherwise: missing metadata is not
+// evidence that assistance was off.
+func legacyRunConfig(rec TaskRunRecord) RunConfig {
+	rc := RunConfig{
+		Legacy:         true,
+		Backend:        rec.Backend,
+		ExecutorModel:  rec.Model,
+		ExecutorEffort: rec.Effort,
+		Prewalk:        RunConfigRole{State: runRoleStateUnknown},
+		Advisor:        RunConfigRole{State: runRoleStateUnknown},
+		Usage:          RunConfigUsage{Executor: runRoleUnknown, Planner: runRoleUnknown, Advisor: runRoleUnknown},
+	}
+	if rec.AdvisorModel != "" {
+		rc.Advisor = RunConfigRole{State: roleStateEnabled, Model: rec.AdvisorModel, Effort: rec.AdvisorEffort}
+	}
+	return rc.finalize()
+}
+
+// EffectiveRunConfig is the record's run configuration: the stored one, or
+// the legacy/unknown view for a record that predates it.
+func (rec TaskRunRecord) EffectiveRunConfig() RunConfig {
+	if rec.RunConfig != nil {
+		return *rec.RunConfig
+	}
+	return legacyRunConfig(rec)
+}
+
+// Label renders the configuration for a person, naming every role and its
+// effort, e.g.
+//
+//	omp | executor: ollama/qwen (high) | prewalk: openai-codex/luna (max), used | advisor: off
+func (rc RunConfig) Label() string {
+	withEffort := func(model, effort string) string {
+		if model == "" {
+			model = "unnamed"
+		}
+		if effort == "" {
+			return model
+		}
+		return model + " (" + effort + ")"
+	}
+	role := func(r RunConfigRole, usage string) string {
+		switch r.State {
+		case roleStateDisabled:
+			return "off"
+		case roleStateEnabled:
+			s := withEffort(r.Model, r.Effort)
+			if usage == runRoleUsed {
+				return s + ", used"
+			}
+			if usage == runRoleNotObserved {
+				return s + ", configured, not observed"
+			}
+			return s
+		}
+		return "unknown"
+	}
+	backend := rc.Backend
+	if backend == "" {
+		backend = "unknown backend"
+	}
+	parts := []string{}
+	if rc.Legacy {
+		parts = append(parts, "legacy")
+	}
+	parts = append(parts,
+		backend,
+		"executor: "+withEffort(rc.ExecutorModel, rc.ExecutorEffort),
+		"prewalk: "+role(rc.Prewalk, rc.Usage.Planner),
+		"advisor: "+role(rc.Advisor, rc.Usage.Advisor),
+	)
+	return strings.Join(parts, " | ")
+}
