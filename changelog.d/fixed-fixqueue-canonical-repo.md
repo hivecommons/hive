@@ -1,1 +1,0 @@
-- Operations no longer shows an in-flight fix-PR as blocked pending rework for a repository whose display name is short (e.g. `hive`): fix-queue items from a stage nudge now use the canonical `owner/repo`, which also gives the relay the full PR URL (#21984).
