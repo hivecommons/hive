@@ -1,1 +1,0 @@
-- OpenCode now works for every agent UID on agent homes created before the auth.json-only layout: provisioning replaces the legacy whole-directory `~/.local/share/opencode` symlink with a per-agent dir that shares only `auth.json`, leaving the shared data untouched (#22032).
