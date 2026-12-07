@@ -830,7 +830,8 @@
   },
   "ask": {
     "kapa": {},
-    "limits": {}
+    "limits": {},
+    "discord": {}
   },
   "duplicate_sweep": {},
   "good_first_issue": {},

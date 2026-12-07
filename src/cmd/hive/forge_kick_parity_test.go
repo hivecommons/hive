@@ -62,8 +62,18 @@ func forgeIssueKindRow(kind, tool string, req github.IssueRequest) forgeKickPari
 	}}
 }
 
+func forgeReviewPostingRow(event string) forgeKickParityRow {
+	return forgeKickParityRow{kind: "review " + event, served: true, kick: "`hive-review",
+		drive: func(t *testing.T) forgeRelayOutcome {
+			h := newReviewPostingHarness(t)
+			h.openedPR(t)
+			req := github.ReviewRequest{Repo: "acme/widgets", Number: 7, Event: event, Body: "b", Agent: "reviewer"}
+			return driveForgeRelay(t, h.relayHarness, h.relay.reviewDir, req)
+		}}
+}
+
 func forgeReviewEventRow(event string) forgeKickParityRow {
-	return forgeKickParityRow{kind: "review " + event, kick: "a formal review", unsupported: forgeRelayReviewUnsupported,
+	return forgeKickParityRow{kind: "review " + event, kick: "`--resolve-thread`", unsupported: forgeRelayThreadUnsupported,
 		drive: func(t *testing.T) forgeRelayOutcome {
 			h := newPushHarness(t)
 			req := github.ReviewRequest{Repo: "widgets", Number: 7, Event: event, Body: "b", Agent: "worker"}
@@ -102,13 +112,26 @@ func forgeKickParityRows() []forgeKickParityRow {
 				h := newVerdictHarness(t)
 				return driveForgeRelay(t, h.relayHarness, h.relay.reviewDir, h.verdictRequest(t, "reviewer"))
 			}},
-		forgeReviewEventRow("approve"),
-		forgeReviewEventRow("request_changes"),
-		forgeReviewEventRow("comment"),
+		{kind: "claim", served: true, kick: "`hive-open-issue claim", drive: func(t *testing.T) forgeRelayOutcome {
+			h := newIssueKindsHarness(t)
+			return driveForgeRelay(t, h.relayHarness, h.relay.issueDir, github.IssueRequest{Kind: "claim", Repo: "widgets", Number: 5, Agent: "worker"})
+		}},
+		{kind: "close", served: true, kick: "`hive-open-issue close", drive: func(t *testing.T) forgeRelayOutcome {
+			h := newIssueKindsHarness(t)
+			return driveForgeRelay(t, h.relayHarness, h.relay.issueDir, github.IssueRequest{Kind: "close", Repo: "widgets", Number: 5, Agent: "worker"})
+		}},
+		{kind: "edit_pr", served: true, kick: "`hive-open-issue edit-pr", drive: func(t *testing.T) forgeRelayOutcome {
+			h := newIssueKindsHarness(t)
+			h.openedByRelay(t, "widgets", 5)
+			return driveForgeRelay(t, h.relayHarness, h.relay.issueDir, github.IssueRequest{Kind: "edit_pr", Repo: "widgets", Number: 5, Title: "Refreshed", Body: "Updated", Agent: "worker"})
+		}},
+		forgeReviewPostingRow("approve"),
+		forgeReviewPostingRow("request_changes"),
+		forgeReviewPostingRow("comment"),
 		forgeReviewEventRow("resolve_thread"),
-		{kind: "merge", kick: "a merge", unsupported: forgeRelayMergeUnsupported, drive: func(t *testing.T) forgeRelayOutcome {
-			h := newPushHarness(t)
-			return driveForgeRelay(t, h.relayHarness, h.relay.mergeDir, github.MergeRequest{Repo: "widgets", Number: 8, Agent: "worker"})
+		{kind: "merge", served: true, kick: "`hive-merge", drive: func(t *testing.T) forgeRelayOutcome {
+			h := newMergeHarness(t)
+			return driveForgeRelay(t, h.relayHarness, h.relay.mergeDir, github.MergeRequest{Repo: "widgets", Number: 8, ExpectSHA: forgeVerdictHead, Agent: "worker"})
 		}},
 		{kind: "clone", served: true, kick: "`hive-clone --repo <owner/repo> [--pr <N>]`", drive: func(t *testing.T) forgeRelayOutcome {
 			h := newCloneHarness(t)
@@ -118,7 +141,8 @@ func forgeKickParityRows() []forgeKickParityRow {
 		forgeReadKindRow("issue", "`hive-gh issue view <N> --repo <owner/repo>`", 3),
 		forgeReadKindRow("checks", "`hive-gh pr checks <N> --repo <owner/repo>`", 50),
 		forgeReadKindRow("reviews", "`hive-gh pr reviews <N> --repo <owner/repo>`", 50),
-		forgeReadKindRow("comments", "`hive-gh pr comments <N> --repo <owner/repo>`", 50),
+		forgeReadKindRow("comments", "`hive-gh issue comments <N> --repo <owner/repo>`", 3),
+		forgeReadKindRow("pr-comments", "`hive-gh pr comments <N> --repo <owner/repo>`", 50),
 		forgeReadKindRow("run-log", "`hive-gh run view <run-id> --log --repo <owner/repo>`", 5),
 		forgeReadKindRow("run-log-failed", "`--log-failed`", 5),
 		forgeReadKindRow("job-log", "`hive-gh run view --job <job-id> --log --repo <owner/repo>`", 102),

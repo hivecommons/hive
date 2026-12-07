@@ -1,0 +1,1 @@
+- policy: opt-in `decisions.delegate.requires_human_default_approve` lets the owner-delegate default-approve a verified, zero-findings `requires_human` verdict from a role/trusted author with green checks and DCO after a soak (4h on sensitive paths); sentinel alerts, open questions and provenance or licence calls stay human (#22003)

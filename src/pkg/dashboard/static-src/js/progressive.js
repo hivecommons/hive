@@ -115,10 +115,14 @@
     }
     function dashboardWakeRender() {
       if (document.hidden || _dashboardRenderScheduled || !_dashboardRenderJobs.size) return;
+      // Defer renders while the feedback modal is open to prevent the
+      // description field from losing focus during background refreshes.
+      if (window._feedbackModalOpen) return;
       _dashboardRenderScheduled = true;
       dashboardIdle(function() {
         _dashboardRenderScheduled = false;
         if (document.hidden) return;
+        if (window._feedbackModalOpen) return;
         const job = dashboardNextWork(_dashboardRenderJobs);
         if (!job) return;
         _dashboardRenderJobs.delete(job.key);

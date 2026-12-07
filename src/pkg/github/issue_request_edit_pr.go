@@ -118,6 +118,13 @@ func editPRBodyDigest(body string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// EditPRBodyDigest is editPRBodyDigest for the relays outside this package
+// (the forge request relay, hivecommons/hive#22074), so a forge edit_pr audit
+// entry carries the same body digest a GitHub one does.
+func EditPRBodyDigest(body string) string {
+	return editPRBodyDigest(body)
+}
+
 // editPRRefusal reads the target PR and reports whether the edit_pr relay must
 // refuse it, and why, along with the PR's current body (for marker
 // preservation). A lookup failure is returned as err for the watcher's

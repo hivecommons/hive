@@ -2,6 +2,7 @@ package sessionprune
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -251,18 +252,18 @@ func TestPruneKeepsSessionWhenStatFails(t *testing.T) {
 	}
 }
 
-// TestPruneCountsFailedRemovals covers the RemoveAll failure path: a session
-// that is old enough to delete but cannot be deleted must be counted in Failed
-// and must not inflate Removed. Removed is what the wire logs as work done, so
-// counting an un-deleted directory there would report phantom progress while
-// the directory keeps consuming the PVC.
-func TestPruneCountsFailedRemovals(t *testing.T) {
+func TestPruneKeepsSessionsIntactWhenParentDeniesUnlink(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: permission bits do not deny removal")
 	}
 	root := t.TempDir()
-	old := time.Now().Add(-30 * 24 * time.Hour)
-	dir := mkSession(t, root, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", old, old)
+	now := time.Now()
+	old := now.Add(-30 * 24 * time.Hour)
+	var sessions []string
+	for i := 0; i < 5; i++ {
+		name := fmt.Sprintf("aaaaaaaa-bbbb-cccc-dddd-%012x", i)
+		sessions = append(sessions, mkSession(t, root, name, old, old))
+	}
 
 	// A read-only parent permits reading the entry but forbids unlinking it.
 	if err := os.Chmod(root, 0o500); err != nil {
@@ -270,18 +271,31 @@ func TestPruneCountsFailedRemovals(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
 
-	res, err := Prune(root, 7*24*time.Hour, time.Now(), quietLogger())
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	res, err := Prune(root, 7*24*time.Hour, now, logger)
 	if err != nil {
 		t.Fatalf("Prune returned error: %v", err)
 	}
-	if res.Failed != 1 {
-		t.Errorf("Failed = %d, want 1", res.Failed)
+	if res.Failed != len(sessions) || res.Removed != 0 {
+		t.Errorf("got %+v, want all sessions counted as failed", res)
 	}
-	if res.Removed != 0 {
-		t.Errorf("Removed = %d, want 0 — a failed removal must not count as removed", res.Removed)
+	log := buf.String()
+	if strings.Contains(log, "level=WARN") || strings.Count(log, "level=INFO") != 1 || !strings.Contains(log, "count=5") {
+		t.Errorf("expected one summary for five denied unlinks, got:\n%s", log)
 	}
-	if _, err := os.Lstat(dir); err != nil {
-		t.Errorf("session directory reported as present but is gone: %v", err)
+	for _, dir := range sessions {
+		if _, err := os.Stat(filepath.Join(dir, "events.jsonl")); err != nil {
+			t.Errorf("denied unlink must preserve session contents: %v", err)
+		}
+	}
+
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err = Prune(root, 7*24*time.Hour, now, logger)
+	if err != nil || res.Removed != len(sessions) || res.Failed != 0 {
+		t.Errorf("after restoring access: got %+v, %v; want all sessions pruned", res, err)
 	}
 }
 
@@ -294,17 +308,11 @@ func TestPruneWarnsOncePerPermissionDeniedPath(t *testing.T) {
 	root := t.TempDir()
 	old := time.Now().Add(-30 * 24 * time.Hour)
 	session := mkSession(t, root, "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee", old, old)
-	// Lock the session directory too: otherwise RemoveAll deletes its contents
-	// before the final unlink fails, which bumps the directory mtime and makes
-	// later passes skip it instead of failing again.
+	// The parent permits unlink, but removing the session contents fails.
 	if err := os.Chmod(session, 0o500); err != nil {
 		t.Fatalf("chmod session: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(session, 0o755) })
-	if err := os.Chmod(root, 0o500); err != nil {
-		t.Fatalf("chmod root: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
 
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))

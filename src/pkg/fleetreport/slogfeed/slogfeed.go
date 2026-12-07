@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -141,6 +141,14 @@ func (h *Handler) feed(r slog.Record) {
 	}
 	if contributorFetchTimeout(r) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+contributorFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
+	if forkSweepFetchTimeout(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+forkSweepFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
+	if sentinelListingTransportDrop(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"sentinel listing transport drop", r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	class := fleetreport.ClassUnclassifiedRepeated
@@ -527,6 +535,31 @@ func trajectoryReviewTimeout(r slog.Record) bool {
 	return timedOut
 }
 
+// prGateStatusPostFailedMessage is the WARN pkg/prgate logs when a commit
+// status write fails for a reason other than a 403 (src/pkg/prgate/gate.go).
+// Keep the two strings in sync.
+const prGateStatusPostFailedMessage = "pr-gate: status post failed"
+
+// prGateStatusPostTimeout reports whether r is that WARN caused by the GitHub
+// status write timing out. A failed post is not recorded as sent, so the next
+// gate pass writes the same verdict again; a slow GitHub API is transient, not
+// a hive defect (hivecommons/hive#22098). The WARN stays in local logs; other
+// post failures (422 on a stale head, 5xx bodies, auth) stay reportable.
+func prGateStatusPostTimeout(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != prGateStatusPostFailedMessage {
+		return false
+	}
+	timedOut := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "err" && a.Key != "error" {
+			return true
+		}
+		timedOut = isTimeoutText(a.Value.String())
+		return false
+	})
+	return timedOut
+}
+
 func isTimeoutText(text string) bool {
 	return strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
 }
@@ -718,6 +751,28 @@ func contributorFetchTimeout(r slog.Record) bool {
 	return reason == "fetch-pr" && isTimeoutText(err)
 }
 
+const forkSweepFetchTimeoutKey = "fork-pr sweep fetch timeout"
+
+// forkSweepFetchTimeout reports whether r is the fork-pr automation sweep
+// failing because a GitHub read (listing a repo's open PRs) timed out. The
+// sweep runs again on its next tick, so the timeout is a transient fetch
+// failure rather than an unclassified runtime error (hivecommons/hive#22068).
+// Any other sweep error stays unclassified.
+func forkSweepFetchTimeout(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "fork-pr automation sweep failed" {
+		return false
+	}
+	err := ""
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			err = a.Value.String()
+			return false
+		}
+		return true
+	})
+	return isTimeoutText(err)
+}
+
 // automergeMergeGuardSkip reports whether r is an automerge sweep lane
 // (queued, self-authored, trusted-author or contributor) declining to refresh
 // a PR's base while a merge to that destination is already in flight (reason
@@ -809,6 +864,30 @@ func checkRunsTransportDrop(r slog.Record) bool {
 			e := a.Value.String()
 			match = strings.Contains(e, "/check-runs") &&
 				(strings.HasSuffix(e, ": unexpected EOF") || strings.HasSuffix(e, ": EOF") || strings.HasSuffix(e, ": connection reset by peer"))
+			return false
+		}
+		return true
+	})
+	return match
+}
+
+// sentinelListingTransportDrop reports whether r is a sentinel "PR skipped"
+// record whose detail is the per-repo open-PR listing failing because the
+// connection to GitHub dropped mid-response (unexpected EOF, connection
+// reset). The sweep moves on to the next repository and lists this one again
+// next pass, so the blip is a transient GitHub fetch, not an unclassified
+// runtime error (hivecommons/hive#22125). Other skips stay reportable.
+func sentinelListingTransportDrop(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "sentinel sweep: PR skipped" {
+		return false
+	}
+	match := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "detail" {
+			d := a.Value.String()
+			match = strings.Contains(d, "listing open PRs for supersession sweep in ") &&
+				strings.Contains(d, `"https://api.github.com/repos/`) &&
+				(strings.HasSuffix(d, ": unexpected EOF") || strings.HasSuffix(d, ": EOF") || strings.HasSuffix(d, ": connection reset by peer"))
 			return false
 		}
 		return true

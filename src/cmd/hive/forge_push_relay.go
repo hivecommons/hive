@@ -46,11 +46,18 @@ import (
 //     (github.PushBranchConfigRefusal, hivecommons/hive#19959), and the push
 //     itself runs from a hive-owned GIT_DIR over the checkout's objects
 //     (github.PushBranchIsolatedGitDir), so it never reads that config.
-//   - review-requests serve record_verdict only (forge_review_relay.go,
-//     #20292); every other review event, and every merge-request, is NOT
-//     served on a forge-only hive yet. Each is answered with a reason and
-//     renamed .rejected, so the agent stops waiting instead of polling a
-//     queue no relay reads.
+//   - review-requests serve record_verdict and the events that post to the
+//     forge (forge_review_relay.go, #20292, #22074); resolve_thread, which
+//     reads GitHub thread nodes, is answered with a reason and renamed
+//     .rejected, so the agent stops waiting instead of polling a queue no
+//     relay reads.
+//   - merge-requests are served through the repo's forge.Merger with the
+//     GitHub merge relay's admission (#22074): the manager's merge authorizer
+//     bound to the target (agent, file UID, CanMerge, a pinned head SHA and
+//     the governor's merge-eligible list, bindMergeAuthz), the lane write
+//     allowlist, repoRefusal, and the human-merge-path refusal a non-GitHub
+//     repo cannot check. A repo with auto_merge.human_merge_paths configured
+//     is refused outright, as the GitHub client's forge merge path does.
 
 // forgePushRelayTier is the token tier a relayed push mints for. The push
 // authorizer has already required CanPush, which is the contributor tier's
@@ -67,13 +74,10 @@ const forgePushOutputLines = 3
 // checkout's git config) must not stall every queue.
 const forgePushExecTimeout = 5 * time.Minute
 
-// forgeRelayReviewUnsupported and forgeRelayMergeUnsupported are the reasons a
-// forge-only hive gives for the request kinds it does not serve: every review
-// event but record_verdict, and every merge.
-const (
-	forgeRelayReviewUnsupported = "review requests are not served on a forge-only hive yet; post the review text as a comment through the issue relay (kind \"comment\") instead"
-	forgeRelayMergeUnsupported  = "merge requests are not served on a forge-only hive yet; the forge's automerge sweep merges eligible pull requests, or a human merges them"
-)
+// forgeRelayThreadUnsupported is the reason a forge-only hive gives for the
+// one review event it does not serve: resolve_thread, whose guard reads
+// GitHub's review-thread nodes, which no forge adapter can.
+const forgeRelayThreadUnsupported = "thread resolution is not served on a forge-only hive: the relay cannot read the forge's review threads safely enough to resolve one; resolve it in the forge's web UI, or leave it for a human"
 
 // forgePushExec runs one git command for the push relay and returns its
 // combined output. Inherited forge and GitHub credentials are stripped from
@@ -446,9 +450,23 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 	r.logger.Info("forge request relay: branch pushed", "agent", req.Agent, "repo", repo, "branch", branch, "sha", sha, "force_with_lease", req.ForceWithLease)
 }
 
-// handleMergeRequest answers a merge request a forge-only hive does not
-// serve, so the agent stops waiting on it.
-func (r *forgeRequestRelay) handleMergeRequest(path string) {
+// withMergeRelay turns on the merge queue with authz, the manager's merge
+// authorizer bound to the target (bindMergeAuthz: agent, file UID, CanMerge,
+// a pinned head SHA and the merge-eligible list), and merge, the per-repo
+// forge merge router (forgeMergeSelector). A relay without them still
+// answers merge requests, and denies or rejects every one (fail closed).
+func (r *forgeRequestRelay) withMergeRelay(authz github.MergeRequestAuthorizer, merge github.ForgeMergeSelector) *forgeRequestRelay {
+	r.mergeAuthz = authz
+	r.mergeFor = merge
+	return r
+}
+
+// handleMergeRequest lands a merge request on the repo's forge with the
+// GitHub merge relay's admission (#22074). The irreversible-decision guard
+// and the forge's own refusals (not mergeable, head moved) are the last
+// lines of defence, as on the GitHub client's forge merge path
+// (handleForgeMergeRequest).
+func (r *forgeRequestRelay) handleMergeRequest(ctx context.Context, path string) {
 	var req github.MergeRequest
 	fail := func(msg string) {
 		writeRelayResult(path, github.MergeResponse{OK: false, Number: req.Number, Error: msg, At: r.stamp()})
@@ -456,7 +474,73 @@ func (r *forgeRequestRelay) handleMergeRequest(path string) {
 	if !r.readRequest(path, &req, fail) {
 		return
 	}
-	fail(forgeRelayMergeUnsupported)
-	r.settle(path, ".rejected", false)
-	r.logger.Warn("forge request relay: merge request REJECTED (not served on a forge-only hive)", "agent", req.Agent, "repo", req.Repo, "number", req.Number)
+	deny := func(reason string) {
+		fail("authorization denied: " + reason)
+		r.settle(path, ".denied", false)
+		r.logger.Warn("forge request relay: merge DENIED (policy)", "agent", req.Agent, "repo", req.Repo, "number", req.Number, "reason", reason)
+	}
+	reject := func(reason string) {
+		fail("merge rejected: " + reason)
+		r.settle(path, ".rejected", false)
+		r.logger.Warn("forge request relay: merge REJECTED", "agent", req.Agent, "repo", req.Repo, "number", req.Number, "reason", reason)
+	}
+	if r.mergeAuthz == nil {
+		deny("no authorizer configured (fail closed)")
+		return
+	}
+	if err := r.mergeAuthz(req.Agent, github.RequestFileOwnerUID(path), req.Repo, req.Number, req.ExpectSHA); err != nil {
+		deny(err.Error())
+		return
+	}
+	cfg := r.cfg()
+	// The lane write allowlist (#9587), as the GitHub merge relay applies it.
+	if !cfg.AgentMayWrite(req.Agent, github.WriteOpMergePR) {
+		deny(github.WriteAllowlistReason(req.Agent, github.WriteOpMergePR))
+		return
+	}
+	if reason := repoRefusal(cfg, req.Agent, req.Repo); reason != "" {
+		reject(reason)
+		return
+	}
+	// A repo whose merges need a human for some paths is refused outright:
+	// its changed files cannot be checked on a non-GitHub forge (fail
+	// closed), exactly as the GitHub client's forge merge path refuses it.
+	if repo := fullRepoName(strings.TrimSpace(req.Repo), cfg.Project.Org); len(cfg.AutoMerge.HumanMergePathsFor(repo)) > 0 {
+		deny(fmt.Sprintf("%s is set for %s but changed files cannot be checked on a non-GitHub forge (fail closed)", github.HumanMergePathsConfigKey, repo))
+		return
+	}
+	if r.mergeFor == nil {
+		reject("no forge merge resolver configured (fail closed)")
+		return
+	}
+	merge := r.mergeFor(req.Repo)
+	if merge == nil {
+		reject(fmt.Sprintf("repo %s is not on a forge this relay can merge through", req.Repo))
+		return
+	}
+	if err := github.CheckIrreversible(ctx, req.Repo, req.Number, true); err != nil {
+		fail(err.Error())
+		r.settle(path, "", true)
+		return
+	}
+	method := strings.TrimSpace(req.Method)
+	if method == "" {
+		method = "squash"
+	}
+	if err := merge(ctx, req.Repo, req.Number, method, req.ExpectSHA); err != nil {
+		fail(err.Error())
+		if isPermanentForgeRefusal(err) {
+			r.settle(path, ".rejected", false)
+			return
+		}
+		r.settle(path, "", true)
+		r.logger.Warn("forge request relay: merge failed, will retry", "agent", req.Agent, "repo", req.Repo, "number", req.Number, "error", err.Error())
+		return
+	}
+	writeRelayResult(path, github.MergeResponse{OK: true, Number: req.Number, SHA: req.ExpectSHA, At: r.stamp()})
+	r.settle(path, "", false)
+	if r.pushAudit != nil {
+		r.pushAudit(github.PRMergedByRelayAuditRecord(req.Agent, req.Repo, req.Number, method, req.ExpectSHA))
+	}
+	r.logger.Info("forge request relay: change request merged", "agent", req.Agent, "repo", req.Repo, "number", req.Number, "sha", req.ExpectSHA)
 }
