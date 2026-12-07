@@ -168,6 +168,9 @@ type FleetClanker struct {
 	// PrewalkState / AdvisorState are "enabled" or "disabled" when the relay
 	// said so explicitly, omitted when unknown (hivecommons/hive#21934), so
 	// Operations can show "advisor off" instead of a stale advisor.
+	// AdvisorState is also "used_earlier" when a relay that reports role
+	// states sent an advisor model with no state: used this run, off now
+	// (hivecommons/hive#21979). A relay predating #21934 reads "enabled".
 	// PrewalkPhase is where the CURRENT task is in the prewalk: "planning"
 	// or "executing" (after the handoff). Omitted with no task in hand: the
 	// running model of an idle relay is a selection, not work.

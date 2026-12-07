@@ -117,9 +117,16 @@ type ContributorConnection struct {
 	advisorModel  string
 	advisorEffort string
 	// advisorState is the advisor's explicit state (#21934): roleStateEnabled,
-	// roleStateDisabled, or "" when the relay never said.
+	// roleStateDisabled, roleStateUsedEarlier when a relay that reports role
+	// states sent a model with no state (#21979), or "" when the relay never said.
 	advisorState string
-	standby      map[string]StandbyConnectionState
+	// reportsRoleStates is set once any frame on this connection carried an
+	// explicit prewalk_state or advisor_state (#21934). Only such a relay
+	// leaves advisor_state out to mean "used earlier, off now" (#21979); a
+	// relay that predates #21934 never sends one, and its stateless advisor
+	// model still means enabled.
+	reportsRoleStates bool
+	standby           map[string]StandbyConnectionState
 	// standbyDeclared is set by ANY standby_declare on this connection,
 	// accepted or rejected, and cleared when standby_release leaves no lane
 	// recorded. A relay in standby mode never asks for ordinary work, even
@@ -1029,7 +1036,9 @@ type ActivityEntry struct {
 	AdvisorModel  string `json:"advisor_model,omitempty"`
 	AdvisorEffort string `json:"advisor_effort,omitempty"`
 	// AdvisorState is "disabled" when the relay explicitly reported the
-	// advisor off (hivecommons/hive#21934), "enabled" when on, else omitted.
+	// advisor off (hivecommons/hive#21934), "enabled" when on, "used_earlier"
+	// when a relay that reports role states sent the model with no state
+	// (#21979), else omitted.
 	AdvisorState string `json:"advisor_state,omitempty"`
 	Task         string `json:"task,omitempty"`
 	// Reason is the bounded, scrubbed failure reason carried ONLY by "failed"
@@ -1089,6 +1098,14 @@ type prewalkInfo struct {
 const (
 	roleStateEnabled  = "enabled"
 	roleStateDisabled = "disabled"
+	// roleStateUsedEarlier is hub-side only (hivecommons/hive#21979): a
+	// relay that reports role states (#21934) sent an advisor model with no
+	// advisor_state, which it does for an advisor that answered earlier in
+	// this run but is off now. The model stays for the run's attribution; the
+	// advisor is not shown as currently enabled. A relay that predates #21934
+	// never sends a state, so its stateless model stays enabled.
+	// normalizeRoleState never yields it.
+	roleStateUsedEarlier = "used_earlier"
 )
 
 // Prewalk phases of the task a connection holds (hivecommons/hive#21934).
@@ -1133,10 +1150,25 @@ func prewalkFromMessage(msg WSMessage) prewalkInfo {
 	return p
 }
 
-// advisorFromMessage is prewalkFromMessage for the advisor pair (#7760,
-// #21934): sanitized, an explicit "disabled" carries no model, and a model
-// with no state is enabled.
+// reportsRoleStates reports whether msg carries an explicit prewalk_state or
+// advisor_state (#21934), i.e. came from a relay that knows about them.
+func reportsRoleStates(msg WSMessage) bool {
+	return normalizeRoleState(msg.PrewalkState) != "" || normalizeRoleState(msg.AdvisorState) != ""
+}
+
+// advisorFromMessage is advisorFromReport for a single frame: the frame
+// itself says whether its relay reports role states.
 func advisorFromMessage(msg WSMessage) advisorInfo {
+	return advisorFromReport(msg, reportsRoleStates(msg))
+}
+
+// advisorFromReport is prewalkFromMessage for the advisor pair (#7760,
+// #21934): sanitized, an explicit "disabled" carries no model. A model with
+// no state from a relay that reports role states (roleStates) is used
+// earlier in the run but off now (#21979): that relay leaves advisor_state
+// out exactly when it cannot claim the advisor is still on. From a relay
+// that predates #21934 the same report is enabled, as it always meant.
+func advisorFromReport(msg WSMessage, roleStates bool) advisorInfo {
 	state := normalizeRoleState(msg.AdvisorState)
 	if state == roleStateDisabled {
 		return advisorInfo{State: roleStateDisabled}
@@ -1146,9 +1178,13 @@ func advisorFromMessage(msg WSMessage) advisorInfo {
 		Effort: sanitizeCapabilityField(sanitizeString(msg.AdvisorReasoningEffort)),
 		State:  state,
 	}
-	if a.Model == "" {
+	switch {
+	case a.Model == "":
 		a.Effort = ""
-	} else {
+	case a.State == roleStateEnabled:
+	case roleStates:
+		a.State = roleStateUsedEarlier
+	default:
 		a.State = roleStateEnabled
 	}
 	return a
@@ -1209,13 +1245,15 @@ func (c *ContributorConnection) applyPrewalkReport(pw prewalkInfo) {
 // applyAdvisorReport is applyPrewalkReport for the advisor (#7760, #21934).
 // An explicit off clears the connection's advisor AND the one remembered on
 // the profile, so a reconnect cannot bring back a stale advisor; a reported
-// model replaces both; an unknown report with no model changes nothing.
+// model replaces both, with the state advisorFromReport gave it (enabled, or
+// used earlier but off now: #21979); an unknown report with no model changes
+// nothing.
 func (c *ContributorConnection) applyAdvisorReport(adv advisorInfo) {
 	switch {
 	case adv.State == roleStateDisabled:
 		c.advisorModel, c.advisorEffort, c.advisorState = "", "", roleStateDisabled
 	case adv.Model != "":
-		c.advisorModel, c.advisorEffort, c.advisorState = adv.Model, adv.Effort, roleStateEnabled
+		c.advisorModel, c.advisorEffort, c.advisorState = adv.Model, adv.Effort, adv.State
 	case adv.State == roleStateEnabled:
 		c.advisorState = roleStateEnabled
 		return
@@ -3572,6 +3610,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		advisorModel:          advisorModel,
 		advisorEffort:         advisorEffort,
 		advisorState:          adv.State,
+		reportsRoleStates:     reportsRoleStates(msg),
 		prewalk:               prewalk,
 		role:                  requestedRole,
 		clientRole:            clientRole,
@@ -4929,7 +4968,13 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		// prewalk role. An explicit "disabled" clears a role; an unknown
 		// report with no model changes nothing, as before.
 		s.contributor.applyPrewalkReport(prewalkFromMessage(msg))
-		s.contributor.applyAdvisorReport(advisorFromMessage(msg))
+		// #21979: a relay that ever reported a role state on this
+		// connection keeps meaning "used earlier, off now" by a stateless
+		// advisor model, even on a frame that carries no state at all.
+		if reportsRoleStates(msg) {
+			s.contributor.reportsRoleStates = true
+		}
+		s.contributor.applyAdvisorReport(advisorFromReport(msg, s.contributor.reportsRoleStates))
 		phaseTaskID := ""
 		if s.contributor.currentTask != nil {
 			phaseTaskID = s.contributor.currentTask.TaskID

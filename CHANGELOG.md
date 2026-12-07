@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.96.2)
+
+### Fixed
+
+- **The relay reports an omp advisor that answered in the live session, even when the staged launch config had it off** ([#21975](https://github.com/hivecommons/hive/issues/21975)). The relay trusted the staged `advisor.enabled: false` over the session's own `__advisor.jsonl`, and read the sidecar's provider and model only at the top level, where current omp no longer writes them (they are nested under `message`). An advisor turned on mid-task therefore vanished from progress reports and Operations. Advisor turns in the current session now count as use, in both the current and the legacy sidecar shape; the advisor stays reported separately from the prewalk planner even when both are the same model; a configured advisor that never answered is still not reported as used; and an advisor turned off after it answered keeps its attribution without being claimed as on.
+
 ## 2026-12-07 (v6.96.1)
 
 ### Fixed
