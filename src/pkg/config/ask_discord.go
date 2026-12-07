@@ -26,7 +26,7 @@ const (
 	EnvAskDiscordChannelIDs = "HIVE_ASK_DISCORD_CHANNEL_IDS"
 	// EnvAskDiscordBotTokenFile overrides ask.discord.bot_token_file. It
 	// names a FILE; there is deliberately no env var that holds the token.
-	EnvAskDiscordBotTokenFile = "HIVE_ASK_DISCORD_BOT_TOKEN_FILE"
+	EnvAskDiscordBotTokenFile = "HIVE_ASK_DISCORD_BOT_TOKEN_FILE" // #nosec G101 -- the env var name, not a credential
 	// EnvAskDiscordEscalationChannelID overrides
 	// ask.discord.escalation_channel_id.
 	EnvAskDiscordEscalationChannelID = "HIVE_ASK_DISCORD_ESCALATION_CHANNEL_ID"
