@@ -272,7 +272,7 @@ func reviewQuestionUnresolvedFindings(agg review.Aggregate) bool {
 // is due and none is running; it reports whether it started one.
 // UpdateStatusIfFresh calls it on every published snapshot.
 func (s *Server) maybeAutoDecideReviewQuestions(status *StatusPayload, now time.Time) bool {
-	if s == nil || s.deps == nil || status == nil || !s.reviewQuestionAutodecideEnabled() {
+	if s == nil || s.deps == nil || status == nil || !s.reviewQuestionAutodecideEnabled() && !s.requiresHumanDefaultApproveEnabled() {
 		return false
 	}
 	if s.deps.GHClient == nil || s.deps.GHClient.GoGitHub() == nil {
@@ -305,13 +305,23 @@ func (s *Server) maybeAutoDecideReviewQuestions(status *StatusPayload, now time.
 // autoDecideReviewQuestions runs one sweep synchronously.
 func (s *Server) autoDecideReviewQuestions(ctx context.Context, status *StatusPayload, now time.Time) int {
 	items := s.buildStageTracker(status, s.stageStoreOrShared(), now).Items
-	cands := reviewQuestionCandidates(items, stageTrackerRepoQualifier(status))
-	if len(cands) == 0 {
+	qualify := stageTrackerRepoQualifier(status)
+	var cands []reviewQuestionCandidate
+	if s.reviewQuestionAutodecideEnabled() {
+		cands = reviewQuestionCandidates(items, qualify)
+	}
+	var rhCands []requiresHumanCandidate
+	if s.requiresHumanDefaultApproveEnabled() {
+		rhCands = requiresHumanCandidates(items, qualify)
+	}
+	if len(cands) == 0 && len(rhCands) == 0 {
 		return 0
 	}
 	var lookup func(string, int, string, bool) (review.Aggregate, bool)
+	var atHead func(string, int, string) (review.Aggregate, bool)
 	if art, err := review.LoadArtifact(""); err == nil {
 		lookup = stageTrackerDecisionVerdictLookup(&art)
+		atHead = stageTrackerVerdictLookup(&art)
 	}
 	started := 0
 	for _, c := range cands {
@@ -325,6 +335,10 @@ func (s *Server) autoDecideReviewQuestions(ctx context.Context, status *StatusPa
 			started++
 		}
 	}
+	// Verified requires_human heads (hivecommons/hive#22003) share the
+	// sweep's budget and once-per-head ledger; they run after the
+	// reviewer-question pass so a head that pass decided is not decided twice.
+	started += s.autoApproveRequiresHuman(ctx, rhCands, atHead, now, reviewQuestionAutodecideMaxPerSweep-started)
 	return started
 }
 
@@ -352,30 +366,13 @@ func (s *Server) autoDecideReviewQuestion(ctx context.Context, c reviewQuestionC
 		s.reviewQuestionLogger().Debug("reviewer question kept for a person", "repo", c.Repo, "pr", c.Number, "head", c.Head, "class", string(class), "reason", reason)
 		return false
 	}
-	hiveID := s.delegateHiveID()
-	marker := reviewQuestionAutodecideMarker{Head: c.Head, At: now, Class: string(class), Reason: reason}
-	if err := s.reviewQuestionAuto.mark(c.Repo, c.Number, marker); err != nil {
-		s.reviewQuestionLogger().Warn("reviewer question auto-decide ledger write failed", "path", s.reviewQuestionAuto.filePath(), "error", err)
-	}
-	key := delegatedJobKey(c.Repo, c.Number)
-	job := &delegatedDecisionJob{
-		ID: key + "@" + strconv.FormatInt(now.UnixNano(), 36), Repo: c.Repo, Number: c.Number, Type: "pr",
-		Status: delegatedJobStatusRunning, Requester: hiveID, StartedAt: now, Marker: delegatedecision.Marker(hiveID),
-	}
-	if _, ok := s.delegatedJobs.start(key, job, now); !ok {
+	done, ran := s.runAutoDelegate(ctx, autoDelegateRun{
+		Repo: c.Repo, Number: c.Number, Head: c.Head, Reason: c.Reason, Caption: c.Caption,
+		Class: string(class), Why: reason,
+	}, now)
+	if !ran {
 		return false
 	}
-	s.delegatedJobs.plans.forget(c.Repo, c.Number)
-	if err := s.operatorActions().Record(c.Repo, c.Number, OperatorAction{
-		Action: operatorActionLetHiveDecide, Actor: hiveID, At: now, Outcome: operatorActionOutcomePending,
-		HeadSHA: c.Head, Stage: trackerNumberNeedsDecision, Note: "auto: " + reason,
-	}); err != nil {
-		s.reviewQuestionLogger().Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
-	}
-	s.runDelegatedDecision(ctx, key, c.Repo, c.Number, "pr", hiveID, false, delegatedDecisionRequest{
-		Type: "pr", Reason: c.Reason, Caption: c.Caption, Head: c.Head,
-	})
-	done, _ := s.delegatedJobs.get(key)
 	verdict, rule := "", ""
 	if done.Decision != nil {
 		verdict, rule = string(done.Decision.Verdict), done.Decision.Rule
@@ -392,6 +389,50 @@ func (s *Server) autoDecideReviewQuestion(ctx context.Context, c reviewQuestionC
 		"verdict", verdict, "rule", rule, "status", done.Status, "error", done.Error, "follow_up", followUp)
 	s.invalidateStageTrackerCache()
 	return true
+}
+
+// autoDelegateRun is one hive-requested delegated decision on a PR head.
+type autoDelegateRun struct {
+	Repo    string
+	Number  int
+	Head    string
+	Reason  string
+	Caption string
+	// Class and Why are the marker's class and the audit note.
+	Class string
+	Why   string
+}
+
+// runAutoDelegate marks the head in the once-per-head ledger, records the
+// Let-hive-decide operator action (the lane log's audit trail) and runs the
+// delegated decision with the hive as requester. It reports false when a
+// decision on the item is already running.
+func (s *Server) runAutoDelegate(ctx context.Context, r autoDelegateRun, now time.Time) (delegatedDecisionJob, bool) {
+	hiveID := s.delegateHiveID()
+	marker := reviewQuestionAutodecideMarker{Head: r.Head, At: now, Class: r.Class, Reason: r.Why}
+	if err := s.reviewQuestionAuto.mark(r.Repo, r.Number, marker); err != nil {
+		s.reviewQuestionLogger().Warn("reviewer question auto-decide ledger write failed", "path", s.reviewQuestionAuto.filePath(), "error", err)
+	}
+	key := delegatedJobKey(r.Repo, r.Number)
+	job := &delegatedDecisionJob{
+		ID: key + "@" + strconv.FormatInt(now.UnixNano(), 36), Repo: r.Repo, Number: r.Number, Type: "pr",
+		Status: delegatedJobStatusRunning, Requester: hiveID, StartedAt: now, Marker: delegatedecision.Marker(hiveID),
+	}
+	if _, ok := s.delegatedJobs.start(key, job, now); !ok {
+		return delegatedDecisionJob{}, false
+	}
+	s.delegatedJobs.plans.forget(r.Repo, r.Number)
+	if err := s.operatorActions().Record(r.Repo, r.Number, OperatorAction{
+		Action: operatorActionLetHiveDecide, Actor: hiveID, At: now, Outcome: operatorActionOutcomePending,
+		HeadSHA: r.Head, Stage: trackerNumberNeedsDecision, Note: "auto: " + r.Why,
+	}); err != nil {
+		s.reviewQuestionLogger().Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
+	}
+	s.runDelegatedDecision(ctx, key, r.Repo, r.Number, "pr", hiveID, false, delegatedDecisionRequest{
+		Type: "pr", Reason: r.Reason, Caption: r.Caption, Head: r.Head,
+	})
+	done, _ := s.delegatedJobs.get(key)
+	return done, true
 }
 
 // reviewQuestionPRFacts reads what the classifier needs from GitHub: whether

@@ -1,0 +1,1 @@
+- The contributor relay keeps at most one fix worker per PR: a new fix-pr task for a PR whose fix is still running now waits for that worker instead of starting a second session or preempting unrelated primary work (#22146).
