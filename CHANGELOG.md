@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.466.4)
+
+### Fixed
+
+- `just contribute-hive` now removes the contributor image a pull replaced, instead of leaving an untagged multi-GB image behind on every relaunch. The removal runs only after a successful pull, never forces (an image still used by a container is kept), goes through the Hive podman cleanup guard on podman, and never blocks a launch ([#21924](https://github.com/hivecommons/hive/issues/21924)).
+
 ## 2026-12-07 (v5.466.3)
 
 ### Fixed
