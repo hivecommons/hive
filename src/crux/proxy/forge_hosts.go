@@ -2,11 +2,11 @@ package proxy
 
 import "sync"
 
-// forgeHosts are the hosts of the non-GitHub forges (Forgejo) the hive's
-// repos live on. The proxy terminates TLS for them so the mode rules and the
-// Gitea/Forgejo hard denies (rules_deny.go) apply to an agent's direct API
-// calls instead of the traffic passing through an opaque tunnel
-// (hivecommons/hive#19494).
+// forgeHosts are the hosts of the non-GitHub forges (Gitea and Forgejo) the
+// hive's repos live on. The proxy terminates TLS for them so the mode rules
+// and the Gitea/Forgejo hard denies (rules_deny.go) apply to an agent's direct
+// API calls instead of the traffic passing through an opaque tunnel
+// (hivecommons/hive#19494, #22079).
 //
 // A forge host is deliberately NOT a GitHub host: injectsGitHubAuthForHost
 // and the #1861 placeholder rewrite stay GitHub-only, so the proxy never

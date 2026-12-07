@@ -11,7 +11,9 @@
 > and read reviews and CI through the hive's relays, and the automerge sweep
 > merges; see
 > [Forgejo](integrations/forgejo.md). **Gitea** can file issues, open pull
-> requests and merge through its adapter, but agents cannot clone or push.
+> requests and merge through its adapter, and sandbox Job kicks clone and push
+> there, but a pod-run agent has no clone relay and there are no review or CI
+> reads.
 > **GitLab** can list, comment, label, hold and merge, but cannot file issues or
 > open merge requests. On all three, agents still run through the `gh` CLI
 > wrapper, and the stage engine, advisory report and merge gate are
@@ -37,7 +39,7 @@ this page is the difference.
 | GitHub.com | Yes | Yes | Yes | Yes | Yes | Yes |
 | GitHub Enterprise | Yes | Yes | Yes | Yes | Yes | Yes |
 | GitLab (SaaS or self-managed) | **No**: no clone or push, and agents' requests are refused | Work discovery only | Governor writes only | **Not implemented** | Adapter, used by a mixed hive's merge relay | **No** |
-| Gitea | **No**: no clone or push | Work discovery only | Governor writes; agents' requests on a forge-only hive | Yes, on a forge-only hive | Adapter, used by a mixed hive's merge relay | **No** |
+| Gitea | **Partial**: sandbox Job kicks and dashboard Sessions clone and push; no clone relay for pod-run agents | Work discovery only | Governor writes; agents' requests on a forge-only hive | Yes, on a forge-only hive | Adapter, used by a mixed hive's merge relay | **No** |
 | Forgejo | **Partial**, on a forge-only hive: clone, push, open pull requests, read reviews and CI | Yes | Governor writes; agents' requests on a forge-only hive | Yes, on a forge-only hive | Yes: the automerge sweep and a mixed hive's merge relay | **No** |
 
 Every non-GitHub operation in the table runs through a `pkg/forge` adapter,
@@ -58,8 +60,11 @@ other. Forgejo adds its own reads, sweeps, git credentials and relays on top of
 that client, which is why it is further along than Gitea.
 
 **A hive cannot yet run the full loop on GitLab, Gitea, or Forgejo.** On GitLab
-and Gitea no configuration makes agents work, because they cannot clone or
-push. On a forge-only Forgejo hive, the hive finds work and agents clone, push
+no configuration makes agents work, because they cannot clone or push. On a
+forge-only Gitea hive, sandbox Job kicks clone, push and open pull requests,
+but a pod-run agent has no clone relay and there are no review or CI reads
+([#22079](https://github.com/hivecommons/hive/issues/22079)). On a forge-only
+Forgejo hive, the hive finds work and agents clone, push
 and open pull requests, within the gaps listed on
 [Forgejo](integrations/forgejo.md).
 
@@ -90,9 +95,9 @@ So the write path that matters — open an issue, push a branch, open a PR, merg
 it — is GitHub-shaped end to end. On a forge-only hive the same request files
 are consumed by forge relays instead of the GitHub ones, and they reach only as
 far as each adapter does: Forgejo serves clone, push, `hive-open-pr`, issue,
-comment and label requests and `hive-gh` reads; Gitea serves the issue,
-comment, label and `hive-open-pr` requests, but not clone or push, so an agent
-has no branch of its own to open a pull request from; GitLab serves none.
+comment and label requests and `hive-gh` reads; Gitea serves the push,
+issue, comment, label and `hive-open-pr` requests, but not clone requests or
+`hive-gh` reads; GitLab serves none.
 Agents still run the same `gh`-shaped tools on every forge, and making that path
 forge-neutral is
 [#22085](https://github.com/hivecommons/hive/issues/22085).
@@ -254,6 +259,29 @@ project:
       forge: gitea
       forge_url: https://codeberg.org
 ```
+
+### Gitea git credentials: one shared access token
+
+A sandbox Job kick, a dashboard Session and a forge-only hive's push relay
+clone from and push to a Gitea repo's own host: its `forge_url`, or
+`gitea.gitea_url`, which must agree with it
+([#22079](https://github.com/hivecommons/hive/issues/22079)). The URL must use
+https, except for a loopback host. Git sends the `gitea.token_env` (or
+`gitea.token_file`) access token only to that host. The token is sent as an
+HTTP Basic credential scoped to the remote URL. Gitea reads the password as
+the token and ignores the user name.
+
+Gitea has no counterpart to Forgejo's authorized integrations, so there is no
+short-lived token per tier. Every tier uses that one token, the read-only
+advisor and shared-uid-read tiers included, and the hive needs it to have
+write access to push. The read-only tiers can therefore push with it. Hive
+logs a warning at boot while any repo is on Gitea, and no setting clears it.
+Limit what the token can reach instead. Create it for a dedicated Gitea user
+that is a collaborator on the hive's repositories only, because a Gitea access
+token cannot be limited to chosen repositories itself.
+
+The clone relay a pod-run agent uses (`hive-clone`) serves Forgejo repos only
+for now, and the `hive-gh` read relay does not serve Gitea repos yet.
 
 ### Forgejo git credentials: one short-lived token per tier
 
@@ -920,13 +948,14 @@ supported deployment. A hive on Forgejo can use short-lived JWTs instead; see
 
 One further caveat if you do: Hive's egress proxy enforces ACMM policy only on
 hosts registered for mode enforcement, which today are GitHub hosts, the Linear
-API, and the hosts of configured Forgejo repositories (`forgejo.forgejo_url` and
-each Forgejo `repo_policies[].forge_url`), where the Forgejo hard denies apply
-too. A GitLab or Gitea host is not among them, so its traffic is tunneled
-without request-level ACMM enforcement
-([#22087](https://github.com/hivecommons/hive/issues/22087)). An advisory-tier hive would not
-have its writes to such a host gated the way it would on GitHub — another reason
-this path is not deployment-ready.
+API, and the hosts of configured Gitea and Forgejo repositories
+(`gitea.gitea_url`, `forgejo.forgejo_url` and each Gitea or Forgejo
+`repo_policies[].forge_url`), where the Gitea/Forgejo hard denies apply too
+([#22079](https://github.com/hivecommons/hive/issues/22079)). A GitLab host is
+not among them, so its traffic is tunneled without request-level ACMM
+enforcement ([#22087](https://github.com/hivecommons/hive/issues/22087)). An
+advisory-tier hive would not have its writes to such a host gated the way it
+would on GitHub — another reason this path is not deployment-ready.
 
 ## What full support would require
 
@@ -941,8 +970,9 @@ links to its tracker under [#22066](https://github.com/hivecommons/hive/issues/2
 2. The rest of the request relay on a forge-only hive: claim, close, PR-edit,
    review-posting and merge requests
    ([#22074](https://github.com/hivecommons/hive/issues/22074)).
-3. Parity with Forgejo on the other forges: git clone and push, reads, sweeps,
-   credentials and proxy registration on Gitea
+3. Parity with Forgejo on the other forges: reads, sweeps, and the clone and
+   read relays on Gitea, which already clones, pushes and is registered with
+   the egress proxy
    ([#22079](https://github.com/hivecommons/hive/issues/22079)); create seams on
    GitLab ([#22081](https://github.com/hivecommons/hive/issues/22081)), then clone,
    push, review and pipeline reads and sweeps
@@ -955,11 +985,12 @@ links to its tracker under [#22066](https://github.com/hivecommons/hive/issues/2
 6. Credential plumbing for token-based forges alongside the GitHub App minting
    machinery, including per-tier scoping. Forgejo mints a short-lived token per
    tier for git and one for REST; GitLab and Gitea use one access token for
-   everything.
+   everything, Gitea git on every tier included (see
+   [Gitea git credentials](#gitea-git-credentials-one-shared-access-token)).
 7. Webhook receivers and dashboard login providers for the non-GitHub forges,
-   and egress-proxy registration for GitLab and Gitea hosts
-   ([#22087](https://github.com/hivecommons/hive/issues/22087) for GitLab and
-   Gitea).
+   and egress-proxy registration for GitLab hosts
+   ([#22087](https://github.com/hivecommons/hive/issues/22087)). Gitea and
+   Forgejo hosts are registered.
 8. Nightly workflows against real instances: the full governor loop on Forgejo
    ([#22078](https://github.com/hivecommons/hive/issues/22078)), and smoke workflows for
    Gitea

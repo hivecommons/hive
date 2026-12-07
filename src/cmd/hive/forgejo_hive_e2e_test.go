@@ -215,7 +215,7 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 	review.LegacyReviewDispatchStatePath = filepath.Join(t.TempDir(), review.ReviewDispatchStateFile)
 	t.Cleanup(func() { review.LegacyReviewDispatchStatePath = prevLegacy })
 
-	proxy.SetForgeHosts(forgejoHosts(cfg))
+	proxy.SetForgeHosts(forgeRemoteHosts(cfg))
 	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
 
 	uid := os.Getuid()
