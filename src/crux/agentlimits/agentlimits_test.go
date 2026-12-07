@@ -2,8 +2,10 @@ package agentlimits
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -122,6 +124,8 @@ func TestDefault(t *testing.T) {
 		// The reported host: 16 GiB, 10 vCPUs, a handful of agents.
 		{Host{16 << 30, 10}, 5, 4 << 30, 5},
 		{Host{16 << 30, 10}, 1, 12 << 30, 5},
+		// An unknown fleet size (0) is sized as a single agent.
+		{Host{16 << 30, 10}, 0, 12 << 30, 5},
 		{Host{4 << 30, 1}, 8, MinMemoryMax, 1},
 	}
 	for _, tc := range cases {
@@ -157,7 +161,7 @@ func TestResolveOverrides(t *testing.T) {
 }
 
 func TestParseBytes(t *testing.T) {
-	for in, want := range map[string]int64{"1024": 1024, "512M": 512 << 20, "2g": 2 << 30, "1.5GiB": 3 << 29, "4GB": 4 << 30, "max": 0} {
+	for in, want := range map[string]int64{"1024": 1024, "512M": 512 << 20, "2g": 2 << 30, "1.5GiB": 3 << 29, "4GB": 4 << 30, "64K": 64 << 10, "1T": 1 << 40, "max": 0} {
 		if got, err := ParseBytes(in); err != nil || got != want {
 			t.Errorf("ParseBytes(%q) = %d, %v; want %d", in, got, err, want)
 		}
@@ -165,6 +169,88 @@ func TestParseBytes(t *testing.T) {
 	for _, in := range []string{"", "G", "-1G", "abc"} {
 		if _, err := ParseBytes(in); err == nil {
 			t.Errorf("ParseBytes(%q) succeeded", in)
+		}
+	}
+}
+
+func TestProbeSizesTheHostFromHivesCgroup(t *testing.T) {
+	cpus := float64(runtime.NumCPU())
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, root, proc string)
+		mem   int64
+		cpus  float64
+	}{
+		{"container limits win over host RAM", func(t *testing.T, root, proc string) {
+			// hive already moved itself into its leaf: the limits are on the parent.
+			write(t, filepath.Join(proc, "self", "cgroup"), "0::/pod/"+LeafName+"\n")
+			write(t, filepath.Join(root, "pod", "memory.max"), "8589934592\n")
+			write(t, filepath.Join(root, "pod", "cpu.max"), "150000 100000\n")
+			write(t, filepath.Join(proc, "meminfo"), "MemTotal:       16777216 kB\n")
+		}, 8 << 30, math.Min(1.5, cpus)},
+		{"unlimited cgroup falls back to MemTotal and the CPU count", func(t *testing.T, root, proc string) {
+			write(t, filepath.Join(proc, "self", "cgroup"), "0::/\n")
+			write(t, filepath.Join(root, "memory.max"), "max\n")
+			write(t, filepath.Join(root, "cpu.max"), "max 100000\n")
+			write(t, filepath.Join(proc, "meminfo"), "MemFree:         1024 kB\nMemTotal:       16777216 kB\n")
+		}, 16 << 30, cpus},
+		{"cgroup v1 and no MemTotal", func(t *testing.T, _, proc string) {
+			write(t, filepath.Join(proc, "self", "cgroup"), "4:memory:/\n")
+			write(t, filepath.Join(proc, "meminfo"), "MemFree:         1024 kB\n")
+		}, 0, cpus},
+		{"nothing readable", func(*testing.T, string, string) {}, 0, cpus},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, proc := t.TempDir(), t.TempDir()
+			tc.setup(t, root, proc)
+			if h := (&Controller{Root: root, Proc: proc}).Probe(); h.MemoryBytes != tc.mem || h.CPUs != tc.cpus {
+				t.Fatalf("Probe() = %+v, want memory %d cpus %v", h, tc.mem, tc.cpus)
+			}
+		})
+	}
+}
+
+func TestCPUMax(t *testing.T) {
+	for cpus, want := range map[float64]string{0: "max 100000", 2.5: "250000 100000", 0.001: "1000 100000"} {
+		if got := (Limits{CPUs: cpus}).CPUMax(); got != want {
+			t.Errorf("Limits{CPUs: %v}.CPUMax() = %q, want %q", cpus, got, want)
+		}
+	}
+}
+
+// An agent name is a path component under hive's cgroup: it must not be able
+// to climb out of it. With memory set to "max" only the CPU limit applies.
+func TestConfineKeepsAgentCgroupsUnderHive(t *testing.T) {
+	c, root := fakeHost(t)
+	cgroupDir(t, filepath.Join(root, AgentPrefix+"______evil"))
+	dir, err := c.Confine("../../evil", []int{20}, Limits{CPUs: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(dir) != root {
+		t.Fatalf("agent cgroup %s escaped %s", dir, root)
+	}
+	if got := read(t, filepath.Join(dir, "memory.max")); got != "max" {
+		t.Fatalf("memory.max = %q, want max", got)
+	}
+	if got := read(t, filepath.Join(dir, "cpu.max")); got != "200000 100000" {
+		t.Fatalf("cpu.max = %q", got)
+	}
+	if got := sanitize(""); got != "_" {
+		t.Fatalf("sanitize(\"\") = %q, want _", got)
+	}
+}
+
+func TestParsePPID(t *testing.T) {
+	for stat, want := range map[string]int{"12 (bash) S 1 12 12": 1, "13 (a) b) S 7 1 1": 7} {
+		if got, ok := parsePPID(stat); !ok || got != want {
+			t.Errorf("parsePPID(%q) = %d, %v; want %d", stat, got, ok, want)
+		}
+	}
+	for _, stat := range []string{"garbage", "12 (bash) S"} {
+		if _, ok := parsePPID(stat); ok {
+			t.Errorf("parsePPID(%q) parsed a malformed stat", stat)
 		}
 	}
 }
