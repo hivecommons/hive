@@ -765,3 +765,156 @@ func TestSupersedesSameRepoPR(t *testing.T) {
 		}
 	}
 }
+
+// TestPRRedSince covers how the supersede exemption dates a PR's red head:
+// failing check runs across pages, failing commit statuses (created_at, or
+// updated_at when created_at is missing), and the reads that leave the PR
+// not red.
+func TestPRRedSince(t *testing.T) {
+	ago := func(d time.Duration) string { return time.Now().Add(-d).UTC().Format(time.RFC3339) }
+	run := func(id int, name, conclusion string, d time.Duration) map[string]any {
+		return map[string]any{"id": id, "name": name, "status": "completed", "conclusion": conclusion,
+			"head_sha": "sha8", "app": map[string]any{"id": 1}, "completed_at": ago(d)}
+	}
+	tests := []struct {
+		name      string
+		sha       string
+		page1     []map[string]any
+		page2     []map[string]any
+		statuses  []map[string]any
+		runsFail  bool
+		wantOK    bool
+		wantAtMin time.Duration
+	}{
+		{name: "no head sha", sha: "", wantOK: false},
+		{name: "check runs unreadable", sha: "sha8", runsFail: true, wantOK: false},
+		{name: "green only", sha: "sha8", page1: []map[string]any{run(1, "build", "success", 30*time.Hour)}, wantOK: false},
+		{name: "unnamed red run ignored", sha: "sha8", page1: []map[string]any{run(1, "", "failure", 30*time.Hour)}, wantOK: false},
+		{
+			name: "red run on second page", sha: "sha8",
+			page1:  []map[string]any{run(1, "build", "success", 30*time.Hour)},
+			page2:  []map[string]any{run(2, "test", "failure", 30*time.Hour)},
+			wantOK: true, wantAtMin: 29 * time.Hour,
+		},
+		{
+			name: "failing status dated by created_at", sha: "sha8",
+			statuses: []map[string]any{{"state": "failure", "context": "ci", "created_at": ago(40 * time.Hour)}},
+			wantOK:   true, wantAtMin: 39 * time.Hour,
+		},
+		{
+			name: "erroring status dated by updated_at", sha: "sha8",
+			statuses: []map[string]any{{"state": "error", "context": "ci", "updated_at": ago(26 * time.Hour)}},
+			wantOK:   true, wantAtMin: 25 * time.Hour,
+		},
+		{
+			name: "earliest of run and status wins", sha: "sha8",
+			page1:    []map[string]any{run(1, "build", "failure", 2*time.Hour)},
+			statuses: []map[string]any{{"state": "failure", "context": "ci", "created_at": ago(50 * time.Hour)}, {"state": "success", "context": "ok"}},
+			wantOK:   true, wantAtMin: 49 * time.Hour,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var srvURL string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/check-runs"):
+					if tt.runsFail {
+						w.WriteHeader(http.StatusInternalServerError)
+						_, _ = io.WriteString(w, `{"message":"injected"}`)
+						return
+					}
+					runs := tt.page1
+					if r.URL.Query().Get("page") == "2" {
+						runs = tt.page2
+					} else if tt.page2 != nil {
+						w.Header().Set("Link", fmt.Sprintf(`<%s%s?page=2>; rel="next"`, srvURL, r.URL.Path))
+					}
+					if runs == nil {
+						runs = []map[string]any{}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
+				case strings.HasSuffix(r.URL.Path, "/status"):
+					sts := tt.statuses
+					if sts == nil {
+						sts = []map[string]any{}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"state": "failure", "sha": tt.sha, "statuses": sts})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			srvURL = srv.URL
+			c := NewClientForTest(srv.URL, "o", nil, prTestLogger())
+			pr := &gh.PullRequest{Number: gh.Ptr(8), Head: &gh.PullRequestBranch{SHA: gh.Ptr(tt.sha)}}
+			since, ok := c.prRedSince(context.Background(), "o", "r", pr)
+			if ok != tt.wantOK {
+				t.Fatalf("ok = %v, want %v (since %v)", ok, tt.wantOK, since)
+			}
+			if tt.wantOK && time.Since(since) < tt.wantAtMin {
+				t.Errorf("red since %v ago, want at least %v", time.Since(since), tt.wantAtMin)
+			}
+		})
+	}
+}
+
+// TestSupersedeExemptRefusals covers the claims the exemption rejects before
+// reading any CI: no PR, a human author, a held label, the policy switched
+// off, and a non-positive PR number.
+func TestSupersedeExemptRefusals(t *testing.T) {
+	bot := &gh.User{Login: gh.Ptr("dependabot[bot]")}
+	tests := []struct {
+		name     string
+		pr       *gh.PullRequest
+		disabled bool
+	}{
+		{name: "nil PR", pr: nil},
+		{name: "human author", pr: &gh.PullRequest{Number: gh.Ptr(8), User: &gh.User{Login: gh.Ptr("alice")}}},
+		{name: "do-not-merge label", pr: &gh.PullRequest{Number: gh.Ptr(8), User: bot, Labels: []*gh.Label{{Name: gh.Ptr("do-not-merge")}}}},
+		{name: "policy disabled", pr: &gh.PullRequest{Number: gh.Ptr(8), User: bot}, disabled: true},
+		{name: "zero number", pr: &gh.PullRequest{Number: gh.Ptr(0), User: bot}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := &guardServer{open: []guardPR{{Number: 8, User: "dependabot[bot]", MergeableState: "dirty"}}}
+			srv := g.start(t)
+			c := NewClientForTest(srv.URL, "o", nil, prTestLogger())
+			if tt.disabled {
+				c.SetSupersededAutoClosePolicy(func(string) (bool, int) { return false, 0 })
+			}
+			if c.supersedeExempt(context.Background(), "o", "r", tt.pr, "Supersedes #8\nSupersedes #0", true) {
+				t.Errorf("supersedeExempt = true, want false")
+			}
+		})
+	}
+}
+
+// TestCloseSupersededAtCreateFailures covers the best-effort close: a notice
+// or label that cannot be written leaves the superseded PR open.
+func TestCloseSupersededAtCreateFailures(t *testing.T) {
+	tests := []struct {
+		name         string
+		failPath     string
+		wantComments int
+	}{
+		{name: "notice fails", failPath: "/issues/8/comments", wantComments: 0},
+		{name: "label fails", failPath: "/issues/8/labels", wantComments: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := &guardServer{failPath: tt.failPath, failStatus: http.StatusInternalServerError, failMethod: "POST"}
+			srv := g.start(t)
+			c := NewClientForTest(srv.URL, "o", nil, prTestLogger())
+			c.closeSupersededAtCreate(context.Background(), "o", "r", &gh.PullRequest{Number: gh.Ptr(99)},
+				[]*gh.PullRequest{{Number: gh.Ptr(8)}})
+			if len(g.closedPRs) != 0 {
+				t.Errorf("closed PRs %v, want none", g.closedPRs)
+			}
+			if g.comments != tt.wantComments {
+				t.Errorf("posted %d comments, want %d", g.comments, tt.wantComments)
+			}
+		})
+	}
+}
