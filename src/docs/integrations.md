@@ -70,21 +70,24 @@ The governor reads work through one provider contract. The adapters live in
 
 ## Forges
 
-GitHub.com and GitHub Enterprise are fully supported. GitLab, Gitea and
-Forgejo are partial: a hive with every repository on one of them boots
-without GitHub credentials and finds work through the adapters in
-`src/pkg/forge/`, with gaps that differ per forge. Agents still reach their
-forge through the `gh` CLI wrapper, and the stage engine, advisory report and
-merge gate are GitHub-only. See [Forges](integrations/forges.md) for the
-supported-operations matrix and the gaps. Forgejo has its own page:
-[Forgejo](integrations/forgejo.md).
+GitHub.com and GitHub Enterprise are the only forges a hive can fully run
+against. A hive whose repositories are all on GitLab, Gitea or Forgejo boots
+without GitHub credentials and finds its work through the adapters in
+`src/pkg/forge/`, and a mixed hive lists each non-GitHub repository through its
+own forge. How much of the rest of the loop works differs per forge: Forgejo is
+furthest along, then Gitea, then GitLab. On every one of them agents still
+reach the forge through the `gh` CLI wrapper, and the stage engine, advisory
+report and merge gate are GitHub-only. See [Forges](integrations/forges.md)
+for the supported-operations matrix and the gaps. Forgejo has its own page:
+[Forgejo](integrations/forgejo.md). The remaining work is tracked in
+[#22066](https://github.com/hivecommons/hive/issues/22066).
 
 <table>
 <tr><th>Logo</th><th>Integration</th><th>Status</th><th>Docs</th></tr>
 <tr><td><img src="assets/logos/github.svg" height="40" alt="GitHub logo"></td><td>GitHub.com and GitHub Enterprise</td><td>Supported</td><td><a href="github-app-setup.md">github-app-setup.md</a></td></tr>
-<tr><td><img src="assets/logos/gitlab.svg" height="40" alt="GitLab logo"></td><td>GitLab (SaaS or self-managed)</td><td>Partial: work discovery, comments, labels, hold and merge; no issue or merge request creation</td><td><a href="integrations/forges.md">integrations/forges.md</a>, <a href="forge-app-setup.md">forge-app-setup.md</a>, <a href="https://github.com/hivecommons/hive/issues/14096">#14096</a></td></tr>
-<tr><td><img src="assets/logos/gitea.svg" height="40" alt="Gitea logo"></td><td>Gitea</td><td>Partial: work discovery, comments, labels, hold, merge, issue and pull request creation; no review or CI reads</td><td><a href="integrations/forges.md">integrations/forges.md</a>, <a href="forge-app-setup.md">forge-app-setup.md</a>, <a href="https://github.com/hivecommons/hive/issues/14096">#14096</a></td></tr>
-<tr><td><img src="assets/logos/forgejo.svg" height="40" alt="Forgejo logo"></td><td>Forgejo (self-hosted or Codeberg)</td><td>Partial, in progress: finds work, clones, pushes and merges; some agent requests not served yet</td><td><a href="integrations/forgejo.md">integrations/forgejo.md</a>, <a href="https://github.com/hivecommons/hive/issues/19494">#19494</a></td></tr>
+<tr><td><img src="assets/logos/gitlab.svg" height="40" alt="GitLab logo"></td><td>GitLab (SaaS or self-managed)</td><td>In progress: work discovery, comments, labels, hold and the merge primitive. Agents cannot file issues, open merge requests, clone or push</td><td><a href="integrations/forges.md">integrations/forges.md</a>, <a href="forge-app-setup.md">forge-app-setup.md</a>, <a href="https://github.com/hivecommons/hive/issues/22066">#22066</a></td></tr>
+<tr><td><img src="assets/logos/gitea.svg" height="40" alt="Gitea logo"></td><td>Gitea</td><td>In progress: work discovery, comments, labels, hold, merge, and issue and pull request creation. Agents cannot clone or push, and there are no review or CI reads and no sweeps</td><td><a href="integrations/forges.md">integrations/forges.md</a>, <a href="forge-app-setup.md">forge-app-setup.md</a>, <a href="https://github.com/hivecommons/hive/issues/22066">#22066</a></td></tr>
+<tr><td><img src="assets/logos/forgejo.svg" height="40" alt="Forgejo logo"></td><td>Forgejo (self-hosted or Codeberg)</td><td>In progress: a Forgejo-only hive finds work, and agents clone, push, open pull requests and read reviews and CI; the automerge sweep merges. Some agent requests are not served yet</td><td><a href="integrations/forgejo.md">integrations/forgejo.md</a>, <a href="https://github.com/hivecommons/hive/issues/22066">#22066</a></td></tr>
 </table>
 
 ## Isolation
