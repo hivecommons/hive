@@ -2034,6 +2034,28 @@ func TestPRGateStatusPostTimeoutStaysInLog(t *testing.T) {
 	}
 }
 
+// #22160: the fork-head canary logs the same timed-out gate write; it is
+// retried on the next gate pass like the gate's own WARN.
+func TestPRGateCanaryWriteTimeoutStaysInLog(t *testing.T) {
+	const msg = "pr-gate: canary: a gate status write failed"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "origin", "same-repo", "repo", "o/r", "number", 1, "head", "d7bb00216941e510765914e924f2979f07db38a1",
+			"context", "verify PR contents", "error", errors.New("context deadline exceeded"))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("pr-gate canary write timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "origin", "fork", "repo", "o/r", "number", 1, "head", "abc", "context", "verify PR contents",
+		"error", "POST https://api.github.com/repos/o/r/statuses/abc: 422 No commit found for SHA: abc []")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout pr-gate canary write failure must stay reportable, observed %+v", *seen)
+	}
+}
+
 // #19407: an unresolved-conversation refusal of the native enqueue is a normal not-ready state.
 func TestUnresolvedConversationsSkipLogsWithoutFleetReport(t *testing.T) {
 	const refusal = "effect outcome uncertain, reconciliation required: graphql: UNPROCESSABLE: Pull request All comments must be resolved."
