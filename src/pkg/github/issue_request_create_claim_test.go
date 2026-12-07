@@ -116,8 +116,8 @@ func TestIssueRequestWatcher_CreateWithClaimClaimsInSameRequest(t *testing.T) {
 	if want := []string{"scanner o/r#99 " + AgentStartSignalFiledClaim}; strings.Join(starts, ";") != strings.Join(want, ";") {
 		t.Fatalf("agent start signals = %v, want %v", starts, want)
 	}
-	if strings.Join(f.labelAdds, ",") != claimOwnershipLabel("scanner") {
-		t.Fatalf("label adds on #99 = %v, want only %q", f.labelAdds, claimOwnershipLabel("scanner"))
+	if strings.Join(f.labelAdds, ",") != c.claimOwnershipLabel("scanner") {
+		t.Fatalf("label adds on #99 = %v, want only %q", f.labelAdds, c.claimOwnershipLabel("scanner"))
 	}
 	if f.helpRemoved != 1 {
 		t.Fatalf("help wanted removals = %d, want 1", f.helpRemoved)
@@ -252,8 +252,8 @@ func TestIssueRequestWatcher_ClaimRefusedForOwnFiledForHelpIssue(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.ProcessIssueRequestsOnce(context.Background())
-	if strings.Join(f.labelAdds, ",") != claimOwnershipLabel("quality") {
-		t.Fatalf("another agent's claim label adds = %v, want %q", f.labelAdds, claimOwnershipLabel("quality"))
+	if strings.Join(f.labelAdds, ",") != c.claimOwnershipLabel("quality") {
+		t.Fatalf("another agent's claim label adds = %v, want %q", f.labelAdds, c.claimOwnershipLabel("quality"))
 	}
 	if _, err := os.Stat(otherPath); !os.IsNotExist(err) {
 		t.Errorf("another agent's claim should be consumed on success")

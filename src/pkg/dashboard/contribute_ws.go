@@ -3500,12 +3500,11 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	if msg.CLIBackend != "" {
 		profile.CLIBackend = msg.CLIBackend
 	}
-	if msg.Model != "" {
-		profile.Model = msg.Model
-	}
-	if msg.ReasoningEffort != "" {
-		profile.ReasoningEffort = msg.ReasoningEffort
-	}
+	// hivecommons/hive#21982: the profile mirrors what THIS session reports.
+	// A relay that connects without a model or effort clears the saved pair
+	// rather than leaving an earlier session's value on the profile.
+	profile.Model = msg.Model
+	profile.ReasoningEffort = msg.ReasoningEffort
 	knowledgeLoaded := msg.KnowledgeLoaded
 	knowledgeError := ""
 	if knowledgeLoaded != nil {

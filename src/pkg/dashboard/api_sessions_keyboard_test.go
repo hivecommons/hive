@@ -556,6 +556,8 @@ func TestSessionPaneIdleHeuristics(t *testing.T) {
 		{"claude permission prompt", "claude", "Allow Bash(rm -rf)?\n  1. Yes\n  2. No\n", false},
 		{"codex empty prompt", "codex", "› \n  send ⏎  quit ctrl+c\n", true},
 		{"codex working", "codex", "• Working (3s • esc to interrupt)\n› \n", false},
+		{"codex braille logo over an empty prompt", "codex", "⢀⣾⣿⣿⡿⠛⠋⠉⠉⣹⣿⣿⣶⣄\n  ⠉⠙⠛⠛⠿⣿⣿⠿⠋\n› \n", true},
+		{"lone spinner frame", "claude", "⠋\n> \n", false},
 		{"copilot idle", "copilot", "> \n", true},
 		{"copilot cancel hint", "copilot", "Thinking (ctrl+c to cancel)\n> \n", false},
 		{"unknown vendor default prompt", "goose", "some output\n❯ \n", true},

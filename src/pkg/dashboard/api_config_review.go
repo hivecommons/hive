@@ -515,6 +515,14 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	if body.PendingTTL != nil {
 		dispatch.PendingTTL = strings.TrimSpace(*body.PendingTTL)
 	}
+	if body.SpareCIPending != nil {
+		spare, err := config.ParseSpareCIPending(*body.SpareCIPending)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		dispatch.SpareCIPending = spare
+	}
 	if err := dispatch.ValidateReviewEventDispatch(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -691,6 +699,7 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.Review.EventDebounceS = dispatch.EventDebounceS
 	cfg.Review.PendingTTL = dispatch.PendingTTL
+	cfg.Review.SpareCIPending = dispatch.SpareCIPending
 	if body.MaxRedispatch != nil {
 		cfg.Review.MaxRedispatch = *body.MaxRedispatch
 	}

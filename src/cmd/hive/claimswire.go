@@ -435,15 +435,16 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 					// stage is the engine's: the release is a fact and the
 					// engine re-derives the issue (010 while it is open,
 					// nothing once it closed).
-					remove := claims.ClaimedByLabels(c)
-					if c.TakenFrom != "" {
-						remove = append(remove, claims.PreemptedLabel(c.TakenFrom))
-					}
-					if len(remove) > 0 {
-						run("remove claim labels", c, func(ctx context.Context, gh *github.Client) error {
-							return gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, remove...)
-						})
-					}
+					run("remove claim labels", c, func(ctx context.Context, gh *github.Client) error {
+						remove := gh.ClaimedByLabels(c)
+						if c.TakenFrom != "" {
+							remove = append(remove, claims.PreemptedLabel(c.TakenFrom))
+						}
+						if len(remove) == 0 {
+							return nil
+						}
+						return gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, remove...)
+					})
 					run("released stage", c, func(ctx context.Context, gh *github.Client) error {
 						return gh.StageFacts().ClaimReleased(ctx, gh.IssueStageRef(c.Repo, c.Issue), c.Holder)
 					})
@@ -612,6 +613,14 @@ func recordAgentStart(ledger *claims.Ledger, org, agentName, repo string, issue 
 		return
 	}
 	qualified := qualifyClaimRepo(org, repo)
+	if signal == github.AgentStartSignalClaim {
+		// The pre-write atomic gate (issueClaimCommit) already recorded this
+		// exact claim: renewing it again would repeat the admission read for
+		// no state change and re-fire the label hook.
+		if c, held := ledger.Lookup(qualified, issue); held && c.Kind == claims.KindAgent && c.Holder == agentName {
+			return
+		}
+	}
 	if signal == github.AgentStartSignalFiledClaim {
 		if _, listed := ledger.MarkListed(qualified, issue, agentName); !listed && logger != nil {
 			logger.Debug("issue-claims: self-filed issue someone else holds; not listed", "agent", agentName, "repo", repo, "issue", issue)
@@ -644,6 +653,56 @@ func qualifyClaimRepo(org, repo string) string {
 		return org + "/" + repo
 	}
 	return repo
+}
+
+// issueClaimCommit adapts the ledger to the GitHub client's pre-write atomic
+// claim guard (github.Client.SetIssueClaimCommit). A `claim` request calls it
+// BEFORE writing an ownership label or stage fact, so two autoscaled replicas
+// that both saw the issue as unclaimed cannot both proceed. The gate is
+// serialised by the ledger: it admits the agent a kick already listed, or
+// lists an unheld issue to the first claimant. The loser gets won=false and
+// the winner's name, and its request is denied. With no ledger installed the
+// legacy label-first path is preserved.
+func issueClaimCommit(ledger func() *claims.Ledger, org string) github.IssueClaimCommit {
+	if ledger == nil {
+		return nil
+	}
+	return func(_ context.Context, repo string, number int, agent string) (bool, string, error) {
+		l := ledger()
+		if l == nil {
+			return true, "", nil
+		}
+		qualified := qualifyClaimRepo(org, repo)
+		res, started, err := l.ClaimOnStartOrList(qualified, number, agent, false)
+		if err != nil {
+			return false, "", err
+		}
+		if started && res.Outcome.Changed() {
+			return true, "", nil
+		}
+		return false, res.Claim.Holder, nil
+	}
+}
+
+// issueClaimLane resolves an agent to the lane that owns its claim label: a
+// materialized replica ("scanner-2") to its base ("scanner"), an ordinary
+// agent to itself, and a replica already scaled out of the config to its
+// derived base (claims.ReplicaBase). Every replica of a lane therefore writes
+// and recognises ONE `hive/claimed-by-<lane>` label.
+func issueClaimLane(cfg *config.Config) func(string) string {
+	return func(agent string) string {
+		agent = strings.TrimSpace(agent)
+		if cfg == nil || agent == "" {
+			return agent
+		}
+		if ac, ok := cfg.Agents[agent]; ok {
+			if ac.ReplicaOf != "" {
+				return ac.ReplicaOf
+			}
+			return agent
+		}
+		return claims.ReplicaBase(agent)
+	}
 }
 
 // ledgerClaimLookup adapts the ledger to the GitHub client's fallback claim

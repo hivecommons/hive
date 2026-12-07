@@ -11,9 +11,9 @@ Hive validates backend names in `src/pkg/config` and launches CLIs in `src/crux/
 | `copilot` | `copilot` | Install GitHub Copilot CLI and authenticate with GitHub. On a hive, use the **Login** button on a copilot agent's dashboard card: it runs a GitHub device-flow login (`POST /api/copilot-auth/start`, `pkg/dashboard/copilot_auth.go`) and stores the token durably at `/data/copilot-user-token`, shared by every copilot agent on that hive. `COPILOT_GITHUB_TOKEN` is honored as an env-var alternative. Hive also probes Copilot model entitlements live (your plan's `/models` on the account's API host), so the model picker only offers models your subscription can actually use. | Launched with `--no-auto-update --allow-all`; write tools are denied by mode when needed. Copilot is a CLI backend, **not** a Model Gateway — it will not appear under Governor Config → Model Gateways (see [inference-backends.md](inference-backends.md)). |
 | `gemini` | `gemini` | Install Gemini CLI and configure its normal auth/API key. | Supported by the server-side manager; Hive launches `gemini` and passes `--model` when a model is configured. |
 | `goose` | `goose` | Install [Goose](https://github.com/aaif-goose/goose) from its canonical upstream and configure provider/model (`GOOSE_PROVIDER`, `GOOSE_MODEL`, or `goose configure`). | Hive launches `goose run -s` and appends `--model` when set. |
-| `pi` | `goose` in the Go manager; `pi` in contributor scripts | Contributor mode requires `AGENT_MODEL=provider/model` plus that provider's official credential variable or `~/.pi/agent/auth.json`. In the server-side manager, `backendBinary("pi")` maps to Goose. | Contributor Pi supports interactive and headless (`--print --mode json`) delivery. No generic Pi key/provider variable exists. |
+| `pi` | `pi` | Contributor mode requires `AGENT_MODEL=provider/model` plus that provider's official credential variable or `~/.pi/agent/auth.json`. Hosted agents get the same `provider/model` token as their `model:`; the server-side manager maps `backendBinary("pi")` to the `pi` binary (installed in `src/Dockerfile`) and launches `pi --model <model>` in the agent's tmux session. | Contributor Pi supports interactive and headless (`--print --mode json`) delivery. No generic Pi key/provider variable exists. |
 | `pi` + Apple MLX | `pi` in contributor scripts only | `/contribute` offers **Apple MLX**, mapped to Pi with `AGENT_MODEL=mlx/<model>`. Run `just contribute-mlx-serve <already-downloaded-model>`, explicitly verify via `just contribute-mlx-setup <model> --verify-tools`, register with `just contribute-setup pi`, then `just contribute-mlx`. | Apple Silicon, macOS 14+, native Python 3.10+, Pi 1.4.0+, tool-capable model and Docker Desktop host networking; MLX-LM runs on the Mac. Not a hosted agent backend or a standalone coding CLI. [Installation, RAM budget and troubleshooting](../src/docs/contributor-relay.md#apple-mlx-local-inference). |
-| `pi` + Kiro | `goose` in the Go manager; `pi` in contributor scripts | Set `KIRO_API_KEY` and use the Pi Kiro provider model id shape, for example `AGENT_MODEL=kiro-api-key/claude-opus-5:high`. Hive forwards `KIRO_API_KEY` into contributor containers and the dashboard's `pi` model picker includes common `kiro-api-key/*` IDs as a non-authoritative fallback. | This is the supported Kiro path for now instead of a first-class `kiro-cli` backend: Kiro's stable unattended/trust/login CLI contract is not verified in Hive, while `pi` + `pi-kiro-api` is already the adopter-proven path. Quota headroom remains separate from the `anthropic` pool until the Kiro quota work in #8726 lands. |
+| `pi` + Kiro | `pi` | Set `KIRO_API_KEY` and use the Pi Kiro provider model id shape, for example `AGENT_MODEL=kiro-api-key/claude-opus-5:high`. Hive forwards `KIRO_API_KEY` into contributor containers and the dashboard's `pi` model picker includes common `kiro-api-key/*` IDs as a non-authoritative fallback. Hosted agents work too, but currently need manual provider and key setup; see [Kiro on hosted pi agents](#kiro-on-hosted-pi-agents). | This is the supported Kiro path for now instead of a first-class `kiro-cli` backend: Kiro's stable unattended/trust/login CLI contract is not verified in Hive, while `pi` + `pi-kiro-api` is already the adopter-proven path. Quota headroom remains separate from the `anthropic` pool until the Kiro quota work in #8726 lands. |
 | `bob` | `bob` | Provide `HIVE_BOB_API_KEY` or `/secrets/bob_api_key` for pods; contributor mode requires `BOB_API_KEY` (legacy `BOBSHELL_API_KEY` also accepted). | Hive uses API-key auth headlessly and accepts the Bob license at launch. |
 | `codex` | `codex` | Install `@openai/codex` and run `codex login --device-auth` for subscription/OAuth auth. The CLI stores credentials in `CODEX_HOME/auth.json` (default `${HOME}/.codex/auth.json`); API-key mode can use `CODEX_API_KEY`/`OPENAI_API_KEY` or a populated auth file, but it is not required for subscription users. | Hive gives each agent its own `CODEX_HOME` and probes `auth.json` for OAuth tokens/API-key state (or API-key env presence). Contributor mode keeps `--ask-for-approval on-request`, grants the exact `HIVE_WORKSPACE_DIR` tree with `--add-dir`, and defaults `approvals_reviewer` to `auto_review` so an unattended task never waits on the contributor. The `--sandbox` value is resolved at launch rather than fixed (#6653): `workspace-write` wherever bubblewrap can actually create the user namespace it needs — local mode, and containers started with a relaxed seccomp profile — and `danger-full-access` only inside the contributor container when that namespace is denied, where the container is already the boundary and asking for a nested one failed every command. Override with `HIVE_CODEX_APPROVAL_POLICY`/`HIVE_CODEX_SANDBOX_MODE`/`HIVE_CODEX_APPROVALS_REVIEWER`, or set `HIVE_CODEX_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX=1` only when you intentionally want the old bypass posture. `AGENT_REASONING_EFFORT` is passed to Codex as `-c model_reasoning_effort="..."` on the contributor-relay path; server-launched agents use the per-agent `reasoning_effort` config field (`minimal`\|`low`\|`medium`\|`high`\|`xhigh`) the same way since #6163. |
 | `aider` | contributor scripts launch `aider`; the server-side Go manager does not launch it | Install Aider and configure its provider/API key normally for contributor mode. | Not supported as a server-side agent backend in this branch: config accepts the name, but `backendBinary("aider")` returns `unknown backend: aider`, so a pod agent will not start. Use contributor mode for Aider. |
@@ -96,6 +96,36 @@ Defaults are already wired: Hive consults `/secrets/bob_api_key`, then `/data/se
 Contributor relay containers use the same bobshell package, but contributor-mode scripts expect `BOB_API_KEY` (or legacy `BOBSHELL_API_KEY`) in the container environment when `AGENT_BACKEND=bob`.
 
 The dashboard **Test key** probe intentionally sends `User-Agent: bobshell`. IBM's edge has been observed to block generic Go/curl user agents with an HTML 403 before the request reaches bob auth, while the bobshell UA returns the real backend verdict. If you reproduce a key test manually, use that UA or treat a generic-UA 403 as an inconclusive edge block, not proof that the key is invalid.
+
+## Kiro on hosted pi agents
+
+A hosted (server-side) agent can run on Kiro with `backend: pi` and a
+`kiro-api-key/*` model, for example `model: kiro-api-key/claude-opus-5:high`.
+The manager launches the real `pi` CLI with that model, and it has been
+observed working end to end
+([#22033](https://github.com/hivecommons/hive/issues/22033)). The hive does
+not set this up for you yet, so today it needs these manual steps:
+
+1. **Install the Kiro provider into the agent's pi home.** The image ships
+   `pi` but not the `pi-kiro-api` provider package. Run
+   `pi install npm:pi-kiro-api` as the agent, so the package lands under that
+   agent's `$HOME/.pi`. Without it pi fails with
+   `Model "kiro-api-key/..." not found`.
+2. **Put `KIRO_API_KEY` in pi's environment.** The hive does not pass a Kiro
+   key to hosted pi agents. One working approach is a small `pi` wrapper earlier
+   on `PATH` that exports `KIRO_API_KEY` from a root-owned secret file, so the
+   key is not in the whole container's environment and never in argv.
+3. **Allow the backend.** If your config restricts backends, add `pi` to
+   `backends.allow` (see
+   [agent-configuration.md](../src/docs/agent-configuration.md)).
+
+The dashboard's `pi` model list for Kiro is a static, non-authoritative
+fallback; `pi --list-models` with the provider loaded shows the live catalogue
+for your account. Follow-up work tracks removing the manual steps: shipping the
+provider ([#22036](https://github.com/hivecommons/hive/issues/22036)), passing
+a Kiro key to pi agents
+([#22037](https://github.com/hivecommons/hive/issues/22037)), and refreshing
+the model list ([#22040](https://github.com/hivecommons/hive/issues/22040)).
 
 ## Goose upstream and unattended operation
 

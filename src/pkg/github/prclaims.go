@@ -739,6 +739,19 @@ func ParseReferencedIssues(text, defaultRepo string) []ClaimedRef {
 // of string or a -/_// separator) so a version string like "bump-v2-1" or a
 // SHA-ish suffix cannot be mistaken for an issue number.
 var branchIssuePattern = regexp.MustCompile(`(?i)(?:^|[/_-])(?:issue[/_-]?|fix[/_-]|gh[/_-])?(\d+)(?:[/_-]|$)`)
+
+// webEditorBranchPattern matches GitHub's default branch name for an edit
+// made in its web editor: "<login>-patch-<N>", where N only counts that
+// person's edit branches (hivecommons/hive#21973). Such a branch names no
+// issue, so a PR on "castrojo-patch-2" must not claim issue #2.
+var webEditorBranchPattern = regexp.MustCompile(`(?i)^[^/]+-patch-\d+$`)
+
+// WebEditorBranch reports whether branch is a GitHub web-editor default
+// branch name ("<login>-patch-<N>"), whose trailing counter is not an issue.
+func WebEditorBranch(branch string) bool {
+	return webEditorBranchPattern.MatchString(strings.TrimSpace(branch))
+}
+
 var branchDatePattern = regexp.MustCompile(`(?:^|[/_-])(?:19|20)\d{2}(?:\d{4}|[/_-]\d{2}[/_-]\d{2})(?:[/_-]|$)`)
 
 // issueOrPRLinkPattern is a link to an issue or pull request on any forge
@@ -821,7 +834,7 @@ func issueFromPRBranch(pr *gh.PullRequest) (int, bool) {
 // issueFromPRBranch so a dependency bot's version-numbered branch is never
 // read as an issue.
 func issueFromBranchName(branch string) (int, bool) {
-	if branch == "" {
+	if branch == "" || WebEditorBranch(branch) {
 		return 0, false
 	}
 	m := branchIssuePattern.FindStringSubmatchIndex(branch)

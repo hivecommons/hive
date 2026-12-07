@@ -4,9 +4,11 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/issueclaim"
 )
 
@@ -67,6 +69,88 @@ func (c *Client) SetIssueClaimLedger(fn func(repo string, number int) (issueclai
 		return
 	}
 	c.issueClaimLedger = fn
+}
+
+// IssueClaimCommit is the atomic guard a `claim` request runs before it writes
+// anything to the forge. The hub installs one backed by its issue-claim
+// ledger (claims.Ledger.ClaimOnStart). It returns won=false with the current
+// holder when another worker — typically a sibling replica of the same
+// autoscaling lane — already holds the issue; the request must then back off
+// without writing a label, a stage, or a start marker.
+type IssueClaimCommit func(ctx context.Context, repo string, number int, agent string) (won bool, holder string, err error)
+
+// SetIssueClaimCommit installs the ledger-backed atomic guard for `claim`
+// requests. nil restores the legacy label-first behaviour.
+func (c *Client) SetIssueClaimCommit(fn IssueClaimCommit) {
+	if c == nil {
+		return
+	}
+	c.issueClaimCommit = fn
+}
+
+// SetIssueClaimLane installs the lane resolver used to derive the
+// `hive/claimed-by-<lane>` label and to recognise a sibling replica's label.
+// The hub maps a materialized replica to its base agent (cfg.BaseAgentName),
+// so scanner, scanner-2, scanner-3 … all share ONE claim label and a replica
+// can see that its sibling already holds the issue. nil means identity.
+func (c *Client) SetIssueClaimLane(fn func(agent string) string) {
+	if c == nil {
+		return
+	}
+	c.issueClaimLane = fn
+}
+
+// claimLabelHolder is the identity the claimed-by label names: the agent
+// itself, or its lane base for a materialized replica.
+func (c *Client) claimLabelHolder(holder string) string {
+	if c == nil || c.issueClaimLane == nil {
+		return holder
+	}
+	if lane := strings.TrimSpace(c.issueClaimLane(holder)); lane != "" {
+		return lane
+	}
+	return holder
+}
+
+// claimLabel is claims.ClaimedByLabel with the lane rule applied to hive-agent
+// claims: every replica of one lane writes and recognises the same label.
+func (c *Client) claimLabel(holder string, kind claims.Kind) string {
+	if kind == claims.KindAgent {
+		holder = c.claimLabelHolder(holder)
+	}
+	return claims.ClaimedByLabel(claims.Claim{Holder: holder, Kind: kind})
+}
+
+// ClaimedByLabels lists the claimed-by labels a claim may be wearing, with a
+// hive-agent replica normalised to its lane's shared label. Release paths use
+// it so a replica's release removes the label the whole lane actually wears.
+func (c *Client) ClaimedByLabels(claim claims.Claim) []string {
+	return c.claimedByLabels(claim)
+}
+
+// claimedByLabels lists every label a claim may be wearing, lane-normalised.
+func (c *Client) claimedByLabels(claim claims.Claim) []string {
+	if claim.Kind != claims.KindAgent {
+		return claims.ClaimedByLabels(claim)
+	}
+	if label := c.claimLabel(claim.Holder, claim.Kind); label != "" {
+		return []string{label}
+	}
+	return nil
+}
+
+// isSameLaneAgentLabel reports whether label names a hive-agent claim in the
+// same lane as holder (a sibling replica's label), so a fresh claim for holder
+// can replace it. It never matches the human, backend or fallback labels.
+func (c *Client) isSameLaneAgentLabel(label, holder string) bool {
+	if !claims.IsClaimedByLabel(label) || claims.IsClaimedByHumanLabel(label) {
+		return false
+	}
+	suffix := label[len(claims.ClaimedByPrefix):]
+	if claims.IsBackendName(suffix) || strings.EqualFold(suffix, claims.ClaimedByFallback) {
+		return false
+	}
+	return strings.EqualFold(c.claimLabel(suffix, claims.KindAgent), c.claimLabel(holder, claims.KindAgent))
 }
 
 // SetIssueClaimLedgerHive names the hive= this hub stamps on the markers it

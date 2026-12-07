@@ -341,8 +341,17 @@ func TestSentinelAlertBlocksApprovalLabelWrites(t *testing.T) {
 		if err := c.AddLabels(context.Background(), "o/r", 7, []string{label}); err == nil || !strings.Contains(err.Error(), "sentinel-alert") {
 			t.Fatalf("AddLabels(%s) err = %v, want the sentinel refusal", label, err)
 		}
-		if err := c.GateApprovalLabels(context.Background(), "o/r", 7, []string{label}); err == nil {
+		err := c.GateApprovalLabels(context.Background(), "o/r", 7, []string{label})
+		if err == nil {
 			t.Fatalf("GateApprovalLabels(%s) = nil, want the sentinel refusal", label)
+		}
+		// Callers that retry every pass tell this expected refusal apart
+		// from a runtime error (hivecommons/hive#21964).
+		if !errors.Is(err, ErrSentinelAlertBlocksApproval) {
+			t.Fatalf("GateApprovalLabels(%s) err = %v, want errors.Is ErrSentinelAlertBlocksApproval", label, err)
+		}
+		if want := "approval label on o/r#7: sentinel-alert label blocks Hive approval and auto-merge"; err.Error() != want {
+			t.Fatalf("GateApprovalLabels(%s) err = %q, want %q", label, err.Error(), want)
 		}
 	}
 	if f.count(&f.labels) != 0 {

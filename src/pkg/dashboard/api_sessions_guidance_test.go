@@ -167,21 +167,37 @@ func TestSessionGuidanceNotTypedWithoutAnIdlePrompt(t *testing.T) {
 	}
 }
 
+// sessionCodexLogoReadyPane is Codex 0.174.0 waiting at its input prompt
+// (recorded live; logo cut to four rows). Its braille logo holds spinner
+// frames (⠋ ⠙ ⠸), which read as a running turn and dropped the guidance.
+const sessionCodexLogoReadyPane = "  >_ OpenAI Codex (v0.174.0)\n" +
+	"     ~/repo\n" +
+	"        ⢀⣾⣿⣿⡿⠛⠋⠉⠉⣹⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣄\n" +
+	"        ⣾⣿⣿⠋ ⢀⣤⣶⣿⣿⣿⠿⠋⠁   ⠉⠻⢿⣿⣿⣧\n" +
+	"   ⣰⣿⣿⣿⢿⣿⣿⡇ ⢸⣿⣿⢀⣠⣶⣿⣿⣿⠿⠛⠿⣿⣿⣿⣷⣮⣿⣿⡷\n" +
+	"         ⠉⠙⠛⠛⠛⠛⠿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠋\n" +
+	"────────────────────────────────────────\n" +
+	"› Ask Codex to do anything\n" +
+	"────────────────────────────────────────\n" +
+	"  gpt-5.6 default · ~/repo\n" +
+	"  ← for agents · ? for shortcuts\n"
+
 // The recorded Claude and Codex ready prompts are not bare carets; the startup
 // verdict still gets the guidance delivered on them.
 func TestSessionGuidanceTypedOnVendorReadyPanes(t *testing.T) {
-	for vendor, pane := range map[string]string{
-		"claude": "╭──────────╮\n│ ❯        │\n╰──────────╯\n  ? for shortcuts",
-		"codex":  "› Implement {feature}\n  gpt-5.6 default · /work",
+	for name, c := range map[string]struct{ vendor, pane string }{
+		"claude":     {"claude", "╭──────────╮\n│ ❯        │\n╰──────────╯\n  ? for shortcuts"},
+		"codex":      {"codex", "› Implement {feature}\n  gpt-5.6 default · /work"},
+		"codex logo": {"codex", sessionCodexLogoReadyPane},
 	} {
-		t.Run(vendor, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			e := newSessionTestEnv(t, true)
 			withGuidanceWorkspace(t, e)
-			e.rt.setCapture(pane)
-			if sessionPaneIdle(vendor, pane) {
+			e.rt.setCapture(c.pane)
+			if sessionPaneIdle(c.vendor, c.pane) {
 				t.Fatal("pane is idle by the heuristic; the test covers nothing")
 			}
-			rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]string{"name": "x", "vendor": vendor})
+			rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]string{"name": "x", "vendor": c.vendor})
 			if rec.Code != http.StatusAccepted {
 				t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
 			}
@@ -215,5 +231,32 @@ func TestSessionGuidanceStartedButNotReadyNow(t *testing.T) {
 				t.Errorf("ready = %v", got)
 			}
 		})
+	}
+}
+
+// A session created from Inbox items gets the guidance and the seed
+// instruction in ONE Send, guidance first, so the agent's first message names
+// the source material. Queued separately, the guidance reached the agent alone
+// and it asked the person what to spec before the item arrived (#21996).
+func TestSessionCreateWithSeedSendsGuidanceWithTheItem(t *testing.T) {
+	e := newSessionTestEnv(t, true)
+	withSeedInbox(t, e)
+	withGuidanceWorkspace(t, e)
+	rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]any{"name": "nate v2", "group": "inbox", "vendor": "claude", "seed_items": []map[string]string{{"source": "plaud", "id": "rec-2"}}})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("create with seed = %d: %s", rec.Code, rec.Body.String())
+	}
+	id, _ := decodeSessionJSON(t, rec)["session"].(map[string]any)["id"].(string)
+	e.waitSeedDeliveryQuiet(t, id)
+	typed := e.rt.typedTexts()
+	if len(typed) != 1 {
+		t.Fatalf("typed %d Sends %q, want the guidance and the item in one", len(typed), typed)
+	}
+	guidance := sessionGuidance("acme/widgets", id, false)
+	if !strings.HasPrefix(typed[0], guidance+" ") {
+		t.Errorf("first Send does not start with the guidance: %q", typed[0])
+	}
+	if !strings.Contains(typed[0], ".hive/inbox/plaud-rec-2.md") || !strings.Contains(typed[0], "spek-new") {
+		t.Errorf("first Send does not name the Inbox item: %q", typed[0])
 	}
 }

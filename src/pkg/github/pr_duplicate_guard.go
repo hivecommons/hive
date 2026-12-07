@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 
@@ -85,7 +86,12 @@ type duplicateFinding struct {
 // makes opening this one redundant, or nil. Retryable lookup errors are
 // returned for the caller to queue; a candidate whose evidence cannot be read
 // definitively is skipped rather than blocking the PR.
-func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, body string) (*duplicateFinding, error) {
+//
+// superseded lists the open PRs that would have refused this one but are
+// exempt (supersedeExempt): the body declares `Supersedes #N` for them and
+// they have been red for supersedeRedAge. The caller closes them once the new
+// PR is open (hivecommons/hive#22013).
+func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, body string) (found *duplicateFinding, superseded []*gh.PullRequest, err error) {
 	mine := closingIssueRefs(body, owner, repo)
 
 	open, _, err := c.client.PullRequests.List(ctx, owner, repo, &gh.PullRequestListOptions{
@@ -94,7 +100,7 @@ func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, b
 		ListOptions: gh.ListOptions{PerPage: 100},
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var candidates []*gh.PullRequest
@@ -103,17 +109,23 @@ func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, b
 			continue
 		}
 		if n, ok := sharedIssue(mine, closingIssueRefs(pr.GetBody(), owner, repo)); ok {
-			return &duplicateFinding{pr: pr, reason: DuplicateReasonClosesIssue, issue: n}, nil
+			if c.supersedeExempt(ctx, owner, repo, pr, body, false) {
+				superseded = append(superseded, pr)
+				continue
+			}
+			return &duplicateFinding{pr: pr, reason: DuplicateReasonClosesIssue, issue: n}, nil, nil
 		}
 		candidates = append(candidates, pr)
 	}
 
-	if f, err := c.findOverlappingBotPR(ctx, owner, repo, head, base, candidates); err != nil || f != nil {
-		return f, err
+	f, more, err := c.findOverlappingBotPR(ctx, owner, repo, head, base, body, candidates)
+	superseded = append(superseded, more...)
+	if err != nil || f != nil {
+		return f, nil, err
 	}
 
 	if len(mine) == 0 {
-		return nil, nil
+		return nil, superseded, nil
 	}
 	closed, _, err := c.client.PullRequests.List(ctx, owner, repo, &gh.PullRequestListOptions{
 		State:       "closed",
@@ -123,7 +135,7 @@ func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, b
 		ListOptions: gh.ListOptions{PerPage: maxMergedFixCandidates},
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, pr := range closed {
 		if pr == nil || pr.MergedAt == nil {
@@ -138,20 +150,22 @@ func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, b
 		// wanted, so only a still-closed issue counts as already fixed.
 		issue, _, err := c.client.Issues.Get(ctx, owner, repo, n)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if issue.GetState() != "closed" {
 			continue
 		}
-		return &duplicateFinding{pr: pr, reason: DuplicateReasonMergedFix, issue: n}, nil
+		return &duplicateFinding{pr: pr, reason: DuplicateReasonMergedFix, issue: n}, nil, nil
 	}
-	return nil, nil
+	return nil, superseded, nil
 }
 
 // findOverlappingBotPR runs the dupsweep file-set clustering synchronously over
 // head's changed files and each open hive-agent PR's. Overlap means identical
 // sets or one set contained in the other (the #1434 ⊃ #1413 shape); a single
-// shared path is not enough, because that is where the false positives live.
+// shared path is not enough, because that is where the false positives live. An
+// overlapping PR the body supersedes and that has been red long enough is
+// returned in superseded instead of refusing the head.
 //
 // Only PRs this hive's agents opened count: the App bot's own login plus any
 // github.additional_bot_logins (hiveBotLogins). The guard exists so two agents
@@ -163,7 +177,7 @@ func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, b
 // will continue (projectbluefin/server#637). A client with no hive bot login
 // (PAT auth, nothing configured) has no agent PRs to recognise, so the check
 // does not run.
-func (c *Client) findOverlappingBotPR(ctx context.Context, owner, repo, head, base string, candidates []*gh.PullRequest) (*duplicateFinding, error) {
+func (c *Client) findOverlappingBotPR(ctx context.Context, owner, repo, head, base, body string, candidates []*gh.PullRequest) (found *duplicateFinding, superseded []*gh.PullRequest, err error) {
 	hiveBots := c.hiveBotLogins()
 	var bots []*gh.PullRequest
 	for _, pr := range candidates {
@@ -178,11 +192,11 @@ func (c *Client) findOverlappingBotPR(ctx context.Context, owner, repo, head, ba
 		bots = append(bots, pr)
 	}
 	if len(bots) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	cmp, _, err := c.client.Repositories.CompareCommits(ctx, owner, repo, base, head, &gh.ListOptions{PerPage: 300})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var headFiles []string
 	for _, f := range cmp.Files {
@@ -191,7 +205,7 @@ func (c *Client) findOverlappingBotPR(ctx context.Context, owner, repo, head, ba
 		}
 	}
 	if len(headFiles) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	headSet := map[string]bool{}
 	for _, f := range headFiles {
@@ -204,7 +218,8 @@ func (c *Client) findOverlappingBotPR(ctx context.Context, owner, repo, head, ba
 				slog.String("repo", owner+"/"+repo), slog.Int("inspected", i), slog.Int("open_prs", len(bots)))
 			break
 		}
-		if c.prIsDirty(ctx, owner, repo, pr.GetNumber()) {
+		dirty := c.prIsDirty(ctx, owner, repo, pr.GetNumber())
+		if dirty && !supersedesSameRepoPR(body, owner, repo, pr.GetNumber()) {
 			c.logger.Info("duplicate guard: skipping PR with merge conflicts for the overlapping-files check",
 				slog.String("repo", owner+"/"+repo), slog.Int("number", pr.GetNumber()))
 			continue
@@ -218,10 +233,184 @@ func (c *Client) findOverlappingBotPR(ctx context.Context, owner, repo, head, ba
 			{Repo: owner + "/" + repo, Number: guardHeadSentinelNumber, Files: headFiles},
 		}, dupsweep.Options{})
 		if len(cluster) > 0 || fileSetContained(headSet, fp.files) {
-			return &duplicateFinding{pr: pr, reason: DuplicateReasonOverlappingFiles}, nil
+			if c.supersedeExempt(ctx, owner, repo, pr, body, dirty) {
+				superseded = append(superseded, pr)
+				continue
+			}
+			return &duplicateFinding{pr: pr, reason: DuplicateReasonOverlappingFiles}, nil, nil
 		}
 	}
-	return nil, nil
+	return nil, superseded, nil
+}
+
+// supersedeRedAge is how long an open App-bot PR must have been red before a
+// new PR that declares `Supersedes #N` for it may open over it and close it
+// (hivecommons/hive#22013: Dependabot's docs#795 was red and structurally
+// unmergeable, the guard refused the fix PR, and a person had to open #812).
+const supersedeRedAge = 24 * time.Hour
+
+// supersedesRefRe matches a `Supersedes` statement naming one PR: `#N`,
+// `owner/repo#N` or a pull URL.
+var supersedesRefRe = regexp.MustCompile(`(?i)\bsupersedes\b:?\s+(?:https://github\.com/([\w.-]+/[\w.-]+)/pull/|([\w.-]+/[\w.-]+)#|#)(\d+)`)
+
+// supersedesSameRepoPR reports whether body declares `Supersedes #number`
+// for a PR of owner/repo. A reference into another repository never counts.
+func supersedesSameRepoPR(body, owner, repo string, number int) bool {
+	if number <= 0 {
+		return false
+	}
+	for _, m := range supersedesRefRe.FindAllStringSubmatch(body, -1) {
+		target := m[1]
+		if target == "" {
+			target = m[2]
+		}
+		if target != "" && !strings.EqualFold(target, owner+"/"+repo) {
+			continue
+		}
+		if n, err := strconv.Atoi(m[3]); err == nil && n == number {
+			return true
+		}
+	}
+	return false
+}
+
+// supersedeExempt reports whether pr, which would otherwise refuse the new
+// PR, is exempt because the new PR's body declares `Supersedes #<pr>` and pr
+// is a broken App-bot PR: held-labelled PRs never qualify, the
+// governor.auto_close_superseded switch must be on, and pr must have
+// conflicted with its base (dirty) or had a red check on its current head for
+// at least supersedeRedAge. A green, pending or recently-red PR is not exempt,
+// and neither is one whose CI cannot be read.
+func (c *Client) supersedeExempt(ctx context.Context, owner, repo string, pr *gh.PullRequest, body string, dirty bool) bool {
+	if pr == nil || !strings.HasSuffix(pr.GetUser().GetLogin(), "[bot]") ||
+		!supersedesSameRepoPR(body, owner, repo, pr.GetNumber()) || c.unmergeableLabelReason(pr) != "" {
+		return false
+	}
+	if enabled, _ := c.supersededAutoClosePolicyFor(owner + "/" + repo); !enabled {
+		return false
+	}
+	if !dirty {
+		dirty = c.prIsDirty(ctx, owner, repo, pr.GetNumber())
+	}
+	if dirty && c.conflictAtLeast(ctx, owner, repo, pr, supersedeRedAge) {
+		return true
+	}
+	since, ok := c.prRedSince(ctx, owner, repo, pr)
+	return ok && time.Since(since) >= supersedeRedAge
+}
+
+// conflictAtLeast reports whether pr's merge conflict has provably lasted at
+// least age. GitHub does not date a conflict, but mergeability depends only on
+// the PR's head and its base branch tip, so when neither has moved within age
+// the conflict is at least that old. A head or base that cannot be read or
+// dated counts as recent.
+func (c *Client) conflictAtLeast(ctx context.Context, owner, repo string, pr *gh.PullRequest, age time.Duration) bool {
+	headSHA, base := pr.GetHead().GetSHA(), pr.GetBase().GetRef()
+	if headSHA == "" || base == "" {
+		return false
+	}
+	ref, _, err := c.client.Git.GetRef(ctx, owner, repo, "heads/"+base)
+	if err != nil || ref.GetObject().GetSHA() == "" {
+		return false
+	}
+	for _, sha := range []string{headSHA, ref.GetObject().GetSHA()} {
+		commit, _, err := c.client.Git.GetCommit(ctx, owner, repo, sha)
+		if err != nil {
+			c.logger.Info("duplicate guard: could not date commit, treating supersede target's conflict as recent",
+				slog.String("repo", owner+"/"+repo), slog.Int("number", pr.GetNumber()), slog.String("error", err.Error()))
+			return false
+		}
+		t := commit.GetCommitter().GetDate().Time
+		if t.IsZero() || time.Since(t) < age {
+			return false
+		}
+	}
+	return true
+}
+
+// prRedSince returns when pr's current head first went red: the earliest
+// completion of a failing latest check run, or the earliest failing commit
+// status. ok is false when nothing on the head is red or the reads fail.
+func (c *Client) prRedSince(ctx context.Context, owner, repo string, pr *gh.PullRequest) (since time.Time, ok bool) {
+	sha := pr.GetHead().GetSHA()
+	if sha == "" {
+		return time.Time{}, false
+	}
+	note := func(t time.Time) {
+		if !t.IsZero() && (since.IsZero() || t.Before(since)) {
+			since = t
+		}
+	}
+	var runs []*gh.CheckRun
+	opts := &gh.ListCheckRunsOptions{ListOptions: gh.ListOptions{PerPage: 100}}
+	for {
+		page, resp, err := c.client.Checks.ListCheckRunsForRef(ctx, owner, repo, sha, opts)
+		if err != nil {
+			c.logger.Info("duplicate guard: could not read check runs, treating supersede target as not red",
+				slog.String("repo", owner+"/"+repo), slog.Int("number", pr.GetNumber()), slog.String("error", err.Error()))
+			return time.Time{}, false
+		}
+		if page != nil {
+			runs = append(runs, page.CheckRuns...)
+		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
+	}
+	for _, cr := range latestCheckRunsByNameAndApp(runs) {
+		name := cr.GetName()
+		if name == "" || isMetaCheck(name) || isIgnorableCICheck(name) {
+			continue
+		}
+		if cr.GetStatus() == "completed" && checkConclusionIsRed(cr.GetConclusion()) {
+			note(cr.GetCompletedAt().Time)
+		}
+	}
+	if combined, _, err := c.client.Repositories.GetCombinedStatus(ctx, owner, repo, sha, &gh.ListOptions{PerPage: 100}); err == nil && combined != nil {
+		for _, st := range combined.Statuses {
+			if s := st.GetState(); s == "failure" || s == "error" {
+				t := st.GetCreatedAt().Time
+				if t.IsZero() {
+					t = st.GetUpdatedAt().Time
+				}
+				note(t)
+			}
+		}
+	}
+	return since, !since.IsZero()
+}
+
+// closeSupersededAtCreate closes each PR the newly opened PR superseded
+// past the duplicate guard: the supersession notice naming the new PR, the
+// superseded label, close (the branch is kept so it can be reopened), and the
+// stage engine told. Best-effort: the new PR is already open, so a failure is
+// logged and the supersession sweep can still pick the PR up later.
+func (c *Client) closeSupersededAtCreate(ctx context.Context, owner, repo string, newPR *gh.PullRequest, superseded []*gh.PullRequest) {
+	for _, old := range superseded {
+		number := old.GetNumber()
+		body := fmt.Sprintf("%s\nSuperseded by #%d, which declares `Supersedes #%d`. This PR has been red for at least 24h or conflicts with its base, "+
+			"so the hive closed it when the superseding PR opened. The branch is kept; reopen if that's wrong.",
+			supersessionSweepMarker, newPR.GetNumber(), number)
+		if _, err := c.ensureSupersessionComment(ctx, owner, repo, number, body); err != nil {
+			c.logger.Warn("duplicate guard: could not post the superseded notice, leaving the PR open",
+				slog.String("repo", owner+"/"+repo), slog.Int("number", number), slog.String("error", err.Error()))
+			continue
+		}
+		if err := c.labelAndCloseSupersededPR(ctx, owner, repo, number); err != nil {
+			c.logger.Warn("duplicate guard: could not close the superseded PR",
+				slog.String("repo", owner+"/"+repo), slog.Int("number", number), slog.String("error", err.Error()))
+			continue
+		}
+		if sink := c.StageFacts(); sink != nil {
+			if err := sink.Closed(ctx, c.PRStageRef(owner+"/"+repo, number)); err != nil {
+				c.logger.Warn("duplicate guard: stage close deferred to next sweep",
+					slog.String("repo", owner+"/"+repo), slog.Int("number", number), slog.String("error", err.Error()))
+			}
+		}
+		c.logger.Info("duplicate guard: closed red PR superseded by the new PR",
+			slog.String("repo", owner+"/"+repo), slog.Int("number", number), slog.Int("superseded_by", newPR.GetNumber()))
+	}
 }
 
 // unmergeableLabelReason returns the label that marks pr as not the place to

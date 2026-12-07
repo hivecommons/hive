@@ -1080,6 +1080,29 @@ func TestIsBenignMessageModelIDRewrite(t *testing.T) {
 	}
 }
 
+// TestIsBenignMessageResumeKickGate pins hivecommons/hive#21958: the
+// governor's resume-kick gate holding a restarted agent until its next slot
+// is a designed gate that repeats every eval cycle, so it must not
+// self-report as unclassified_error_repeated. Kick failures stay reportable.
+func TestIsBenignMessageResumeKickGate(t *testing.T) {
+	for _, msg := range []string{
+		"restarted agent NOT resume-kicked (cadence/budget gate); it idles until its next scheduled slot",
+		"restarted agent NOT resume-kicked (cadence/budget gate); budget exhausted, kicks suspended",
+	} {
+		if !IsBenignMessage(msg) {
+			t.Errorf("resume-kick gate notice %q not benign", msg)
+		}
+	}
+	for _, m := range []string{
+		"failed to send kick",
+		"restarted agent kick failed",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("%q wrongly treated as benign", m)
+		}
+	}
+}
+
 func TestIsBenignMessagePolicySeedDivergence(t *testing.T) {
 	const msg = "policies: seeded policy differs from the embedded default with no seed record; leaving it in place — resave it from the dashboard to take a new edit, or delete it to pick up the embedded default"
 	if !IsBenignMessage(msg) {

@@ -786,12 +786,14 @@ func runEvalCycle(
 		runDependencyBotConflictSweep(ctx, cfg, governorForge(cfg, ghClient, logger), ghClient, actionable, logger)
 		// A PR held with every check green past the threshold is raised
 		// once; a hold carrying the opt-in release label is released when
-		// green. A plain hold is never removed.
+		// green. A plain hold is never removed. A hold whose title pins a
+		// date that has passed is raised for reconciliation (#22014).
 		runStaleHoldSweep(ctx, cfg, actionable, staleHoldSweepDeps{
 			writer: governorForge(cfg, ghClient, logger),
 			send:   staleHoldNotifierSend(notifier),
 			rec:    dashSrv,
 			store:  getStaleHoldStore(),
+			dated:  getDatedHoldStore(),
 		}, logger)
 	}
 	runWaitEscalationSweep(cfg, dashSrv, logger)

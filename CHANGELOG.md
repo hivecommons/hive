@@ -90,6 +90,103 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 - The Copilot contributor container now starts its MCP servers: the host's MCP writer lock and binding are no longer copied into the container, where they named host inodes and made Copilot reject the lock ([#21895](https://github.com/hivecommons/hive/issues/21895)).
 
 ## 2026-12-06 (v6.93.3)
+## 2026-12-07 (v5.467.3)
+
+### Changed
+
+- tokens: add pinned-rows mechanism to price table refresh (#21998)
+
+### Fixed
+
+- Inception (spek) sessions on Codex get the spek session guide again. Codex 0.174 waits at its prompt under a braille logo, and the session Send queue read the spinner frames in it as a running turn, so the guide (which is only typed on a ready prompt) was dropped and the session opened on a bare prompt. A line drawn only in braille cells no longer counts as a spinner; the same fix stops a person's Send to an idle Codex session from waiting out the fail-open deadline because of the logo ([#21513](https://github.com/hivecommons/hive/issues/21513)).
+- fix(inbox): explicitly instruct agent to read seed file when starting spek session (#22000)
+
+## 2026-12-07 (v5.467.2)
+
+### Security
+
+- Image builds compile with Go 1.27.4: the `golang:1.27-alpine` builder digest now resolves to `1.27.4-alpine` and the contributor image toolchain moves to Go 1.27.4, so the shipped binaries carry the `net/http` fix for GO-2026-6859 ([#21971](https://github.com/hivecommons/hive/issues/21971)).
+
+## 2026-12-07 (v5.467.1)
+
+### Fixed
+
+- **A contributor's profile no longer keeps a model and effort its relay stopped reporting** (hivecommons/hive#21982). The hub only ever overwrote the saved `model` and `reasoning_effort` when a hello carried a value, so a relay that reconnected without one — an agy contributor who dropped `AGENT_MODEL`, for instance — left the previous session's pair on the profile. `contributors_list` and the profile API then named a model the live session was not running. Each hello now records exactly what that session reports, clearing both fields when it reports none.
+- Operations no longer shows an in-flight fix-PR as blocked pending rework for a repository whose display name is short (e.g. `hive`): fix-queue items from a stage nudge now use the canonical `owner/repo`, which also gives the relay the full PR URL (#21984).
+- A pull request on a branch named by GitHub's web editor (`<login>-patch-N`) no longer claims issue #N, so the supersession sweep stops recommending closing it as superseded by an unrelated PR.
+
+## 2026-12-07 (v5.467.0)
+
+### Added
+
+- Settings > General now has a Plain-text agent footer toggle for `project.plain_text_agent_footer`, saved through the general-advanced settings endpoint and reported by `GET /api/config`, so a hub-hosted hive can turn off the emoji in agent footers without editing hive.yaml (#21974).
+
+## 2026-12-07 (v5.466.9)
+
+### Fixed
+
+- The self-satisfy merge gate now skips a PR carrying the sentinel alert label instead of attempting the `lgtm`/`approved` write every pass, and treats a sentinel refusal from the label gate as an expected skip logged at debug, so "self-satisfy merge gate could not apply labels" no longer self-reports as `unclassified_error_repeated` ([#21964](https://github.com/hivecommons/hive/issues/21964)).
+
+## 2026-12-07 (v5.466.8)
+
+### Fixed
+
+- The governor's resume-kick gate notices ("restarted agent NOT resume-kicked (cadence/budget gate); ...") no longer self-report as `unclassified_error_repeated`: holding a restarted agent until its next scheduled slot, or while the budget is exhausted, is the designed cadence/budget gate, already surfaced by the resume-kick-held dashboard alert or the budget banner, and the notice repeats every eval cycle by design ([#21958](https://github.com/hivecommons/hive/issues/21958)).
+
+## 2026-12-07 (v5.466.7)
+
+### Changed
+
+- Model fallbacks: when live model discovery is unavailable, the copilot dropdown no longer offers `gemini-2.5-pro` or `o4-mini`, which GitHub retired from Copilot, and offers `gemini-3.8-flash` instead; the gemini dropdown no longer offers `gemini-2.5-pro` or `gemini-2.5-flash`, which Google shut down on 2026-12-01, and offers `gemini-3.5-flash-lite` instead ([#21959](https://github.com/hivecommons/hive/issues/21959)).
+
+## 2026-12-07 (v5.466.6)
+
+### Fixed
+
+- Betty no longer files public knowledge-gap issues for conversational turns that ask the hive nothing: a spoken detail dictation ("Betty, Jonas, 9:30, Albany, California, quorum repo") is a statement unless its words ask something, and a bare confirmation request ("can you confirm the final details") is answered by reading back the details she just heard or by asking which details, with no model lookup ([#21913](https://github.com/hivecommons/hive/issues/21913), [#21914](https://github.com/hivecommons/hive/issues/21914)).
+
+## 2026-12-07 (v5.466.5)
+
+### Fixed
+
+- `just contribute-hive` no longer leaves the contributor image it replaced behind on every pull. The launcher records the tag's image ID before pulling; after a successful pull whose ID changed it removes the superseded image with a plain `rmi` (never `-f`, so an image a container still uses is kept), and sweeps only older, dangling image IDs it recorded as Hive-owned. The sweep never uses `--all`, a wildcard, or `prune`, skips anything still tagged or used by a running or stopped container, goes through the Podman ownership guard (#4210) on Podman, and never blocks or fails a launch ([#21924](https://github.com/hivecommons/hive/issues/21924)).
+
+## 2026-12-07 (v5.466.4)
+
+### Fixed
+
+- `just contribute-hive` now removes the contributor image a pull replaced, instead of leaving an untagged multi-GB image behind on every relaunch. The removal runs only after a successful pull, never forces (an image still used by a container is kept), goes through the Hive podman cleanup guard on podman, and never blocks a launch ([#21924](https://github.com/hivecommons/hive/issues/21924)).
+
+## 2026-12-07 (v5.466.3)
+
+### Fixed
+
+- Autoscaled scanner replicas can no longer claim the same issue twice. All replicas of a lane now share one `hive/claimed-by-<lane>` label, and a `claim` request records the claim in the hub's atomic ledger **before** it writes any label, stage fact or start marker; the losing replica is denied and backs off instead of leaving a second claim label behind ([#21860](https://github.com/hivecommons/hive/issues/21860)). The claim reconciler and lapsed-claim sweep remove debris from a lost race or a scaled-out replica, and a dead replica's claim still lapses with its marker TTL so the issue can be reclaimed.
+
+## 2026-12-06 (v5.466.2)
+
+### Fixed
+
+- The companion replies route (`GET /api/companion/meetings/{id}/replies`) now passes Quorum's `speech` and `cancel_speech` fields through to the desktop companion unchanged, and omits them when Quorum does not send them, so barge-in can stop a spoken line on the host's own computer ([#21473](https://github.com/hivecommons/hive/issues/21473), [quorum-companion#86](https://github.com/hivecommons/quorum-companion/pull/86)).
+- Betty's "which Albany?" weather question now governs the reply: knowledge lines and the meeting thread no longer compete with it, so she asks one short which-one question without inventing earlier history, and the answer ("Albany, California.") runs the forecast for that place ([#21889](https://github.com/hivecommons/hive/issues/21889)).
+
+## 2026-12-06 (v5.466.1)
+
+### Fixed
+
+- A spoken line that names Betty as a vocative now counts as addressed wherever the name sits, so a statement like "Right, Betty, it's Albany, California. Not New York." gets a reply instead of being dropped as a room remark ([#21887](https://github.com/hivecommons/hive/issues/21887)). A name delimited by a comma (preceded by a comma or opening the line, followed by a comma or sentence punctuation) is an address whatever follows it, and the clause after the name is the request; third-person mentions without a comma after the name ("ask Betty about the deploy", "Betty said nine thirty") keep their previous behaviour.
+
+## 2026-12-06 (v5.466.0)
+
+### Added
+
+- Add `review.spare_ci_pending` so an operator can stop the review planner spending otherwise idle reviewer slots on PR heads whose CI is still running (`priority=ci-pending-spare`), the heads most likely to be pushed again. `always` (the default) keeps today's behaviour, `never` leaves those slots idle until CI settles, and `when_headroom_above: <pct>` spends them only while the lowest provider headroom is above the percentage (no headroom reading withholds them). Editable under Settings → Features → Review gate → Dispatch; held heads are logged as `review dispatch: skipped ci-pending heads` with `guard=review.spare_ci_pending`. The provider floor from #21830 still holds them below 10% headroom whatever the setting says (hivecommons/hive#21829).
+
+### Fixed
+
+- A fix-pr task the relay runs as its primary task is no longer revoked with "no active lease for this task" on its first progress report, and a fix-pr dispatched before a relay reconnect is adopted by the new connection instead of being revoked mid-fix (backport of #21868, [#21901](https://github.com/hivecommons/hive/issues/21901)).
+
+## 2026-12-06 (v5.465.5)
 
 ### Fixed
 
@@ -122,6 +219,7 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 - The hive no longer re-authors and closes its own PR when the fixer's attempts run out while the PR is only waiting on a person's decision (requires_human, a decision question, or a needs-decision label); it parks at 085 for the decision instead. Before closing an exhausted PR as superseded, the hive now checks that the fresh PR could be opened (no other principal holds the issue's claim) and leaves the old PR open otherwise ([#21806](https://github.com/hivecommons/hive/issues/21806)).
 - A self-report whose upstream write fails is now retried with exponential backoff (1m up to 30m, never given up) instead of on every governor cycle, and a delivery failure caused by a briefly unreachable hub or report repo stays in local logs instead of filing a fleet-wide issue: the constant `fleet report: upstream write failed` message is no longer keyed alone across every pending report, and a non-transient failure (the hub rejects the credential or answers 4xx) is reported under the new `selfreport_upstream_write_failed` class rather than `unclassified_error_repeated` ([#21807](https://github.com/hivecommons/hive/issues/21807)).
 - A fix-pr task the hub still books to a contributor now survives the relay's reconnect instead of being revoked mid-fix, and fix-pr dispatch checks the PR's state under one canonical `owner/name` key so a merged or closed PR is never handed out again (#21860, #21861).
+
 ## 2026-12-06 (v5.465.4)
 
 ### Fixed

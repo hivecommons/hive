@@ -125,12 +125,14 @@ func InProgressCommentBody(agent, hiveID string, started, expires time.Time) str
 	return b.String()
 }
 
-// claimOwnershipLabel is the per-agent ownership label a `claim` request
-// applies (App bots can't be assignees). The stage the claim implies is not
+// claimOwnershipLabel is the ownership label a `claim` request applies (App
+// bots can't be assignees). A materialized replica maps to its lane's single
+// label (scanner-2 -> hive/claimed-by-scanner) so a sibling can see the hold.
+// The stage the claim implies is not
 // a label the request writes: it is an InProgress fact for the stage engine
 // (see Client.StageFacts).
-func claimOwnershipLabel(agent string) string {
-	return claims.ClaimedByLabel(claims.Claim{Holder: agent, Kind: claims.KindAgent})
+func (c *Client) claimOwnershipLabel(agent string) string {
+	return c.claimLabel(agent, claims.KindAgent)
 }
 
 // submitInProgressFact tells the stage engine an agent kick started on the
@@ -339,6 +341,11 @@ func SweepInProgressIssues(ctx context.Context, client *Client, result *Actionab
 			// The marker's pr_started= is what stages the withheld issue
 			// 030 rather than 020 (hivecommons/hive#13069).
 			issue.ClaimPRStarted = issue.ClaimPRStarted || claim.PRStarted
+			// A sibling replica that lost the claim race left its own
+			// claimed-by label behind; the live holder's lane label stays.
+			for _, l := range removeSiblingReplicaLabels(ctx, client, issue.Repo, issue.Number, issue.Labels, claim, logger) {
+				issue.Labels = removeIssueLabel(issue.Labels, l)
+			}
 			appendRepoWorkIssueDetail(result, issue, inProgressWorkBucket, "In progress by "+claim.Identity+" since "+startedLabel(claim))
 			if logger != nil {
 				logger.Info("withholding issue: in-progress stage with a live start mark",
