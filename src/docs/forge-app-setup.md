@@ -952,14 +952,11 @@ supported deployment. A hive on Forgejo can use short-lived JWTs instead; see
 
 One further caveat if you do: Hive's egress proxy enforces ACMM policy only on
 hosts registered for mode enforcement, which today are GitHub hosts, the Linear
-API, and the hosts of configured Gitea and Forgejo repositories
-(`gitea.gitea_url`, `forgejo.forgejo_url` and each Gitea or Forgejo
-`repo_policies[].forge_url`), where the Gitea/Forgejo hard denies apply too
-([#22079](https://github.com/hivecommons/hive/issues/22079)). A GitLab host is
-not among them, so its traffic is tunneled without request-level ACMM
-enforcement ([#22087](https://github.com/hivecommons/hive/issues/22087)). An
-advisory-tier hive would not have its writes to such a host gated the way it
-would on GitHub — another reason this path is not deployment-ready.
+API, and the hosts of every configured GitLab, Gitea and Forgejo repository
+(`gitlab.gitlab_url`, `gitea.gitea_url`, `forgejo.forgejo_url` and each
+`repo_policies[].forge_url`), where the per-forge hard denies apply too
+([#22087](https://github.com/hivecommons/hive/issues/22087)). A host your
+config never names is still tunneled without request-level ACMM enforcement.
 
 ## What full support would require
 
@@ -992,9 +989,11 @@ links to its tracker under [#22066](https://github.com/hivecommons/hive/issues/2
    everything, Gitea git on every tier included (see
    [Gitea git credentials](#gitea-git-credentials-one-shared-access-token)).
 7. Webhook receivers and dashboard login providers for the non-GitHub forges,
-   and egress-proxy registration for GitLab hosts
-   ([#22087](https://github.com/hivecommons/hive/issues/22087)). Gitea and
-   Forgejo hosts are registered.
+   and egress-proxy registration for GitLab hosts: landed for GitLab and Gitea
+   ([#22087](https://github.com/hivecommons/hive/issues/22087)); a
+   `project.forge: gitlab` or `gitea` hive offers an OAuth sign-in with that
+   forge's identity when `gitlab.oauth_client_id` / `gitea.oauth_client_id` is
+   configured. Forgejo keeps its proxy registration only.
 8. Nightly workflows against real instances: the full governor loop on Forgejo
    ([#22078](https://github.com/hivecommons/hive/issues/22078)), and smoke workflows for
    Gitea
