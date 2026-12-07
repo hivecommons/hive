@@ -1265,6 +1265,15 @@ type PullRequest struct {
 	// HiveEffort is the trailer's effort= value (reasoning effort requested
 	// at launch), "" when the trailer has none.
 	HiveEffort string `json:"hive_effort,omitempty"`
+	// HiveAdvisor* and HivePrewalk* are the trailer's additive advisor= and
+	// prewalk_* values; "" means the trailer predates them (legacy/unknown,
+	// not solo).
+	HiveAdvisor               string `json:"hive_advisor,omitempty"`
+	HiveAdvisorEffort         string `json:"hive_advisor_effort,omitempty"`
+	HivePrewalkPlanner        string `json:"hive_prewalk_planner,omitempty"`
+	HivePrewalkPlannerEffort  string `json:"hive_prewalk_planner_effort,omitempty"`
+	HivePrewalkExecutor       string `json:"hive_prewalk_executor,omitempty"`
+	HivePrewalkExecutorEffort string `json:"hive_prewalk_executor_effort,omitempty"`
 	// HiveRun and HivePlan are the `Hive-Run:` / `Hive-Plan:` trailer values
 	// (ParseRunTrailers, hivecommons/hive#8310), read from the same list
 	// payload as the attribution trailer so the plan_match review perspective
@@ -2697,37 +2706,43 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 					reporterTrustReason = c.reporterTrustHeldPRReason(ctx, owner, repoName, pr.GetNumber(), labels)
 				}
 				heldPRs = append(heldPRs, PullRequest{
-					Repo:                repo,
-					Number:              pr.GetNumber(),
-					Title:               pr.GetTitle(),
-					Author:              safeGetLogin(pr.GetUser()),
-					Labels:              labels,
-					CreatedAt:           pr.GetCreatedAt().Time,
-					UpdatedAt:           pr.GetUpdatedAt().Time,
-					State:               pr.GetState(),
-					URL:                 pr.GetHTMLURL(),
-					ReviewClass:         ClassifyReviewClass(pr.GetTitle(), labels),
-					HiveAttributed:      hasAttr,
-					HiveAgent:           attrMeta.Agent,
-					HiveBackend:         attrMeta.Backend,
-					HiveModel:           attrMeta.Model,
-					HiveEffort:          attrMeta.Effort,
-					HiveRun:             runKey,
-					HivePlan:            planRef,
-					ScopeContract:       scopeContract,
-					ReporterTrustReason: reporterTrustReason,
-					HeadSHA:             prHeadSHA(pr),
-					BaseSHA:             pr.GetBase().GetSHA(),
-					HeadRef:             headRef,
-					HeadRepo:            headRepo,
-					FromFork:            fromFork,
-					MaintainerCanModify: pr.GetMaintainerCanModify(),
-					BaseRef:             prBaseRef(pr),
-					RequestedReviewers:  reqLogins,
-					RequestedTeams:      reqTeams,
-					HoldSources:         prHoldSources,
-					ReferencedIssues:    PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
-					DependsOn:           ParseDependsOn(pr.GetBody(), repo),
+					Repo:                      repo,
+					Number:                    pr.GetNumber(),
+					Title:                     pr.GetTitle(),
+					Author:                    safeGetLogin(pr.GetUser()),
+					Labels:                    labels,
+					CreatedAt:                 pr.GetCreatedAt().Time,
+					UpdatedAt:                 pr.GetUpdatedAt().Time,
+					State:                     pr.GetState(),
+					URL:                       pr.GetHTMLURL(),
+					ReviewClass:               ClassifyReviewClass(pr.GetTitle(), labels),
+					HiveAttributed:            hasAttr,
+					HiveAgent:                 attrMeta.Agent,
+					HiveBackend:               attrMeta.Backend,
+					HiveModel:                 attrMeta.Model,
+					HiveEffort:                attrMeta.Effort,
+					HiveAdvisor:               attrMeta.AdvisorModel,
+					HiveAdvisorEffort:         attrMeta.AdvisorEffort,
+					HivePrewalkPlanner:        attrMeta.PrewalkPlannerModel,
+					HivePrewalkPlannerEffort:  attrMeta.PrewalkPlannerEffort,
+					HivePrewalkExecutor:       attrMeta.PrewalkExecutorModel,
+					HivePrewalkExecutorEffort: attrMeta.PrewalkExecutorEffort,
+					HiveRun:                   runKey,
+					HivePlan:                  planRef,
+					ScopeContract:             scopeContract,
+					ReporterTrustReason:       reporterTrustReason,
+					HeadSHA:                   prHeadSHA(pr),
+					BaseSHA:                   pr.GetBase().GetSHA(),
+					HeadRef:                   headRef,
+					HeadRepo:                  headRepo,
+					FromFork:                  fromFork,
+					MaintainerCanModify:       pr.GetMaintainerCanModify(),
+					BaseRef:                   prBaseRef(pr),
+					RequestedReviewers:        reqLogins,
+					RequestedTeams:            reqTeams,
+					HoldSources:               prHoldSources,
+					ReferencedIssues:          PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
+					DependsOn:                 ParseDependsOn(pr.GetBody(), repo),
 					// The review swarm reviews held PRs too; without the digest
 					// their kicks carry no "Review body digest:" line and their
 					// verdicts split across aggregates (hivecommons/hive#14594).
@@ -2800,15 +2815,21 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 			ReviewClass:       ClassifyReviewClass(pr.GetTitle(), labels),
 			// The list payload carries the body, so the hive-mediated test
 			// costs no extra call (hivecommons/hive#7638).
-			HiveAttributed: hasAttr,
-			HiveAgent:      attrMeta.Agent,
-			HiveBackend:    attrMeta.Backend,
-			HiveModel:      attrMeta.Model,
-			HiveEffort:     attrMeta.Effort,
-			HiveRun:        runKey,
-			HivePlan:       planRef,
-			ScopeContract:  scopeContract,
-			BodyDigest:     review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
+			HiveAttributed:            hasAttr,
+			HiveAgent:                 attrMeta.Agent,
+			HiveBackend:               attrMeta.Backend,
+			HiveModel:                 attrMeta.Model,
+			HiveEffort:                attrMeta.Effort,
+			HiveAdvisor:               attrMeta.AdvisorModel,
+			HiveAdvisorEffort:         attrMeta.AdvisorEffort,
+			HivePrewalkPlanner:        attrMeta.PrewalkPlannerModel,
+			HivePrewalkPlannerEffort:  attrMeta.PrewalkPlannerEffort,
+			HivePrewalkExecutor:       attrMeta.PrewalkExecutorModel,
+			HivePrewalkExecutorEffort: attrMeta.PrewalkExecutorEffort,
+			HiveRun:                   runKey,
+			HivePlan:                  planRef,
+			ScopeContract:             scopeContract,
+			BodyDigest:                review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
 			// Mergeable is deliberately NOT set here. The PullRequests.List
 			// endpoint never populates "mergeable" — GitHub computes it
 			// per-PR and returns it only from the single-PR GET. Reading it
@@ -3006,23 +3027,29 @@ func (c *Client) warnAttributedClosedPRScan(repo, owner, repoName string, err er
 
 func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta InvocationMeta) PullRequest {
 	return PullRequest{
-		Repo:           repo,
-		Number:         pr.GetNumber(),
-		Title:          pr.GetTitle(),
-		Author:         safeGetLogin(pr.GetUser()),
-		Labels:         extractPRLabels(pr.Labels),
-		Draft:          pr.GetDraft(),
-		CreatedAt:      pr.GetCreatedAt().Time,
-		UpdatedAt:      pr.GetUpdatedAt().Time,
-		ClosedAt:       pr.GetClosedAt().Time,
-		MergedAt:       pr.GetMergedAt().Time,
-		State:          pr.GetState(),
-		URL:            pr.GetHTMLURL(),
-		HiveAttributed: true,
-		HiveAgent:      meta.Agent,
-		HiveBackend:    meta.Backend,
-		HiveModel:      meta.Model,
-		HiveEffort:     meta.Effort,
+		Repo:                      repo,
+		Number:                    pr.GetNumber(),
+		Title:                     pr.GetTitle(),
+		Author:                    safeGetLogin(pr.GetUser()),
+		Labels:                    extractPRLabels(pr.Labels),
+		Draft:                     pr.GetDraft(),
+		CreatedAt:                 pr.GetCreatedAt().Time,
+		UpdatedAt:                 pr.GetUpdatedAt().Time,
+		ClosedAt:                  pr.GetClosedAt().Time,
+		MergedAt:                  pr.GetMergedAt().Time,
+		State:                     pr.GetState(),
+		URL:                       pr.GetHTMLURL(),
+		HiveAttributed:            true,
+		HiveAgent:                 meta.Agent,
+		HiveBackend:               meta.Backend,
+		HiveModel:                 meta.Model,
+		HiveEffort:                meta.Effort,
+		HiveAdvisor:               meta.AdvisorModel,
+		HiveAdvisorEffort:         meta.AdvisorEffort,
+		HivePrewalkPlanner:        meta.PrewalkPlannerModel,
+		HivePrewalkPlannerEffort:  meta.PrewalkPlannerEffort,
+		HivePrewalkExecutor:       meta.PrewalkExecutorModel,
+		HivePrewalkExecutorEffort: meta.PrewalkExecutorEffort,
 		// Supersedes lets the PRs-by-model card count a closed PR that
 		// another PR replaced as superseded (#18719); the body is already
 		// in hand, so this costs no GitHub call.

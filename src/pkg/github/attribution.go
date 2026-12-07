@@ -271,6 +271,14 @@ type InvocationMeta struct {
 	// AdvisorEffort is the advisor's reasoning effort, rendered as
 	// "advisor_effort=<v>". Omitted when empty.
 	AdvisorEffort string
+	// Prewalk* are omp prewalk's planner and executor, each with its effort
+	// (hivecommons/hive#21253), rendered as "prewalk_planner=<model>",
+	// "prewalk_planner_effort=<v>", "prewalk_executor=<model>" and
+	// "prewalk_executor_effort=<v>". Omitted when empty (additive keys).
+	PrewalkPlannerModel   string
+	PrewalkPlannerEffort  string
+	PrewalkExecutorModel  string
+	PrewalkExecutorEffort string
 	// Tool is the display name for the version field (e.g. "bobshell"); the
 	// trailer renders it as "<tool>=<version>".
 	Tool string
@@ -308,6 +316,10 @@ func (m InvocationMeta) pairs() []string {
 	add("effort", m.Effort)
 	add("advisor", m.AdvisorModel)
 	add("advisor_effort", m.AdvisorEffort)
+	add("prewalk_planner", m.PrewalkPlannerModel)
+	add("prewalk_planner_effort", m.PrewalkPlannerEffort)
+	add("prewalk_executor", m.PrewalkExecutorModel)
+	add("prewalk_executor_effort", m.PrewalkExecutorEffort)
 	if ver := strings.TrimSpace(m.ToolVersion); ver != "" {
 		tool := strings.TrimSpace(m.Tool)
 		if tool == "" {
@@ -696,6 +708,18 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 			meta.Model = value
 		case "effort":
 			meta.Effort = value
+		case "advisor":
+			meta.AdvisorModel = NormalizeAttributionModel(value)
+		case "advisor_effort":
+			meta.AdvisorEffort = value
+		case "prewalk_planner":
+			meta.PrewalkPlannerModel = NormalizeAttributionModel(value)
+		case "prewalk_planner_effort":
+			meta.PrewalkPlannerEffort = value
+		case "prewalk_executor":
+			meta.PrewalkExecutorModel = NormalizeAttributionModel(value)
+		case "prewalk_executor_effort":
+			meta.PrewalkExecutorEffort = value
 		}
 	}
 	meta.Agent = NormalizeAttributionValue(meta.Agent)
@@ -711,6 +735,18 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 	// or placeholder value stays "" rather than "unknown".
 	if meta.Effort == "unknown" {
 		meta.Effort = ""
+	}
+	// advisor/prewalk keys are additive: a trailer written before they existed
+	// parses with them empty, which means legacy/unknown, never "solo". Only
+	// placeholder values are cleared.
+	for _, p := range []*string{
+		&meta.AdvisorModel, &meta.AdvisorEffort,
+		&meta.PrewalkPlannerModel, &meta.PrewalkPlannerEffort,
+		&meta.PrewalkExecutorModel, &meta.PrewalkExecutorEffort,
+	} {
+		if *p == "unknown" {
+			*p = ""
+		}
 	}
 	return meta, true
 }
