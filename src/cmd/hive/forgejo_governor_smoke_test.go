@@ -435,7 +435,7 @@ func TestForgejoGovernorSmoke(t *testing.T) {
 		case <-time.After(3 * time.Second):
 		}
 	}
-	prState, prMerged, _, _ = governorSmokePull(t, ctx, baseURL, token, repoSlug, prNum)
+	prState, prMerged, _, _ := governorSmokePull(t, ctx, baseURL, token, repoSlug, prNum)
 	if !prMerged || strings.EqualFold(prState, "open") {
 		t.Fatalf("pull request #%d is %s (merged %v) after the automerge sweep", prNum, prState, prMerged)
 	}
