@@ -48,7 +48,7 @@ const (
 	// gitlabTokenHeader carries the configured shared secret on every
 	// GitLab webhook delivery. GitLab sends the secret verbatim rather than
 	// signing the body, so the check is a constant-time equality.
-	gitlabTokenHeader = "X-Gitlab-Token"
+	gitlabTokenHeader = "X-Gitlab-Token" // #nosec G101 -- an HTTP header name, not a credential.
 	// gitlabEventHeader names the delivery kind, e.g. "Merge Request Hook".
 	gitlabEventHeader = "X-Gitlab-Event"
 	// giteaSignatureHeader carries the hex HMAC-SHA256 of the raw body.
