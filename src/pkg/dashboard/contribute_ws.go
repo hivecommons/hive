@@ -2362,6 +2362,7 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 	// released it by the time they get here.
 	c.mu.Lock()
 	rec.PaneTail = c.paneTailFor(task.TaskID)
+	rec.RunConfig = h.runConfigLocked(c, task.TaskID, false)
 	c.mu.Unlock()
 	h.appendTaskRun(rec)
 }
@@ -5102,6 +5103,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 		}
 		hasTask := s.contributor.currentTask != nil && s.contributor.currentTask.TaskID == msg.TaskID
 		completedTask := s.contributor.currentTask
+		// #21931: the run configuration, captured from this task's
+		// snapshot before the clear below can change the running model.
+		completedRunConfig := h.runConfigLocked(s.contributor, msg.TaskID, true)
 		completedLabels := append([]string(nil), s.contributor.currentLabels...)
 		// Captured before the clear below. taskAssignedAt is zero for a
 		// task adopted on the resume path; runStart is the run log's
@@ -5487,6 +5491,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				Effort:              s.contributor.reasoningEffort,
 				AdvisorModel:        s.contributor.advisorModel,
 				AdvisorEffort:       s.contributor.advisorEffort,
+				RunConfig:           completedRunConfig,
 				Role:                s.contributor.role,
 				Outcome:             "completed",
 				CompletionSignal:    normalizeCompletionSignal(msg.CompletionSignal),
@@ -5683,6 +5688,8 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 		}
 		hasTask := s.contributor.currentTask != nil && s.contributor.currentTask.TaskID == msg.TaskID
 		failedTask := s.contributor.currentTask
+		// #21931: captured before the clear below rewrites the model.
+		failedRunConfig := h.runConfigLocked(s.contributor, msg.TaskID, false)
 		// Captured before the clear — same shape as task_complete above:
 		// runStart is the run log's duration anchor, taskAssignedAt the
 		// fresh-assignment stamp the fast-failure streak reads.
@@ -5830,6 +5837,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				Effort:        s.contributor.reasoningEffort,
 				AdvisorModel:  s.contributor.advisorModel,
 				AdvisorEffort: s.contributor.advisorEffort,
+				RunConfig:     failedRunConfig,
 				Role:          s.contributor.role,
 				Outcome:       "failed",
 				FailureKind:   failureKind,
