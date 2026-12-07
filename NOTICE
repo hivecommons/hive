@@ -665,9 +665,9 @@ SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/charmbracelet/lipgloss
-Version:  v1.1.0
+Version:  v1.1.1
 License:  MIT
-Source:   https://github.com/charmbracelet/lipgloss/blob/v1.1.0/LICENSE
+Source:   https://github.com/charmbracelet/lipgloss/blob/v1.1.1/LICENSE
 
 MIT License
 
