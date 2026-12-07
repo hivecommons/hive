@@ -19,7 +19,7 @@ func TestLogCLIRestartBeforeKick_LogsPaneEvidence(t *testing.T) {
 	agent := &AgentProcess{Name: "architect", Config: config.AgentConfig{Backend: "vllm"}}
 
 	const failure = "panic: runtime error: invalid memory address"
-	m.logCLIRestartBeforeKick(agent, "$ launch-cli\n"+failure+"\n$ ", false)
+	m.logCLIRestartBeforeKick(agent.Name, effectiveBackend(agent), "$ launch-cli\n"+failure+"\n$ ", false)
 
 	out := buf.String()
 	for _, want := range []string{
@@ -38,8 +38,6 @@ func TestLogCLIRestartBeforeKick_LogsPaneEvidence(t *testing.T) {
 func TestLogCLIRestartBeforeKick_WidePaneKeepsNewestLines(t *testing.T) {
 	var buf bytes.Buffer
 	m := &Manager{logger: slog.New(slog.NewTextHandler(&buf, nil))}
-	agent := &AgentProcess{Name: "architect"}
-
 	const oldest = "OLDEST-LINE"
 	const failure = "error: unrecognised prompt"
 	border := strings.Repeat("─", 200)
@@ -48,7 +46,7 @@ func TestLogCLIRestartBeforeKick_WidePaneKeepsNewestLines(t *testing.T) {
 		lines = append(lines, border)
 	}
 	lines = append(lines, failure)
-	m.logCLIRestartBeforeKick(agent, strings.Join(lines, "\n"), true)
+	m.logCLIRestartBeforeKick("architect", "claude", strings.Join(lines, "\n"), true)
 
 	out := buf.String()
 	if !strings.Contains(out, failure) {

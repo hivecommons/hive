@@ -7,9 +7,13 @@ package agent
 // (#22238), so it also carries the backend and a bounded tail of the pane the
 // check just captured — the shell error or crash message the restart is about
 // to destroy. The slog feed scrubs and bounds it before storage.
-func (m *Manager) logCLIRestartBeforeKick(agent *AgentProcess, pane string, consentScreen bool) {
+//
+// Callers reach this after releasing m.mu, so they resolve backend with
+// effectiveBackend while still holding the lock: BackendOverride is written
+// under m.mu (SetBackendOverride) and must not be read here.
+func (m *Manager) logCLIRestartBeforeKick(name, backend, pane string, consentScreen bool) {
 	m.logger.Warn("agent CLI crashed or stuck on consent screen, restarting before kick",
-		"name", agent.Name, "consent_screen", consentScreen,
-		"backend", effectiveBackend(agent),
+		"name", name, "consent_screen", consentScreen,
+		"backend", backend,
 		"pane_tail", truncateTail(paneTail(pane, startupKickDropPaneTailLines), startupKickDropPaneTailRunes))
 }

@@ -301,6 +301,7 @@ func (m *Manager) deliverKickAsync(name, message string) error {
 	pane := m.captureVisiblePaneForAgent(agent)
 	if !paneHasCLIMarker(pane) || paneShowsConsentScreen(pane) {
 		consentScreen := paneShowsConsentScreen(pane)
+		backend := effectiveBackend(agent) // read under m.mu; see logCLIRestartBeforeKick
 		m.mu.Unlock()
 		// Answer the bypass consent screen in place: a restart relaunches
 		// into the same screen and the kick never lands (#14307).
@@ -309,7 +310,7 @@ func (m *Manager) deliverKickAsync(name, message string) error {
 				// Same wedge bookkeeping as SendKick — see noteConsentWedge.
 				m.noteConsentWedge(name)
 			}
-			m.logCLIRestartBeforeKick(agent, pane, consentScreen)
+			m.logCLIRestartBeforeKick(name, backend, pane, consentScreen)
 			if err := m.restartForKick(context.Background(), name); err != nil {
 				return fmt.Errorf("failed to restart crashed agent %s: %w", name, err)
 			}
