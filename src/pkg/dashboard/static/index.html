@@ -8852,7 +8852,9 @@ body.reader-mode #hive-reader {
 }
 body.reader-mode .reader-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); padding: var(--sp-3) var(--sp-5); color: var(--reader-muted); font-size: var(--fs-touch); overflow-wrap: anywhere; }
 body.reader-mode .reader-status { flex: 1 1 auto; color: var(--reader-text); }
-body.reader-mode .reader-pause { font: inherit; color: var(--reader-text); background: var(--reader-surface); border: 1px solid var(--reader-muted); border-radius: var(--radius-sm); padding: var(--sp-2) var(--sp-6); cursor: pointer; }
+body.reader-mode .reader-pause,
+body.reader-mode .reader-close { font: inherit; color: var(--reader-text); background: var(--reader-surface); border: 1px solid var(--reader-muted); border-radius: var(--radius-sm); padding: var(--sp-2) var(--sp-6); cursor: pointer; }
+body.reader-mode .reader-close { margin-left: auto; }
 body.reader-mode .reader-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-0) var(--sp-5) var(--reader-tail); }
 body.reader-mode .reader-card { max-width: 80rem; margin: 0 auto 1.5rem; padding: var(--sp-3) var(--sp-5); background: var(--reader-surface); border-radius: var(--radius); }
 body.reader-mode .reader-meta { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; color: var(--reader-muted); font-size: var(--fs-touch); overflow-wrap: anywhere; }
@@ -8922,6 +8924,24 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     element('span', 'reader-source', 'Source: changes pushed by hive · public allowlisted repos', bar);
     var status = element('span', 'reader-status', 'Waiting for pushed changes…', bar);
     status.setAttribute('role', 'status');
+    // Close button: tries window.close(), falls back to navigating to the dashboard root
+    var closeBtn = element('button', 'reader-close', 'Close', bar);
+    closeBtn.setAttribute('type', 'button');
+    closeBtn.setAttribute('title', 'Close code activity and return to the dashboard');
+    closeBtn.setAttribute('aria-label', 'Close code activity');
+    closeBtn.addEventListener('click', function(){
+      try { window.close(); } catch {}
+      if (!window.closed) {
+        try {
+          var url = new URL(window.location.href);
+          url.searchParams.delete('kiosk');
+          url.searchParams.delete('view');
+          window.location.assign(url.toString());
+        } catch (e) {
+          window.location.href = '/';
+        }
+      }
+    });
     var button = element('button', 'reader-pause', 'Pause', bar);
     button.setAttribute('type', 'button');
     button.setAttribute('aria-pressed', 'false');

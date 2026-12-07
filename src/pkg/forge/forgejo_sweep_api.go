@@ -11,11 +11,10 @@ import (
 	"time"
 )
 
-// SweepAPI is the read and write surface the Forgejo automerge and
-// close-on-merge sweeps (pkg/forgesweep) need beyond Forge and Merger. Only
-// the Forgejo adapter implements it: the sweeps were built and tested against
-// Forgejo's REST API, and Gitea and GitLab are not implemented, so neither
-// sweep runs on them.
+// SweepAPI is the read and write surface the automerge and close-on-merge
+// sweeps (pkg/forgesweep) need beyond Forge and Merger. The Forgejo and
+// GitLab adapters implement it (GitLab in gitlab_sweep.go); Gitea is not
+// implemented, so neither sweep runs on it.
 type SweepAPI interface {
 	Forge
 	Merger
