@@ -117,6 +117,52 @@ func TestFixRefillCrossingReadyDoesNotRevokePrimaryFix(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#22181 follow-up: on a parallel-capable relay one refill
+// may dispatch several fixes. The relay runs the first as its primary and the
+// rest beside it, so only the first may become the unseen primary fix.
+// Otherwise the marker outlives the primary fix's completion and the relay's
+// next `ready` is wrongly answered fix_pr_in_flight.
+func TestFixMultiRefillMarksFirstFixAsPrimary(t *testing.T) {
+	hub, srv := covK2Hub(t)
+	srv.deps.Config.Contribute.MaxParallelFixes = 4
+	hub.fixAckGrace = time.Millisecond
+	got := captureFixDispatch(hub)
+	relay := fixConn(hub, "alice", &ContributorCapabilities{RelayCapabilities: []string{capFixPRInterrupt, capParallelSessions}, MaxParallelFixes: 2}, time.Now())
+	server, _ := wsPipe(t)
+	relay.ws = server
+	sess := &wsSession{h: hub, conn: server, contributor: relay}
+
+	for i := 1; i <= 2; i++ {
+		n := fixNudge("r", i, "build")
+		n.Reason = "cause-" + string(rune('0'+i))
+		hub.Nudge(context.Background(), n)
+	}
+	if len(*got) != 2 {
+		t.Fatalf("dispatches = %d, want both fixes on a parallel-capable relay", len(*got))
+	}
+	first := (*got)[0]
+
+	relay.mu.Lock()
+	unseen := relay.unseenPrimaryFix
+	relay.mu.Unlock()
+	if unseen != first.TaskID {
+		t.Fatalf("unseenPrimaryFix = %q, want the first fix %q (the relay's primary)", unseen, first.TaskID)
+	}
+
+	// The primary fix completes while the parallel fix still runs: the relay
+	// is idle for primary work, so its next `ready` is not fix_pr_in_flight.
+	sess.handleTaskComplete(WSMessage{Type: "task_complete", TaskID: first.TaskID, TaskGen: first.TaskGen})
+	relay.mu.Lock()
+	unseen = relay.unseenPrimaryFix
+	relay.mu.Unlock()
+	if unseen != "" {
+		t.Fatalf("unseenPrimaryFix = %q after the primary fix completed, want cleared", unseen)
+	}
+	if msg := hub.selectTask(relay); msg != nil && msg.Reason == taskUnavailableFixInFlight {
+		t.Fatalf("ready after the primary fix completed answered %+v, want no fix_pr_in_flight", msg)
+	}
+}
+
 func TestFixGenerationAccepted(t *testing.T) {
 	for _, tc := range []struct {
 		client, fix uint64

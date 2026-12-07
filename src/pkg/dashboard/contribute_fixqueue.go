@@ -450,6 +450,13 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 	}
 	gen := h.nextTaskGen()
 	c.mu.Lock()
+	// hivecommons/hive#22181: a refill (not a `ready` answer) reaching a
+	// relay that holds no task at all becomes its primary task, unknown to
+	// the `ready` the relay may already have in flight. Decide before this
+	// fix is booked: on a parallel-capable relay a multi-fix refill runs the
+	// first fix as the primary and the later ones beside it, so only the
+	// first may be marked.
+	primary := !boundary && c.currentTask == nil && len(c.fixTasks) == 0
 	if c.fixTasks == nil {
 		c.fixTasks = map[string]*WSTaskAssign{}
 	}
@@ -462,10 +469,7 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 		c.fixTaskGens = map[string]uint64{}
 	}
 	c.fixTaskGens[d.ID] = gen
-	// hivecommons/hive#22181: a refill (not a `ready` answer) reaching a
-	// relay with no primary task becomes its primary task, unknown to the
-	// `ready` the relay may already have in flight.
-	if !boundary && c.currentTask == nil {
+	if primary {
 		c.unseenPrimaryFix = d.ID
 	}
 	c.mu.Unlock()
