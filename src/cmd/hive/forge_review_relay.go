@@ -365,6 +365,20 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 		err = poster.PostChangeRequestReview(ctx, req.Repo, req.Number, event, body) // writeback:solicited the agent's own review request
 	}
 	if err != nil {
+		// The forge refuses an approve or request-changes on the hive's own
+		// pull request (the relay opens and reviews as the same user), the
+		// same 422 GitHub gives the App on its own PR (#15666): post the same
+		// text once more as a COMMENT review so the verdict still lands on
+		// the change request, and say so.
+		if !threadReply && (apiEvent == "APPROVE" || apiEvent == "REQUEST_CHANGES") && forgeOwnReviewRefusal(err) {
+			body = github.ContributorCommentBody(body)
+			if cerr := poster.PostChangeRequestReview(ctx, req.Repo, req.Number, forge.ReviewEventComment, body); cerr == nil { // writeback:solicited the agent's own review request
+				downgradeNote = apiEvent + " downgraded to COMMENT: the forge refuses a review on the hive's own pull request"
+				err = nil
+			}
+		}
+	}
+	if err != nil {
 		fail(err.Error())
 		if isPermanentForgeRefusal(err) {
 			r.settle(path, ".rejected", false)
@@ -387,6 +401,20 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 	writeRelayResult(path, github.ReviewResponse{OK: true, Number: req.Number, State: state, ThreadID: threadID, Note: downgradeNote, At: r.stamp()})
 	r.settle(path, "", false)
 	r.logger.Info("forge request relay: review posted", "agent", req.Agent, "repo", req.Repo, "number", req.Number, "state", state)
+}
+
+// forgeOwnReviewRefusal reports whether err is the forge's refusal to let
+// the requesting account approve or request changes on its own pull request
+// (Gitea and Forgejo answer 422 "approve your own pull is not allowed" and
+// "reject your own pull is not allowed"). The relay opens and reviews change
+// requests as the same user, so this is the forge's counterpart of the 422
+// GitHub gives the App on its own pull requests.
+func forgeOwnReviewRefusal(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "approve your own pull") || strings.Contains(msg, "reject your own pull")
 }
 
 // forgeReviewThreadBelongsToHive reports whether commentID names a review
