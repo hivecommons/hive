@@ -19,7 +19,8 @@ const (
 
 // handleGovernorGeneralAdvancedGet returns the general-tab advanced settings
 // (governor eval interval and loop pacing, the hive-wide default explain
-// mode, and the attribution-trailer toggle) so the Governor dialog's General tab can prefill
+// mode, the attribution-trailer toggle and the plain-text agent footer
+// toggle) so the Governor dialog's General tab can prefill
 // its controls. OWNER-ONLY, matching the rest of the governor-config surface.
 func (s *Server) handleGovernorGeneralAdvancedGet(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
@@ -48,6 +49,10 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 		EvalIntervalS      *int    `json:"eval_interval_s"`
 		AttributionTrailer *bool   `json:"attribution_trailer"`
 		ExplainMode        *string `json:"explain_mode"`
+		// PlainTextAgentFooter is project.plain_text_agent_footer: agent
+		// attribution footers without the emoji. Hive-wide, read when a
+		// session launches, so it applies to new sessions without a restart.
+		PlainTextAgentFooter *bool `json:"plain_text_agent_footer"`
 		governorLoopSettings
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -87,6 +92,9 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 		v := *body.AttributionTrailer
 		cfg.Governor.AttributionTrailer = &v
 	}
+	if body.PlainTextAgentFooter != nil {
+		cfg.Project.PlainTextAgentFooter = *body.PlainTextAgentFooter
+	}
 	// Empty is a real value here — it CLEARS the hive default and hands the
 	// question back to HIVE_EXPLAIN_MODE — so this writes whatever was sent
 	// rather than skipping on "".
@@ -109,6 +117,8 @@ func generalAdvancedSectionResponse(cfg *config.Config) map[string]interface{} {
 	return map[string]interface{}{
 		"eval_interval_s":     cfg.Governor.EvalIntervalS,
 		"attribution_trailer": cfg.Governor.AttributionTrailerEnabled(),
+		// project.plain_text_agent_footer: footers without the emoji.
+		"plain_text_agent_footer": cfg.Project.PlainTextAgentFooter,
 		// The CONFIGURED value ("" = no hive default set), so the form can show
 		// "not set" rather than pretending the operator chose the fallback...
 		"explain_mode": cfg.Governor.ExplainMode,
