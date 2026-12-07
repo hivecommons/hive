@@ -263,7 +263,7 @@ type Prefill struct {
 func bundleLine(bundleURL, bundleMarkdown string) string {
 	if strings.TrimSpace(bundleURL) == "" {
 		if strings.TrimSpace(bundleMarkdown) != "" {
-			return "Diagnostic bundle (not stored — included below):\n\n" + strings.TrimSpace(bundleMarkdown)
+			return "Diagnostic bundle (not stored - included below):\n\n" + strings.TrimSpace(bundleMarkdown)
 		}
 		return "Diagnostic bundle: not stored (the hive could not save it to this repository). Please paste the diagnostics shown in the feedback dialog, or any relevant details, below."
 	}
@@ -281,7 +281,7 @@ func PrefillBody(p Prefill) string {
 	}
 	overhead := len(body) - len(desc)
 	room := MaxPrefillBodyBytes - overhead
-	const marker = "\n\n… (truncated — the full description is in the diagnostic bundle)"
+	const marker = "\n\n… (truncated - the full description is in the diagnostic bundle)"
 	room -= len(marker)
 	if room < 0 {
 		room = 0
