@@ -36,7 +36,13 @@ func fakeGateway(t *testing.T, closeCode int, identified chan<- map[string]any) 
 		identified <- id.D
 		_ = conn.WriteJSON(map[string]any{"op": gatewayOpDispatch, "s": 1, "t": "MESSAGE_CREATE", "d": map[string]any{"id": "m1"}})
 		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeCode, ""))
-		time.Sleep(100 * time.Millisecond)
+		// Hold the socket until the client hangs up so it reads the close frame.
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
 	}))
 	t.Cleanup(srv.Close)
 	prev := gatewayURL

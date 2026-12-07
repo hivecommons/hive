@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/askai"
 	"github.com/hivecommons/hive/pkg/discord"
 )
@@ -234,10 +235,7 @@ func TestHandlerOnEventGatesBeforeReadingAndLearnsThreads(t *testing.T) {
 		Data: json.RawMessage(`{"id":"` + thread + `","parent_id":"` + watched + `"}`)})
 	data, _ := json.Marshal(msg("1", thread, aliceID, mentionMe+"how do I pause?", botID))
 	h.OnEvent(context.Background(), discord.GatewayEvent{Type: "MESSAGE_CREATE", Data: data})
-	deadline := time.Now().Add(5 * time.Second)
-	for len(d.all()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	testutil.Eventually(t, 5*time.Second, func() bool { return len(d.all()) > 0 }, "no reply sent")
 	d.mu.Lock()
 	lookups := d.lookups
 	d.mu.Unlock()
