@@ -501,7 +501,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .run-task{color:var(--text);font-weight:600;overflow-wrap:anywhere}
 .run-task a{color:inherit;text-decoration:none}
 .run-task a:hover{text-decoration:underline}
-.run-meta{margin-left:auto;color:var(--text-muted);font-size:.72rem;white-space:nowrap}
+.run-meta{margin-left:auto;color:var(--text-muted);font-size:.72rem;overflow-wrap:anywhere;max-width:100%%}
 .run-reason{margin-top:var(--sp-2);font-size:.74rem;color:var(--text);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 .run-pane-note{padding:10px 20px;font-size:.74rem;color:var(--text-faint);border-bottom:1px solid var(--line-subtle)}
 /* Hub decisions card (#7330 — item 4 of #7317 rendered). Shares the run
@@ -6063,7 +6063,21 @@ function ccRenderRuns(user,data){
     var taskHtml=taskURL?('<a href="'+esc(taskURL)+'" target="_blank" rel="noopener noreferrer">'+taskTxt+'</a>'):taskTxt;
     var bits=[];
     if(r.duration_s)bits.push(ccFmtDuration(r.duration_s));
-    if(r.model)bits.push(esc(r.model)+(ccAdvisorLabel(r)?(' + '+ccAdvisorLabel(r)):''));else if(r.backend)bits.push(esc(r.backend));
+    var rc=r.run_config;
+    if(rc&&!rc.legacy&&rc.summary){
+      if(rc.mode==='solo'){
+        bits.push(esc(rc.executor_model||'unnamed')+(rc.executor_effort?(' ('+esc(rc.executor_effort)+')'):''));
+      }else{
+        bits.push(esc(rc.summary));
+      }
+    }else{
+      // A legacy model may be the planner, not the executor; missing roles
+      // must not make an assisted run look like a solo run of that model.
+      var recorded=r.model?('recorded model: '+esc(r.model)):esc(r.backend||'');
+      var advisor=ccAdvisorLabel(r);
+      if(advisor)recorded+=(recorded?' + ':'')+advisor;
+      bits.push((recorded?recorded+' | ':'')+(rc&&rc.legacy?'legacy / ':'')+'configuration unknown');
+    }
     if(r.ts)bits.push(esc(rel(r.ts)));
     var reason=r.reason||r.verdict_reason||'';
     var kind=r.failure_kind&&r.failure_kind!=='unspecified'?('<b>'+esc(r.failure_kind)+'</b> &middot; '):'';
