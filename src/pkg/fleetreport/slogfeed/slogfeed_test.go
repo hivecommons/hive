@@ -1881,6 +1881,40 @@ func TestStageLabelGitHubDNSFailureFeedClass(t *testing.T) {
 	}
 }
 
+// #22042: a DNS SERVFAIL while the un-park sweep lists one repository's open
+// issues is a transient GitHub fetch; any other listing failure still reports.
+func TestUnparkListingGitHubDNSFailureFeedClass(t *testing.T) {
+	const msg = "unpark sweep: listing open issues failed, continuing with the next repository"
+	const dns = `listing open issues for hanthor/tuna-installer-xfce: Get "https://api.github.com/repos/hanthor/tuna-installer-xfce/issues?per_page=100&state=open": dial tcp: lookup api.github.com on 10.89.0.1:53: server misbehaving`
+	for _, tc := range []struct {
+		name, msg, err, class string
+		bound                 bool
+	}{
+		{"dns servfail", msg, dns, fleetreport.ClassGitHubFetchTransient, false},
+		{"bound error", msg, dns, fleetreport.ClassGitHubFetchTransient, true},
+		{"other message", "other failure", dns, fleetreport.ClassUnclassifiedRepeated, false},
+		{"other host", msg, strings.ReplaceAll(dns, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated, false},
+		{"other dns failure", msg, strings.Replace(dns, "server misbehaving", "no such host", 1), fleetreport.ClassUnclassifiedRepeated, false},
+		{"other error", msg, "listing open issues for hanthor/tuna-installer-xfce: GET https://api.github.com/repos/hanthor/tuna-installer-xfce/issues: 404 Not Found []", fleetreport.ClassUnclassifiedRepeated, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			if tc.bound {
+				logger = logger.With("error", tc.err)
+				logger.Warn(tc.msg, "repo", "tuna-installer-xfce")
+			} else {
+				logger.Warn(tc.msg, "repo", "tuna-installer-xfce", "error", tc.err)
+			}
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), tc.msg) || !strings.Contains((*seen)[0].diagnostics, tc.err) {
+				t.Fatalf("lost error detail: log=%s observation=%+v", out.String(), (*seen)[0])
+			}
+		})
+	}
+}
+
 // #19889 / #19887: a GitHub 5xx on a PR or issue stage-label write is
 // reconciled on the next sweep.
 func TestStageLabelServerErrorLogsWithoutFleetReport(t *testing.T) {

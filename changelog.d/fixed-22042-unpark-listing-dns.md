@@ -1,0 +1,1 @@
+- Fleet self-reports no longer file an unclassified runtime error when a DNS blip makes the un-park sweep fail to list one repository's open issues; it is grouped as a transient GitHub fetch instead.
