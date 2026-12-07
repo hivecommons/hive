@@ -381,15 +381,16 @@ func sweepDependencyBotHandoffs(
 		}
 	}
 
-	issues := newDepBotRedIssuePass(redIssue, seen)
-	undoDependencyBotConflicts(ctx, store, writer, reader, seen, issues.states, logger)
-	issues.noteDependencyBotRedIssues(ctx, store, reader, seen, logger)
-	issues.noteRedHeads(store, seen, now())
-
 	if rebaseAfter <= 0 {
 		rebaseAfter = config.DefaultDependencyBotRebaseAfterS * time.Second
 	}
 	stranded := depBotRebaseCheck{store: store, reader: reader, window: rebaseAfter, now: now(), logger: logger, queueRejectedBehind: depBotQueueRejectedBehindFor(reader)}
+
+	issues := newDepBotRedIssuePass(redIssue, seen)
+	undoDependencyBotConflicts(ctx, store, writer, reader, seen, issues.states, logger)
+	issues.noteDependencyBotRedIssues(ctx, store, reader, seen, stranded, logger)
+	issues.noteRedHeads(store, seen, now())
+
 	store.pruneRebase(seen)
 	store.pruneAdopt(seen)
 
