@@ -699,6 +699,13 @@ func TestFeedLogFedPath(t *testing.T) {
 			wantKey:   fleetreport.NormalizeMessage("tmux has-session failed for session 42"),
 		},
 		{
+			name:      "open-PR guard listing failure observes under its class",
+			level:     slog.LevelWarn,
+			message:   "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone",
+			wantClass: fleetreport.ClassOpenPRGuardListingFailed,
+			wantKey:   fleetreport.NormalizeMessage("open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"),
+		},
+		{
 			name:      "feedback issue refresh failure observes under its class",
 			level:     slog.LevelWarn,
 			message:   "feedback: issue refresh failed",
