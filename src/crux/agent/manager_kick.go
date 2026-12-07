@@ -199,8 +199,7 @@ func (m *Manager) sendKick(name, message, trigger string) (err error) {
 		// Answer the bypass consent screen in place: a restart relaunches
 		// into the same screen and the kick never lands (#14307).
 		if !consentScreen || !m.acceptBypassConsentForKick(agent, pane) {
-			m.logger.Warn("agent CLI crashed or stuck on consent screen, restarting before kick",
-				"name", name, "consent_screen", consentScreen)
+			m.logCLIRestartBeforeKick(agent, pane, consentScreen)
 			if err := m.restartForKick(context.Background(), name); err != nil {
 				m.mu.Lock()
 				return fmt.Errorf("failed to restart crashed agent %s: %w", name, err)

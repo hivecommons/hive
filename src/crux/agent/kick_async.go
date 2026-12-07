@@ -309,8 +309,7 @@ func (m *Manager) deliverKickAsync(name, message string) error {
 				// Same wedge bookkeeping as SendKick — see noteConsentWedge.
 				m.noteConsentWedge(name)
 			}
-			m.logger.Warn("agent CLI crashed or stuck on consent screen, restarting before kick",
-				"name", name, "consent_screen", consentScreen)
+			m.logCLIRestartBeforeKick(agent, pane, consentScreen)
 			if err := m.restartForKick(context.Background(), name); err != nil {
 				return fmt.Errorf("failed to restart crashed agent %s: %w", name, err)
 			}
