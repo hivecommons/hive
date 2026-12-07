@@ -1,1 +1,0 @@
-- Fleet self-reports no longer file an unclassified runtime error when the connection to GitHub drops while the sentinel sweep lists one repository's open PRs; it is grouped as a transient GitHub fetch instead.

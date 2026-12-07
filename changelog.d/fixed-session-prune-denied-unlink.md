@@ -1,1 +1,0 @@
-- Session pruning keeps transcripts intact when the janitor lacks permission to unlink their session directories, and reports the count once per tree instead of raising a fleet warning for each session.
