@@ -119,7 +119,7 @@ Syntax and safeguards:
 
 - `.github/**` and root metadata (`README*`, `LICENSE*`, `SECURITY*`, `CODEOWNERS`, `CONTRIBUTING*`, `GOVERNANCE*`, `OWNERS`, `.gitignore`, `.gitattributes`, …) are **never** ignored, whatever the pattern says.
 - Overbroad patterns (`**`, `*`, `/`, `**/*`, …) and negation (`!pattern`) are refused at load and at save, with an error naming the entry.
-- Each distinct set of skipped paths is logged once, naming the paths, rather than once per kick.
+- The first time a pattern skips a path in a repo, the hive logs one line (`repo path ignore list: pattern is skipping out-of-scope paths`) naming the repo, the pattern and that first path. Later hits on the same pattern are not logged, so the line does not repeat per file or per kick; it appears again only after a restart.
 
 A change saves at once and applies on the next listing or kick, without a restart. A committed `.hiveignore` file is not read yet; that is tracked as a follow-up on the issue.
 

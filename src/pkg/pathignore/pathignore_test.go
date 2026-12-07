@@ -329,3 +329,33 @@ func TestGlobToRegexpUnclosedClass(t *testing.T) {
 		t.Errorf("globToRegexp('src/[abc') = %q, expected quoted bracket", reStr)
 	}
 }
+
+func TestMatchPatternNamesTheFirstMatchingEntry(t *testing.T) {
+	m, err := Compile([]string{"apps/sandbox/**", "personal-*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		path, pattern string
+		ok            bool
+	}{
+		{"apps/sandbox/a.go", "apps/sandbox/**", true},
+		{"clusters/personal-shop/m.yaml", "personal-*", true},
+		{"apps/business/main.go", "", false},
+		{".github/workflows/ci.yml", "", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := m.MatchPattern(tc.path)
+		if got != tc.pattern || ok != tc.ok {
+			t.Errorf("MatchPattern(%q) = %q, %v; want %q, %v", tc.path, got, ok, tc.pattern, tc.ok)
+		}
+		if m.Match(tc.path) != ok {
+			t.Errorf("Match(%q) disagrees with MatchPattern", tc.path)
+		}
+	}
+	var empty *Matcher
+	if p, ok := empty.MatchPattern("apps/sandbox/a.go"); ok || p != "" {
+		t.Fatalf("nil matcher matched %q", p)
+	}
+}
