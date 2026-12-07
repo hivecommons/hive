@@ -32,6 +32,7 @@ Proposals and designs here are not commitments; check each page for its status.
 - [RFC #6825: Capability-aware contributor task assignment](rfc-6825-capability-aware-contributor-task-assignment.md)
 - [RFC #17054: LLM-ranked knowledge advisor](rfc-17054-llm-ranked-knowledge-advisor.md)
 - [RFC #21408: Betty's audio and turn-taking, with parts borrowed from Meetily and Pipecat](rfc-21408-betty-audio-and-turn-taking.md)
+- [RFC #22085: A forge-neutral agent execution path](rfc-22085-forge-neutral-agent-execution.md)
 - [Contribute-app distribution roadmap](contribute-distribution-roadmap.md)
 - [Proposed upstream issue: Goose-at-scale guide](goose-at-scale-upstream-proposal.md)
 - [OpenAI Symphony specification alignment review](design/symphony-spec-alignment.md)
