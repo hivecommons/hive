@@ -308,6 +308,9 @@ var protectedRootNames = map[string]bool{
 	"renovate.json":   true,
 	"dependabot.yml":  true,
 	".editorconfig":   true,
+	// The committed ignore file itself (#22189): a pattern that hid it would
+	// take later changes to the ignore list out of review scope.
+	".hiveignore": true,
 }
 
 // protectedSentinels are concrete paths every ignore list is checked
@@ -326,6 +329,7 @@ var protectedSentinels = []string{
 	"OWNERS",
 	".gitignore",
 	".gitattributes",
+	".hiveignore",
 }
 
 // Protected reports whether path is never ignorable: anything under
@@ -353,4 +357,38 @@ func Sorted(patterns []string) []string {
 	out := append([]string(nil), patterns...)
 	sort.Strings(out)
 	return out
+}
+
+// InvalidLine is one line of a committed ignore file that Compile refused.
+type InvalidLine struct {
+	Line int // 1-based line number in the file
+	Text string
+	Err  error
+}
+
+// ParseFile reads the body of a committed .hiveignore file
+// (hivecommons/hive#22189): one gitignore-style pattern per line, blank
+// lines and "#" comments skipped. Each remaining line is checked with the
+// same Compile the operator's ignore_paths list goes through; a line it
+// refuses is returned in invalid and left out of patterns, so one bad line
+// never disables the rest of the file. patterns is de-duplicated in file
+// order, and nil when the file declares nothing usable.
+func ParseFile(content string) (patterns []string, invalid []InvalidLine) {
+	seen := map[string]bool{}
+	for i, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if _, err := Compile([]string{line}); err != nil {
+			invalid = append(invalid, InvalidLine{Line: i + 1, Text: line, Err: err})
+			continue
+		}
+		if seen[line] {
+			continue
+		}
+		seen[line] = true
+		patterns = append(patterns, line)
+	}
+	return patterns, invalid
 }

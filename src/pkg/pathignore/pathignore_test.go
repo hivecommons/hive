@@ -359,3 +359,52 @@ func TestMatchPatternNamesTheFirstMatchingEntry(t *testing.T) {
 		t.Fatalf("nil matcher matched %q", p)
 	}
 }
+
+// A committed .hiveignore (#22189): comments and blank lines are skipped,
+// an invalid line is reported and left out without dropping the others, and
+// a duplicate is kept once.
+func TestParseFile(t *testing.T) {
+	content := "# out of scope for the hive\n\n  apps/sandbox/**  \r\n#personal-*\npersonal-*\n**\n!apps/keep/**\n.github/**\npersonal-*\n"
+	patterns, invalid := ParseFile(content)
+	if want := []string{"apps/sandbox/**", "personal-*"}; strings.Join(patterns, ",") != strings.Join(want, ",") {
+		t.Fatalf("patterns = %q, want %q", patterns, want)
+	}
+	if len(invalid) != 3 {
+		t.Fatalf("invalid = %+v, want 3 entries", invalid)
+	}
+	wantLines := []int{6, 7, 8}
+	for i, inv := range invalid {
+		if inv.Line != wantLines[i] || inv.Err == nil {
+			t.Errorf("invalid[%d] = %+v, want line %d with an error", i, inv, wantLines[i])
+		}
+	}
+}
+
+func TestParseFileEmpty(t *testing.T) {
+	for _, content := range []string{"", "\n\n", "# only a comment\n", "   \n# x\n"} {
+		patterns, invalid := ParseFile(content)
+		if patterns != nil || invalid != nil {
+			t.Errorf("ParseFile(%q) = %q, %+v; want nothing", content, patterns, invalid)
+		}
+	}
+}
+
+// The committed .hiveignore can never ignore itself (#22189): a pattern
+// naming it is refused at Compile, ParseFile drops it as invalid, and
+// Protected reports it at the root.
+func TestHiveignoreProtectsItself(t *testing.T) {
+	for _, name := range []string{".hiveignore", ".HiveIgnore"} {
+		if !Protected(name) {
+			t.Errorf("Protected(%q) = false, want true", name)
+		}
+	}
+	for _, pat := range []string{".hiveignore", ".hive*", "*ignore"} {
+		if _, err := Compile([]string{pat}); err == nil {
+			t.Errorf("Compile(%q) accepted a pattern matching .hiveignore", pat)
+		}
+	}
+	patterns, invalid := ParseFile(".hiveignore\napps/sandbox/**\n")
+	if len(patterns) != 1 || patterns[0] != "apps/sandbox/**" || len(invalid) != 1 || invalid[0].Line != 1 {
+		t.Errorf("ParseFile = %q, %+v; want only apps/sandbox/** kept and line 1 invalid", patterns, invalid)
+	}
+}

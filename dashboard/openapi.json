@@ -54993,6 +54993,13 @@
                       },
                       "description": "The stored list after trimming and de-duplication."
                     },
+                    "filePatterns": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Read-only patterns the repository's committed .hiveignore adds to the list (hivecommons/hive#22189), excluding any already stored. Empty when the file is missing, empty or unreadable."
+                    },
                     "changed": {
                       "type": "boolean"
                     },

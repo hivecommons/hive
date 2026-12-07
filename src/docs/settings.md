@@ -138,7 +138,9 @@ Once the wiring lands:
 - `ci-maintainer` and any test lane (a lane whose name or role contains the word `test`, `tests` or `tester`) always keep a full checkout, because CI and test runs may need the whole tree. A checkout made for no named agent stays full too.
 - A repo with no ignore paths, or with a list that fails validation, keeps a full checkout whatever the key says.
 
-A change saves at once and applies on the next listing or kick, without a restart. A committed `.hiveignore` file is not read yet; that is tracked as a follow-up on the issue.
+A change saves at once and applies on the next listing or kick, without a restart.
+
+A repository can also commit a `.hiveignore` file at its root ([#22189](https://github.com/hivecommons/hive/issues/22189)). The hive reads it from the default branch, using the same syntax as above: one gitignore-style pattern per line, with blank lines and `#` comments skipped. Its patterns are added to `ignore_paths` as a union, so neither source can remove the other's entries. Each line goes through the same validation as the config list; an invalid line is logged and skipped, and the rest of the file still applies. The read is cached for 10 minutes, so a commit to the file takes effect within that window. A missing or empty file, or one that cannot be read, adds nothing, and only `ignore_paths` applies. The repo row lists the file's patterns under the **Ignore paths** box as read-only; change them by committing to the file.
 
 ## Budget
 

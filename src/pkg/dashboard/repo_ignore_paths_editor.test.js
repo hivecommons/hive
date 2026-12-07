@@ -41,3 +41,14 @@ test('repo name and patterns are escaped', () => {
 test('a caller without repo write gets a disabled editor', () => {
   assert.match(render('acme/flux', ['apps/**'], true), /disabled/);
 });
+
+test('.hiveignore patterns render read-only and escaped next to the editor', () => {
+  const html = render('acme/flux', ['apps/sandbox/**'], false, ['personal-*', '<b>x</b>']);
+  assert.match(html, /committed <code>\.hiveignore<\/code> \(read-only/);
+  assert.match(html, /<code>personal-\*<\/code>/);
+  assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
+  // The file's patterns are not put into the editable textarea.
+  assert.match(html, />apps\/sandbox\/\*\*<\/textarea>/);
+  assert.doesNotMatch(render('acme/flux', [], false, []), /hiveignore/);
+  assert.doesNotMatch(render('acme/flux', [], false), /hiveignore/);
+});
