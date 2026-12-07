@@ -167,18 +167,35 @@ func (e *Engine) gapRecord(question string, reason GapReason, sources []SourceOu
 // and are not gaps: a check of what the others can see or hear ("are hey are
 // you seeing this", #21617), and a spoken remark that never named her and
 // asks nothing ("us east started about four minutes ago", #21618).
+//
+// A spoken statement dictated to her is not a gap either, even when it named
+// her and even when speech-to-text put a "?" on it: "Betty, Jonas, 9:30,
+// Albany, California, quorum repo" is meeting logistics, asks nothing, and
+// no source could answer it (#21913). Filing it would also publish a name, a
+// time and a place on a public issue. Only the words decide: an interrogative
+// opener or a request word. A line that merely ends in "?" and names someone
+// else in the room is dictation too.
 func (e *Engine) gapWorthy(p *pending) bool {
 	if !p.addressed {
 		return false
 	}
-	if isSmallTalk(p.line.Text) || isSmallTalk(gapQuestion(p)) {
+	q := gapQuestion(p)
+	if isSmallTalk(p.line.Text) || isSmallTalk(q) {
 		return false
 	}
-	if perceptionCheck.MatchString(strings.Join(words(gapQuestion(p)), " ")) {
+	// A bare "can you confirm the final details" is a conversational turn,
+	// not a knowledge question: she reads back what she heard or asks which
+	// details, and nothing is filed (#21914).
+	if bareConfirmationRequest(q) {
 		return false
 	}
-	if p.line.Spoken && !p.trig.ByName && !e.isQuestion(p) && !carriesAsk(gapQuestion(p)) {
+	if perceptionCheck.MatchString(strings.Join(words(q), " ")) {
 		return false
+	}
+	if p.line.Spoken && !hasAskWord(q) {
+		if !e.isQuestion(p) || e.namesOther(q) {
+			return false
+		}
 	}
 	return len(words(p.trig.Rest)) >= minQuestionWords || e.isQuestion(p)
 }
@@ -190,13 +207,17 @@ func (e *Engine) gapWorthy(p *pending) bool {
 var perceptionCheck = regexp.MustCompile(`^(?:(?:hey|so|ok|okay|um|uh|are|can|do) )*(?:are|can|do) (?:you|y'all) (?:guys |all )?(?:see|seeing|hear|hearing) (?:this|that|it|me|us|my screen)$`)
 
 // askWords mark a request or an indirect question anywhere in a line, since
-// speech-to-text often drops the "?" and people lead in before asking.
+// speech-to-text often drops the "?" and people lead in before asking. The
+// imperative verbs let a spoken request that is not phrased as a question
+// ("walk me through the hotfix release policy") still count as an ask.
 var askWords = map[string]bool{
 	"what": true, "what's": true, "whats": true, "why": true, "how": true, "how's": true, "hows": true,
 	"when": true, "where": true, "where's": true, "wheres": true, "which": true, "who": true, "who's": true, "whos": true,
 	"tell": true, "explain": true, "show": true, "give": true, "find": true, "check": true, "look": true,
 	"summarize": true, "summarise": true, "remind": true, "help": true, "please": true,
 	"need": true, "wonder": true, "wondering": true, "question": true,
+	"walk": true, "describe": true, "compare": true, "outline": true, "define": true,
+	"investigate": true, "debug": true,
 }
 
 // carriesAsk reports whether a line reads as a question or a request.
@@ -204,9 +225,40 @@ func carriesAsk(text string) bool {
 	if IsQuestion(text) {
 		return true
 	}
-	for _, w := range words(text) {
-		if askWords[w] {
+	return hasAskWord(text)
+}
+
+// hasAskWord reports whether the words ask something, ignoring punctuation:
+// an interrogative opener or a request word. A trailing "?" alone does not
+// count, so a dictated statement that speech-to-text punctuated as a
+// question is still a statement.
+func hasAskWord(text string) bool {
+	w := words(text)
+	if len(w) > 0 && interrogatives[w[0]] {
+		return true
+	}
+	for _, x := range w {
+		if askWords[x] {
 			return true
+		}
+	}
+	return false
+}
+
+// namesOther reports whether text names another person heard in the meeting.
+// A spoken line that names them and asks nothing is a remark dictated to the
+// room, not a question of her (#21913).
+func (e *Engine) namesOther(text string) bool {
+	w := normalize(words(text))
+	for _, name := range e.otherNames() {
+		nw := words(name)
+		if len(nw) == 0 {
+			continue
+		}
+		for i := 0; i+len(nw) <= len(w); i++ {
+			if hasPrefix(w[i:], nw) {
+				return true
+			}
 		}
 	}
 	return false

@@ -390,6 +390,13 @@ func (e *Engine) addressed(l Line, trig Trigger, now time.Time) {
 			Timing: fixedTiming(now)})
 		return
 	}
+	if rep, ok := e.confirmationReply(l, trig, now); ok {
+		// A request to confirm details that names no subject is answered
+		// from the conversation, never from the hive's knowledge: she reads
+		// back what she heard, or asks which details (#21914).
+		e.emit(rep)
+		return
+	}
 	early := e.hadEarlyAck(l.Who, now)
 	immediate := e.s.AckDelay <= 0
 	acked := false
