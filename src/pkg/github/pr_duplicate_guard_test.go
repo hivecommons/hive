@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 )
@@ -26,6 +27,12 @@ type guardPR struct {
 	// MergeableState is reported as mergeable_state on the single-PR GET only,
 	// mirroring GitHub, which omits it from list-pulls responses.
 	MergeableState string
+	// RedFor, when non-zero, reports one failing check run on the PR's head
+	// that completed RedFor ago; GreenCI reports one passing run instead.
+	RedFor  time.Duration
+	GreenCI bool
+	// HeadAge, when non-zero, dates the PR's head commit HeadAge ago.
+	HeadAge time.Duration
 }
 
 type guardServer struct {
@@ -34,6 +41,8 @@ type guardServer struct {
 	// openIssues lists issue numbers GET /issues/N reports as open; every
 	// other issue is closed.
 	openIssues []int
+	// baseAge, when non-zero, dates the base branch tip commit baseAge ago.
+	baseAge time.Duration
 	// existingComments is returned for every GET .../comments.
 	existingComments []string
 	// failStatus, when non-zero, is returned for any path containing failPath.
@@ -50,6 +59,8 @@ type guardServer struct {
 	created  int
 	comments int
 	edits    int
+	// closedPRs records the numbers PATCHed to state=closed.
+	closedPRs []int
 }
 
 func (g *guardServer) start(t *testing.T) *httptest.Server {
@@ -62,6 +73,7 @@ func (g *guardServer) start(t *testing.T) *httptest.Server {
 		m := map[string]any{
 			"number": p.Number, "body": p.Body, "html_url": fmt.Sprintf("https://github.com/o/r/pull/%d", p.Number),
 			"head": map[string]any{"ref": p.Ref, "sha": fmt.Sprintf("sha%d", p.Number)},
+			"base": map[string]any{"ref": "main"},
 			"user": map[string]any{"login": p.User},
 		}
 		if p.Merged {
@@ -122,11 +134,57 @@ func (g *guardServer) start(t *testing.T) *httptest.Server {
 			return
 		}
 		switch {
+		case r.Method == "GET" && strings.HasSuffix(path, "/check-runs"):
+			runs := []map[string]any{}
+			for _, p := range g.open {
+				if !strings.Contains(path, fmt.Sprintf("/commits/sha%d/", p.Number)) {
+					continue
+				}
+				switch {
+				case p.RedFor > 0:
+					runs = append(runs, map[string]any{"id": 1, "name": "build-and-test", "status": "completed", "conclusion": "failure",
+						"head_sha": fmt.Sprintf("sha%d", p.Number), "app": map[string]any{"id": 1},
+						"completed_at": time.Now().Add(-p.RedFor).UTC().Format(time.RFC3339)})
+				case p.GreenCI:
+					runs = append(runs, map[string]any{"id": 1, "name": "build-and-test", "status": "completed", "conclusion": "success",
+						"head_sha": fmt.Sprintf("sha%d", p.Number), "app": map[string]any{"id": 1},
+						"completed_at": time.Now().Add(-72 * time.Hour).UTC().Format(time.RFC3339)})
+				}
+			}
+			enc(w, map[string]any{"total_count": len(runs), "check_runs": runs})
+		case r.Method == "GET" && strings.HasSuffix(path, "/status"):
+			enc(w, map[string]any{"state": "success", "sha": "x", "total_count": 0, "statuses": []any{}})
+		case r.Method == "POST" && strings.HasSuffix(path, "/labels") && strings.Contains(path, "/issues/"):
+			enc(w, []map[string]any{{"name": SupersededLabel}})
+		case r.Method == "PATCH" && strings.HasPrefix(path, "/repos/o/r/issues/") && !strings.Contains(path, "/comments/"):
+			var num int
+			fmt.Sscanf(strings.TrimPrefix(path, "/repos/o/r/issues/"), "%d", &num)
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req["state"] == "closed" {
+				g.mu.Lock()
+				g.closedPRs = append(g.closedPRs, num)
+				g.mu.Unlock()
+			}
+			enc(w, map[string]any{"number": num, "state": req["state"]})
 		case r.Method == "GET" && strings.Contains(path, "/git/ref/heads/"):
 			enc(w, map[string]any{"ref": "x", "object": map[string]any{"sha": "headsha"}})
 		case r.Method == "GET" && strings.Contains(path, "/git/commits/"):
 			sha := path[strings.LastIndex(path, "/")+1:]
-			enc(w, map[string]any{"sha": sha, "tree": map[string]any{"sha": "tree-" + sha}})
+			m := map[string]any{"sha": sha, "tree": map[string]any{"sha": "tree-" + sha}}
+			age := time.Duration(0)
+			if sha == "headsha" {
+				age = g.baseAge
+			}
+			for _, p := range g.open {
+				if sha == fmt.Sprintf("sha%d", p.Number) {
+					age = p.HeadAge
+				}
+			}
+			if age > 0 {
+				m["committer"] = map[string]any{"date": time.Now().Add(-age).UTC().Format(time.RFC3339)}
+			}
+			enc(w, m)
 		case r.Method == "GET" && strings.Contains(path, "/compare/"):
 			files := []map[string]any{}
 			for _, f := range g.headFiles {
@@ -601,5 +659,308 @@ func TestClosingIssueRefs(t *testing.T) {
 	}
 	if got[4] || got[5] {
 		t.Errorf("foreign-repo or non-closing refs leaked: %v", got)
+	}
+}
+
+// TestCreatePR_DuplicateGuardSupersedesRedBotPR covers hivecommons/hive#22013:
+// a new PR that declares `Supersedes #N` for an overlapping App-bot PR that
+// has been red for 24h opens and closes #N; the same claim against a green,
+// recently-red or other-repo PR is still refused, and nothing is closed.
+func TestCreatePR_DuplicateGuardSupersedesRedBotPR(t *testing.T) {
+	const bot = "dependabot[bot]"
+	tests := []struct {
+		name       string
+		pr         guardPR
+		baseAge    time.Duration
+		body       string
+		wantNumber int
+		wantReason string
+		wantClosed []int
+	}{
+		{
+			name:       "red for over 24h is superseded and closed",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, RedFor: 30 * time.Hour},
+			body:       "Supersedes #8\n\nCloses #42",
+			wantNumber: 99,
+			wantClosed: []int{8},
+		},
+		{
+			name:       "bot PR dirty for over 24h is superseded and closed",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, MergeableState: "dirty", HeadAge: 30 * time.Hour},
+			baseAge:    26 * time.Hour,
+			body:       "Supersedes #8",
+			wantNumber: 99,
+			wantClosed: []int{8},
+		},
+		{
+			// hivecommons/hive#22026 review: the base moved an hour ago, so
+			// the conflict may be minutes old and the PR is not yet exempt.
+			name:       "bot PR whose conflict may be recent is still refused",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, MergeableState: "dirty", HeadAge: 30 * time.Hour},
+			baseAge:    time.Hour,
+			body:       "Supersedes #8",
+			wantNumber: 8,
+			wantReason: DuplicateReasonOverlappingFiles,
+		},
+		{
+			name:       "bot PR with a recent head and a conflict is still refused",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, MergeableState: "dirty", HeadAge: time.Hour},
+			baseAge:    30 * time.Hour,
+			body:       "Supersedes #8",
+			wantNumber: 8,
+			wantReason: DuplicateReasonOverlappingFiles,
+		},
+		{
+			name:       "recently dirty bot PR red for over 24h is superseded and closed",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, MergeableState: "dirty", RedFor: 30 * time.Hour},
+			baseAge:    time.Hour,
+			body:       "Supersedes #8",
+			wantNumber: 99,
+			wantClosed: []int{8},
+		},
+		{
+			name:       "red bot PR sharing the closed issue is superseded and closed",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Body: "Fixes #42", RedFor: 48 * time.Hour},
+			body:       "Supersedes #8\nCloses #42",
+			wantNumber: 99,
+			wantClosed: []int{8},
+		},
+		{
+			name:       "green PR is still refused",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, GreenCI: true},
+			body:       "Supersedes #8",
+			wantNumber: 8,
+			wantReason: DuplicateReasonOverlappingFiles,
+		},
+		{
+			name:       "recently red PR is still refused",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, RedFor: 2 * time.Hour},
+			body:       "Supersedes #8",
+			wantNumber: 8,
+			wantReason: DuplicateReasonOverlappingFiles,
+		},
+		{
+			name:       "red PR not named by Supersedes is still refused",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, RedFor: 30 * time.Hour},
+			body:       "Supersedes #7",
+			wantNumber: 8,
+			wantReason: DuplicateReasonOverlappingFiles,
+		},
+		{
+			name:       "Supersedes naming another repository's PR is still refused",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, RedFor: 30 * time.Hour},
+			body:       "Supersedes other/repo#8",
+			wantNumber: 8,
+			wantReason: DuplicateReasonOverlappingFiles,
+		},
+		{
+			name:       "red PR without a Supersedes claim is still refused",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, RedFor: 30 * time.Hour},
+			body:       "no keyword",
+			wantNumber: 8,
+			wantReason: DuplicateReasonOverlappingFiles,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := &guardServer{open: []guardPR{tt.pr}, headFiles: []string{"a.go"}, baseAge: tt.baseAge}
+			srv := g.start(t)
+			c := NewClientForTest(srv.URL, "o", nil, prTestLogger())
+			res, err := c.CreatePR(context.Background(), "o/r", "new-branch", "main", "title", tt.body)
+			if err != nil {
+				t.Fatalf("CreatePR: %v", err)
+			}
+			if res.Number != tt.wantNumber || res.DuplicateReason != tt.wantReason {
+				t.Fatalf("got #%d reason %q, want #%d reason %q", res.Number, res.DuplicateReason, tt.wantNumber, tt.wantReason)
+			}
+			wantCreated := 0
+			if tt.wantReason == "" {
+				wantCreated = 1
+			}
+			if g.created != wantCreated {
+				t.Errorf("created %d PRs, want %d", g.created, wantCreated)
+			}
+			if fmt.Sprint(g.closedPRs) != fmt.Sprint(tt.wantClosed) {
+				t.Errorf("closed PRs %v, want %v", g.closedPRs, tt.wantClosed)
+			}
+			// One comment either way: the superseded notice on the closed PR,
+			// or the redirect on the PR that refused the head.
+			if g.comments != 1 {
+				t.Errorf("posted %d comments, want 1", g.comments)
+			}
+		})
+	}
+}
+
+func TestSupersedesSameRepoPR(t *testing.T) {
+	for _, tt := range []struct {
+		body string
+		want bool
+	}{
+		{"Supersedes #8", true},
+		{"supersedes: #8", true},
+		{"Supersedes o/r#8", true},
+		{"Supersedes https://github.com/o/r/pull/8", true},
+		{"Supersedes other/repo#8", false},
+		{"Supersedes https://github.com/other/repo/pull/8", false},
+		{"Supersedes #80", false},
+		{"Closes #8", false},
+	} {
+		if got := supersedesSameRepoPR(tt.body, "o", "r", 8); got != tt.want {
+			t.Errorf("supersedesSameRepoPR(%q) = %v, want %v", tt.body, got, tt.want)
+		}
+	}
+}
+
+// TestPRRedSince covers how the supersede exemption dates a PR's red head:
+// failing check runs across pages, failing commit statuses (created_at, or
+// updated_at when created_at is missing), and the reads that leave the PR
+// not red.
+func TestPRRedSince(t *testing.T) {
+	ago := func(d time.Duration) string { return time.Now().Add(-d).UTC().Format(time.RFC3339) }
+	run := func(id int, name, conclusion string, d time.Duration) map[string]any {
+		return map[string]any{"id": id, "name": name, "status": "completed", "conclusion": conclusion,
+			"head_sha": "sha8", "app": map[string]any{"id": 1}, "completed_at": ago(d)}
+	}
+	tests := []struct {
+		name      string
+		sha       string
+		page1     []map[string]any
+		page2     []map[string]any
+		statuses  []map[string]any
+		runsFail  bool
+		wantOK    bool
+		wantAtMin time.Duration
+	}{
+		{name: "no head sha", sha: "", wantOK: false},
+		{name: "check runs unreadable", sha: "sha8", runsFail: true, wantOK: false},
+		{name: "green only", sha: "sha8", page1: []map[string]any{run(1, "build", "success", 30*time.Hour)}, wantOK: false},
+		{name: "unnamed red run ignored", sha: "sha8", page1: []map[string]any{run(1, "", "failure", 30*time.Hour)}, wantOK: false},
+		{
+			name: "red run on second page", sha: "sha8",
+			page1:  []map[string]any{run(1, "build", "success", 30*time.Hour)},
+			page2:  []map[string]any{run(2, "test", "failure", 30*time.Hour)},
+			wantOK: true, wantAtMin: 29 * time.Hour,
+		},
+		{
+			name: "failing status dated by created_at", sha: "sha8",
+			statuses: []map[string]any{{"state": "failure", "context": "ci", "created_at": ago(40 * time.Hour)}},
+			wantOK:   true, wantAtMin: 39 * time.Hour,
+		},
+		{
+			name: "erroring status dated by updated_at", sha: "sha8",
+			statuses: []map[string]any{{"state": "error", "context": "ci", "updated_at": ago(26 * time.Hour)}},
+			wantOK:   true, wantAtMin: 25 * time.Hour,
+		},
+		{
+			name: "earliest of run and status wins", sha: "sha8",
+			page1:    []map[string]any{run(1, "build", "failure", 2*time.Hour)},
+			statuses: []map[string]any{{"state": "failure", "context": "ci", "created_at": ago(50 * time.Hour)}, {"state": "success", "context": "ok"}},
+			wantOK:   true, wantAtMin: 49 * time.Hour,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var srvURL string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/check-runs"):
+					if tt.runsFail {
+						w.WriteHeader(http.StatusInternalServerError)
+						_, _ = io.WriteString(w, `{"message":"injected"}`)
+						return
+					}
+					runs := tt.page1
+					if r.URL.Query().Get("page") == "2" {
+						runs = tt.page2
+					} else if tt.page2 != nil {
+						w.Header().Set("Link", fmt.Sprintf(`<%s%s?page=2>; rel="next"`, srvURL, r.URL.Path))
+					}
+					if runs == nil {
+						runs = []map[string]any{}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
+				case strings.HasSuffix(r.URL.Path, "/status"):
+					sts := tt.statuses
+					if sts == nil {
+						sts = []map[string]any{}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"state": "failure", "sha": tt.sha, "statuses": sts})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			srvURL = srv.URL
+			c := NewClientForTest(srv.URL, "o", nil, prTestLogger())
+			pr := &gh.PullRequest{Number: gh.Ptr(8), Head: &gh.PullRequestBranch{SHA: gh.Ptr(tt.sha)}}
+			since, ok := c.prRedSince(context.Background(), "o", "r", pr)
+			if ok != tt.wantOK {
+				t.Fatalf("ok = %v, want %v (since %v)", ok, tt.wantOK, since)
+			}
+			if tt.wantOK && time.Since(since) < tt.wantAtMin {
+				t.Errorf("red since %v ago, want at least %v", time.Since(since), tt.wantAtMin)
+			}
+		})
+	}
+}
+
+// TestSupersedeExemptRefusals covers the claims the exemption rejects before
+// reading any CI: no PR, a human author, a held label, the policy switched
+// off, and a non-positive PR number.
+func TestSupersedeExemptRefusals(t *testing.T) {
+	bot := &gh.User{Login: gh.Ptr("dependabot[bot]")}
+	tests := []struct {
+		name     string
+		pr       *gh.PullRequest
+		disabled bool
+	}{
+		{name: "nil PR", pr: nil},
+		{name: "human author", pr: &gh.PullRequest{Number: gh.Ptr(8), User: &gh.User{Login: gh.Ptr("alice")}}},
+		{name: "do-not-merge label", pr: &gh.PullRequest{Number: gh.Ptr(8), User: bot, Labels: []*gh.Label{{Name: gh.Ptr("do-not-merge")}}}},
+		{name: "policy disabled", pr: &gh.PullRequest{Number: gh.Ptr(8), User: bot}, disabled: true},
+		{name: "zero number", pr: &gh.PullRequest{Number: gh.Ptr(0), User: bot}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := &guardServer{open: []guardPR{{Number: 8, User: "dependabot[bot]", MergeableState: "dirty"}}}
+			srv := g.start(t)
+			c := NewClientForTest(srv.URL, "o", nil, prTestLogger())
+			if tt.disabled {
+				c.SetSupersededAutoClosePolicy(func(string) (bool, int) { return false, 0 })
+			}
+			if c.supersedeExempt(context.Background(), "o", "r", tt.pr, "Supersedes #8\nSupersedes #0", true) {
+				t.Errorf("supersedeExempt = true, want false")
+			}
+		})
+	}
+}
+
+// TestCloseSupersededAtCreateFailures covers the best-effort close: a notice
+// or label that cannot be written leaves the superseded PR open.
+func TestCloseSupersededAtCreateFailures(t *testing.T) {
+	tests := []struct {
+		name         string
+		failPath     string
+		wantComments int
+	}{
+		{name: "notice fails", failPath: "/issues/8/comments", wantComments: 0},
+		{name: "label fails", failPath: "/issues/8/labels", wantComments: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := &guardServer{failPath: tt.failPath, failStatus: http.StatusInternalServerError, failMethod: "POST"}
+			srv := g.start(t)
+			c := NewClientForTest(srv.URL, "o", nil, prTestLogger())
+			c.closeSupersededAtCreate(context.Background(), "o", "r", &gh.PullRequest{Number: gh.Ptr(99)},
+				[]*gh.PullRequest{{Number: gh.Ptr(8)}})
+			if len(g.closedPRs) != 0 {
+				t.Errorf("closed PRs %v, want none", g.closedPRs)
+			}
+			if g.comments != tt.wantComments {
+				t.Errorf("posted %d comments, want %d", g.comments, tt.wantComments)
+			}
+		})
 	}
 }
