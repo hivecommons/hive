@@ -69,6 +69,10 @@ var clientSetterAllowlist = map[string]string{
 		"startRequestRelays installs the per-repo forge router on whichever client the merge relay " +
 		"runs on, and every rebuilt client re-arms the relays (armRequestRelays), so the selector is " +
 		"reinstalled alongside the merge authorizer it routes (#14113)",
+	"SetRequestRepoOnGitHub": "owned by the request-relay supervisor, like SetForgeMergeSelector: " +
+		"startRequestRelays installs the mixed-hive repo check on whichever client the request " +
+		"watchers run on, and every rebuilt client re-arms the relays (armRequestRelays), so the " +
+		"check is reinstalled with the watchers that read it (#22102)",
 	"SetSandboxSpoolRelays": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
 		"startRequestRelays installs the sandbox spool's issue authorizer and topic handler on whichever " +
 		"client the review relay (which drains the spool) runs on, and every rebuilt client re-arms the " +
