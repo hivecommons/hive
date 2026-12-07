@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.466.7)
+
+### Changed
+
+- Model fallbacks: when live model discovery is unavailable, the copilot dropdown no longer offers `gemini-2.5-pro` or `o4-mini`, which GitHub retired from Copilot, and offers `gemini-3.8-flash` instead; the gemini dropdown no longer offers `gemini-2.5-pro` or `gemini-2.5-flash`, which Google shut down on 2026-12-01, and offers `gemini-3.5-flash-lite` instead ([#21959](https://github.com/hivecommons/hive/issues/21959)).
+
 ## 2026-12-07 (v5.466.6)
 
 ### Fixed
