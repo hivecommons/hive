@@ -2484,8 +2484,9 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		}
 		_ = deps.startForgeRequestRelay(b.ctx, relay)
 	}
-	// Forgejo repos (#19671): the GitHub sweeps above skip them (RepoOnGitHub),
-	// so they get their own sweeps, which need no GitHub client. A gitea config
+	// Forgejo repos (#19671) and GitLab repos (#22114): the GitHub sweeps above
+	// skip them (RepoOnGitHub), so they get their own sweeps, which need no
+	// GitHub client. A gitea config
 	// pointed at a Forgejo instance gets a one-time hint to switch (#19832).
 	if b.ctx != nil {
 		startForgejoSweeps(b.ctx, func() *config.Config { return b.cfg }, forgejoSweepDeps{

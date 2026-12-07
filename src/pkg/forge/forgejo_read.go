@@ -11,7 +11,8 @@ import (
 // ReadAPI is the read surface an agent's `hive-gh pr view` / `issue view` /
 // `pr checks` (hivecommons/hive#20230) and `pr reviews` / `pr comments` /
 // `issue comments` / `run view --log` (hivecommons/hive#20277) are served
-// from on a Forgejo repo. Only the Forgejo adapter implements it.
+// from on a Forgejo or GitLab repo. The Forgejo and GitLab adapters
+// implement it (GitLab: hivecommons/hive#22110, gitlab_read.go).
 type ReadAPI interface {
 	// PullView reads one pull request with the fields an agent works from.
 	PullView(ctx context.Context, repo string, number int) (PullView, error)
@@ -26,7 +27,8 @@ type ReadAPI interface {
 	PullReviews(ctx context.Context, repo string, number, maxCommentReads int) ([]Review, error)
 	// IssueComments lists the comments of an issue or pull request.
 	IssueComments(ctx context.Context, repo string, number int) ([]IssueComment, error)
-	// RunJobs lists the jobs of a Forgejo Actions run.
+	// RunJobs lists the jobs of a Forgejo Actions run (on GitLab, of a
+	// pipeline).
 	RunJobs(ctx context.Context, repo string, runID int64) ([]ActionJob, error)
 	// JobLog returns the last limit bytes of a job's log, starting on a
 	// whole line, and whether the log was longer than that.
