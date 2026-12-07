@@ -182,10 +182,28 @@ func TestHandlerChannelHourlyCapCountsThreadsAgainstTheParent(t *testing.T) {
 	if last := d.all()[2].content; !strings.Contains(last, "lot of questions") {
 		t.Fatalf("busy reply %q", last)
 	}
+	h.HandleMessage(ctx, msg("3b", watched, bobID, mentionMe, botID))
+	if n := len(d.all()); n != 3 {
+		t.Fatalf("past the cap the channel should be told once, got %d replies", n)
+	}
 	now = now.Add(time.Hour)
 	h.HandleMessage(ctx, msg("4", watched, bobID, mentionMe+"fourth question here", botID))
 	if len(a.reqs) != 3 {
 		t.Fatalf("the window did not reset after an hour")
+	}
+}
+
+func TestHandlerNoticeRepliesCountAgainstTheChannelCap(t *testing.T) {
+	d := &fakeDiscord{}
+	a := &fakeAsker{result: okResult("")}
+	h := newTestHandler(d, a, 2)
+	ctx := context.Background()
+	for i := range 5 {
+		h.HandleMessage(ctx, msg(fmt.Sprint(i), watched, aliceID, mentionMe+"hi", botID))
+	}
+	got := d.all()
+	if len(got) != 3 || got[0].content != Notice || got[1].content != Notice || !strings.Contains(got[2].content, "lot of questions") {
+		t.Fatalf("repeated bare mentions should be capped: %v", got)
 	}
 }
 

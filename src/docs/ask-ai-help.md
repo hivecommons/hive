@@ -193,8 +193,9 @@ default.
 
 - **Trigger.** A person mentions the bot in a watched channel, or in a thread
   or forum post under one: `@Ask Hive how do I pause an agent?`. Replying to
-  one of its answers mentions it too and continues that conversation, for the
-  person who asked only. Nothing else is read: the bot asks Discord for no
+  one of its answers mentions it too (while the reply ping is on, Discord's
+  default) and continues that conversation, for the person who asked only. A
+  reply with the ping turned off does not mention the bot, so it is ignored. Nothing else is read: the bot asks Discord for no
   privileged intent, and without the Message Content intent Discord sends the
   text of a message only when it mentions the bot.
 - **Consent.** The bot posts and pins a notice in each watched text channel
@@ -211,7 +212,9 @@ default.
   and, if `escalation_channel_id` is set, posts a link to it there for the
   maintainers (the link, not the text).
 - **Limits.** The panel's per-person limits apply per Discord account, and
-  `channel_per_hour` caps each watched channel.
+  `channel_per_hour` caps each watched channel. Every reply counts against
+  that cap, including the notice for a bare mention and refusals. Past the cap
+  the bot says so once and then stays quiet until the hour resets.
 
 To set it up:
 

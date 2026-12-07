@@ -111,8 +111,9 @@ type answerRef struct {
 }
 
 type channelWindow struct {
-	start time.Time
-	count int
+	start    time.Time
+	count    int
+	toldBusy bool
 }
 
 // Handler turns watched-channel mentions into Ask requests.
@@ -215,6 +216,15 @@ func (h *Handler) HandleMessage(ctx context.Context, m Message) {
 	if !h.addressed(m) || !h.isWatched(m.ChannelID) {
 		return
 	}
+	// Every reply counts against the channel cap, so repeated bare mentions
+	// cannot make the bot post without limit. Past the cap the channel is
+	// told once per window, then the bot stays quiet until it resets.
+	if wait, ok, tell := h.allowChannel(h.root(m.ChannelID)); !ok {
+		if tell {
+			h.reply(m, fmt.Sprintf(msgChannelBusy, int(wait.Minutes())+1))
+		}
+		return
+	}
 	question := CleanQuestion(m.Content)
 	if !ReadsAsQuestion(question) {
 		h.reply(m, Notice)
@@ -229,10 +239,6 @@ func (h *Handler) HandleMessage(ctx context.Context, m Message) {
 		return
 	case askai.OutcomeInvalidQuestion:
 		h.reply(m, fmt.Sprintf(msgTooLong, askai.MaxQuestionRunes))
-		return
-	}
-	if wait, ok := h.allowChannel(h.root(m.ChannelID)); !ok {
-		h.reply(m, fmt.Sprintf(msgChannelBusy, int(wait.Minutes())+1))
 		return
 	}
 	asker := h.opts.Asker()
@@ -366,8 +372,9 @@ func (h *Handler) rememberParent(channelID, parent string) {
 }
 
 // allowChannel is the per-channel hourly cap; a thread counts against its
-// watched parent.
-func (h *Handler) allowChannel(root string) (time.Duration, bool) {
+// watched parent. When the cap is reached, tell is true only for the first
+// refusal in the window.
+func (h *Handler) allowChannel(root string) (wait time.Duration, ok, tell bool) {
 	now := h.now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -377,13 +384,15 @@ func (h *Handler) allowChannel(root string) (time.Duration, bool) {
 		h.channels[root] = w
 	}
 	if w.start.IsZero() || !now.Before(w.start.Add(time.Hour)) {
-		w.start, w.count = now, 0
+		w.start, w.count, w.toldBusy = now, 0, false
 	}
 	if w.count >= h.opts.ChannelPerHour {
-		return w.start.Add(time.Hour).Sub(now), false
+		tell = !w.toldBusy
+		w.toldBusy = true
+		return w.start.Add(time.Hour).Sub(now), false, tell
 	}
 	w.count++
-	return 0, true
+	return 0, true, false
 }
 
 // rememberAnswer maps the bot's answer message to the opaque conversation
