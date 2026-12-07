@@ -14537,6 +14537,12 @@ const FIX_PR_TASK = (id, extra = {}) => ({
   prompt: 'Fix PR foo/bar#99 on its existing branch', ...extra,
 });
 
+const OTHER_FIX_PR_TASK = (id, extra = {}) => FIX_PR_TASK(id, {
+  number: 100, url: 'https://github.com/foo/bar/pull/100',
+  fix_prs: [{ repo: 'foo/bar', number: 100, head_sha: 'def', failing_checks: ['build'] }],
+  prompt: 'Fix PR foo/bar#100 on its existing branch', ...extra,
+});
+
 test('footer setting follows interactive assignments and preemptions without leaking across hubs', () => {
   const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   const log = console.log; console.log = () => {};
@@ -14633,9 +14639,10 @@ test('#12436 spawn: a fix-pr interrupt runs as a parallel child and never replac
     assert.ok(!sent.some(m => m.type === 'task_failed'), 'a fix interrupt is not "Already has active task"');
     assert.strictEqual(relay.__execFileCalls.length, before + 1, 'one parallel child spawned');
     assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-1']);
-    // Cap reached: a second spawn-mode fix is NOT spawned; in interactive mode it
-    // preempts the primary pane instead (hub-side budget normally prevents this).
-    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-2')), hub);
+    // Cap reached: a second spawn-mode fix for ANOTHER PR is NOT spawned; in
+    // interactive mode it preempts the primary pane instead (hub-side budget
+    // normally prevents this).
+    relay.handleMessage(JSON.stringify(OTHER_FIX_PR_TASK('fix-2')), hub);
     assert.strictEqual(relay.__execFileCalls.length, before + 1, 'cap of 1 parallel fix respected');
     assert.strictEqual(relay.fixPRState().preempting, 'fix-2');
     // Child exits 0 → task_complete for the fix id, primary untouched.
@@ -14645,6 +14652,72 @@ test('#12436 spawn: a fix-pr interrupt runs as a parallel child and never replac
     assert.strictEqual(done.task_gen, 7);
     assert.deepStrictEqual(relay.fixPRState().parallel, []);
     assert.strictEqual(relay.getCurrentTask().task_id, 't-primary');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22146 a fresh task ID for a PR whose parallel fix is still running is held, not spawned or preempted', () => {
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_MAX_PARALLEL_FIXES: '1' }, execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCliReady(true);
+    relay.setCurrentTask({ task_id: 't-primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' });
+    const before = relay.__execFileCalls.length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-1')), hub);
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-1']);
+    // Same PR (case differs in the repo), new task ID, new head: held.
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-1b', {
+      repo: 'Foo/Bar', fix_prs: [{ repo: 'Foo/Bar', number: 99, head_sha: 'new', failing_checks: ['build'] }],
+    })), hub);
+    assert.strictEqual(relay.__execFileCalls.length, before + 1, 'no second worker for the same PR');
+    assert.strictEqual(relay.fixPRState().preempting, null, 'the primary is not preempted for a PR already being fixed');
+    assert.ok(!relay.__tmuxSends().slice(sendsBefore).some(s => /INTERRUPT/.test(s)), 'no preempt prompt typed');
+    assert.deepStrictEqual(relay.fixPRState().held, ['fix-1b']);
+    assert.ok(sent.some(m => m.type === 'task_accepted' && m.task_id === 'fix-1b'), 'the follow-up is accepted, not dropped');
+    // A coalesced fix touching the busy PR is held too.
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-multi', {
+      fix_prs: [{ repo: 'foo/bar', number: 100 }, { repo: 'foo/bar', number: 99 }],
+    })), hub);
+    assert.deepStrictEqual(relay.fixPRState().held, ['fix-1b', 'fix-multi']);
+    // A different PR still uses the normal path: no parallel capacity, so it preempts.
+    relay.handleMessage(JSON.stringify(OTHER_FIX_PR_TASK('fix-other', { number: 101, fix_prs: [{ repo: 'foo/bar', number: 101 }] })), hub);
+    assert.strictEqual(relay.fixPRState().preempting, 'fix-other');
+    // The original worker exits: the held follow-up for the same PR now runs.
+    relay.__completeDeferredExecFile(null, 'pushed\n');
+    assert.ok(sent.some(m => m.type === 'task_complete' && m.task_id === 'fix-1'), JSON.stringify(sent));
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-1b'], 'the follow-up gets the freed slot');
+    assert.strictEqual(relay.__execFileCalls.length, before + 2);
+    assert.deepStrictEqual(relay.fixPRState().held, ['fix-multi'], 'still one worker per PR');
+    // Its exit releases the coalesced fix behind the busy preempting slot.
+    relay.__completeDeferredExecFile(null, 'pushed\n');
+    assert.deepStrictEqual(relay.fixPRState().held, []);
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-multi']);
+    assert.strictEqual(relay.getCurrentTask().task_id, 't-primary');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22146 a same-PR fix held behind a parallel worker runs before ready once the primary is gone', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCurrentTask({ task_id: 't-primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' });
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-1')), hub);
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-1']);
+    relay.setCurrentTask(null);
+    // With no primary the same PR would otherwise start as the primary task.
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-1b')), hub);
+    assert.strictEqual(relay.getCurrentTask(), null, 'no second worker as the primary task');
+    assert.deepStrictEqual(relay.fixPRState().held, ['fix-1b']);
+    relay.__completeDeferredExecFile(null, 'pushed\n');
+    assert.deepStrictEqual(relay.fixPRState().held, []);
+    assert.strictEqual(relay.getCurrentTask() && relay.getCurrentTask().task_id, 'fix-1b', 'the follow-up runs once the worker exits');
+    assert.ok(!sent.some(m => m.type === 'ready'), `no ready while the follow-up waits: ${JSON.stringify(sent.map(m => m.type))}`);
   } finally { console.log = log; teardown(relay); }
 });
 
