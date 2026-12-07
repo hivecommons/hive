@@ -84,6 +84,23 @@ func TestCopilotSDKHelperExecErr_ANSIStderrKept(t *testing.T) {
 	}
 }
 
+// TestCopilotSDKHelperExecErr_LoaderNoiseDropped (#22223): the ld.so lines
+// from CLI 1.0.118's --binary-version self-spawn under the exec shim must not
+// eat the stderr budget; the helper's own failure line leads the error.
+func TestCopilotSDKHelperExecErr_LoaderNoiseDropped(t *testing.T) {
+	stderr := "[CLI subprocess] /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2: unrecognized option '--binary-version'\n" +
+		"[CLI subprocess] Try '/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 --help' for more information.\n" +
+		"[CLI subprocess] " + strings.Repeat("w", copilotSDKStderrLogLimit) + "\n" +
+		"copilot-models: CLI server exited with code 1\n"
+	got := copilotSDKHelperExecErr(context.Background(), errors.New("exit status 1"), stderr).Error()
+	if strings.Contains(got, "ld-linux") {
+		t.Errorf("loader noise kept: %q", got)
+	}
+	if !strings.HasPrefix(got, "sdk helper: exit status 1 (stderr: copilot-models: CLI server exited with code 1\n[CLI subprocess] w") {
+		t.Errorf("helper failure line does not lead: %q", got)
+	}
+}
+
 // TestQueryCLIModels_SDKFailureServesLastGoodCatalog is the #11865 flap: a
 // clean SDK probe, then one that dies. The served list must stay the CLI's
 // catalog — authoritative, labelled stale with the helper failure as the
