@@ -1,1 +1,1 @@
-- An owner or maintainer `/claim` comment is now recorded in the claim ledger as a person's claim dated by the comment when it refuses an agent, and every later agent claim on that issue is refused with a reason naming the person (#22182).
+- An owner or maintainer `/claim` comment is now recorded in the claim ledger as a person's claim dated by the comment when it refuses an agent, and every later agent claim on that issue is refused with a reason naming the person until they post `/unclaim`, which releases the ledger claim on the next agent claim (#22182).

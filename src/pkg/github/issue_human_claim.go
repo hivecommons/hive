@@ -123,6 +123,54 @@ func (c *Client) IssueHumanClaimComment(ctx context.Context, repo string, number
 	return reason, at, nil
 }
 
+// IssueHumanUnclaimedSince reports whether login withdrew their claim with a
+// `/unclaim` comment posted after since and not followed by a newer claim
+// comment of their own. A person's claim the ledger holds (recorded from a
+// `/claim` comment, the dashboard or hivectl) refuses every agent claim
+// without reading the issue, so without this an owner's `/unclaim` would
+// leave agents refused until the ledger entry's TTL ran out
+// (hivecommons/hive#22182). The comments are read fresh, never from the
+// verdict cache; on true the issue's cached verdicts are dropped so the
+// withdrawn `/claim` is not recorded again from a stale verdict. A lookup
+// error is returned so the caller keeps the person's claim.
+func (c *Client) IssueHumanUnclaimedSince(ctx context.Context, repo string, number int, login string, since time.Time) (bool, error) {
+	if c == nil || c.client == nil {
+		return false, ErrNoGitHubClient
+	}
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return false, nil
+	}
+	owner, name := c.splitRepo(repo)
+	comments, err := c.listIssueCommentsSince(ctx, owner, name, number, since)
+	if err != nil {
+		return false, err
+	}
+	unclaimed := false
+	for _, cm := range comments {
+		if cm == nil || !strings.EqualFold(strings.TrimSpace(cm.GetUser().GetLogin()), login) || !cm.GetCreatedAt().Time.After(since) {
+			continue
+		}
+		switch {
+		case humanUnclaimCommentRe.MatchString(cm.GetBody()):
+			unclaimed = true
+		case humanClaimCommentRe.MatchString(cm.GetBody()):
+			unclaimed = false
+		}
+	}
+	if unclaimed {
+		prefix := strings.ToLower(repo) + "#" + fmt.Sprint(number) + "|"
+		c.humanClaims.mu.Lock()
+		for key := range c.humanClaims.verdicts {
+			if strings.HasPrefix(key, prefix) {
+				delete(c.humanClaims.verdicts, key)
+			}
+		}
+		c.humanClaims.mu.Unlock()
+	}
+	return unclaimed, nil
+}
+
 // humanClaimCacheMax bounds the verdict cache.
 const humanClaimCacheMax = 512
 

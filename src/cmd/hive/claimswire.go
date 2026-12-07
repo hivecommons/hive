@@ -240,6 +240,18 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		// agent's own dispatch (Holder is the agent name) also refuses an
 		// issue that agent filed for outside help (hivecommons/hive#17299).
 		prev, held := ledger.Lookup(req.Repo, req.Issue)
+		if held && req.Kind == claims.KindAgent && prev.Kind == claims.KindHuman && !strings.EqualFold(prev.Holder, req.Holder) {
+			// The person withdrew their claim with `/unclaim` after the
+			// ledger recorded it: release it now rather than refusing
+			// agents until its TTL runs out (hivecommons/hive#22182). A
+			// lookup failure keeps the claim: unknown is not a verdict.
+			if unclaimed, uerr := gh.IssueHumanUnclaimedSince(ctx, req.Repo, req.Issue, prev.Holder, prev.ClaimedAt); uerr == nil && unclaimed {
+				if _, _, rerr := ledger.Release(req.Repo, req.Issue, prev.Holder, claims.KindHuman, "/unclaim comment by "+prev.Holder); rerr != nil {
+					slog.Warn("[claims] owner /unclaim comment not applied to the ledger", "repo", req.Repo, "issue", req.Issue, "by", prev.Holder, "error", rerr)
+				}
+				prev, held = ledger.Lookup(req.Repo, req.Issue)
+			}
+		}
 		var reason string
 		var err error
 		switch {

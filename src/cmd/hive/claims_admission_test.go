@@ -508,6 +508,50 @@ func TestOwnerClaimCommentRecordedInLedgerAndRefusesLaterAgentPass(t *testing.T)
 	}
 }
 
+// hivecommons/hive#22182: once the owner's `/claim` is in the ledger, their
+// later `/unclaim` comment releases it on the next agent claim instead of
+// leaving agents refused until the KindHuman TTL runs out.
+func TestOwnerUnclaimCommentReleasesLedgerHumanClaim(t *testing.T) {
+	var unclaimed atomic.Bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/5":
+			fmt.Fprint(w, `{"number":5,"state":"open","labels":[{"name":"bug"}]}`)
+		case "/repos/o/r/issues/5/comments":
+			if unclaimed.Load() {
+				fmt.Fprint(w, `[{"user":{"login":"andy"},"author_association":"OWNER","body":"/claim","created_at":"2025-01-02T10:00:00Z"},{"user":{"login":"andy"},"author_association":"OWNER","body":"/unclaim","created_at":"2025-01-02T11:00:00Z"}]`)
+				return
+			}
+			fmt.Fprint(w, `[{"user":{"login":"andy"},"author_association":"OWNER","body":"/claim","created_at":"2025-01-02T10:00:00Z"}]`)
+		case "/repos/o/r/pulls", "/repos/o/r/issues/5/labels", "/repos/o/r/labels":
+			fmt.Fprint(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
+	ledger := testClaimsLedger(t)
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
+
+	if res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 5, Holder: "scanner", HolderID: "scanner", Kind: claims.KindAgent}); err != nil || res.Outcome != claims.OutcomeRefused {
+		t.Fatalf("agent claim after the owner's /claim = %+v, %v; want refused", res, err)
+	}
+	if c, ok := ledger.Lookup("o/r", 5); !ok || c.Kind != claims.KindHuman {
+		t.Fatalf("ledger after the owner's /claim = %+v (held=%v), want a KindHuman claim", c, ok)
+	}
+
+	unclaimed.Store(true)
+	res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 5, Holder: "fixer", HolderID: "fixer", Kind: claims.KindAgent})
+	if err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("agent claim after the owner's /unclaim = %+v, %v; want claimed", res, err)
+	}
+	if c, ok := ledger.Lookup("o/r", 5); !ok || c.Kind != claims.KindAgent || c.Holder != "fixer" {
+		t.Fatalf("ledger after the owner's /unclaim = %+v (held=%v), want fixer's agent claim", c, ok)
+	}
+}
+
 func TestForgejoClaimsUseLiveGateAndLocalLedger(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Project.Forge = config.ForgeForgejo
