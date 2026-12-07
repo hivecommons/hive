@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.468.0)
+
+### Added
+
+- Issues blocked on data rather than a decision can wait quietly on an attached file: the `<!-- hive:blocked-on artifact=<file name> -->` marker parks the issue `blocked` out of the decision queue, the relay refuses an agent's `needs-human` on it while the file is missing, and the blocked sweep returns it to actionable once a comment links that file (#22011).
+- `/hive approve` (comment or dashboard) on a parked issue that carries a fenced workflow diff now sends one `repository_dispatch` (`hive.workflow-apply.v1`) to the managed repo's workflow applier, after a scope guard that refuses anything outside `.github/workflows/`; each dispatch or refusal is logged and answered on the issue once (#22016, #22018).
+
+### Changed
+
+- Refreshed the model list-price table from OpenRouter (3 rows moved; list prices as of 2026-12-07); the Cost panel estimate now uses the new rates.
+
+### Fixed
+
+- Starting a new Inception (spek) session from an Inbox item now gives the agent the item with the guide: the spek guidance and the seed instruction go in one Send, guidance first, so the agent starts the spec from the source material instead of asking what to spec before the item arrives. A seed Send (new session or running one) is also delivered on the startup detector's ready prompt, not only on an idle prompt the heuristic can read, so on Codex it no longer waits out the fail-open deadline and lands mid-run ([#21996](https://github.com/hivecommons/hive/issues/21996), [#21513](https://github.com/hivecommons/hive/issues/21513)).
+
+## 2026-12-07 (v5.467.3)
+
+### Changed
+
+- tokens: add pinned-rows mechanism to price table refresh (#21998)
+
+### Fixed
+
+- Inception (spek) sessions on Codex get the spek session guide again. Codex 0.174 waits at its prompt under a braille logo, and the session Send queue read the spinner frames in it as a running turn, so the guide (which is only typed on a ready prompt) was dropped and the session opened on a bare prompt. A line drawn only in braille cells no longer counts as a spinner; the same fix stops a person's Send to an idle Codex session from waiting out the fail-open deadline because of the logo ([#21513](https://github.com/hivecommons/hive/issues/21513)).
+- fix(inbox): explicitly instruct agent to read seed file when starting spek session (#22000)
+
+## 2026-12-07 (v5.467.2)
+
+### Security
+
+- Image builds compile with Go 1.27.4: the `golang:1.27-alpine` builder digest now resolves to `1.27.4-alpine` and the contributor image toolchain moves to Go 1.27.4, so the shipped binaries carry the `net/http` fix for GO-2026-6859 ([#21971](https://github.com/hivecommons/hive/issues/21971)).
+
 ## 2026-12-07 (v5.467.1)
 
 ### Fixed

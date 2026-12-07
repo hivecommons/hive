@@ -554,6 +554,10 @@ var piKiroStaticModels = []string{
 	"kiro-api-key/claude-sonnet-5-5:high",
 	"kiro-api-key/claude-sonnet-5:high",
 	"kiro-api-key/gpt-5.6-sol:high",
+	"kiro-api-key/claude-opus-5-5:high",
+	"kiro-api-key/claude-haiku-5-5:high",
+	"kiro-api-key/amazon-ergo:high",
+	"kiro-api-key/auto:high",
 }
 
 var gooseProviderStaticModels = map[string][]string{

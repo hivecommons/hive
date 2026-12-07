@@ -102,7 +102,8 @@ type sessionIdleHeuristic struct {
 }
 
 // sessionSpinnerGlyphs are the braille spinner frames the CLIs animate while a
-// run is in progress; any of them in the window means busy.
+// run is in progress; any of them in the window means busy, except on a line
+// of braille art (sessionIsBrailleArt).
 const sessionSpinnerGlyphs = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠂⠐"
 
 // sessionIdleHeuristics is the per-vendor table (documented in
@@ -165,7 +166,7 @@ func sessionPaneLines(capture string) []string {
 func sessionPaneBusy(h sessionIdleHeuristic, lines []string) bool {
 	for _, line := range lines {
 		lower := strings.ToLower(line)
-		if strings.ContainsAny(line, sessionSpinnerGlyphs) {
+		if strings.ContainsAny(line, sessionSpinnerGlyphs) && !sessionIsBrailleArt(line) {
 			return true
 		}
 		for _, m := range h.busyMarkers {
@@ -181,6 +182,24 @@ func sessionPaneBusy(h sessionIdleHeuristic, lines []string) bool {
 // their prompt with (U+2500..U+259F).
 func sessionIsBoxDrawing(r rune) bool { return r >= 0x2500 && r <= 0x259F }
 
+// sessionIsBrailleArt reports a line drawn only in braille cells (U+2800..
+// U+28FF), at least two of them: a picture, not a spinner, which is one cell
+// beside its label. Codex 0.174 waits at its prompt under a braille logo
+// holding several spinner frames, so the pane read as busy and the spek
+// guidance Send was dropped (#21513).
+func sessionIsBrailleArt(line string) bool {
+	cells := 0
+	for _, r := range line {
+		switch {
+		case r >= 0x2800 && r <= 0x28FF:
+			cells++
+		case !unicode.IsSpace(r):
+			return false
+		}
+	}
+	return cells >= 2
+}
+
 // sessionQueueItem is one queued Send.
 type sessionQueueItem struct {
 	ID         string
@@ -194,6 +213,13 @@ type sessionQueueItem struct {
 	// Sends nobody asked for: typed into a trust or sign-in screen, their
 	// Enter would answer it unattended.
 	IdleOnly bool
+	// StartupReady accepts sessionStartupReadyNow besides an idle prompt, like
+	// IdleOnly, while still failing open at the deadline. It is for
+	// person-requested Sends that arrive unattended (an Inbox seed): on a
+	// vendor whose ready prompt the idle heuristic cannot read (Codex's
+	// placeholder text) they would otherwise burn the whole deadline and be
+	// typed mid-run.
+	StartupReady bool
 }
 
 // sessionQueueItemView is the item as listed to the browser: never the text.
@@ -365,7 +391,7 @@ func (s *Server) runSessionQueue(rt SessionRuntime, st *sessionStore, id string)
 			s.popSessionQueueHead(id, item.ID)
 			continue
 		}
-		waited, idle := s.waitSessionIdle(rt, rec.ID, rec.Vendor, item.ID, item.IdleOnly)
+		waited, idle := s.waitSessionIdle(rt, rec.ID, rec.Vendor, item.ID, item.IdleOnly || item.StartupReady)
 		// The session may have ended, or the queue been dropped, while waiting.
 		if rec, found = st.get(id); !found || rec.Status != sessionStatusRunning || !s.sessionQueueHeadIs(id, item.ID) {
 			s.popSessionQueueHead(id, item.ID)
@@ -405,7 +431,9 @@ func (s *Server) sessionQueueHeadIs(id, itemID string) bool {
 
 // waitSessionIdle blocks until the pane looks idle, the fail-open deadline
 // passes or the item is gone from the queue, and returns how long it waited.
-func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string, idleOnly bool) (time.Duration, bool) {
+// acceptReady widens the idle check with sessionStartupReadyNow (the
+// vendor-aware startup detector) for IdleOnly and StartupReady items.
+func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string, acceptReady bool) (time.Duration, bool) {
 	start := s.sessionQueueNow()
 	// The fail-open deadline only starts once the startup auto-answer lets go:
 	// while the CLI is on a startup, login or permission screen a delivery
@@ -414,7 +442,7 @@ func (s *Server) waitSessionIdle(rt SessionRuntime, id, vendor, itemID string, i
 	deadline := s.sessionQueueNow().Add(s.sessionQueueDeadline())
 	for {
 		text, err := rt.Capture(id, sessionIdleCaptureLines)
-		if err == nil && (sessionPaneIdle(vendor, text) || idleOnly && s.sessionStartupReadyNow(rt, id, vendor, text)) {
+		if err == nil && (sessionPaneIdle(vendor, text) || acceptReady && s.sessionStartupReadyNow(rt, id, vendor, text)) {
 			return s.sessionQueueNow().Sub(start), true
 		}
 		if !s.sessionQueueNow().Before(deadline) || !s.sessionQueueHeadIs(id, itemID) {

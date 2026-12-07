@@ -731,3 +731,54 @@ func TestSetupInteractiveHome_PrecreatesOpencodeLogDir(t *testing.T) {
 		t.Fatalf("opencode log dir not pre-created at %s: %v", logDir, err)
 	}
 }
+
+// An agent home created before the auth.json-only layout has a real .local
+// but a whole-directory opencode symlink into the shared tree. Provisioning
+// must replace it with a per-agent dir bridging only auth.json, without
+// touching the shared data (#22032).
+func TestSetupAgentXDGDirs_MigratesLegacyOpencodeDirBridge(t *testing.T) {
+	shared := withSharedAgentHome(t)
+	m := interactiveHomeTestManager(t)
+	ap := &AgentProcess{Name: "scanner", UID: 1001, Config: config.AgentConfig{Backend: "opencode"}}
+	home := interactiveHomePath("scanner")
+
+	sharedOC := filepath.Join(shared, ".local", "share", "opencode")
+	if err := os.MkdirAll(sharedOC, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"auth.json", "opencode.db"} {
+		if err := os.WriteFile(filepath.Join(sharedOC, f), []byte(f), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dataHome := agentXDGDataHome(home)
+	if err := os.MkdirAll(dataHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ocDir := filepath.Join(dataHome, "opencode")
+	if err := os.Symlink(sharedOC, ocDir); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 2; i++ {
+		m.setupInteractiveHome(ap, "opencode")
+
+		if info, err := os.Lstat(ocDir); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			t.Fatalf("pass %d: legacy opencode bridge not migrated: info=%v err=%v", i, info, err)
+		}
+		if target, err := os.Readlink(filepath.Join(ocDir, "auth.json")); err != nil || target != filepath.Join(sharedOC, "auth.json") {
+			t.Errorf("pass %d: auth.json bridge = %q (err=%v), want %q", i, target, err, filepath.Join(sharedOC, "auth.json"))
+		}
+		if _, err := os.Lstat(filepath.Join(ocDir, "opencode.db")); !os.IsNotExist(err) {
+			t.Errorf("pass %d: shared opencode.db still visible in per-agent dir (err=%v)", i, err)
+		}
+		if info, err := os.Stat(filepath.Join(ocDir, "log")); err != nil || !info.IsDir() {
+			t.Errorf("pass %d: per-agent opencode log dir missing: %v", i, err)
+		}
+		for _, f := range []string{"auth.json", "opencode.db"} {
+			if _, err := os.Stat(filepath.Join(sharedOC, f)); err != nil {
+				t.Errorf("pass %d: shared %s was disturbed: %v", i, f, err)
+			}
+		}
+	}
+}

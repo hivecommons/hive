@@ -8,6 +8,9 @@
 // rewrites only the literals whose value moved, bumps priceTableDate, and
 // writes a markdown report of every change plus every table row OpenRouter
 // could not vouch for. Rows OpenRouter does not list keep their current value.
+// Whenever it rewrites pricing.go (refresh or --add) it also regenerates
+// pkg/tokens/testdata/price-table-snapshot.json, the fixture
+// TestGeneratePriceTableSnapshot compares modelPrices against.
 //
 // Usage (from src/):
 //
@@ -155,11 +158,12 @@ func execute(ctx context.Context, opts options) error {
 		fmt.Fprintf(opts.stdout, "pricetable: dry run, %d price change(s) not written\n", len(result.Changes))
 		return nil
 	}
-	if err := os.WriteFile(opts.pricing, out, 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", opts.pricing, err)
+	snapshot, err := writePricing(opts.pricing, out)
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(opts.stdout, "pricetable: wrote %d price change(s) to %s (priceTableDate %s -> %s)\n",
-		len(result.Changes), opts.pricing, table.Date, result.NewDate)
+	fmt.Fprintf(opts.stdout, "pricetable: wrote %d price change(s) to %s and %s (priceTableDate %s -> %s)\n",
+		len(result.Changes), opts.pricing, snapshot, table.Date, result.NewDate)
 	return nil
 }
 
