@@ -13209,6 +13209,82 @@ test('pane-classifier: classifyBlockedOnHumanReason has no relay dependency', ()
   assert.strictEqual(paneClassifier.classifyBlockedOnHumanReason('Done — opened a PR.\n> \n'), null);
 });
 
+// hivecommons/hive#21991: omp 19.4.0 suspends a turn inside its structured
+// `ask` tool on a bordered radio-choice dialog. The persistent activity row
+// ("⎋ …") stays visible under it, so the omp branch read the pane as WORKING
+// and the blocked/attention signal never fired.
+const OMP_ASK_MODAL_LINES = [
+  ' You are a contributor to the projectbluefin/utah-packages hive. Work on issue #1435.',
+  ' ├─ I. Discovery · 2/2',
+  ' ├─ II. Implementation · 1/1',
+  ' └─────',
+  ' Found open PRs that already cover this task.',
+  '',
+  ' ╭─ Ask ──────────────────────────────────────────────────────────────╮',
+  ' │ Other open PRs already cover this task. Stand down?                │',
+  ' │                                                                    │',
+  ' │ ❯ ◉ Stand down and discard the local uncommitted edits             │',
+  ' │   ○ Stand down and keep the local uncommitted edits                │',
+  ' │   ○ Continue and open a separate PR                                │',
+  ' │                                                                    │',
+  ' │   Submit                                                           │',
+  ' ╰────────────────────────────────────────────────────────────────────╯',
+  '   ⎋ Deciding whether to open a redundant PR',
+  '❓ 6m > ◑ Qwen3-Coder > 📁 ~/.local/state/hive/agent-cwd > $0.00 ──────────────────31%──────────',
+  '╰─',
+];
+const OMP_ASK_MODAL_PANE = [...OMP_ASK_MODAL_LINES, '', '', '', ''].join('\n');
+
+test('pane-classifier: a live omp 19.4.0 Ask dialog is BLOCKED_ON_HUMAN as a menu, never WORKING (#21991)', () => {
+  assert.strictEqual(paneClassifier.paneShowsOmpAskModal(OMP_ASK_MODAL_PANE), true);
+  assert.strictEqual(
+    paneClassifier.classifyPane(OMP_ASK_MODAL_PANE, 'omp'), paneClassifier.PANE_STATE_BLOCKED_ON_HUMAN,
+    'the activity row under a suspended Ask dialog must not make the pane read as working');
+  // A menu, not a question: the autonomy nudge only fires on QUESTION, and
+  // typing prose into a radio widget (or Enter on its destructive default)
+  // is exactly what must not happen.
+  assert.strictEqual(
+    paneClassifier.classifyBlockedOnHumanReason(OMP_ASK_MODAL_PANE), paneClassifier.BLOCKED_REASON_MENU);
+
+  // The relay and its diagnostics also look at the last ~15 rows only.
+  const tail15 = OMP_ASK_MODAL_LINES.slice(-15).join('\n');
+  assert.strictEqual(paneClassifier.classifyBlockedOnHumanReason(tail15), paneClassifier.BLOCKED_REASON_MENU);
+  assert.strictEqual(paneClassifier.classifyPane(tail15, 'omp'), paneClassifier.PANE_STATE_BLOCKED_ON_HUMAN);
+});
+
+test('pane-classifier: an omp Ask dialog scrolled above later output, or a plain active turn, is not blocked (#21991)', () => {
+  // The dialog was answered and the turn moved on: its text is still in the
+  // scrollback, but later output and a fresh activity row follow it.
+  const answered = [
+    ...OMP_ASK_MODAL_LINES.slice(0, -3),
+    ' Continuing with the separate PR.',
+    ' ├─ III. Verification · 0/2',
+    ' │  ├─ ☐ Run the package build',
+    ' │  └─ ☐ Open the pull request',
+    ' └─────',
+    ' Reading the spec file to update the version.',
+    '   ⎋ Running rpmbuild',
+    '⠧ 7m > ◑ Qwen3-Coder > 📁 ~/.local/state/hive/agent-cwd > $0.00 ──────────────────33%──────────',
+    '╰─',
+  ].join('\n');
+  assert.strictEqual(paneClassifier.paneShowsOmpAskModal(answered), false);
+  assert.strictEqual(paneClassifier.classifyBlockedOnHumanReason(answered), null);
+  assert.strictEqual(paneClassifier.classifyPane(answered, 'omp'), paneClassifier.PANE_STATE_WORKING);
+
+  // An ordinary in-flight omp turn: activity row and spinner footer, no Ask.
+  const active = [
+    ' You are a contributor to the projectbluefin/utah-packages hive. Work on issue #1435.',
+    ' ├─ I. Discovery · 0/2',
+    ' └─────',
+    '   ⎋ Reading contribution and issue requirements',
+    '⠧ 4m > ◑ Qwen3-Coder > 📁 ~/.local/state/hive/agent-cwd > $0.00 ──────────────────20%──────────',
+    '╰─',
+  ].join('\n');
+  assert.strictEqual(paneClassifier.paneShowsOmpAskModal(active), false);
+  assert.strictEqual(paneClassifier.classifyBlockedOnHumanReason(active), null);
+  assert.strictEqual(paneClassifier.classifyPane(active, 'omp'), paneClassifier.PANE_STATE_WORKING);
+});
+
 test('pane-classifier: paneShowsTransientAPIError/UnretryableAPIError/LoginRequiredError need no relay', () => {
   assert.ok(paneClassifier.paneShowsTransientAPIError('API Error: connection error\n'));
   assert.ok(!paneClassifier.paneShowsTransientAPIError('the deploy hit a connection error yesterday\n'));

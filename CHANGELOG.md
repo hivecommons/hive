@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.96.3)
+
+### Fixed
+
+- **Operations no longer shows an OMP advisor as enabled after it was turned off mid-run** ([#21979](https://github.com/hivecommons/hive/issues/21979)). When a relay that reports role states (`prewalk_state` / `advisor_state`, #21934) sends an advisor model without `advisor_state` (an advisor that answered earlier in the run but is off now, see #21977), the hub records `advisor_state: used_earlier` instead of `enabled`, keeps the model for the run's attribution, and Operations renders it as "used earlier, off now". A relay that predates #21934 never sends either state, so its advisor model still reads as enabled, as before.
+
 ## 2026-12-07 (v6.96.2)
 
 ### Fixed
