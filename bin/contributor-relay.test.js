@@ -17966,6 +17966,34 @@ test('#13146 malformed wrong_base targets still reach the hub for parking', () =
   } finally { teardown(relay); }
 });
 
+test('#22046 wrong_base keeps its target when the pane line ends in border chrome', () => {
+  const relay = loadRelay({});
+  try {
+    // The exact value the Copilot CLI pane produced: v6, 178 spaces, U+2503.
+    const paneReason = 'v6' + ' '.repeat(178) + '\u2503';
+    assert.strictEqual(relay.wrongBaseTarget(paneReason), 'v6');
+    assert.strictEqual(relay.wrongBaseTarget('v6'), 'v6');
+    assert.strictEqual(relay.wrongBaseTarget('target: V7 \u2502'), 'v7');
+    assert.strictEqual(relay.wrongBaseTarget('v6 because the fix is v6-only \u2503'), undefined);
+    assert.strictEqual(relay.wrongBaseTarget('feature/x' + ' '.repeat(10) + '\u2503'), undefined);
+    assert.strictEqual(relay.wrongBaseTarget('\u2503'), undefined);
+
+    const line = 'HIVE_VERDICT: wrong_base v6' + ' '.repeat(178) + '\u2503';
+    const v = relay.detectNoWorkVerdict([line]);
+    assert.strictEqual(v.verdict, 'wrong_base');
+    assert.strictEqual(v.reason, 'v6');
+    assert.strictEqual(v.targetBranch, 'v6');
+    assert.deepStrictEqual(relay.verdictWireFields(v), {
+      verdict: 'wrong_base',
+      verdict_reason: 'v6',
+      verdict_target_branch: 'v6',
+    });
+
+    const prose = relay.detectNoWorkVerdict(['HIVE_VERDICT: wrong_base v6 because reasons' + ' '.repeat(40) + '\u2503']);
+    assert.strictEqual(prose.targetBranch, undefined, 'trailing prose is still not a branch');
+  } finally { teardown(relay); }
+});
+
 // ── hivecommons/hive#7924: the `blocked` verdict ─────────────────────────────
 //
 // utah#100 ended in a correct no_work_needed whose reason was "nothing here can
