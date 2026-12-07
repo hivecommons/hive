@@ -3,7 +3,9 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -13,6 +15,38 @@ import (
 // prGateEventTimeout bounds one gate pass (a PR re-read plus at most three
 // status writes) so a slow GitHub never pins an event slot.
 const prGateEventTimeout = 30 * time.Second
+
+// prGateDropWarnEvery is the minimum gap between dropped-event warnings. A
+// burst of PRs (a dependabot batch) drops events by design, so repeats inside
+// the window log at debug.
+const prGateDropWarnEvery = time.Minute
+
+// prGateDropLog rate-limits the dropped-event warning.
+type prGateDropLog struct {
+	mu         sync.Mutex
+	lastWarn   time.Time
+	suppressed int
+}
+
+var prGateDrops prGateDropLog
+
+func (d *prGateDropLog) log(l *slog.Logger, now time.Time, repo string, number int) {
+	d.mu.Lock()
+	warn := d.lastWarn.IsZero() || now.Sub(d.lastWarn) >= prGateDropWarnEvery
+	suppressed := d.suppressed
+	if warn {
+		d.lastWarn, d.suppressed = now, 0
+	} else {
+		d.suppressed++
+	}
+	d.mu.Unlock()
+	const msg = "pr-gate: event dropped, too many in flight; a later event or sweep covers it"
+	if warn {
+		l.Warn(msg, "repo", repo, "number", number, "suppressed", suppressed)
+		return
+	}
+	l.Debug(msg, "repo", repo, "number", number)
+}
 
 // prGatePRActions are the pull_request actions that can change what the gate
 // would post: a new or reopened PR, a new head, an edited title, a PR leaving
@@ -102,7 +136,7 @@ func (s *Server) observePRGateEvent(event string, body []byte) string {
 	}
 	head := p.PullRequest.Head.SHA
 	if number <= 0 || !g.TryAcquire() {
-		s.webhookLogger().Warn("pr-gate: event dropped, too many in flight; a later event or sweep covers it", "repo", repo, "number", number)
+		prGateDrops.log(s.webhookLogger(), time.Now(), repo, number)
 		return "dropped"
 	}
 	go func() {
