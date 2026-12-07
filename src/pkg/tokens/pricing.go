@@ -223,7 +223,7 @@ var modelPrices = map[string]ModelPrice{
 	// 2026-11-30 ($0.75 in / $3.75 out / $0.075 cached). OpenRouter quotes
 	// 0.825 / 4.125; the vendor page wins. Google lists a rise to $1.50 / $7.50
 	// / $0.15 from 2027-01-01, which needs a hand edit then.
-	"gemini-3-8-flash": {InputPerMTok: 0.825, OutputPerMTok: 4.125, CacheReadPerMTok: 0.0825, CacheWritePerMTok: 0.825},
+	"gemini-3-8-flash": {InputPerMTok: 0.75, OutputPerMTok: 3.75, CacheReadPerMTok: 0.075, CacheWritePerMTok: 0.75},
 
 	// ---- Other Copilot/AGY selectors ----
 	// Grok 4.5 and the two Kimi rows carry their vendors' published prices.
@@ -234,7 +234,7 @@ var modelPrices = map[string]ModelPrice{
 	"kimi-k3":  {InputPerMTok: 3.00, OutputPerMTok: 15.00, CacheReadPerMTok: 0.30, CacheWritePerMTok: 3.00},
 	// Kimi K2.7 Code: platform.kimi.ai/docs/pricing/chat, checked 2026-11-30
 	// ($0.95 in / $4.00 out / $0.19 cached); OpenRouter quotes 0.60 / 3.00.
-	"kimi-k2-7-code":           {InputPerMTok: 0.63, OutputPerMTok: 3.50, CacheReadPerMTok: 0.15, CacheWritePerMTok: 0.63},
+	"kimi-k2-7-code":           {InputPerMTok: 0.95, OutputPerMTok: 4.00, CacheReadPerMTok: 0.19, CacheWritePerMTok: 0.95},
 	"mai-code-1-flash-picker":  {InputPerMTok: 0.25, OutputPerMTok: 2.00, CacheReadPerMTok: 0.025, CacheWritePerMTok: 0.25},
 	"claude-opus-4-6-thinking": {InputPerMTok: 5.00, OutputPerMTok: 25.00, CacheReadPerMTok: 0.50, CacheWritePerMTok: 6.25},
 	"gpt-oss-120b-medium":      {InputPerMTok: 0.09, OutputPerMTok: 0.36, CacheReadPerMTok: 0.075, CacheWritePerMTok: 0.09},
