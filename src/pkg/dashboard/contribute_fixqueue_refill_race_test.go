@@ -168,11 +168,14 @@ func TestFixMultiRefillMarksFirstFixAsPrimary(t *testing.T) {
 // primary slot, so it must be marked even though another fix is held, and
 // the relay's crossing `ready` must be answered fix_pr_in_flight.
 func TestFixRefillBesideParallelFixMarksPrimary(t *testing.T) {
+	// MaxParallelFixes 2 (capacity 3): a refill or nudge outside a task
+	// boundary may keep Max−1 = 2 fixes in flight, the primary and one
+	// beside it. A relay declaring 1 would hold only one.
 	hub, srv := covK2Hub(t)
 	srv.deps.Config.Contribute.MaxParallelFixes = 4
 	hub.fixAckGrace = time.Millisecond
 	got := captureFixDispatch(hub)
-	relay := fixConn(hub, "alice", &ContributorCapabilities{RelayCapabilities: []string{capFixPRInterrupt, capParallelSessions}, MaxParallelFixes: 1}, time.Now())
+	relay := fixConn(hub, "alice", &ContributorCapabilities{RelayCapabilities: []string{capFixPRInterrupt, capParallelSessions}, MaxParallelFixes: 2}, time.Now())
 	server, _ := wsPipe(t)
 	relay.ws = server
 	sess := &wsSession{h: hub, conn: server, contributor: relay}
