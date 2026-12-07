@@ -267,6 +267,9 @@ func blockedFilterReason(body string) string {
 	if reason, ok := ParseBlockedOwnerMarker(body); ok {
 		return blockedOwnerFilterReason(reason)
 	}
+	if name, ok := ParseBlockedArtifactMarker(body); ok {
+		return blockedArtifactReasonPrefix + name
+	}
 	if at, ok := gfi.ParseRecheckAfter(body); ok {
 		return blockedFilterReasonPrefix + " until " + at.Format(time.RFC3339)
 	}
@@ -546,6 +549,10 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// owner: the block waits on a person's action (kind=owner-action),
 		// from the body's reason or the newest comment marker.
 		ownerReason, owner := ParseBlockedOwnerReason(t.reason)
+		// artifact: the block waits on input, a file named artifactName
+		// (hivecommons/hive#22011); landed once a later comment links it.
+		artifactName, artifact := ParseBlockedArtifactReason(t.reason)
+		artifactLanded := false
 		if lookups < blockedSweepCommentLookups {
 			lookups++
 			scan, err := c.blockedSweepComments(ctx, t.repo, t.number, t.recheckAfter)
@@ -557,7 +564,16 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			if scan.owner {
 				ownerReason, owner = scan.ownerReason, true
 			}
-			if !ok && !owner && !t.recheckAfter.IsZero() && !now.Before(t.recheckAfter) {
+			switch {
+			case scan.artifact != "":
+				artifactName, artifact, artifactLanded = scan.artifact, true, scan.artifactLanded
+				ok, owner = false, false
+			case scan.ok || scan.owner:
+				artifact = false
+			case artifact && scanned:
+				artifactLanded = artifactLinkedIn(scan.bodies, artifactName)
+			}
+			if !ok && !owner && !artifact && !t.recheckAfter.IsZero() && !now.Before(t.recheckAfter) {
 				if t.opsTracking && isRecheckSoakRepo(t.repo) {
 					// hivecommons/hive#13311: a maintainer's soak checklist
 					// on the hive's own project gets evidence, not a lift.
@@ -567,6 +583,11 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 					continue
 				}
 			}
+		}
+		if !ok && artifact {
+			c.forgetBlockedOwner(t.repo, t.number)
+			reconcileBlockedArtifact(ctx, c, t, artifactName, artifactLanded, &res, logger)
+			continue
 		}
 		if !ok && owner {
 			// A person's action holds this block: no PR or issue closing
@@ -942,6 +963,13 @@ type blockedSweepScan struct {
 	ownerReason   string
 	deadlineNoted bool
 	evidenceNoted bool
+	// artifact is the file the newest marker waits on when that marker is
+	// the artifact form (ok and owner stay false then); artifactLanded is
+	// set once a later comment links it. bodies are the comment bodies,
+	// oldest first, for a body marker's check.
+	artifact       string
+	artifactLanded bool
+	bodies         []string
 }
 
 // blockedSweepComments reads the issue's comments once: the newest
@@ -977,6 +1005,17 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 		if strings.Contains(body, recheckEvidenceMarkerPrefix) {
 			scan.evidenceNoted = true
 		}
+	}
+	scan.bodies = make([]string, 0, len(comments))
+	for _, cm := range comments {
+		scan.bodies = append(scan.bodies, cm.GetBody())
+	}
+	if name, landed, ok := blockedArtifactWait("", scan.bodies); ok {
+		// The newest marker waits on an artifact: an older PR, issue or
+		// owner-action marker no longer holds the block.
+		scan.prRepo, scan.pr, scan.issue, scan.ok = "", 0, false, false
+		scan.owner, scan.ownerReason = false, ""
+		scan.artifact, scan.artifactLanded = name, landed
 	}
 	return scan, nil
 }

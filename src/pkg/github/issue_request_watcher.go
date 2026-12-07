@@ -854,6 +854,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				parkLabel = issueNeedsHumanLabel
 			}
 		}
+		// A note carrying the artifact form of the blocked-on marker parks
+		// the issue waiting on input: `blocked`, which the sweep lifts once
+		// the file is attached (hivecommons/hive#22011).
+		if _, waits := ParseBlockedArtifactMarker(body); waits && parkLabel == "" && req.BlockedOnPR == 0 && err == nil {
+			parkLabel = BlockedLabel
+		}
 		if notAgentWork {
 			// Posted (or suppressed) above.
 		} else if key := relayStatusNoteKey(body); key != "" && (c.notificationsQuiet() || c.attentionPilot()) {
@@ -907,6 +913,16 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		// the stale `approved-direction` does not read as a standing one.
 		var reason string
 		var refused, superseded bool
+		// An issue blocked waiting on an artifact is not re-parked on a
+		// person while the artifact is missing (hivecommons/hive#22011).
+		reason, refused, err = c.waitingOnInputRefusal(ctx, req.Repo, req.Number, addLabels)
+		if err != nil {
+			break
+		}
+		if refused {
+			c.denyIssueRequest(path, req, reason, nowFn)
+			return
+		}
 		reason, refused, superseded, err = c.reparkDecisionRefusal(ctx, req.Repo, req.Number, addLabels)
 		if err != nil {
 			break
@@ -1542,6 +1558,9 @@ func removeDecisionParkLabels(labels []string, configured string) []string {
 // settled, still counts.
 func (c *Client) commentRequestMayPark(req IssueRequest) bool {
 	if req.BlockedOnPR > 0 {
+		return true
+	}
+	if _, ok := ParseBlockedArtifactMarker(req.Body); ok {
 		return true
 	}
 	if _, ok := notAgentWorkVerdictFor(req, req.Body); ok {
