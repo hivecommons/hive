@@ -515,6 +515,10 @@ func (m *Manager) recordDeliveredKickLocked(agent *AgentProcess, message, trigge
 	m.notifyKickObserver(agent.Name, KickObserverEventDelivered, trigger)
 }
 
+// startupKickDropPaneTailLines bounds the pane excerpt logged when a startup
+// kick is dropped because the CLI never became ready.
+const startupKickDropPaneTailLines = 15
+
 // deliverStartupKick delivers a bootstrap prompt to a freshly launched agent
 // once its CLI is actually ready for input, mirroring SendKick's readiness
 // chain (CLI marker visible, input prompt shown, not parked on a consent
@@ -529,8 +533,14 @@ func (m *Manager) recordDeliveredKickLocked(agent *AgentProcess, message, trigge
 // stop drop is expected and logged at Info so it is not self-reported.
 func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int) {
 	if !m.waitForCLIReadyForAgent(agent) {
+		// Unlike the input-prompt wait, the CLI-ready wait dumps no pane, so
+		// without this excerpt the agent_pane_timeout self-report carried only
+		// name/session/trigger and could not say why the CLI never started
+		// (#22178). The slog feed scrubs and bounds it before storage.
 		m.logger.Warn("startup kick dropped: CLI never became ready",
-			"name", agent.Name, "session", agent.tmuxSession, "trigger", "startup")
+			"name", agent.Name, "session", agent.tmuxSession, "trigger", "startup",
+			"backend", effectiveBackend(agent),
+			"pane_tail", paneTail(m.captureTmuxPaneForAgent(agent), startupKickDropPaneTailLines))
 		m.clearStartupKickInFlight(agent, gen)
 		return
 	}
