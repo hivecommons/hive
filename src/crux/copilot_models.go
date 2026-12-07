@@ -54,6 +54,7 @@ var copilotCLIAcceptedModels = []string{
 	"o3",
 	"o4-mini",
 	// Google.
+	"gemini-3.8-flash",
 	"gemini-3.6-flash",
 	"gemini-3.5-flash",
 	"gemini-3.1-pro-preview",

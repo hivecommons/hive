@@ -308,6 +308,12 @@ var claudeStaticModels = []string{
 // `copilot help config` lists them in @github/copilot 1.0.117;
 // gemini-flash-3.5 was dropped because neither 1.0.117 nor the pinned 1.0.88
 // lists it (their Gemini Flash ids are gemini-3.8-flash / gemini-3.5-flash).
+// Refreshed 2026-12-07 (#21959): gemini-2.5-pro and o4-mini were dropped
+// because GitHub retired them in Copilot (Gemini 2.5 Pro on 2026-07-31,
+// o4-mini on 2025-10-23, per the model deprecation history of the Copilot
+// docs) and neither @github/copilot 1.0.121 nor the pinned 1.0.88 lists them.
+// gemini-3.8-flash, the latest Gemini Flash both versions list, replaces
+// gemini-2.5-pro; the GPT Luna ids above already cover o4-mini.
 // Every id here must also be in copilotPinnedCLIModels, which bounds it.
 var copilotStaticModels = []string{
 	"gpt-6.2-sol",
@@ -338,9 +344,8 @@ var copilotStaticModels = []string{
 	"claude-sonnet-4.6",
 	"claude-sonnet-4.5",
 	"claude-haiku-4.5",
-	"gemini-2.5-pro",
+	"gemini-3.8-flash",
 	"o3",
-	"o4-mini",
 }
 
 // copilotPinnedCLIModels bounds the Copilot fallback and live lists (copilot
@@ -355,7 +360,8 @@ var copilotStaticModels = []string{
 // — the 4.x family, GPT's 5.x, Gemini's — is dotted too); keep this list and
 // the crux root's copilotCLIAcceptedModels in sync. The GPT-6 family,
 // claude-fable-5.2, claude-fable-5.1 and claude-haiku-5.5 were added from the
-// `copilot help config` model list of @github/copilot 1.0.117 (#20535).
+// `copilot help config` model list of @github/copilot 1.0.117 (#20535), and
+// gemini-3.8-flash from the same list in 1.0.121 and 1.0.88 (#21959).
 var copilotPinnedCLIModels = []string{
 	"gpt-6.2-sol",
 	"gpt-6.1-sol",
@@ -390,6 +396,7 @@ var copilotPinnedCLIModels = []string{
 	"claude-sonnet-4.6",
 	"claude-sonnet-4.5",
 	"claude-haiku-4.5",
+	"gemini-3.8-flash",
 	"gemini-3.6-flash",
 	"gemini-3.5-flash",
 	"gemini-3.1-pro-preview",
@@ -475,7 +482,13 @@ var codexStaticModels = []string{
 // 2026-11-23, #19520): gemini-3.1-pro-preview is its Gemini 3.1 preview,
 // gemini-3.5-flash its default Flash and gemini-3.8-flash its latest Flash.
 // gemini-3.6-flash and gemini-3.7-flash are on OpenRouter but not in that
-// set, so they are not offered. Keep in sync with GEMINI_CLI_MODELS in
+// set, so they are not offered. Refreshed 2026-12-07 (#21959):
+// gemini-2.5-pro and gemini-2.5-flash were dropped because Google shut them
+// down on 2026-12-01 (Gemini API deprecations page); gemini-3.8-flash above
+// is the named successor of gemini-2.5-pro, and gemini-3.5-flash-lite (in
+// VALID_GEMINI_MODELS of @google/gemini-cli 0.72.0) replaces gemini-2.5-flash.
+// geminiPinnedCLIModels still carries the 2.5 ids because gemini-cli 0.72.0
+// still accepts them. Keep in sync with GEMINI_CLI_MODELS in
 // static/index.html.
 var geminiStaticModels = []string{
 	"gemini-3.1-pro-preview",
@@ -483,8 +496,7 @@ var geminiStaticModels = []string{
 	"gemini-3.8-flash",
 	"gemini-3.5-flash",
 	"gemini-3-flash-preview",
-	"gemini-2.5-pro",
-	"gemini-2.5-flash",
+	"gemini-3.5-flash-lite",
 }
 
 // claudePinnedCLIModels is the closed model set accepted by the Claude Code
@@ -531,6 +543,7 @@ var geminiPinnedCLIModels = []string{
 	"gemini-3-flash-preview",
 	"gemini-2.5-pro",
 	"gemini-2.5-flash",
+	"gemini-3.5-flash-lite",
 }
 
 // gooseProviderStaticModels maps a configured goose provider to a sensible
