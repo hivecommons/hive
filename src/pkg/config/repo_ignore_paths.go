@@ -119,11 +119,57 @@ func (c *Config) RepoIgnoreMatcher(repo string) *pathignore.Matcher {
 }
 
 // RepoPathIgnored reports whether path is out of scope in repo.
+//
+// It is the live predicate every lane enumeration goes through (the GitHub
+// client and the prior-art index are wired to it), so it is also where a
+// skip becomes visible: the first time a pattern skips a path in a repo,
+// one line names the repo, the pattern and that path. Later hits on the
+// same pattern are silent, so a lane that lists the same tree on every
+// kick does not repeat the line (hivecommons/hive#21574).
 func (c *Config) RepoPathIgnored(repo, path string) bool {
 	if c == nil {
 		return false
 	}
-	return c.RepoIgnoreMatcher(repo).Match(path)
+	pattern, ok := c.RepoIgnoreMatcher(repo).MatchPattern(path)
+	if ok {
+		logIgnoredPatternOnce(repoPauseKey(c.Project.Org, repo), pattern, path)
+	}
+	return ok
+}
+
+// ignoredPatternLogged dedupes the per-pattern skip line RepoPathIgnored
+// emits, keyed by repo and pattern for the life of the process.
+var (
+	ignoredPatternLogged sync.Map
+	ignoredPatternMu     sync.Mutex
+)
+
+func logIgnoredPatternOnce(repo, pattern, path string) {
+	key := repo + "\x00" + pattern
+	if _, seen := ignoredPatternLogged.Load(key); seen {
+		return
+	}
+	ignoredPatternMu.Lock()
+	if _, seen := ignoredPatternLogged.Load(key); seen {
+		ignoredPatternMu.Unlock()
+		return
+	}
+	// Patterns are few per repo; the bound only guards against a caller
+	// that cycles through many lists on a long-lived hive.
+	if n := mapLen(&ignoredPatternLogged); n >= 1024 {
+		ignoredPatternLogged.Range(func(k, _ any) bool {
+			ignoredPatternLogged.Delete(k)
+			return true
+		})
+	}
+	ignoredPatternLogged.Store(key, true)
+	ignoredPatternMu.Unlock()
+
+	slog.Default().Info("repo path ignore list: pattern is skipping out-of-scope paths",
+		"repo", repo,
+		"pattern", pattern,
+		"first_path", path,
+	)
 }
 
 // RepoIgnoredPathsAmong returns the subset of paths that are ignored in repo,

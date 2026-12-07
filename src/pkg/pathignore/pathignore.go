@@ -211,19 +211,27 @@ func (m *Matcher) Patterns() []string {
 // Match reports whether path is ignored. Protected paths always answer
 // false, whatever the patterns say.
 func (m *Matcher) Match(path string) bool {
+	_, ok := m.MatchPattern(path)
+	return ok
+}
+
+// MatchPattern is Match that also returns the first configured pattern that
+// ignored path, so a caller can report which entry skipped it. It answers
+// ("", false) exactly when Match answers false.
+func (m *Matcher) MatchPattern(path string) (string, bool) {
 	if m.Empty() {
-		return false
+		return "", false
 	}
 	p := normalizePath(path)
 	if p == "" || Protected(p) {
-		return false
+		return "", false
 	}
 	for _, r := range m.rules {
 		if r.re.MatchString(p) {
-			return true
+			return r.pattern, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // Filter returns the paths that are not ignored, preserving order. With no
