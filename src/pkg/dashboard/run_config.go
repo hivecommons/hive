@@ -75,6 +75,9 @@ type RunConfig struct {
 	// one run and does not change it, so the prewalk handoff cannot split a
 	// run into two configurations.
 	ID string `json:"id"`
+	// Summary is Label(), filled when a record is served (never needed to
+	// derive anything), so a reader sees the roles without decoding ID.
+	Summary string `json:"summary,omitempty"`
 }
 
 // normalizeRunRoleState maps a connection role state onto the recorded

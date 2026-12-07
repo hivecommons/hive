@@ -36,6 +36,11 @@ type contributeEffectiveModelsResponse struct {
 	Ranked       []contributeEffectiveModelRow     `json:"ranked"`
 	Insufficient []contributeEffectiveModelRow     `json:"insufficient"`
 	Coverage     contributeEffectiveModelsCoverage `json:"coverage"`
+	// ModelRollup labels Ranked and Insufficient as the model-only rollup
+	// ("model_only"): each row mixes every run configuration of its model.
+	// Configurations ranks run configurations on their own (#21933).
+	ModelRollup    string                            `json:"model_rollup"`
+	Configurations contributeEffectiveConfigurations `json:"configurations"`
 }
 
 // contributeEffectiveModelsCoverage reports how much history fed the table.
@@ -234,9 +239,15 @@ func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []Ta
 		filtered = append(filtered, pr)
 	}
 	prAgg := aggregateGovernorPRModels(filtered, window, now)
-	return aggregateEffectiveModelsFromPRAggregationSample(prAgg, aggregateEffectiveRunStats(runs, filter), filter, sample)
+	resp := aggregateEffectiveModelsFromPRAggregationSample(prAgg, aggregateEffectiveRunStats(runs, filter), filter, sample)
+	resp.ModelRollup = runStatsModelRollup
+	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now)
+	return resp
 }
 
+// aggregateEffectiveRunStats is the model-only rollup of the run log, keyed
+// by canonical model; aggregateEffectiveRunStatsByConfig is the split by run
+// configuration (#21933).
 func aggregateEffectiveRunStats(runs []TaskRunRecord, filter string) map[string]*effectiveRunStats {
 	return aggregateEffectiveRunStatsKeyed(runs, filter, func(_ TaskRunRecord, model string) string { return model })
 }

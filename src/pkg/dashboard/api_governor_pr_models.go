@@ -40,6 +40,10 @@ type governorPRModelsResponse struct {
 	// bucket's hive_cost (#18717). Always present; Ready=false means no
 	// bucket carries hive_cost.
 	HiveCostCoverage governorPRModelsHiveCostCoverage `json:"hive_cost_coverage"`
+	// ModelRollup labels Buckets as the model-only rollup ("model_only"):
+	// each bucket mixes every run configuration of its model. Each bucket's
+	// Configurations is the per-configuration split (#21933).
+	ModelRollup string `json:"model_rollup,omitempty"`
 }
 
 // governorPRModelBucket is one canonical model (modelfamily.Canonical folds
@@ -62,6 +66,10 @@ type governorPRModelBucket struct {
 	// Efforts splits the bucket by the trailer's effort= value ("unknown"
 	// when absent), sorted by PRs descending (hivecommons/hive#18715).
 	Efforts []governorPRModelEffort `json:"efforts,omitempty"`
+	// Configurations splits the bucket by run configuration identity (solo,
+	// prewalk, advisor, prewalk+advisor, or legacy/unknown), each PR in
+	// exactly one, PRs descending (#21933).
+	Configurations []governorPRModelConfiguration `json:"configurations,omitempty"`
 	// HiveCost is what this model's PRs cost the hive to review and repair
 	// (#18717); omitted when the launch-cost snapshot is not ready.
 	HiveCost *governorPRModelHiveCost `json:"hive_cost,omitempty"`
@@ -283,11 +291,16 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	effective := aggregateEffectiveModelsFromPRAggregationSample(resp, aggregateEffectiveRunStats(runs, effectiveModelsFilterAll), effectiveModelsFilterAll, sample)
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
 	applyGovernorPRModelEffortEffectiveness(&resp, aggregateEffectiveRunStatsByEffort(runs), sample)
+	applyGovernorPRModelConfigurations(&resp, attributed, runs, sample, now)
 	launchCost, launchCostReady := s.launchCostSnapshotForPRModels()
 	applyGovernorPRModelHiveCost(&resp, attributed, launchCost, launchCostReady, now)
 	w.Header().Set("Content-Type", "application/json")
 	if model, ok := governorPRModelsQueryModel(r); ok {
-		_ = json.NewEncoder(w).Encode(withGovernorPRModelPRs(resp, attributed, model, now))
+		withPRs := withGovernorPRModelPRs(resp, attributed, model, now)
+		if withPRs.PRs != nil {
+			applyGovernorPRModelPRConfigurations(*withPRs.PRs, attributed, runs)
+		}
+		_ = json.NewEncoder(w).Encode(withPRs)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(resp)

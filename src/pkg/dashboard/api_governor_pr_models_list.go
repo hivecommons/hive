@@ -35,6 +35,12 @@ type governorPRModelPRItem struct {
 	CreatedAt string `json:"created_at,omitempty"`
 	MergedAt  string `json:"merged_at,omitempty"`
 	FirstPass bool   `json:"first_pass"`
+	// ConfigID, Configuration and Mode name the run configuration the PR is
+	// counted under (#21933): its producing run's, else what its trailer
+	// evidences, legacy/unknown when that is all it says.
+	ConfigID      string `json:"config_id,omitempty"`
+	Configuration string `json:"configuration,omitempty"`
+	Mode          string `json:"mode,omitempty"`
 }
 
 // governorPRModelsQueryModel returns the canonical model named by the
