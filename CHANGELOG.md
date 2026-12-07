@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.98.0)
+
+### Added
+
+- Repositories can now declare paths that are out of scope even though the repo itself is watched, for a GitOps monorepo that also holds personal or sandbox content: `project.repo_policies[].ignore_paths` takes gitignore-style globs, editable per repo in Settings → Repos → **Ignore paths** ([#21574](https://github.com/hivecommons/hive/issues/21574)). Lanes skip ignored paths when listing files and building context (review preflight, the reviewer snapshot, prior-art search, and the kick), an issue whose only cited paths are ignored is not filed, and `hive-open-pr` refuses a pull request whose whole diff is ignored; a PR that also touches an in-scope path is unaffected, so real work keeps its claim and merge path. Off by default: no list, or an empty list, behaves exactly as before. `.github/**` and root metadata are never ignored, a pattern that would match the whole tree is refused, and each skipped set is logged once naming the paths.
+
+### Fixed
+
+- Agents on the `pi` backend are now classified by pluk: the image ships `pi.patterns` and `pluk watch` is pointed at it, so pi sessions emit working, error, rate-limit and login events instead of only `raw_output` ([#22030](https://github.com/hivecommons/hive/issues/22030)). Idle detection is not covered: pi draws its footer both idle and while working.
+- Fleet self-reports no longer file an unclassified runtime error when a DNS blip makes the un-park sweep fail to list one repository's open issues; it is grouped as a transient GitHub fetch instead.
+- The claude first-run seed skipping an agent-owned `.claude.json` that a non-root hive cannot read no longer files an unclassified repeated error selfreport; the warning stays in the local log (#22067).
+
 ## 2026-12-07 (v6.97.1)
 
 ### Fixed
