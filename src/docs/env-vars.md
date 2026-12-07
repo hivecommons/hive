@@ -425,8 +425,8 @@ that holds a commit object over 1 MiB is refused as well. Every refusal carries
 the reason code `push_signoff` (see
 [github-cli-compact.md](github-cli-compact.md)). This is a best-effort guard,
 not the enforcement point: commits made through the REST or GraphQL APIs are
-not inspected, Forgejo hosts are not checked, and GitHub-side DCO stays the
-hard gate. Without injection, in-pod pushes are tunnelled unread.
+not inspected, Gitea and Forgejo hosts are not checked, and GitHub-side DCO
+stays the hard gate. Without injection, in-pod pushes are tunnelled unread.
 
 <details>
 <summary>Token handling, verification and provisioning history</summary>
