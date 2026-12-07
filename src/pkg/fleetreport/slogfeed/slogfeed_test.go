@@ -1483,6 +1483,34 @@ func TestSentinelAlertLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #22125: the connection to GitHub dropping while the sentinel lists one
+// repository's open PRs is a transient GitHub fetch; other skips still report.
+func TestSentinelListingTransportDropFeedClass(t *testing.T) {
+	const msg = "sentinel sweep: PR skipped"
+	const eof = `runner-images: list PRs: listing open PRs for supersession sweep in example-org/runner-images: Get "https://api.github.com/repos/example-org/runner-images/pulls?per_page=100&state=open": unexpected EOF`
+	for _, tc := range []struct {
+		name, msg, detail, class string
+	}{
+		{"unexpected eof", msg, eof, fleetreport.ClassGitHubFetchTransient},
+		{"connection reset", msg, strings.Replace(eof, "unexpected EOF", "read tcp 10.0.0.2:5555->140.82.112.6:443: read: connection reset by peer", 1), fleetreport.ClassGitHubFetchTransient},
+		{"other message", "other failure", eof, fleetreport.ClassUnclassifiedRepeated},
+		{"other host", msg, strings.ReplaceAll(eof, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated},
+		{"other error", msg, strings.Replace(eof, "unexpected EOF", "permission denied", 1), fleetreport.ClassUnclassifiedRepeated},
+		{"other skip", msg, "o/r#1: unexpected EOF", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			logger.Warn(tc.msg, "detail", tc.detail)
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), tc.msg) || !strings.Contains((*seen)[0].diagnostics, tc.detail) {
+				t.Fatalf("lost detail: log=%s observation=%+v", out.String(), (*seen)[0])
+			}
+		})
+	}
+}
+
 func TestSentinelPacingSkipLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const detail = `website: list PRs: listing open PRs for supersession sweep in projectbluefin/website: Get "https://api.github.com/repos/projectbluefin/website/pulls?per_page=100&state=open": github pacing: slot would miss request deadline: context deadline exceeded`
