@@ -1,1 +1,0 @@
-- A pr-gate canary warning for a gate status write that timed out is no longer reported as an unclassified repeated error; the write is retried on the next gate pass (#22160).
