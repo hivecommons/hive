@@ -2406,7 +2406,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="hive">Hive agents</button>
 </div>
 <div id="effective-models-ranked"><div class="ops-empty">Loading effective models&hellip;</div></div>
-<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. <span id="effective-models-coverage"></span></p>
+<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, not solo. <span id="effective-models-coverage"></span></p>
 </div>
 </div>
 <!-- Fleet work (#6945): this panel was titled "My work" while rendering the work
@@ -3278,8 +3278,28 @@ function renderEffectiveModels(data){
           '<td class="effective-muted">'+(worst||'—')+'</td></tr>';
       }).join('')+'</tbody></table>';
   }
-  mount.innerHTML='<div class="effective-section-title">Ranked</div>'+rows(ranked,'No models meet the sample threshold yet.')+
-    '<div class="effective-section-title">Not enough data yet</div>'+rows(insufficient,'Every model in this view meets the sample threshold.');
+  var cfg=data.configurations||{};
+  mount.innerHTML='<div class="effective-section-title">By run configuration</div>'+effectiveConfigRows((cfg.ranked||[]).concat(cfg.insufficient||[]))+
+    '<div class="effective-section-title">Ranked (model-only rollup: mixes solo, prewalk and advisor runs)</div>'+rows(ranked,'No models meet the sample threshold yet.')+
+    '<div class="effective-section-title">Not enough data yet (model-only rollup)</div>'+rows(insufficient,'Every model in this view meets the sample threshold.');
+}
+// effectiveConfigRows lists run configurations (#21933): one row per
+// executor + prewalk + advisor configuration, read from its configuration
+// line, so an assisted run never reads as the bare model.
+function effectiveConfigRows(list){
+  if(!list.length)return '<div class="ops-empty">No run configurations recorded in this view.</div>';
+  return '<table class="effective-table"><thead><tr><th>Rank</th><th>Configuration</th><th>Merged PRs</th><th>First-pass</th><th>Runs</th><th>PR run rate</th><th>Failure</th><th>Nothing to ship</th></tr></thead><tbody>'+
+    list.map(function(x){
+      var mode=x.legacy?'legacy / unknown':(x.mode||'unknown');
+      return '<tr><td>'+(x.effectiveness_rank?('#'+Number(x.effectiveness_rank)):'-')+'</td>'+
+        '<td><div class="effective-model">'+esc(x.configuration||'unknown')+'</div><div class="effective-sub">'+esc(mode)+' · '+esc(x.runtime||'unknown')+'</div></td>'+
+        '<td>'+Number(x.merged_prs||0)+'<div class="effective-sub">'+Number(x.prs||0)+' PRs</div></td>'+
+        '<td>'+effectivePct(x.first_pass_merge_rate)+'</td>'+
+        '<td>'+Number(x.runs||0)+'</td>'+
+        '<td>'+effectiveRunPct(x,x.verified_pr_run_rate)+'</td>'+
+        '<td>'+effectiveRunPct(x,x.failure_rate)+'</td>'+
+        '<td>'+effectiveRunPct(x,x.nothing_to_ship_rate)+'</td></tr>';
+    }).join('')+'</tbody></table>';
 }
 document.addEventListener('click',function(e){
   var win=e.target&&e.target.closest&&e.target.closest('[data-eff-window]');

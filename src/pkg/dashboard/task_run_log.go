@@ -463,12 +463,12 @@ func (s *Server) handleContributeRunStats(w http.ResponseWriter, r *http.Request
 		http.Error(w, "task-run log unreadable", http.StatusInternalServerError)
 		return
 	}
-	modelStats, err := readTaskRunModelStats(path, time.Duration(days)*24*time.Hour)
+	recs, err := readTaskRunRecordsSince(path, taskRunWindowCutoff(time.Duration(days)*24*time.Hour))
 	if err != nil {
 		http.Error(w, "task-run log unreadable", http.StatusInternalServerError)
 		return
 	}
-	models := wallStatsList(modelStats)
+	models := wallStatsList(aggregateWallStatsBy(recs, taskRunModelKey))
 	if runStatsGroupCanonical(r) {
 		models = groupWallModelStatsByCanonical(models)
 	}
@@ -477,6 +477,10 @@ func (s *Server) handleContributeRunStats(w http.ResponseWriter, r *http.Request
 		"total":       total,
 		"backends":    stats,
 		"models":      models,
+		// models is the model-only rollup; configurations splits the same
+		// runs by run configuration, each run in exactly one row (#21933).
+		"model_rollup":   runStatsModelRollup,
+		"configurations": aggregateWallConfigStats(recs),
 	})
 }
 
@@ -530,6 +534,9 @@ func readTaskRunsForUser(path, username string, window time.Duration, limit int)
 			legacy := legacyRunConfig(rec)
 			rec.RunConfig = &legacy
 		}
+		// #21933: the readable configuration line, so the run detail names
+		// every role and effort without decoding the identity.
+		rec.RunConfig.Summary = rec.RunConfig.Label()
 		out = append(out, rec)
 	}
 	// Newest first: an operator opening this is asking "what just happened",
