@@ -388,3 +388,23 @@ func TestParseFileEmpty(t *testing.T) {
 		}
 	}
 }
+
+// The committed .hiveignore can never ignore itself (#22189): a pattern
+// naming it is refused at Compile, ParseFile drops it as invalid, and
+// Protected reports it at the root.
+func TestHiveignoreProtectsItself(t *testing.T) {
+	for _, name := range []string{".hiveignore", ".HiveIgnore"} {
+		if !Protected(name) {
+			t.Errorf("Protected(%q) = false, want true", name)
+		}
+	}
+	for _, pat := range []string{".hiveignore", ".hive*", "*ignore"} {
+		if _, err := Compile([]string{pat}); err == nil {
+			t.Errorf("Compile(%q) accepted a pattern matching .hiveignore", pat)
+		}
+	}
+	patterns, invalid := ParseFile(".hiveignore\napps/sandbox/**\n")
+	if len(patterns) != 1 || patterns[0] != "apps/sandbox/**" || len(invalid) != 1 || invalid[0].Line != 1 {
+		t.Errorf("ParseFile = %q, %+v; want only apps/sandbox/** kept and line 1 invalid", patterns, invalid)
+	}
+}

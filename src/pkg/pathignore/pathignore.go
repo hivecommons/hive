@@ -308,6 +308,9 @@ var protectedRootNames = map[string]bool{
 	"renovate.json":   true,
 	"dependabot.yml":  true,
 	".editorconfig":   true,
+	// The committed ignore file itself (#22189): a pattern that hid it would
+	// take later changes to the ignore list out of review scope.
+	".hiveignore": true,
 }
 
 // protectedSentinels are concrete paths every ignore list is checked
@@ -326,6 +329,7 @@ var protectedSentinels = []string{
 	"OWNERS",
 	".gitignore",
 	".gitattributes",
+	".hiveignore",
 }
 
 // Protected reports whether path is never ignorable: anything under
