@@ -52,6 +52,16 @@ func (e *SandboxExecutor) prepareWorkspace(ctx context.Context, spec *SandboxKic
 	if out, err := e.runner().Run(ctx, "", pushbroker.PushEnv(os.Environ()), "git", cloneArgs...); err != nil {
 		return "", "", fmt.Errorf("git clone: %w: %s", err, strings.TrimSpace(string(out)))
 	}
+	// The sparse patterns (opt-in per repo, hivecommons/hive#22197) are
+	// applied while the clone still has no working tree, so the first
+	// checkout below (a work branch, a review PR head, or a target PR head)
+	// writes only the paths they keep and the ignore paths never reach the
+	// disk the agent sees.
+	if len(spec.SparseCheckout) > 0 {
+		if err := e.applySparseCheckout(ctx, workspace, spec.SparseCheckout); err != nil {
+			return "", "", err
+		}
+	}
 	if strings.TrimSpace(spec.BaseRef) == "" {
 		ref, err := e.resolveBaseRef(ctx, workspace)
 		if err != nil {
@@ -152,6 +162,21 @@ func (e *SandboxExecutor) prepareRunStageWorkspace(ctx context.Context, spec *Sa
 
 func runStageSourceRepo(spec SandboxKickSpec) string {
 	return filepath.Join(spec.WorkspaceDir, "_repos", sanitizeBranchPart(spec.Org), sanitizeBranchPart(spec.Repo))
+}
+
+// applySparseCheckout turns a --no-checkout clone at dir into a sparse one
+// before the first checkout populates the working tree, so the repo's ignore
+// paths (hivecommons/hive#22190) are never written to disk. Each pattern is
+// one argv entry behind a "--" separator, so a pattern containing spaces
+// cannot bleed into another and a leading "-" cannot read as a flag. A
+// failure fails the kick: silently falling back would hand the agent the
+// full tree the operator asked to keep out of scope.
+func (e *SandboxExecutor) applySparseCheckout(ctx context.Context, dir string, patterns []string) error {
+	args := append([]string{"sparse-checkout", "set", "--no-cone", "--"}, patterns...)
+	if out, err := e.runner().Run(ctx, dir, pushbroker.PushEnv(os.Environ()), "git", args...); err != nil {
+		return fmt.Errorf("git sparse-checkout set: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // FallbackSandboxBaseRef names the branch resolveBaseRef would have used had
