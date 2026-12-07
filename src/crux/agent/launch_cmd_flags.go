@@ -4,15 +4,11 @@ package agent
 // builders in manager_launch.go and backend_launch_cmd.go.
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/hivecommons/hive/crux/config"
 )
-
-const ompDefaultApprovalMode = "yolo"
 
 // piKiroExtensionDir is where src/Dockerfile Layer 8.5 installs the
 // pi-kiro-api provider package (npm install -g). pi only auto-discovers
