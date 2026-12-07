@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.473.0)
+
+### Added
+
+- The nightly Forgejo smoke now runs the full governor loop a forge-only hive serves, on top of the adapter loop it already ran: work discovery through the forge enumeration, the agent's claim, push-branch and pull request writes through the forge request relay, the reviewer's record_verdict, the automerge sweep released by a second seeded maintainer, and the report and close-on-merge sweeps, each step asserted on the Forgejo API with no GitHub credential anywhere (#22078, part of #22066).
+- Gitea repositories can be cloned and pushed: sandbox Job kicks, dashboard Sessions and a forge-only hive's push relay use the repository's Gitea host with the `gitea` block's access token, sent only to that host. Configured Gitea hosts are registered with the egress proxy, so its mode rules and hard denies apply to them as they do to Forgejo hosts. Gitea has no per-tier short-lived credential, so every tier shares that token, and boot logs a warning while any repository is on Gitea (#22079).
+- Open issues on Forgejo, Gitea and GitLab now receive stage labels on their own forge when write-back policy allows, including in hives that also manage GitHub repositories.
+
+### Fixed
+
+- An owner or maintainer `/claim` comment is now recorded in the claim ledger as a person's claim dated by the comment when it refuses an agent, and every later agent claim on that issue is refused with a reason naming the person until they post `/unclaim`, which releases the ledger claim on the next agent claim (#22182).
+
 ## 2026-12-07 (v5.472.1)
 
 ### Fixed
