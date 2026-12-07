@@ -201,7 +201,7 @@ jobs:
             "$(printf '%s' "$IDS" | sed 's/,/, /g')" "$PIN" > "changelog.d/added-claude-models-${date}.md"
           git add src/pkg/dashboard/cli_models.go src/pkg/dashboard/static-src/js/backends-tokens.js \
             src/pkg/dashboard/static/index.html src/scripts/cli-model-requirements.txt \
-            src/pkg/tokens/pricing.go changelog.d
+            src/pkg/tokens/pricing.go src/pkg/tokens/testdata/price-table-snapshot.json changelog.d
           {
             echo "✨ dashboard: add Claude models ${IDS}"
             echo
