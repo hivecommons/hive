@@ -116,7 +116,11 @@ type ContributorConnection struct {
 	// routed or gated on. Empty for every single-model backend.
 	advisorModel  string
 	advisorEffort string
-	standby       map[string]StandbyConnectionState
+	// prewalkState / advisorState: whether the relay explicitly reported
+	// prewalk / the advisor on or off, or never said (#21934). Display only.
+	prewalkState configState
+	advisorState configState
+	standby      map[string]StandbyConnectionState
 	// standbyDeclared is set by ANY standby_declare on this connection,
 	// accepted or rejected, and cleared when standby_release leaves no lane
 	// recorded. A relay in standby mode never asks for ordinary work, even
@@ -648,6 +652,21 @@ type WSMessage struct {
 	PrewalkPlannerReasoningEffort  string `json:"prewalk_planner_reasoning_effort,omitempty"`
 	PrewalkExecutorModel           string `json:"prewalk_executor_model,omitempty"`
 	PrewalkExecutorReasoningEffort string `json:"prewalk_executor_reasoning_effort,omitempty"`
+	// PrewalkEnabled / AdvisorEnabled are the relay's EXPLICIT report of
+	// whether omp prewalk and the advisor are on (hivecommons/hive#21934).
+	// Absent (nil) is "unknown": the hub keeps today's rule and applies only
+	// non-empty values. false is an explicit off and clears what the hub held,
+	// so a relay whose prewalk or advisor was turned off between ticks or
+	// across a reconnect no longer shows the stale pair. Additive and optional
+	// on auth_response and task_progress.
+	PrewalkEnabled *bool `json:"prewalk_enabled,omitempty"`
+	AdvisorEnabled *bool `json:"advisor_enabled,omitempty"`
+	// PrewalkActiveRole is the relay's observation of which prewalk role is
+	// running now: "planner" before omp's handoff, "executor" after it
+	// (hivecommons/hive#21934). It is read from the CLI's own transcript, so a
+	// launch-time model override sent in Model does not mask the handoff: the
+	// hub shows the observed role's model and effort. Empty means not observed.
+	PrewalkActiveRole string `json:"prewalk_active_role,omitempty"`
 	// Team is optional contributor-supplied team metadata. It is only accepted
 	// from opt-in relays and is stored as display/leaderboard data, never as
 	// admission or routing authority.
@@ -1026,6 +1045,10 @@ type ActivityEntry struct {
 	PrewalkPlannerEffort  string `json:"prewalk_planner_effort,omitempty"`
 	PrewalkExecutorModel  string `json:"prewalk_executor_model,omitempty"`
 	PrewalkExecutorEffort string `json:"prewalk_executor_effort,omitempty"`
+	// PrewalkActiveRole names the prewalk role running when the entry was
+	// booked ("planner" or "executor"), when known (hivecommons/hive#21934),
+	// so a handoff line reads as a handoff and the planner stays named.
+	PrewalkActiveRole string `json:"prewalk_active_role,omitempty"`
 }
 
 // activityFailureReason scrubs (emails, links, tokens, repo refs) and bounds
@@ -1047,12 +1070,168 @@ type advisorInfo struct {
 }
 
 // prewalkInfo is omp prewalk's planner and executor, each with its effort
-// (hivecommons/hive#21253). The zero value means "no prewalk".
+// (hivecommons/hive#21253). The zero value means "no prewalk". Active names
+// the role running now (prewalkRolePlanner / prewalkRoleExecutor), or "" when
+// not known (hivecommons/hive#21934).
 type prewalkInfo struct {
 	PlannerModel   string
 	PlannerEffort  string
 	ExecutorModel  string
 	ExecutorEffort string
+	Active         string
+}
+
+// The two prewalk roles a relay can report as running (#21934).
+const (
+	prewalkRolePlanner  = "planner"
+	prewalkRoleExecutor = "executor"
+)
+
+// configState is what the hub knows about an optional role a relay may run
+// (omp prewalk, the advisor): explicitly on, explicitly off, or unknown
+// because the relay did not say (hivecommons/hive#21934). Unknown keeps the
+// pre-#21934 rule (only non-empty values apply); an explicit off clears.
+type configState uint8
+
+const (
+	configUnknown configState = iota
+	configEnabled
+	configDisabled
+)
+
+// configStateFrom reads an optional *_enabled wire flag.
+func configStateFrom(b *bool) configState {
+	switch {
+	case b == nil:
+		return configUnknown
+	case *b:
+		return configEnabled
+	default:
+		return configDisabled
+	}
+}
+
+// String is the fleet JSON spelling: "enabled", "disabled", or "" (unknown,
+// omitted so an older dashboard sees nothing new).
+func (s configState) String() string {
+	switch s {
+	case configEnabled:
+		return "enabled"
+	case configDisabled:
+		return "disabled"
+	}
+	return ""
+}
+
+// normalizePrewalkRole accepts only the two known roles.
+func normalizePrewalkRole(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case prewalkRolePlanner:
+		return prewalkRolePlanner
+	case prewalkRoleExecutor:
+		return prewalkRoleExecutor
+	}
+	return ""
+}
+
+// mergePrewalk folds one relay report into the prewalk the connection holds
+// (hivecommons/hive#21934). An explicit off clears it. A report that names
+// both models replaces it. A report with no pair keeps the pair that was
+// held: unknown is not off. Active is always the report's own observation
+// ("" when it made none); activeLoadout and the caller resolve it.
+func mergePrewalk(cur prewalkInfo, curState configState, msg WSMessage) (prewalkInfo, configState) {
+	state := configStateFrom(msg.PrewalkEnabled)
+	if state == configDisabled {
+		return prewalkInfo{}, configDisabled
+	}
+	pw := prewalkFromMessage(msg)
+	if pw.PlannerModel == "" {
+		cur.Active = normalizePrewalkRole(msg.PrewalkActiveRole)
+		if cur.PlannerModel == "" {
+			cur.Active = ""
+		}
+		if state == configEnabled {
+			return cur, configEnabled
+		}
+		return cur, curState
+	}
+	return pw, configEnabled
+}
+
+// mergeAdvisor is mergePrewalk's rule for the advisor pair (#21934): an
+// explicit off clears it, a named advisor replaces it, and a report that names
+// none keeps what was held.
+func mergeAdvisor(curModel, curEffort string, curState configState, msg WSMessage) (string, string, configState) {
+	state := configStateFrom(msg.AdvisorEnabled)
+	if state == configDisabled {
+		return "", "", configDisabled
+	}
+	model := sanitizeCapabilityField(sanitizeString(msg.AdvisorModel))
+	if model == "" {
+		if state == configEnabled {
+			return curModel, curEffort, configEnabled
+		}
+		return curModel, curEffort, curState
+	}
+	return model, sanitizeCapabilityField(sanitizeString(msg.AdvisorReasoningEffort)), configEnabled
+}
+
+// completionModel is the model a task_complete / task_failed report leaves
+// shown (#21934). Those reports carry the relay's model but no prewalk pair,
+// so a launch-time override naming the planner would otherwise revert an
+// executor the hub already observed. omp's handoff runs one way, planner to
+// executor, so without a fresh observation the executor stays.
+func completionModel(model, role string, pw prewalkInfo) string {
+	if model == "" || pw.PlannerModel == "" || pw.ExecutorModel == "" {
+		return model
+	}
+	observed := pw.Active
+	pw.Active = normalizePrewalkRole(role)
+	if pw.Active == "" && observed == prewalkRoleExecutor && model == pw.PlannerModel {
+		pw.Active = prewalkRoleExecutor
+	}
+	m, _, _ := activeLoadout(model, "", pw)
+	return m
+}
+
+// activeLoadout is the model and effort to SHOW as running (#21934). With a
+// prewalk pair known, the observed role decides: after the handoff the
+// executor is the active model at the executor's own effort, even when Model
+// still carries a launch-time override naming the planner. Without an
+// observed role a reported model equal to one role's model is that role, so
+// each role keeps its own effort instead of inheriting the other's. Anything
+// else is the reported model and effort, exactly as before.
+func activeLoadout(model, effort string, pw prewalkInfo) (string, string, string) {
+	if pw.PlannerModel == "" || pw.ExecutorModel == "" {
+		return model, effort, ""
+	}
+	role := pw.Active
+	if role == "" {
+		switch {
+		case model != "" && model == pw.ExecutorModel && model != pw.PlannerModel:
+			role = prewalkRoleExecutor
+		case model != "" && model == pw.PlannerModel && model != pw.ExecutorModel:
+			role = prewalkRolePlanner
+		}
+	}
+	// A role with no effort of its own borrows the reported effort only when
+	// the reported model IS that role's model; otherwise the reported effort
+	// belongs to another model and is not shown next to this one.
+	pick := func(m, e string) (string, string) {
+		if e == "" && m == model {
+			e = effort
+		}
+		return m, e
+	}
+	switch role {
+	case prewalkRoleExecutor:
+		m, e := pick(pw.ExecutorModel, pw.ExecutorEffort)
+		return m, e, role
+	case prewalkRolePlanner:
+		m, e := pick(pw.PlannerModel, pw.PlannerEffort)
+		return m, e, role
+	}
+	return model, effort, ""
 }
 
 // prewalkFromMessage sanitizes the relay's prewalk report exactly like the
@@ -1064,6 +1243,7 @@ func prewalkFromMessage(msg WSMessage) prewalkInfo {
 		PlannerEffort:  sanitizeCapabilityField(sanitizeString(msg.PrewalkPlannerReasoningEffort)),
 		ExecutorModel:  sanitizeCapabilityField(sanitizeString(msg.PrewalkExecutorModel)),
 		ExecutorEffort: sanitizeCapabilityField(sanitizeString(msg.PrewalkExecutorReasoningEffort)),
+		Active:         normalizePrewalkRole(msg.PrewalkActiveRole),
 	}
 	if p.PlannerModel == "" || p.ExecutorModel == "" {
 		return prewalkInfo{}
@@ -1749,6 +1929,7 @@ func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, 
 	}
 	entry.PrewalkPlannerModel, entry.PrewalkPlannerEffort = adv.Prewalk.PlannerModel, adv.Prewalk.PlannerEffort
 	entry.PrewalkExecutorModel, entry.PrewalkExecutorEffort = adv.Prewalk.ExecutorModel, adv.Prewalk.ExecutorEffort
+	entry.PrewalkActiveRole = adv.Prewalk.Active
 	h.activity = append(h.activity, entry)
 	if len(h.activity) > maxActivityEntries {
 		h.activity = h.activity[len(h.activity)-maxActivityEntries:]
@@ -3283,13 +3464,25 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// new line inside the `— hive:` trailer. Unlike the primary it is NOT
 	// checked against the accepted-models list: it reviewed the work, it did
 	// not do it.
-	advisorModel := sanitizeCapabilityField(sanitizeString(msg.AdvisorModel))
-	advisorEffort := sanitizeCapabilityField(sanitizeString(msg.AdvisorReasoningEffort))
-	if advisorModel != "" {
+	//
+	// #21934: an explicit advisor_enabled=false clears the stored pair too, so
+	// stale advisor metadata does not survive a reconnect after the advisor was
+	// turned off. A relay that says nothing keeps today's rule.
+	advisorModel, advisorEffort, advisorState := mergeAdvisor("", "", configUnknown, msg)
+	if advisorModel != "" || advisorState == configDisabled {
 		profile.AdvisorModel = advisorModel
 		profile.AdvisorEffort = advisorEffort
 	}
-	prewalk := prewalkFromMessage(msg)
+	prewalk, prewalkState := mergePrewalk(prewalkInfo{}, configUnknown, msg)
+	// #21934: with prewalk known, the model shown as running is the observed
+	// role's, at that role's own effort; admission above still checked the
+	// model the relay launched with.
+	activeModel, activeEffort, activeRole := activeLoadout(msg.Model, msg.ReasoningEffort, prewalk)
+	if activeRole != "" {
+		prewalk.Active = activeRole
+		profile.Model = activeModel
+		profile.ReasoningEffort = activeEffort
+	}
 	if msg.Team != nil && teamMetadataDeclared(*msg.Team) {
 		team := sanitizeContributorTeam(*msg.Team, profile.CLIBackend)
 		profile.Team = &team
@@ -3357,13 +3550,15 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		registrationTokenHash: sha256Hex(msg.RegistrationToken),
 		cliBackend:            msg.CLIBackend,
 		session:               sanitizeSessionLabel(msg.Session),
-		model:                 msg.Model,
-		reasoningEffort:       msg.ReasoningEffort,
+		model:                 activeModel,
+		reasoningEffort:       activeEffort,
 		knowledgeLoaded:       knowledgeLoaded,
 		knowledgeError:        knowledgeError,
 		advisorModel:          advisorModel,
 		advisorEffort:         advisorEffort,
 		prewalk:               prewalk,
+		prewalkState:          prewalkState,
+		advisorState:          advisorState,
 		role:                  requestedRole,
 		clientRole:            clientRole,
 		assignedRole:          assignedRole,
@@ -3439,7 +3634,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"cli", msg.CLIBackend,
 		"role", requestedRole,
 	)
-	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, "", advisorInfo{Model: advisorModel, Effort: advisorEffort, Prewalk: prewalk})
+	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, activeModel, activeEffort, "", advisorInfo{Model: advisorModel, Effort: advisorEffort, Prewalk: prewalk})
 
 	select {
 	case s.authDone <- s.contributor:
@@ -4713,40 +4908,61 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		// is not a change. On a change the effort is replaced even when the
 		// relay sent none: the previous model's effort says nothing about the
 		// new one, and keeping it would show it next to the wrong model.
+		//
+		// hivecommons/hive#21934: prewalk and the advisor merge first, with an
+		// explicit off clearing them. With a prewalk pair known, the model and
+		// effort applied below are the observed role's (activeLoadout), so the
+		// planner stays named after the handoff while the active model becomes
+		// the executor at its own effort, and a launch-time override in
+		// msg.Model cannot mask the handoff. ONE line is booked per actual
+		// transition: a change of active model, or of active prewalk role when
+		// both roles run the same model. Repeated ticks are not transitions.
+		prevPrewalk := s.contributor.prewalk
+		prevActiveRole := prevPrewalk.Active
+		merged, mergedState := mergePrewalk(prevPrewalk, s.contributor.prewalkState, msg)
+		reportedModel, reportedEffort, activeRole := activeLoadout(msg.Model, msg.ReasoningEffort, merged)
+		merged.Active = activeRole
+		if activeRole == "" && msg.Model == "" && merged.PlannerModel == prevPrewalk.PlannerModel && merged.ExecutorModel == prevPrewalk.ExecutorModel {
+			// A tick that names no model and observes no role says nothing
+			// about the handoff; keep what was resolved before.
+			merged.Active = prevActiveRole
+		}
+		s.contributor.prewalk, s.contributor.prewalkState = merged, mergedState
 		modelSwitched := false
-		if msg.Model != "" {
-			if msg.Model != s.contributor.model {
+		if reportedModel != "" {
+			if reportedModel != s.contributor.model {
 				modelSwitched = s.contributor.model != ""
-				s.contributor.reasoningEffort = msg.ReasoningEffort
+				s.contributor.reasoningEffort = reportedEffort
 				if s.contributor.profile != nil {
-					s.contributor.profile.ReasoningEffort = msg.ReasoningEffort
+					s.contributor.profile.ReasoningEffort = reportedEffort
 				}
 			}
-			s.contributor.model = msg.Model
+			s.contributor.model = reportedModel
 			if s.contributor.profile != nil {
-				s.contributor.profile.Model = msg.Model
+				s.contributor.profile.Model = reportedModel
 			}
 		}
-		if msg.ReasoningEffort != "" {
-			s.contributor.reasoningEffort = msg.ReasoningEffort
+		if reportedEffort != "" {
+			s.contributor.reasoningEffort = reportedEffort
 			if s.contributor.profile != nil {
-				s.contributor.profile.ReasoningEffort = msg.ReasoningEffort
+				s.contributor.profile.ReasoningEffort = reportedEffort
 			}
 		}
-		// #21253: omp prewalk's pair refreshes on the same rule as the advisor.
-		if pw := prewalkFromMessage(msg); pw.PlannerModel != "" {
-			s.contributor.prewalk = pw
+		if !modelSwitched && prevActiveRole != "" && activeRole != "" && activeRole != prevActiveRole {
+			modelSwitched = true
 		}
 		// #7760: the advisor pair refreshes on the same schedule and rule as
 		// the model above — the relay re-reads omp's own records every tick.
-		if adv := sanitizeCapabilityField(sanitizeString(msg.AdvisorModel)); adv != "" {
-			s.contributor.advisorModel = adv
-			s.contributor.advisorEffort = sanitizeCapabilityField(sanitizeString(msg.AdvisorReasoningEffort))
+		// #21934: an explicit advisor_enabled=false clears it.
+		advModel, advEffort, advState := mergeAdvisor(s.contributor.advisorModel, s.contributor.advisorEffort, s.contributor.advisorState, msg)
+		if advModel != s.contributor.advisorModel || advEffort != s.contributor.advisorEffort {
+			s.contributor.advisorModel, s.contributor.advisorEffort = advModel, advEffort
 			if s.contributor.profile != nil {
-				s.contributor.profile.AdvisorModel = s.contributor.advisorModel
-				s.contributor.profile.AdvisorEffort = s.contributor.advisorEffort
+				s.contributor.profile.AdvisorModel = advModel
+				s.contributor.profile.AdvisorEffort = advEffort
 			}
 		}
+		s.contributor.advisorState = advState
 		// SECURITY (v4, kept over v2 #3153): v4 deliberately has NO
 		// client-driven resume path here. A task_progress for a task the hub
 		// does not already track is resumed ONLY through the authoritative
@@ -4879,10 +5095,12 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 		// true whenever clientGen == 0, and omitting task_gen yields 0, so
 		// the guard is opt-in from the client.
 		if hasTask {
-			if msg.Model != "" {
-				s.contributor.model = msg.Model
+			// #21934: a final report naming the planner (a launch-time
+			// override) does not undo an observed prewalk handoff.
+			if m := completionModel(msg.Model, msg.PrewalkActiveRole, s.contributor.prewalk); m != "" {
+				s.contributor.model = m
 				if s.contributor.profile != nil {
-					s.contributor.profile.Model = msg.Model
+					s.contributor.profile.Model = m
 				}
 			}
 			s.contributor.currentTask = nil
@@ -5444,10 +5662,12 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 		// cooldown was booked and the abandoned issue became instantly
 		// re-admissible while the credential stayed live.
 		if hasTask {
-			if msg.Model != "" {
-				s.contributor.model = msg.Model
+			// #21934: a final report naming the planner (a launch-time
+			// override) does not undo an observed prewalk handoff.
+			if m := completionModel(msg.Model, msg.PrewalkActiveRole, s.contributor.prewalk); m != "" {
+				s.contributor.model = m
 				if s.contributor.profile != nil {
-					s.contributor.profile.Model = msg.Model
+					s.contributor.profile.Model = m
 				}
 			}
 			s.contributor.currentTask = nil

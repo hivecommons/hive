@@ -4447,11 +4447,15 @@ function ccAdvisorLabel(o){
 // "<planner> (<effort>) &rarr; prewalk &rarr; <executor> (<effort>)", or ''
 // when the record does not carry both. Views that show a contributor's model
 // show this in its place, so the army card and Live Activity tell the same
-// story. Escaped here, like ccAdvisorLabel.
+// story. Escaped here, like ccAdvisorLabel. When the record names the role
+// running now (hivecommons/hive#21934: "planner" or "executor"), the label
+// says which, so the planner stays visible after the handoff while the
+// executor reads as the active model.
 function ccPrewalkLabel(o){
   if(!o||!o.prewalk_planner_model||!o.prewalk_executor_model)return '';
   var one=function(m,e){return esc(m)+(e?(' ('+esc(e)+')'):'');};
-  return one(o.prewalk_planner_model,o.prewalk_planner_effort)+' &rarr; prewalk &rarr; '+one(o.prewalk_executor_model,o.prewalk_executor_effort);
+  var role=o.prewalk_active_role==='planner'||o.prewalk_active_role==='executor'?o.prewalk_active_role:'';
+  return one(o.prewalk_planner_model,o.prewalk_planner_effort)+' &rarr; prewalk &rarr; '+one(o.prewalk_executor_model,o.prewalk_executor_effort)+(role?(' &middot; '+role+' active'):'');
 }
 
 // ── Sparklines (#persistent-history) ───────────────────────────────────────────
@@ -7288,7 +7292,15 @@ function ccNarrate(e){
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
-    case 'switched model': body=who+' switched to <span class="ref">'+esc(e.model||'another model')+(e.effort?(' ('+esc(e.effort)+')'):'')+'</span>'; loadout=''; break;
+    // #21934: the prewalk handoff names the executor it switched to and keeps
+    // the planner it came from, each at its own effort.
+    case 'switched model':
+      if(e.prewalk_active_role==='executor'&&e.prewalk_planner_model){
+        body=who+' handed off from planner <span class="ref">'+esc(e.prewalk_planner_model)+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref">'+esc(e.model||e.prewalk_executor_model)+(e.effort?(' ('+esc(e.effort)+')'):'')+'</span>';
+      }else{
+        body=who+' switched to <span class="ref">'+esc(e.model||'another model')+(e.effort?(' ('+esc(e.effort)+')'):'')+'</span>';
+      }
+      loadout=''; break;
     default: body=who+' '+esc(e.action)+ref;
   }
   return {ic:ic,body:body+loadout,ts:e.timestamp};

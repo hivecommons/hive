@@ -5443,6 +5443,11 @@ let detectedAdvisorEffort = '';
 // omp prewalk's planner and executor (#21253): the model that reads and plans,
 // then the one omp switches to at the first edit. Both '' unless prewalk is on.
 let detectedPrewalk = { plannerModel: '', plannerEffort: '', executorModel: '', executorEffort: '' };
+// The model omp's own transcript says is running, read even when AGENT_MODEL
+// pins the reported model (#21934): it is how prewalkFields() tells the hub
+// that the handoff to the executor happened, so a launch-time override does
+// not mask it. '' until a transcript (or omp's fallback warning) names one.
+let observedPrewalkModel = '';
 
 // detectRunningModel reads the transcript once and returns the model, or ''.
 // Never throws; never runs at all when AGENT_MODEL is set (explicit intent
@@ -5507,6 +5512,7 @@ function refreshDetectedModel() {
         console.log(`Detected ${BACKEND} advisor model: ${detectedAdvisorModel}${detectedAdvisorEffort ? ` (${detectedAdvisorEffort})` : ''}`);
       }
     }
+    observedPrewalkModel = sel.source === 'transcript' || sel.source === 'fallback' ? sel.model : '';
     const pw = { plannerModel: sel.plannerModel, plannerEffort: sel.plannerEffort, executorModel: sel.executorModel, executorEffort: sel.executorEffort };
     if (Object.keys(pw).some((k) => pw[k] !== detectedPrewalk[k])) {
       detectedPrewalk = pw;
@@ -5540,6 +5546,12 @@ function prewalkFields() {
   const out = { prewalk_planner_model: pw.plannerModel, prewalk_executor_model: pw.executorModel };
   if (pw.plannerEffort) out.prewalk_planner_reasoning_effort = pw.plannerEffort;
   if (pw.executorEffort) out.prewalk_executor_reasoning_effort = pw.executorEffort;
+  // #21934: which role the transcript shows running, when the two roles run
+  // different models. Additive; an older hub ignores it.
+  if (pw.plannerModel !== pw.executorModel) {
+    if (observedPrewalkModel === pw.executorModel) out.prewalk_active_role = 'executor';
+    else if (observedPrewalkModel === pw.plannerModel) out.prewalk_active_role = 'planner';
+  }
   return out;
 }
 
