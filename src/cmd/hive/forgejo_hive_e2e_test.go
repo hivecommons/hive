@@ -28,11 +28,15 @@ package main
 //   - kick-tools-live (#20418): every tool the Forgejo kick text names answers
 //     a live request without an "unsupported" reason (#20296), including the
 //     claim, close, edit-pr, review and merge requests the relay serves
-//     (#22074). forge_kick_parity_test.go checks the same contract against
-//     fakes.
+//     (#22074); the one command it names only to say it is not served,
+//     hive-review --resolve-thread, is refused with the relay's stated
+//     reason (#22216). forge_kick_parity_test.go checks the same contract
+//     against fakes.
 //   - push-relay (#20416): hive-push-branch puts a signed branch on Forgejo;
 //     an unsigned hive commit and the default branch are refused and the
-//     forge is unchanged.
+//     forge is unchanged. kick-tools-live's merge row moves main, so the
+//     default-branch push goes on top of main as Forgejo has it right then
+//     (#22216).
 //   - request-relay (#20416): a hive-open-issue comment lands on the issue;
 //     a comment whose body is only a file reference is refused (#20789); a
 //     request to add hold or lgtm is refused with a reason and the labels
@@ -588,8 +592,12 @@ func (l *fjHiveLane) readRelay(t *testing.T) {
 type fjHiveKickTool struct {
 	command string
 	// skip, when set, is why the lane does not drive this tool.
-	skip  string
-	drive func(t *testing.T) fjHiveOutcome
+	skip string
+	// refusal, when set, is the reason the relay answers a command the kick
+	// names only to say it is not served; the row passes on that refusal
+	// alone.
+	refusal string
+	drive   func(t *testing.T) fjHiveOutcome
 }
 
 // fjHiveKickCommands are the agent tool commands the kick names in
@@ -853,9 +861,18 @@ func (l *fjHiveLane) kickTools() []fjHiveKickTool {
 			}
 			return out
 		}},
-		{command: "hive-merge <N> --repo <owner/repo> --expect-sha <sha>", drive: func(t *testing.T) fjHiveOutcome {
+		{command: "hive-review --resolve-thread", refusal: forgeRelayThreadUnsupported, drive: func(t *testing.T) fjHiveOutcome {
+			// The relay refuses thread resolution before it reads any
+			// thread, so the id need not name one on Forgejo.
+			stdout, stderr, err := l.runTool(t, "", "hive-review", pr, "--repo", l.repo, "--resolve-thread", "kick-tools-live-thread")
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			return l.awaitRequest(t, stdout)
+		}},
+		{command: "hive-merge --repo <owner/repo> --number <N> --expect-sha <sha>", drive: func(t *testing.T) fjHiveOutcome {
 			pr, head := l.openRelayPR(t, "merge")
-			stdout, stderr, err := l.runTool(t, "", "hive-merge", "--repo", l.repo, strconv.Itoa(pr), "--expect-sha", head)
+			stdout, stderr, err := l.runTool(t, "", "hive-merge", "--repo", l.repo, "--number", strconv.Itoa(pr), "--expect-sha", head)
 			if err != nil {
 				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
 			}
@@ -928,6 +945,12 @@ func (l *fjHiveLane) kickToolsLive(t *testing.T) {
 				t.Skip(tool.skip)
 			}
 			got := tool.drive(t)
+			if tool.refusal != "" {
+				if got.OK || got.Settled != ".rejected" || got.Error != tool.refusal {
+					t.Fatalf("the kick says `%s` is not served, but the live relay did not refuse it with its stated reason: ok=%v settled=%q error=%s, want .rejected with %q", tool.command, got.OK, got.Settled, got.Error, tool.refusal)
+				}
+				return
+			}
 			if fjHiveUnsupported(got.Error) {
 				t.Fatalf("the kick tells agents to run `%s`, but the live relay answered that it is not served: %s", tool.command, got.Error)
 			}
@@ -993,12 +1016,12 @@ func (l *fjHiveLane) forgeBranch(t *testing.T, branch string) (string, int) {
 	return got.Commit.ID, code
 }
 
-// commitOnBranch makes branch at main in the checkout with one new commit
+// commitOnBranch makes branch at base in the checkout with one new commit
 // and returns its sha. author, when set, is the commit's author; signed adds
 // the sign-off trailer.
-func (l *fjHiveLane) commitOnBranch(t *testing.T, branch, author string, signed bool) string {
+func (l *fjHiveLane) commitOnBranch(t *testing.T, branch, base, author string, signed bool) string {
 	t.Helper()
-	l.git(t, l.checkout, "checkout", "-q", "-B", branch, l.mainSHA)
+	l.git(t, l.checkout, "checkout", "-q", "-B", branch, base)
 	file := "push-relay-" + strings.ReplaceAll(branch, "/", "-") + ".txt"
 	if err := os.WriteFile(filepath.Join(l.checkout, file), []byte(branch+"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -1034,7 +1057,7 @@ func (l *fjHiveLane) pushRelay(t *testing.T) {
 
 	t.Run("signed branch", func(t *testing.T) {
 		branch := fmt.Sprintf("e2e-push-relay-%d", stamp)
-		sha := l.commitOnBranch(t, branch, "", true)
+		sha := l.commitOnBranch(t, branch, l.mainSHA, "", true)
 		out := l.pushBranch(t, branch)
 		if !out.OK || out.Settled != "" {
 			t.Fatalf("the push of signed branch %s was not served: ok=%v settled=%q error=%s", branch, out.OK, out.Settled, out.Error)
@@ -1050,7 +1073,7 @@ func (l *fjHiveLane) pushRelay(t *testing.T) {
 			t.Fatalf("no lane commit identity for agent %q", fjHiveAgent)
 		}
 		branch := fmt.Sprintf("e2e-push-unsigned-%d", stamp)
-		l.commitOnBranch(t, branch, fmt.Sprintf("%s <%s>", name, email), false)
+		l.commitOnBranch(t, branch, l.mainSHA, fmt.Sprintf("%s <%s>", name, email), false)
 		out := l.pushBranch(t, branch)
 		if out.OK || out.Settled != ".denied" || !strings.Contains(out.Error, "Signed-off-by") {
 			t.Errorf("push of an unsigned hive commit: ok=%v settled=%q error=%s, want denied for the missing Signed-off-by", out.OK, out.Settled, out.Error)
@@ -1061,16 +1084,24 @@ func (l *fjHiveLane) pushRelay(t *testing.T) {
 	})
 
 	t.Run("default branch", func(t *testing.T) {
-		l.commitOnBranch(t, "main", "", true)
-		// Put the checkout's main back where Forgejo has it, whatever the
-		// relay did.
-		t.Cleanup(func() { l.git(t, l.checkout, "checkout", "-q", "-B", "main", l.mainSHA) })
-		// kick-tools-live's hive-merge row lands a pull request on main, so
-		// compare against main as Forgejo has it now, not the seeded head.
+		// The baseline is main as Forgejo has it now, not the seeded
+		// FJHIVE_MAIN_SHA: kick-tools-live's merge row lands a pull request
+		// on main. The refused commit goes on top of it, a fast-forward the
+		// forge would take, so only the relay's refusal keeps main there.
+		if out := l.hiveClone(t, "--dir", l.checkout, "--fetch"); !out.OK {
+			t.Fatalf("hive-clone --fetch before the default-branch push: %s", out.Error)
+		}
 		before, code := l.forgeBranch(t, "main")
 		if code != http.StatusOK {
-			t.Fatalf("read of main on Forgejo: HTTP %d", code)
+			t.Fatalf("reading main on Forgejo before the push: HTTP %d", code)
 		}
+		if fetched := l.git(t, l.checkout, "rev-parse", "refs/remotes/origin/main"); fetched != before {
+			t.Fatalf("hive-clone --fetch brought main at %s, but Forgejo has it at %s", fetched, before)
+		}
+		l.commitOnBranch(t, "main", before, "", true)
+		// Put the checkout's main back where Forgejo has it, whatever the
+		// relay did.
+		t.Cleanup(func() { l.git(t, l.checkout, "checkout", "-q", "-B", "main", before) })
 		out := l.pushBranch(t, "main")
 		if out.OK || out.Settled != ".rejected" || !strings.Contains(out.Error, "default branch") {
 			t.Errorf("push of the default branch: ok=%v settled=%q error=%s, want rejected as the default branch", out.OK, out.Settled, out.Error)
