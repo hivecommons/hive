@@ -11,6 +11,7 @@
       const attrib = (_configState.data || {}).attribution || {};
       const genAdv = (_configState.data || {}).general_advanced || {};
       const attribOn = genAdv.attribution_trailer !== undefined ? genAdv.attribution_trailer !== false : attrib.attributionTrailer !== false; // default on
+      const plainFooterOn = genAdv.plain_text_agent_footer === true; // default off
       const evalInterval = genAdv.eval_interval_s || 0;
       const explainMode = genAdv.explain_mode || '';
       return `
@@ -48,6 +49,10 @@
         <div class="config-toggle" style="margin-top:14px">
           <div class="config-toggle-switch ${attribOn ? 'on' : ''}" data-action="toggleAttributionTrailer" data-arg-types="t"></div>
           <span class="config-toggle-label">Show attribution trailer on PRs/issues ${settingHelpMark('settings', 'general', 'Show attribution trailer on PRs/issues', `Append attribution trailer (agent, backend, model) to agent-created PRs and issues &mdash; audit log always records regardless. Hive-wide: one setting for all agents.`)}</span>
+        </div>
+        <div class="config-toggle mt-5" data-setting-key="project.plain_text_agent_footer">
+          <div class="config-toggle-switch ${plainFooterOn ? 'on' : ''}" data-action="togglePlainTextAgentFooter" data-arg-types="t"></div>
+          <span class="config-toggle-label">Plain-text agent footer (no emoji) ${yamlHint('project.plain_text_agent_footer')} ${settingHelpMark('settings', 'general', 'Plain-text agent footer (no emoji)', `Write the footer on agent comments, PRs and issues without the emoji, for projects that ask for plain text. Hive-wide: one setting for all agents. New agent sessions read it at launch, so no restart is needed.`)}</span>
         </div>
         ${renderGovLoopPacing(genAdv)}`;
     }
@@ -139,6 +144,25 @@
       } catch (err) {
         el.classList.toggle('on'); // revert on failure
         showToast('Failed to update attribution trailer: ' + err.message, 'error');
+      }
+    }
+
+    async function togglePlainTextAgentFooter(el) {
+      const turningOn = !el.classList.contains('on');
+      el.classList.toggle('on');
+      try {
+        const res = await fetch('/api/config/governor/general-advanced', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ plain_text_agent_footer: turningOn }),
+        });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        const data = await res.json();
+        _configState.data.general_advanced = data;
+        showToast('Plain-text agent footer ' + (turningOn ? 'enabled' : 'disabled') + ' for new agent sessions');
+      } catch (err) {
+        el.classList.toggle('on'); // revert on failure
+        showToast('Failed to update plain-text agent footer: ' + err.message, 'error');
       }
     }
 

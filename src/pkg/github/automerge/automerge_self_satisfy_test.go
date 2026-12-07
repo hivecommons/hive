@@ -6,9 +6,11 @@ package automerge
 // labelled.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -557,5 +559,53 @@ func TestSelfSatisfyPassSkipsProtectedRepo(t *testing.T) {
 	}
 	if result.Seen != 0 || len(transport.calls) != 0 {
 		t.Fatalf("protected repo was touched: seen=%d calls=%v", result.Seen, transport.calls)
+	}
+}
+
+// A sentinel alert label blocks Hive approval by design: the pass must skip
+// the PR without attempting the label write, and a write the label gate
+// refuses for the sentinel is an expected skip logged below WARN, not a
+// repeated runtime error (hivecommons/hive#21964).
+func TestSelfSatisfyPassSkipsSentinelAlertPR(t *testing.T) {
+	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+		Number: 7, Labels: []string{"author/hive", "sentinel-alert"}, Mergeable: "clean",
+	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	transport.mu.Lock()
+	defer transport.mu.Unlock()
+	if len(transport.calls) != 0 || result.Applied != 0 {
+		t.Fatalf("label writes = %+v applied = %d, want none on a sentinel-labelled PR", transport.calls, result.Applied)
+	}
+}
+
+func TestSelfSatisfyPassSentinelRefusalIsNotWarned(t *testing.T) {
+	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+		Number: 7, Labels: []string{"author/hive"}, Mergeable: "clean",
+	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	var logs bytes.Buffer
+	engine.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	transport.failAdd = fmt.Errorf("github: add labels to acme/widget#7: approval label on acme/widget#7: %w", hgithub.ErrSentinelAlertBlocksApproval)
+	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if result.Applied != 0 || result.Skipped == 0 {
+		t.Fatalf("result = %+v, want the PR skipped", result)
+	}
+	if strings.Contains(logs.String(), "could not apply labels") {
+		t.Fatalf("sentinel refusal logged as a WARN: %s", logs.String())
+	}
+
+	// Any other write failure is still a warning.
+	logs.Reset()
+	transport.failAdd = fmt.Errorf("boom")
+	if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if !strings.Contains(logs.String(), "could not apply labels") {
+		t.Fatalf("logs = %q, want the write failure warned", logs.String())
 	}
 }

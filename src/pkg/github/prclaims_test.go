@@ -207,6 +207,10 @@ func TestIssueFromBranchName(t *testing.T) {
 		{"bug-N is still an issue", "bug-428", 428, true},
 		{"feat-N is still an issue", "feat-428", 428, true},
 		{"unconfigured key-like word keeps the claim", "abc-428", 428, true},
+		{"web-editor login-patch-N is not an issue", "castrojo-patch-2", 0, false},
+		{"web-editor login with dashes", "some-user-patch-14", 0, false},
+		{"fix-N-slug still claims", "fix-123-foo", 123, true},
+		{"nested patch-N still claims", "agents/patch-5", 5, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

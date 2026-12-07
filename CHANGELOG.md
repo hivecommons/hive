@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.467.1)
+
+### Fixed
+
+- **A contributor's profile no longer keeps a model and effort its relay stopped reporting** (hivecommons/hive#21982). The hub only ever overwrote the saved `model` and `reasoning_effort` when a hello carried a value, so a relay that reconnected without one — an agy contributor who dropped `AGENT_MODEL`, for instance — left the previous session's pair on the profile. `contributors_list` and the profile API then named a model the live session was not running. Each hello now records exactly what that session reports, clearing both fields when it reports none.
+- Operations no longer shows an in-flight fix-PR as blocked pending rework for a repository whose display name is short (e.g. `hive`): fix-queue items from a stage nudge now use the canonical `owner/repo`, which also gives the relay the full PR URL (#21984).
+- A pull request on a branch named by GitHub's web editor (`<login>-patch-N`) no longer claims issue #N, so the supersession sweep stops recommending closing it as superseded by an unrelated PR.
+
+## 2026-12-07 (v5.467.0)
+
+### Added
+
+- Settings > General now has a Plain-text agent footer toggle for `project.plain_text_agent_footer`, saved through the general-advanced settings endpoint and reported by `GET /api/config`, so a hub-hosted hive can turn off the emoji in agent footers without editing hive.yaml (#21974).
+
+## 2026-12-07 (v5.466.9)
+
+### Fixed
+
+- The self-satisfy merge gate now skips a PR carrying the sentinel alert label instead of attempting the `lgtm`/`approved` write every pass, and treats a sentinel refusal from the label gate as an expected skip logged at debug, so "self-satisfy merge gate could not apply labels" no longer self-reports as `unclassified_error_repeated` ([#21964](https://github.com/hivecommons/hive/issues/21964)).
+
+## 2026-12-07 (v5.466.8)
+
+### Fixed
+
+- The governor's resume-kick gate notices ("restarted agent NOT resume-kicked (cadence/budget gate); ...") no longer self-report as `unclassified_error_repeated`: holding a restarted agent until its next scheduled slot, or while the budget is exhausted, is the designed cadence/budget gate, already surfaced by the resume-kick-held dashboard alert or the budget banner, and the notice repeats every eval cycle by design ([#21958](https://github.com/hivecommons/hive/issues/21958)).
+
+## 2026-12-07 (v5.466.7)
+
+### Changed
+
+- Model fallbacks: when live model discovery is unavailable, the copilot dropdown no longer offers `gemini-2.5-pro` or `o4-mini`, which GitHub retired from Copilot, and offers `gemini-3.8-flash` instead; the gemini dropdown no longer offers `gemini-2.5-pro` or `gemini-2.5-flash`, which Google shut down on 2026-12-01, and offers `gemini-3.5-flash-lite` instead ([#21959](https://github.com/hivecommons/hive/issues/21959)).
+
 ## 2026-12-07 (v5.466.6)
 
 ### Fixed
