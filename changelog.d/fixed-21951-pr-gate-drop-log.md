@@ -1,1 +1,0 @@
-- Rate-limit the pr-gate "event dropped, too many in flight" warning to once a minute (repeats log at debug), so a dependabot burst no longer trips the selfreport classifier (#21951).

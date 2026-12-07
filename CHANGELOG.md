@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.94.2)
+
+### Fixed
+
+- Rate-limit the pr-gate "event dropped, too many in flight" warning to once a minute (repeats log at debug), so a dependabot burst no longer trips the selfreport classifier (#21951).
+
 ## 2026-12-07 (v6.94.1)
 
 ### Changed
