@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.468.0)
+
+### Added
+
+- Issues blocked on data rather than a decision can wait quietly on an attached file: the `<!-- hive:blocked-on artifact=<file name> -->` marker parks the issue `blocked` out of the decision queue, the relay refuses an agent's `needs-human` on it while the file is missing, and the blocked sweep returns it to actionable once a comment links that file (#22011).
+- `/hive approve` (comment or dashboard) on a parked issue that carries a fenced workflow diff now sends one `repository_dispatch` (`hive.workflow-apply.v1`) to the managed repo's workflow applier, after a scope guard that refuses anything outside `.github/workflows/`; each dispatch or refusal is logged and answered on the issue once (#22016, #22018).
+
+### Changed
+
+- Refreshed the model list-price table from OpenRouter (3 rows moved; list prices as of 2026-12-07); the Cost panel estimate now uses the new rates.
+
+### Fixed
+
+- Starting a new Inception (spek) session from an Inbox item now gives the agent the item with the guide: the spek guidance and the seed instruction go in one Send, guidance first, so the agent starts the spec from the source material instead of asking what to spec before the item arrives. A seed Send (new session or running one) is also delivered on the startup detector's ready prompt, not only on an idle prompt the heuristic can read, so on Codex it no longer waits out the fail-open deadline and lands mid-run ([#21996](https://github.com/hivecommons/hive/issues/21996), [#21513](https://github.com/hivecommons/hive/issues/21513)).
+
 ## 2026-12-07 (v5.467.3)
 
 ### Changed
