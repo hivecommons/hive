@@ -607,9 +607,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/charmbracelet/bubbletea
-Version:  v1.3.10
+Version:  v1.3.11
 License:  MIT
-Source:   https://github.com/charmbracelet/bubbletea/blob/v1.3.10/LICENSE
+Source:   https://github.com/charmbracelet/bubbletea/blob/v1.3.11/LICENSE
 
 MIT License
 
