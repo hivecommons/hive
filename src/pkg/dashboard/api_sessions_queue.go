@@ -102,7 +102,8 @@ type sessionIdleHeuristic struct {
 }
 
 // sessionSpinnerGlyphs are the braille spinner frames the CLIs animate while a
-// run is in progress; any of them in the window means busy.
+// run is in progress; any of them in the window means busy, except on a line
+// of braille art (sessionIsBrailleArt).
 const sessionSpinnerGlyphs = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠂⠐"
 
 // sessionIdleHeuristics is the per-vendor table (documented in
@@ -165,7 +166,7 @@ func sessionPaneLines(capture string) []string {
 func sessionPaneBusy(h sessionIdleHeuristic, lines []string) bool {
 	for _, line := range lines {
 		lower := strings.ToLower(line)
-		if strings.ContainsAny(line, sessionSpinnerGlyphs) {
+		if strings.ContainsAny(line, sessionSpinnerGlyphs) && !sessionIsBrailleArt(line) {
 			return true
 		}
 		for _, m := range h.busyMarkers {
@@ -180,6 +181,24 @@ func sessionPaneBusy(h sessionIdleHeuristic, lines []string) bool {
 // sessionIsBoxDrawing reports the box-drawing and block runes the CLIs frame
 // their prompt with (U+2500..U+259F).
 func sessionIsBoxDrawing(r rune) bool { return r >= 0x2500 && r <= 0x259F }
+
+// sessionIsBrailleArt reports a line drawn only in braille cells (U+2800..
+// U+28FF), at least two of them: a picture, not a spinner, which is one cell
+// beside its label. Codex 0.174 waits at its prompt under a braille logo
+// holding several spinner frames, so the pane read as busy and the spek
+// guidance Send was dropped (#21513).
+func sessionIsBrailleArt(line string) bool {
+	cells := 0
+	for _, r := range line {
+		switch {
+		case r >= 0x2800 && r <= 0x28FF:
+			cells++
+		case !unicode.IsSpace(r):
+			return false
+		}
+	}
+	return cells >= 2
+}
 
 // sessionQueueItem is one queued Send.
 type sessionQueueItem struct {

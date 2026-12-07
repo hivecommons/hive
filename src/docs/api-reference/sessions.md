@@ -71,7 +71,7 @@ Every session's CLI starts inside the hive's **session workspace**. The hive kee
 
 ## Queued Send
 
-`POST /api/sessions/{id}/input` validates the text (UTF-8, no control characters but tab and newline) and queues it: 202 with `{queued: {id, position}, queue}`. One worker per session delivers the head only when the pane is **idle**, waits for idle again, then delivers the next. Idle means: none of the vendor's busy markers or a spinner glyph (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) in the last 12 lines, and, among the last 4 non-decoration lines (box-drawing stripped), a line that is exactly the prompt prefix with nothing typed after it:
+`POST /api/sessions/{id}/input` validates the text (UTF-8, no control characters but tab and newline) and queues it: 202 with `{queued: {id, position}, queue}`. One worker per session delivers the head only when the pane is **idle**, waits for idle again, then delivers the next. Idle means: none of the vendor's busy markers or a spinner glyph (`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`) in the last 12 lines (a line drawn only in braille cells, such as the Codex logo above its prompt, is a picture and does not count as a spinner), and, among the last 4 non-decoration lines (box-drawing stripped), a line that is exactly the prompt prefix with nothing typed after it:
 
 | Vendor | Empty prompt line | Busy markers (case-insensitive) |
 |---|---|---|
