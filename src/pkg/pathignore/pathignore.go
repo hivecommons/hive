@@ -173,6 +173,7 @@ func globToRegexp(glob string) (string, error) {
 			end := strings.IndexByte(glob[i:], ']')
 			if end < 0 {
 				b.WriteString(`\[`)
+				i++
 				continue
 			}
 			class := glob[i : i+end+1]
