@@ -143,6 +143,13 @@ func reviewEventToAPI(event string) (apiEvent, state string, ok bool) {
 	}
 }
 
+// ReviewEventToAPI is reviewEventToAPI for the relays outside this package
+// (the forge request relay, hivecommons/hive#22074), so a forge review event
+// maps onto the same audit state strings a GitHub review does.
+func ReviewEventToAPI(event string) (apiEvent, state string, ok bool) {
+	return reviewEventToAPI(event)
+}
+
 // StartReviewRequestWatcher runs the loop that submits PR reviews for request
 // files dropped in ReviewRequestDir. Same contract as StartPRRequestWatcher:
 // returns immediately, runs until ctx cancel, nil client is a no-op (requests
@@ -1182,4 +1189,10 @@ func reviewFindingsSection(req ReviewRequest) string {
 	b.WriteString(" (folded here because this head already carries its hive review):\n\n")
 	b.WriteString(NeutralizeSlashCommands(foldInlineComments(strings.TrimSpace(req.Body), req.Comments)))
 	return b.String()
+}
+
+// IsResolveThreadEvent is isResolveThreadEvent for the relays outside this
+// package (the forge request relay, hivecommons/hive#22074).
+func IsResolveThreadEvent(event string) bool {
+	return isResolveThreadEvent(event)
 }

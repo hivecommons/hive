@@ -2463,15 +2463,18 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// way hands the queues to the right relays. It stops with b.ctx, which
 	// is all shutdown needs, so its done channel is not joined. It also
 	// serves push-branch requests with the manager's push authorizer,
-	// record_verdict review requests with the manager's review authorizer
-	// (#20292), and answers the other review events and merge requests with a
-	// reason (#19916). Clone
+	// record_verdict and the review events that post to the forge with the
+	// manager's review authorizer (#20292, #22074), claim, close and edit_pr
+	// issue requests (#22074), and merge requests through the repo's
+	// forge.Merger with the same merge-eligible binding the GitHub merge
+	// relay applies (#22074). Clone
 	// requests are served with the manager's clone authorizer when the
 	// runtime has one, and denied otherwise (#19997).
 	if deps.startForgeRequestRelay != nil {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
 			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
-			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict)
+			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict).
+			withMergeRelay(bindMergeAuthz(b.agentMgr.AuthorizeMerge), forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger))
 		relay.pushAppBotIdentity = func() (int64, string) {
 			return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), b.appBotUserIDResolver(), b.cfg.GitHub.BotLogin())
 		}

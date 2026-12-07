@@ -25,10 +25,39 @@ type fakeRelayWriter struct {
 	labels   [][]string
 	comments []string
 	removed  []string
+	closed   []int
+	edits    []fakeEditCall
+	reviews  []fakePostedReview
+	replies  []fakePostedReply
 	crErr    error
 	issueErr error
+	closeErr error
 	existed  bool
 	writeErr error
+}
+
+// fakeEditCall is one edit_pr the writer performed.
+type fakeEditCall struct {
+	repo   string
+	number int
+	title  *string
+	body   *string
+}
+
+// fakePostedReview is one PR-level review the writer posted.
+type fakePostedReview struct {
+	repo   string
+	number int
+	event  forge.ReviewEvent
+	body   string
+}
+
+// fakePostedReply is one review-thread reply the writer posted.
+type fakePostedReply struct {
+	repo      string
+	number    int
+	commentID int64
+	body      string
 }
 
 func (f *fakeRelayWriter) CreateIssueComment(_ context.Context, _ string, _ int, body string) error {
@@ -43,6 +72,26 @@ func (f *fakeRelayWriter) AddLabels(_ context.Context, _ string, _ int, labels [
 
 func (f *fakeRelayWriter) RemoveLabel(_ context.Context, _ string, _ int, label string) error {
 	f.removed = append(f.removed, label)
+	return f.writeErr
+}
+
+func (f *fakeRelayWriter) CloseIssue(_ context.Context, _ string, number int) error {
+	f.closed = append(f.closed, number)
+	return f.closeErr
+}
+
+func (f *fakeRelayWriter) EditChangeRequest(_ context.Context, repo string, number int, title, body *string) error {
+	f.edits = append(f.edits, fakeEditCall{repo: repo, number: number, title: title, body: body})
+	return f.writeErr
+}
+
+func (f *fakeRelayWriter) PostChangeRequestReview(_ context.Context, repo string, number int, event forge.ReviewEvent, body string) error {
+	f.reviews = append(f.reviews, fakePostedReview{repo: repo, number: number, event: event, body: body})
+	return f.writeErr
+}
+
+func (f *fakeRelayWriter) ReplyToChangeRequestReviewComment(_ context.Context, repo string, number int, commentID int64, body string) error {
+	f.replies = append(f.replies, fakePostedReply{repo: repo, number: number, commentID: commentID, body: body})
 	return f.writeErr
 }
 
@@ -519,7 +568,7 @@ func TestForgeRelayIssueRefusals(t *testing.T) {
 		"no title":        {github.IssueRequest{Repo: "widgets", Agent: "worker"}, false, ".bad", "requires repo and title"},
 		"no body":         {github.IssueRequest{Kind: "comment", Repo: "widgets", Number: 5, Agent: "worker"}, false, ".bad", "requires repo, number, and body"},
 		"no labels":       {github.IssueRequest{Kind: "label", Repo: "widgets", Number: 5, Agent: "worker"}, false, ".bad", "at least one label"},
-		"unsupported":     {github.IssueRequest{Kind: "close", Repo: "widgets", Number: 5, Agent: "worker"}, false, ".rejected", "not supported"},
+		"unsupported":     {github.IssueRequest{Kind: "request_review", Repo: "widgets", Number: 5, Reviewers: []string{"alice"}, Agent: "worker"}, false, ".rejected", "not supported"},
 		"wrong agent":     {github.IssueRequest{Repo: "widgets", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Agent: "intruder"}, false, ".denied", "authorization denied"},
 		"nil authz":       {github.IssueRequest{Repo: "widgets", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Agent: "worker"}, true, ".denied", "fail closed"},
 		"unmanaged":       {github.IssueRequest{Repo: "other", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Agent: "worker"}, false, ".rejected", "not managed"},

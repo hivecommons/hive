@@ -177,3 +177,27 @@ func forgeOpenedByHive(path string, rec forgeOpenedChangeRequest) (bool, error) 
 	}
 	return false, nil
 }
+
+// forgeOpenedChangeRequestByNumber reports whether the record names a change
+// request the relay opened in rec's repo with rec's number, whatever branch it
+// was opened from: the edit_pr gate's proof of hive authorship
+// (hivecommons/hive#22074). The head is ignored because an edit_pr request
+// names a change request, not a branch. A key with no forge instance matches
+// nothing, and an entry without a head still matches by number: the record's
+// proof is that the relay created the change request, which the number alone
+// carries.
+func forgeOpenedChangeRequestByNumber(path string, rec forgeOpenedChangeRequest) (bool, error) {
+	if path == "" || rec.Forge == "" || rec.Number <= 0 || rec.Repo == "" {
+		return false, nil
+	}
+	recs, err := readForgeOpened(path)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range recs {
+		if r.Forge == rec.Forge && r.Repo == rec.Repo && r.Number == rec.Number {
+			return true, nil
+		}
+	}
+	return false, nil
+}
