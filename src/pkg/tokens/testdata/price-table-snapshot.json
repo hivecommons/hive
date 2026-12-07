@@ -102,10 +102,10 @@
     "CacheWritePerMTok": 2.5
   },
   "deepseek-chat": {
-    "InputPerMTok": 0.2574,
-    "OutputPerMTok": 1.0287,
+    "InputPerMTok": 0.32,
+    "OutputPerMTok": 0.89,
     "CacheReadPerMTok": 0.07,
-    "CacheWritePerMTok": 0.2574
+    "CacheWritePerMTok": 0.32
   },
   "deepseek-r1": {
     "InputPerMTok": 0.55,
@@ -306,10 +306,10 @@
     "CacheWritePerMTok": 0.25
   },
   "gpt-5-6-sol": {
-    "InputPerMTok": 4,
-    "OutputPerMTok": 20,
-    "CacheReadPerMTok": 0.4,
-    "CacheWritePerMTok": 5
+    "InputPerMTok": 5.5,
+    "OutputPerMTok": 33,
+    "CacheReadPerMTok": 0.55,
+    "CacheWritePerMTok": 6.875
   },
   "gpt-5-6-terra": {
     "InputPerMTok": 2,
@@ -354,10 +354,10 @@
     "CacheWritePerMTok": 12.5
   },
   "gpt-oss-120b-medium": {
-    "InputPerMTok": 0.15,
-    "OutputPerMTok": 0.6,
+    "InputPerMTok": 0.09,
+    "OutputPerMTok": 0.36,
     "CacheReadPerMTok": 0.075,
-    "CacheWritePerMTok": 0.15
+    "CacheWritePerMTok": 0.09
   },
   "grok-4-5": {
     "InputPerMTok": 2,
