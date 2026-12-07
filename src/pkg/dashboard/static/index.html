@@ -74548,7 +74548,7 @@ function burnAreaChart() {
           <div class="config-toggle-switch ${attribOn ? 'on' : ''}" data-action="toggleAttributionTrailer" data-arg-types="t"></div>
           <span class="config-toggle-label">Show attribution trailer on PRs/issues ${settingHelpMark('settings', 'general', 'Show attribution trailer on PRs/issues', `Append attribution trailer (agent, backend, model) to agent-created PRs and issues &mdash; audit log always records regardless. Hive-wide: one setting for all agents.`)}</span>
         </div>
-        <div class="config-toggle" style="margin-top:14px" data-setting-key="project.plain_text_agent_footer">
+        <div class="config-toggle mt-5" data-setting-key="project.plain_text_agent_footer">
           <div class="config-toggle-switch ${plainFooterOn ? 'on' : ''}" data-action="togglePlainTextAgentFooter" data-arg-types="t"></div>
           <span class="config-toggle-label">Plain-text agent footer (no emoji) ${yamlHint('project.plain_text_agent_footer')} ${settingHelpMark('settings', 'general', 'Plain-text agent footer (no emoji)', `Write the footer on agent comments, PRs and issues without the emoji, for projects that ask for plain text. Hive-wide: one setting for all agents. New agent sessions read it at launch, so no restart is needed.`)}</span>
         </div>
