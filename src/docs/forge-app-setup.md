@@ -182,6 +182,21 @@ Notes that will save you a wrong guess:
   Forgejo automerge and close-on-merge sweeps. The request carries the
   `gitea.token_env` token only where that token may go (the `forge_url` host
   rule below).
+- GitLab repos get the same automerge and close-on-merge sweeps as Forgejo
+  ([#22114](https://github.com/hivecommons/hive/issues/22114)), every two
+  minutes, with the `gitlab` token. The automerge sweep merges an open,
+  non-draft merge request that carries `governor.labels.automerge` and no
+  blocking label, when the label was last added (`resource_label_events`) by
+  someone other than the author whose project membership is Developer or
+  higher, no push (a new merge request version) followed it, GitLab reports
+  it `mergeable`, and every commit status at the head succeeded (a skipped
+  job does not count, an allowed failure does not block). The merge is pinned
+  to that head. The close-on-merge sweep closes an issue a merged merge
+  request names with a closing keyword that GitLab left open, for a merge
+  request by the token's own user or a Developer or higher; it needs that
+  user to be a Developer or higher on the project too. Membership is read from
+  `GET /projects/:id/members/all/:user_id`, so inherited group membership
+  counts, and a Reporter, Guest or pending member is never trusted.
 - A single repo can live on a different forge from the rest of the project with
   `project.repo_policies[].forge` and `forge_url` (bare instance root; inherits
   `gitlab_url` / `gitea_url` / `forgejo_url` when omitted). Unlike

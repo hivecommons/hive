@@ -61,8 +61,9 @@ func forgejoSweepAPIForRepo(cfg *config.Config, repo string) (forge.SweepAPI, er
 }
 
 // forgejoSweeperFor builds one pass's sweeper from cfg. Only repos whose kind
-// has the sweeps (config.ForgeSweepsFor) are included; GitLab and Gitea
-// repos never reach it, and GitHub repos keep the GitHub sweeps.
+// has the sweeps (config.ForgeSweepsFor) are included; GitLab repos get their
+// own sweeper (gitLabSweeperFor), Gitea repos none, and GitHub repos keep the
+// GitHub sweeps.
 func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sweeper {
 	if cfg == nil {
 		return nil
@@ -71,17 +72,6 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 	if len(repos) == 0 {
 		return nil
 	}
-	blocking := []string{forgejoHoldLabel, github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault(), cfg.Governor.Labels.DecisionNeededLabelOrDefault()}
-	// The hive gate labels block as on GitHub (github.IsHiveGateLabel): the
-	// PR relay holds every PR it opens with ready-for-review, and a person
-	// releases it by removing the label (#19912). The defaults stay in the
-	// list after a rename, so a label applied under the old name still holds.
-	// The configured names are read from cfg too: on a forge-only hive no
-	// GitHub client installs them into pkg/github.
-	blocking = append(blocking, github.HiveGateLabels()...)
-	blocking = append(blocking, cfg.Governor.Labels.ReadyForReviewLabelOrDefault())
-	blocking = append(blocking, github.DefaultReadyForReviewLabel, github.DefaultDecisionNeededLabel)
-	blocking = append(blocking, cfg.Governor.Labels.Exempt...)
 	var contributorLogins []string
 	if in := cfg.Forgejo.Integration; in != nil {
 		if shared := strings.TrimSpace(in.ContributorLogin); shared != "" {
@@ -99,18 +89,41 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 		API:               func(repo string) (forge.SweepAPI, error) { return forgejoSweepAPIForRepo(cfg, repo) },
 		AutoMergeEnabled:  cfg.RepoAutoMergeEnabled,
 		AutoMergeLabel:    cfg.Governor.Labels.AutoMerge,
-		BlockingLabels:    blocking,
+		BlockingLabels:    forgeSweepBlockingLabels(cfg),
 		MaxMerges:         cfg.AutoMerge.MaxMerges,
 		Mutation:          deps.Mutation,
 		Logger:            deps.Logger,
 	}
-	if gate := deps.Gate; gate != nil {
-		s.Gate = func(repo string, item writeback.Item, kind writeback.Kind, preview string) writeback.Decision {
-			full, _ := config.NormalizeRepoForOrg(cfg.Project.Org, repo)
-			return gate.AllowedPreview(full, item, kind, preview)
-		}
-	}
+	s.Gate = forgeSweepGate(cfg, deps.Gate)
 	return s
+}
+
+// forgeSweepBlockingLabels are the labels that keep a pull request from
+// merging in a forge sweep (Forgejo and GitLab alike).
+func forgeSweepBlockingLabels(cfg *config.Config) []string {
+	blocking := []string{forgejoHoldLabel, github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault(), cfg.Governor.Labels.DecisionNeededLabelOrDefault()}
+	// The hive gate labels block as on GitHub (github.IsHiveGateLabel): the
+	// PR relay holds every PR it opens with ready-for-review, and a person
+	// releases it by removing the label (#19912). The defaults stay in the
+	// list after a rename, so a label applied under the old name still holds.
+	// The configured names are read from cfg too: on a forge-only hive no
+	// GitHub client installs them into pkg/github.
+	blocking = append(blocking, github.HiveGateLabels()...)
+	blocking = append(blocking, cfg.Governor.Labels.ReadyForReviewLabelOrDefault())
+	blocking = append(blocking, github.DefaultReadyForReviewLabel, github.DefaultDecisionNeededLabel)
+	return append(blocking, cfg.Governor.Labels.Exempt...)
+}
+
+// forgeSweepGate adapts the write-back gate to a forge sweeper; a nil gate
+// leaves the sweeper's Gate nil (allow).
+func forgeSweepGate(cfg *config.Config, gate *writeback.Gate) func(repo string, item writeback.Item, kind writeback.Kind, preview string) writeback.Decision {
+	if gate == nil {
+		return nil
+	}
+	return func(repo string, item writeback.Item, kind writeback.Kind, preview string) writeback.Decision {
+		full, _ := config.NormalizeRepoForOrg(cfg.Project.Org, repo)
+		return gate.AllowedPreview(full, item, kind, preview)
+	}
 }
 
 // runForgejoSweepPass runs one automerge pass and, when issues.close_on_merge
@@ -129,9 +142,10 @@ func runForgejoSweepPass(ctx context.Context, cfg *config.Config, deps forgejoSw
 	return merges, closes
 }
 
-// startForgejoSweeps runs the Forgejo sweeps every interval until ctx ends.
-// cfgFn is read on every pass so a reload takes effect without a restart. A
-// hive with no Forgejo repo does no work on a pass. The returned channel
+// startForgejoSweeps runs the Forgejo sweeps, then the GitLab ones
+// (runGitLabSweepPass), every interval until ctx ends. cfgFn is read on every
+// pass so a reload takes effect without a restart. A hive with no Forgejo or
+// GitLab repo does no work on a pass. The returned channel
 // closes once the loop has exited.
 func startForgejoSweeps(ctx context.Context, cfgFn func() *config.Config, deps forgejoSweepDeps, interval time.Duration) <-chan struct{} {
 	done := make(chan struct{})
@@ -147,8 +161,12 @@ func startForgejoSweeps(ctx context.Context, cfgFn func() *config.Config, deps f
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if _, _, err := safeForgejoSweepPass(ctx, cfgFn(), deps); err != nil && deps.Logger != nil {
+				cfg := cfgFn()
+				if _, _, err := safeForgejoSweepPass(ctx, cfg, deps); err != nil && deps.Logger != nil {
 					deps.Logger.Error("forgejo sweeps: pass panicked", "error", err)
+				}
+				if _, _, err := safeGitLabSweepPass(ctx, cfg, deps); err != nil && deps.Logger != nil {
+					deps.Logger.Error("gitlab sweeps: pass panicked", "error", err)
 				}
 			}
 		}
