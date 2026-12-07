@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -72,6 +73,8 @@ func Prune(dir string, maxAge time.Duration, now time.Time, logger *slog.Logger)
 	}
 
 	cutoff := now.Add(-maxAge)
+	var unlinkDenied int
+	var firstDenied error
 
 	for _, entry := range entries {
 		// Only ever touch directories named like a session UUID. The
@@ -95,7 +98,23 @@ func Prune(dir string, maxAge time.Duration, now time.Time, logger *slog.Logger)
 			continue
 		}
 
-		if err := os.RemoveAll(path); err != nil {
+		// RemoveAll can empty a session even when its parent forbids the
+		// final unlink. Only descend if a non-empty directory is the obstacle.
+		err = os.Remove(path)
+		switch {
+		case errors.Is(err, fs.ErrPermission):
+			res.Failed++
+			unlinkDenied++
+			if firstDenied == nil {
+				firstDenied = err
+			}
+			continue
+		case errors.Is(err, syscall.ENOTEMPTY), errors.Is(err, syscall.EEXIST):
+			err = os.RemoveAll(path)
+		case errors.Is(err, fs.ErrNotExist):
+			err = nil // another cleaner already removed it
+		}
+		if err != nil {
 			res.Failed++
 			if errors.Is(err, fs.ErrPermission) {
 				// Warn once per path, then drop to debug.
@@ -110,6 +129,10 @@ func Prune(dir string, maxAge time.Duration, now time.Time, logger *slog.Logger)
 		res.Removed++
 	}
 
+	if unlinkDenied > 0 {
+		logger.Info("session prune: keeping sessions without unlink permission",
+			"dir", dir, "count", unlinkDenied, "first_error", firstDenied)
+	}
 	return res, nil
 }
 
