@@ -61,6 +61,9 @@ func newPriorArtSearcher(cfg *config.Config, knowledgeAPI func() *knowledge.Know
 		sources = append(sources, liveForgePriorArtSources(current)...)
 	}
 	codeIdx := github.NewPriorArtCodeIndex(func() []github.PriorArtCheckout { return priorArtCheckouts(cfg) }, 0)
+	// Out-of-scope paths (#21574) are never indexed, so prior-art search
+	// cannot cite them as evidence.
+	codeIdx.SetRepoPathIgnored(func(repo, path string) bool { return cfg.RepoPathIgnored(repo, path) })
 	codeIdx.Warm()
 	sources = append(sources, codeIdx.Sources()...)
 	if searchBackend != nil && cfg.Search.IsEnabled() {

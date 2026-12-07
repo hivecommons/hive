@@ -77,6 +77,14 @@ type RepoPolicy struct {
 	// or "human_merge_paths". Empty inherits the hive-wide value. Read it
 	// through Config.RepoWorkflowFenceScope.
 	WorkflowFenceScope string `yaml:"workflow_fence_scope,omitempty" json:"workflow_fence_scope,omitempty"`
+	// IgnorePaths lists gitignore-style globs for paths that are OUT OF
+	// SCOPE in this repository even though the repo is watched
+	// (hivecommons/hive#21574): lanes skip them when listing files and
+	// building context, do not file issues about them, and do not open a
+	// PR whose diff touches only them. Empty (the default) means nothing
+	// is ignored and every lane behaves exactly as before. See
+	// pathignore and config/repo_ignore_paths.go.
+	IgnorePaths []string `yaml:"ignore_paths,omitempty" json:"ignore_paths,omitempty"`
 	// ReviewEvent is how the review relay posts a blocking swarm verdict on
 	// this repo: "comment" (the default; also what empty means) or
 	// "request_changes" (hivecommons/hive#20137). Read it through
@@ -435,7 +443,7 @@ func (c *Config) SetSelfAuthorizationHoldForRepoAndSave(repo string, enabled *bo
 }
 
 func repoPolicyHasNoOverrides(rp RepoPolicy) bool {
-	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && strings.TrimSpace(rp.OpenPRs) == "" && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && !rp.ReleaseOnApprove && rp.ReleaseVersionSource == "" && rp.MergeStrategy == "" && rp.MergeFrontTimeout == "" && rp.RedMainThreshold == "" && rp.MaxOpenHeldPRs == nil && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 && rp.SentinelSensitivePaths == nil && strings.TrimSpace(rp.WorkflowFenceScope) == "" &&
+	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && strings.TrimSpace(rp.OpenPRs) == "" && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && !rp.ReleaseOnApprove && rp.ReleaseVersionSource == "" && rp.MergeStrategy == "" && rp.MergeFrontTimeout == "" && rp.RedMainThreshold == "" && rp.MaxOpenHeldPRs == nil && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 && rp.SentinelSensitivePaths == nil && len(rp.IgnorePaths) == 0 && strings.TrimSpace(rp.WorkflowFenceScope) == "" &&
 		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == "" && strings.TrimSpace(rp.ReviewEvent) == ""
 }
 

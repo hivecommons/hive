@@ -1107,6 +1107,10 @@ func (s *Scheduler) buildReposSectionFor(agentName string) string {
 	// what the mode forbids; saying so here saves the agent the work of a
 	// branch that can never become a PR.
 	b.WriteString(repoOpenPRsKickNotes(s.cfg, org, active))
+	// Per-repo path ignore list (#21574): tell the agent which paths in the
+	// repos it serves are out of scope, so it neither spends tokens on them
+	// nor files findings or PRs about them.
+	b.WriteString(repoIgnorePathsKickNotes(s.cfg, org, active))
 	// Multi-repo projects: the agent workdir is never a checkout of anything
 	// but the PRIMARY repo, and the shipped templates' examples say --repo
 	// "$HIVE_REPO" (primary). Without an explicit rotation instruction agents lock onto
