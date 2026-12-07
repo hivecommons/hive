@@ -43,11 +43,12 @@ const (
 	// userSessionPublishNameMax bounds NAME.
 	userSessionPublishNameMax = 100
 
-	// The caps mirror the publish route (pkg/dashboard/api_sessions_publish.go);
-	// the hive enforces its own copies again when it files anything.
-	userSessionPublishMaxChildren   = 20
-	userSessionPublishMaxTitleRunes = 200
-	userSessionPublishMaxBodyBytes  = 48 << 10
+	// The caps are shared with the publish route
+	// (pkg/dashboard/api_sessions_publish.go), which enforces them again
+	// when it files anything.
+	userSessionPublishMaxChildren   = crux.UserSessionPublishMaxChildren
+	userSessionPublishMaxTitleRunes = crux.UserSessionPublishMaxTitleRunes
+	userSessionPublishMaxBodyBytes  = crux.UserSessionPublishMaxBodyBytes
 	userSessionPublishMaxFileBytes  = 1 << 20
 )
 

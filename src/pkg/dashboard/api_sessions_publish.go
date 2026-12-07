@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -62,13 +63,13 @@ import (
 // carry only "push" to push without filing issues.
 const (
 	// sessionPublishMaxChildren bounds the child issues of one publish.
-	sessionPublishMaxChildren = 20
+	sessionPublishMaxChildren = crux.UserSessionPublishMaxChildren
 	// sessionPublishMaxTitleRunes bounds a title. GitHub allows 256
 	// characters and CreateIssue prefixes the filer tag (`[dashboard] `).
-	sessionPublishMaxTitleRunes = 200
+	sessionPublishMaxTitleRunes = crux.UserSessionPublishMaxTitleRunes
 	// sessionPublishMaxBodyBytes bounds one issue body before the hive adds
 	// the requested-by note (GitHub allows 65536 characters).
-	sessionPublishMaxBodyBytes = 48 << 10
+	sessionPublishMaxBodyBytes = crux.UserSessionPublishMaxBodyBytes
 	// sessionPublishMaxRequestBytes bounds the whole request body.
 	sessionPublishMaxRequestBytes = 1 << 20
 	// sessionPublishTimeout bounds every GitHub write of one publish. The

@@ -1,0 +1,1 @@
+- refactor: share session publish request caps between crux/agent and the dashboard (#22091)
