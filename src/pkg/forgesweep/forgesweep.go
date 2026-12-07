@@ -2,9 +2,9 @@
 // on Forgejo (#19671, part of #19494). The GitHub sweeps call the GitHub API
 // directly and skip every repo config.RepoOnGitHub rejects; these sweeps take
 // over for the Forgejo ones through Forgejo's own REST API
-// (forge.SweepAPI). GitLab and Gitea are not implemented: config.ForgeSweepsFor
-// keeps both sweeps off for them, and only the Forgejo adapter implements
-// forge.SweepAPI.
+// (forge.SweepAPI). GitLab repos run the same sweeps through the GitLab
+// adapter (#22114). Gitea is not implemented: config.ForgeSweepsFor keeps
+// both sweeps off for it.
 package forgesweep
 
 import (
@@ -94,9 +94,12 @@ type Sweeper struct {
 	// Gate is the unsolicited write-back gate the close-on-merge sweep asks
 	// before it comments on and closes an issue (writeback.KindIssueClose).
 	// Nil allows, as a nil *writeback.Gate does; cmd/hive always sets it.
-	Gate   func(repo string, item writeback.Item, kind writeback.Kind, preview string) writeback.Decision
-	Logger *slog.Logger
-	Now    func() time.Time
+	Gate func(repo string, item writeback.Item, kind writeback.Kind, preview string) writeback.Decision
+	// ForgeName names the forge in the comment posted on a closed issue
+	// ("Forgejo", "GitLab"). Empty is "Forgejo".
+	ForgeName string
+	Logger    *slog.Logger
+	Now       func() time.Time
 }
 
 // MergeOutcome is one pull request's automerge verdict.
@@ -490,7 +493,7 @@ func (s *Sweeper) closeOne(ctx context.Context, api forge.SweepAPI, repo, self s
 		}
 		return s.close(ctx, api, o)
 	}
-	body := fmt.Sprintf("%s\nClosing: #%d merged and names this issue with a closing keyword, but Forgejo left it open (it closes issues only for merges into the default branch).", marker, pr)
+	body := fmt.Sprintf("%s\nClosing: #%d merged and names this issue with a closing keyword, but %s left it open (it closes issues only for merges into the default branch).", marker, pr, nonEmpty(s.ForgeName, "Forgejo"))
 	_, err = effects.Execute(ctx, s.Mutation, effects.Claim{
 		Repo:   repo,
 		Kind:   effects.KindIssueComment,
