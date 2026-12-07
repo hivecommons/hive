@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.473.0)
+
+### Added
+
+- The nightly Forgejo smoke now runs the full governor loop a forge-only hive serves, on top of the adapter loop it already ran: work discovery through the forge enumeration, the agent's claim, push-branch and pull request writes through the forge request relay, the reviewer's record_verdict, the automerge sweep released by a second seeded maintainer, and the report and close-on-merge sweeps, each step asserted on the Forgejo API with no GitHub credential anywhere (#22078, part of #22066).
+- Gitea repositories can be cloned and pushed: sandbox Job kicks, dashboard Sessions and a forge-only hive's push relay use the repository's Gitea host with the `gitea` block's access token, sent only to that host. Configured Gitea hosts are registered with the egress proxy, so its mode rules and hard denies apply to them as they do to Forgejo hosts. Gitea has no per-tier short-lived credential, so every tier shares that token, and boot logs a warning while any repository is on Gitea (#22079).
+- Open issues on Forgejo, Gitea and GitLab now receive stage labels on their own forge when write-back policy allows, including in hives that also manage GitHub repositories.
+
+### Fixed
+
+- An owner or maintainer `/claim` comment is now recorded in the claim ledger as a person's claim dated by the comment when it refuses an agent, and every later agent claim on that issue is refused with a reason naming the person until they post `/unclaim`, which releases the ledger claim on the next agent claim (#22182).
+
+## 2026-12-07 (v5.472.1)
+
+### Fixed
+
+- An owner or maintainer claim made outside the ledger (`/claim` comment, assignee, hand-applied `hive/claimed-by-human`) now refuses a hive agent's new claim, and the PR claim-target gate refuses a `Refs #N` or `Part of #N` reference to an owner-claimed issue as it does a closing keyword (#22153).
+- A pr-gate canary warning for a gate status write that timed out is no longer reported as an unclassified repeated error; the write is retried on the next gate pass (#22160).
+- The contributor relay keeps at most one fix worker per PR: a new fix-pr task for a PR whose fix is still running now waits for that worker instead of starting a second session or preempting unrelated primary work (#22146).
+
 ## 2026-12-07 (v5.472.0)
 
 ### Added

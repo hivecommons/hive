@@ -97,6 +97,8 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // fjHiveAgent is the one agent the lane's tools run as.
@@ -151,7 +153,11 @@ func fjHiveEnvInt(t *testing.T, name string) int {
 }
 
 func TestForgejoHiveLane(t *testing.T) {
+	previous := stagelabels.StatePath
+	stagelabels.StatePath = filepath.Join(t.TempDir(), stagelabels.StateFile)
+	t.Cleanup(func() { stagelabels.StatePath = previous })
 	lane := startForgejoHiveLane(t)
+	t.Run("issue-stage", lane.issueStage)
 	t.Run("clone-private", lane.clonePrivate)
 	t.Run("read-relay", lane.readRelay)
 	t.Run("kick-tools-live", lane.kickToolsLive)
@@ -166,6 +172,37 @@ func TestForgejoHiveLane(t *testing.T) {
 	t.Run("catalog-contract", lane.catalogContract)
 	// Last: it protects the default branch while it runs.
 	t.Run("contributor-identities", lane.contributorIdentities)
+}
+
+func (l *fjHiveLane) issueStage(t *testing.T) {
+	ctx := t.Context()
+	cfg := &config.Config{}
+	cfg.Project.Org, cfg.Project.Repos, cfg.Project.Forge = l.owner, []string{l.name}, config.ForgeForgejo
+	cfg.Forgejo.URL, cfg.Forgejo.TokenEnv = l.url, config.DefaultForgejoTokenEnv
+	level := writeback.DefaultMinLevel
+	cfg.ACMMLevel = &level
+	t.Setenv("HIVE_WRITEBACK_STATE_PATH", filepath.Join(t.TempDir(), "writeback.json"))
+	b := &boot{cfg: cfg, logger: l.logger}
+	b.writebackGate()
+	stage := stagelabels.Actionable.Label()
+	if before := l.labels(t, l.issue); slices.Contains(before, stage) {
+		t.Fatalf("seed issue already carries %q", stage)
+	}
+	f, err := nonGitHubForgeForRepo(cfg, l.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddLabels(ctx, l.repo, l.issue, []string{writeback.DefaultOptInLabel}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := enumerateActionableForCycle(ctx, cfg, nil, l.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncForgeIssueStages(ctx, cfg, nil, result, l.logger)
+	if got := stagelabels.StageLabels(l.labels(t, l.issue)); !slices.Equal(got, []string{stage}) {
+		t.Fatalf("issue #%d on Forgejo has stages %v, want only %q", l.issue, got, stage)
+	}
 }
 
 // startForgejoHiveLane builds the spoke's forge relay on a Forgejo-only
@@ -215,7 +252,7 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 	review.LegacyReviewDispatchStatePath = filepath.Join(t.TempDir(), review.ReviewDispatchStateFile)
 	t.Cleanup(func() { review.LegacyReviewDispatchStatePath = prevLegacy })
 
-	proxy.SetForgeHosts(forgejoHosts(cfg))
+	proxy.SetForgeHosts(forgeRemoteHosts(cfg))
 	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
 
 	uid := os.Getuid()
@@ -560,6 +597,12 @@ type fjHiveKickTool struct {
 // not a command an agent runs.
 var fjHiveKickCommands = regexp.MustCompile("`(hive-[a-z-]+ [^`]+)`")
 
+// fjHiveKickNotServed are commands the kick names only to tell agents they
+// are not served on a forge-only hive, so they have no live row.
+var fjHiveKickNotServed = map[string]bool{
+	"hive-review --resolve-thread": true,
+}
+
 // fjHiveUnsupported reports an answer that says the tool is not served.
 func fjHiveUnsupported(msg string) bool {
 	m := strings.ToLower(msg)
@@ -874,7 +917,7 @@ func (l *fjHiveLane) kickToolsLive(t *testing.T) {
 		}
 	}
 	for _, m := range fjHiveKickCommands.FindAllStringSubmatch(kick, -1) {
-		if !rows[m[1]] {
+		if !rows[m[1]] && !fjHiveKickNotServed[m[1]] {
 			t.Errorf("the Forgejo kick names `%s`, which has no live row here; add one that drives it on the running relay", m[1])
 		}
 	}
@@ -1022,12 +1065,18 @@ func (l *fjHiveLane) pushRelay(t *testing.T) {
 		// Put the checkout's main back where Forgejo has it, whatever the
 		// relay did.
 		t.Cleanup(func() { l.git(t, l.checkout, "checkout", "-q", "-B", "main", l.mainSHA) })
+		// kick-tools-live's hive-merge row lands a pull request on main, so
+		// compare against main as Forgejo has it now, not the seeded head.
+		before, code := l.forgeBranch(t, "main")
+		if code != http.StatusOK {
+			t.Fatalf("read of main on Forgejo: HTTP %d", code)
+		}
 		out := l.pushBranch(t, "main")
 		if out.OK || out.Settled != ".rejected" || !strings.Contains(out.Error, "default branch") {
 			t.Errorf("push of the default branch: ok=%v settled=%q error=%s, want rejected as the default branch", out.OK, out.Settled, out.Error)
 		}
-		if got, code := l.forgeBranch(t, "main"); code != http.StatusOK || got != l.mainSHA {
-			t.Errorf("Forgejo has main at %q (HTTP %d) after a refused push, want it unchanged at %s", got, code, l.mainSHA)
+		if got, code := l.forgeBranch(t, "main"); code != http.StatusOK || got != before {
+			t.Errorf("Forgejo has main at %q (HTTP %d) after a refused push, want it unchanged at %s", got, code, before)
 		}
 	})
 }

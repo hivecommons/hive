@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/crux/agentmode"
+	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/forgejwt"
 	"github.com/hivecommons/hive/crux/proxy"
 	"github.com/hivecommons/hive/crux/pushbroker"
@@ -25,9 +26,13 @@ import (
 //     token goes only to the forgejo block's host
 //     (CheckForgeTokenHost, #19572), and the resolver refuses a repo whose
 //     forge_url would send it elsewhere.
-//   - gitlab and gitea: clone and push are NOT implemented for them yet, so
-//     the resolver refuses the repo outright rather than let a kick clone
-//     github.com under the same name or hand a forge token to the wrong host.
+//   - gitea: the repo's forge URL and giteaMinter (the gitea block's access
+//     token for every tier, hivecommons/hive#22079), under the same host
+//     rules as forgejo. It stays its own kind: only the URL and token come
+//     from the gitea block.
+//   - gitlab: clone and push are NOT implemented for it yet, so the resolver
+//     refuses the repo outright rather than let a kick clone github.com under
+//     the same name or hand a forge token to the wrong host.
 func forgeRemoteResolver(cfgFn func() *config.Config) pushbroker.ForgeRemoteResolver {
 	return func(repo string) (pushbroker.ForgeRemote, bool, error) {
 		cfg := cfgFn()
@@ -36,22 +41,27 @@ func forgeRemoteResolver(cfgFn func() *config.Config) pushbroker.ForgeRemoteReso
 		}
 		switch kind := cfg.ForgeKindForRepo(repo); kind {
 		case config.ForgeForgejo:
-			return forgejoRemote(cfg, repo)
-		case config.ForgeGitLab, config.ForgeGitea:
-			return pushbroker.ForgeRemote{}, false, fmt.Errorf("repo %s is on %s; cloning from and pushing to %s is not implemented (only github and forgejo are)", repo, kind, kind)
+			return giteaFamilyRemote(cfg, repo, kind, cfg.Forgejo.URL, "forgejo.forgejo_url", forgejoMinter)
+		case config.ForgeGitea:
+			return giteaFamilyRemote(cfg, repo, kind, cfg.Gitea.URL, "gitea.gitea_url", giteaMinter)
+		case config.ForgeGitLab:
+			return pushbroker.ForgeRemote{}, false, fmt.Errorf("repo %s is on %s; cloning from and pushing to %s is not implemented (only github, gitea and forgejo are)", repo, kind, kind)
 		default:
 			return pushbroker.ForgeRemote{}, false, nil
 		}
 	}
 }
 
-func forgejoRemote(cfg *config.Config, repo string) (pushbroker.ForgeRemote, bool, error) {
+// giteaFamilyRemote is the remote of a repo on a Gitea-family forge (gitea or
+// forgejo): the repo's forge URL, with minter over the config block of kind,
+// whose URL is blockURL and whose key is blockKey.
+func giteaFamilyRemote(cfg *config.Config, repo, kind, blockURL, blockKey string, minter func(*config.Config) pushbroker.TokenMinter) (pushbroker.ForgeRemote, bool, error) {
 	// A forge token goes only to its own block's host; see CheckForgeTokenHost.
 	// That check has nothing to compare when the block names no URL, so git
-	// additionally requires forgejo.forgejo_url: without it a repo_policies
+	// additionally requires the block's URL: without it a repo_policies
 	// forge_url alone, on any host, would receive the token.
-	if strings.TrimSpace(cfg.Forgejo.URL) == "" {
-		return pushbroker.ForgeRemote{}, false, fmt.Errorf("repo %s is on forgejo but forgejo.forgejo_url is not set; git sends the forgejo token only to that block's host", repo)
+	if strings.TrimSpace(blockURL) == "" {
+		return pushbroker.ForgeRemote{}, false, fmt.Errorf("repo %s is on %s but %s is not set; git sends the %s token only to that block's host", repo, kind, blockKey, kind)
 	}
 	if err := cfg.CheckForgeTokenHost(repo); err != nil {
 		return pushbroker.ForgeRemote{}, false, err
@@ -59,14 +69,14 @@ func forgejoRemote(cfg *config.Config, repo string) (pushbroker.ForgeRemote, boo
 	raw := cfg.ForgeURLForRepo(repo)
 	base, err := pushbroker.NormalizeForgeBaseURL(raw)
 	if err != nil || strings.TrimSpace(raw) == "" {
-		return pushbroker.ForgeRemote{}, false, fmt.Errorf("repo %s is on forgejo but has no usable forge URL: %v", repo, err)
+		return pushbroker.ForgeRemote{}, false, fmt.Errorf("repo %s is on %s but has no usable forge URL: %v", repo, kind, err)
 	}
 	// The agents' proxy inspects this host from now on, in case it was added
 	// by a reload after boot.
 	if u, err := url.Parse(base); err == nil {
 		proxy.RegisterForgeHost(u.Hostname())
 	}
-	return pushbroker.ForgeRemote{BaseURL: base, Minter: forgejoMinter(cfg)}, true, nil
+	return pushbroker.ForgeRemote{BaseURL: base, Minter: minter(cfg)}, true, nil
 }
 
 // forgejoMinter is the minter for git on a Forgejo repo. With
@@ -85,18 +95,33 @@ func forgejoMinter(cfg *config.Config) pushbroker.TokenMinter {
 			Audiences: auds,
 		}
 	}
-	gov := cfg.Forgejo.Credentials().Governor()
+	return staticForgeMinter(cfg.Forgejo.Credentials())
+}
+
+// giteaMinter is the minter for git on a Gitea repo: the gitea block's access
+// token for every token tier, the same one the REST adapter sends. Gitea has
+// no counterpart to Forgejo's authorized integrations, so there is no
+// per-tier token to mint; boot warns about the shared token
+// (config.GiteaSharedWriteTokenWarning).
+func giteaMinter(cfg *config.Config) pushbroker.TokenMinter {
+	return staticForgeMinter(cfg.Gitea.Credentials())
+}
+
+// staticForgeMinter mints a forge block's access token, read from its
+// token_file or token_env at every mint, for every token tier.
+func staticForgeMinter(creds cruxconfig.ForgeCredentials) pushbroker.TokenMinter {
+	gov := creds.Governor()
 	return pushbroker.StaticTokenMinter{Token: func() (string, error) {
 		token, _, err := gov.Resolve()
 		return token, err
 	}}
 }
 
-// forgejoHosts lists the hosts of every forge URL a Forgejo repo of cfg
-// resolves to: the project-wide forgejo block when project.forge is forgejo,
-// and each repo_policies entry that lands on forgejo. A GitHub-only config
-// yields none.
-func forgejoHosts(cfg *config.Config) []string {
+// forgeRemoteHosts lists the hosts of every forge URL a repo of cfg that
+// forgeRemoteResolver serves (Gitea or Forgejo) resolves to: the project-wide
+// block when project.forge names one of them, and each repo_policies entry
+// that lands on one. A GitHub-only config yields none.
+func forgeRemoteHosts(cfg *config.Config) []string {
 	if cfg == nil {
 		return nil
 	}
@@ -107,7 +132,7 @@ func forgejoHosts(cfg *config.Config) []string {
 	seen := map[string]bool{}
 	var hosts []string
 	for _, repo := range repos {
-		if cfg.ForgeKindForRepo(repo) != config.ForgeForgejo {
+		if kind := cfg.ForgeKindForRepo(repo); kind != config.ForgeForgejo && kind != config.ForgeGitea {
 			continue
 		}
 		u, err := url.Parse(strings.TrimSpace(cfg.ForgeURLForRepo(repo)))
@@ -137,20 +162,25 @@ func (b *boot) bootForgeRemoteResolver() pushbroker.ForgeRemoteResolver {
 }
 
 // wireForgeRemotes points sandbox kicks at each repo's own forge, and
-// registers the configured Forgejo hosts with the agents' proxy so its mode
-// rules and the Forgejo hard denies apply to them. The Sessions workspace
-// clone gets the same resolver when it is created (userSessionRuntime).
+// registers the configured Gitea and Forgejo hosts with the agents' proxy so
+// its mode rules and the Gitea/Forgejo hard denies apply to them. The
+// Sessions workspace clone gets the same resolver when it is created
+// (userSessionRuntime).
 //
 // It also warns, once per boot, when Forgejo repos have no
-// forgejo.integration: every token tier then pushes with the one write
-// token (hivecommons/hive#19917).
+// forgejo.integration (hivecommons/hive#19917), and when any repo is on Gitea
+// (hivecommons/hive#22079): every token tier then pushes with the one write
+// token.
 func (b *boot) wireForgeRemotes() {
 	if s, ok := b.agentMgr.(forgeRemoteSetter); ok {
 		s.SetSandboxForgeRemotes(b.bootForgeRemoteResolver())
 	}
-	proxy.SetForgeHosts(forgejoHosts(b.cfg))
+	proxy.SetForgeHosts(forgeRemoteHosts(b.cfg))
 	if w := b.cfg.ForgejoSharedWriteTokenWarning(); w != "" && b.logger != nil {
 		b.logger.Warn(w, "fix", "forgejo.integration")
+	}
+	if w := b.cfg.GiteaSharedWriteTokenWarning(); w != "" && b.logger != nil {
+		b.logger.Warn(w, "forge", config.ForgeGitea)
 	}
 	if in := b.cfg.Forgejo.Integration; in != nil && in.ServeKeyList && len(in.Audiences) == 0 && b.logger != nil {
 		b.logger.Warn("forgejo integration has no audiences configured; clone and push will fail until audiences are added", "fix", "forgejo.integration.audiences")

@@ -5,9 +5,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hivecommons/hive/crux/gitidentity"
@@ -180,6 +183,85 @@ func TestForgeRelayPushesBranchToForgeRemote(t *testing.T) {
 		t.Errorf("resp = %+v", resp)
 	}
 	assertExists(t, path, false)
+}
+
+// A Gitea-only hive serves push-requests the same way (#22079): the branch
+// goes to the gitea block's instance with the gitea token, scoped to that
+// remote, and the default branch and open pull requests the relay checks are
+// read from Gitea's REST API with the same token.
+func TestForgeRelayPushesBranchToGiteaRemote(t *testing.T) {
+	realDef, realCRs := forgeRepoDefaultBranch, forgeRepoOpenChangeRequests
+	h := newPushHarness(t)
+	forgeRepoDefaultBranch, forgeRepoOpenChangeRequests = realDef, realCRs
+
+	const giteaTokenEnv, giteaToken = "HIVE_TEST_GITEA_PUSH_TOKEN", "gt-push-token"
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		mu.Unlock()
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected %s %s: the push relay only reads the forge", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/repos/acme/widgets":
+			_, _ = w.Write([]byte(`{"name": "widgets", "full_name": "acme/widgets", "default_branch": "main", "owner": {"login": "acme"}}`))
+		case "/api/v1/repos/acme/widgets/pulls":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message": "not found"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(giteaTokenEnv, giteaToken)
+	h.cfg.Project.Forge = config.ForgeGitea
+	h.cfg.Forgejo = config.ForgejoConfig{}
+	h.cfg.Gitea.URL = srv.URL
+	h.cfg.Gitea.TokenEnv = giteaTokenEnv
+
+	path := writeRelayRequest(t, h.relay.pushDir, "a.json", h.goodPush())
+	h.relay.scanOnce(context.Background())
+
+	var resp github.PushBranchResponse
+	readRelayResult(t, path, &resp)
+	if !resp.OK || resp.Branch != "fix-1" {
+		t.Fatalf("resp = %+v, calls = %+v", resp, h.calls)
+	}
+	pushes := h.pushCalls()
+	if len(pushes) != 1 {
+		t.Fatalf("git calls = %+v, want one push", h.calls)
+	}
+	remote := srv.URL + "/acme/widgets.git"
+	if want := []string{"push", remote, "refs/heads/fix-1:refs/heads/fix-1"}; strings.Join(pushes[0].args, " ") != strings.Join(want, " ") {
+		t.Errorf("push args = %v, want %v", pushes[0].args, want)
+	}
+	env := strings.Join(pushes[0].env, "\n")
+	header := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+giteaToken))
+	if !strings.Contains(env, "http."+remote+".extraHeader") || !strings.Contains(env, header) {
+		t.Errorf("push env does not scope the gitea token to the remote:\n%s", env)
+	}
+	if strings.Contains(env, forgePushTestToken) {
+		t.Errorf("the forgejo block's token reached a gitea push:\n%s", env)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{
+		"GET /api/v1/repos/acme/widgets token " + giteaToken,
+		"GET /api/v1/repos/acme/widgets/pulls token " + giteaToken,
+	} {
+		found := false
+		for _, s := range seen {
+			found = found || s == want
+		}
+		if !found {
+			t.Errorf("fake gitea saw %q, want %q", seen, want)
+		}
+	}
 }
 
 func TestForgeRelayPushRefusals(t *testing.T) {

@@ -51,6 +51,10 @@ var errForgeNotOffGitHub = errors.New("forge enumeration: repo is on GitHub")
 // own block's host (CheckForgeTokenHost). It is a variable so tests can
 // substitute a fake.
 var forgeListerForRepo = func(cfg *config.Config, repo string) (forgeLister, error) {
+	return nonGitHubForgeForRepo(cfg, repo)
+}
+
+func nonGitHubForgeForRepo(cfg *config.Config, repo string) (forge.Forge, error) {
 	var kind forge.Kind
 	var gov cruxconfig.TokenSource
 	switch cfg.ForgeKindForRepo(repo) {

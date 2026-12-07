@@ -4097,9 +4097,13 @@ test('a task_assign is remembered by hub, and a rejection while busy is routed t
     assert.strictEqual(sentA.filter(m => m.type === 'task_accepted').length, 0);
 
     sentA.length = 0;
-    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 't2', kind: 'issue', repo: 'foo/bar', number: 2, title: 'y' }), hubs[0]);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 't2', task_gen: 42, kind: 'issue', repo: 'foo/bar', number: 2, title: 'y' }), hubs[0]);
     assert.ok(sentA.some(m => m.type === 'task_failed' && m.reason === 'Already has active task'),
       'busy-rejection went to the hub that just asked, not silently dropped or misrouted to the active-task hub');
+    // hivecommons/hive#22181: the refusal echoes the refused assignment's
+    // generation, or the hub fences it and keeps the issue booked here.
+    assert.ok(sentA.some(m => m.type === 'task_failed' && m.task_id === 't2' && m.task_gen === 42),
+      'busy-rejection must carry the refused assignment\'s task_gen');
     assert.strictEqual(sentB.filter(m => m.type === 'task_failed').length, 0);
   } finally { teardown(relay); }
 });
