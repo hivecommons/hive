@@ -1624,31 +1624,32 @@ contribute-hive backend="" mode="docker": check-version
          && "$RUNTIME" info --format '{{ "{{" }}.SecurityOptions{{ "}}" }}' 2>/dev/null | grep -q 'name=rootless'; then
         DOCKER_ROOTLESS=1
       fi
+      # Contributor image bookkeeping (#21924). The pull replaces the tag, so
+      # the image it pointed at is left untagged in the store on every launch.
+      # Record that ID first, then after a successful pull have the helper
+      # remove the superseded image and sweep only the Hive-owned IDs it
+      # recorded earlier. The removal never forces: an image used by any
+      # container (this agent or another) or referenced by another tag is kept.
+      # Sourcing and bookkeeping failures are ignored — cleanup must never
+      # block or fail a launch.
+      CONTRIBUTOR_IMAGE_OLD_ID=""
+      if source "{{justfile_directory()}}/bin/hive-contributor-image.sh" 2>/dev/null; then
+        CONTRIBUTOR_IMAGE_OLD_ID="$(hive_contributor_image_id "$RUNTIME" "{{hive_image}}")"
+      fi
       if [[ "${HIVE_SKIP_PULL:-}" != "true" ]]; then
         echo "Pulling {{hive_image}} (${RUNTIME})..."
-        # Remember the image this tag points at so the one the pull replaces
-        # can be removed afterwards (#21924). Empty when absent or unreadable.
-        OLD_IMAGE_ID="$("$RUNTIME" image inspect --format '{{ "{{" }}.Id{{ "}}" }}' {{hive_image}} 2>/dev/null || true)"
-        if "$RUNTIME" pull {{hive_image}} 2>/dev/null; then
-          NEW_IMAGE_ID="$("$RUNTIME" image inspect --format '{{ "{{" }}.Id{{ "}}" }}' {{hive_image}} 2>/dev/null || true)"
-          # No -f: rmi refuses an image a container still uses. Cleanup must
-          # never block or fail a launch, so every failure here is ignored.
-          if [[ -n "$OLD_IMAGE_ID" && -n "$NEW_IMAGE_ID" && "$OLD_IMAGE_ID" != "$NEW_IMAGE_ID" ]]; then
-            RMI_OK=1
-            if [[ "$RUNTIME" == "podman" ]]; then
-              # shellcheck source=bin/hive-podman-cleanup.sh disable=SC1091
-              source "{{justfile_directory()}}/bin/hive-podman-cleanup.sh" 2>/dev/null \
-                && hive_podman_cleanup_check "$RUNTIME" rmi "$OLD_IMAGE_ID" >/dev/null 2>&1 || RMI_OK=""
-            fi
-            if [[ -n "$RMI_OK" ]]; then
-              "$RUNTIME" rmi "$OLD_IMAGE_ID" >/dev/null 2>&1 \
-                || echo "Replaced image $OLD_IMAGE_ID still in use; left in place"
-            fi
+        if "$RUNTIME" pull "{{hive_image}}" 2>/dev/null; then
+          if declare -F hive_contributor_image_maintain >/dev/null 2>&1; then
+            hive_contributor_image_maintain "$RUNTIME" "{{hive_image}}" "$CONTRIBUTOR_IMAGE_OLD_ID" || true
           fi
         else
           echo "Pull failed — using local image"
         fi
         echo ""
+      elif declare -F hive_contributor_image_maintain >/dev/null 2>&1; then
+        # No pull: still register the image in use and sweep stale Hive-owned
+        # entries from earlier launches.
+        hive_contributor_image_maintain "$RUNTIME" "{{hive_image}}" "" || true
       fi
       # Mount CLI-specific config directories.
       #
