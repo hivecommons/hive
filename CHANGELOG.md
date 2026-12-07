@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.94.0)
+
+### Added
+
+- Add the `governor.boost` admin MCP write operation and report the timed governor boost in `hive_status` (#21677).
+
+### Fixed
+
+- The contributor lane no longer returns a freshly rebased PR to its author on a stale `needs-rebase` label: when GitHub reads the current head as not conflicting the label is ignored, and while GitHub has not computed it yet the lane waits instead of nudging. A queued fix-pr whose conflict reason no longer holds for the PR's current head is dropped at dispatch instead of being sent to the relay ([#21903](https://github.com/hivecommons/hive/issues/21903)).
+
 ## 2026-12-06 (v6.93.4)
 
 ### Fixed
