@@ -23,6 +23,10 @@ func TestReviewModelsDefaultsAndValidation(t *testing.T) {
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("Validate accepted an invalid review_models fallback")
 	}
+	cfg.Agents["reviewer"] = AgentConfig{Backend: "copilot", ReviewModels: ReviewModelsConfig{Pool: []ReviewModelPoolEntry{{Backend: "copilot", Model: "m", Effort: "hgih"}}}}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate accepted an invalid review_models.pool effort")
+	}
 }
 
 func TestReviewModelsSelect(t *testing.T) {

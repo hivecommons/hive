@@ -413,6 +413,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 				if strings.TrimSpace(entry.Model) == "" {
 					return fmt.Errorf("agent %s: review_models.pool[%d]: model is required", label, i)
 				}
+				if err := validateReviewModelEffort(entry.Backend, entry.Effort); err != nil {
+					return fmt.Errorf("agent %s: review_models.pool[%d]: %w", label, i, err)
+				}
 			}
 		}
 		if err := c.Governor.ValidateLaunchCmdBackend(agent.Backend, agent.LaunchCmd); err != nil {
