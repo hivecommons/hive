@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.100.0)
+
+### Added
+
+- **Per-repo opt-in for sparse checkouts that leave `ignore_paths` out** ([#22190](https://github.com/hivecommons/hive/issues/22190), [#22196](https://github.com/hivecommons/hive/issues/22196)). A new `project.repo_policies[].sparse_checkout_ignore_paths` key (default off) and a pattern builder that turns a repo's ignore paths into non-cone sparse-checkout patterns, re-including `.github/` and root metadata so the checkout matches the ignore list. `ci-maintainer`, test lanes and an unnamed agent will always keep a full checkout. No checkout changes yet, even with the key set: the clone and worktree wiring that reads it lands in follow-up changes.
+- Run-stage worktrees can now leave a repo's `ignore_paths` out of the checkout: when a sandbox kick carries sparse-checkout patterns (the opt-in from [#22190](https://github.com/hivecommons/hive/issues/22190)), its worktree under `runs/` is added with `--no-checkout` and made sparse from inside itself, with `extensions.worktreeConfig` on the shared source clone, so the setting stays in that one worktree and lanes that need the whole tree (ci-maintainer, test lanes) still get a full worktree of the same clone ([#22198](https://github.com/hivecommons/hive/issues/22198)). A failed sparse setup removes the worktree and fails the kick rather than handing the agent a full or empty tree. Kicks without patterns are unchanged.
+
 ## 2026-12-07 (v6.99.0)
 
 ### Added
