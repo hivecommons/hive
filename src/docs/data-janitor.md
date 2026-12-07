@@ -61,6 +61,12 @@ ran once at startup only, because their loop stopped as soon as it was wired.
 They run in dry-run mode too: they predate the janitor and are not part of its
 dry-run contract.
 
+If the session prune logs `keeping sessions without unlink permission`, the
+janitor could read the aged sessions but was not allowed to remove their
+directories. The log names the session tree and its first error. The affected
+sessions count as failed, keep their contents, and are retried on the next
+pass; the janitor does not change ownership or permissions.
+
 The hourly workspace sweep (`HIVE_WORKSPACE_CLEANUP_*`, `pkg/dashboard/workspace_cleanup.go`)
 is separate and unchanged. It removes non-git scratch entries from agent
 workspaces after 2 hours.

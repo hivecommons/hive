@@ -6194,6 +6194,13 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// (mirrors AIAuthor's empty-means-keep), so the hub's every-beat
 				// echo can never blank a locally configured filter.
 				issueFilterMatched := pc.IssueFilter == nil || b.cfg.Project.IssueFilter.Equal(*pc.IssueFilter)
+				// Forge: same empty-means-keep rule. An empty pc.Forge is a
+				// GitHub claim (or a hub not speaking to the field) and never
+				// counts as a mismatch, so a GitHub hive reconciles exactly as
+				// before #22076.
+				forgeMatched := pc.Forge == "" ||
+					(b.cfg.Project.ForgeKind() == pc.Forge &&
+						(pc.ForgejoURL == "" || b.cfg.Forgejo.URL == pc.ForgejoURL))
 				if b.cfg.Project.Org == pc.Org &&
 					sameStringSlice(b.cfg.Project.Repos, pc.Repos) &&
 					b.cfg.Project.PrimaryRepo == pc.PrimaryRepo &&
@@ -6201,6 +6208,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					authorMatched &&
 					apiURLMatched &&
 					issueFilterMatched &&
+					forgeMatched &&
 					vanityMatched {
 					return // already reconciled
 				}
@@ -6232,6 +6240,24 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					b.logger.Info("adopting issue filter from hub heartbeat",
 						"require_labels", pc.IssueFilter.RequireLabels)
 					b.cfg.Project.IssueFilter = *pc.IssueFilter
+				}
+				// Adopt a Forgejo forge delivered with the claim (#22076): a
+				// hub-provisioned Forgejo hive gets its project.forge and
+				// forgejo.forgejo_url here, over the same heartbeat channel that
+				// delivered the org/repos. The two fields move TOGETHER on
+				// purpose: config validation requires forgejo.forgejo_url the
+				// moment project.forge is forgejo, so adopting one without the
+				// other would leave a config that cannot load. An empty pc.Forge
+				// is the hub saying nothing - a GitHub claim never touches these
+				// fields, and a locally configured forge is never overwritten.
+				if pc.Forge == config.ForgeForgejo && pc.ForgejoURL != "" {
+					if b.cfg.Project.Forge != config.ForgeForgejo || b.cfg.Forgejo.URL != pc.ForgejoURL {
+						b.logger.Info("adopting forgejo forge from hub heartbeat",
+							"was_forge", b.cfg.Project.ForgeKind(),
+							"forgejo_url", pc.ForgejoURL)
+						b.cfg.Project.Forge = config.ForgeForgejo
+						b.cfg.Forgejo.URL = pc.ForgejoURL
+					}
 				}
 				// Adopt a GitHub Enterprise API URL when the hub sends one. Empty
 				// means "leave mine alone" — the spoke's own default is already

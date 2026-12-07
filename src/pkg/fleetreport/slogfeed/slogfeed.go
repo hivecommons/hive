@@ -147,6 +147,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+forkSweepFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if sentinelListingTransportDrop(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"sentinel listing transport drop", r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
@@ -860,6 +864,30 @@ func checkRunsTransportDrop(r slog.Record) bool {
 			e := a.Value.String()
 			match = strings.Contains(e, "/check-runs") &&
 				(strings.HasSuffix(e, ": unexpected EOF") || strings.HasSuffix(e, ": EOF") || strings.HasSuffix(e, ": connection reset by peer"))
+			return false
+		}
+		return true
+	})
+	return match
+}
+
+// sentinelListingTransportDrop reports whether r is a sentinel "PR skipped"
+// record whose detail is the per-repo open-PR listing failing because the
+// connection to GitHub dropped mid-response (unexpected EOF, connection
+// reset). The sweep moves on to the next repository and lists this one again
+// next pass, so the blip is a transient GitHub fetch, not an unclassified
+// runtime error (hivecommons/hive#22125). Other skips stay reportable.
+func sentinelListingTransportDrop(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "sentinel sweep: PR skipped" {
+		return false
+	}
+	match := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "detail" {
+			d := a.Value.String()
+			match = strings.Contains(d, "listing open PRs for supersession sweep in ") &&
+				strings.Contains(d, `"https://api.github.com/repos/`) &&
+				(strings.HasSuffix(d, ": unexpected EOF") || strings.HasSuffix(d, ": EOF") || strings.HasSuffix(d, ": connection reset by peer"))
 			return false
 		}
 		return true
