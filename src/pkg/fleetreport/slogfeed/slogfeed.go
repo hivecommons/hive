@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -522,6 +522,31 @@ func trajectoryReviewTimeout(r slog.Record) bool {
 		}
 		text := a.Value.String()
 		timedOut = isTimeoutText(text)
+		return false
+	})
+	return timedOut
+}
+
+// prGateStatusPostFailedMessage is the WARN pkg/prgate logs when a commit
+// status write fails for a reason other than a 403 (src/pkg/prgate/gate.go).
+// Keep the two strings in sync.
+const prGateStatusPostFailedMessage = "pr-gate: status post failed"
+
+// prGateStatusPostTimeout reports whether r is that WARN caused by the GitHub
+// status write timing out. A failed post is not recorded as sent, so the next
+// gate pass writes the same verdict again; a slow GitHub API is transient, not
+// a hive defect (hivecommons/hive#22098). The WARN stays in local logs; other
+// post failures (422 on a stale head, 5xx bodies, auth) stay reportable.
+func prGateStatusPostTimeout(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != prGateStatusPostFailedMessage {
+		return false
+	}
+	timedOut := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "err" && a.Key != "error" {
+			return true
+		}
+		timedOut = isTimeoutText(a.Value.String())
 		return false
 	})
 	return timedOut

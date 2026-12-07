@@ -1954,6 +1954,28 @@ func TestTrajectoryReviewTimeoutStaysInLog(t *testing.T) {
 	}
 }
 
+// #22098: a pr-gate commit status write that times out is retried on the next
+// gate pass; it is not a hive defect.
+func TestPRGateStatusPostTimeoutStaysInLog(t *testing.T) {
+	const msg = "pr-gate: status post failed"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "repo", "o/r", "head", "9c755730ec6c4bbe88180cb80d5bbf2ad3fe23b7",
+			"context", "verify PR contents", "error", errors.New("context deadline exceeded"))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("pr-gate status post timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "repo", "o/r", "head", "abc", "context", "verify PR contents",
+		"error", "POST https://api.github.com/repos/o/r/statuses/abc: 422 No commit found for SHA: abc []")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout pr-gate status post failure must stay reportable, observed %+v", *seen)
+	}
+}
+
 // #19407: an unresolved-conversation refusal of the native enqueue is a normal not-ready state.
 func TestUnresolvedConversationsSkipLogsWithoutFleetReport(t *testing.T) {
 	const refusal = "effect outcome uncertain, reconciliation required: graphql: UNPROCESSABLE: Pull request All comments must be resolved."
