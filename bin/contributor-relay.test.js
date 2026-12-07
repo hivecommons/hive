@@ -7406,9 +7406,45 @@ test('#21253: with prewalk.enabled false, omp reports exactly what it reported b
     });
     relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
     const auth = relay.__sent.find(m => m.type === 'auth_response');
-    assert.deepStrictEqual(Object.keys(auth).filter(k => k.startsWith('prewalk_')), [], 'no prewalk field on the wire');
+    // #21934: no pair on the wire, only the explicit off, so the hub clears
+    // any pair it still remembers.
+    assert.deepStrictEqual(Object.keys(auth).filter(k => k.startsWith('prewalk_')), ['prewalk_state'], 'only the explicit off on the wire');
+    assert.strictEqual(auth.prewalk_state, 'disabled');
     assert.deepStrictEqual(relay.prewalkFields(), {});
-    assert.deepStrictEqual(Object.keys(relay.progressModelFields()).filter(k => k.startsWith('prewalk_')), []);
+    assert.deepStrictEqual(Object.keys(relay.progressModelFields()).filter(k => k.startsWith('prewalk_')), ['prewalk_state']);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21934: omp reports prewalk and advisor on/off explicitly', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK.replace('advisor:\n  enabled: true', 'advisor:\n  enabled: false'), session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.prewalk_state, 'enabled');
+    assert.strictEqual(auth.advisor_state, 'disabled', 'a configured but disabled advisor is reported off, not omitted');
+    assert.strictEqual(auth.advisor_model, undefined);
+    assert.deepStrictEqual(relay.roleStateFields(), { prewalk_state: 'enabled', advisor_state: 'disabled' });
+    assert.strictEqual(relay.progressModelFields().advisor_state, 'disabled');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21934: an observed prewalk handoff is reported even when AGENT_MODEL names the planner', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: 'openai-codex/gpt-6-luna', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'ollama/qwen3.6-35b-a3b-text:64k',
+      'the transcript shows omp switched to the executor; the launch-time planner must not hide it');
+    assert.strictEqual(relay.progressModelFields().model, 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(relay.progressModelFields().prewalk_planner_model, 'openai-codex/gpt-6-luna', 'the planner stays in the pair');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21934: before the handoff, AGENT_MODEL still wins', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: OMP_PREWALK_SESSION.slice(0, 2) });
+  const relay = loadRelay({ backend: 'omp', model: 'openai-codex/gpt-6-luna', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'openai-codex/gpt-6-luna');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 

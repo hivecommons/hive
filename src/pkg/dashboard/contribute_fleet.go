@@ -165,6 +165,15 @@ type FleetClanker struct {
 	PrewalkPlannerEffort  string `json:"prewalk_planner_effort,omitempty"`
 	PrewalkExecutorModel  string `json:"prewalk_executor_model,omitempty"`
 	PrewalkExecutorEffort string `json:"prewalk_executor_effort,omitempty"`
+	// PrewalkState / AdvisorState are "enabled" or "disabled" when the relay
+	// said so explicitly, omitted when unknown (hivecommons/hive#21934), so
+	// Operations can show "advisor off" instead of a stale advisor.
+	// PrewalkPhase is where the CURRENT task is in the prewalk: "planning"
+	// or "executing" (after the handoff). Omitted with no task in hand: the
+	// running model of an idle relay is a selection, not work.
+	PrewalkState string `json:"prewalk_state,omitempty"`
+	PrewalkPhase string `json:"prewalk_phase,omitempty"`
+	AdvisorState string `json:"advisor_state,omitempty"`
 
 	// IdleReason is the machine-readable reason this clanker currently has no work
 	// (#2546): one of the taskUnavailable* reasons last sent to it. Empty when the
@@ -305,6 +314,10 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		}
 		fc.PrewalkPlannerModel, fc.PrewalkPlannerEffort = c.prewalk.PlannerModel, c.prewalk.PlannerEffort
 		fc.PrewalkExecutorModel, fc.PrewalkExecutorEffort = c.prewalk.ExecutorModel, c.prewalk.ExecutorEffort
+		fc.PrewalkState, fc.AdvisorState = c.prewalk.State, c.advisorState
+		if c.currentTask != nil {
+			fc.PrewalkPhase = c.prewalk.Phase
+		}
 		if c.assignedRole != "" && normalizeAgentRole(c.clientRole) != "" && normalizeAgentRole(c.clientRole) != effectiveAssignedAgentRole(c.assignedRole) {
 			if c.assignedRole == "none" {
 				fc.RoleMismatch = fmt.Sprintf("client requested %s; owner assigned general work", c.clientRole)

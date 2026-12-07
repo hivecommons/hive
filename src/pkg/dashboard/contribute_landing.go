@@ -4438,7 +4438,11 @@ document.addEventListener('click',function(e){
 // single-model backend renders exactly as before. Accepts the fleet/activity
 // /runs/profile records alike: they all spell the pair advisor_model /
 // advisor_effort. Escaped here, so callers concatenate it into HTML directly.
+// #21934: a relay that explicitly reported the advisor off reads "advisor
+// off", so a configured but disabled advisor is never shown as active; an
+// unknown state with no model still renders nothing.
 function ccAdvisorLabel(o){
+  if(o&&!o.advisor_model&&o.advisor_state==='disabled')return 'advisor off';
   if(!o||!o.advisor_model)return '';
   return 'advisor '+esc(o.advisor_model)+(o.advisor_effort?(' ('+esc(o.advisor_effort)+')'):'');
 }
@@ -4452,6 +4456,20 @@ function ccPrewalkLabel(o){
   if(!o||!o.prewalk_planner_model||!o.prewalk_executor_model)return '';
   var one=function(m,e){return esc(m)+(e?(' ('+esc(e)+')'):'');};
   return one(o.prewalk_planner_model,o.prewalk_planner_effort)+' &rarr; prewalk &rarr; '+one(o.prewalk_executor_model,o.prewalk_executor_effort);
+}
+// ccPrewalkActiveLabel names the model running NOW for a contributor whose
+// prewalk pair is known (hivecommons/hive#21934), with its own effort and the
+// task's prewalk phase: "planning on <planner> (<effort>)" before the
+// handoff, "executing on <executor> (<effort>)" after it, and "selected
+// <model>" with no task in hand, where the model is a selection, not work.
+// The Operations card shows it beside ccPrewalkLabel, so the handoff moves
+// the running model without hiding the planner. Accepts the fleet record
+// (reasoning_effort) and the activity record (effort) alike.
+function ccPrewalkActiveLabel(o){
+  if(!ccPrewalkLabel(o)||!o.model)return '';
+  var ef=o.reasoning_effort||o.effort;
+  var lead=o.prewalk_phase==='executing'?'executing on ':(o.prewalk_phase==='planning'?'planning on ':'selected ');
+  return lead+esc(o.model)+(ef?(' ('+esc(ef)+')'):'');
 }
 
 // ── Sparklines (#persistent-history) ───────────────────────────────────────────
@@ -5544,7 +5562,11 @@ function renderClankers(list){
     var av=c.github_username?'<img class="clanker-av" src="https://github.com/'+esc(c.github_username)+'.png" alt="">':'<span class="clanker-av"></span>';
     // Trust tier is now surfaced as a compact medallion beside the identity (below),
     // so drop it from the middot sub-line to avoid duplicating the same string.
-    var sub=[c.cli_backend,ccPrewalkLabel(c)?'':c.model].filter(Boolean).map(esc).concat(ccPrewalkLabel(c)?[ccPrewalkLabel(c)]:[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
+    // #21934: with prewalk, the running model (and its phase) and the whole
+    // planner/executor pair are shown side by side: the handoff moves the
+    // former and never hides the planner.
+    var pwLabel=ccPrewalkLabel(c);
+    var sub=[c.cli_backend,pwLabel?'':c.model].filter(Boolean).map(esc).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
     // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
     var tierPill=tierBadge(c.trust_tier,'tier-inline');
     var trustedBadge=c.eligible_for_trusted?'<span class="clanker-status reviewing" title="20+ PR tasks; use the tier dropdown to grant trusted">eligible for trusted</span>':'';
@@ -7288,7 +7310,12 @@ function ccNarrate(e){
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
-    case 'switched model': body=who+' switched to <span class="ref">'+esc(e.model||'another model')+(e.effort?(' ('+esc(e.effort)+')'):'')+'</span>'; loadout=''; break;
+    case 'switched model':
+      // #21934: the one line booked for a prewalk handoff names both roles.
+      if(e.prewalk_phase==='executing'&&ccPrewalkLabel(e)){
+        body=who+' handed off from prewalk planner <span class="ref">'+esc(e.prewalk_planner_model)+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref">'+esc(e.model||e.prewalk_executor_model)+(e.effort?(' ('+esc(e.effort)+')'):'')+'</span>'+(ccAdvisorLabel(e)?(' <span class="ref">+ '+ccAdvisorLabel(e)+'</span>'):'');
+      }else body=who+' switched to <span class="ref">'+esc(e.model||'another model')+(e.effort?(' ('+esc(e.effort)+')'):'')+'</span>';
+      loadout=''; break;
     default: body=who+' '+esc(e.action)+ref;
   }
   return {ic:ic,body:body+loadout,ts:e.timestamp};

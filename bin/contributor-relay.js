@@ -5443,6 +5443,15 @@ let detectedAdvisorEffort = '';
 // omp prewalk's planner and executor (#21253): the model that reads and plans,
 // then the one omp switches to at the first edit. Both '' unless prewalk is on.
 let detectedPrewalk = { plannerModel: '', plannerEffort: '', executorModel: '', executorEffort: '' };
+// The executor model once omp's own transcript shows the prewalk handoff to it
+// (#21934), else ''. It is reported as the running model even when AGENT_MODEL
+// names the planner: the launch-time model must not hide the observed handoff.
+let detectedPrewalkHandoff = '';
+// The explicit on/off state of omp's assisting roles (#21934): 'enabled',
+// 'disabled', or '' when the relay cannot tell. Sent as prewalk_state /
+// advisor_state so the hub can clear a role that was turned off instead of
+// keeping its last-reported model.
+let detectedRoleStates = { prewalk: '', advisor: '' };
 
 // detectRunningModel reads the transcript once and returns the model, or ''.
 // Never throws; never runs at all when AGENT_MODEL is set (explicit intent
@@ -5515,8 +5524,44 @@ function refreshDetectedModel() {
         console.log(`Detected ${BACKEND} prewalk: ${label(pw.plannerModel, pw.plannerEffort)} -> ${label(pw.executorModel, pw.executorEffort)}`);
       }
     }
+    // #21934: the transcript itself shows omp switched to the executor.
+    const handoff = sel.source === 'transcript' && pw.plannerModel && pw.executorModel &&
+      pw.plannerModel !== pw.executorModel && sel.model === pw.executorModel ? sel.model : '';
+    if (handoff && handoff !== detectedPrewalkHandoff) console.log(`Detected ${BACKEND} prewalk handoff to ${handoff}`);
+    detectedPrewalkHandoff = handoff;
+  } else {
+    detectedPrewalkHandoff = '';
   }
+  detectedRoleStates = ompRoleStates();
   return effectiveModel();
+}
+
+// ompRoleStates reads omp's explicit prewalk and advisor switches (#21934).
+// Prewalk is 'enabled' when a pair was detected, 'disabled' when config.yml
+// turns it off or omits it, and '' (unknown) when it is on but the pair could
+// not be resolved. The advisor is 'enabled' when one was detected, 'disabled'
+// only when config.yml sets `advisor.enabled: false`, else ''. Every other
+// backend reports neither.
+function ompRoleStates() {
+  if (BACKEND !== 'omp') return { prewalk: '', advisor: '' };
+  const file = path.join(OMP_AGENT_DIR, 'config.yml');
+  let prewalk = '';
+  if (detectedPrewalk.plannerModel && detectedPrewalk.executorModel) prewalk = 'enabled';
+  else if (fs.existsSync(file) && !parseOmpPrewalkConfig(file).enabled) prewalk = 'disabled';
+  let advisor = '';
+  if (detectedAdvisorModel) advisor = 'enabled';
+  else if (parseOmpConfig(file).advisorEnabled === false) advisor = 'disabled';
+  return { prewalk, advisor };
+}
+
+// roleStateFields returns prewalk_state / advisor_state (#21934) for the auth
+// frame and progress reports, each omitted when unknown, so every backend
+// but omp sends exactly what it sent before.
+function roleStateFields() {
+  const out = {};
+  if (detectedRoleStates.prewalk) out.prewalk_state = detectedRoleStates.prewalk;
+  if (detectedRoleStates.advisor) out.advisor_state = detectedRoleStates.advisor;
+  return out;
 }
 
 // advisorFields returns the optional advisor pair (#7760) for the auth frame
@@ -5547,6 +5592,8 @@ function prewalkFields() {
 // single source of truth for the model actually reported to the hub. A model
 // the entrypoint launch line never passed is not reported (#16222).
 function effectiveModel() {
+  // #21934: an observed prewalk handoff outranks the launch-time model.
+  if (detectedPrewalkHandoff) return detectedPrewalkHandoff;
   if (launchLineDropsModel()) return detectedModel || '';
   return MODEL || detectedModel || '';
 }
@@ -5571,7 +5618,7 @@ function progressModelFields() {
   const model = effectiveModel();
   if (model) out.model = model;
   out.reasoning_effort = reportedReasoningEffort();
-  Object.assign(out, advisorFields(), prewalkFields());
+  Object.assign(out, advisorFields(), prewalkFields(), roleStateFields());
   return out;
 }
 
@@ -11266,6 +11313,8 @@ function handleMessage(data, hub) {
         ...advisorFields(),
         // #21253: omp prewalk's planner and executor, when prewalk is on.
         ...prewalkFields(),
+        // #21934: explicit on/off for prewalk and the advisor, when known.
+        ...roleStateFields(),
         role: AGENT_ROLE,
         // Multi-session-per-account: additive, optional. An older hub ignores
         // this unknown field and treats the relay as a single session.
@@ -12417,6 +12466,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // omp prewalk planner + executor (hivecommons/hive#21253).
     parseOmpPrewalkConfig,
     prewalkFields,
+    roleStateFields,
     SELECTION_DETECTORS,
     OMP_EFFORT_LEVELS,
     getDetectedEffort: () => detectedEffort,
