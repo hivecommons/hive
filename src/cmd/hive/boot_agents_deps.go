@@ -84,7 +84,11 @@ type requestRelays struct {
 	// forgeMerge routes a relayed merge for a repo on GitLab/Gitea through
 	// that forge's merger. nil keeps every repo on the GitHub path.
 	forgeMerge github.ForgeMergeSelector
-	pushBranch github.PushBranchRequestAuthorizer
+	// repoOnGitHub tells the watchers which requests are theirs on a mixed
+	// hive; a request for a repo on another forge is left for the forge
+	// relay (hivecommons/hive#22102). nil serves every request.
+	repoOnGitHub github.RequestRepoOnGitHub
+	pushBranch   github.PushBranchRequestAuthorizer
 	// topic applies a sandboxed kick's spooled topic request to its agent's
 	// bead store (hivecommons/hive#18572). nil refuses topic requests.
 	topic  github.SandboxTopicHandler
@@ -112,6 +116,7 @@ func defaultBootAgentsDeps() bootAgentsDeps {
 			if r.forgeMerge != nil {
 				c.SetForgeMergeSelector(r.forgeMerge)
 			}
+			c.SetRequestRepoOnGitHub(r.repoOnGitHub)
 			// The sandbox spool's issue and topic kinds (#18572, #18573):
 			// the same issue gate the issue relay uses, installed before
 			// any watcher reads it.

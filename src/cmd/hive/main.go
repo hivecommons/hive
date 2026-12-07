@@ -2439,6 +2439,10 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// its forge.Merger after the same merge-eligible binding; GitHub
 			// repos keep the path above unchanged.
 			forgeMerge: forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger),
+			// Mixed hive (#22102): a request for a repo on another forge is
+			// left in place for the forge relay. Read live, so a reload that
+			// stops mixing forges hands every request back to the watchers.
+			repoOnGitHub: requestRepoOnGitHub(func() *config.Config { return b.cfg }),
 			// Push relay (#9771): the same forge-resistance + CanPush ACMM
 			// gate a direct `git push` is governed by, so the relay grants
 			// no privilege — it only changes which process performs the push.

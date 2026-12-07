@@ -355,6 +355,11 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 			slog.String("path", path), slog.String("error", err.Error()))
 		return
 	}
+	// A repo on another forge is the forge relay's (request_repo_forge.go),
+	// unless the forge merge selector already lands it on that forge below.
+	if c.forgeMergeFor(req.Repo) == nil && c.leaveRequestForForge("merge-request", path, req.Repo) {
+		return
+	}
 
 	// AUTHORIZE before merging — same policy as a direct merge would need: the
 	// request's agent must own the file AND be merge-capable at the hive's ACMM

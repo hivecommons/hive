@@ -262,6 +262,20 @@ func (r *forgeRequestRelay) readRequest(path string, into any, writeBad func(str
 	return true
 }
 
+// requestRepoOnGitHub is the GitHub request watchers' per-request repo check
+// (hivecommons/hive#22102). On a mixed hive it is cfg.RepoOnGitHub, so a
+// request for a repo on another forge is left for this relay; on any other
+// hive, or with no config, it admits every repo, as before.
+func requestRepoOnGitHub(cfgFn func() *config.Config) github.RequestRepoOnGitHub {
+	return func(repo string) bool {
+		cfg := cfgFn()
+		if !hiveMixesForges(cfg) {
+			return true
+		}
+		return cfg.RepoOnGitHub(repo)
+	}
+}
+
 // repoRefusal is why repo may not receive agent writes through this relay,
 // or "" when it may.
 func repoRefusal(cfg *config.Config, agent, repo string) string {

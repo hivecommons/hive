@@ -376,6 +376,10 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 			slog.String("path", path), slog.String("error", err.Error()))
 		return
 	}
+	// A repo on another forge is the forge relay's (request_repo_forge.go).
+	if c.leaveRequestForForge("push-branch-request", path, req.Repo) {
+		return
+	}
 
 	// AUTHORIZE before pushing — the same forge-resistance + CanPush ACMM gate
 	// a direct push would need. A nil authorizer fails closed.

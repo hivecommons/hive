@@ -438,6 +438,10 @@ type Client struct {
 	// prOpenModeGate is the per-repo open-PRs gate (repo_policies[].open_prs).
 	// See pr_open_mode_gate.go.
 	prOpenModeGate atomic.Pointer[PROpenModeGate]
+	// requestRepoOnGitHub decides which requests in the shared request dirs
+	// the GitHub request watchers serve on a mixed hive. See
+	// request_repo_forge.go.
+	requestRepoOnGitHub atomic.Pointer[RequestRepoOnGitHub]
 	// agentStartHook is told when an agent's own relay request shows it
 	// working an issue (#10527). See agent_start_hook.go.
 	agentStartHook atomic.Pointer[AgentStartHook]

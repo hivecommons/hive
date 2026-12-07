@@ -487,6 +487,10 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 	// whatever the file says.
 	if src.agent != "" {
 		req.Agent = src.agent
+	} else if c.leaveRequestForForge("issue-request", path, req.Repo) {
+		// A repo on another forge is the forge relay's
+		// (request_repo_forge.go).
+		return
 	}
 	kind := strings.TrimSpace(strings.ToLower(req.Kind))
 	if kind == "" {

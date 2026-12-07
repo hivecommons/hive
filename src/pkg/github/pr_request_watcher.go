@@ -389,6 +389,10 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 			slog.String("path", path), slog.String("error", err.Error()))
 		return
 	}
+	// A repo on another forge is the forge relay's (request_repo_forge.go).
+	if c.leaveRequestForForge("pr-request", path, req.Repo) {
+		return
+	}
 
 	// AUTHORIZE before opening — the watcher must enforce the SAME policy as the
 	// direct `gh pr create` path: the request's agent must own the file (an agent

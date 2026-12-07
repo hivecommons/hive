@@ -1,0 +1,1 @@
+- On a hive whose repos sit on more than one forge, the GitHub request relays no longer take pull request, issue, push, review or merge requests for a repo on another forge; they leave them in place for the forge relay instead of denying or failing them ([#22102](https://github.com/hivecommons/hive/issues/22102)).

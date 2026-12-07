@@ -214,6 +214,10 @@ func TestBootAgentsWith_UsableAppArmsRelaysAfterClientIsConfigured(t *testing.T)
 	if err := f.relays.prOpen("ghost", 0); err == nil {
 		t.Fatal("PR relay authorizer accepted an unknown agent")
 	}
+	// A GitHub-only hive leaves no request for the forge relay (#22102).
+	if f.relays.repoOnGitHub == nil || !f.relays.repoOnGitHub("acme/widgets") {
+		t.Fatal("request relays armed without the per-request repo check, or it refused a GitHub repo")
+	}
 	if sweepClient != b.ghClient || f.sweepMax != 3 || f.sweepLevel != cfg.ACMMLevel {
 		t.Fatalf("self-authored sweep: client ok=%v max=%d level=%v, want the App client, 3, cfg.ACMMLevel", sweepClient == b.ghClient, f.sweepMax, f.sweepLevel)
 	}

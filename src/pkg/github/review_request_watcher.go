@@ -296,6 +296,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	if src.agent != "" {
 		req.Agent = src.agent
 	}
+	// A repo on another forge is the forge relay's, from the drop box and a
+	// sandbox spool's staging alike (request_repo_forge.go).
+	if c.leaveRequestForForge("review-request", path, req.Repo) {
+		return
+	}
 
 	apiEvent, state, okEvent := reviewEventToAPI(req.Event)
 	resolveThread := isResolveThreadEvent(req.Event)
