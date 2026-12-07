@@ -409,7 +409,7 @@ func renderWorkflowApplyRefusal(approver, sourceURL string, refusals []string) s
 
 func (c *Client) postWorkflowApplyReply(ctx context.Context, owner, repo string, number int, key, body string) error {
 	marked := workflowApplyMarkerPrefix + key + " -->\n" + body
-	created, _, err := c.client.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(marked)})
+	created, _, err := c.client.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(marked)}) // writeback:solicited reply to the maintainer's /hive approve of a workflow diff
 	if err != nil {
 		return fmt.Errorf("replying to workflow diff approval on %s/%s#%d: %w", owner, repo, number, err)
 	}
