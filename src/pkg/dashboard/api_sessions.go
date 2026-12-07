@@ -424,8 +424,10 @@ func (s *Server) handleSessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	repo := s.sessionsWorkspaceRepo(rt)
+	// publish (additive) is dashboard.sessions.publish, so the dashboard
+	// offers its Publish action only when the hive would accept it (#22045).
 	jsonResponse(w, map[string]any{"enabled": true, "sessions": views, "vendors": vendors, "limits": s.sessionLimits(),
-		"workspace": map[string]string{"repo": repo, "path": rt.WorkspaceDir(repo)}})
+		"workspace": map[string]string{"repo": repo, "path": rt.WorkspaceDir(repo)}, "publish": s.sessionPublishEnabled()})
 }
 
 // sessionsWorkspaceRepo is the "org/repo" new sessions open in: the

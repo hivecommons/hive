@@ -419,3 +419,29 @@ func TestSessionPublishNoGitHubClientIs503(t *testing.T) {
 		t.Fatalf("publish without a GitHub client = %d %s, want 503", rec.Code, rec.Body.String())
 	}
 }
+
+// TestSessionsListReportsPublish: GET /api/sessions carries
+// dashboard.sessions.publish as "publish", so the dashboard offers its
+// Publish action only when the hive would accept it (#22045).
+func TestSessionsListReportsPublish(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		publish *bool
+		want    bool
+	}{
+		{"unset", nil, false},
+		{"off", publishTestBool(false), false},
+		{"on", publishOn(), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _ := newPublishTestEnv(t, tc.publish)
+			rec := e.do(t, callerRead, "GET", "/api/sessions", nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("list = %d", rec.Code)
+			}
+			if got := decodeSessionJSON(t, rec)["publish"]; got != tc.want {
+				t.Errorf("publish = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
