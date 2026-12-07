@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.466.3)
+
+### Fixed
+
+- Autoscaled scanner replicas can no longer claim the same issue twice. All replicas of a lane now share one `hive/claimed-by-<lane>` label, and a `claim` request records the claim in the hub's atomic ledger **before** it writes any label, stage fact or start marker; the losing replica is denied and backs off instead of leaving a second claim label behind ([#21860](https://github.com/hivecommons/hive/issues/21860)). The claim reconciler and lapsed-claim sweep remove debris from a lost race or a scaled-out replica, and a dead replica's claim still lapses with its marker TTL so the issue can be reclaimed.
+
 ## 2026-12-06 (v5.466.2)
 
 ### Fixed
