@@ -623,18 +623,19 @@ func TestIsPermanentForgeRefusal(t *testing.T) {
 	}
 }
 
-// TestForgeRelayIdlesUnlessForgeOnly is the negative test: on a hive with a
-// GitHub repo the relay touches no request, so the GitHub relays own them.
-func TestForgeRelayIdlesUnlessForgeOnly(t *testing.T) {
+// TestForgeRelayIdlesOnGitHubOnlyHive is the negative test: on a hive with
+// every repo on GitHub the relay touches no request, so the GitHub relays own
+// them. A mixed hive is covered by TestForgeRelayServesLeftRequestsOnMixedHive.
+func TestForgeRelayIdlesOnGitHubOnlyHive(t *testing.T) {
 	h := newRelayHarness(t)
-	h.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "gh-repo", Forge: config.ForgeGitHub}}
+	h.cfg.Project.Forge = config.ForgeGitHub
 	pr := writeRelayRequest(t, h.relay.prDir, "a.json", goodPR())
 	is := writeRelayRequest(t, h.relay.issueDir, "1.json", github.IssueRequest{Repo: "widgets", Title: "t", Agent: "worker"})
 	h.relay.scanOnce(context.Background())
 	assertExists(t, pr, true)
 	assertExists(t, is, true)
 	if len(h.writer.specs)+len(h.writer.issues) != 0 {
-		t.Errorf("relay wrote on a hive with a GitHub repo: %+v", h.writer)
+		t.Errorf("relay wrote on a GitHub-only hive: %+v", h.writer)
 	}
 	h.relay.cfg = func() *config.Config { return nil }
 	h.relay.scanOnce(context.Background())

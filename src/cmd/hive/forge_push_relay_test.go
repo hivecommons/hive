@@ -554,30 +554,36 @@ func TestForgeRelayRejectsReviewAndMergeRequests(t *testing.T) {
 	}
 }
 
-// On a hive with a GitHub repo the GitHub watchers own these queues, so the
-// forge relay leaves them untouched and creates nothing.
-func TestForgeRelayPushQueuesIdleUnlessForgeOnly(t *testing.T) {
+// On a mixed hive the GitHub watchers own the GitHub repos' requests and the
+// queue dirs, so the forge relay leaves those untouched and creates nothing;
+// a push for the forge repo, which the push watcher leaves, is served here.
+func TestForgeRelayPushQueuesOnMixedHive(t *testing.T) {
 	h := newPushHarness(t)
+	h.cfg.Project.Repos = []string{"widgets", "gh-repo"}
 	h.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "gh-repo", Forge: config.ForgeGitHub}}
 	missing := filepath.Join(t.TempDir(), "merge-requests")
 	h.relay.mergeDir = missing
+	ghPush := h.goodPush()
+	ghPush.Repo = "gh-repo"
+	ghPushPath := writeRelayRequest(t, h.relay.pushDir, "gh.json", ghPush)
+	review := writeRelayRequest(t, h.relay.reviewDir, "r.json", github.ReviewRequest{Repo: "gh-repo", Number: 7, Agent: "worker"})
 	push := writeRelayRequest(t, h.relay.pushDir, "a.json", h.goodPush())
-	review := writeRelayRequest(t, h.relay.reviewDir, "r.json", github.ReviewRequest{Repo: "widgets", Number: 7, Agent: "worker"})
 	h.relay.scanOnce(context.Background())
-	assertExists(t, push, true)
+	assertExists(t, ghPushPath, true)
 	assertExists(t, review, true)
 	assertExists(t, missing, false)
-	if len(h.calls) != 0 {
-		t.Fatalf("ran git on a hive with a GitHub repo: %+v", h.calls)
+	if len(h.pushCalls()) != 1 {
+		t.Fatalf("git calls = %+v, want one push, for the forge repo", h.calls)
 	}
+	assertExists(t, push, false)
 
 	// Forge-only: the missing queue is created, so requests can land.
+	h.cfg.Project.Repos = []string{"widgets"}
 	h.cfg.Project.RepoPolicies = nil
 	h.relay.scanOnce(context.Background())
 	if fi, err := os.Stat(missing); err != nil || !fi.IsDir() {
 		t.Fatalf("merge queue not created on a forge-only hive: %v", err)
 	}
-	assertExists(t, push, false)
 }
 
 type fakeRepoForge struct {

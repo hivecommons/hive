@@ -108,11 +108,11 @@ A mixed hive has repositories on GitHub and at least one on GitLab, Gitea or For
 - If the GitHub enumeration itself fails, the cycle keeps its previous snapshot, as on a GitHub hive.
 - CI status and workflow approval enrichment run only on PRs that live on GitHub. A change request on another forge keeps unknown CI and mergeability.
 
-Agent PR and issue requests for a non-GitHub repository in a mixed hive still go to the GitHub relays, and agents still reach their forge through the `gh` CLI wrapper, not through `pkg/forge`. [Why: the agent execution path is GitHub-only](../forge-app-setup.md#why-the-agent-execution-path-is-github-only) explains this.
+In a mixed hive, the GitHub relays leave an agent's pull request, issue, push-branch or review request for a non-GitHub repository in place, and the forge request relay serves it ([#22102](https://github.com/hivecommons/hive/issues/22102)). A merge request for such a repository stays with the GitHub merge relay, which routes it to the forge, and a sandbox spool's requests stay with the GitHub relays. Agents still reach their forge through the `gh` CLI wrapper, not through `pkg/forge`. [Why: the agent execution path is GitHub-only](../forge-app-setup.md#why-the-agent-execution-path-is-github-only) explains this.
 
 ## Agent requests on a forge-only hive
 
-Agents do not write to a forge directly. They drop a request file (`hive-open-pr`, or an issue, comment or label request), and a hive relay makes the write. On a GitHub hive those relays run on the GitHub client. On a forge-only hive, the forge request relay serves the same request directories through `pkg/forge` ([#19670](https://github.com/hivecommons/hive/issues/19670)). The code is `src/cmd/hive/forge_request_relay.go`.
+Agents do not write to a forge directly. They drop a request file (`hive-open-pr`, or an issue, comment or label request), and a hive relay makes the write. On a GitHub hive those relays run on the GitHub client. On a forge-only hive, and for a mixed hive's non-GitHub repositories, the forge request relay serves the same request directories through `pkg/forge` ([#19670](https://github.com/hivecommons/hive/issues/19670)). The code is `src/cmd/hive/forge_request_relay.go`.
 
 - Each request is authorized by the same agent-manager gate as on GitHub. The file's owner must be the agent it names, and the agent must be allowed the write at the hive's ACMM level. With no authorizer, every request is denied.
 - The repository must be in `project.repos`, on a non-GitHub forge, not paused and in the agent's scope.

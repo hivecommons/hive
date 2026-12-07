@@ -295,10 +295,10 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// whatever the file says (hivecommons/hive#14986).
 	if src.agent != "" {
 		req.Agent = src.agent
-	}
-	// A repo on another forge is the forge relay's, from the drop box and a
-	// sandbox spool's staging alike (request_repo_forge.go).
-	if c.leaveRequestForForge("review-request", path, req.Repo) {
+	} else if c.leaveRequestForForge("review-request", path, req.Repo) {
+		// A drop-box request for a repo on another forge is the forge
+		// relay's (request_repo_forge.go). A sandbox spool's stays here:
+		// on a mixed hive the forge relay does not drain the spools.
 		return
 	}
 

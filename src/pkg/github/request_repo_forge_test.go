@@ -149,9 +149,10 @@ func TestRequestRepoOnGitHub_ReviewWatcher(t *testing.T) {
 	}
 }
 
-// A sandbox spool's review request for a forge repo stays staged for the
-// forge relay, which serves the same staging dir.
-func TestRequestRepoOnGitHub_ReviewSandboxSpoolLeftStaged(t *testing.T) {
+// A sandbox spool's review request for a forge repo stays with the review
+// watcher, as before: on a mixed hive the forge relay does not drain the
+// spools, so leaving it would leave it unanswered.
+func TestRequestRepoOnGitHub_ReviewSandboxSpoolStaysWithWatcher(t *testing.T) {
 	reviewed := 0
 	srv := newReviewMockServer(t, &reviewed, nil)
 	defer srv.Close()
@@ -161,17 +162,13 @@ func TestRequestRepoOnGitHub_ReviewSandboxSpoolLeftStaged(t *testing.T) {
 	c.SetRequestRepoOnGitHub(onGitHubUnlessForgeRepo)
 	withReviewDir(t)
 	manifests := withSandboxSpools(t)
-	spool, manifest := newSandboxSpool(t, manifests, "reviewer-spyre", false)
+	spool, _ := newSandboxSpool(t, manifests, "reviewer-spyre", false)
 
 	writeSignedSpoolRequest(t, spool, "r.json", testSpoolKey("reviewer-spyre"), ReviewRequest{Repo: forgeTestRepo, Number: 7, Event: "comment", Body: "card run passed"})
 	c.ProcessReviewRequestsOnce(context.Background())
 
-	if reviewed != 0 || authorized {
-		t.Fatalf("forge repo's spooled review was served (reviews %d, authorized %v)", reviewed, authorized)
-	}
-	staging := strings.TrimSuffix(manifest, ".json") + ".d"
-	if !stagingHasRequest(staging) {
-		t.Fatal("forge repo's spooled review is no longer staged for the forge relay")
+	if !authorized {
+		t.Fatal("forge repo's spooled review was left unserved; the forge relay does not drain spools on a mixed hive")
 	}
 }
 

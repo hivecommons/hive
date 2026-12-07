@@ -15,10 +15,9 @@ import (
 // else, and leaves a request whose repo is not on GitHub exactly as it found
 // it: no result file, no rename, no retry state.
 //
-// Two paths keep today's behaviour. A sandbox spool's issue request stays
-// with the issue watcher, since the forge relay refuses that spool kind; a
-// spool's review request is left like a drop-box one, since the forge relay
-// serves the same staging dir. A merge for a repo that SetForgeMergeSelector
+// Two paths keep today's behaviour. A sandbox spool's issue and review
+// requests stay with their watchers, since on a mixed hive the forge relay
+// does not drain the spools. A merge for a repo that SetForgeMergeSelector
 // routes to its own forge stays with the merge watcher, which already lands
 // it there.
 

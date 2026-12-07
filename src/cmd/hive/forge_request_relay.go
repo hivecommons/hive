@@ -168,7 +168,7 @@ func startForgeRequestRelay(ctx context.Context, r *forgeRequestRelay) <-chan st
 		defer close(done)
 		t := time.NewTicker(forgeRelayPollInterval)
 		defer t.Stop()
-		r.logger.Debug("forge request relay started; idle unless every repo is off GitHub", "pr_dir", r.prDir, "issue_dir", r.issueDir)
+		r.logger.Debug("forge request relay started; idle unless a repo is off GitHub", "pr_dir", r.prDir, "issue_dir", r.issueDir)
 		for {
 			select {
 			case <-ctx.Done():
@@ -186,11 +186,18 @@ func startForgeRequestRelay(ctx context.Context, r *forgeRequestRelay) <-chan st
 
 // scanOnce handles every pending request in every queue once.
 //
-// It does nothing unless every repo is off GitHub, read on each scan, so a
-// reload that puts a repo on GitHub hands the queues back to the GitHub
-// relays instead of this relay refusing their requests.
+// On a forge-only hive it serves every queue. On a mixed hive it serves only
+// the requests the GitHub watchers leave for it (scanMixedOnce). On any other
+// hive it does nothing. The config is read on each scan, so a reload that
+// puts every repo on GitHub hands the queues back to the GitHub relays
+// instead of this relay refusing their requests.
 func (r *forgeRequestRelay) scanOnce(ctx context.Context) {
-	if cfg := r.cfg(); cfg == nil || !cfg.AllReposOffGitHub() {
+	cfg := r.cfg()
+	if hiveMixesForges(cfg) {
+		r.scanMixedOnce(ctx)
+		return
+	}
+	if cfg == nil || !cfg.AllReposOffGitHub() {
 		return
 	}
 	// Pushes first: an agent that drops a push and then a PR for the same
@@ -220,6 +227,58 @@ func (r *forgeRequestRelay) scanOnce(ctx context.Context) {
 	for _, path := range pendingRequestFiles(r.mergeDir) {
 		r.handleMergeRequest(path)
 	}
+}
+
+// scanMixedOnce serves, on a mixed hive, the pr, push-branch, issue and
+// review requests the GitHub watchers leave in place because their repo is on
+// another forge (requestRepoOnGitHub, hivecommons/hive#22102), so each of
+// them is answered. Every other request stays with the GitHub watchers, which
+// also own the queue dirs and their sweeps. Merge requests are not read here:
+// the merge watcher lands every non-GitHub repo's merge through the forge
+// merge selector. The clone and read queues and the sandbox spools stay
+// forge-only.
+func (r *forgeRequestRelay) scanMixedOnce(ctx context.Context) {
+	left := requestRepoOnGitHub(r.cfg)
+	theirs := func(path string) bool { return r.leftForForge(path, left) }
+	for _, path := range pendingRequestFiles(r.pushDir) {
+		if theirs(path) {
+			r.handlePushBranch(ctx, path)
+		}
+	}
+	for _, path := range pendingRequestFiles(r.prDir) {
+		if theirs(path) {
+			r.handlePR(ctx, path)
+		}
+	}
+	for _, path := range pendingRequestFiles(r.issueDir) {
+		if theirs(path) {
+			r.handleIssue(ctx, path)
+		}
+	}
+	for _, path := range pendingRequestFiles(r.reviewDir) {
+		if theirs(path) {
+			r.handleReviewRequest(ctx, path)
+		}
+	}
+}
+
+// leftForForge reports whether the GitHub watchers leave the request at path
+// for this relay: it names a repo and onGitHub says that repo is not on
+// GitHub. A file that cannot be read or decoded stays with the watchers,
+// which quarantine it.
+func (r *forgeRequestRelay) leftForForge(path string, onGitHub github.RequestRepoOnGitHub) bool {
+	data, err := github.ReadRequestFile(path)
+	if err != nil {
+		return false
+	}
+	var req struct {
+		Repo string `json:"repo"`
+	}
+	if json.Unmarshal(data, &req) != nil {
+		return false
+	}
+	repo := strings.TrimSpace(req.Repo)
+	return repo != "" && !onGitHub(repo)
 }
 
 func pendingRequestFiles(dir string) []string {
@@ -264,8 +323,9 @@ func (r *forgeRequestRelay) readRequest(path string, into any, writeBad func(str
 
 // requestRepoOnGitHub is the GitHub request watchers' per-request repo check
 // (hivecommons/hive#22102). On a mixed hive it is cfg.RepoOnGitHub, so a
-// request for a repo on another forge is left for this relay; on any other
-// hive, or with no config, it admits every repo, as before.
+// request for a repo on another forge is left for this relay, which serves
+// it (scanMixedOnce); on any other hive, or with no config, it admits every
+// repo, as before.
 func requestRepoOnGitHub(cfgFn func() *config.Config) github.RequestRepoOnGitHub {
 	return func(repo string) bool {
 		cfg := cfgFn()
