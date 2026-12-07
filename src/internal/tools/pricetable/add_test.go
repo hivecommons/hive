@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/tokens"
 )
 
 // addTable is a miniature pricing.go for --add: two Fable rows, one Haiku
@@ -154,6 +156,13 @@ func TestRunAddWritesRowsAndIsIdempotent(t *testing.T) {
 	}
 	if md, err := os.ReadFile(report); err != nil || !strings.Contains(string(md), "### Added (3)") || !strings.Contains(string(md), "### Held for review (2)") {
 		t.Fatalf("report: err=%v body=%s", err, md)
+	}
+	snap, _ := readSnapshot(t, pricing)
+	if len(snap) != len(tb.Entries) {
+		t.Errorf("snapshot has %d rows, table %d", len(snap), len(tb.Entries))
+	}
+	if want := (tokens.ModelPrice{InputPerMTok: 10, OutputPerMTok: 50, CacheReadPerMTok: 1, CacheWritePerMTok: 12.5}); snap["claude-fable-5-2"] != want {
+		t.Errorf("snapshot claude-fable-5-2 = %+v, want %+v", snap["claude-fable-5-2"], want)
 	}
 
 	// Second run with the same ids: nothing to add, file byte-identical.
