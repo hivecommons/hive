@@ -897,9 +897,9 @@ SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/emersion/go-msgauth
-Version:  v0.7.0
+Version:  v0.7.1
 License:  MIT
-Source:   https://github.com/emersion/go-msgauth/blob/v0.7.0/LICENSE
+Source:   https://github.com/emersion/go-msgauth/blob/v0.7.1/LICENSE
 
 MIT License
 
