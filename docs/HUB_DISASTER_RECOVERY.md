@@ -96,12 +96,15 @@ ask which layer set any given field.
 #### `hive.yaml.runtime` is the boot input since #2392
 
 On any hive running an image with #2392, the entrypoint boots from a non-empty
-`hive.yaml.runtime` on every normal boot (`src/deploy/entrypoint.sh:836-847`),
-whatever its `copy-config` variant. A variant-C init container still copies the
-seed first, but the entrypoint then copies the runtime config over it. The file
-is written after the first-boot merge (`entrypoint.sh:989-992`) and by every
-`Config.Save()`. (`entrypoint.sh:152-161` is the UID isolation pass, not a
-restore path.)
+`hive.yaml.runtime` on every normal boot, whatever its `copy-config` variant:
+in `src/deploy/entrypoint.sh`, the "Kubernetes mode: the PVC runtime config is
+the boot input" block picks the file with `hive_runtime_config_read` and copies
+it over the config path. A variant-C init container still copies the seed
+first, but the entrypoint then copies the runtime config over it. The file is
+written after the first-boot overlay merge (the
+`cp "$HIVE_CONFIG_PATH" "$HIVE_CONFIG_RUNTIME"` that follows it in the same
+block) and by every `Config.Save()`. (`hive_run_uid_isolation_migration` is the
+UID isolation pass, not a restore path.)
 
 A restore that brings back `hive.yaml.dashboard` but leaves a stale
 `hive.yaml.runtime` on the PVC boots the stale file — restore both (the backup
