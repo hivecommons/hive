@@ -97,6 +97,8 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // fjHiveAgent is the one agent the lane's tools run as.
@@ -151,7 +153,11 @@ func fjHiveEnvInt(t *testing.T, name string) int {
 }
 
 func TestForgejoHiveLane(t *testing.T) {
+	previous := stagelabels.StatePath
+	stagelabels.StatePath = filepath.Join(t.TempDir(), stagelabels.StateFile)
+	t.Cleanup(func() { stagelabels.StatePath = previous })
 	lane := startForgejoHiveLane(t)
+	t.Run("issue-stage", lane.issueStage)
 	t.Run("clone-private", lane.clonePrivate)
 	t.Run("read-relay", lane.readRelay)
 	t.Run("kick-tools-live", lane.kickToolsLive)
@@ -166,6 +172,37 @@ func TestForgejoHiveLane(t *testing.T) {
 	t.Run("catalog-contract", lane.catalogContract)
 	// Last: it protects the default branch while it runs.
 	t.Run("contributor-identities", lane.contributorIdentities)
+}
+
+func (l *fjHiveLane) issueStage(t *testing.T) {
+	ctx := t.Context()
+	cfg := &config.Config{}
+	cfg.Project.Org, cfg.Project.Repos, cfg.Project.Forge = l.owner, []string{l.name}, config.ForgeForgejo
+	cfg.Forgejo.URL, cfg.Forgejo.TokenEnv = l.url, config.DefaultForgejoTokenEnv
+	level := writeback.DefaultMinLevel
+	cfg.ACMMLevel = &level
+	t.Setenv("HIVE_WRITEBACK_STATE_PATH", filepath.Join(t.TempDir(), "writeback.json"))
+	b := &boot{cfg: cfg, logger: l.logger}
+	b.writebackGate()
+	stage := stagelabels.Actionable.Label()
+	if before := l.labels(t, l.issue); slices.Contains(before, stage) {
+		t.Fatalf("seed issue already carries %q", stage)
+	}
+	f, err := nonGitHubForgeForRepo(cfg, l.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddLabels(ctx, l.repo, l.issue, []string{writeback.DefaultOptInLabel}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := enumerateActionableForCycle(ctx, cfg, nil, l.logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncForgeIssueStages(ctx, cfg, nil, result, l.logger)
+	if got := stagelabels.StageLabels(l.labels(t, l.issue)); !slices.Equal(got, []string{stage}) {
+		t.Fatalf("issue #%d on Forgejo has stages %v, want only %q", l.issue, got, stage)
+	}
 }
 
 // startForgejoHiveLane builds the spoke's forge relay on a Forgejo-only

@@ -103,6 +103,7 @@ type gtUser struct {
 
 // gtLabel is the label shape returned inline on issues and pull requests.
 type gtLabel struct {
+	ID   int64  `json:"id"`
 	Name string `json:"name"`
 }
 

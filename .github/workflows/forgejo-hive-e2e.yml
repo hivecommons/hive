@@ -20,6 +20,8 @@
 #     agent tools from bin/ (hive-clone, hive-gh, hive-open-issue,
 #     hive-review, hive-push-branch).
 # Scenarios:
+#   issue-stage      the governor reconciles an opted-in issue to exactly one
+#                    actionable stage label through the Forgejo adapter.
 #   clone-private    hive-clone returns a bundle and the clone checks out the
 #                    default branch; an anonymous clone of the repo fails.
 #   read-relay       hive-gh pr view / pr checks / pr reviews / pr comments
@@ -79,6 +81,9 @@ on:
       - 'src/cmd/hive/forge_*relay*.go'
       - 'src/cmd/hive/forge_remote*.go'
       - 'src/cmd/hive/forge_enumerate*.go'
+      - 'src/cmd/hive/forge_issue_stages*.go'
+      - 'src/cmd/hive/stage_engine.go'
+      - 'src/pkg/github/stage_writer.go'
       - 'src/cmd/hive/forgejo_sweeps*.go'
       - 'src/cmd/hive/forge_contributor_identity*.go'
       - 'src/pkg/config/forgejo_*.go'

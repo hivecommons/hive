@@ -2,12 +2,14 @@ package github
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
 
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // StageLabelerSelector maps a stage write's Ref to the stagelabels.Labeler
@@ -36,7 +38,41 @@ type stageWriter struct {
 	// because SetStageLabelerFor can install one while writes are in
 	// flight (a config reload re-installs it).
 	labelerFor atomic.Pointer[StageLabelerSelector]
-	locks      sync.Map // Ref.Key() → *sync.Mutex
+	// forgeLabeler resolves the labeler for explicitly sourced (non-GitHub)
+	// refs the selector does not cover; installed by StageWriterWithForges.
+	forgeLabeler atomic.Pointer[forgeStageResolver]
+	locks        sync.Map // Ref.Key() → *sync.Mutex
+}
+
+type forgeStageResolver func(stageengine.Ref) (stagelabels.Labeler, error)
+
+// Enforce reads before either mutation and skips even the read on a settled
+// item. Resolve credentials and build the adapter only when that read is due.
+type forgeStageIO struct {
+	stagelabels.Labeler
+	ref     stageengine.Ref
+	resolve forgeStageResolver
+}
+
+func (l *forgeStageIO) Labels(ctx context.Context, owner, repo string, number int) ([]string, error) {
+	writer, err := l.resolve(l.ref)
+	if err != nil {
+		return nil, err
+	}
+	l.Labeler = writer
+	return writer.Labels(ctx, owner, repo, number)
+}
+
+// StageWriterWithForges extends the client's existing writer to explicitly
+// sourced refs. With no client it builds a forge-only writer instead.
+func (c *Client) StageWriterWithForges(labeler func(stageengine.Ref) (stagelabels.Labeler, error)) stageengine.StageWriter {
+	w := &stageWriter{}
+	if c != nil {
+		w = c.StageWriter().(*stageWriter)
+	}
+	selectLabeler := forgeStageResolver(labeler)
+	w.forgeLabeler.Store(&selectLabeler)
+	return w
 }
 
 // Apply implements stageengine.StageWriter.
@@ -53,6 +89,10 @@ func (w *stageWriter) Apply(ctx context.Context, ref stageengine.Ref, hint []str
 	mu.Lock()
 	defer mu.Unlock()
 	out, err := stagelabels.Enforce(ctx, l, ref.Kind, ref.Owner, ref.Repo, ref.Number, hint, want)
+	if !ref.IsDefaultSource() && errors.Is(err, writeback.ErrSuppressed) {
+		out.Suppressed = true
+		return out, nil
+	}
 	if s, ok := l.(suppressedLabeler); ok && s.Suppressed() {
 		// The write-back gate kept the labels off a contributor PR: the
 		// stage is tracked internally (the reconciler's Store recorded it
@@ -64,15 +104,26 @@ func (w *stageWriter) Apply(ctx context.Context, ref stageengine.Ref, hint []str
 }
 
 // labeler resolves the labeler one write on ref is enforced through: the
-// installed selector's answer when it has one, else a fresh GitHub
-// stageLabeler over this client. A selector that answers nil keeps the
-// GitHub path, so a hive that installs one only for its non-GitHub repos
-// leaves those repos' writes byte-for-byte unchanged.
+// installed selector's answer when it has one; else, for an explicitly
+// sourced ref, the StageWriterWithForges resolver (nil if none is
+// installed, so the write fails closed rather than reaching GitHub); else
+// a fresh GitHub stageLabeler over this client. A selector that answers
+// nil keeps the GitHub path for a GitHub ref, so a hive that installs one
+// only for its non-GitHub repos leaves its GitHub repos' writes
+// byte-for-byte unchanged.
 func (w *stageWriter) labeler(ref stageengine.Ref) stagelabels.Labeler {
 	if sel := w.labelerFor.Load(); sel != nil {
 		if l := (*sel)(ref); l != nil {
 			return l
 		}
+	}
+	if !ref.IsDefaultSource() {
+		// An explicitly sourced ref never falls back to GitHub: without a
+		// forge resolver it fails closed.
+		if res := w.forgeLabeler.Load(); res != nil && *res != nil {
+			return &forgeStageIO{ref: ref, resolve: *res}
+		}
+		return nil
 	}
 	if w.c == nil || w.c.client == nil {
 		return nil
