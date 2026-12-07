@@ -1,1 +1,0 @@
-- `/hive approve` (comment or dashboard) on a parked issue that carries a fenced workflow diff now sends one `repository_dispatch` (`hive.workflow-apply.v1`) to the managed repo's workflow applier, after a scope guard that refuses anything outside `.github/workflows/`; each dispatch or refusal is logged and answered on the issue once (#22016, #22018).
