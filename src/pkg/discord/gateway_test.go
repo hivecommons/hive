@@ -154,3 +154,158 @@ func TestAskRESTCalls(t *testing.T) {
 		t.Fatalf("calls:\n%s", calls)
 	}
 }
+
+// scriptedGateway says hello with helloD, waits for identify, then runs
+// script on the connection.
+func scriptedGateway(t *testing.T, helloD any, script func(*websocket.Conn)) {
+	t.Helper()
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.WriteJSON(map[string]any{"op": gatewayOpHello, "d": helloD})
+		var id struct {
+			Op int `json:"op"`
+		}
+		if conn.ReadJSON(&id) != nil || id.Op != gatewayOpIdentify {
+			return
+		}
+		script(conn)
+	}))
+	t.Cleanup(srv.Close)
+	prev := gatewayURL
+	gatewayURL = "ws" + strings.TrimPrefix(srv.URL, "http")
+	t.Cleanup(func() { gatewayURL = prev })
+}
+
+func TestGatewaySessionOps(t *testing.T) {
+	t.Run("bad hello", func(t *testing.T) {
+		scriptedGateway(t, map[string]any{"heartbeat_interval": 0}, func(*websocket.Conn) {})
+		err := gatewaySession(context.Background(), "tok", IntentGuilds, func(GatewayEvent) {})
+		if err == nil || !strings.Contains(err.Error(), "hello") {
+			t.Fatalf("want hello error, got %v", err)
+		}
+	})
+	t.Run("heartbeat request then reconnect", func(t *testing.T) {
+		beat := make(chan map[string]any, 1)
+		scriptedGateway(t, map[string]any{"heartbeat_interval": 60000}, func(c *websocket.Conn) {
+			_ = c.WriteJSON(map[string]any{"op": gatewayOpDispatch, "s": 7, "t": "READY", "d": map[string]any{}})
+			_ = c.WriteJSON(map[string]any{"op": gatewayOpHeartbeat})
+			var hb map[string]any
+			if c.ReadJSON(&hb) == nil {
+				beat <- hb
+			}
+			_ = c.WriteJSON(map[string]any{"op": gatewayOpHeartbeatACK})
+			_ = c.WriteJSON(map[string]any{"op": gatewayOpReconnect})
+			_, _, _ = c.ReadMessage()
+		})
+		err := gatewaySession(context.Background(), "tok", IntentGuilds, func(GatewayEvent) {})
+		if err == nil || !strings.Contains(err.Error(), "reconnect") {
+			t.Fatalf("want reconnect error, got %v", err)
+		}
+		hb := <-beat
+		if hb["op"] != float64(gatewayOpHeartbeat) || hb["d"] != float64(7) {
+			t.Fatalf("heartbeat %v", hb)
+		}
+	})
+	t.Run("invalid session", func(t *testing.T) {
+		scriptedGateway(t, map[string]any{"heartbeat_interval": 60000}, func(c *websocket.Conn) {
+			_ = c.WriteJSON(map[string]any{"op": gatewayOpInvalidSession, "d": false})
+			_, _, _ = c.ReadMessage()
+		})
+		err := gatewaySession(context.Background(), "tok", IntentGuilds, func(GatewayEvent) {})
+		if err == nil || !strings.Contains(err.Error(), "invalidated") {
+			t.Fatalf("want invalid session error, got %v", err)
+		}
+	})
+	t.Run("missed ack drops the connection", func(t *testing.T) {
+		scriptedGateway(t, map[string]any{"heartbeat_interval": 20}, func(c *websocket.Conn) {
+			_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+			for {
+				if _, _, err := c.ReadMessage(); err != nil {
+					return
+				}
+			}
+		})
+		done := make(chan error, 1)
+		go func() { done <- gatewaySession(context.Background(), "tok", IntentGuilds, func(GatewayEvent) {}) }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("want an error after a missed ACK")
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatal("zombie connection not dropped")
+		}
+	})
+	t.Run("dial failure", func(t *testing.T) {
+		prev := gatewayURL
+		gatewayURL = "ws://127.0.0.1:1/"
+		defer func() { gatewayURL = prev }()
+		if err := gatewaySession(context.Background(), "tok", IntentGuilds, func(GatewayEvent) {}); err == nil || !strings.Contains(err.Error(), "dial") {
+			t.Fatalf("want dial error, got %v", err)
+		}
+	})
+}
+
+func TestRunGatewayRejectsEmptyTokenAndReconnects(t *testing.T) {
+	if err := RunGateway(context.Background(), "", IntentGuilds, func(GatewayEvent) {}, nil); err == nil {
+		t.Fatal("empty token accepted")
+	}
+	if got := (&GatewayFatalError{Code: 4004}).Error(); !strings.Contains(got, "4004") {
+		t.Fatalf("error text %q", got)
+	}
+	// A non-fatal close reconnects after the backoff; cancel during the wait.
+	identified := make(chan map[string]any, 8)
+	fakeGateway(t, websocket.CloseGoingAway, identified)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- RunGateway(ctx, "tok", IntentGuilds, func(GatewayEvent) {}, nil) }()
+	<-identified
+	<-identified
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("cancelled gateway returned %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("gateway did not stop on cancel")
+	}
+}
+
+func TestAskRESTValidationAndErrors(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v10/users/@me" {
+			_, _ = w.Write([]byte(`{"id":"bot1"}`))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer ts.Close()
+	b := newTestBot(ts, "")
+	if _, err := b.ReplyTo("", "m", "x"); err == nil {
+		t.Fatal("reply without channel accepted")
+	}
+	if err := b.AddReaction("c", "m", ""); err == nil {
+		t.Fatal("reaction without emoji accepted")
+	}
+	if err := b.PinMessage("c", " "); err == nil {
+		t.Fatal("pin without message accepted")
+	}
+	if _, err := b.ChannelRoot(""); err == nil {
+		t.Fatal("root without channel accepted")
+	}
+	if _, err := b.ReplyTo("c", "m", "x"); err == nil {
+		t.Fatal("reply 403 not reported")
+	}
+	if _, err := b.ChannelRoot("c"); err == nil {
+		t.Fatal("root 403 not reported")
+	}
+	if id, err := b.SelfID(); err != nil || id != "bot1" {
+		t.Fatalf("self id %q %v", id, err)
+	}
+}
