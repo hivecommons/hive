@@ -1,0 +1,1 @@
+- The sentinel's `sensitive_path` rule now reads `package.json` and `.github/workflows/*` changes hunk by hunk: a scripts-only `package.json` edit (no lifecycle hook, no remote fetch) or a workflow edit confined to job logic no longer raises a hold, while dependency, permission, secret, trigger, action, runner and egress changes, and anything ambiguous, still do.
