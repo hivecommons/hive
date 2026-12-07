@@ -8,6 +8,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // SetHeadApproved installs the swarm verdict lookup the executed-decision
@@ -44,6 +45,7 @@ func (c *Client) SetHeadApproved(fn func(repo string, number int, head string) b
 //     check-suite creation time for the head, never the client-set commit
 //     date; a head with no check suite fails closed), or the new head is not
 //     approved;
+//   - the write-back gate refuses the removal;
 //   - any read fails.
 func (c *Client) clearExecutedDecisionNeedsHuman(ctx context.Context, repo string, pr *gh.PullRequest, labels []string) []string {
 	if c == nil || pr == nil || HasHoldLabel(labels) || !hasExactLabel(labels, issueNeedsHumanLabel) || strings.TrimSpace(c.appBotLogin) == "" {
@@ -84,7 +86,11 @@ func (c *Client) clearExecutedDecisionNeedsHuman(ctx context.Context, repo strin
 	if otherReason(repoRef, number) {
 		return labels
 	}
-	if err := c.RemoveLabel(ctx, repoRef, number, issueNeedsHumanLabel); err != nil {
+	// Write-back gate: lifting the park is an unsolicited write on the PR.
+	if d := c.WritebackAllowed(repoRef, c.sentinelWritebackItem(pr), writeback.KindNeedsDecisionComment, "remove "+issueNeedsHumanLabel+": blocking decision executed on new head"); !d.Allowed {
+		return labels
+	}
+	if err := c.RemoveLabel(ctx, repoRef, number, issueNeedsHumanLabel); err != nil { // writeback:gated
 		return labels
 	}
 	return removeIssueLabel(labels, issueNeedsHumanLabel)
