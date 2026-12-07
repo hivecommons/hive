@@ -83,6 +83,13 @@ type SandboxKickSpec struct {
 	// artifacts are collected. Failed workspaces are left for the workspace
 	// sweep, which keeps them for the configured debugging TTL.
 	TeardownOnSuccess bool
+	// SparseCheckout are the non-cone sparse-checkout patterns that leave the
+	// repo's ignore_paths out of the kick's checkout (hivecommons/hive#22190).
+	// Empty, the default and what lanes needing the full tree (ci-maintainer,
+	// test lanes) get, is a full checkout. A run-stage worktree applies them
+	// to itself only, so other lanes' worktrees of the shared source clone
+	// stay full (hivecommons/hive#22198).
+	SparseCheckout []string
 	// VenvCacheDir is the shared, content-addressed venv cache root. Empty
 	// disables the shared cache for this kick (the runtime cannot mount it).
 	VenvCacheDir string

@@ -49,8 +49,8 @@ func (r *runStageRunner) Run(_ context.Context, dir string, _ []string, name str
 			return []byte("fatal: couldn't find remote ref"), r.fetchErr
 		}
 		return []byte("ok\n"), nil
-	case strings.HasPrefix(joined, "worktree add --detach "):
-		path := effective[3]
+	case strings.HasPrefix(joined, "worktree add "):
+		path := effective[len(effective)-2]
 		if err := os.MkdirAll(path, 0o770); err != nil {
 			return nil, err
 		}
@@ -239,5 +239,60 @@ func TestPrepareWorkspaceRunStageHonoursWorktreeCap(t *testing.T) {
 	_, _, err := exec.prepareWorkspace(context.Background(), &spec2)
 	if err == nil || !strings.Contains(err.Error(), "max_worktrees cap 1 reached") {
 		t.Fatalf("err = %v, want the worktree cap refusal", err)
+	}
+}
+
+// TestPrepareWorkspaceRunStageSparseOnlyForOptedInLane pins
+// hivecommons/hive#22198: a kick carrying sparse-checkout patterns (an
+// opted-in repo) gets a worktree made sparse from inside itself, with
+// extensions.worktreeConfig on the shared source so the setting stays in that
+// worktree; a kick without them (an excluded lane such as ci-maintainer) gets
+// the plain full worktree and no sparse-checkout call at all.
+func TestPrepareWorkspaceRunStageSparseOnlyForOptedInLane(t *testing.T) {
+	root := t.TempDir()
+	runner := &runStageRunner{symbolicRef: "main"}
+	exec := newRunStageExecutor(runner)
+	source := filepath.Join(root, "_repos", "kubestellar", "hive")
+
+	sparse := runStageSpec(root)
+	sparse.SparseCheckout = []string{"/*", "!docs/"}
+	sparsePath, _, err := exec.prepareWorkspace(context.Background(), &sparse)
+	if err != nil {
+		t.Fatalf("prepareWorkspace (opted-in lane): %v", err)
+	}
+	full := runStageSpec(root)
+	full.Agent, full.Stage = "ci-maintainer", "ci"
+	fullPath, _, err := exec.prepareWorkspace(context.Background(), &full)
+	if err != nil {
+		t.Fatalf("prepareWorkspace (excluded lane): %v", err)
+	}
+
+	ran := func(dir, args string) int {
+		n := 0
+		for _, c := range runner.calls {
+			if c.dir == dir && c.args == args {
+				n++
+			}
+		}
+		return n
+	}
+	for _, want := range []struct{ dir, args string }{
+		{source, "config extensions.worktreeConfig true"},
+		{source, "worktree add --no-checkout --detach " + sparsePath + " FETCH_HEAD"},
+		{sparsePath, "sparse-checkout set --no-cone -- /* !docs/"},
+		{sparsePath, "checkout --detach HEAD"},
+		{source, "worktree add --detach " + fullPath + " FETCH_HEAD"},
+	} {
+		if n := ran(want.dir, want.args); n != 1 {
+			t.Fatalf("%q in %s ran %d times, want 1; commands: %v", want.args, want.dir, n, runner.commands())
+		}
+	}
+	for _, c := range runner.calls {
+		if c.dir == fullPath && (strings.HasPrefix(c.args, "sparse-checkout") || strings.HasPrefix(c.args, "checkout")) {
+			t.Fatalf("excluded lane's worktree ran %q; it must stay a full checkout", c.args)
+		}
+	}
+	if n := runner.count("sparse-checkout "); n != 1 {
+		t.Fatalf("sparse-checkout ran %d times across both kicks, want 1 (opted-in lane only); commands: %v", n, runner.commands())
 	}
 }
