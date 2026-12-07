@@ -3274,6 +3274,17 @@ type LabelsConfig struct {
 	// priority/important-soon); an explicit empty list turns the ordering
 	// off. It does not admit issues to tier 0 on its own.
 	PriorityOrder []string `yaml:"priority_order,omitempty"`
+	// Priority maps issue labels to the normalised priority scale (urgent,
+	// high, medium, low, none; bead priority 0-4), in order
+	// (hivecommons/hive#22231). Every listed label admits a human-filed
+	// issue to tier 0; inside tier 0 issues rank by their highest mapped
+	// priority, list order breaking ties, and `none` admits without
+	// ranking. Absent seeds the mapping from HIVE_ACTIONABLE_PRIORITY_LABELS
+	// and PriorityOrder, so today's order is kept; set, it wins over both
+	// and boot warns once if either is also set. An explicit empty list
+	// turns the ordering off, as `priority_order: []` does. See
+	// ValidatePriority for the rules.
+	Priority []LabelPriority `yaml:"priority,omitempty"`
 }
 
 // Default hive gate label names (hivecommons/hive#18468); they match

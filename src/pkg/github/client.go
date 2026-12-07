@@ -5613,7 +5613,7 @@ func (b RepoPRBreakdown) Total() int {
 	return b.Actionable + b.Hold + b.Draft + b.Filtered + b.Other
 }
 
-const actionablePriorityLabelsEnv = "HIVE_ACTIONABLE_PRIORITY_LABELS"
+const actionablePriorityLabelsEnv = config.ActionablePriorityLabelsEnv
 
 var defaultActionablePriorityLabels = []string{
 	"triage/accepted",
@@ -5629,8 +5629,20 @@ var defaultActionablePriorityLabels = []string{
 
 // ActionablePriorityLabels returns the labels that boost human-filed work to
 // the very front of kick issue lists. Operators can replace the defaults with a
-// comma-separated HIVE_ACTIONABLE_PRIORITY_LABELS value.
+// comma-separated HIVE_ACTIONABLE_PRIORITY_LABELS value; a non-empty
+// governor.labels.priority replaces both (hivecommons/hive#22231).
 func ActionablePriorityLabels() []string {
+	if entries, set := configuredLabelPriorities(); set && len(entries) > 0 {
+		labels := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			labels = append(labels, entry.Label)
+		}
+		return labels
+	}
+	return legacyActionablePriorityLabels()
+}
+
+func legacyActionablePriorityLabels() []string {
 	raw := strings.TrimSpace(os.Getenv(actionablePriorityLabelsEnv))
 	if raw == "" {
 		return append([]string(nil), defaultActionablePriorityLabels...)
@@ -5686,13 +5698,170 @@ func SetActionablePriorityOrder(labels []string) {
 }
 
 // ActionablePriorityOrder returns the effective priority order, highest first.
+// A set governor.labels.priority wins over governor.labels.priority_order: its
+// ranked labels (all but `none`), highest priority first, list order breaking
+// ties (hivecommons/hive#22231).
 func ActionablePriorityOrder() []string {
+	if entries, set := configuredLabelPriorities(); set {
+		return labelPriorityOrder(entries)
+	}
+	return legacyActionablePriorityOrder()
+}
+
+func legacyActionablePriorityOrder() []string {
 	actionablePriorityOrder.RLock()
 	defer actionablePriorityOrder.RUnlock()
 	if !actionablePriorityOrder.set {
 		return append([]string(nil), DefaultActionablePriorityOrder...)
 	}
 	return append([]string(nil), actionablePriorityOrder.labels...)
+}
+
+// labelPriorities holds governor.labels.priority (hivecommons/hive#22231).
+// Unset keeps the legacy sources (HIVE_ACTIONABLE_PRIORITY_LABELS and
+// governor.labels.priority_order) in charge.
+var labelPriorities = struct {
+	sync.RWMutex
+	entries []config.LabelPriority
+	set     bool
+}{}
+
+// SetLabelPriorities installs governor.labels.priority, process-wide like
+// SetActionablePriorityOrder. nil restores the legacy sources; an explicit
+// empty list turns the ordering off and leaves tier-0 membership to
+// HIVE_ACTIONABLE_PRIORITY_LABELS. Labels and priorities are trimmed,
+// priorities lower-cased; entries with a blank label or an unknown priority
+// are dropped (config validation rejects them at boot).
+func SetLabelPriorities(entries []config.LabelPriority) {
+	labelPriorities.Lock()
+	defer labelPriorities.Unlock()
+	if entries == nil {
+		labelPriorities.entries = nil
+		labelPriorities.set = false
+		return
+	}
+	labelPriorities.entries = cleanLabelPriorities(entries)
+	labelPriorities.set = true
+}
+
+func configuredLabelPriorities() ([]config.LabelPriority, bool) {
+	labelPriorities.RLock()
+	defer labelPriorities.RUnlock()
+	if !labelPriorities.set {
+		return nil, false
+	}
+	return append([]config.LabelPriority(nil), labelPriorities.entries...), true
+}
+
+func cleanLabelPriorities(entries []config.LabelPriority) []config.LabelPriority {
+	cleaned := make([]config.LabelPriority, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		label := strings.TrimSpace(entry.Label)
+		priority := strings.ToLower(strings.TrimSpace(entry.Priority))
+		key := strings.ToLower(label)
+		if _, dup := seen[key]; dup || label == "" {
+			continue
+		}
+		if _, ok := config.LabelPriorityLevel(priority); !ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		cleaned = append(cleaned, config.LabelPriority{Label: label, Priority: priority})
+	}
+	return cleaned
+}
+
+// labelPriorityOrder returns the labels that rank inside tier 0, highest
+// priority first, list order breaking ties. `none` labels are left out:
+// they admit an issue to tier 0 without ranking it.
+func labelPriorityOrder(entries []config.LabelPriority) []string {
+	ranked := make([]config.LabelPriority, 0, len(entries))
+	for _, entry := range entries {
+		if level, ok := config.LabelPriorityLevel(entry.Priority); ok && level < labelPriorityNoneLevel {
+			ranked = append(ranked, entry)
+		}
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		left, _ := config.LabelPriorityLevel(ranked[i].Priority)
+		right, _ := config.LabelPriorityLevel(ranked[j].Priority)
+		return left < right
+	})
+	order := make([]string, 0, len(ranked))
+	for _, entry := range ranked {
+		order = append(order, entry.Label)
+	}
+	return order
+}
+
+// labelPriorityNoneLevel is the bead priority of `none`.
+const labelPriorityNoneLevel = 4
+
+// seedLabelPriorityLevels maps a priority_order position to a priority:
+// the first label is urgent, the second high, the third medium and the rest
+// low, so the seeded mapping ranks in the same order.
+var seedLabelPriorityLevels = []string{
+	config.LabelPriorityUrgent,
+	config.LabelPriorityHigh,
+	config.LabelPriorityMedium,
+}
+
+// SeedLabelPriorities builds the governor.labels.priority equivalent of the
+// legacy settings: tier0 is the HIVE_ACTIONABLE_PRIORITY_LABELS membership and
+// order the governor.labels.priority_order ranking. Ranked tier-0 labels come
+// first by position (urgent, high, medium, then low), the other tier-0 labels
+// follow as `none`. An order label outside tier0 is left out, because it
+// never admitted an issue to tier 0 on its own.
+func SeedLabelPriorities(tier0, order []string) []config.LabelPriority {
+	members := makeLabelSet(tier0)
+	out := make([]config.LabelPriority, 0, len(tier0))
+	seen := make(map[string]struct{}, len(tier0))
+	add := func(label, priority string) {
+		label = strings.TrimSpace(label)
+		key := strings.ToLower(label)
+		if _, dup := seen[key]; dup || label == "" {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, config.LabelPriority{Label: label, Priority: priority})
+	}
+	rank := 0
+	for _, label := range order {
+		if _, ok := members[strings.ToLower(strings.TrimSpace(label))]; !ok {
+			continue
+		}
+		priority := config.LabelPriorityLow
+		if rank < len(seedLabelPriorityLevels) {
+			priority = seedLabelPriorityLevels[rank]
+		}
+		before := len(out)
+		add(label, priority)
+		if len(out) > before {
+			rank++
+		}
+	}
+	for _, label := range tier0 {
+		add(label, config.LabelPriorityNone)
+	}
+	return out
+}
+
+// DefaultLabelPriorities is the default governor.labels.priority: today's
+// tier-0 labels and order (priority/critical-urgent urgent,
+// priority/important-soon high, the other default tier-0 labels none).
+func DefaultLabelPriorities() []config.LabelPriority {
+	return SeedLabelPriorities(defaultActionablePriorityLabels, DefaultActionablePriorityOrder)
+}
+
+// EffectiveLabelPriorities returns the label priority mapping in force: the
+// configured governor.labels.priority, or the mapping seeded from
+// HIVE_ACTIONABLE_PRIORITY_LABELS and governor.labels.priority_order when it
+// is absent.
+func EffectiveLabelPriorities() []config.LabelPriority {
+	if entries, set := configuredLabelPriorities(); set {
+		return entries
+	}
+	return SeedLabelPriorities(legacyActionablePriorityLabels(), legacyActionablePriorityOrder())
 }
 
 // ActionableIssuePriorityLabel returns the priority_order label that ranks

@@ -583,6 +583,18 @@ governor:
     # priority_order:                   # Rank human-filed actionable issues by these labels, highest first, then oldest first (#21461); [] = off
     #   - priority/critical-urgent
     #   - priority/important-soon
+    # priority:                         # Label -> priority (urgent|high|medium|low|none = bead 0-4), in order (#22231); wins over priority_order and
+    #                                   # HIVE_ACTIONABLE_PRIORITY_LABELS (boot warns if those are also set); absent = seeded from them; [] = ordering off.
+    #                                   # Every label admits a human-filed issue to tier 0; `none` admits without ranking. No hold/do-not-merge labels, no duplicates.
+    #   - {label: priority/critical-urgent, priority: urgent}
+    #   - {label: priority/important-soon, priority: high}
+    #   - {label: triage/accepted, priority: none}
+    #   - {label: ai-fix-requested, priority: none}
+    #   - {label: approved-direction, priority: none}
+    #   - {label: kind/bug, priority: none}
+    #   - {label: bug, priority: none}
+    #   - {label: help wanted, priority: none}
+    #   - {label: good first issue, priority: none}
     stage:                              # Hive-owned stage/NN-* pipeline labels (docs/labels-and-control-signals.md)
       enabled: true                     # One stage label per open issue/PR, plus author/* and the stage/stalled marker
       # stalled:                        # stage/stalled = "no activity"; never applied while the item waits on the hive (#12534)

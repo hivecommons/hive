@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -127,6 +128,14 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	}
 	if err := c.Governor.Labels.Stage.Engine.Validate(); err != nil {
 		return err
+	}
+	if err := c.Governor.Labels.ValidatePriority(); err != nil {
+		return err
+	}
+	// hivecommons/hive#22231: governor.labels.priority wins over the legacy
+	// sources; say so once instead of silently ignoring them.
+	if w := c.Governor.Labels.PriorityPrecedenceWarning(strings.TrimSpace(os.Getenv(ActionablePriorityLabelsEnv)) != ""); w != "" {
+		log.Printf("WARNING: %s", w)
 	}
 	if err := c.Publication.Validate(); err != nil {
 		return err

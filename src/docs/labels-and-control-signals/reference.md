@@ -1005,13 +1005,29 @@ A child the issue-request relay itself linked as a GitHub sub-issue inherits ack
 
 Human-filed issues with these labels go to tier 0 in kick lists. Inside tier 0, issues are ordered by `governor.labels.priority_order` (default `priority/critical-urgent`, then `priority/important-soon`; an explicit `[]` turns it off), then oldest first. The kick line names the label that ranked an issue, for example `[human, priority/critical-urgent]` (#21461).
 
+`governor.labels.priority` (#22231) puts both settings in one ordered list of `{label, priority}`, where `priority` is `urgent`, `high`, `medium`, `low` or `none` (bead priority 0 to 4, the same scale as Jira priority and GitHub Projects priority fields). Every listed label admits a human-filed issue to tier 0. Inside tier 0 an issue ranks by its highest mapped priority, list order breaks ties, and `none` admits without ranking. The default reproduces today's behaviour: `priority/critical-urgent` is `urgent`, `priority/important-soon` is `high`, and the other labels above are `none`. Boot rejects a blank label, a duplicate label, a label containing `hold` or `do-not-merge`, and an unknown priority.
+
+- **Absent:** the mapping is seeded from `HIVE_ACTIONABLE_PRIORITY_LABELS` and `governor.labels.priority_order`, which keep working unchanged.
+- **Set:** it wins over both, and boot logs one warning naming the legacy setting it ignores.
+- **Empty list (`priority: []`):** turns the ordering off, like `priority_order: []`; tier-0 membership then still comes from `HIVE_ACTIONABLE_PRIORITY_LABELS`.
+
+```yaml
+governor:
+  labels:
+    priority:
+      - {label: P0, priority: urgent}
+      - {label: priority/critical-urgent, priority: urgent}
+      - {label: P1, priority: high}
+      - {label: bug, priority: none}
+```
+
 **Who applies it:** Human/Hive.
 
 **Checked by:** Ranking. **When:** Ranking.
 
 **Release or override.** Remove label
 
-**Configuration and implementation.** `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0) (`src/pkg/github/client.go:4665-4698`)
+**Configuration and implementation.** `governor.labels.priority` (tier 0 membership and order), or when it is absent `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0) (`src/pkg/github/client.go:4665-4698`)
 
 ### Retired names and compatibility signals
 
