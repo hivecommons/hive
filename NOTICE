@@ -607,9 +607,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/charmbracelet/bubbletea
-Version:  v1.3.10
+Version:  v1.3.11
 License:  MIT
-Source:   https://github.com/charmbracelet/bubbletea/blob/v1.3.10/LICENSE
+Source:   https://github.com/charmbracelet/bubbletea/blob/v1.3.11/LICENSE
 
 MIT License
 
@@ -897,9 +897,9 @@ SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/emersion/go-msgauth
-Version:  v0.7.0
+Version:  v0.7.1
 License:  MIT
-Source:   https://github.com/emersion/go-msgauth/blob/v0.7.0/LICENSE
+Source:   https://github.com/emersion/go-msgauth/blob/v0.7.1/LICENSE
 
 MIT License
 
@@ -1438,9 +1438,9 @@ Source:   https://github.com/go-logr/stdr/blob/v1.2.2/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/golang-jwt/jwt/v5
-Version:  v5.3.1
+Version:  v5.4.0
 License:  MIT
-Source:   https://github.com/golang-jwt/jwt/blob/v5.3.1/LICENSE
+Source:   https://github.com/golang-jwt/jwt/blob/v5.4.0/LICENSE
 
 Copyright (c) 2012 Dave Grijalva
 Copyright (c) 2021 golang-jwt maintainers
@@ -1831,9 +1831,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/graph-gophers/graphql-go
-Version:  v1.11.1
+Version:  v1.11.2
 License:  BSD-2-Clause
-Source:   https://github.com/graph-gophers/graphql-go/blob/v1.11.1/LICENSE
+Source:   https://github.com/graph-gophers/graphql-go/blob/v1.11.2/LICENSE
 
 Copyright (c) 2016 Richard Musiol. All rights reserved.
 
