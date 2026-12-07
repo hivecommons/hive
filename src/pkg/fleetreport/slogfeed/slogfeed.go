@@ -139,6 +139,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"stage labels github dns", r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if unparkListingGitHubDNSFailure(r, h.attrs) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"unpark listing github dns", r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	if contributorFetchTimeout(r) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+contributorFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
 		return
@@ -936,6 +940,25 @@ func stageLabelGitHubDNSFailure(r slog.Record, bound []slog.Attr) bool {
 	default:
 		return false
 	}
+	return githubDNSServerMisbehaving(r, bound)
+}
+
+// unparkListingGitHubDNSFailure classifies resolver SERVFAIL while the un-park
+// sweep lists one repository's open issues. The sweep continues with the next
+// repository and retries this one next pass, so a DNS blip is a transient
+// GitHub fetch, not an unclassified runtime error (hivecommons/hive#22042).
+// Any other listing failure stays reportable.
+func unparkListingGitHubDNSFailure(r slog.Record, bound []slog.Attr) bool {
+	if strings.TrimSpace(r.Message) != "unpark sweep: listing open issues failed, continuing with the next repository" {
+		return false
+	}
+	return githubDNSServerMisbehaving(r, bound)
+}
+
+// githubDNSServerMisbehaving reports whether the record's error attribute is a
+// GitHub REST GET that failed because the resolver answered SERVFAIL for
+// api.github.com ("server misbehaving"). Other DNS failures do not match.
+func githubDNSServerMisbehaving(r slog.Record, bound []slog.Attr) bool {
 	check := func(a slog.Attr) bool {
 		if a.Key != "error" {
 			return false
