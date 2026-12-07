@@ -86,6 +86,8 @@ This reference replaces the former nine-column table with one headed entry per c
 
 Any label containing a configured hold substring is held; held issues/PRs leave agent kicks, PR merge lanes, and the task-list sweep. Held red PRs still route back to their owning agent for CI repair, with instructions not to remove the hold.
 
+**Dashboard:** open the issue or PR's **⋯** menu and choose **Hold** (and **Release hold** to lift it). The file-level equivalent is the built-in hold label list; a dashboard hold adds the label itself.
+
 **Who applies it:** A person. The hive never applies `hold` itself ([#18468](https://github.com/hivecommons/hive/issues/18468)): a `hold` means "do not merge / do not act", and the hive never implements, decomposes, relays or merges a held item, and never removes the label. When one of the hive's own gates needs a person it applies [`ready-for-review` or `decision-needed`](#ready-for-review-decision-needed) instead. Builds before #18468 applied literal `hold` from the level gate, #5117, reporter trust, holdguard, owner-only delegated decisions and SHA-hold; the boot migration swaps those (see below).
 
 **Checked by:** GitHub enumeration, auto-merge sweeps, task-list sweep. **When:** Enumeration and sweeps.
@@ -779,6 +781,8 @@ On by default (`good_first_issue.enabled: false` opts out), hive applies both la
 
 Below L6 this resolves off for every repo; at L6, PRs can still be opened, reviewed and held when the per-repo switch is off, but Hive refuses every merge path for that repo. Existing `hold` / `hive-pause/<hive-id>` labels stay put because the disabled repo is skipped before hold release or merge.
 
+**Dashboard:** the repository card's **auto-merge** switch on **Projects**, or **Settings → Repos**. The file-level equivalent is `project.repo_policies[].auto_merge` in `hive.yaml`.
+
 **Who applies it:** Operator/dashboard.
 
 **Checked by:** `hive-merge` relay, App self-authored auto-merge sweep, proxy. **When:** Merge relay request, self-merge sweep tick, proxy direct merge attempt.
@@ -807,11 +811,13 @@ Permanently exempt; exact match is case-insensitive but prefix matching follows 
 
 Same exempt behavior as `do-not-merge`; wins over required-label admission. Defaults include `nightly-tests`, `LFX`, `meta-tracker`, `auto-qa-tuning-report`, `adopters`, `changes-requested`, `waiting-on-author`.
 
+**Dashboard:** **Settings → Labels → Exempt labels (deny-list)**, then add the label to the list. For issues that must stay human-only, add `human-only` (or `needs-human`) there and apply it to the issue. The file-level equivalent is the `governor.labels.exempt` list in `hive.yaml`.
+
 **Who applies it:** Operator/dashboard.
 
 **Checked by:** Exempt filter. **When:** Enumeration/sweeps.
 
-**Release or override.** Remove label or config entry
+**Release or override.** Remove the label from the item, or remove it from the list on **Settings → Labels → Exempt labels (deny-list)** / `governor.labels.exempt`.
 
 **Configuration and implementation.** `governor.labels.exempt` (`src/pkg/config/config.go:3388-3396`, `src/pkg/config/config.go:5800-5808`)
 
