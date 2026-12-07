@@ -522,6 +522,13 @@ func (f *gitLabForge) doAcceptMerge(ctx context.Context, endpoint string, payloa
 
 // doWrite issues a POST/PUT with a JSON body and discards a successful response.
 func (f *gitLabForge) doWrite(ctx context.Context, method, endpoint string, payload any) error {
+	return f.doWriteJSON(ctx, method, endpoint, payload, nil)
+}
+
+// doWriteJSON is doWrite that decodes a successful response body into out; a
+// nil out discards it. The create seams read the created item's number and
+// URL back through it (gitlab_create.go, #22081).
+func (f *gitLabForge) doWriteJSON(ctx context.Context, method, endpoint string, payload, out any) error {
 	buf, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("encoding request: %w", err)
@@ -543,9 +550,18 @@ func (f *gitLabForge) doWrite(ctx context.Context, method, endpoint string, payl
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	data, _ := io.ReadAll(resp.Body)
+	data, readErr := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("gitlab API %s returned status %d: %s", endpoint, resp.StatusCode, truncate(string(data), 200))
+	}
+	if readErr != nil {
+		return fmt.Errorf("reading body from %s: %w", endpoint, readErr)
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("decoding response: %w", err)
 	}
 	return nil
 }

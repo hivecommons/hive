@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,11 +122,19 @@ type relayHarness struct {
 
 func newRelayHarness(t *testing.T) *relayHarness {
 	t.Helper()
-	cfg := forgejoOnlyConfig("https://fj.example")
-	h := &relayHarness{writer: &fakeRelayWriter{}, cfg: cfg}
+	h := newRelayHarnessWithConfig(t, forgejoOnlyConfig("https://fj.example"))
 	prev := forgeRelayWriterForRepo
 	t.Cleanup(func() { forgeRelayWriterForRepo = prev })
 	forgeRelayWriterForRepo = func(*config.Config, string) (forgeRelayWriter, error) { return h.writer, nil }
+	return h
+}
+
+// newRelayHarnessWithConfig builds the relay harness on cfg without
+// substituting the writer, so a test can drive the real adapter a repo's
+// forge builds (the GitLab create seams, #22081).
+func newRelayHarnessWithConfig(t *testing.T, cfg *config.Config) *relayHarness {
+	t.Helper()
+	h := &relayHarness{writer: &fakeRelayWriter{}, cfg: cfg}
 
 	uid := os.Getuid()
 	ownerOnly := func(agent string, fileUID int) error {
@@ -620,11 +630,146 @@ func TestForgeRelayWriterForRepo(t *testing.T) {
 		t.Fatalf("forgejo writer: %v, %v", w, err)
 	}
 	cfg.Project.Forge = config.ForgeGitLab
-	if _, err := forgeRelayWriterForRepo(cfg, "widgets"); err == nil || !strings.Contains(err.Error(), "cannot create") {
-		t.Errorf("gitlab writer: err = %v, want a refusal (no create seams)", err)
+	cfg.GitLab.URL = "https://gl.example"
+	cfg.GitLab.TokenEnv = gitlabTestTokenEnv
+	t.Setenv(gitlabTestTokenEnv, "gl-token")
+	if w, err := forgeRelayWriterForRepo(cfg, "widgets"); err != nil || w == nil {
+		t.Errorf("gitlab writer: %v, %v; the create seams are in (#22081)", w, err)
 	}
 	if _, err := forgeRelayWriterForRepo(&config.Config{}, "widgets"); !errors.Is(err, errForgeNotOffGitHub) {
 		t.Errorf("github writer: err = %v, want errForgeNotOffGitHub", err)
+	}
+}
+
+// gitlabTestTokenEnv names the env var the GitLab relay tests read their
+// token from, like forgejoTestTokenEnv for the Forgejo ones.
+const gitlabTestTokenEnv = "HIVE_TEST_GITLAB_RELAY_TOKEN"
+
+// gitlabOnlyConfig is forgejoOnlyConfig's GitLab counterpart.
+func gitlabOnlyConfig(url string) *config.Config {
+	cfg := &config.Config{}
+	cfg.HiveID = "test-hive"
+	cfg.Project.Org = "acme"
+	cfg.Project.Forge = config.ForgeGitLab
+	cfg.Project.Repos = []string{"widgets"}
+	cfg.GitLab.URL = url
+	cfg.GitLab.TokenEnv = gitlabTestTokenEnv
+	return cfg
+}
+
+// fakeGitLabRelayAPI is the slice of the GitLab REST API the relay's four
+// served kinds touch, driven through the real gitLabForge adapter (the
+// writer is not substituted, unlike newRelayHarness).
+type fakeGitLabRelayAPI struct {
+	mu     sync.Mutex
+	bodies map[string][]map[string]any
+}
+
+func (f *fakeGitLabRelayAPI) record(r *http.Request) {
+	data, _ := io.ReadAll(r.Body)
+	var m map[string]any
+	_ = json.Unmarshal(data, &m)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := r.Method + " " + r.URL.EscapedPath()
+	f.bodies[key] = append(f.bodies[key], m)
+}
+
+func (f *fakeGitLabRelayAPI) calls(key string) []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bodies[key]
+}
+
+func (f *fakeGitLabRelayAPI) server(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("PRIVATE-TOKEN"); got != "gl-token" {
+			t.Errorf("%s %s: PRIVATE-TOKEN = %q", r.Method, r.URL.Path, got)
+		}
+		f.record(r)
+		const repo = "/api/v4/projects/acme%2Fwidgets"
+		switch {
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == repo:
+			_, _ = w.Write([]byte(`{"path_with_namespace": "acme/widgets", "path": "widgets", "default_branch": "main"}`))
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == repo+"/merge_requests":
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost && r.URL.EscapedPath() == repo+"/issues":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"iid": 7, "web_url": "https://gl.example/acme/widgets/-/issues/7"}`))
+		case r.Method == http.MethodPost && r.URL.EscapedPath() == repo+"/issues/3/notes":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id": 1}`))
+		case r.Method == http.MethodPut && r.URL.EscapedPath() == repo+"/issues/3":
+			_, _ = w.Write([]byte(`{"iid": 3}`))
+		case r.Method == http.MethodPut && r.URL.EscapedPath() == repo+"/issues/7":
+			_, _ = w.Write([]byte(`{"iid": 7}`))
+		case r.Method == http.MethodPost && r.URL.EscapedPath() == repo+"/merge_requests":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"iid": 42, "web_url": "https://gl.example/acme/widgets/-/merge_requests/42"}`))
+		case r.Method == http.MethodPut && r.URL.EscapedPath() == repo+"/merge_requests/42":
+			_, _ = w.Write([]byte(`{"iid": 42}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.EscapedPath())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// On a GitLab-only hive the relay serves the four kinds through the GitLab
+// adapter's create seams (#22081): before them, its writer assert refused
+// every request, a comment or label included.
+func TestForgeRelayServesGitLab(t *testing.T) {
+	t.Setenv(gitlabTestTokenEnv, "gl-token")
+	fake := &fakeGitLabRelayAPI{bodies: map[string][]map[string]any{}}
+	h := newRelayHarnessWithConfig(t, gitlabOnlyConfig(fake.server(t).URL))
+
+	pr := writeRelayRequest(t, h.relay.prDir, "pr.json", goodPR())
+	create := writeRelayRequest(t, h.relay.issueDir, "issue.json", github.IssueRequest{Repo: "widgets", Title: "Broken widget rendering", Body: "Widgets disappear after the page reloads.", Labels: []string{"kind/bug"}, Agent: "worker"})
+	comment := writeRelayRequest(t, h.relay.issueDir, "comment.json", github.IssueRequest{Kind: "comment", Repo: "widgets", Number: 3, Body: "hi", Agent: "worker"})
+	label := writeRelayRequest(t, h.relay.issueDir, "label.json", github.IssueRequest{Kind: "label", Repo: "widgets", Number: 3, Labels: []string{"kind/bug"}, Agent: "worker"})
+	h.relay.scanOnce(context.Background())
+
+	var prResp github.PRResponse
+	readRelayResult(t, pr, &prResp)
+	if !prResp.OK || prResp.Number != 42 || prResp.AlreadyExisted {
+		t.Errorf("PR resp = %+v", prResp)
+	}
+	var resp github.IssueResponse
+	readRelayResult(t, create, &resp)
+	if !resp.OK || resp.Number != 7 || resp.URL != "https://gl.example/acme/widgets/-/issues/7" {
+		t.Errorf("create resp = %+v", resp)
+	}
+	readRelayResult(t, comment, &resp)
+	if !resp.OK {
+		t.Errorf("comment resp = %+v", resp)
+	}
+	readRelayResult(t, label, &resp)
+	if !resp.OK {
+		t.Errorf("label resp = %+v", resp)
+	}
+	for _, p := range []string{pr, create, comment, label} {
+		assertExists(t, p, false)
+	}
+	// The writes landed on the GitLab API the relay was pointed at.
+	if creates := fake.calls("POST /api/v4/projects/acme%2Fwidgets/issues"); len(creates) != 1 || creates[0]["title"] != "Broken widget rendering" {
+		t.Errorf("issue creates = %v", creates)
+	}
+	if labels := fake.calls("PUT /api/v4/projects/acme%2Fwidgets/issues/7"); len(labels) != 1 {
+		t.Errorf("issue label calls = %v", labels)
+	}
+	if notes := fake.calls("POST /api/v4/projects/acme%2Fwidgets/issues/3/notes"); len(notes) != 1 || notes[0]["body"] != "hi" {
+		t.Errorf("comment bodies = %v", notes)
+	}
+	if mrs := fake.calls("POST /api/v4/projects/acme%2Fwidgets/merge_requests"); len(mrs) != 1 || mrs[0]["source_branch"] != "fix-1" {
+		t.Errorf("merge request creates = %v", mrs)
+	}
+	// The PR's review gate label went to the merge request tree, not the
+	// same-numbered issue.
+	if labels := fake.calls("PUT /api/v4/projects/acme%2Fwidgets/merge_requests/42"); len(labels) != 1 {
+		t.Errorf("merge request label calls = %v", labels)
 	}
 }
 
