@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.96.0)
+
+### Added
+
+- Contributor run stats, Most effective models, PRs by model, its PR drill-down and the matching admin MCP reads now split runs and PRs by run configuration (solo, prewalk, advisor, prewalk+advisor, or legacy/unknown), each counted once and labelled with a readable line such as `omp | executor: X (high) | prewalk: Y (max) | advisor: off`; the existing per-model rows stay as an explicitly labelled `model_only` rollup (#21933).
+
 ## 2026-12-07 (v6.95.0)
 
 ### Added
