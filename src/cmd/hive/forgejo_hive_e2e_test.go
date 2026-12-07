@@ -560,6 +560,12 @@ type fjHiveKickTool struct {
 // not a command an agent runs.
 var fjHiveKickCommands = regexp.MustCompile("`(hive-[a-z-]+ [^`]+)`")
 
+// fjHiveKickNotServed are commands the kick names only to tell agents they
+// are not served on a forge-only hive, so they have no live row.
+var fjHiveKickNotServed = map[string]bool{
+	"hive-review --resolve-thread": true,
+}
+
 // fjHiveUnsupported reports an answer that says the tool is not served.
 func fjHiveUnsupported(msg string) bool {
 	m := strings.ToLower(msg)
@@ -874,7 +880,7 @@ func (l *fjHiveLane) kickToolsLive(t *testing.T) {
 		}
 	}
 	for _, m := range fjHiveKickCommands.FindAllStringSubmatch(kick, -1) {
-		if !rows[m[1]] {
+		if !rows[m[1]] && !fjHiveKickNotServed[m[1]] {
 			t.Errorf("the Forgejo kick names `%s`, which has no live row here; add one that drives it on the running relay", m[1])
 		}
 	}
@@ -1022,12 +1028,18 @@ func (l *fjHiveLane) pushRelay(t *testing.T) {
 		// Put the checkout's main back where Forgejo has it, whatever the
 		// relay did.
 		t.Cleanup(func() { l.git(t, l.checkout, "checkout", "-q", "-B", "main", l.mainSHA) })
+		// kick-tools-live's hive-merge row lands a pull request on main, so
+		// compare against main as Forgejo has it now, not the seeded head.
+		before, code := l.forgeBranch(t, "main")
+		if code != http.StatusOK {
+			t.Fatalf("read of main on Forgejo: HTTP %d", code)
+		}
 		out := l.pushBranch(t, "main")
 		if out.OK || out.Settled != ".rejected" || !strings.Contains(out.Error, "default branch") {
 			t.Errorf("push of the default branch: ok=%v settled=%q error=%s, want rejected as the default branch", out.OK, out.Settled, out.Error)
 		}
-		if got, code := l.forgeBranch(t, "main"); code != http.StatusOK || got != l.mainSHA {
-			t.Errorf("Forgejo has main at %q (HTTP %d) after a refused push, want it unchanged at %s", got, code, l.mainSHA)
+		if got, code := l.forgeBranch(t, "main"); code != http.StatusOK || got != before {
+			t.Errorf("Forgejo has main at %q (HTTP %d) after a refused push, want it unchanged at %s", got, code, before)
 		}
 	})
 }
