@@ -120,11 +120,12 @@ func TestGitLabWebhookWakeSelection(t *testing.T) {
 
 	*wakes = nil
 	foreign := []byte(`{"object_kind":"push","project":{"path_with_namespace":"other/thing"}}`)
-	if rec := postForgeWebhook(s, gitlabWebhookPath, hdr, foreign); rec.Code != http.StatusOK {
-		t.Fatalf("foreign repo: status = %d", rec.Code)
+	foreignRec := postForgeWebhook(s, gitlabWebhookPath, hdr, foreign)
+	if foreignRec.Code != http.StatusOK {
+		t.Fatalf("foreign repo: status = %d", foreignRec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "unknown repository") {
-		t.Fatalf("foreign repo response = %s", rec.Body.String())
+	if !strings.Contains(foreignRec.Body.String(), "unknown repository") {
+		t.Fatalf("foreign repo response = %s", foreignRec.Body.String())
 	}
 
 	member := []byte(`{"object_kind":"member","project":{"path_with_namespace":"team/app"}}`)

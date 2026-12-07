@@ -4414,10 +4414,10 @@ const (
 	DefaultGitLabTokenEnv = "GITLAB_TOKEN"
 	// DefaultGitLabOAuthSecretEnv is the default env var name for the GitLab
 	// OAuth application's client secret.
-	DefaultGitLabOAuthSecretEnv = "GITLAB_OAUTH_CLIENT_SECRET"
+	DefaultGitLabOAuthSecretEnv = "GITLAB_OAUTH_CLIENT_SECRET" // #nosec G101 -- the env var name, not a credential.
 	// DefaultGitLabWebhookSecretEnv is the default env var name for the
 	// GitLab webhook secret.
-	DefaultGitLabWebhookSecretEnv = "GITLAB_WEBHOOK_SECRET"
+	DefaultGitLabWebhookSecretEnv = "GITLAB_WEBHOOK_SECRET" // #nosec G101 -- the env var name, not a credential.
 )
 
 // InstanceURL returns the configured GitLab instance root, defaulting to
@@ -4492,10 +4492,10 @@ const (
 	DefaultGiteaTokenEnv = "GITEA_TOKEN"
 	// DefaultGiteaOAuthSecretEnv is the default env var name for the Gitea
 	// OAuth application's client secret.
-	DefaultGiteaOAuthSecretEnv = "GITEA_OAUTH_CLIENT_SECRET"
+	DefaultGiteaOAuthSecretEnv = "GITEA_OAUTH_CLIENT_SECRET" // #nosec G101 -- the env var name, not a credential.
 	// DefaultGiteaWebhookSecretEnv is the default env var name for the Gitea
 	// webhook secret.
-	DefaultGiteaWebhookSecretEnv = "GITEA_WEBHOOK_SECRET"
+	DefaultGiteaWebhookSecretEnv = "GITEA_WEBHOOK_SECRET" // #nosec G101 -- the env var name, not a credential.
 )
 
 // InstanceURL returns the configured Gitea instance root. Unlike GitLab there is
