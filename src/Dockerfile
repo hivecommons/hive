@@ -233,7 +233,7 @@ FROM ${BASE_REGISTRY}/node:26-slim@sha256:0d1e33586362bb9e608c4e751e7a9e7edb55c9
 # when setpriv is unavailable or the bounding set lacks NET_ADMIN.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git ca-certificates bash curl bzip2 gosu util-linux iptables inotify-tools libevent-core-2.1-7 \
-    gcc libc6-dev \
+    procps gcc libc6-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # --- Layer 1b: CA trust bundle refresh ---
@@ -1102,6 +1102,11 @@ RUN for b in agy claude muse; do \
       printf '#!/bin/sh\numask 007\nexec /usr/local/bin/%s.real "$@"\n' "$b" > "/usr/local/bin/$b"; \
       chmod 755 "/usr/local/bin/$b"; \
     done
+
+# Test runners such as Stryker use this ps query to find child processes.
+RUN ps -o pid --no-headers --ppid "$$" >/dev/null \
+ && pgrep --version \
+ && pkill --version
 
 ENTRYPOINT ["entrypoint.sh"]
 CMD ["--config", "/etc/hive/hive.yaml"]
