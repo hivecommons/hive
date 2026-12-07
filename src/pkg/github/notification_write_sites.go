@@ -34,6 +34,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).PostInformationalIssueNote":          {Class: NotificationClassStatus, Passthrough: true},
 	"github.(*Client).foldReviewFollowUps":                 {Class: NotificationClassStatus},
 	"automerge.(*engineStatusForge).CreateComment":         {Class: NotificationClassStatus, Passthrough: true},
+	"forge.(*giteaForge).UpsertMarkedComment":              {Class: NotificationClassStatus, Passthrough: true},
 
 	// status: bookkeeping readable on demand.
 	"main.(*gapIssueFiler).CommentGap":                        {Class: NotificationClassStatus},

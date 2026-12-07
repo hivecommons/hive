@@ -496,6 +496,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).editIssueMarkerComment` | `status` | passthrough wrapper behind `EditIssueMarkerComment` (budgeted) and `EditOperatorMarkerComment` (dashboard actor notes, unbudgeted); attributed to its caller |
 | `automerge.(*engineStatusForge).CreateComment` | `status` | passthrough wrapper shared by normal-mode stage notes and the quiet-mode status-comment forge under `prstatus.Write`; attributed to its caller |
 | `github.(*clientStatusForge).CreateComment` | `status` | passthrough wrapper (status-comment forge under `prstatus.Write`); attributed to its caller |
+| `forge.(*giteaForge).UpsertMarkedComment` | `status` | passthrough wrapper (Gitea-family advisory report seam: edits the marked comment or creates it); attributed to its caller |
 | `github.(*Client).PostIssueNote` | `status` | passthrough wrapper (issue status card, `attention_pilot`); attributed to its caller |
 | `github.(*Client).PostInformationalIssueNote` | `status` | passthrough wrapper (issue status card in quiet mode or under `attention_pilot`, for notes nobody acts on); attributed to its caller |
 | `github.(*Client).closeDecomposedParent` | `status` |  |
