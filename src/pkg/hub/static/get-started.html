@@ -206,6 +206,27 @@
     }
     .badge-ready { background: #74df9a26; color: var(--green); border: 1px solid #74df9a4d; }
 
+    /* ── Forge picker (#22076) ──
+       Class-based on purpose: the style ratchet counts every style= attribute
+       and every raw font-size/padding value on this page, and debt may only
+       go down - so a new field ships as token-valued classes, not inline
+       styling. Mirrors the Project URL label/select shapes beside it. */
+    .forge-field { margin-bottom: var(--sp-6); }
+    .forge-field-label {
+      display: block; font-size: var(--fs-base); color: var(--muted);
+      margin-bottom: var(--sp-3);
+    }
+    .forge-select {
+      width: 100%; padding: var(--sp-4) var(--sp-5); background: var(--bg-soft);
+      border: 1px solid var(--line); border-radius: var(--r);
+      color: var(--text); font-size: var(--fs-base);
+    }
+    /* The Forgejo-only notes: hidden until the picker selects Forgejo. */
+    .forge-note {
+      display: none; font-size: var(--fs-sm);
+      margin-top: var(--sp-4); margin-bottom: var(--sp-0);
+    }
+
     /* ── Alt sections (self-host / contribute) ── */
     .alt-section { scroll-margin-top: 5.5rem; }
     .alt-card {
@@ -311,16 +332,15 @@
       <div class="wizard-panel" id="panel-2">
         <h2>Your project</h2>
         <p>Paste the URL of the project or source repository the hive should manage. You can add more later from your dashboard.</p>
-        <div style="margin-bottom:var(--sp-6)">
-          <label for="forge-kind" style="display:block;font-size:0.86rem;color:var(--muted);margin-bottom:var(--sp-3)">
+        <div class="forge-field">
+          <label for="forge-kind" class="forge-field-label">
             Forge
           </label>
           <!-- The selector is additive (#22076): GitHub is the default and an
                untouched form submits forge:"" exactly as before. Forgejo names
                a Forgejo instance, self-hosted or Codeberg; the repository URL
                then must carry that instance's host. -->
-          <select id="forge-kind" onchange="onForgeKindChange()"
-            style="width:100%;padding:9px 12px;background:var(--bg-soft);border:1px solid var(--line);border-radius:var(--r);color:var(--text);font-size:0.88rem">
+          <select id="forge-kind" onchange="onForgeKindChange()" class="forge-select">
             <option value="">GitHub - github.com or GitHub Enterprise</option>
             <option value="forgejo">Forgejo - self-hosted or Codeberg</option>
           </select>
@@ -350,7 +370,7 @@
                for the whole loop within the gaps the forge-parity epic
                (#22066) tracks, and the Forgejo access token is not collected
                by this form - it is supplied to the hive afterwards. -->
-          <p id="forgejo-note" style="display:none;font-size:0.8rem;margin-top:var(--sp-4);margin-bottom:var(--sp-0)">
+          <p id="forgejo-note" class="forge-note">
             Paste the full repository URL on your Forgejo instance, for example
             <code>https://codeberg.org/my-org/my-repo</code>. The hive runs your project on the Forgejo
             adapter; the Forgejo access token is not collected here and is supplied after provisioning.
@@ -453,7 +473,7 @@
         <!-- The Forgejo counterpart of the note above, swapped in by the forge
              picker (#22076): no GitHub App exists on Forgejo, so the handoff
              is the access token instead. -->
-        <p style="font-size:0.8rem;margin-top:var(--sp-2);display:none" id="forgejo-next-note">
+        <p class="forge-note" id="forgejo-next-note">
           <strong>What happens next:</strong> an admin reviews your request. Once your hive is provisioned,
           it runs your project on your Forgejo instance; a Forgejo access token is supplied to it
           afterwards (the <code>FORGEJO_TOKEN</code> its settings name). Nothing to install before then.
@@ -1101,6 +1121,12 @@ just contribute-hive              # start taking tasks</code></pre>
           // Keep a cross-org entry qualified; strip the org when it matches.
           return (parts.length > 1 && parts[0] === reqOrg) ? parts.slice(1).join('/') : fn;
         }).join(',');
+        // The body carries every field the handler requires (the in-tree
+        // caller audit greps this object within a fixed window of the fetch),
+        // so keep it compact: explanatory comments live HERE, above the call.
+        // forge (#22076) is 'forgejo' when the picker says so, absent for
+        // GitHub - the server treats absent and 'github' the same, so a
+        // GitHub request is byte-for-byte what it was before.
         var resp = await fetch('/api/saas/request-provision', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
@@ -1109,9 +1135,6 @@ just contribute-hive              # start taking tasks</code></pre>
             // Explicit forge, never blank: the GHE host if a repo carries one,
             // else literal "github.com". See selectedForgeHost().
             github_host: selectedForgeHost(),
-            // The forge family (#22076): 'forgejo' when the picker says so,
-            // absent for GitHub - the server treats absent and 'github' the
-            // same, so a GitHub request is byte-for-byte what it was before.
             forge: selectedForgeKind(),
             repos: reqRepos,
             primary_repo: reqRepos.split(',')[0],
