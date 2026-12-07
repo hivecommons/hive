@@ -48,6 +48,7 @@ func writePricing(pricing string, out []byte) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("render snapshot: %w", err)
 	}
+	// #nosec G703 -- pricing is the -pricing flag of this local maintainer tool, not remote input.
 	if err := os.WriteFile(pricing, out, 0o644); err != nil {
 		return "", fmt.Errorf("write %s: %w", pricing, err)
 	}
@@ -55,6 +56,7 @@ func writePricing(pricing string, out []byte) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Errorf("write snapshot: %w", err)
 	}
+	// #nosec G703 -- path is derived from the maintainer-supplied -pricing flag (its testdata snapshot).
 	if err := os.WriteFile(path, snap, 0o644); err != nil {
 		return "", fmt.Errorf("write snapshot: %w", err)
 	}

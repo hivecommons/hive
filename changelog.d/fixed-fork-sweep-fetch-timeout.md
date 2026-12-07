@@ -1,0 +1,1 @@
+- A fork-pr automation sweep whose GitHub open-PR listing times out is now reported as a transient GitHub fetch instead of an unclassified repeated error (#22068).

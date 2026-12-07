@@ -393,6 +393,9 @@ type Client struct {
 	reporterTrustHoldEnabled func(repo string) bool
 	reporterTrusted          func(login, association string) bool
 	otherNeedsHumanReason    func(repo string, number int) bool
+	// headApproved reports whether the swarm's aggregate approves repo#number
+	// at head (pr_executed_decision_release.go). nil approves nothing.
+	headApproved func(repo string, number int, head string) bool
 	// relayContributor reports whether a login holds a live contributor
 	// (relay) claim, the provenance that exempts its PRs from the
 	// clanker-requested parking (pr_clanker_requested.go). nil knows no relay
@@ -2398,6 +2401,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		labels = c.parkClankerRequestedPR(ctx, repo, pr, labels, clankerBudget)
 		labels, reporterTrustReason := c.reconcileReporterTrustSignal(ctx, repo, pr, labels)
 		labels = c.clearReleasedReporterTrustNeedsHuman(ctx, repo, pr.GetNumber(), labels)
+		labels = c.clearExecutedDecisionNeedsHuman(ctx, repo, pr, labels)
 		attrMeta, hasAttr := ParseAttributionTrailer(pr.GetBody())
 		runKey, planRef := ParseRunTrailers(pr.GetBody())
 		headRef, _, _ := prHeadOrigin(pr)

@@ -1,0 +1,159 @@
+# GitLab smoke: the minimal governor loop against a real GitLab instance.
+#
+# Every GitLab adapter test in src/pkg/forge runs against httptest fakes that
+# encode our reading of the REST v4 API. This workflow mirrors
+# forgejo-smoke.yml: it starts a throwaway self-managed GitLab CE container
+# (no gitlab.com credentials or repo secrets needed), seeds a project, an
+# issue and a merge request through its REST API, and runs
+# src/pkg/forge/gitlab_smoke_test.go (build tag gitlab_smoke): read the issue,
+# kick it (comment + label), then merge the MR through forge.Merger, including
+# the hold gate (#22083, part of #22066).
+#
+# Cadence: nightly, plus push/PR runs path-filtered to the GitLab adapter and
+# this file. GitLab CE takes several minutes to boot, so it does not run on
+# every PR. NOT a required check. One job, one runner; the image is pinned by
+# digest. Bump the tag and digest together.
+name: GitLab smoke
+
+on:
+  schedule:
+    # Nightly at 05:05, clear of forgejo-smoke (04:50).
+    - cron: '5 5 * * *'
+  push:
+    branches:
+      - v5
+    paths:
+      - 'src/pkg/forge/gitlab*'
+      - '.github/workflows/gitlab-smoke.yml'
+  pull_request:
+    branches:
+      - v5
+    paths:
+      - 'src/pkg/forge/gitlab*'
+      - '.github/workflows/gitlab-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Build-cache isolation for the self-hosted pool (see
+# .github/scripts/go-cache-guard.sh).
+env:
+  GO_CACHE_GUARD_BUILD_CACHE: ${{ vars.HIVE_GO_BUILD_CACHE || 'job' }}
+  GITLAB_IMAGE: gitlab/gitlab-ce:19.6.2-ce.0@sha256:926ff73d53698c1e3724e65a8be5cc980bd18104f87db6d8d461c6f7a84d7bba
+  GITLAB_URL: http://127.0.0.1:8929
+
+jobs:
+  smoke:
+    if: github.repository == 'hivecommons/hive'
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - name: Record start time
+        run: echo "SMOKE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Warm shared Go tool cache (serialize the cold-cache population)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: src/go.mod
+      - name: Guard shared Go cache (fall back when the runner volume is full)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+
+      - name: Start GitLab CE
+        run: |
+          set -euo pipefail
+          name="gitlab-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "GITLAB_CONTAINER=$name" >> "$GITHUB_ENV"
+          # Trimmed omnibus config: only what the REST API and the
+          # mergeability worker (Sidekiq) need.
+          config="external_url '$GITLAB_URL'"
+          config+="; prometheus_monitoring['enable'] = false"
+          config+="; registry['enable'] = false"
+          config+="; gitlab_kas['enable'] = false"
+          config+="; puma['worker_processes'] = 0"
+          config+="; sidekiq['concurrency'] = 5"
+          config+="; gitlab_rails['usage_ping_enabled'] = false"
+          docker run -d --name "$name" -p 127.0.0.1:8929:8929 \
+            --shm-size 256m \
+            -e GITLAB_OMNIBUS_CONFIG="$config" \
+            "$GITLAB_IMAGE"
+          # GitLab CE boots slowly (reconfigure + migrations): allow 15 minutes.
+          for _ in $(seq 1 180); do
+            if curl -fsS -o /dev/null "$GITLAB_URL/users/sign_in" 2>/dev/null; then
+              echo "GitLab is up"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo '::error::GitLab did not become ready within 15 minutes'
+          docker logs "$name" 2>&1 | tail -100
+          exit 1
+
+      - name: Seed token, project, issue and merge request
+        run: |
+          set -euo pipefail
+          token="glpat-$(head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          echo "::add-mask::$token"
+          # A throwaway root personal access token, minted inside the
+          # container (the documented rails-runner route).
+          docker exec -e SMOKE_TOKEN="$token" "$GITLAB_CONTAINER" gitlab-rails runner "
+            t = User.find_by_username('root').personal_access_tokens.create(
+              scopes: ['api'], name: 'smoke', expires_at: 2.days.from_now)
+            t.set_token(ENV.fetch('SMOKE_TOKEN'))
+            t.save!
+          "
+          echo "GITLAB_TOKEN=$token" >> "$GITHUB_ENV"
+          api() { curl -fsS -H 'Content-Type: application/json' -H "PRIVATE-TOKEN: $token" "$@"; }
+          curl -fsS -H "PRIVATE-TOKEN: $token" "$GITLAB_URL/api/v4/version"; echo
+          project="$(api -X POST "$GITLAB_URL/api/v4/projects" \
+            -d '{"name":"smoke","path":"smoke","visibility":"private","initialize_with_readme":true,"default_branch":"main"}')"
+          pid="$(jq -r .id <<<"$project")"
+          repo="$(jq -r .path_with_namespace <<<"$project")"
+          for l in 'hold:#e11d21' 'hive/kicked:#0e8a16'; do
+            api -X POST "$GITLAB_URL/api/v4/projects/$pid/labels" \
+              -d "$(jq -nc --arg n "${l%%:*}" --arg c "${l#*:}" '{name:$n,color:$c}')" >/dev/null
+          done
+          # One commit on a new branch, via the commits API.
+          api -X POST "$GITLAB_URL/api/v4/projects/$pid/repository/commits" \
+            -d "$(jq -nc --arg c "$(printf 'gitlab smoke %s\n' "$GITHUB_RUN_ID")" \
+              '{branch:"smoke-change",start_branch:"main",commit_message:"smoke: add SMOKE.md",actions:[{action:"create",file_path:"SMOKE.md",content:$c}]}')" >/dev/null
+          issue="$(api -X POST "$GITLAB_URL/api/v4/projects/$pid/issues" \
+            -d '{"title":"Smoke issue","description":"Seeded by the GitLab smoke workflow."}' | jq -r .iid)"
+          mr="$(api -X POST "$GITLAB_URL/api/v4/projects/$pid/merge_requests" \
+            -d '{"title":"Smoke change","source_branch":"smoke-change","target_branch":"main","description":"Seeded by the GitLab smoke workflow."}' | jq -r .iid)"
+          {
+            echo "GITLAB_REPO=$repo"
+            echo "GITLAB_ISSUE=$issue"
+            echo "GITLAB_MR=$mr"
+          } >> "$GITHUB_ENV"
+          echo "Seeded $repo issue #$issue, MR !$mr"
+
+      - name: Minimal governor loop (read issue, kick, merge via forge.Merger)
+        working-directory: src
+        run: go test -tags gitlab_smoke -run '^TestGitLabSmoke$' -count=1 -v ./pkg/forge/
+
+      - name: GitLab logs
+        if: failure()
+        run: docker logs "$GITLAB_CONTAINER" 2>&1 | tail -200
+
+      - name: Stop GitLab
+        if: always()
+        run: |
+          if [ -n "${GITLAB_CONTAINER:-}" ]; then
+            docker rm -f -v "$GITLAB_CONTAINER" >/dev/null 2>&1 || true
+          fi
+
+      - name: Record job runtime
+        if: always()
+        run: |
+          secs=$(( $(date +%s) - ${SMOKE_STARTED:-$(date +%s)} ))
+          echo "GitLab smoke runtime: ${secs}s"
+          echo "GitLab smoke runtime: **${secs}s** on one runner (\`${RUNNER_NAME}\`)" >> "$GITHUB_STEP_SUMMARY"
