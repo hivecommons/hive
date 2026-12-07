@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 func issueRef7() stageengine.Ref {
@@ -120,6 +122,84 @@ func TestStageWriterNilClient(t *testing.T) {
 	}
 	if _, err := (&stageWriter{}).Apply(context.Background(), issueRef7(), nil, stagelabels.Desired{}); err != ErrNoGitHubClient {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+type fakeForgeLabeler struct {
+	labels []string
+	addErr error
+	added  []string
+}
+
+func (l *fakeForgeLabeler) Labels(context.Context, string, string, int) ([]string, error) {
+	return append([]string(nil), l.labels...), nil
+}
+
+func (l *fakeForgeLabeler) AddLabels(_ context.Context, _, _ string, _ int, labels []string) error {
+	if l.addErr != nil {
+		return l.addErr
+	}
+	l.added = append(l.added, labels...)
+	return nil
+}
+
+func (l *fakeForgeLabeler) RemoveLabel(context.Context, string, string, int, string) error {
+	return nil
+}
+
+// Sourced refs go to the forge labeler, which is resolved only when Enforce
+// needs a read; GitHub refs still need a client.
+func TestStageWriterWithForgesRoutesSourcedRefs(t *testing.T) {
+	ctx := context.Background()
+	forgeRef := issueRef7()
+	forgeRef.Source = "forgejo"
+	want := stagelabels.Desired{Stage: stagelabels.PRInProgress}
+
+	if _, err := (&stageWriter{}).Apply(ctx, forgeRef, nil, want); err == nil {
+		t.Fatal("a sourced ref with no forge labeler must fail")
+	}
+
+	fake := &fakeForgeLabeler{labels: []string{"bug"}}
+	resolved := 0
+	var resolveErr error
+	var nilClient *Client
+	w := nilClient.StageWriterWithForges(func(ref stageengine.Ref) (stagelabels.Labeler, error) {
+		resolved++
+		if ref.Key() != forgeRef.Key() {
+			t.Fatalf("resolved %s", ref.Key())
+		}
+		return fake, resolveErr
+	})
+	if _, err := w.Apply(ctx, issueRef7(), nil, want); err != ErrNoGitHubClient {
+		t.Fatalf("GitHub ref on a forge-only writer: err = %v", err)
+	}
+
+	if _, err := w.Apply(ctx, forgeRef, []string{"stage/030-pr-in-progress"}, want); err != nil || resolved != 0 {
+		t.Fatalf("settled hint should not resolve the labeler: err=%v resolved=%d", err, resolved)
+	}
+
+	out, err := w.Apply(ctx, forgeRef, nil, want)
+	if err != nil || resolved != 1 || strings.Join(fake.added, ",") != "stage/030-pr-in-progress" || !out.Reread {
+		t.Fatalf("forge apply: out=%+v err=%v added=%v resolved=%d", out, err, fake.added, resolved)
+	}
+
+	fake.labels, fake.added, fake.addErr = []string{"bug"}, nil, writeback.ErrSuppressed
+	out, err = w.Apply(ctx, forgeRef, nil, want)
+	if err != nil || !out.Suppressed {
+		t.Fatalf("suppressed forge write: out=%+v err=%v", out, err)
+	}
+
+	resolveErr = errors.New("no credentials")
+	if _, err := w.Apply(ctx, forgeRef, nil, want); !errors.Is(err, resolveErr) {
+		t.Fatalf("resolver error: %v", err)
+	}
+}
+
+// A client's forge-aware writer is the client's one writer.
+func TestStageWriterWithForgesExtendsClientWriter(t *testing.T) {
+	_, c := newIssueLabelFixture(t, "bug")
+	if c.StageWriterWithForges(nil) != c.StageWriter() {
+		t.Fatal("StageWriterWithForges must extend the client's writer")
 	}
 }
 
