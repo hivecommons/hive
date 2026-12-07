@@ -7415,6 +7415,58 @@ test('#21253: with prewalk.enabled false, omp reports exactly what it reported b
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
+// #22029: the prewalk handoff, then over 64 KiB of tool output and an omp
+// compaction record, as seen on knuckle. The executor is still running.
+const ompToolResult = (bytes) => Array.from({ length: Math.ceil(bytes / 1024) },
+  () => ({ type: 'message', message: { role: 'toolResult', content: 'x'.repeat(1024) } }));
+const OMP_PREWALK_LONG_SESSION = [
+  ...OMP_PREWALK_SESSION,
+  ...ompToolResult(80 * 1024),
+  { type: 'compaction', summary: 'handoff '.repeat(4096), timestamp: '2026-12-03T16:30:00Z' },
+];
+
+test('#22029: omp keeps the prewalk executor when its model_change is over 64 KiB from the end', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: OMP_PREWALK_LONG_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.ok(fs.statSync(fx.sessionFile).size > 64 * 1024 + 32 * 1024);
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.model, 'ollama/qwen3.6-35b-a3b-text:64k');
+    assert.strictEqual(sel.effort, 'low');
+    assert.strictEqual(sel.source, 'transcript');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22029: the newest omp assistant turn names the running model, before any older model_change', () => {
+  const fx = makeOmpFixture({
+    config: OMP_CONFIG_PREWALK,
+    session: [
+      ...OMP_PREWALK_SESSION.slice(0, 2),
+      ...ompToolResult(200 * 1024),
+      { type: 'message', message: { role: 'assistant', provider: 'ollama', model: 'qwen3.6-35b-a3b-text:64k', content: 'edit' } },
+      { type: 'message', message: { role: 'user', provider: 'x', model: 'not-running', content: 'next' } },
+      ...ompToolResult(80 * 1024),
+    ],
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.model, 'ollama/qwen3.6-35b-a3b-text:64k', 'provider and model are joined; a user record is not a model');
+    assert.strictEqual(sel.source, 'transcript');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22029: an omp session with no records yet still reports the config default', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: [] });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.model, 'openai-codex/gpt-6-luna');
+    assert.strictEqual(sel.effort, 'max');
+    assert.strictEqual(sel.source, 'config');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
 test('#21934: omp reports prewalk and advisor on/off explicitly', () => {
   const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK.replace('advisor:\n  enabled: true', 'advisor:\n  enabled: false'), session: OMP_PREWALK_SESSION });
   const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });

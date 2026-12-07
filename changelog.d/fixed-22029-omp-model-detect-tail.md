@@ -1,0 +1,1 @@
+- An OMP contributor running its prewalk executor is no longer reported as running the planner once more than 64 KiB of transcript (a long tool result or a compaction record) follows the handoff: the relay now reads back to the newest `model_change` or assistant record ([#22029](https://github.com/hivecommons/hive/issues/22029)).

@@ -4938,22 +4938,17 @@ function newestCodexRollout() {
   return null;
 }
 
-// lastCodexTurnContext returns the payload of the last turn_context record in a
-// rollout, or null. It scans backwards in MODEL_DETECT_TAIL_BYTES chunks, never
-// reads more than CODEX_ROLLOUT_MAX_BYTES, and parses only lines that mention
-// turn_context.
-function lastCodexTurnContext(file) {
-  const parse = (line) => {
-    if (!line.includes('"turn_context"')) return null;
-    try {
-      const obj = JSON.parse(line.toString('utf8'));
-      return obj && obj.type === 'turn_context' && obj.payload && looksLikeModelName(obj.payload.model) ? obj.payload : null;
-    } catch (_) { return null; }
-  };
+// lastJsonlMatch returns the first non-null parse(line) over a JSONL file's
+// lines, newest first, or null. It reads backwards in MODEL_DETECT_TAIL_BYTES
+// chunks and never reads more than the last maxBytes, so a record far from the
+// end is found without loading the whole file (#21736, #22029). parse gets each
+// whole line as a Buffer and should cheaply skip lines that cannot match
+// before parsing them.
+function lastJsonlMatch(file, maxBytes, parse) {
   const fd = fs.openSync(file, 'r');
   try {
     let end = fs.fstatSync(fd).size;
-    const floor = Math.max(0, end - CODEX_ROLLOUT_MAX_BYTES);
+    const floor = Math.max(0, end - maxBytes);
     // The start of a line whose beginning is in an earlier chunk.
     let carry = Buffer.alloc(0);
     while (end > floor) {
@@ -4973,10 +4968,23 @@ function lastCodexTurnContext(file) {
       end = start;
     }
     // Only a line that begins at byte 0 is known to be whole.
-    return end === 0 ? parse(carry) : null;
+    return end === 0 && carry.length ? parse(carry) : null;
   } finally {
     fs.closeSync(fd);
   }
+}
+
+// lastCodexTurnContext returns the payload of the last turn_context record in a
+// rollout, or null, reading at most CODEX_ROLLOUT_MAX_BYTES and parsing only
+// lines that mention turn_context.
+function lastCodexTurnContext(file) {
+  return lastJsonlMatch(file, CODEX_ROLLOUT_MAX_BYTES, (line) => {
+    if (!line.includes('"turn_context"')) return null;
+    try {
+      const obj = JSON.parse(line.toString('utf8'));
+      return obj && obj.type === 'turn_context' && obj.payload && looksLikeModelName(obj.payload.model) ? obj.payload : null;
+    } catch (_) { return null; }
+  });
 }
 
 // codexConfigValue returns the top-level `key = "..."` string from
@@ -5072,15 +5080,17 @@ function detectBobModel() {
 //                                  first record {"type":"model_change","model":
 //                                  "openai-codex/gpt-5.6-terra", ...} — the
 //                                  primary, in the shape the claude/copilot
-//                                  detectors read
+//                                  detectors read; each assistant record also
+//                                  carries {"message": {"provider", "model"}}
 //   ~/.omp/agent/sessions/<slug>/<ts>_<id>/__advisor.jsonl
 //                                  the advisor's sidecar session; its assistant
 //                                  records carry {"message": {"provider": ...,
 //                                  "model": ...}} (older omp: at the top level)
 //
 // A selection is spelled `provider/model[:effort]`; the suffix is omp's
-// thinking level. The primary comes from the newest session's model_change
-// (the model ACTUALLY running, so a mid-task /model switch is reflected) with
+// thinking level. The primary comes from the newest session's latest
+// model_change or assistant record, wherever it is in the file (#22029) (the
+// model ACTUALLY running, so a mid-task /model switch is reflected) with
 // config.yml's modelRoles.default as the fallback; its effort comes from the
 // config spelling, since the session record carries none. The advisor comes
 // from config.yml's modelRoles.advisor when the advisor is enabled, or from a
@@ -5321,11 +5331,40 @@ function noteOmpDefaultFallback(text) {
   refreshDetectedModel();
 }
 
+// How far back in one omp session lastOmpSessionModel reads. Every assistant
+// turn carries its model, so the scan normally stops in the first chunk; the
+// cap only bounds a session whose recent records are one huge tool result.
+const OMP_SESSION_MAX_BYTES = 4194304; // 4 MiB
+
+// ompSessionRecordModel returns the `provider/model` an omp session record
+// says is running: a model_change's model, or an assistant message's
+// provider and model (nested under `message`, or at the top level in older
+// omp). Anything else yields ''.
+function ompSessionRecordModel(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  if (obj.type === 'model_change') return looksLikeModelName(obj.model) ? obj.model : '';
+  if (obj.type !== 'message') return '';
+  const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
+  if (rec.role !== 'assistant' || !looksLikeModelName(rec.model)) return '';
+  const provider = typeof rec.provider === 'string' && rec.provider && !rec.model.includes('/') ? `${rec.provider}/` : '';
+  return `${provider}${rec.model}`;
+}
+
+// lastOmpSessionModel returns the model named by the newest model_change or
+// assistant record in an omp session, or '' when none is within
+// OMP_SESSION_MAX_BYTES of the end.
+function lastOmpSessionModel(file) {
+  return lastJsonlMatch(file, OMP_SESSION_MAX_BYTES, (line) => {
+    if (!line.includes('"model_change"') && !line.includes('"assistant"')) return null;
+    try { return ompSessionRecordModel(JSON.parse(line.toString('utf8'))) || null; } catch (_) { return null; }
+  }) || '';
+}
+
 // detectOmpSelection returns { model, effort, advisorModel, advisorEffort,
 // source }, each '' when not found, plus { plannerModel, plannerEffort,
 // executorModel, executorEffort } only when prewalk is on (#21253). `source` says where the primary came
-// from: 'transcript' (a session's model_change record — what omp actually
-// resolved), 'config' (config.yml's default, which is only what omp WILL
+// from: 'transcript' (a session's newest model_change or assistant record —
+// what omp actually resolved), 'config' (config.yml's default, which is only what omp WILL
 // resolve if that provider's credential works), 'fallback' (omp's own
 // startup warning said it could not use that default and named the model it
 // used instead, see OMP_DEFAULT_FALLBACK_RE), or ''. Never throws: every
@@ -5345,22 +5384,21 @@ function detectOmpSelection() {
   let newest = null;
   try { newest = newestByMtime(ompSessionFiles()); } catch (_) {}
   if (newest) {
-    // The model_change record is the session's FIRST line, so the newest
-    // record wins on a tail read only when the session switched models
-    // late; read the whole tail newest-first exactly like the other detectors.
+    // The newest model_change, or the newest assistant turn (omp stamps the
+    // model on every one), is what omp is running now. Either can be far
+    // from the end of the file: the session's first model_change, or a
+    // prewalk handoff followed by large tool output or a compaction record,
+    // so a single tail read would fall back to config.yml, which under
+    // prewalk is the planner (#22029).
     try {
-      for (const obj of tailLinesReversed(newest)) {
-        if (obj && obj.type === 'model_change' && looksLikeModelName(obj.model)) {
-          const running = splitOmpSelection(obj.model);
-          if (running.model) {
-            out.model = running.model;
-            out.source = 'transcript';
-            // A session record carries the model but not the level; keep the
-            // configured effort only when it was configured for this model.
-            out.effort = running.effort || (configured.model === running.model ? configured.effort : '');
-          }
-          break;
-        }
+      const recorded = lastOmpSessionModel(newest);
+      const running = splitOmpSelection(recorded);
+      if (running.model) {
+        out.model = running.model;
+        out.source = 'transcript';
+        // A session record carries the model but not the level; keep the
+        // configured effort only when it was configured for this model.
+        out.effort = running.effort || (configured.model === running.model ? configured.effort : '');
       }
     } catch (_) {}
   }
