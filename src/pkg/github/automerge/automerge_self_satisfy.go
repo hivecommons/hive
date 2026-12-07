@@ -25,6 +25,7 @@ package automerge
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -380,6 +381,13 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				result.Skipped++
 				continue
 			}
+			if c.sentinelLabelPresent(facts.Labels) {
+				// The sentinel alert label blocks Hive approval by design
+				// (the label gate would refuse the write); skip quietly
+				// rather than attempt and fail the write every pass.
+				result.Skipped++
+				continue
+			}
 			adopters, err := c.selfSatisfyAdoptersPR(ctx, owner, repo, pr)
 			if err != nil {
 				c.warn("self-satisfy merge gate could not list PR files", "repo", displayRepo, "pr", number, "error", err)
@@ -406,6 +414,12 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				continue
 			}
 			if err := c.selfSatisfyWriteLabels(ctx, owner, repo, number, labels); err != nil {
+				if errors.Is(err, hgithub.ErrSentinelAlertBlocksApproval) {
+					// An expected refusal (#21964), not a runtime error.
+					c.debug("self-satisfy merge gate skipped: sentinel alert label blocks approval", "repo", displayRepo, "pr", number, "head", head, "error", err)
+					result.Skipped++
+					continue
+				}
 				// Not recorded: a failed write is retried on the next pass.
 				c.warn("self-satisfy merge gate could not apply labels", "repo", displayRepo, "pr", number, "head", head, "error", err)
 				result.Skipped++
