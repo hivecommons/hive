@@ -47,6 +47,7 @@ var (
 
 type humanClaimCacheEntry struct {
 	reason  string
+	at      time.Time
 	expires time.Time
 }
 
@@ -84,21 +85,31 @@ type humanClaimState struct {
 // counts against it. An open issue only; a closed issue holds nothing.
 // A lookup error is returned so the caller keeps the claim it has.
 func (c *Client) IssueHumanClaimReason(ctx context.Context, repo string, number int, holder string) (string, error) {
+	reason, _, err := c.IssueHumanClaimComment(ctx, repo, number, holder)
+	return reason, err
+}
+
+// IssueHumanClaimComment is IssueHumanClaimReason that also returns when the
+// person posted the standing `/claim` comment the reason rests on, so the
+// caller can record that claim in the ledger with its own timestamp
+// (hivecommons/hive#22182). at is zero when the claim is not a comment (an
+// assignee, a hand-applied label, a ledger entry) or there is no claim.
+func (c *Client) IssueHumanClaimComment(ctx context.Context, repo string, number int, holder string) (reason string, at time.Time, err error) {
 	if c == nil || c.client == nil {
-		return "", ErrNoGitHubClient
+		return "", time.Time{}, ErrNoGitHubClient
 	}
 	key := strings.ToLower(repo) + "#" + fmt.Sprint(number) + "|" + strings.ToLower(strings.TrimSpace(holder))
 	now := time.Now()
 	c.humanClaims.mu.Lock()
 	if e, ok := c.humanClaims.verdicts[key]; ok && now.Before(e.expires) {
 		c.humanClaims.mu.Unlock()
-		return e.reason, nil
+		return e.reason, e.at, nil
 	}
 	c.humanClaims.mu.Unlock()
 
-	reason, err := c.readHumanClaim(ctx, repo, number, holder)
+	reason, at, err = c.readHumanClaim(ctx, repo, number, holder)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	c.humanClaims.mu.Lock()
 	if c.humanClaims.verdicts == nil {
@@ -107,15 +118,63 @@ func (c *Client) IssueHumanClaimReason(ctx context.Context, repo string, number 
 	if len(c.humanClaims.verdicts) > humanClaimCacheMax {
 		c.humanClaims.verdicts = map[string]humanClaimCacheEntry{}
 	}
-	c.humanClaims.verdicts[key] = humanClaimCacheEntry{reason: reason, expires: now.Add(humanClaimCacheTTL)}
+	c.humanClaims.verdicts[key] = humanClaimCacheEntry{reason: reason, at: at, expires: now.Add(humanClaimCacheTTL)}
 	c.humanClaims.mu.Unlock()
-	return reason, nil
+	return reason, at, nil
+}
+
+// IssueHumanUnclaimedSince reports whether login withdrew their claim with a
+// `/unclaim` comment posted after since and not followed by a newer claim
+// comment of their own. A person's claim the ledger holds (recorded from a
+// `/claim` comment, the dashboard or hivectl) refuses every agent claim
+// without reading the issue, so without this an owner's `/unclaim` would
+// leave agents refused until the ledger entry's TTL ran out
+// (hivecommons/hive#22182). The comments are read fresh, never from the
+// verdict cache; on true the issue's cached verdicts are dropped so the
+// withdrawn `/claim` is not recorded again from a stale verdict. A lookup
+// error is returned so the caller keeps the person's claim.
+func (c *Client) IssueHumanUnclaimedSince(ctx context.Context, repo string, number int, login string, since time.Time) (bool, error) {
+	if c == nil || c.client == nil {
+		return false, ErrNoGitHubClient
+	}
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return false, nil
+	}
+	owner, name := c.splitRepo(repo)
+	comments, err := c.listIssueCommentsSince(ctx, owner, name, number, since)
+	if err != nil {
+		return false, err
+	}
+	unclaimed := false
+	for _, cm := range comments {
+		if cm == nil || !strings.EqualFold(strings.TrimSpace(cm.GetUser().GetLogin()), login) || !cm.GetCreatedAt().Time.After(since) {
+			continue
+		}
+		switch {
+		case humanUnclaimCommentRe.MatchString(cm.GetBody()):
+			unclaimed = true
+		case humanClaimCommentRe.MatchString(cm.GetBody()):
+			unclaimed = false
+		}
+	}
+	if unclaimed {
+		prefix := strings.ToLower(repo) + "#" + fmt.Sprint(number) + "|"
+		c.humanClaims.mu.Lock()
+		for key := range c.humanClaims.verdicts {
+			if strings.HasPrefix(key, prefix) {
+				delete(c.humanClaims.verdicts, key)
+			}
+		}
+		c.humanClaims.mu.Unlock()
+	}
+	return unclaimed, nil
 }
 
 // humanClaimCacheMax bounds the verdict cache.
 const humanClaimCacheMax = 512
 
-func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, holder string) (string, error) {
+func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, holder string) (string, time.Time, error) {
 	owner, name := c.splitRepo(repo)
 	// A claim the ledger already holds by a person (dashboard, hivectl) or by
 	// one of the hive's own agents counts for the readers that do not consult
@@ -123,17 +182,17 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 	if claim, ok := c.ledgerClaimFor(owner, name, number, time.Now()); ok && !strings.EqualFold(claim.Identity, strings.TrimSpace(holder)) {
 		switch strings.ToLower(claim.Kind) {
 		case string(claims.KindHuman):
-			return claims.HumanClaimReason(humanClaimViaLedger, claim.Identity), nil
+			return claims.HumanClaimReason(humanClaimViaLedger, claim.Identity), time.Time{}, nil
 		case string(claims.KindAgent):
-			return claims.ReasonHiveClaim + ": " + claim.Identity, nil
+			return claims.ReasonHiveClaim + ": " + claim.Identity, time.Time{}, nil
 		}
 	}
 	issue, _, err := c.client.Issues.Get(ctx, owner, name, number)
 	if err != nil {
-		return "", fmt.Errorf("checking issue for a human claim: %w", err)
+		return "", time.Time{}, fmt.Errorf("checking issue for a human claim: %w", err)
 	}
 	if issue.IsPullRequest() || strings.EqualFold(issue.GetState(), "closed") {
-		return "", nil
+		return "", time.Time{}, nil
 	}
 	holder = strings.TrimSpace(holder)
 	assignees := map[string]bool{}
@@ -146,7 +205,7 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 
 	assigner, labeler, err := c.timelineClaimActors(ctx, owner, name, number, assignees, hasLabel)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	for login := range assignees {
 		by := assigner[login]
@@ -155,29 +214,29 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 		}
 		ok, err := c.isMaintainerLogin(ctx, owner, name, by)
 		if err != nil {
-			return "", err
+			return "", time.Time{}, err
 		}
 		if ok {
-			return claims.HumanClaimReason(humanClaimViaAssignee, by), nil
+			return claims.HumanClaimReason(humanClaimViaAssignee, by), time.Time{}, nil
 		}
 	}
 	if labeler != "" && !strings.EqualFold(labeler, holder) && !c.isBotLogin(labeler) {
 		ok, err := c.isMaintainerLogin(ctx, owner, name, labeler)
 		if err != nil {
-			return "", err
+			return "", time.Time{}, err
 		}
 		if ok {
-			return claims.HumanClaimReason(humanClaimViaLabel, labeler), nil
+			return claims.HumanClaimReason(humanClaimViaLabel, labeler), time.Time{}, nil
 		}
 	}
 	comments, err := c.listIssueComments(ctx, owner, name, number)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	if who := c.humanClaimCommenter(comments, holder); who != "" {
-		return claims.HumanClaimReason(humanClaimViaComment, who), nil
+	if who, at := c.humanClaimCommenter(comments, holder); who != "" {
+		return claims.HumanClaimReason(humanClaimViaComment, who), at, nil
 	}
-	return "", nil
+	return "", time.Time{}, nil
 }
 
 // timelineClaimActors reads the issue timeline once and returns, per current
@@ -226,9 +285,12 @@ func (c *Client) timelineClaimActors(ctx context.Context, owner, repo string, nu
 
 // humanClaimCommenter returns the login of an OWNER/MEMBER/COLLABORATOR whose
 // latest claim comment is standing (not followed by their own `/unclaim`),
-// skipping bots and the contributor holder; "" when there is none.
-func (c *Client) humanClaimCommenter(comments []*gh.IssueComment, holder string) string {
+// skipping bots and the contributor holder, and when that claim was made:
+// the first claim comment since the person's last `/unclaim`. "" when there
+// is none.
+func (c *Client) humanClaimCommenter(comments []*gh.IssueComment, holder string) (string, time.Time) {
 	standing := map[string]bool{}
+	since := map[string]time.Time{}
 	var order []string
 	for _, cm := range comments {
 		if cm == nil || !ownerGraceAssociations[strings.ToUpper(cm.GetAuthorAssociation())] {
@@ -243,18 +305,22 @@ func (c *Client) humanClaimCommenter(comments []*gh.IssueComment, holder string)
 		case humanUnclaimCommentRe.MatchString(cm.GetBody()):
 			standing[key] = false
 		case humanClaimCommentRe.MatchString(cm.GetBody()):
-			if _, seen := standing[key]; !seen {
+			was, seen := standing[key]
+			if !seen {
 				order = append(order, login)
+			}
+			if !was {
+				since[key] = cm.GetCreatedAt().Time
 			}
 			standing[key] = true
 		}
 	}
 	for _, login := range order {
-		if standing[strings.ToLower(login)] {
-			return login
+		if key := strings.ToLower(login); standing[key] {
+			return login, since[key]
 		}
 	}
-	return ""
+	return "", time.Time{}
 }
 
 // isBotLogin reports whether login is an App/bot account: the "[bot]" suffix
