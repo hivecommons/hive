@@ -126,6 +126,19 @@ type ContributorConnection struct {
 	// fixTasksAt is when each fixTasks entry was dispatched, for the fleet
 	// view's started_at (hivecommons/hive#12502).
 	fixTasksAt map[string]time.Time
+	// fixTaskGens is the generation each fixTasks entry was dispatched under
+	// (hivecommons/hive#22181). A fix the relay runs as its primary task
+	// echoes this generation on task_progress, never currentTaskGen, so its
+	// progress is checked against its own assignment rather than fenced by a
+	// primary issue's generation. Zero for a fix adopted on a new socket.
+	fixTaskGens map[string]uint64
+	// unseenPrimaryFix is the fix-pr task a slot refill dispatched while this
+	// connection held no primary task (hivecommons/hive#22181). The relay runs
+	// such a fix as its primary task, but the `ready` it sent after its last
+	// task_complete was already in flight and could not know: the next `ready`
+	// is answered fix_pr_in_flight instead of handing the busy relay an issue
+	// it must refuse. Cleared by that `ready` or once the fix reports.
+	unseenPrimaryFix string
 	// currentTaskGen is the assignment GENERATION stamped on currentTask (kubestellar/
 	// hive#2568, the Gate). It is a monotonically increasing token minted per
 	// assignment (task_assign, and the task_progress RESUME path that adopts a task).
@@ -3815,6 +3828,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// is tracked in fixTasks and holds no lease. It is not a resume
 			// claim: revoking it killed the fix mid-run.
 			if _, fix := s.contributor.fixTasks[msg.TaskID]; fix {
+				s.contributor.noteFixReportedLocked(msg.TaskID)
 				s.contributor.mu.Unlock()
 				return
 			}
@@ -4042,6 +4056,37 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// repository-scoped to the lease's repo (C4).
 			h.resumeTaskToken(s.contributor, lease)
 			return
+		}
+
+		// hivecommons/hive#22181: a fix-pr task the relay runs as its primary
+		// task reports progress under the fix's own id and generation, while
+		// the hub may still book a separate primary issue on this connection
+		// (one the relay refused, say). That progress is the fix's, not the
+		// issue's: comparing it against currentTaskGen revoked a legitimate
+		// fix mid-run as "stale". Check it against the fix's own assignment.
+		if msg.TaskID != "" && msg.TaskID != s.contributor.currentTask.TaskID {
+			if _, fix := s.contributor.fixTasks[msg.TaskID]; fix {
+				if fixGenerationAccepted(msg.TaskGen, s.contributor.fixTaskGens[msg.TaskID]) {
+					s.contributor.noteFixReportedLocked(msg.TaskID)
+					s.contributor.mu.Unlock()
+					return
+				}
+				staleGen := msg.TaskGen
+				s.contributor.mu.Unlock()
+				h.logger.Warn("[contribute-ws] stale-generation fix-pr task_progress rejected",
+					"username", s.contributor.profile.GitHubUsername,
+					"task", msg.TaskID,
+					"client_gen", staleGen,
+				)
+				h.recordDecision(s.contributor.profile.GitHubUsername, decisionStaleGenRejected,
+					msg.TaskID, "", 0,
+					"fix-pr task_progress fenced: client_gen "+strconv.FormatUint(staleGen, 10)+" no longer matches the fix assignment; task_revoke sent")
+				// The relay stops the fix on this revoke: settle it so the
+				// fleet view does not keep a phantom in-flight slot.
+				h.revokeFixTask(s.contributor, msg.TaskID)
+				_ = s.contributor.send(WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: msg.TaskID, Reason: "stale task generation; the task was released or reassigned"})
+				return
+			}
 		}
 
 		// A routine progress ping for a task the hub already tracks on THIS
