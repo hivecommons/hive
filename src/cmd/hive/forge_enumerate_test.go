@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -407,5 +408,48 @@ func TestFillForgePRState(t *testing.T) {
 				t.Errorf("MergeableState = %q, want dirty so the classifier routes it to the conflict bucket", pr.MergeableState)
 			}
 		})
+	}
+}
+
+// A GitLab merge request gets a real CI and mergeability verdict in work
+// discovery, read through the GitLab adapter's forge.ReadAPI
+// (hivecommons/hive#22107), instead of staying at "CI unknown".
+func TestEnumerateForgeRepoFillsGitLabMergeRequestState(t *testing.T) {
+	const project = "/api/v4/projects/acme%2Fwidgets"
+	routes := map[string]string{
+		project + "/issues": `[]`,
+		project + "/merge_requests": `[{"iid":10,"title":"fix: the widget","state":"opened","author":{"username":"carol"},
+			"source_branch":"fix-widget","target_branch":"main","sha":"abc123","created_at":"2026-11-03T12:00:00Z"}]`,
+		project + "/merge_requests/10":                  `{"iid":10,"state":"opened","has_conflicts":false,"sha":"abc123"}`,
+		project + "/repository/commits/abc123/statuses": `[{"name":"build","status":"success"},{"name":"test","status":"failed"}]`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := routes[r.URL.EscapedPath()]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	adapter, err := forge.NewForge(forge.KindGitLab, "gl-token", forge.Options{BaseURL: srv.URL, Org: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := adapter.(forge.ReadAPI); !ok {
+		t.Fatal("the GitLab adapter does not implement forge.ReadAPI, so work discovery leaves its merge requests at CI unknown")
+	}
+	enum, err := enumerateForgeRepo(context.Background(), adapter, "widgets", newForgeIssueGate(&config.Config{}), time.Now(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(enum.prs) != 1 {
+		t.Fatalf("prs = %+v, want the one merge request", enum.prs)
+	}
+	pr := enum.prs[0]
+	if pr.CIStatus != "failure" || !reflect.DeepEqual(pr.FailingChecks, []string{"test"}) || pr.CIRealCheckRuns != 2 ||
+		!pr.CIRealCheckRunsKnown || pr.Mergeable != github.MergeableYes {
+		t.Errorf("merge request state = CI %q failing %v runs %d known %v mergeable %v; want a failure on test, mergeable",
+			pr.CIStatus, pr.FailingChecks, pr.CIRealCheckRuns, pr.CIRealCheckRunsKnown, pr.Mergeable)
 	}
 }
