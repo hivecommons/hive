@@ -150,12 +150,7 @@ func TestActionableIssuePriority(t *testing.T) {
 		if got := ActionableIssuePriority(tc.issue); got != tc.want {
 			t.Fatalf("ActionableIssuePriority(%s) = %q, want %q", tc.name, got, tc.want)
 		}
-		wantLabel := ""
-		if tc.labels {
-			wantLabel = "x"
-		}
-		gotLabel := ActionableIssuePriorityLabel(tc.issue)
-		if (gotLabel != "") != tc.labels {
+		if gotLabel := ActionableIssuePriorityLabel(tc.issue); (gotLabel != "") != tc.labels {
 			t.Fatalf("ActionableIssuePriorityLabel(%s) = %q, want ranked=%v", tc.name, gotLabel, tc.labels)
 		}
 	}
