@@ -16,6 +16,7 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/ioscan"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -389,6 +390,13 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 		return getEscalationStore().IsEscalated(repo, number)
 	})
 	client.SetReporterTrustEscalation(getEscalationStore().SetReporterTrustReason)
+	// #22012: a hive-applied needs-human lifts once the head moved after it
+	// and the swarm approves the new head, read from the same
+	// review-verdicts.json the merge gates use. Unreadable reads as unapproved.
+	client.SetHeadApproved(func(repo string, number int, head string) bool {
+		artifact, err := review.LoadArtifact("")
+		return err == nil && artifact.HasAggregateApproval(repo, number, head)
+	})
 	// Fix #2: on a terminal merge failure caused by a failing REQUIRED check,
 	// re-engage the fix loop instead of abandoning the PR. The hook records a
 	// re-engagement under the escalation store's per-red-SHA cap (shared with

@@ -1252,6 +1252,29 @@ func TestContributorFetchTimeoutFeedClass(t *testing.T) {
 	}
 }
 
+// #22068: a fork-pr automation sweep whose GitHub read timed out is retried on
+// the next tick, so it is a transient fetch, not an unclassified error.
+func TestForkSweepFetchTimeoutFeedClass(t *testing.T) {
+	const msg = "fork-pr automation sweep failed"
+	for _, tc := range []struct {
+		err   string
+		class string
+	}{
+		{`listing open PRs for o/r: Get "https://api.github.com/repos/o/r/pulls?per_page=100&state=open": context deadline exceeded`, fleetreport.ClassGitHubFetchTransient},
+		{`listing open PRs for o/r: Get "https://api.github.com/repos/o/r/pulls": net/http: request canceled (Client.Timeout exceeded while awaiting headers)`, fleetreport.ClassGitHubFetchTransient},
+		{"listing open PRs for o/r: GET https://api.github.com/repos/o/r/pulls: 404 Not Found []", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		logger, seen, out := newFeed(t)
+		logger.Warn(msg, "error", tc.err, "cause", "tick")
+		if len(*seen) != 1 || (*seen)[0].class != tc.class {
+			t.Errorf("error=%q: observations=%+v, want %s", tc.err, *seen, tc.class)
+		}
+		if !strings.Contains(out.String(), msg) {
+			t.Errorf("local log lost warning: %s", out.String())
+		}
+	}
+}
+
 // #15785, #15786, #16778: fail-closed gates hitting a GitHub 500 on the status read
 // are expected and retried, so they are not reported as unclassified.
 func TestFailClosedStatus500LogsWithoutFleetReport(t *testing.T) {
@@ -1951,6 +1974,28 @@ func TestTrajectoryReviewTimeoutStaysInLog(t *testing.T) {
 	logger.Warn(msg, "agent", "ci-maintainer", "err", "review request failed: status 401: invalid api key")
 	if len(*seen) != 1 {
 		t.Fatalf("non-timeout trajectory review failure must stay reportable, observed %+v", *seen)
+	}
+}
+
+// #22098: a pr-gate commit status write that times out is retried on the next
+// gate pass; it is not a hive defect.
+func TestPRGateStatusPostTimeoutStaysInLog(t *testing.T) {
+	const msg = "pr-gate: status post failed"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "repo", "o/r", "head", "9c755730ec6c4bbe88180cb80d5bbf2ad3fe23b7",
+			"context", "verify PR contents", "error", errors.New("context deadline exceeded"))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("pr-gate status post timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "repo", "o/r", "head", "abc", "context", "verify PR contents",
+		"error", "POST https://api.github.com/repos/o/r/statuses/abc: 422 No commit found for SHA: abc []")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout pr-gate status post failure must stay reportable, observed %+v", *seen)
 	}
 }
 
