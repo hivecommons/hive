@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.472.1)
+
+### Fixed
+
+- An owner or maintainer claim made outside the ledger (`/claim` comment, assignee, hand-applied `hive/claimed-by-human`) now refuses a hive agent's new claim, and the PR claim-target gate refuses a `Refs #N` or `Part of #N` reference to an owner-claimed issue as it does a closing keyword (#22153).
+- A pr-gate canary warning for a gate status write that timed out is no longer reported as an unclassified repeated error; the write is retried on the next gate pass (#22160).
+- The contributor relay keeps at most one fix worker per PR: a new fix-pr task for a PR whose fix is still running now waits for that worker instead of starting a second session or preempting unrelated primary work (#22146).
+
 ## 2026-12-07 (v5.472.0)
 
 ### Added
