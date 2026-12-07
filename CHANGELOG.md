@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.97.1)
+
+### Fixed
+
+- An OMP contributor running its prewalk executor is no longer reported as running the planner once more than 64 KiB of transcript (a long tool result or a compaction record) follows the handoff: the relay now reads back to the newest `model_change` or assistant record ([#22029](https://github.com/hivecommons/hive/issues/22029)).
+- Show the recorded executor, prewalk planner, advisor, efforts and observed role usage in contributor run history; mark legacy configurations as unknown instead of presenting the last reported model as an unassisted run.
+
 ## 2026-12-07 (v6.97.0)
 
 ### Added
