@@ -60,12 +60,14 @@ type IssueBandInfo struct {
 	Held         bool   `json:"held"`
 	HoldReason   string `json:"hold_reason,omitempty"`
 	Stale        bool   `json:"stale"`
-	// Priority is the resolved label priority (urgent/high/medium/low)
-	// that ranks the issue inside tier 0 via governor.labels.priority
-	// (hivecommons/hive#22215); empty when the issue carries no ranked
-	// label.
-	Priority string   `json:"priority,omitempty"`
-	Signals  []Signal `json:"signals"`
+	// LabelPriority is the resolved label priority (urgent/high/medium/
+	// low) that ranks the issue inside tier 0 via
+	// governor.labels.priority (hivecommons/hive#22215); empty when the
+	// issue carries no ranked label. Named label_priority, not priority,
+	// because overviewStatusIssue embeds github.Issue too and its native
+	// worksource priority already owns the "priority" JSON key.
+	LabelPriority string   `json:"label_priority,omitempty"`
+	Signals       []Signal `json:"signals"`
 }
 
 type PRBandInfo struct {
@@ -200,7 +202,7 @@ func IssueBand(issue github.Issue, held bool, cfg config.DashboardIssueBandsConf
 	if stale {
 		signals = append(signals, Signal{Glyph: "🕒", Label: fmt.Sprintf("stale: no activity > %dd", norm.StaleDays)})
 	}
-	return IssueBandInfo{Band: band, Role: role, Acknowledged: acknowledged, Held: held, HoldReason: heldReason(issue.Labels, false, ""), Stale: stale, Priority: github.ActionableIssuePriority(issue), Signals: signals}
+	return IssueBandInfo{Band: band, Role: role, Acknowledged: acknowledged, Held: held, HoldReason: heldReason(issue.Labels, false, ""), Stale: stale, LabelPriority: github.ActionableIssuePriority(issue), Signals: signals}
 }
 
 type linkedPRState struct{ open, merged bool }

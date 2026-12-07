@@ -39035,7 +39035,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (issue && issue.title) parts.push(issue.title);
       if (issue && issue.author) parts.push('@' + issue.author);
       parts.push('band: ' + issueBandLabel(info.band));
-      if (info.priority) parts.push('priority: ' + info.priority);
+      if (info.label_priority) parts.push('priority: ' + info.label_priority);
       if (labels) parts.push('labels: ' + labels);
       if (assignees) parts.push('assignees: ' + assignees);
       if (issue && issue.created_at) parts.push('created: ' + issue.created_at);
@@ -39906,7 +39906,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const statusKind = isHeldIssue ? 'issue:held' : ('issue:' + info.band);
           // Resolved label priority (#22215): shown on the pill and in the
           // tooltip so "what gets picked first" is visible without the kick.
-          const priorityChip = info.priority ? `<span class="pill-priority" title="priority: ${esc(info.priority)} (label mapping)">${esc(info.priority)}</span>` : '';
+          const priorityChip = info.label_priority ? `<span class="pill-priority" title="priority: ${esc(info.label_priority)} (label mapping)">${esc(info.label_priority)}</span>` : '';
           return `<span class="repo-issue-pill-wrap repo-pill-row${repoPillFilterHiddenClass(rowKinds, pillFilter)}"${repoPillKindAttr(rowKinds)}><button type="button" class="repo-pill-status repo-issue-pill${bandClass}${heldClass}${staleClass} repo-pill-filter-toggle" title="${esc(statusTip)}"${repoPillFilterAttrs(statusKind)}>${esc(isHeldIssue ? 'held' : issueBandShortLabel(info.band))}</button><a class="repo-issue-pill repo-pill-main${bandClass}${heldClass}${staleClass}" href="${esc(issueUrl)}" target="_blank" rel="noopener" title="${esc(issueTip(i, info) + (isHeldIssue ? ' — ' + heldTip : ''))}"><span class="pill-num">#${i.number}</span><span class="pill-title">${esc(title)}</span>${priorityChip}${issueSignalHTML(info)}</a>${repoPillActionCluster([prBadge, planBtn, designBtn, holdBtn])}</span>`;
         };
         const issuePills = repoIssueGroups.issueGroups.map(g => {
