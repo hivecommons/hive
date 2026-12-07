@@ -513,19 +513,17 @@ func TestForgeRelayAuditsPushedBranch(t *testing.T) {
 	}
 }
 
-// Review and merge requests are answered with a reason on a forge-only hive,
-// so the agent does not wait on a queue nothing reads (#19916).
-//
-// Only record_verdict is served on the review queue (#20292): every review
-// event that writes to the forge, thread events included, is still rejected
-// with the same reason.
+// Review events that post to the forge and merge requests fail closed on a
+// relay without their authorizers (#22074), and resolve_thread, whose guard
+// reads GitHub thread nodes, is rejected with a reason so the agent does not
+// wait on a queue nothing serves (#19916, #22074).
 func TestForgeRelayRejectsReviewAndMergeRequests(t *testing.T) {
 	h := newPushHarness(t)
 	reviews := map[string]github.ReviewRequest{
 		"approve.json":         {Repo: "widgets", Number: 7, Event: "approve", Agent: "worker"},
 		"request_changes.json": {Repo: "widgets", Number: 7, Event: "request_changes", Body: "fix it", Agent: "worker"},
 		"comment.json":         {Repo: "widgets", Number: 7, Event: "comment", Body: "looks fine", Agent: "worker"},
-		"reply.json":           {Repo: "widgets", Number: 7, Event: "comment", Body: "done", ThreadID: "PRRT_1", Agent: "worker"},
+		"reply.json":           {Repo: "widgets", Number: 7, Event: "comment", Body: "done", ThreadID: "12", Agent: "worker"},
 		"resolve.json":         {Repo: "widgets", Number: 7, Event: "resolve_thread", ThreadID: "PRRT_1", Agent: "worker"},
 	}
 	reviewPaths := map[string]string{}
@@ -538,19 +536,26 @@ func TestForgeRelayRejectsReviewAndMergeRequests(t *testing.T) {
 	for name, review := range reviewPaths {
 		var rr github.ReviewResponse
 		readRelayResult(t, review, &rr)
-		if rr.OK || rr.Number != 7 || rr.Error != forgeRelayReviewUnsupported {
-			t.Errorf("%s: review resp = %+v", name, rr)
+		if name == "resolve.json" {
+			if rr.OK || rr.Number != 7 || rr.Error != forgeRelayThreadUnsupported {
+				t.Errorf("%s: review resp = %+v", name, rr)
+			}
+			assertExists(t, review+".rejected", true)
+			continue
 		}
-		assertExists(t, review+".rejected", true)
+		if rr.OK || rr.Number != 7 || !strings.Contains(rr.Error, "no authorizer configured") {
+			t.Errorf("%s: review resp = %+v, want a fail-closed denial", name, rr)
+		}
+		assertExists(t, review+".denied", true)
 	}
 	var mr github.MergeResponse
 	readRelayResult(t, merge, &mr)
-	if mr.OK || mr.Number != 8 || mr.Error != forgeRelayMergeUnsupported {
-		t.Errorf("merge resp = %+v", mr)
+	if mr.OK || mr.Number != 8 || !strings.Contains(mr.Error, "no authorizer configured") {
+		t.Errorf("merge resp = %+v, want a fail-closed denial", mr)
 	}
-	assertExists(t, merge+".rejected", true)
+	assertExists(t, merge+".denied", true)
 	if len(h.writer.comments)+len(h.writer.specs) != 0 {
-		t.Errorf("a rejected request wrote to the forge: %+v", h.writer)
+		t.Errorf("a refused request wrote to the forge: %+v", h.writer)
 	}
 }
 

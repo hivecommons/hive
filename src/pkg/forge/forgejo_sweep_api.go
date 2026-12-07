@@ -307,13 +307,6 @@ func (f *forgejoForge) IssueCommentBodies(ctx context.Context, repo string, numb
 	return bodies, nil
 }
 
-func (f *forgejoForge) CloseIssue(ctx context.Context, repo string, number int) error {
-	if err := f.doWrite(ctx, http.MethodPatch, fmt.Sprintf("%s/issues/%d", f.repoPath(repo), number), map[string]string{"state": "closed"}, nil); err != nil {
-		return fmt.Errorf("%s: close issue %s#%d: %w", f.label, repo, number, err)
-	}
-	return nil
-}
-
 func (f *forgejoForge) Self(ctx context.Context) (string, error) {
 	var u gtUser
 	err := f.getJSON(ctx, "/user", nil, &u)

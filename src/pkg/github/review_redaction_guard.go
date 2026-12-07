@@ -94,3 +94,11 @@ func redactedQuoteRefusal(body string) string {
 		" If the placeholder itself is genuinely your subject (reviewing a scrubber," +
 		" say), describe it in prose instead of quoting it as code."
 }
+
+// RedactedQuoteRefusal is redactedQuoteRefusal for the relays outside this
+// package (the forge request relay, hivecommons/hive#22074), so a review body
+// bound for any forge is refused for the same masked quotation one bound for
+// GitHub is.
+func RedactedQuoteRefusal(body string) string {
+	return redactedQuoteRefusal(body)
+}

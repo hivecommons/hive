@@ -26,8 +26,10 @@ package main
 //     pr comments return the seeded PR state. run view --log needs a Forgejo
 //     Actions runner and is out of scope.
 //   - kick-tools-live (#20418): every tool the Forgejo kick text names answers
-//     a live request without an "unsupported" reason (#20296).
-//     forge_kick_parity_test.go checks the same contract against fakes.
+//     a live request without an "unsupported" reason (#20296), including the
+//     claim, close, edit-pr, review and merge requests the relay serves
+//     (#22074). forge_kick_parity_test.go checks the same contract against
+//     fakes.
 //   - push-relay (#20416): hive-push-branch puts a signed branch on Forgejo;
 //     an unsigned hive commit and the default branch are refused and the
 //     forge is unchanged.
@@ -228,7 +230,21 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 	cfgFn := func() *config.Config { return cfg }
 	relay := newForgeRequestRelay(cfgFn, owner, func(agent string, fileUID int, _ string) error { return owner(agent, fileUID) }, logger).
 		withPushRelay(owner).
-		withReviewRelay(owner, func(string, int) {})
+		withReviewRelay(owner, func(string, int) {}).
+		// The merge queue's admission, as main.go wires it minus the
+		// merge-eligible list: this lane has no governor to write one, so the
+		// lane's binding is the file-owner check plus the pinned head, and
+		// bindMergeAuthz's list binding is unit-tested in
+		// merge_eligibility_test.go.
+		withMergeRelay(func(agent string, fileUID int, repo string, number int, expectSHA string) error {
+			if err := owner(agent, fileUID); err != nil {
+				return err
+			}
+			if strings.TrimSpace(expectSHA) == "" {
+				return fmt.Errorf("merge target %s#%d has no expected head SHA; refusing to merge an unpinned head", repo, number)
+			}
+			return nil
+		}, forgeMergeSelector(cfgFn, logger))
 	relay.openedPath = filepath.Join(t.TempDir(), "opened.json")
 	relay.withCloneRelay(func(agent string, fileUID int) (agentmode.TokenTier, error) {
 		if err := owner(agent, fileUID); err != nil {
@@ -550,6 +566,88 @@ func fjHiveUnsupported(msg string) bool {
 	return strings.Contains(m, "not served") || strings.Contains(m, "unsupported") || strings.Contains(m, "not supported")
 }
 
+// seedIssue files an issue on Forgejo through the API, as the lane's setup
+// does, for a row that needs its own item.
+func (l *fjHiveLane) seedIssue(t *testing.T, name string) int {
+	t.Helper()
+	raw, err := json.Marshal(map[string]string{
+		"title": "E2E " + name + " issue",
+		"body":  "Seeded by the Forgejo hive e2e lane for the kick-tools-live rows.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, l.url+"/api/v1"+fmt.Sprintf("/repos/%s/issues", l.repo), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "token "+l.token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("seed %s issue: %v", name, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("seed %s issue: HTTP %d: %s", name, resp.StatusCode, body)
+	}
+	var is struct {
+		Number int `json:"number"`
+	}
+	if err := json.Unmarshal(body, &is); err != nil || is.Number <= 0 {
+		t.Fatalf("seed %s issue: %v: %s", name, err, body)
+	}
+	return is.Number
+}
+
+// openRelayPR seeds a branch on Forgejo and opens a pull request for it
+// through the relay's own PR queue (hive-open-pr), so the request kinds
+// gated on hive authorship (edit_pr, the review contributor guard) have a
+// change request the relay itself opened. It returns the pull request's
+// number and head SHA.
+func (l *fjHiveLane) openRelayPR(t *testing.T, name string) (int, string) {
+	t.Helper()
+	branch := fmt.Sprintf("kick-tools-%s-%d", name, time.Now().UnixNano())
+	content := base64.StdEncoding.EncodeToString([]byte(name + " relay pull request\n"))
+	if code := l.apiSend(t, http.MethodPost, fmt.Sprintf("/repos/%s/contents/%s.txt", l.repo, branch), map[string]any{
+		"content": content, "message": "e2e: seed " + branch, "branch": "main", "new_branch": branch,
+	}); code != http.StatusCreated {
+		t.Fatalf("seeding branch %s: HTTP %d", branch, code)
+	}
+	stdout, _, err := l.runTool(t, "", "hive-open-pr", "--repo", l.repo, "--head", branch,
+		"--title", "E2E relay pull request: "+name, "--body", "Opened through the relay so the kick-tools-live rows have a hive-opened pull request.")
+	if err != nil {
+		t.Fatalf("hive-open-pr: %v\n%s", err, stdout)
+	}
+	out := l.awaitRequest(t, stdout)
+	if !out.OK || out.Settled != "" {
+		t.Fatalf("hive-open-pr was not served: %+v", out)
+	}
+	m := fjHiveRequestPath.FindStringSubmatch(stdout)
+	if m == nil {
+		t.Fatalf("hive-open-pr reported no request path:\n%s", stdout)
+	}
+	b, err := os.ReadFile(strings.TrimSuffix(m[1], ".json") + ".result.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res github.PRResponse
+	if err := json.Unmarshal(b, &res); err != nil || res.Number <= 0 {
+		t.Fatalf("hive-open-pr result %s: %v: %s", m[1], err, b)
+	}
+	var pr struct {
+		Head struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	l.api(t, fmt.Sprintf("/repos/%s/pulls/%d", l.repo, res.Number), &pr)
+	if pr.Head.SHA == "" {
+		t.Fatalf("pull request #%d reports no head SHA", res.Number)
+	}
+	return res.Number, pr.Head.SHA
+}
+
 func (l *fjHiveLane) kickTools() []fjHiveKickTool {
 	pr, issue := strconv.Itoa(l.pr), strconv.Itoa(l.issue)
 	read := func(args ...string) func(t *testing.T) fjHiveOutcome {
@@ -627,6 +725,108 @@ func (l *fjHiveLane) kickTools() []fjHiveKickTool {
 				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
 			}
 			return l.awaitRequest(t, stdout)
+		}},
+		{command: "hive-open-issue claim <N> --repo <owner/repo>", drive: func(t *testing.T) fjHiveOutcome {
+			issue := l.seedIssue(t, "claim")
+			stdout, stderr, err := l.runTool(t, "", "hive-open-issue", "claim", "--repo", l.repo, strconv.Itoa(issue))
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			out := l.awaitRequest(t, stdout)
+			if out.OK {
+				var got struct {
+					Labels []struct {
+						Name string `json:"name"`
+					} `json:"labels"`
+				}
+				l.api(t, fmt.Sprintf("/repos/%s/issues/%d", l.repo, issue), &got)
+				want := "hive/claimed-by-" + fjHiveAgent
+				claimed := false
+				for _, label := range got.Labels {
+					claimed = claimed || label.Name == want
+				}
+				if !claimed {
+					t.Errorf("the relay answered ok, but issue #%d on Forgejo carries no %q label: %+v", issue, want, got.Labels)
+				}
+			}
+			return out
+		}},
+		{command: "hive-open-issue close <N> --repo <owner/repo>", drive: func(t *testing.T) fjHiveOutcome {
+			issue := l.seedIssue(t, "close")
+			stdout, stderr, err := l.runTool(t, "", "hive-open-issue", "close", "--repo", l.repo, strconv.Itoa(issue))
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			out := l.awaitRequest(t, stdout)
+			if out.OK {
+				var got struct {
+					State string `json:"state"`
+				}
+				l.api(t, fmt.Sprintf("/repos/%s/issues/%d", l.repo, issue), &got)
+				if !strings.EqualFold(got.State, "closed") {
+					t.Errorf("the relay answered ok, but issue #%d on Forgejo is %q", issue, got.State)
+				}
+			}
+			return out
+		}},
+		{command: "hive-open-issue edit-pr <N> --repo <owner/repo>", drive: func(t *testing.T) fjHiveOutcome {
+			pr, _ := l.openRelayPR(t, "edit")
+			title := fmt.Sprintf("E2E relay pull request edited %d", time.Now().UnixNano())
+			stdout, stderr, err := l.runTool(t, "", "hive-open-issue", "edit-pr", "--repo", l.repo, strconv.Itoa(pr), "--title", title)
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			out := l.awaitRequest(t, stdout)
+			if out.OK {
+				var got struct {
+					Title string `json:"title"`
+				}
+				l.api(t, fmt.Sprintf("/repos/%s/pulls/%d", l.repo, pr), &got)
+				if got.Title != title {
+					t.Errorf("the relay answered ok, but pull request #%d's title on Forgejo is %q, want %q", pr, got.Title, title)
+				}
+			}
+			return out
+		}},
+		{command: "hive-review <N> --repo <owner/repo> --approve", drive: func(t *testing.T) fjHiveOutcome {
+			pr, _ := l.openRelayPR(t, "approve")
+			stdout, stderr, err := l.runTool(t, "", "hive-review", strconv.Itoa(pr), "--repo", l.repo, "--approve", "--body", "clean")
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			out := l.awaitRequest(t, stdout)
+			if out.OK {
+				// The relay opens and reviews as the same user, so the forge
+				// refuses the approval on its own pull request and the relay
+				// posts the review as a comment, as the GitHub watcher does
+				// for the App's own pull requests (#15666).
+				var got []struct {
+					State string `json:"state"`
+				}
+				l.api(t, fmt.Sprintf("/repos/%s/pulls/%d/reviews", l.repo, pr), &got)
+				if len(got) == 0 {
+					t.Errorf("the relay answered ok, but pull request #%d on Forgejo carries no review", pr)
+				}
+			}
+			return out
+		}},
+		{command: "hive-merge <N> --repo <owner/repo> --expect-sha <sha>", drive: func(t *testing.T) fjHiveOutcome {
+			pr, head := l.openRelayPR(t, "merge")
+			stdout, stderr, err := l.runTool(t, "", "hive-merge", "--repo", l.repo, strconv.Itoa(pr), "--expect-sha", head)
+			if err != nil {
+				return fjHiveOutcome{Error: strings.TrimSpace(stderr)}
+			}
+			out := l.awaitRequest(t, stdout)
+			if out.OK {
+				var got struct {
+					Merged bool `json:"merged"`
+				}
+				l.api(t, fmt.Sprintf("/repos/%s/pulls/%d", l.repo, pr), &got)
+				if !got.Merged {
+					t.Errorf("the relay answered ok, but pull request #%d on Forgejo is not merged", pr)
+				}
+			}
+			return out
 		}},
 		{command: "hive-push-branch --repo <owner/repo> [--branch <name>]", drive: func(t *testing.T) fjHiveOutcome {
 			if l.checkout == "" {
