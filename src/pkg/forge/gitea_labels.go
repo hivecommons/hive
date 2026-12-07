@@ -98,9 +98,8 @@ func (f *giteaForge) postIssueLabels(ctx context.Context, endpoint string, label
 	return labelNames(out), nil
 }
 
-// repoLabelIDs returns the id of each named repo label, creating the ones the
-// repo lacks.
-func (f *giteaForge) repoLabelIDs(ctx context.Context, owner, name string, labels []string) ([]int64, error) {
+// listRepoLabels returns every label the repo defines, paged.
+func (f *giteaForge) listRepoLabels(ctx context.Context, owner, name string) ([]gtLabelRef, error) {
 	endpoint := fmt.Sprintf("/repos/%s/%s/labels", url.PathEscape(owner), url.PathEscape(name))
 	var existing []gtLabelRef
 	err := f.paginate(ctx, endpoint, nil, func(body []byte) (int, error) {
@@ -113,6 +112,31 @@ func (f *giteaForge) repoLabelIDs(ctx context.Context, owner, name string, label
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listing labels: %w", err)
+	}
+	return existing, nil
+}
+
+// repoLabelID resolves a label name to the repo label's numeric id without
+// creating it. found is false when the repo defines no label of that name.
+func (f *giteaForge) repoLabelID(ctx context.Context, owner, name, label string) (int64, bool, error) {
+	existing, err := f.listRepoLabels(ctx, owner, name)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, l := range existing {
+		if strings.EqualFold(strings.TrimSpace(l.Name), label) && l.ID > 0 {
+			return l.ID, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
+// repoLabelIDs returns the id of each named repo label, creating the ones the
+// repo lacks.
+func (f *giteaForge) repoLabelIDs(ctx context.Context, owner, name string, labels []string) ([]int64, error) {
+	existing, err := f.listRepoLabels(ctx, owner, name)
+	if err != nil {
+		return nil, err
 	}
 	ids := make([]int64, 0, len(labels))
 	for _, want := range labels {

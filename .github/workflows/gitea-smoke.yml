@@ -12,7 +12,9 @@
 # push/PR runs path-filtered to the Gitea adapter and this file. NOT a
 # required check yet — promote it once it has run green for two weeks. One
 # job, one runner, 30-minute cap; the image is pinned by digest. Bump the
-# tag and digest together.
+# tag and digest together. The host port is 3020 (not the Forgejo lanes'
+# 3000) so a PR touching src/pkg/forge/** can run this and the Forgejo
+# smokes concurrently even on a shared runner host.
 name: Gitea smoke
 
 on:
@@ -46,7 +48,7 @@ concurrency:
 env:
   GO_CACHE_GUARD_BUILD_CACHE: ${{ vars.HIVE_GO_BUILD_CACHE || 'job' }}
   GITEA_IMAGE: gitea/gitea:28.4.0@sha256:aa90e8f00b755b0d665214ab9c14447ea44d3190dbe6b6d0cb46cd9c4f55d309
-  GITEA_URL: http://127.0.0.1:3000
+  GITEA_URL: http://127.0.0.1:3020
   GITEA_ADMIN: hive-smoke
 
 jobs:
@@ -74,7 +76,7 @@ jobs:
           set -euo pipefail
           name="gitea-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "GITEA_CONTAINER=$name" >> "$GITHUB_ENV"
-          docker run -d --name "$name" -p 127.0.0.1:3000:3000 \
+          docker run -d --name "$name" -p 127.0.0.1:3020:3000 \
             -e USER_UID=1000 -e USER_GID=1000 \
             -e GITEA__database__DB_TYPE=sqlite3 \
             -e GITEA__security__INSTALL_LOCK=true \
