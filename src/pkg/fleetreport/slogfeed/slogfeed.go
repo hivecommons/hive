@@ -115,7 +115,7 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -254,6 +254,33 @@ const claudeCredentialRebridgedMessage = "claude credential bridge: a private cr
 // failed or refused repair logs a different message and stays reportable.
 func claudeCredentialRebridged(r slog.Record) bool {
 	return r.Level == slog.LevelWarn && strings.TrimSpace(r.Message) == claudeCredentialRebridgedMessage
+}
+
+// claudeFirstRunSeedSkippedMessage is the WARN the claude first-run seed logs
+// when it leaves an agent's ~/.claude.json alone
+// (src/crux/agent/claude_first_run_seed.go). Keep the strings in sync.
+const claudeFirstRunSeedSkippedMessage = "claude first-run seed skipped; Claude Code may show its onboarding and trust screens on this launch"
+
+// claudeFirstRunSeedUnreadable is the first-run seed skipping an agent's
+// ~/.claude.json that the hive process may not read: on a hive that does not
+// run as root the file is the agent's own 0600 sign-in, which the seed is
+// designed to leave untouched, and the trust watcher still answers the screens
+// (see docs/troubleshooting.md). That layout is expected, not a defect, so the
+// WARN stays in local logs (hivecommons/hive#22067). Other skip reasons (a file
+// that does not parse, a symlink, a failed replace) stay reportable.
+func claudeFirstRunSeedUnreadable(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != claudeFirstRunSeedSkippedMessage {
+		return false
+	}
+	reason := ""
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "reason" {
+			reason = a.Value.String()
+			return false
+		}
+		return true
+	})
+	return strings.HasPrefix(reason, "read: ") && strings.HasSuffix(reason, ": permission denied")
 }
 
 // selfUpgradeRetryMessage and selfUpgradeRetryDeferredMessage are the WARNs

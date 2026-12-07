@@ -194,6 +194,24 @@ func TestClaudeCredentialRebridgeStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+func TestClaudeFirstRunSeedUnreadableStaysInLogsWithoutFleetReport(t *testing.T) {
+	const path = "/data/home/agents/strategist/.claude.json"
+	logger, seen, out := newFeed(t)
+	for range 6 {
+		logger.Warn(claudeFirstRunSeedSkippedMessage, "agent", "strategist", "path", path, "reason", "read: open "+path+": permission denied")
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("unreadable agent-owned file produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "first-run seed skipped"); n != 6 {
+		t.Fatalf("local logs lost the seed warning: got %d, want 6: %s", n, out.String())
+	}
+	logger.Warn(claudeFirstRunSeedSkippedMessage, "agent", "strategist", "path", path, "reason", "not parseable as a JSON object: unexpected end of JSON input")
+	if len(*seen) != 1 || (*seen)[0].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("other seed skip reasons must remain reportable: %+v", *seen)
+	}
+}
+
 func TestSelfUpgradeBoundedRetryStaysInLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	for range 6 {

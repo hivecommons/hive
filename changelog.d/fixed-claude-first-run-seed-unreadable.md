@@ -1,0 +1,1 @@
+- The claude first-run seed skipping an agent-owned `.claude.json` that a non-root hive cannot read no longer files an unclassified repeated error selfreport; the warning stays in the local log (#22067).
