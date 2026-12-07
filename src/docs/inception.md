@@ -34,6 +34,11 @@ own `hive-session/<id>` branch there, never forced, with a token the session
 never sees. See
 [Publishing from a session](api-reference/sessions.md#publishing-from-a-session).
 
+A session started from Inbox items (**🔗 Share ▾ → Hive → spek…**, new
+session) gets the guidance and the request to spec those items in one Send,
+so the agent starts the spec from the item instead of asking what to spec
+before the item arrives (#21996).
+
 The guidance the hive sends a new session follows that setting. With
 `dashboard.sessions.publish` on, it points the person at the hive's publish
 action instead of `gh auth login`; with it off (the default) it keeps the manual

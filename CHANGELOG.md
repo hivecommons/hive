@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.467.3)
+
+### Changed
+
+- tokens: add pinned-rows mechanism to price table refresh (#21998)
+
+### Fixed
+
+- Inception (spek) sessions on Codex get the spek session guide again. Codex 0.174 waits at its prompt under a braille logo, and the session Send queue read the spinner frames in it as a running turn, so the guide (which is only typed on a ready prompt) was dropped and the session opened on a bare prompt. A line drawn only in braille cells no longer counts as a spinner; the same fix stops a person's Send to an idle Codex session from waiting out the fail-open deadline because of the logo ([#21513](https://github.com/hivecommons/hive/issues/21513)).
+- fix(inbox): explicitly instruct agent to read seed file when starting spek session (#22000)
+
 ## 2026-12-07 (v5.467.2)
 
 ### Security
