@@ -285,8 +285,11 @@ func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body str
 	// tree, so also refuse when an open PR already closes the same issue, an
 	// open App-bot PR edits an overlapping file set, or a merged PR already
 	// fixed the issue. Retryable lookup failures keep the request queued;
-	// terminal ones degrade to opening the PR.
-	if found, err := c.findDuplicatePR(ctx, owner, repo, head, base, body); err != nil {
+	// terminal ones degrade to opening the PR. A blocking App-bot PR the body
+	// declares `Supersedes #N` for and that has been red for 24h is returned in
+	// superseded instead, and is closed once this PR is open (#22013).
+	found, superseded, err := c.findDuplicatePR(ctx, owner, repo, head, base, body)
+	if err != nil {
 		if isRetryableGitHubError(err) {
 			return CreatePRResult{}, fmt.Errorf("CreatePR: duplicate guard lookup failed with retryable error for %s/%s head %s: %w", owner, repo, head, err)
 		}
@@ -368,6 +371,7 @@ func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body str
 	// A closing keyword for a tracking/archive issue resolves nothing; say
 	// so on the PR before anyone reviews it (hivecommons/hive#14613).
 	c.NudgeTrackingIssueClosingRefs(ctx, owner+"/"+repo, pr.GetNumber(), body, c.logger)
+	c.closeSupersededAtCreate(ctx, owner, repo, pr, superseded)
 	return CreatePRResult{Number: pr.GetNumber(), URL: pr.GetHTMLURL(), Author: pr.GetUser().GetLogin()}, nil
 }
 

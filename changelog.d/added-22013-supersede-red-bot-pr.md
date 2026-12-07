@@ -1,0 +1,1 @@
+- hive-open-pr's duplicate guard now lets a PR through when its body declares `Supersedes #N` for an open App-bot PR in the same repository that has been red for at least 24h (or conflicts with its base), and closes #N with a comment naming the superseding PR; a supersede claim against a green or recently red PR is still refused (#22013).
