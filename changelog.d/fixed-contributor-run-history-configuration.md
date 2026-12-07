@@ -1,0 +1,1 @@
+- Show the recorded executor, prewalk planner, advisor, efforts and observed role usage in contributor run history; mark legacy configurations as unknown instead of presenting the last reported model as an unassisted run.
