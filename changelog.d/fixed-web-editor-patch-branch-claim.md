@@ -1,1 +1,0 @@
-- A pull request on a branch named by GitHub's web editor (`<login>-patch-N`) no longer claims issue #N, so the supersession sweep stops recommending closing it as superseded by an unrelated PR.
