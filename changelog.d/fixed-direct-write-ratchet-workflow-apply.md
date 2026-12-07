@@ -1,0 +1,1 @@
+- The reply hive posts after dispatching an approved workflow diff to the applier is now marked as a solicited write, so the direct-write ratchet passes on v5 again.
