@@ -1670,7 +1670,8 @@ tab saves through. It is owner only. Use it to set the eval interval, to
 turn [API budget pacing](operator-reference/runtime-and-quota.md#api-budget-pacing)
 on or off, or to turn
 [`issues.write_for_floor_tier`](agent-configuration.md#writing-issues-for-the-weakest-model-contributors-use-issueswrite_for_floor_tier)
-on or off.
+on or off, or to turn `project.plain_text_agent_footer` (agent footers
+without the emoji) on or off.
 
 - **Pass only what changes.** The fields are `eval_interval_s` (10 to 86400),
   `api_budget_pacing` (`true` or `false`), `eval_interval_max_s`,
@@ -1678,9 +1679,10 @@ on or off.
   `webhook_wake_min_gap_s`, `conserve_interval_multiplier`,
   `optional_sweep_every_n_cycles`, `provider_budget_probe_interval_s` (for
   these seven, `0` restores the default), `explain_mode` (`off`, `brief`,
-  `full`, or empty to clear it), `attribution_trailer` and
-  `write_for_floor_tier` (`true` or `false`; `settings_read` section
-  `general_advanced` shows its current value). An unknown field is refused,
+  `full`, or empty to clear it), `attribution_trailer`,
+  `write_for_floor_tier` and `plain_text_agent_footer` (`true` or `false`;
+  `settings_read` section `general_advanced` shows their current values, and
+  section `project` also reports `plain_text_agent_footer`). An unknown field is refused,
   and the refusal lists the fields that are accepted.
 - **Only the fields that differ are sent.** The preview reads the current
   settings and shows each change before and after. A field already at the
@@ -1701,12 +1703,15 @@ on or off.
   `settings_read` section `general_advanced`). It states the facts only.
 - The loop reads these settings every cycle, so a change applies from the
   next eval cycle without a restart; `write_for_floor_tier` applies from the
-  next kick and the next issue request. It kicks, merges and labels nothing.
+  next kick and the next issue request; `plain_text_agent_footer` applies to
+  agent sessions launched after the change, and running sessions keep their
+  footer until they restart. It kicks, merges and labels nothing.
 
 ```json
 {"operation": "governor.general_settings", "args": {"api_budget_pacing": true}}
 {"operation": "governor.general_settings", "args": {"eval_interval_s": 300}}
 {"operation": "governor.general_settings", "args": {"write_for_floor_tier": true}}
+{"operation": "governor.general_settings", "args": {"plain_text_agent_footer": true}}
 ```
 
 ### Contributor queue

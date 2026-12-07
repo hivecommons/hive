@@ -21,6 +21,10 @@ type generalAdvancedBody struct {
 	// work items for the weakest tier likely to pick them up. Read on every
 	// kick and every relay request, so no restart is needed.
 	WriteForFloorTier *bool `json:"write_for_floor_tier"`
+	// PlainTextAgentFooter is project.plain_text_agent_footer: agent
+	// attribution footers without the emoji. Hive-wide, read when a
+	// session launches, so it applies to new sessions without a restart.
+	PlainTextAgentFooter *bool `json:"plain_text_agent_footer"`
 	governorLoopSettings
 }
 
