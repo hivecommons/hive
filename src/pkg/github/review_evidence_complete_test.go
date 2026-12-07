@@ -7,14 +7,17 @@ package github
 // stops the merge from being recorded.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -459,6 +462,39 @@ func TestRecordReviewEvidenceCI(t *testing.T) {
 		got := mustLoadBundle(t, root, "h1")
 		if got.Author.Login != "alice" || got.BaseSHA != "base000" || got.CI.Status != "success" || !reflect.DeepEqual(got.CI.Checks, wantGreen) {
 			t.Fatalf("bundle started from CI snapshot: author %+v base %q CI %+v", got.Author, got.BaseSHA, got.CI)
+		}
+	})
+
+	t.Run("missing PR metadata warns once per head", func(t *testing.T) {
+		root := withEvidenceRoot(t)
+		c := newClient(t, true)
+		var logs bytes.Buffer
+		c.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		const msg = "review evidence: PR metadata unavailable, bundle not started"
+		t.Cleanup(func() { evidenceMetadataUnavailable.Delete(ReviewEvidencePath("", "o/r", 7, "h-nometa")) })
+
+		for i := 0; i < 3; i++ {
+			c.recordReviewEvidenceCI("o/r", 7, "h-nometa", "success", nil, green)
+		}
+		if _, err := os.Stat(ReviewEvidencePath(root, "o/r", 7, "h-nometa")); !os.IsNotExist(err) {
+			t.Fatalf("bundle started without PR metadata: %v", err)
+		}
+		out := logs.String()
+		if n := strings.Count(out, "level=WARN msg=\""+msg); n != 1 {
+			t.Fatalf("want 1 warning, got %d:\n%s", n, out)
+		}
+		if n := strings.Count(out, "level=DEBUG msg=\""+msg); n != 2 {
+			t.Fatalf("want 2 debug repeats, got %d:\n%s", n, out)
+		}
+
+		// Once metadata arrives the bundle starts and the marker is cleared.
+		pr := &gh.PullRequest{
+			User: &gh.User{Login: gh.Ptr("alice"), Type: gh.Ptr("User")},
+			Base: &gh.PullRequestBranch{SHA: gh.Ptr("base000")},
+		}
+		c.recordReviewEvidenceCI("o/r", 7, "h-nometa", "success", pr, green)
+		if _, seen := evidenceMetadataUnavailable.Load(ReviewEvidencePath("", "o/r", 7, "h-nometa")); seen {
+			t.Fatal("marker kept after the bundle started")
 		}
 	})
 
