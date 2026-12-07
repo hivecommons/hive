@@ -336,6 +336,11 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if body.MaxPerspectives != nil && *body.MaxPerspectives > 0 && s.deps.Config.Review.FinalReview.Enabled {
+		jsonError(w, "max_perspectives_per_pr cannot be set while review.final_review is on: the cap would stop the final pass from ever being asked", http.StatusBadRequest)
+		return
+	}
+
 	if body.VerdictLabels != nil {
 		if err := body.VerdictLabels.Validate(); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)

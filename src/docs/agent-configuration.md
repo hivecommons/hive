@@ -252,8 +252,20 @@ review:
   fan_out: true
   perspective_models:
     security: {backend: copilot, model: gpt-6-astra}
-    correctness: {backend: copilot, model: gemini-4-argon}
+    correctness: {backend: copilot, model: gemini-4-argon, effort: high}
 ```
+
+A pool or `perspective_models` entry may also name an `effort`
+([#21582](https://github.com/hivecommons/hive/issues/21582)). The swarm kick's
+independent-review section then tells the reviewer to run the sub-agent at that
+reasoning effort as well as on that model. For a backend with a CLI effort
+control (`ReasoningEffortsByBackend`: `claude`, `codex`, `agy`, `cline`) the
+value must be one that backend accepts; for any other backend it must be a level
+on the shared ladder (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`,
+`max`). The cadence queue kick's `review_with=` annotation does not carry it. A
+`review.bot_author_model` route that replaces the model also drops the effort.
+`review.final_review` uses the same pin for its one pre-merge pass; see
+[Final review before merge](review-swarm.md#final-review-before-merge).
 
 The dashboard's Evidence → Accuracy card and `/api/evidence/summary` add a
 per-author-family breakdown (`outcomes_by_author_family`, `by_author_family`,
