@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.94.1)
+
+### Changed
+
+- The PR attribution trailer now round-trips advisor and omp prewalk planner/executor fields: `InvocationMeta` emits additive `prewalk_*` keys, `ParseAttributionTrailer` reads `advisor`, `advisor_effort` and the prewalk keys, and persisted PR history keeps them across reload. Trailers written before these keys parse with them empty (legacy/unknown, not solo). Part of #21930 (#21932).
+
+### Fixed
+
+- Operations keeps an omp contributor's whole prewalk configuration visible across the planner-to-executor handoff and reconnects ([#21934](https://github.com/hivecommons/hive/issues/21934)). The contributor card now shows the running model with its phase ("planning on" before the handoff, "executing on" after it, "selected" with no task) beside the planner and executor pair, each role keeps its own effort, and Live Activity books one "handed off" line per task instead of one per model change, poll or reconnect. A launch-time `AGENT_MODEL` no longer hides an observed handoff. Relays now send an explicit `prewalk_state` / `advisor_state`; an explicit off clears the role, including an advisor remembered on the contributor profile, and Operations shows "advisor off". Relays that send neither keep today's behaviour. Part of #21930.
+
 ## 2026-12-07 (v6.94.0)
 
 ### Added
