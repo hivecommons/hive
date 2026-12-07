@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -171,6 +172,24 @@ func (c *Client) approvalLabels(labels []string) bool {
 	return false
 }
 
+// ErrSentinelAlertBlocksApproval matches (errors.Is) the refusal returned
+// when the configured sentinel alert label blocks a Hive approval or an
+// approval-label write. It is a deliberate, expected refusal rather than a
+// runtime failure: callers that retry every pass treat it as a skip.
+var ErrSentinelAlertBlocksApproval = errors.New("sentinel alert label blocks Hive approval and auto-merge")
+
+// sentinelBlockedApprovalError keeps the "<label> label blocks Hive approval
+// and auto-merge" message while matching ErrSentinelAlertBlocksApproval.
+type sentinelBlockedApprovalError struct{ label string }
+
+func (e sentinelBlockedApprovalError) Error() string {
+	return e.label + " label blocks Hive approval and auto-merge"
+}
+
+func (e sentinelBlockedApprovalError) Is(target error) bool {
+	return target == ErrSentinelAlertBlocksApproval
+}
+
 // GateApprovalLabels runs the gate when labels include an approval label
 // (see approvalLabels) and is a no-op otherwise. The GitHub forge adapter's
 // label writer calls it so the agents' label relay is gated as well.
@@ -206,7 +225,7 @@ func (c *Client) gateApprovalLabelWriteWith(ctx context.Context, repo string, nu
 		if blocked := c.sentinelBlockedLabel(labelNames(issue.Labels)); blocked != "" {
 			c.recordWriteAudit(AuditActionSentinelBlockedApproval, InvocationMeta{Agent: AttributionAgentGovernor},
 				WriteTarget{Repo: full, Number: number}, "path", PRAuditPathRelay, "label", blocked)
-			return fmt.Errorf("approval label on %s#%d: %s label blocks Hive approval and auto-merge", full, number, blocked)
+			return fmt.Errorf("approval label on %s#%d: %w", full, number, sentinelBlockedApprovalError{label: blocked})
 		}
 	}
 	return c.gateChangesRequested(ctx, full, number, ChangesRequestedGateActionLabel, PRAuditPathRelay, opts)
