@@ -41,7 +41,7 @@ func TestFeedbackRedactsAndBuildsPrefillURL(t *testing.T) {
 	if !strings.Contains(body, "## Diagnostics included") || !strings.Contains(body, "Recent failed /api calls") {
 		t.Fatalf("feedback body missing diagnostics disclosure:\n%s", body)
 	}
-	prefill := feedbackPrefillURL(req, "https://github.com/hivecommons/hive/blob/hive-feedback/feedback-bundles/x/report.md")
+	prefill := feedbackPrefillURL(req, "https://github.com/hivecommons/hive/blob/hive-feedback/feedback-bundles/x/report.md", "")
 	if !strings.Contains(prefill, "github.com/hivecommons/hive/issues/new") {
 		t.Fatalf("prefill did not target hive repo: %s", prefill)
 	}
@@ -173,7 +173,9 @@ func TestFeedbackReportWithoutAppTokenStillReturnsPrefill(t *testing.T) {
 	if q.Get("title") != "A useful bug report" {
 		t.Fatalf("title = %q", q.Get("title"))
 	}
-	if pb := q.Get("body"); !strings.HasPrefix(pb, "Opened by ") || strings.Contains(pb, "Opened by the hive") || !strings.Contains(pb, "Diagnostic bundle: not stored") {
+	// With the new BundleMarkdown feature, when the bundle cannot be stored,
+	// the full diagnostic markdown is included directly in the prefill body.
+	if pb := q.Get("body"); !strings.HasPrefix(pb, "Opened by ") || strings.Contains(pb, "Opened by the hive") || !strings.Contains(pb, "Diagnostic bundle (not stored") {
 		t.Fatalf("prefill body is wrong:\n%s", pb)
 	}
 	if len(q.Get("body")) > 6<<10 {
