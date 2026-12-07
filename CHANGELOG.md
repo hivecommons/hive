@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.467.1)
+
+### Fixed
+
+- **A contributor's profile no longer keeps a model and effort its relay stopped reporting** (hivecommons/hive#21982). The hub only ever overwrote the saved `model` and `reasoning_effort` when a hello carried a value, so a relay that reconnected without one — an agy contributor who dropped `AGENT_MODEL`, for instance — left the previous session's pair on the profile. `contributors_list` and the profile API then named a model the live session was not running. Each hello now records exactly what that session reports, clearing both fields when it reports none.
+- Operations no longer shows an in-flight fix-PR as blocked pending rework for a repository whose display name is short (e.g. `hive`): fix-queue items from a stage nudge now use the canonical `owner/repo`, which also gives the relay the full PR URL (#21984).
+- A pull request on a branch named by GitHub's web editor (`<login>-patch-N`) no longer claims issue #N, so the supersession sweep stops recommending closing it as superseded by an unrelated PR.
+
+## 2026-12-07 (v5.467.0)
+
+### Added
+
+- Settings > General now has a Plain-text agent footer toggle for `project.plain_text_agent_footer`, saved through the general-advanced settings endpoint and reported by `GET /api/config`, so a hub-hosted hive can turn off the emoji in agent footers without editing hive.yaml (#21974).
+
 ## 2026-12-07 (v5.466.9)
 
 ### Fixed

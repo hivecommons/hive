@@ -50,7 +50,10 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"github_base_url":       githubBaseURL,
 		"dashboard_issue_bands": cfg.Dashboard.IssueBands,
 		"writing_guide":         cfg.Project.WritingGuide,
-		"my_hives_url":          myHivesURL(cfg), // hub My Hives page for the user menu (#9696); "" when standalone
+		// project.plain_text_agent_footer, so settings_read section=project
+		// shows whether agent footers drop the emoji.
+		"plain_text_agent_footer": cfg.Project.PlainTextAgentFooter,
+		"my_hives_url":            myHivesURL(cfg), // hub My Hives page for the user menu (#9696); "" when standalone
 		// ask_enabled tells the page to load the Ask AI help panel (#19184).
 		// With Ask off the page loads nothing and asks nothing.
 		"ask_enabled": askOn(cfg),

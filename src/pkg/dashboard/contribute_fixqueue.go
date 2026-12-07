@@ -285,8 +285,15 @@ func (h *ContributeWSHub) Nudge(_ context.Context, n automerge.ContributorNudge)
 		// External contributor: GitHub comment only.
 		return out
 	}
+	// The item key must match the stage store's owner/repo#N and the relay
+	// builds the PR URL from it, so use the canonical owner/repo; Display can
+	// be a short name and is only a fallback (hivecommons/hive#21984).
+	repo := n.Display
+	if n.Owner != "" && n.Repo != "" {
+		repo = n.Owner + "/" + n.Repo
+	}
 	item := fixqueue.Item{
-		Repo: n.Display, Number: n.Number, HeadSHA: n.HeadSHA, Title: n.Title, URL: n.URL,
+		Repo: repo, Number: n.Number, HeadSHA: n.HeadSHA, Title: n.Title, URL: n.URL,
 		OpenedAt: n.OpenedAt, HumanChangesRequested: n.HumanChangesRequested,
 		Cause:   fixqueue.Cause{Check: firstOf(n.FailingChecks), Signature: n.Reason},
 		Summary: strings.Join(append(append([]string(nil), n.FailingChecks...), n.ReviewAsks...), "; "),
