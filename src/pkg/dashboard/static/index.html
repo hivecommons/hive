@@ -8212,8 +8212,8 @@
     @media (pointer: coarse) {
       /* .config-close — dialog header ✕ in config, ACMM, welcome, overview, stage tracker */
       .config-close {
-        min-width: 44px;
-        min-height: 44px;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -8222,8 +8222,8 @@
 
       /* .hive-chat-close — chat panel ✕ */
       .hive-chat-close {
-        min-width: 44px;
-        min-height: 44px;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -8233,18 +8233,18 @@
       /* .modal-sheet-close — mobile sheet dialog ✕ (added by hiveModalSheetDecorate).
          Already sized to --modal-sheet-close-size (44px) but ensure hit area. */
       .modal-sheet-close {
-        min-width: 44px;
-        min-height: 44px;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
       }
 
       /* .toast-close — error toast dismiss ✕ (added by makeToastSticky).
          Absolutely positioned; expand hit area with ::before without moving glyph. */
       .toast-close {
         position: relative;
-        min-width: 44px;
-        min-height: 44px;
-        width: 44px;
-        height: 44px;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
         padding: 0;
         display: inline-flex;
         align-items: center;
@@ -8253,7 +8253,7 @@
       .toast-close::before {
         content: "";
         position: absolute;
-        inset: -4px;
+        inset: calc(-1 * var(--sp-2));
         border-radius: inherit;
       }
 
@@ -8261,10 +8261,10 @@
          Absolutely positioned in the banner grid; expand hit area with ::before. */
       .merge-banner-close {
         position: relative;
-        min-width: 44px;
-        min-height: 44px;
-        width: 44px;
-        height: 44px;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
         padding: 0;
         display: inline-flex;
         align-items: center;
@@ -8274,7 +8274,7 @@
       .merge-banner-close::before {
         content: "";
         position: absolute;
-        inset: -4px;
+        inset: calc(-1 * var(--sp-2));
         border-radius: inherit;
       }
     }
