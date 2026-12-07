@@ -263,9 +263,9 @@ func supersedesSameRepoPR(body, owner, repo string, number int) bool {
 // supersedeExempt reports whether pr, which would otherwise refuse the new
 // PR, is exempt because the new PR's body declares `Supersedes #<pr>` and pr
 // is a broken App-bot PR: held-labelled PRs never qualify, the
-// governor.auto_close_superseded switch must be on, and pr must conflict
-// with its base (dirty) or have had a red check on its current head for at
-// least supersedeRedAge. A green, pending or recently-red PR is not exempt,
+// governor.auto_close_superseded switch must be on, and pr must have
+// conflicted with its base (dirty) or had a red check on its current head for
+// at least supersedeRedAge. A green, pending or recently-red PR is not exempt,
 // and neither is one whose CI cannot be read.
 func (c *Client) supersedeExempt(ctx context.Context, owner, repo string, pr *gh.PullRequest, body string, dirty bool) bool {
 	if pr == nil || !strings.HasSuffix(pr.GetUser().GetLogin(), "[bot]") ||
@@ -278,11 +278,40 @@ func (c *Client) supersedeExempt(ctx context.Context, owner, repo string, pr *gh
 	if !dirty {
 		dirty = c.prIsDirty(ctx, owner, repo, pr.GetNumber())
 	}
-	if dirty {
+	if dirty && c.conflictAtLeast(ctx, owner, repo, pr, supersedeRedAge) {
 		return true
 	}
 	since, ok := c.prRedSince(ctx, owner, repo, pr)
 	return ok && time.Since(since) >= supersedeRedAge
+}
+
+// conflictAtLeast reports whether pr's merge conflict has provably lasted at
+// least age. GitHub does not date a conflict, but mergeability depends only on
+// the PR's head and its base branch tip, so when neither has moved within age
+// the conflict is at least that old. A head or base that cannot be read or
+// dated counts as recent.
+func (c *Client) conflictAtLeast(ctx context.Context, owner, repo string, pr *gh.PullRequest, age time.Duration) bool {
+	headSHA, base := pr.GetHead().GetSHA(), pr.GetBase().GetRef()
+	if headSHA == "" || base == "" {
+		return false
+	}
+	ref, _, err := c.client.Git.GetRef(ctx, owner, repo, "heads/"+base)
+	if err != nil || ref.GetObject().GetSHA() == "" {
+		return false
+	}
+	for _, sha := range []string{headSHA, ref.GetObject().GetSHA()} {
+		commit, _, err := c.client.Git.GetCommit(ctx, owner, repo, sha)
+		if err != nil {
+			c.logger.Info("duplicate guard: could not date commit, treating supersede target's conflict as recent",
+				slog.String("repo", owner+"/"+repo), slog.Int("number", pr.GetNumber()), slog.String("error", err.Error()))
+			return false
+		}
+		t := commit.GetCommitter().GetDate().Time
+		if t.IsZero() || time.Since(t) < age {
+			return false
+		}
+	}
+	return true
 }
 
 // prRedSince returns when pr's current head first went red: the earliest

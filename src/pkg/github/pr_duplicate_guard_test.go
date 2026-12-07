@@ -31,6 +31,8 @@ type guardPR struct {
 	// that completed RedFor ago; GreenCI reports one passing run instead.
 	RedFor  time.Duration
 	GreenCI bool
+	// HeadAge, when non-zero, dates the PR's head commit HeadAge ago.
+	HeadAge time.Duration
 }
 
 type guardServer struct {
@@ -39,6 +41,8 @@ type guardServer struct {
 	// openIssues lists issue numbers GET /issues/N reports as open; every
 	// other issue is closed.
 	openIssues []int
+	// baseAge, when non-zero, dates the base branch tip commit baseAge ago.
+	baseAge time.Duration
 	// existingComments is returned for every GET .../comments.
 	existingComments []string
 	// failStatus, when non-zero, is returned for any path containing failPath.
@@ -69,6 +73,7 @@ func (g *guardServer) start(t *testing.T) *httptest.Server {
 		m := map[string]any{
 			"number": p.Number, "body": p.Body, "html_url": fmt.Sprintf("https://github.com/o/r/pull/%d", p.Number),
 			"head": map[string]any{"ref": p.Ref, "sha": fmt.Sprintf("sha%d", p.Number)},
+			"base": map[string]any{"ref": "main"},
 			"user": map[string]any{"login": p.User},
 		}
 		if p.Merged {
@@ -166,7 +171,20 @@ func (g *guardServer) start(t *testing.T) *httptest.Server {
 			enc(w, map[string]any{"ref": "x", "object": map[string]any{"sha": "headsha"}})
 		case r.Method == "GET" && strings.Contains(path, "/git/commits/"):
 			sha := path[strings.LastIndex(path, "/")+1:]
-			enc(w, map[string]any{"sha": sha, "tree": map[string]any{"sha": "tree-" + sha}})
+			m := map[string]any{"sha": sha, "tree": map[string]any{"sha": "tree-" + sha}}
+			age := time.Duration(0)
+			if sha == "headsha" {
+				age = g.baseAge
+			}
+			for _, p := range g.open {
+				if sha == fmt.Sprintf("sha%d", p.Number) {
+					age = p.HeadAge
+				}
+			}
+			if age > 0 {
+				m["committer"] = map[string]any{"date": time.Now().Add(-age).UTC().Format(time.RFC3339)}
+			}
+			enc(w, m)
 		case r.Method == "GET" && strings.Contains(path, "/compare/"):
 			files := []map[string]any{}
 			for _, f := range g.headFiles {
@@ -653,6 +671,7 @@ func TestCreatePR_DuplicateGuardSupersedesRedBotPR(t *testing.T) {
 	tests := []struct {
 		name       string
 		pr         guardPR
+		baseAge    time.Duration
 		body       string
 		wantNumber int
 		wantReason string
@@ -666,8 +685,35 @@ func TestCreatePR_DuplicateGuardSupersedesRedBotPR(t *testing.T) {
 			wantClosed: []int{8},
 		},
 		{
-			name:       "dirty bot PR named by Supersedes is closed",
-			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, MergeableState: "dirty"},
+			name:       "bot PR dirty for over 24h is superseded and closed",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, MergeableState: "dirty", HeadAge: 30 * time.Hour},
+			baseAge:    26 * time.Hour,
+			body:       "Supersedes #8",
+			wantNumber: 99,
+			wantClosed: []int{8},
+		},
+		{
+			// hivecommons/hive#22026 review: the base moved an hour ago, so
+			// the conflict may be minutes old and the PR is not yet exempt.
+			name:       "bot PR whose conflict may be recent is still refused",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, MergeableState: "dirty", HeadAge: 30 * time.Hour},
+			baseAge:    time.Hour,
+			body:       "Supersedes #8",
+			wantNumber: 8,
+			wantReason: DuplicateReasonOverlappingFiles,
+		},
+		{
+			name:       "bot PR with a recent head and a conflict is still refused",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, MergeableState: "dirty", HeadAge: time.Hour},
+			baseAge:    30 * time.Hour,
+			body:       "Supersedes #8",
+			wantNumber: 8,
+			wantReason: DuplicateReasonOverlappingFiles,
+		},
+		{
+			name:       "recently dirty bot PR red for over 24h is superseded and closed",
+			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, MergeableState: "dirty", RedFor: 30 * time.Hour},
+			baseAge:    time.Hour,
 			body:       "Supersedes #8",
 			wantNumber: 99,
 			wantClosed: []int{8},
@@ -717,7 +763,7 @@ func TestCreatePR_DuplicateGuardSupersedesRedBotPR(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := &guardServer{open: []guardPR{tt.pr}, headFiles: []string{"a.go"}}
+			g := &guardServer{open: []guardPR{tt.pr}, headFiles: []string{"a.go"}, baseAge: tt.baseAge}
 			srv := g.start(t)
 			c := NewClientForTest(srv.URL, "o", nil, prTestLogger())
 			res, err := c.CreatePR(context.Background(), "o/r", "new-branch", "main", "title", tt.body)
