@@ -358,6 +358,13 @@ func (m *Manager) setupAgentXDGDirs(agentName, home string, uid int) {
 		m.logger.Info("retired legacy shared .local bridge in favour of per-agent XDG dirs",
 			"agent", agentName, "home", home)
 	}
+	// Retire legacy whole-directory bridges (e.g. opencode -> the shared
+	// opencode/) BEFORE pre-creating dirs below them: mkdirAllNoFollow refuses
+	// to traverse a symlink, so creating opencode/log through the legacy link
+	// failed and returned before the bridge loop ever replaced it, leaving
+	// homes created before the auth.json-only layout sharing opencode.db
+	// across UIDs (#22032).
+	m.retireLegacyXDGDataBridges(agentName, home)
 	dirs := []string{
 		local,
 		agentXDGDataHome(home),
@@ -384,15 +391,6 @@ func (m *Manager) setupAgentXDGDirs(agentName, home string, uid int) {
 		sharedDir := filepath.Join(agentXDGDataHome(sharedAgentHome), dir)
 		agentDir := filepath.Join(agentXDGDataHome(home), dir)
 		m.ensureSharedBridgeTarget(agentName, sharedDir)
-		if info, err := os.Lstat(agentDir); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			// Legacy whole-directory bridge: it shared the CLI's database and
-			// logs across UIDs. Removing the link touches nothing it pointed at.
-			if rerr := os.Remove(agentDir); rerr != nil {
-				m.logger.Warn("failed to retire legacy shared XDG data bridge",
-					"agent", agentName, "link", agentDir, "error", rerr)
-				continue
-			}
-		}
 		if err := mkdirAllNoFollow(sharedAgentHome, agentDir, interactiveHomeDirMode); err != nil {
 			m.logger.Warn("failed to create per-agent XDG data dir",
 				"agent", agentName, "dir", agentDir, "error", err)
@@ -402,6 +400,29 @@ func (m *Manager) setupAgentXDGDirs(agentName, home string, uid int) {
 		m.bridgeHomeEntry(agentName,
 			filepath.Join(agentXDGDataHome(home), name),
 			filepath.Join(agentXDGDataHome(sharedAgentHome), name))
+	}
+}
+
+// retireLegacyXDGDataBridges removes a legacy whole-directory symlink at the
+// parent of each xdgDataSharedBridges entry (e.g. $XDG_DATA_HOME/opencode ->
+// /data/home/.local/share/opencode), which shared the CLI's database and logs
+// across UIDs. Only the link is removed; nothing it pointed at is touched.
+// setupAgentXDGDirs then recreates the dir as a real per-agent one and bridges
+// only the named file back. Idempotent: a real directory is left alone.
+func (m *Manager) retireLegacyXDGDataBridges(agentName, home string) {
+	for _, name := range xdgDataSharedBridges {
+		agentDir := filepath.Join(agentXDGDataHome(home), filepath.Dir(name))
+		info, err := os.Lstat(agentDir)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if rerr := os.Remove(agentDir); rerr != nil {
+			m.logger.Warn("failed to retire legacy shared XDG data bridge",
+				"agent", agentName, "link", agentDir, "error", rerr)
+			continue
+		}
+		m.logger.Info("retired legacy shared XDG data bridge in favour of a per-agent dir",
+			"agent", agentName, "link", agentDir)
 	}
 }
 
