@@ -6,10 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // contribute_ws_reconnect_assignment_test.go is the regression suite for
@@ -304,6 +307,97 @@ func TestReconnect5322_DeferBeforeResumeLeavesNoStaleReleaseCooldown(t *testing.
 	if readyQueueHas(s.contributeHub, assign.Repo, assign.Number) {
 		t.Fatalf("#5322: %s#%d offered in the ready queue while the reconnected contributor holds it", assign.Repo, assign.Number)
 	}
+}
+
+// TestReconnect22208_ResumeBetweenCheckAndHedgeLeavesNoReleaseCooldown pins the
+// interleaving that made the late-defer test above flaky (hivecommons/hive#22208).
+// The dropped socket's defer runs the #5322 check and finds no live holder; the
+// relay's resume then adopts the task and withdraws a hedge that is not booked
+// yet; only then does the defer book it. Each side's check ran before the other
+// side's write, so an issue a live connection was working kept a release
+// cooldown. The seam parks the defer in exactly that gap while the relay resumes.
+func TestReconnect22208_ResumeBetweenCheckAndHedgeLeavesNoReleaseCooldown(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+	s.deps = &Dependencies{GHAppAuth: newSucceedingAppAuth(t, "ghs_22208")}
+	s.contributeHub.server = s
+	setStatusIssues(s, intgIssue(5227, "scheduler: thread a per-repo checkout root", "someone", nil))
+
+	conn, reg, assign := assignOverSocket(t, s, ts, "racer", 5227)
+	cid := reg["contributor_id"]
+
+	parked := make(chan struct{})
+	resumed := make(chan struct{})
+	var fired atomic.Bool
+	hook := func(task *WSTaskAssign) {
+		// One-shot, and only for this test's task: the redialed socket's own
+		// teardown must not park.
+		if task.TaskID != assign.TaskID || !fired.CompareAndSwap(false, true) {
+			return
+		}
+		close(parked)
+		select {
+		case <-resumed:
+		case <-time.After(5 * time.Second):
+		}
+	}
+	disconnectBeforeReleaseHedge.Store(&hook)
+	t.Cleanup(func() { disconnectBeforeReleaseHedge.Store(nil) })
+
+	_ = conn.UnderlyingConn().Close()
+	select {
+	case <-parked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("#22208: the dropped socket's disconnect defer never reached the hedge booking")
+	}
+
+	// The defer has checked for a live holder and found none. The relay now
+	// redials and resumes before the hedge is booked.
+	conn2, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatalf("redial: %v", err)
+	}
+	defer conn2.Close()
+	readMsg(t, conn2)
+	conn2.WriteJSON(WSMessage{Type: "auth_response", RegistrationToken: reg["registration_token"], CLIBackend: "claude"})
+	if m := readMsg(t, conn2); m.Type != "auth_ok" {
+		t.Fatalf("redial auth: got %s, want auth_ok", m.Type)
+	}
+	conn2.WriteJSON(WSMessage{Type: "task_accepted", TaskID: assign.TaskID})
+	conn2.WriteJSON(WSMessage{
+		Type: "task_progress", TaskID: assign.TaskID, TaskGen: assign.TaskGen,
+		Kind: assign.Kind, Repo: assign.Repo, Number: assign.Number,
+		Title: assign.Title, Status: "working",
+	})
+	waitForHeldTask(t, s.contributeHub, cid, assign.TaskID, 3*time.Second)
+
+	// Let the defer book its hedge and finish; "left" is its last row.
+	close(resumed)
+	waitForActivityRow(t, s.contributeHub, "racer", "left", 5*time.Second)
+
+	if s.contributeHub.isTaskInFailureCooldown(assign.Repo, assign.Number) {
+		t.Fatalf("#22208: the disconnect defer booked a release cooldown on %s#%d after the reconnected relay had already resumed it", assign.Repo, assign.Number)
+	}
+	if held := heldTaskFor(s.contributeHub, cid); held == nil || held.TaskID != assign.TaskID {
+		t.Fatalf("#22208: hub holds %+v after the resume, want %s", held, assign.TaskID)
+	}
+	if readyQueueHas(s.contributeHub, assign.Repo, assign.Number) {
+		t.Fatalf("#22208: %s#%d offered in the ready queue while the reconnected contributor holds it", assign.Repo, assign.Number)
+	}
+}
+
+// waitForActivityRow polls until the activity feed carries a row of the given
+// action for user.
+func waitForActivityRow(t *testing.T, h *ContributeWSHub, user, action string, window time.Duration) {
+	t.Helper()
+	testutil.Eventually(t, window, func() bool {
+		for _, e := range h.RecentActivity() {
+			if e.Username == user && e.Action == action {
+				return true
+			}
+		}
+		return false
+	}, "no %q activity row for %s within %s", action, user, window)
 }
 
 // TestReconnect5322_ClearReleaseCooldownWillNotLaunderARealFailure is the security/
