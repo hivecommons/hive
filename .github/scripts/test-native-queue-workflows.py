@@ -204,6 +204,8 @@ class NativeQueueWorkflows(unittest.TestCase):
         names = [s.get("name") for s in steps]
         ensure = names.index("Ensure gh CLI is available")
         for i, step in enumerate(steps):
+            if i == ensure:
+                continue  # the install step probes `command -v gh` itself
             if re.search(r"(^|\s)gh ", str(step.get("run", ""))):
                 self.assertGreater(i, ensure, step.get("name"))
         self.assertIn("sha256sum -c", steps[ensure]["run"])
