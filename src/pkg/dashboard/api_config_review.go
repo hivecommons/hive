@@ -214,6 +214,9 @@ type reviewConfigPutBody struct {
 	// PendingTTL is a Go duration; empty or "0" uses the default and a
 	// negative value disables expiry, exactly as the loader reads it.
 	PendingTTL                 *string `json:"pending_ttl"`
+	// SpareCIPending is review.spare_ci_pending (hivecommons/hive#21829):
+	// always | never | when_headroom_above:<pct>.
+	SpareCIPending             *string `json:"spare_ci_pending"`
 	MaxRedispatch              *int    `json:"max_redispatch"`
 	HeadMaxRetries             *int    `json:"head_max_retries"`
 	OutOfScopeBacklogDisabled  *bool   `json:"out_of_scope_backlog_disabled"`
