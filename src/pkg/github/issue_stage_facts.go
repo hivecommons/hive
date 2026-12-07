@@ -9,6 +9,7 @@ package github
 
 import (
 	"strings"
+	"time"
 
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/claims"
@@ -20,14 +21,18 @@ import (
 // prStage resolves the covering PR's stage from the shared store (nil =
 // unknown), exactly as SyncIssueStageLabels passes it to IssueStageFor.
 func issueFactsFrom(in IssueStageInput, prStage func(repo string, number int) stagelabels.Stage) stageengine.Facts {
+	owner, repo, _ := strings.Cut(strings.TrimSpace(in.Repo), "/")
+	return issueFactsForRef(in, stageengine.Ref{Owner: owner, Repo: repo, Number: in.Number, Kind: stagelabels.IssueItem}, prStage)
+}
+
+func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo string, number int) stagelabels.Stage) stageengine.Facts {
 	// Refs claims stay actionable in enumeration, but dispatch withholds them:
 	// the live claim, not the enumeration bucket, determines coverage (#13747).
 	if in.Claim != nil && in.Claim.PRNumber > 0 && !in.Claim.MergedPR && in.Claim.Decision == ClaimDecisionCoveredByOpenPR {
 		in.Bucket = workBucketClaimedByPR
 	}
-	owner, repo, _ := strings.Cut(strings.TrimSpace(in.Repo), "/")
 	f := stageengine.Facts{
-		Ref:    stageengine.Ref{Owner: owner, Repo: repo, Number: in.Number, Kind: stagelabels.IssueItem},
+		Ref:    ref,
 		Labels: append([]string(nil), in.Labels...),
 		Title:  in.Title,
 		Open:   true,
@@ -56,7 +61,7 @@ func issueFactsFrom(in IssueStageInput, prStage func(repo string, number int) st
 			prRepo = in.Repo
 		}
 		prOwner, prName, _ := strings.Cut(strings.TrimSpace(prRepo), "/")
-		f.Issue.CoveringPR = &stageengine.Ref{Owner: prOwner, Repo: prName, Number: in.Claim.PRNumber, Kind: stagelabels.PRItem}
+		f.Issue.CoveringPR = &stageengine.Ref{Source: ref.Source, Owner: prOwner, Repo: prName, Number: in.Claim.PRNumber, Kind: stagelabels.PRItem}
 		// The Store read is only spent when the deriver can reach 040: a
 		// done, held, blocked or parked issue never consults the PR
 		// (the goldens pin that the lookup does not happen).
@@ -64,6 +69,23 @@ func issueFactsFrom(in IssueStageInput, prStage func(repo string, number int) st
 		if prStage != nil && !parked {
 			f.Issue.CoveringPRStage = prStage(prRepo, in.Claim.PRNumber)
 		}
+	}
+	return f
+}
+
+// ForgeIssueStageFacts translates the forge enumeration's issue buckets
+// without invoking the GitHub sweep's ancillary comment, link or close paths.
+func ForgeIssueStageFacts(in IssueStageInput, ref stageengine.Ref, store *stagelabels.Store, dwell map[string]time.Duration, now time.Time) stageengine.Facts {
+	f := issueFactsForRef(in, ref, nil)
+	f.ObservedAt = now
+	d := stageengine.DeriveIssue(f)
+	rec, _ := store.Get(ref.Key())
+	if rec.Stage == d.Stage && !d.Covered && f.Issue.OpenChildren == 0 {
+		f.Issue.Stalled = stagelabels.Stalled(rec, dwell, now)
+	}
+	if d.Stage.SettlesTriage() {
+		_, backAfterRemoval := triageClearAllowed(rec, in.Labels)
+		f.Issue.TriageClearYielded = rec.TriageClearYielded || backAfterRemoval
 	}
 	return f
 }
@@ -96,8 +118,11 @@ func resolveIssueLabelFacts(in IssueStageInput, f *stageengine.Facts) {
 	is.HoldLabel = issueHoldLabel(in)
 	is.NeedsHumanLabel = issueNeedsHumanLabel
 	is.Blocker, is.BlockerShort = "", ""
-	if b, ok := issueBlockerLookup(in.Repo, in.Number); ok {
-		is.Blocker, is.BlockerShort = string(b.Kind), b.Kind.Short()
+	// The blocker ledger is populated from GitHub and has no forge key.
+	if f.Ref.IsDefaultSource() {
+		if b, ok := issueBlockerLookup(in.Repo, in.Number); ok {
+			is.Blocker, is.BlockerShort = string(b.Kind), b.Kind.Short()
+		}
 	}
 	is.ApprovedDirectionLabel = ""
 	if issueHasLabel(in.Labels, HumanAckLabel) {
@@ -155,7 +180,7 @@ func (issueDeriver) Kind() stagelabels.Item { return stagelabels.IssueItem }
 
 // Derive implements stageengine.Deriver.
 func (issueDeriver) Derive(f stageengine.Facts) stageengine.Decision {
-	if f.Ref.Kind == stagelabels.IssueItem && f.Issue != nil {
+	if f.Ref.IsDefaultSource() && f.Ref.Kind == stagelabels.IssueItem && f.Issue != nil {
 		issue := *f.Issue
 		f.Issue = &issue
 		resolveIssueLabelFacts(issueInputFrom(f), &f)
