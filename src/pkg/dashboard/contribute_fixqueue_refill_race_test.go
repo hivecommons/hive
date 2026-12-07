@@ -163,6 +163,58 @@ func TestFixMultiRefillMarksFirstFixAsPrimary(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#22181 follow-up: on a parallel-capable relay the primary
+// fix completes while a parallel fix still runs. The refill takes the freed
+// primary slot, so it must be marked even though another fix is held, and
+// the relay's crossing `ready` must be answered fix_pr_in_flight.
+func TestFixRefillBesideParallelFixMarksPrimary(t *testing.T) {
+	hub, srv := covK2Hub(t)
+	srv.deps.Config.Contribute.MaxParallelFixes = 4
+	hub.fixAckGrace = time.Millisecond
+	got := captureFixDispatch(hub)
+	relay := fixConn(hub, "alice", &ContributorCapabilities{RelayCapabilities: []string{capFixPRInterrupt, capParallelSessions}, MaxParallelFixes: 1}, time.Now())
+	server, _ := wsPipe(t)
+	relay.ws = server
+	sess := &wsSession{h: hub, conn: server, contributor: relay}
+
+	for i := 1; i <= 3; i++ {
+		n := fixNudge("r", i, "build")
+		n.Reason = "cause-" + string(rune('0'+i))
+		hub.Nudge(context.Background(), n)
+	}
+	if len(*got) != 2 {
+		t.Fatalf("dispatches = %d, want the primary and one parallel fix", len(*got))
+	}
+	primary, parallel := (*got)[0], (*got)[1]
+
+	sess.handleTaskComplete(WSMessage{Type: "task_complete", TaskID: primary.TaskID, TaskGen: primary.TaskGen})
+	if len(*got) != 3 {
+		t.Fatalf("dispatches = %d, want the refill", len(*got))
+	}
+	refill := (*got)[2]
+
+	relay.mu.Lock()
+	unseen := relay.unseenPrimaryFix
+	_, parallelHeld := relay.fixTasks[parallel.TaskID]
+	relay.mu.Unlock()
+	if !parallelHeld {
+		t.Fatalf("parallel fix %s no longer held", parallel.TaskID)
+	}
+	if unseen != refill.TaskID {
+		t.Fatalf("unseenPrimaryFix = %q, want the refill %q (the relay's new primary)", unseen, refill.TaskID)
+	}
+	msg := hub.selectTask(relay)
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableFixInFlight {
+		t.Fatalf("crossing ready answered %+v, want task_unavailable %s", msg, taskUnavailableFixInFlight)
+	}
+	relay.mu.Lock()
+	issueHeld := relay.currentTask != nil
+	relay.mu.Unlock()
+	if issueHeld {
+		t.Fatal("crossing ready booked an issue on a relay running the refilled fix")
+	}
+}
+
 func TestFixGenerationAccepted(t *testing.T) {
 	for _, tc := range []struct {
 		client, fix uint64
