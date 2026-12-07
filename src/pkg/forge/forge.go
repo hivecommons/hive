@@ -263,6 +263,20 @@ type Merger interface {
 	Merge(ctx context.Context, repo string, number int, opts MergeOptions) error
 }
 
+// ChangedFilesLister is an OPTIONAL read seam listing the files a change
+// request touches, so a caller can check them against protected paths before
+// merging. It is kept off the core Forge interface; a caller type-asserts and
+// fails closed when it is absent.
+type ChangedFilesLister interface {
+	// ChangedFiles returns every path the change request changes. A renamed
+	// file contributes both its old and its new path, so a rename out of a
+	// protected path is still seen. When headSHA is non-empty the change
+	// request's head must still be that commit once the listing is read,
+	// otherwise ErrConflict is returned. A listing that cannot be read in full
+	// returns an error, never a partial list.
+	ChangedFiles(ctx context.Context, repo string, number int, headSHA string) ([]string, error)
+}
+
 // Options configures a forge at construction time. All fields are optional; a
 // zero Options yields sensible defaults (public forge endpoints).
 type Options struct {
