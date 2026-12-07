@@ -376,7 +376,8 @@ func TestRunStaleHoldSweepRaisesPassedDatedHold(t *testing.T) {
 	if len(w.removed) != 0 || len(w.added) != 0 || len(w.comments) != 0 {
 		t.Fatalf("forge writes on a dated hold: removed=%v added=%v comments=%v", w.removed, w.added, w.comments)
 	}
-	if getDatedHoldStore() == nil || getDatedHoldStore() != getDatedHoldStore() {
+	first := getDatedHoldStore()
+	if first == nil || getDatedHoldStore() != first {
 		t.Fatal("dated-hold store must be a non-nil singleton")
 	}
 }
