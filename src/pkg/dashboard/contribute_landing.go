@@ -4461,10 +4461,14 @@ document.addEventListener('click',function(e){
 // #21934: a relay that explicitly reported the advisor off reads "advisor
 // off", so a configured but disabled advisor is never shown as active; an
 // unknown state with no model still renders nothing.
+// #21979: an advisor that answered earlier in the run but is off now
+// (advisor_state 'used_earlier') keeps its model and reads "used earlier, off now".
 function ccAdvisorLabel(o){
   if(o&&!o.advisor_model&&o.advisor_state==='disabled')return 'advisor off';
   if(!o||!o.advisor_model)return '';
-  return 'advisor '+esc(o.advisor_model)+(o.advisor_effort?(' ('+esc(o.advisor_effort)+')'):'');
+  var label='advisor '+esc(o.advisor_model)+(o.advisor_effort?(' ('+esc(o.advisor_effort)+')'):'');
+  if(o.advisor_state==='used_earlier')label+=', used earlier, off now';
+  return label;
 }
 // ccPrewalkLabel names omp prewalk's two models (hivecommons/hive#21253): the
 // one that reads and plans, then the one omp switches to at the first edit, as

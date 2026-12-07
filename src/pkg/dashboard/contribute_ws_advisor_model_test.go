@@ -256,3 +256,39 @@ func TestAbandonedRunRowCarriesAdvisorPair(t *testing.T) {
 		t.Fatalf("run row primary = %q/%q — the advisor must not displace the primary", rec.Model, rec.Effort)
 	}
 }
+
+// TestAdvisorModelWithoutStateIsUsedEarlierNotEnabled pins #21979: since
+// #21977 the relay reports the advisor model with no advisor_state when the
+// advisor answered earlier in this run but is off now. The hub must keep the
+// model for attribution without claiming the advisor is currently enabled.
+func TestAdvisorModelWithoutStateIsUsedEarlierNotEnabled(t *testing.T) {
+	c := &ContributorConnection{
+		profile:       &ContributorProfile{},
+		advisorModel:  "anthropic/claude-opus-5",
+		advisorEffort: "high",
+		advisorState:  roleStateEnabled,
+	}
+	c.applyAdvisorReport(advisorFromMessage(WSMessage{
+		Type: "task_progress", AdvisorModel: "anthropic/claude-opus-5", AdvisorReasoningEffort: "high",
+	}))
+	if c.advisorState == roleStateEnabled {
+		t.Fatalf("an advisor model with no advisor_state must not be recorded as enabled")
+	}
+	if c.advisorState != roleStateUsedEarlier {
+		t.Fatalf("advisor state = %q, want %q", c.advisorState, roleStateUsedEarlier)
+	}
+	if c.advisorModel != "anthropic/claude-opus-5" || c.advisorEffort != "high" {
+		t.Fatalf("the run's advisor attribution was dropped: %q/%q", c.advisorModel, c.advisorEffort)
+	}
+	if c.profile.AdvisorModel != "anthropic/claude-opus-5" {
+		t.Fatalf("profile advisor = %q, want the reported model kept", c.profile.AdvisorModel)
+	}
+
+	// An explicit "enabled" with the model still reads as enabled.
+	c.applyAdvisorReport(advisorFromMessage(WSMessage{
+		Type: "task_progress", AdvisorModel: "anthropic/claude-opus-5", AdvisorState: "enabled",
+	}))
+	if c.advisorState != roleStateEnabled {
+		t.Fatalf("explicit enabled advisor state = %q, want %q", c.advisorState, roleStateEnabled)
+	}
+}

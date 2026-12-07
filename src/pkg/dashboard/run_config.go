@@ -164,7 +164,9 @@ func (h *ContributeWSHub) runConfigLocked(c *ContributorConnection, taskID strin
 		Advisor:        RunConfigRole{State: normalizeRunRoleState(c.advisorState)},
 	}
 	// An advisor model with no state came from a relay that predates the
-	// explicit state; sending the model is what "enabled" meant then.
+	// explicit state; sending the model is what "enabled" meant then. An
+	// advisor used earlier in the run but off now (#21979) normalizes to
+	// unknown here too, and it did take part in the run.
 	if rc.Advisor.State == runRoleStateUnknown && c.advisorModel != "" {
 		rc.Advisor.State = roleStateEnabled
 	}
