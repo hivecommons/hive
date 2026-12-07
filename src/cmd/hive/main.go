@@ -1898,14 +1898,20 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		// and AgentPrimaryRepo to the ones a given agent serves (#6204) — so a
 		// pause taken or a scope edited mid-run reaches the next agent launch
 		// without rebuilding this context.
-		Repos:                b.cfg.Project.Repos,
-		RepoPaused:           b.cfg.IsRepoPaused,
-		AgentRepos:           b.cfg.ReposForAgent,
-		AgentPrimaryRepo:     b.cfg.PrimaryRepoForAgent,
-		PrimaryRepoName:      b.cfg.Project.PrimaryRepo,
-		ACMMLevel:            b.acmmLevel,
-		PRsAllowed:           b.cfg.Project.PRsAllowed(),
-		RepoPRRefusal:        b.sandboxRepoPRRefusal,
+		Repos:            b.cfg.Project.Repos,
+		RepoPaused:       b.cfg.IsRepoPaused,
+		AgentRepos:       b.cfg.ReposForAgent,
+		AgentPrimaryRepo: b.cfg.PrimaryRepoForAgent,
+		PrimaryRepoName:  b.cfg.Project.PrimaryRepo,
+		ACMMLevel:        b.acmmLevel,
+		PRsAllowed:       b.cfg.Project.PRsAllowed(),
+		RepoPRRefusal:    b.sandboxRepoPRRefusal,
+		// Opt-in per repo (#22190): nil for every repo that has not turned
+		// sparse_checkout_ignore_paths on and for lanes that need the whole
+		// tree, so those kicks clone exactly as before.
+		SparseCheckoutPatterns: func(agent, repo string) []string {
+			return b.cfg.RepoSparseCheckoutPatterns(repo, agent)
+		},
 		PolicyDir:            b.policyDirPath,
 		SharedUIDReadToken:   b.cfg.GitHub.SharedUIDReadToken,
 		AppAuthoredPRs:       b.cfg.GitHub.AppAuthoredPRsEnabled(),

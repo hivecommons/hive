@@ -20,6 +20,9 @@ type runStageRunner struct {
 
 	symbolicRef string
 	fetchErr    error
+	// sparseErr, when set, makes `git sparse-checkout set` fail so a test
+	// can prove the kick fails rather than falling back to a full checkout.
+	sparseErr error
 
 	calls []runStageCall
 }
@@ -47,6 +50,11 @@ func (r *runStageRunner) Run(_ context.Context, dir string, _ []string, name str
 	case strings.HasPrefix(joined, "fetch origin "):
 		if r.fetchErr != nil {
 			return []byte("fatal: couldn't find remote ref"), r.fetchErr
+		}
+		return []byte("ok\n"), nil
+	case strings.HasPrefix(joined, "sparse-checkout set "):
+		if r.sparseErr != nil {
+			return []byte("fatal: bad pattern"), r.sparseErr
 		}
 		return []byte("ok\n"), nil
 	case strings.HasPrefix(joined, "worktree add "):
