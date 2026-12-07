@@ -928,3 +928,78 @@
       }
     }
 
+    /* Touch devices: ensure all popup/modal close controls meet the 44×44 CSS px
+       minimum touch target (WCAG 2.5.5 / Apple HIG). The visual glyph stays
+       small; the tappable area is enlarged via a pseudo-element for absolutely
+       positioned close buttons, and via min-size for flex-contained ones.
+       This applies only on coarse-pointer (touch) devices so desktop is unchanged. */
+    @media (pointer: coarse) {
+      /* .config-close — dialog header ✕ in config, ACMM, welcome, overview, stage tracker */
+      .config-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+
+      /* .hive-chat-close — chat panel ✕ */
+      .hive-chat-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+
+      /* .modal-sheet-close — mobile sheet dialog ✕ (added by hiveModalSheetDecorate).
+         Already sized to --modal-sheet-close-size (44px) but ensure hit area. */
+      .modal-sheet-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+      }
+
+      /* .toast-close — error toast dismiss ✕ (added by makeToastSticky).
+         Absolutely positioned; expand hit area with ::before without moving glyph. */
+      .toast-close {
+        position: relative;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .toast-close::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--sp-2));
+        border-radius: var(--radius);
+      }
+
+      /* .merge-banner-close — merge notification banner dismiss ✕ (added by tracker-merged.js).
+         Absolutely positioned in the banner grid; expand hit area with ::before. */
+      .merge-banner-close {
+        position: relative;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+      }
+      .merge-banner-close::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--sp-2));
+        border-radius: var(--r);
+      }
+    }
+

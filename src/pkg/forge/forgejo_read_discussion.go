@@ -55,7 +55,7 @@ type IssueComment struct {
 	UpdatedAt time.Time
 }
 
-// ActionJob is one job of a Forgejo Actions run.
+// ActionJob is one job of a Forgejo Actions run or a GitLab pipeline.
 type ActionJob struct {
 	ID         int64
 	RunID      int64
@@ -236,11 +236,23 @@ func (f *forgejoForge) getTail(ctx context.Context, endpoint string, limit int) 
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return "", false, &giteaStatusError{label: f.label, endpoint: endpoint, status: resp.StatusCode, body: truncate(string(data), 200)}
 	}
+	log, truncated, err := readTail(resp.Body, limit)
+	if err != nil {
+		return "", false, fmt.Errorf("reading body from %s: %w", endpoint, err)
+	}
+	return log, truncated, nil
+}
+
+// readTail reads r to the end and keeps only its last limit bytes, so a log
+// of any size is read in bounded memory. A cut tail starts after its first
+// newline, so it begins on a whole line. It is shared by the Forgejo and
+// GitLab job log reads.
+func readTail(r io.Reader, limit int) (string, bool, error) {
 	buf := make([]byte, 0, limit+tailChunk)
 	chunk := make([]byte, tailChunk)
 	truncated := false
 	for {
-		n, rerr := resp.Body.Read(chunk)
+		n, rerr := r.Read(chunk)
 		if n > 0 {
 			buf = append(buf, chunk[:n]...)
 			if len(buf) > limit {
@@ -253,7 +265,7 @@ func (f *forgejoForge) getTail(ctx context.Context, endpoint string, limit int) 
 			break
 		}
 		if rerr != nil {
-			return "", false, fmt.Errorf("reading body from %s: %w", endpoint, rerr)
+			return "", false, rerr
 		}
 	}
 	if truncated {

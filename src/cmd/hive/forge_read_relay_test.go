@@ -234,6 +234,64 @@ func TestForgeReadRelayIssueAndChecks(t *testing.T) {
 	}
 }
 
+// fakeGitLabReadAPI is a GitLab read adapter: it names its forge and reads
+// a merge request's comments apart from an issue's.
+type fakeGitLabReadAPI struct {
+	*fakeReadAPI
+	prComments []forge.IssueComment
+}
+
+func (f *fakeGitLabReadAPI) Kind() forge.Kind { return forge.KindGitLab }
+
+func (f *fakeGitLabReadAPI) PullComments(context.Context, string, int) ([]forge.IssueComment, error) {
+	f.calls++
+	return f.prComments, f.err
+}
+
+// A GitLab repo is served (#22110), its views say so, and a pull request's
+// comments come from the merge request, not the same-numbered issue.
+func TestForgeReadRelayServesGitLab(t *testing.T) {
+	newGitLab := func(t *testing.T) (*readHarness, *fakeGitLabReadAPI) {
+		h := newReadHarness(t)
+		h.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "widgets", Forge: config.ForgeGitLab}}
+		h.api.comments = []forge.IssueComment{{ID: 1, Author: "issue-author", Body: "on the issue"}}
+		gl := &fakeGitLabReadAPI{fakeReadAPI: h.api, prComments: []forge.IssueComment{{ID: 2, Author: "mr-author", Body: "on the MR"}}}
+		forgeReadAPIForRepo = func(*config.Config, string) (forge.ReadAPI, error) { return gl, nil }
+		return h, gl
+	}
+
+	h, _ := newGitLab(t)
+	var pr map[string]any
+	h.readView(t, forgeReadRequest{Agent: "worker", Repo: "widgets", Kind: "pr", Number: 50}, &pr)
+	if pr["forge"] != "gitlab" || pr["title"] != "Add x" || pr["mergeable"] != "MERGEABLE" {
+		t.Errorf("GitLab pr view = %v", pr)
+	}
+
+	for kind, want := range map[string]string{"pr-comments": "mr-author", "comments": "issue-author"} {
+		h, _ = newGitLab(t)
+		var view struct {
+			Comments []map[string]any `json:"comments"`
+			Forge    string           `json:"forge"`
+		}
+		h.readView(t, forgeReadRequest{Agent: "worker", Repo: "widgets", Kind: kind, Number: 50}, &view)
+		if view.Forge != "gitlab" || len(view.Comments) != 1 || view.Comments[0]["author"] != want {
+			t.Errorf("GitLab %s view = %+v, want %s's comment", kind, view, want)
+		}
+	}
+
+	// On Forgejo a pull request is an issue: pr-comments reads IssueComments.
+	h = newReadHarness(t)
+	h.api.comments = []forge.IssueComment{{ID: 3, Author: "carol"}}
+	var fj struct {
+		Comments []map[string]any `json:"comments"`
+		Forge    string           `json:"forge"`
+	}
+	h.readView(t, forgeReadRequest{Agent: "worker", Repo: "widgets", Kind: "pr-comments", Number: 50}, &fj)
+	if fj.Forge != "forgejo" || len(fj.Comments) != 1 || fj.Comments[0]["author"] != "carol" {
+		t.Errorf("Forgejo pr-comments view = %+v", fj)
+	}
+}
+
 func TestForgeReadRelayRefusals(t *testing.T) {
 	cases := map[string]struct {
 		mutate func(*readHarness, *forgeReadRequest)
@@ -251,7 +309,7 @@ func TestForgeReadRelayRefusals(t *testing.T) {
 		}, ".rejected", "read rejected"},
 		"gitea repo": {func(h *readHarness, _ *forgeReadRequest) {
 			h.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "widgets", Forge: config.ForgeGitea}}
-		}, ".rejected", "forgejo repos only"},
+		}, ".rejected", "forgejo and gitlab repos only"},
 		"forge 404": {func(h *readHarness, _ *forgeReadRequest) {
 			h.api.err = errors.New("forgejo: read pull request acme/widgets#50: GET /pulls/50 returned status 404")
 		}, ".rejected", "404"},

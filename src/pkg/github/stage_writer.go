@@ -4,36 +4,56 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
+// StageLabelerSelector maps a stage write's Ref to the stagelabels.Labeler
+// the write is enforced through. It returns nil when the write belongs to
+// this client's GitHub path, which is the default for every repo: nothing
+// is installed on a GitHub hive, so every write keeps going through
+// stageLabeler exactly as before. A hive with non-GitHub repos installs
+// one that routes each such repo's refs to that repo's forge labeler
+// (hivecommons/hive#22086); the selector is read per write, so installing
+// one takes effect on the next write without rebuilding the writer.
+type StageLabelerSelector func(ref stageengine.Ref) stagelabels.Labeler
+
 // stageWriter is the ONLY stageengine.StageWriter (ADR-0025): every stage/*
 // label the hub writes — PR sweep, issue sweep, FactSink submissions —
-// goes through Apply. It wraps stagelabels.Enforce over a fresh
-// stageLabeler per call, so a write is planned against a re-read of the
-// item and journaled against that read's updated_at (stage_labeler.go),
-// and serialises writes per Ref so a relay submission racing the sweep on
-// one item cannot leave two stages behind. pkg/stageengine's admission
-// test allows exactly this implementation.
+// goes through Apply. It wraps stagelabels.Enforce over a labeler resolved
+// per Ref (labeler, below): the GitHub stageLabeler by default, or the
+// installed selector's answer for a non-GitHub repo. Either way a write is
+// planned against a re-read of the item and journaled against that read's
+// updated_at (stage_labeler.go), and writes are serialised per Ref so a
+// relay submission racing the sweep on one item cannot leave two stages
+// behind. pkg/stageengine's admission test allows exactly this
+// implementation.
 type stageWriter struct {
-	c     *Client
-	locks sync.Map // Ref.Key() → *sync.Mutex
+	c *Client
+	// labelerFor holds the installed StageLabelerSelector, if any. Atomic
+	// because SetStageLabelerFor can install one while writes are in
+	// flight (a config reload re-installs it).
+	labelerFor atomic.Pointer[StageLabelerSelector]
+	locks      sync.Map // Ref.Key() → *sync.Mutex
 }
 
 // Apply implements stageengine.StageWriter.
 func (w *stageWriter) Apply(ctx context.Context, ref stageengine.Ref, hint []string, want stagelabels.Desired) (stagelabels.Outcome, error) {
-	if w == nil || w.c == nil || w.c.client == nil {
+	if w == nil {
+		return stagelabels.Outcome{}, ErrNoGitHubClient
+	}
+	l := w.labeler(ref)
+	if l == nil {
 		return stagelabels.Outcome{}, ErrNoGitHubClient
 	}
 	m, _ := w.locks.LoadOrStore(ref.Key(), &sync.Mutex{})
 	mu := m.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
-	l := &stageLabeler{c: w.c, observed: map[int]string{}}
 	out, err := stagelabels.Enforce(ctx, l, ref.Kind, ref.Owner, ref.Repo, ref.Number, hint, want)
-	if l.suppressed {
+	if s, ok := l.(suppressedLabeler); ok && s.Suppressed() {
 		// The write-back gate kept the labels off a contributor PR: the
 		// stage is tracked internally (the reconciler's Store recorded it
 		// before calling here), nothing landed on GitHub.
@@ -41,6 +61,32 @@ func (w *stageWriter) Apply(ctx context.Context, ref stageengine.Ref, hint []str
 		out.Suppressed = true
 	}
 	return out, err
+}
+
+// labeler resolves the labeler one write on ref is enforced through: the
+// installed selector's answer when it has one, else a fresh GitHub
+// stageLabeler over this client. A selector that answers nil keeps the
+// GitHub path, so a hive that installs one only for its non-GitHub repos
+// leaves those repos' writes byte-for-byte unchanged.
+func (w *stageWriter) labeler(ref stageengine.Ref) stagelabels.Labeler {
+	if sel := w.labelerFor.Load(); sel != nil {
+		if l := (*sel)(ref); l != nil {
+			return l
+		}
+	}
+	if w.c == nil || w.c.client == nil {
+		return nil
+	}
+	return &stageLabeler{c: w.c, observed: map[int]string{}}
+}
+
+// suppressedLabeler is the optional report a labeler's write-back gate
+// makes to the stage writer: the gate refused a write during the Enforce
+// that just ran, so the outcome is suppressed rather than applied. The
+// GitHub stageLabeler implements it; a forge labeler with its own gate can
+// too, and one without simply does not.
+type suppressedLabeler interface {
+	Suppressed() bool
 }
 
 // StageWriter returns the client's stage writer. One per client, so the
@@ -55,6 +101,24 @@ func (c *Client) StageWriter() stageengine.StageWriter {
 		c.stageWriter = &stageWriter{c: c}
 	}
 	return c.stageWriter
+}
+
+// SetStageLabelerFor installs the per-repo stage labeler selector on this
+// client's stage writer (creating the writer first if no reconciler has
+// yet). A Ref the selector answers with a labeler is enforced through that
+// labeler; nil answers keep the GitHub stageLabeler, so installing one
+// changes nothing for the repos a GitHub hive sweeps. Safe to call while
+// writes are in flight: the writer reads the selector per write.
+func (c *Client) SetStageLabelerFor(sel StageLabelerSelector) {
+	if c == nil || sel == nil {
+		return
+	}
+	c.stageEngineMu.Lock()
+	defer c.stageEngineMu.Unlock()
+	if c.stageWriter == nil {
+		c.stageWriter = &stageWriter{c: c}
+	}
+	c.stageWriter.labelerFor.Store(&sel)
 }
 
 // StageReconciler returns the reconciler the sweeps route their stage

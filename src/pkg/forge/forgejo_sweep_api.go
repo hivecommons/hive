@@ -11,22 +11,18 @@ import (
 	"time"
 )
 
-// SweepAPI is the read and write surface the Forgejo automerge and
-// close-on-merge sweeps (pkg/forgesweep) need beyond Forge and Merger. Only
-// the Forgejo adapter implements it: the sweeps were built and tested against
-// Forgejo's REST API, and Gitea and GitLab are not implemented, so neither
-// sweep runs on them.
+// SweepAPI is the read and write surface the automerge and close-on-merge
+// sweeps (pkg/forgesweep) need beyond Forge and Merger. The Forgejo and
+// GitLab adapters implement it (GitLab in gitlab_sweep.go); Gitea is not
+// implemented, so neither sweep runs on it.
 type SweepAPI interface {
 	Forge
 	Merger
+	CommitStatusReader
 
 	// PullFacts reads one pull request with the fields the automerge gate
 	// judges.
 	PullFacts(ctx context.Context, repo string, number int) (PullFacts, error)
-	// CombinedStatus returns the combined commit status state at sha
-	// ("success", "pending", "failure", "error" or "") and how many statuses
-	// it combines.
-	CombinedStatus(ctx context.Context, repo, sha string) (state string, total int, err error)
 	// LabelLastAdded returns the timeline event that last added label to the
 	// issue or pull request. ok is false when the latest event for that label
 	// removed it, or no event names it.
@@ -137,20 +133,6 @@ func (f *forgejoForge) PullFacts(ctx context.Context, repo string, number int) (
 		HeadSHA:   pr.Head.SHA,
 		Base:      pr.Base.Ref,
 	}, nil
-}
-
-func (f *forgejoForge) CombinedStatus(ctx context.Context, repo, sha string) (string, int, error) {
-	if strings.TrimSpace(sha) == "" {
-		return "", 0, fmt.Errorf("%s: combined status: sha is required", f.label)
-	}
-	var out struct {
-		State      string `json:"state"`
-		TotalCount int    `json:"total_count"`
-	}
-	if err := f.getJSON(ctx, fmt.Sprintf("%s/commits/%s/status", f.repoPath(repo), url.PathEscape(sha)), nil, &out); err != nil {
-		return "", 0, fmt.Errorf("%s: combined status %s@%s: %w", f.label, repo, sha, err)
-	}
-	return out.State, out.TotalCount, nil
 }
 
 // fjTimelineEvent is one issue timeline entry. A "label" event's body is "1"

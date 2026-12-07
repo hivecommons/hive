@@ -78,6 +78,10 @@ var clientSetterAllowlist = map[string]string{
 	"SetStageFactSink": "test seam: production uses the client's own default stage FactSink " +
 		"(enforce-mode reconciler over stagelabels.Shared()), which every rebuilt client " +
 		"constructs lazily on first use (ADR-0025, #13009)",
+	"SetStageLabelerFor": "no production caller yet: the per-repo stage labeler selector that routes " +
+		"non-GitHub repos' stage writes to their forge (#22086) is not installed by anything today, " +
+		"so a rebuilt client loses nothing; the wiring slice will own its installation site the way " +
+		"the request-relay supervisor owns SetForgeMergeSelector",
 }
 
 // clientResyncSetters may be called directly on b.ghClient outside

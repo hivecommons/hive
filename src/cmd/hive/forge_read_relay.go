@@ -22,14 +22,15 @@ import (
 // On a forge-only hive an agent has no tool that reads a pull request or an
 // issue: hive-gh fronts the GitHub gh wrapper, and the agent holds no forge
 // credential. This relay serves `hive-gh pr view` / `issue view` / `pr
-// checks` for a Forgejo repo, with the clone relay's pattern
+// checks` for a Forgejo or GitLab repo (GitLab: #22110), with the clone
+// relay's pattern
 // (forge_clone_relay.go):
 //
 //   - hive-gh drops {agent, repo, kind, number} in the read-requests queue.
 //     The request file's owner UID must be the agent named
 //     (AuthorizeForgeClone, the same gate a clone passes: reading the change
 //     is no more than cloning it), and the repo must be managed, off GitHub,
-//     not paused, in the agent's scope and on Forgejo.
+//     not paused, in the agent's scope and on Forgejo or GitLab.
 //   - The hive reads through the forge adapter (forge.ReadAPI) with the
 //     token work discovery already uses; the token never leaves the hive.
 //   - The answer is the compact JSON projection hive-gh prints for GitHub,
@@ -43,7 +44,9 @@ import (
 //   - The same queue serves `hive-gh pr reviews`, `pr comments` / `issue
 //     comments` and `run view --log` / `--log-failed` / `--job <id> --log`
 //     (#20277) with the kinds reviews, comments, run-log, run-log-failed and
-//     job-log. A log view carries at most the last forgeReadJobLogLimit
+//     job-log, and pr-comments (#22110): GitLab numbers merge requests and
+//     issues apart, so a pull request's comments are asked for by their own
+//     kind. A log view carries at most the last forgeReadJobLogLimit
 //     bytes of a job, and forgeReadRunLogLimit over a run.
 
 const (
@@ -71,15 +74,15 @@ const (
 
 // forgeReadKinds are the kinds the relay serves. pr, issue and checks
 // (#20230) carry a pull request or issue number, as do reviews and comments
-// (#20277); run-log and run-log-failed carry a Forgejo Actions run ID, and
-// job-log a job ID.
+// (#20277) and pr-comments (#22110); run-log and run-log-failed carry a
+// Forgejo Actions run or GitLab pipeline ID, and job-log a job ID.
 var forgeReadKinds = map[string]bool{
 	"pr": true, "issue": true, "checks": true,
-	"reviews": true, "comments": true,
+	"reviews": true, "comments": true, "pr-comments": true,
 	"run-log": true, "run-log-failed": true, "job-log": true,
 }
 
-const forgeReadKindList = "pr, issue, checks, reviews, comments, run-log, run-log-failed, job-log"
+const forgeReadKindList = "pr, issue, checks, reviews, comments, pr-comments, run-log, run-log-failed, job-log"
 
 // forgeReadRequest is what hive-gh writes.
 type forgeReadRequest struct {
@@ -101,7 +104,8 @@ type forgeReadResponse struct {
 	At       string `json:"at"`
 }
 
-// forgeReadAPIForRepo builds the read adapter for a Forgejo repo, with the
+// forgeReadAPIForRepo builds the read adapter for a Forgejo or GitLab repo,
+// with the
 // URL, token and token-host rules of forgeListerForRepo. It is a variable so
 // tests can substitute a fake.
 var forgeReadAPIForRepo = func(cfg *config.Config, repo string) (forge.ReadAPI, error) {
@@ -202,8 +206,8 @@ func (r *forgeRequestRelay) handleRead(ctx context.Context, path string) (read b
 		reject(fmt.Sprintf("repo %q is not managed by this hive", req.Repo))
 		return false
 	}
-	if cfg.ForgeKindForRepo(repo) != config.ForgeForgejo {
-		reject(fmt.Sprintf("repo %s is on %s; the read relay serves forgejo repos only", repo, cfg.ForgeKindForRepo(repo)))
+	if k := cfg.ForgeKindForRepo(repo); k != config.ForgeForgejo && k != config.ForgeGitLab {
+		reject(fmt.Sprintf("repo %s is on %s; the read relay serves forgejo and gitlab repos only", repo, k))
 		return false
 	}
 	attempt := r.attempts[path] + 1
@@ -244,8 +248,9 @@ func (r *forgeRequestRelay) handleRead(ctx context.Context, path string) (read b
 // null.
 func forgeReadView(ctx context.Context, api forge.ReadAPI, repo, kind string, number int) ([]byte, error) {
 	var view any
+	fk := forgeReadKindOf(api)
 	switch kind {
-	case "reviews", "comments", "run-log", "run-log-failed", "job-log":
+	case "reviews", "comments", "pr-comments", "run-log", "run-log-failed", "job-log":
 		return forgeReadDiscussionView(ctx, api, repo, kind, number)
 	case "issue":
 		is, err := api.IssueView(ctx, repo, number)
@@ -255,7 +260,7 @@ func forgeReadView(ctx context.Context, api forge.ReadAPI, repo, kind string, nu
 		view = map[string]any{
 			"number": is.Number, "title": is.Title, "state": strings.ToUpper(is.State), "url": is.URL,
 			"author": is.Author, "labels": nonNil(is.Labels), "assignees": nonNil(is.Assignees),
-			"createdAt": is.CreatedAt, "updatedAt": is.UpdatedAt, "body": is.Body, "forge": string(forge.KindForgejo),
+			"createdAt": is.CreatedAt, "updatedAt": is.UpdatedAt, "body": is.Body, "forge": fk,
 		}
 	case "pr", "checks":
 		pr, err := api.PullView(ctx, repo, number)
@@ -289,7 +294,7 @@ func forgeReadView(ctx context.Context, api forge.ReadAPI, repo, kind string, nu
 		}
 		// Forgejo's mergeable is a bare bool. It is false on a merged or
 		// closed pull request and on a draft (WIP) one, so those report
-		// GitHub's UNKNOWN. Only a false on an open, non-draft pull request
+		// GitHub's UNKNOWN. GitLab's PullView sets it from has_conflicts. Only a false on an open, non-draft pull request
 		// is reported as CONFLICTING. A false while Forgejo is still running
 		// its own conflict check cannot be told apart from a real conflict.
 		mergeable := "UNKNOWN"
@@ -304,7 +309,7 @@ func forgeReadView(ctx context.Context, api forge.ReadAPI, repo, kind string, nu
 			"author": pr.Author, "headRefName": pr.HeadRef, "headRefOid": pr.HeadSHA, "baseRefName": pr.Base,
 			"labels": nonNil(pr.Labels), "mergeable": mergeable, "statusCheckRollup": rollup,
 			"statusCheckState": strings.ToUpper(combined), "updatedAt": pr.UpdatedAt, "body": pr.Body,
-			"forge": string(forge.KindForgejo),
+			"forge": fk,
 		}
 	}
 	return json.Marshal(view)
@@ -315,7 +320,7 @@ func forgeReadView(ctx context.Context, api forge.ReadAPI, repo, kind string, nu
 // reviews` / `--json comments` after hive-gh's projection (author is the
 // login); a log is JSON too, one entry per job with its log text.
 func forgeReadDiscussionView(ctx context.Context, api forge.ReadAPI, repo, kind string, number int) ([]byte, error) {
-	fj := string(forge.KindForgejo)
+	fj := forgeReadKindOf(api)
 	switch kind {
 	case "reviews":
 		reviews, err := api.PullReviews(ctx, repo, number, forgeReadMaxReviewCommentReads)
@@ -339,8 +344,17 @@ func forgeReadDiscussionView(ctx context.Context, api forge.ReadAPI, repo, kind 
 			})
 		}
 		return json.Marshal(map[string]any{"number": number, "reviews": out, "forge": fj})
-	case "comments":
-		comments, err := api.IssueComments(ctx, repo, number)
+	case "comments", "pr-comments":
+		// A pull request's comments on a forge that numbers pull requests
+		// and issues apart (GitLab) are their own read; on Forgejo a pull
+		// request is an issue and IssueComments serves both.
+		var comments []forge.IssueComment
+		var err error
+		if pc, ok := api.(forge.PullCommentsReader); ok && kind == "pr-comments" {
+			comments, err = pc.PullComments(ctx, repo, number)
+		} else {
+			comments, err = api.IssueComments(ctx, repo, number)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -417,6 +431,15 @@ func forgeCheckBucket(state string) string {
 		return "fail"
 	}
 	return "pending"
+}
+
+// forgeReadKindOf names the forge a view came from, for its "forge" key:
+// the adapter's own kind, or forgejo for one that does not say.
+func forgeReadKindOf(api forge.ReadAPI) string {
+	if k, ok := api.(interface{ Kind() forge.Kind }); ok {
+		return string(k.Kind())
+	}
+	return string(forge.KindForgejo)
 }
 
 func nonNil(s []string) []string {
