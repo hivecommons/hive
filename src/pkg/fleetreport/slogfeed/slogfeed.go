@@ -540,13 +540,22 @@ func trajectoryReviewTimeout(r slog.Record) bool {
 // Keep the two strings in sync.
 const prGateStatusPostFailedMessage = "pr-gate: status post failed"
 
-// prGateStatusPostTimeout reports whether r is that WARN caused by the GitHub
-// status write timing out. A failed post is not recorded as sent, so the next
-// gate pass writes the same verdict again; a slow GitHub API is transient, not
-// a hive defect (hivecommons/hive#22098). The WARN stays in local logs; other
-// post failures (422 on a stale head, 5xx bodies, auth) stay reportable.
+// prGateCanaryWriteFailedMessage is the WARN the fork-head canary logs for the
+// same failed write (src/pkg/github/pr_gate_canary.go). Keep the two strings
+// in sync.
+const prGateCanaryWriteFailedMessage = "pr-gate: canary: a gate status write failed"
+
+// prGateStatusPostTimeout reports whether r is one of those WARNs caused by
+// the GitHub status write timing out. A failed post is not recorded as sent,
+// so the next gate pass writes the same verdict again; a slow GitHub API is
+// transient, not a hive defect (hivecommons/hive#22098, #22160). The WARN
+// stays in local logs; other post failures (422 on a stale head, 5xx bodies,
+// auth) stay reportable.
 func prGateStatusPostTimeout(r slog.Record) bool {
-	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != prGateStatusPostFailedMessage {
+	if r.Level != slog.LevelWarn {
+		return false
+	}
+	if msg := strings.TrimSpace(r.Message); msg != prGateStatusPostFailedMessage && msg != prGateCanaryWriteFailedMessage {
 		return false
 	}
 	timedOut := false
