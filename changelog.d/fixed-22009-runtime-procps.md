@@ -1,1 +1,0 @@
-- The Hive runtime image now includes `ps`, `pgrep`, and `pkill` so test runners and agents can find and stop their child processes ([#22009](https://github.com/hivecommons/hive/issues/22009)).

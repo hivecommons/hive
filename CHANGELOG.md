@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.97.0)
+
+### Added
+
+- The admin MCP's `governor.general_settings` operation can now turn `project.plain_text_agent_footer` on or off, through the same `PUT /api/config/governor/general-advanced` endpoint, which now accepts and reports the field; `settings_read` section `project` reports it too. A hub-hosted hive can drop the emoji from agent footers without editing hive.yaml (#21980).
+
+### Fixed
+
+- The Hive runtime image now includes `ps`, `pgrep`, and `pkill` so test runners and agents can find and stop their child processes ([#22009](https://github.com/hivecommons/hive/issues/22009)).
+
 ## 2026-12-07 (v6.96.4)
 
 ### Fixed
