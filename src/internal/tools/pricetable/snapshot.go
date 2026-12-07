@@ -53,7 +53,7 @@ func writePricing(pricing string, out []byte) (string, error) {
 		return "", fmt.Errorf("write %s: %w", pricing, err)
 	}
 	path := snapshotPath(pricing)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G703 -- path is testdata/price-table-snapshot.json beside the maintainer-supplied -pricing flag
 		return "", fmt.Errorf("write snapshot: %w", err)
 	}
 	// #nosec G703 -- path is derived from the maintainer-supplied -pricing flag (its testdata snapshot).
