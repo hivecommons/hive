@@ -14,6 +14,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/escalation"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // TestClearExecutedDecisionNeedsHuman covers hivecommons/hive#22012: a
@@ -130,5 +131,69 @@ func TestClearExecutedDecisionNeedsHuman(t *testing.T) {
 				t.Fatalf("removes = %d, want %d", removes, wantRemoves)
 			}
 		})
+	}
+}
+
+// TestClearExecutedDecisionNeedsHumanNotContentDeduped: the gated removal
+// must not go through the content dedupe layer. A transient RemoveLabel
+// failure is retried on the next poll, and a second PR cleared right after
+// the first is not burst-held.
+func TestClearExecutedDecisionNeedsHumanNotContentDeduped(t *testing.T) {
+	failNext := map[int]bool{11: true}
+	removes := map[int]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var number int
+		var rest string
+		if _, err := fmt.Sscanf(r.URL.Path, "/repos/o/r/issues/%d/%s", &number, &rest); err == nil {
+			switch rest {
+			case "timeline":
+				json.NewEncoder(w).Encode([]map[string]any{
+					{"event": "labeled", "label": map[string]string{"name": "needs-human"}, "actor": map[string]string{"login": testHiveAppBotLogin, "type": "Bot"}, "created_at": "2026-12-07T07:00:00Z"},
+				})
+			case "comments":
+				fmt.Fprint(w, "[]")
+			case "labels/needs-human":
+				if failNext[number] {
+					failNext[number] = false
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				removes[number]++
+				fmt.Fprint(w, "[]")
+			default:
+				t.Errorf("unexpected request: %s", r.URL)
+				w.WriteHeader(http.StatusNotFound)
+			}
+			return
+		}
+		if r.URL.Path == "/repos/o/r/commits/newhead/check-suites" {
+			json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "check_suites": []map[string]any{{"id": 1, "created_at": "2026-12-07T14:58:10Z"}}})
+			return
+		}
+		t.Errorf("unexpected request: %s", r.URL)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	c := NewClientForTest(srv.URL, "o/r", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c.SetAppBotLogin(testHiveAppBotLogin)
+	c.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{"o/r": {Mode: writeback.RepoModeFull}}}, writeback.Deps{}, ""))
+	c.SetOtherNeedsHumanReason(func(string, int) bool { return false })
+	c.SetHeadApproved(func(repo string, _ int, head string) bool { return repo == "o/r" && head == "newhead" })
+	clear := func(number int) bool {
+		pr := &gh.PullRequest{Number: gh.Ptr(number), Head: &gh.PullRequestBranch{SHA: gh.Ptr("newhead")}}
+		return !hasExactLabel(c.clearExecutedDecisionNeedsHuman(context.Background(), "o/r", pr, []string{"needs-human"}), "needs-human")
+	}
+	if clear(11) {
+		t.Fatal("cleared despite RemoveLabel failure")
+	}
+	if !clear(11) {
+		t.Fatal("retry after transient RemoveLabel failure was suppressed")
+	}
+	if !clear(12) {
+		t.Fatal("second PR cleared inside the burst window was held")
+	}
+	if removes[11] != 1 || removes[12] != 1 {
+		t.Fatalf("removes = %v, want one per PR", removes)
 	}
 }

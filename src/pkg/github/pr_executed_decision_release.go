@@ -87,7 +87,12 @@ func (c *Client) clearExecutedDecisionNeedsHuman(ctx context.Context, repo strin
 		return labels
 	}
 	// Write-back gate: lifting the park is an unsolicited write on the PR.
-	if d := c.WritebackAllowed(repoRef, c.sentinelWritebackItem(pr), writeback.KindNeedsDecisionComment, "remove "+issueNeedsHumanLabel+": blocking decision executed on new head"); !d.Allowed {
+	// The preview stays empty so the gate is policy-only: the kind is
+	// content-deduped, and a constant body would record the write before
+	// RemoveLabel runs, so a transient failure (or a re-park within the
+	// same-item TTL) would read as a duplicate and a second PR cleared
+	// inside the burst window would be held, leaving either PR parked.
+	if d := c.WritebackAllowed(repoRef, c.sentinelWritebackItem(pr), writeback.KindNeedsDecisionComment, ""); !d.Allowed {
 		return labels
 	}
 	if err := c.RemoveLabel(ctx, repoRef, number, issueNeedsHumanLabel); err != nil { // writeback:gated
