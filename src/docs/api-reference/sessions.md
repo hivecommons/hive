@@ -205,6 +205,8 @@ The shared clone's config and `origin` are never touched: the remote stays the p
 
 Answers 201 `{ok, publish: {repo, push: {branch, commit}, rfc, children}}` like `/publish`, and 502 with what was filed when the push or a GitHub write fails.
 
+**Dashboard action.** `GET /api/sessions` reports the setting as `publish` (additive, `true` only when `dashboard.sessions.publish` is on). When it is on, the session menu (**⋯**) in the Inception (spek) section offers **Publish spec…** to the session's creator (owner or read-write role) on a running or ended session with a workspace repository ([#22045](https://github.com/hivecommons/hive/issues/22045)). It asks for the request's `<name>`, posts it to this route, and shows what was filed (the repository, the RFC number with an **Open RFC** link, the number of child issues and the pushed branch) or the hive's error. When the setting is off the action is absent and the manual path the session guidance describes applies: `spektacular publish <name>` with the person's own `gh auth login`, or copying the spec out and filing it by hand.
+
 ## Limits
 
 `limits` in `GET /api/sessions` reports `max_sessions`, `max_per_user`, `idle_ttl_hours`, `max_input_bytes`, `max_upload_bytes` and `max_uploads_per_session`. Defaults are 12, 4, 72 hours, 64 KiB, 10 MiB and 25; each is overridable (`HIVE_SESSIONS_MAX`, `HIVE_SESSIONS_MAX_PER_USER`, `HIVE_SESSIONS_IDLE_TTL_HOURS`, `HIVE_SESSIONS_MAX_INPUT_BYTES`, `HIVE_SESSIONS_MAX_UPLOAD_BYTES`, `HIVE_SESSIONS_MAX_UPLOADS`).

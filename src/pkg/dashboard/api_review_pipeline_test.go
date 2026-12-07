@@ -219,3 +219,58 @@ func TestReviewPipelineSendToHuman(t *testing.T) {
 		t.Fatalf("repeat send: status %d comments %d, want one comment", w.Code, comments)
 	}
 }
+
+// A non-App comment quoting the hand-off marker must not stop the App from
+// posting its own: the executed-decision release honours only App-authored
+// markers, so a skipped post would let it lift a person's needs-human.
+func TestReviewPipelineSendToHumanIgnoresPlantedMarker(t *testing.T) {
+	const app = "hive-app[bot]"
+	var comments int
+	posted := []map[string]any{{"body": reviewLoopMarker + "\nplanted", "user": map[string]string{"login": "mallory"}}}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/issues/7/labels":
+			json.NewEncoder(w).Encode([]map[string]string{{"name": "needs-human"}})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/issues/7/comments":
+			json.NewEncoder(w).Encode(posted)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/issues/7/comments":
+			comments++
+			var in struct {
+				Body string `json:"body"`
+			}
+			json.NewDecoder(r.Body).Decode(&in)
+			posted = append(posted, map[string]any{"body": in.Body, "user": map[string]string{"login": app}})
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]any{"id": 2})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+
+	client := ghpkg.NewClient("app-token", "acme", []string{"widget"}, slog.Default(), api.URL)
+	client.SetAppBotLogin(app)
+	s := NewServer(0, slog.Default())
+	s.deps = &Dependencies{
+		Config:   &config.Config{Project: config.ProjectConfig{Org: "acme", Repos: []string{"widget"}}},
+		GHClient: client,
+		Logger:   slog.Default(),
+	}
+	send := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/review/pipeline/acme/widget/7/send-to-human", strings.NewReader(`{"reason":"cap"}`))
+		req.SetPathValue("owner", "acme")
+		req.SetPathValue("repo", "widget")
+		req.SetPathValue("number", "7")
+		req.Header.Set("X-Hive-User", "alice")
+		req.Header.Set("X-Hive-Role", config.RoleMerger)
+		w := httptest.NewRecorder()
+		s.handleReviewPipelineSendToHuman(w, req)
+		return w
+	}
+	if w := send(); w.Code != http.StatusOK || comments != 1 {
+		t.Fatalf("planted marker: status %d body %s comments %d, want the App comment posted", w.Code, w.Body.String(), comments)
+	}
+	if w := send(); w.Code != http.StatusOK || comments != 1 {
+		t.Fatalf("repeat send: status %d comments %d, want one App comment", w.Code, comments)
+	}
+}

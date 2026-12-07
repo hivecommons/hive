@@ -69,6 +69,8 @@ func toolRulesToLaunchCmdWithBobSession(binary, model, backend string, tools *co
 		return ompLaunchCmd(binary, model, effort)
 	case "opencode":
 		return opencodeLaunchCmd(binary)
+	case "pi":
+		return piLaunchCmd(binary, model)
 	default:
 		return binary + config.ModelFlag(model)
 	}
@@ -129,7 +131,7 @@ func backendLaunchCmdWithBobSession(binary, model, backend string, isInference b
 		// pi takes the model as a CLI flag, not a subcommand. Without
 		// this case the launch command never receives the configured
 		// model (previously it also hit the goose binary via the alias).
-		launchCmd = binary + config.ModelFlag(model)
+		launchCmd = piLaunchCmd(binary, model)
 	case "goose":
 		launchCmd = fmt.Sprintf("%s run -s", binary) + config.ModelFlag(model)
 	case bobBackend:

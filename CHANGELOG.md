@@ -90,6 +90,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 - The Copilot contributor container now starts its MCP servers: the host's MCP writer lock and binding are no longer copied into the container, where they named host inodes and made Copilot reject the lock ([#21895](https://github.com/hivecommons/hive/issues/21895)).
 
 ## 2026-12-06 (v6.93.3)
+## 2026-12-07 (v5.469.0)
+
+### Added
+
+- hive-open-pr's duplicate guard now lets a PR through when its body declares `Supersedes #N` for an open App-bot PR in the same repository that has been red, or has conflicted with its base, for at least 24h, and closes #N with a comment naming the superseding PR; a supersede claim against a green, recently red or recently conflicted PR is still refused (#22013).
+- lanes: a held issue or PR whose title pins a date (YYYY-MM-DD) is raised once for reconciliation (notification plus a `dated-hold-expired` blocked journey stage) on the first pass after that date; the hold itself is never lifted (#22014)
+
+### Changed
+
+- The pi model picker's Kiro fallback list now offers `claude-opus-5-5`, `claude-haiku-5-5`, `amazon-ergo` and `auto` alongside the existing ids; it stays marked as a fallback.
+
+### Fixed
+
+- OpenCode now works for every agent UID on agent homes created before the auth.json-only layout: provisioning replaces the legacy whole-directory `~/.local/share/opencode` symlink with a per-agent dir that shares only `auth.json`, leaving the shared data untouched (#22032).
+
+## 2026-12-07 (v5.468.0)
+
+### Added
+
+- Issues blocked on data rather than a decision can wait quietly on an attached file: the `<!-- hive:blocked-on artifact=<file name> -->` marker parks the issue `blocked` out of the decision queue, the relay refuses an agent's `needs-human` on it while the file is missing, and the blocked sweep returns it to actionable once a comment links that file (#22011).
+- `/hive approve` (comment or dashboard) on a parked issue that carries a fenced workflow diff now sends one `repository_dispatch` (`hive.workflow-apply.v1`) to the managed repo's workflow applier, after a scope guard that refuses anything outside `.github/workflows/`; each dispatch or refusal is logged and answered on the issue once (#22016, #22018).
+
+### Changed
+
+- Refreshed the model list-price table from OpenRouter (3 rows moved; list prices as of 2026-12-07); the Cost panel estimate now uses the new rates.
+
+### Fixed
+
+- Starting a new Inception (spek) session from an Inbox item now gives the agent the item with the guide: the spek guidance and the seed instruction go in one Send, guidance first, so the agent starts the spec from the source material instead of asking what to spec before the item arrives. A seed Send (new session or running one) is also delivered on the startup detector's ready prompt, not only on an idle prompt the heuristic can read, so on Codex it no longer waits out the fail-open deadline and lands mid-run ([#21996](https://github.com/hivecommons/hive/issues/21996), [#21513](https://github.com/hivecommons/hive/issues/21513)).
+
 ## 2026-12-07 (v5.467.3)
 
 ### Changed
