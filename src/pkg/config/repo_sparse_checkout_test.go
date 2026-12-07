@@ -62,12 +62,12 @@ func TestRepoSparseCheckoutPatternsExcludedLanes(t *testing.T) {
 	cfg.Agents["ci-maintainer"] = AgentConfig{Backend: "claude"}
 	cfg.Agents["ci-maintainer-2"] = AgentConfig{Backend: "claude", ReplicaOf: "ci-maintainer"}
 	cfg.Agents["runner"] = AgentConfig{Backend: "claude", Role: "tester"}
-	for _, agent := range []string{"ci-maintainer", "CI-Maintainer", "ci-maintainer-2", "ci-maintainer-3", "test", "tester", "e2e-test", "integration_tests", "runner"} {
+	for _, agent := range []string{"ci-maintainer", "CI-Maintainer", "ci-maintainer-2", "ci-maintainer-3", "test", "tester", "e2e-test", "integration_tests", "runner", "", "  "} {
 		if got := cfg.RepoSparseCheckoutPatterns("flux", agent); got != nil {
 			t.Errorf("agent %q: patterns = %v, want nil (full checkout)", agent, got)
 		}
 	}
-	for _, agent := range []string{"scanner", "scanner-2", "quality", "architect", "contest", "attestation", ""} {
+	for _, agent := range []string{"scanner", "scanner-2", "quality", "architect", "contest", "attestation"} {
 		if got := cfg.RepoSparseCheckoutPatterns("flux", agent); got == nil {
 			t.Errorf("agent %q: patterns = nil, want sparse patterns", agent)
 		}

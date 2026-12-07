@@ -15,7 +15,8 @@ import (
 //     is unset or false, the default);
 //   - the repo has no ignore paths, or its list does not compile;
 //   - agent is a lane that needs the whole tree: ci-maintainer and any test
-//     lane (the decision recorded on #22190).
+//     lane (the decision recorded on #22190), or agent is empty, because an
+//     unknown caller gets the conservative full checkout.
 //
 // Otherwise the patterns are, in order: "/*" (everything), one "!<pattern>"
 // per normalized ignore path, then re-includes for the paths pathignore never
@@ -64,13 +65,13 @@ func sparseCheckoutPattern(p string) string {
 }
 
 // sparseCheckoutExcludedLane reports whether agent keeps a full checkout:
-// ci-maintainer and any test lane. A replica (ci-maintainer-2) resolves to
+// ci-maintainer, any test lane, and an empty (unknown) agent. A replica (ci-maintainer-2) resolves to
 // its base agent, and the agent's declared role is checked as well as its
 // name.
 func (c *Config) sparseCheckoutExcludedLane(agent string) bool {
 	name := strings.ToLower(strings.TrimSpace(agent))
 	if name == "" {
-		return false
+		return true
 	}
 	candidates := []string{name, trimReplicaSuffix(name)}
 	if c != nil {
