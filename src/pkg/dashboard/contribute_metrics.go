@@ -559,8 +559,9 @@ func (s *Server) TasksCompleted7d() (int, bool) {
 // anything) stays distinguishable from "this spoke has not measured yet".
 //
 // A store that restored history from disk is reportable even before its first
-// rollup: load() leaves seededTotals false, but the restored buckets are real
-// past measurements. The seed guard only protects the FIRST live bucket from
+// rollup: load() leaves seededTotals false for a file without persisted
+// baselines, but the restored buckets are real past measurements. The seed
+// guard only protects the FIRST live bucket from
 // booking a whole cumulative total as one hour's work (see rollup), and it does
 // that by seeding baselines before any delta is computed — so no unseeded
 // partial can reach the ring in the first place.
