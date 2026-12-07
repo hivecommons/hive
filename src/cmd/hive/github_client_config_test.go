@@ -78,10 +78,10 @@ var clientSetterAllowlist = map[string]string{
 	"SetStageFactSink": "test seam: production uses the client's own default stage FactSink " +
 		"(enforce-mode reconciler over stagelabels.Shared()), which every rebuilt client " +
 		"constructs lazily on first use (ADR-0025, #13009)",
-	"SetStageLabelerFor": "no production caller yet: the per-repo stage labeler selector that routes " +
-		"non-GitHub repos' stage writes to their forge (#22086) is not installed by anything today, " +
-		"so a rebuilt client loses nothing; the wiring slice will own its installation site the way " +
-		"the request-relay supervisor owns SetForgeMergeSelector",
+	"SetStageLabelerFor": "owned by the stage engine: stageEngineReconciler (stage_engine.go) installs " +
+		"the per-repo forge selector on the client it is handed whenever the hive mixes forges, and " +
+		"every sweep calls it with the live client, so a rebuilt client gets the selector on its next " +
+		"sweep (#22086)",
 }
 
 // clientResyncSetters may be called directly on b.ghClient outside

@@ -121,6 +121,17 @@ func (c *Client) SetStageLabelerFor(sel StageLabelerSelector) {
 	c.stageWriter.labelerFor.Store(&sel)
 }
 
+// NewForgeStageWriter returns the stage writer for a hive with no GitHub
+// client, whose repos all live on other forges. Every write is enforced
+// through sel; a Ref sel answers nil for fails with ErrNoGitHubClient.
+func NewForgeStageWriter(sel StageLabelerSelector) stageengine.StageWriter {
+	w := &stageWriter{}
+	if sel != nil {
+		w.labelerFor.Store(&sel)
+	}
+	return w
+}
+
 // StageReconciler returns the reconciler the sweeps route their stage
 // writes through, built once per Store over this client's StageWriter.
 // opts may be nil: the default is stageengine.DefaultMode (enforce), so

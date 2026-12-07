@@ -138,7 +138,8 @@ Each adapter has unit tests against a fake HTTP server (`src/pkg/forge/*_test.go
 
 ## Gaps
 
-- Enumeration through the forge covers forge-only hives and the non-GitHub repositories of a mixed hive. Agent request routing for a mixed hive is not done yet ([#22084](https://github.com/hivecommons/hive/issues/22084)). The stage engine, the advisory report and the merge gate are GitHub-only ([#22086](https://github.com/hivecommons/hive/issues/22086)).
+- Enumeration through the forge covers forge-only hives and the non-GitHub repositories of a mixed hive. Agent request routing for a mixed hive is not done yet ([#22084](https://github.com/hivecommons/hive/issues/22084)).
+- The stage engine reconciles open issues from the GitLab, Gitea and Forgejo enumeration. It checks the `stage_label` write-back policy against a fresh issue read before changing labels. Where writes are allowed, a held issue loses its stage label but keeps its hold. `governor.labels.stage.enabled: false` disables the sweep; `governor.labels.stage.engine.mode: shadow` leaves labels unchanged. PR stage labels, advisory reports and full merge-gate parity remain open ([#22086](https://github.com/hivecommons/hive/issues/22086)).
 - Agents reach their forge through the `gh` CLI wrapper, not through `pkg/forge` ([#22085](https://github.com/hivecommons/hive/issues/22085)).
 - GitLab cannot file an issue or open a merge request, so the forge request relay refuses every agent request on a GitLab repository ([#22081](https://github.com/hivecommons/hive/issues/22081)). It has no git clone or push, no review, discussion or pipeline reads, and no sweeps ([#22082](https://github.com/hivecommons/hive/issues/22082)).
 - Gitea can file issues and open pull requests, but has no git clone or push, no clone or read relay, no `hive-review --record-verdict`, and no automerge or close-on-merge sweep ([#22079](https://github.com/hivecommons/hive/issues/22079)).
