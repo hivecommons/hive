@@ -108,8 +108,14 @@ func stageEngineConfiguredMode(cfg *config.Config) stageengine.Mode {
 // it on the first call (cmd/hive's boot calls this once so the instance
 // exists before either sweep runs).
 func stageEngineReconciler(cfg *config.Config, client *github.Client, logger *slog.Logger) stageengine.Reconciler {
+	if cfg.AllReposOffGitHub() {
+		return forgeOnlyStageReconciler(cfg, logger)
+	}
 	if client == nil {
 		return nil
+	}
+	if hiveMixesForges(cfg) {
+		client.SetStageLabelerFor(forgeStageSelector(cfg, client.WritebackGate()))
 	}
 	return client.StageReconciler(stagelabels.Shared(), stageEngineOptions(cfg, logger), logger)
 }
@@ -125,10 +131,7 @@ func syncStageEngineMode(cfg *config.Config, client *github.Client, logger *slog
 
 // stageEngineStatus is the dashboard's stageEngine status block.
 func stageEngineStatus(cfg *config.Config, client *github.Client, logger *slog.Logger) stageengine.Status {
-	var r stageengine.Reconciler
-	if client != nil {
-		r = stageEngineReconciler(cfg, client, logger)
-	}
+	r := stageEngineReconciler(cfg, client, logger)
 	st := stageengine.StatusOf(r, stageengine.DefaultCounters())
 	if st.Mode == "" {
 		st.Mode = stageEngineConfiguredMode(cfg).String()

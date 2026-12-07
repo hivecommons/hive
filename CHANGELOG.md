@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.472.0)
+
+### Added
+
+- the forge request relay on a forge-only hive now serves the claim, close and edit-pr issue requests, the review requests that post to the forge (approve, request changes, comment and thread replies) and merge requests, each with the GitHub relays' admission checks (file-owner authorizers, lane write allowlist, repo gates, review.require_labels, the verdict admission's dispatch binding and author rule, the reporter-confirmation close gate, and the merge-eligible binding at a pinned head SHA); only `hive-review --resolve-thread` is still refused, with a policy reason (#22074).
+- The hub's get-started flow accepts a Forgejo repository URL ([#22076](https://github.com/hivecommons/hive/issues/22076)): pick Forgejo in the wizard and paste the repository URL on your instance (Codeberg or self-hosted), and the request records the instance host beside the org, as a GitHub Enterprise request already does. An approved request assigns a hosted spoke and delivers `project.forge: forgejo` with `forgejo.forgejo_url` to it over the heartbeat claim, so the spoke runs the Forgejo adapter with the same agent roster a GitHub hive gets; the flow does not collect the Forgejo access token, which is supplied to the spoke afterwards. GitHub requests are unchanged, and the remaining Forgejo gaps stay tracked by the forge-parity epic ([#22066](https://github.com/hivecommons/hive/issues/22066)).
+- Ask Hive can answer questions in a community Discord channel: set `ask.discord.enabled` and `ask.discord.channel_ids`, and people who mention the bot get cited, AI-labelled answers through the same Ask path as the panel, with credential-shaped questions refused, per-person and per-channel limits, and unanswered questions flagged for maintainers (#22099).
+- The forge layer gains an optional `forge.CommitStatusReader` seam (combined commit status state and count at a SHA) that both the Gitea and Forgejo adapters now implement, so callers such as the merge relay can read CI state on Gitea as well as Forgejo; the Forgejo sweeps are unchanged (#22129, part of #22086).
+- policy: opt-in `decisions.delegate.requires_human_default_approve` lets the owner-delegate default-approve a verified, zero-findings `requires_human` verdict from a role/trusted author with green checks and DCO after a soak (4h on sensitive paths); sentinel alerts, open questions and provenance or licence calls stay human (#22003)
+
+### Changed
+
+- The stage engine's single `StageWriter` (ADR-0025) now resolves its label I/O per item: an installable selector maps a write's ref to the `stagelabels.Labeler` it is enforced through, so a hive with non-GitHub repos can route those repos' stage labels to their forge instead of the GitHub client. Nothing is installed by default and a selector that answers nil keeps the GitHub path, so a GitHub hive's writes are byte-for-byte unchanged; the per-ref lock still serialises writes whichever labeler serves them (hivecommons/hive#22086, phase 4 of the forge-parity epic).
+
+### Fixed
+
+- The open-PR guard's fail-open warning (`open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone`) is now reported under its own low-severity `open_pr_guard_listing_failed` fleet-report class instead of the generic `unclassified_error_repeated` catch-all, so a single repo's egress timeout to the GitHub API no longer files a generic agent-runtime defect; the guard still fails open and the claim still proceeds on the ledger-backed guards (#22044).
+- Fleet self-reports no longer file an unclassified runtime error when the connection to GitHub drops while the sentinel sweep lists one repository's open PRs; it is grouped as a transient GitHub fetch instead.
+- Session pruning keeps transcripts intact when the janitor lacks permission to unlink their session directories, and reports the count once per tree instead of raising a fleet warning for each session.
+
 ## 2026-12-07 (v5.471.0)
 
 ### Added
