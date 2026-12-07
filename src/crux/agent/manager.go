@@ -12,6 +12,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 
+	"github.com/hivecommons/hive/crux/agentlimits"
 	"github.com/hivecommons/hive/crux/claude"
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/effects"
@@ -838,6 +839,11 @@ type Manager struct {
 	oomKillsPrimed       bool
 	crashOOMSuspect      map[string]bool
 	oomKillFilesOverride []string
+	// Per-agent memory/CPU cgroups (resource_limits.go, #22206).
+	resourceLimitsOnce   sync.Once
+	resourceLimits       *agentlimits.Controller
+	resourceLimitsWarn   sync.Once
+	resourceLimitsAgents atomic.Int64
 	sandboxConfig        config.AgentSandboxConfig
 	sandboxLauncher      sandbox.Launcher
 	// sandboxActive counts sandbox kicks whose workspace currently exists.
@@ -1004,6 +1010,7 @@ func NewManagerWithOptions(agents map[string]config.AgentConfig, logger *slog.Lo
 		}
 		m.idToName[agentID] = name
 	}
+	m.noteAgentCountLocked()
 
 	return m
 }
@@ -1468,6 +1475,7 @@ func (m *Manager) Stop(name string) error {
 func (m *Manager) AddAgent(name string, cfg config.AgentConfig) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.noteAgentCountLocked()
 	cfg = withTaskMCPConnection(cfg, m.project.TaskMCPURL, taskmcp.LaunchScope{}, "")
 
 	if !AgentAvailableAtACMMLevel(name, m.project.ACMMLevel) {
@@ -1519,6 +1527,7 @@ func (m *Manager) AddAgent(name string, cfg config.AgentConfig) {
 }
 
 func (m *Manager) removeAgentsBelowACMMGateLocked(level int) {
+	defer m.noteAgentCountLocked()
 	for name, existing := range m.agents {
 		if AgentAvailableAtACMMLevel(name, level) {
 			continue
@@ -1539,6 +1548,7 @@ func (m *Manager) removeAgentsBelowACMMGateLocked(level int) {
 func (m *Manager) ReconcileAgents(configs map[string]config.AgentConfig) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.noteAgentCountLocked()
 	var added []string
 	allowedConfigs := make(map[string]config.AgentConfig, len(configs))
 
@@ -1617,6 +1627,7 @@ func (m *Manager) ReconcileAgents(configs map[string]config.AgentConfig) []strin
 func (m *Manager) RemoveAgent(name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	defer m.noteAgentCountLocked()
 
 	agent, ok := m.agents[name]
 	if !ok {

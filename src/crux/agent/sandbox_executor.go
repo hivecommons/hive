@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/agentlimits"
 	"github.com/hivecommons/hive/crux/cline"
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/effects"
@@ -100,6 +101,9 @@ type SandboxKickSpec struct {
 	// PidsLimit is passed to every launch (agent run and publish.verify);
 	// zero keeps sandbox.DefaultPidsLimit (config agent_sandbox.pids_limit).
 	PidsLimit int
+	// Limits are the per-agent memory/CPU limits passed to every launch as
+	// podman --memory/--memory-swap/--cpus (#22206); zero fields pass none.
+	Limits agentlimits.Limits
 	// PublishVerify are the deterministic preflight commands run in the
 	// sandbox before the run's commits are pushed (config
 	// sandbox.publish.verify). Any non-zero exit withholds the push and the PR.
@@ -377,6 +381,9 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		EnvAllowlist:  spec.EnvAllowlist,
 		NetworkMode:   spec.NetworkMode,
 		PidsLimit:     spec.PidsLimit,
+		MemoryLimit:   spec.Limits.MemoryMax,
+		MemorySwap:    sandboxMemorySwap(spec.Limits),
+		CPUs:          spec.Limits.CPUs,
 		ClineProvider: provider,
 		OnStarted:     notifyStarted,
 		// hive-review and the other sandbox-safe relays come from hive, not

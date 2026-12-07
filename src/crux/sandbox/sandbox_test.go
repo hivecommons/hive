@@ -140,6 +140,18 @@ func TestPodmanArgsDropCapsAndLimitPids(t *testing.T) {
 	if !slices.Contains(args, "--pids-limit=64") {
 		t.Fatalf("args %q missing override", args)
 	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "--memory") || strings.HasPrefix(a, "--cpus") {
+			t.Fatalf("args %q carry %q without a limit in the spec", args, a)
+		}
+	}
+	spec.MemoryLimit, spec.MemorySwap, spec.CPUs = 4<<30, 5<<30, 2.5
+	args, _ = PodmanArgs(spec)
+	for _, want := range []string{"--memory=4294967296", "--memory-swap=5368709120", "--cpus=2.5"} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("args %q missing %q (#22206)", args, want)
+		}
+	}
 }
 
 func TestRelayPreflightChecksContainment(t *testing.T) {

@@ -67,6 +67,9 @@ func (e *SandboxExecutor) runPublishVerify(ctx context.Context, spec SandboxKick
 			EnvAllowlist:   spec.EnvAllowlist,
 			NetworkMode:    spec.NetworkMode,
 			PidsLimit:      spec.PidsLimit,
+			MemoryLimit:    spec.Limits.MemoryMax,
+			MemorySwap:     sandboxMemorySwap(spec.Limits),
+			CPUs:           spec.Limits.CPUs,
 		})
 		vres.TimedOut = errors.Is(vctx.Err(), context.DeadlineExceeded)
 		cancel()

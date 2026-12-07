@@ -316,6 +316,7 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 		EnvAllowlist:  agent.Config.SandboxEnvAllowlist(m.sandboxConfig),
 		NetworkMode:   agent.Config.SandboxNetworkMode(m.sandboxConfig),
 		PidsLimit:     m.sandboxConfig.PidsLimit,
+		Limits:        m.sandboxResourceLimits(len(m.agents)),
 		Timeout:       time.Duration(agent.Config.EffectiveSandboxTimeoutS(m.sandboxConfig)) * time.Second,
 		PublishVerify: agent.Config.SandboxPublishVerify(m.sandboxConfig),
 		VerifyTimeout: time.Duration(agent.Config.SandboxPublishVerifyTimeoutS(m.sandboxConfig)) * time.Second,
