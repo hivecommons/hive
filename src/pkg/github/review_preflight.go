@@ -72,9 +72,11 @@ func (c *Client) ReviewPreflightFiles(ctx context.Context, repo string, number i
 		return nil, false
 	}
 	for _, f := range list {
-		if c.RepoPathIgnored(repo, f.Filename) {
-			continue
-		}
+		// Ignored paths (#21574) stay in the list (#22244): the dependency
+		// checks are review evidence about the whole PR, and a manifest an
+		// ignored glob hides would otherwise reach merge with no vulnerability
+		// or release-age check at all. Lanes still skip working on those
+		// paths everywhere else.
 		files = append(files, reviewpreflight.ChangedFile{Path: f.Filename, Patch: f.Patch})
 	}
 	return files, true

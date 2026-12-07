@@ -103,18 +103,20 @@ func (c *Client) prReviewFiles(ctx context.Context, owner, name string, number i
 			if len(files) >= prReviewContextMaxFiles {
 				return files, true, nil
 			}
-			// An out-of-scope file (#21574) is not reviewed. It is skipped
-			// rather than summarised, so no lane spends context on it; the
-			// PR's in-scope files are reviewed normally.
-			if c.RepoPathIgnored(owner+"/"+name, f.GetFilename()) {
-				continue
-			}
+			// An out-of-scope file (#21574) is marked, never dropped
+			// (#22244): the reviewer must see every file a mixed PR
+			// changes, because ignored files ship when the PR merges and
+			// the ignore list is editable at the pause tier. Lanes still
+			// skip working on these paths; the flag tells the reviewer
+			// which files the lanes will not have covered.
+			ignored := c.RepoPathIgnored(owner+"/"+name, f.GetFilename())
 			files = append(files, crux.PRChangedFile{
 				Path:         f.GetFilename(),
 				PreviousPath: f.GetPreviousFilename(),
 				Status:       f.GetStatus(),
 				Additions:    f.GetAdditions(),
 				Deletions:    f.GetDeletions(),
+				PathIgnored:  ignored,
 			})
 		}
 		if resp == nil || resp.NextPage == 0 {

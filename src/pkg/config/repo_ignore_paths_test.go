@@ -78,9 +78,10 @@ func TestRepoIgnorePathsExcludeFilesFromListing(t *testing.T) {
 	}
 
 	// The prompt block names every pattern and tells the agent they are out
-	// of scope; it never appears for a repo without a list.
+	// of scope, with the PR-review exception (#22244); it never appears for
+	// a repo without a list.
 	section := cfg.IgnorePathsPromptSection("flux")
-	for _, want := range []string{"OUT-OF-SCOPE PATHS", "clusters/*/apps/personal-*/**", "apps/sandbox/**", "Do not scan, review"} {
+	for _, want := range []string{"OUT-OF-SCOPE PATHS", "clusters/*/apps/personal-*/**", "apps/sandbox/**", "Do not scan, refactor", "you must still review it like any other changed file"} {
 		if !strings.Contains(section, want) {
 			t.Errorf("prompt section missing %q:\n%s", want, section)
 		}

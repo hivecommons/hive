@@ -471,3 +471,60 @@ func TestManagerSandboxReviewKickIsReviewOnly(t *testing.T) {
 		t.Fatalf("checkouts = %v", runner.checkouts)
 	}
 }
+
+// A mixed PR's path_ignored files reach the reviewer marked, and the
+// hive-written prompt says the flag is not permission to skip them (#22244).
+func TestSandboxReviewKickNamesPathIgnoredFiles(t *testing.T) {
+	mixed := forkPR(7)
+	mixed.Files = []crux.PRChangedFile{
+		{Path: "a.go", Status: "modified", Additions: 1},
+		{Path: "apps/sandbox/exec.yaml", Status: "added", Additions: 9, PathIgnored: true},
+	}
+	_, prompt, _, err := runReviewKick(t, &reviewRunner{}, &fakePRReader{prs: map[int]crux.PRReviewContext{7: mixed}}, 7)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, want := range []string{"ignore_paths", "path_ignored", "review them like any other changed file"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+
+	// Control: a PR with no ignored files gets no ignore_paths line.
+	_, prompt, _, err = runReviewKick(t, &reviewRunner{}, &fakePRReader{prs: map[int]crux.PRReviewContext{7: forkPR(7)}}, 7)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if strings.Contains(prompt, "ignore_paths") {
+		t.Errorf("prompt mentions ignore_paths for an all-in-scope PR:\n%s", prompt)
+	}
+}
+
+// The PR file the sandboxed reviewer reads keeps the path_ignored marker in
+// its changed-file list (#22244).
+func TestSandboxReviewKickWritesPathIgnoredFlag(t *testing.T) {
+	mixed := forkPR(7)
+	mixed.Files = []crux.PRChangedFile{
+		{Path: "a.go", Status: "modified", Additions: 1},
+		{Path: "apps/sandbox/exec.yaml", Status: "added", Additions: 9, PathIgnored: true},
+	}
+	res, _, _, err := runReviewKick(t, &reviewRunner{}, &fakePRReader{prs: map[int]crux.PRReviewContext{7: mixed}}, 7)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	files := readReviewPRFile(t, res.Workspace, 7)["changed_files"].([]any)
+	if len(files) != 2 {
+		t.Fatalf("changed_files = %v, want both files", files)
+	}
+	ignored, ok := files[1].(map[string]any)
+	if !ok || ignored["path"] != "apps/sandbox/exec.yaml" || ignored["path_ignored"] != true {
+		t.Fatalf("ignored file entry = %v, want path_ignored true", files[1])
+	}
+	inScope, ok := files[0].(map[string]any)
+	if !ok || inScope["path"] != "a.go" {
+		t.Fatalf("in-scope file entry = %v", files[0])
+	}
+	if _, flagged := inScope["path_ignored"]; flagged {
+		t.Fatalf("in-scope file must not carry path_ignored: %v", inScope)
+	}
+}
