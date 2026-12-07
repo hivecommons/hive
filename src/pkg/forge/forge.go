@@ -255,6 +255,39 @@ type IssueSeam interface {
 	IssueFinder
 }
 
+// ErrReportClosed is returned, wrapped, by UpsertMarkedComment when the target
+// issue is closed. The hive never closes its own report issue, so a closed
+// report means a person closed it and the caller must stop writing to it.
+var ErrReportClosed = errors.New("forge: the report issue is closed")
+
+// ErrIssuesDisabled is returned, wrapped, when the repository has its issue
+// tracker turned off, so no report issue can be read or written there.
+var ErrIssuesDisabled = errors.New("forge: issues are disabled on the repository")
+
+// CommentUpserter is the OPTIONAL seam the advisory report (#22086) posts its
+// single digest comment through. It is kept off the core Forge interface
+// because only the Gitea family implements it today; the GitHub path keeps
+// *github.Client.PostAdvisoryDigest, and a caller type-asserts and refuses
+// cleanly when absent.
+type CommentUpserter interface {
+	// UpsertMarkedComment edits the comment on issue number whose body
+	// contains marker, or creates one when a bounded scan finds none, so a
+	// repeated post edits one comment in place instead of adding another.
+	// body must itself contain marker so the next upsert finds it. A closed
+	// issue yields ErrReportClosed and a repo without issues yields
+	// ErrIssuesDisabled, both wrapped.
+	UpsertMarkedComment(ctx context.Context, repo string, number int, marker, body string) error
+}
+
+// IssueStateReader is the OPTIONAL seam that tells whether an issue is still
+// open, so the report path can stop writing to a report a person closed.
+type IssueStateReader interface {
+	// IssueOpen reports whether issue number in repo is open. A closed or
+	// missing issue is false with a nil error; a repo without issues yields
+	// ErrIssuesDisabled, wrapped.
+	IssueOpen(ctx context.Context, repo string, number int) (bool, error)
+}
+
 // Merger is an OPTIONAL extension interface for the merge primitive. It is kept
 // off the core Forge interface so callers that only need read/write operations
 // do not require every adapter to support merging. Adapters that support

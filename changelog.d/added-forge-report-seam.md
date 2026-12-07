@@ -1,0 +1,1 @@
+- `pkg/forge` gains an optional advisory report seam, `CommentUpserter.UpsertMarkedComment` and `IssueStateReader.IssueOpen`, with forge-neutral `ErrReportClosed` and `ErrIssuesDisabled` sentinels, implemented on the Gitea family (Forgejo inherits): a repeated upsert edits the one marked comment in place within a bounded scan (#22122, part of #22086).
