@@ -230,6 +230,11 @@ type Request struct {
 	TTL time.Duration
 	// Force transfers a same-rank claim instead of warning.
 	Force bool
+	// ClaimedAt backdates a new KindHuman claim to when the person made it
+	// outside the ledger (a `/claim` comment's time; hivecommons/hive#22182).
+	// Zero, a future time, or any other Kind means now. The expiry still
+	// runs from now, so an old claim is not recorded already lapsed.
+	ClaimedAt time.Time
 }
 
 // Outcome is what a Request did.
@@ -501,12 +506,16 @@ func (l *Ledger) Claim(req Request) (Result, error) {
 	expired := l.expireLocked(now)
 	key := Key(req.Repo, req.Issue)
 	ttl := l.policy.ttlFor(req.Kind, req.TTL)
+	claimedAt := now
+	if req.Kind == KindHuman && !req.ClaimedAt.IsZero() && req.ClaimedAt.Before(now) {
+		claimedAt = req.ClaimedAt
+	}
 	next := Claim{
 		Repo: req.Repo, Issue: req.Issue,
 		Holder: req.Holder, HolderID: req.HolderID, Kind: req.Kind,
 		Session: req.Session, Hive: l.hive,
 		Tier: req.Tier, Verified: req.Verified, PRStarted: req.PRStarted,
-		ClaimedAt: now, ExpiresAt: now.Add(ttl),
+		ClaimedAt: claimedAt, ExpiresAt: now.Add(ttl),
 	}
 	prev, held := l.claims[key]
 	newHolder := !held || (!sameHolder(prev, req) &&

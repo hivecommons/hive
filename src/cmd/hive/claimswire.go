@@ -239,7 +239,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		// claims do not — the holder's own PR is the open PR. A hive
 		// agent's own dispatch (Holder is the agent name) also refuses an
 		// issue that agent filed for outside help (hivecommons/hive#17299).
-		_, held := ledger.Lookup(req.Repo, req.Issue)
+		prev, held := ledger.Lookup(req.Repo, req.Issue)
 		var reason string
 		var err error
 		switch {
@@ -268,16 +268,34 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			// already holds the issue. A lookup failure admits, as for a
 			// contributor: unknown is not a verdict.
 			if held {
+				// A person's ledger claim refuses the agent with a reason
+				// that names them, not the ledger's bare rank refusal
+				// (hivecommons/hive#22182).
+				if prev.Kind == claims.KindHuman && !strings.EqualFold(prev.Holder, req.Holder) {
+					return claims.HumanClaimReason("claimed in the ledger", prev.Holder), nil
+				}
 				return "", nil
 			}
-			human, herr := gh.IssueHumanClaimReason(ctx, req.Repo, req.Issue, req.Holder)
+			human, at, herr := gh.IssueHumanClaimComment(ctx, req.Repo, req.Issue, req.Holder)
 			if herr != nil {
 				return "", nil
 			}
-			if _, ok := claims.ParseHumanClaimReason(human); ok {
-				return human, nil
+			login, ok := claims.ParseHumanClaimReason(human)
+			if !ok {
+				return "", nil
 			}
-			return "", nil
+			if !at.IsZero() {
+				// The owner's `/claim` comment becomes a KindHuman ledger
+				// entry dated by the comment, so every later pass, the
+				// dashboard and the claim history see the person's claim,
+				// not only this refusal (hivecommons/hive#22182). A
+				// KindHuman request skips this admission check, so this
+				// does not recurse.
+				if _, cerr := ledger.Claim(claims.Request{Repo: req.Repo, Issue: req.Issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: at}); cerr != nil {
+					slog.Warn("[claims] owner /claim comment not recorded in the ledger", "repo", req.Repo, "issue", req.Issue, "by", login, "error", cerr)
+				}
+			}
+			return human, nil
 		}
 		if req.Kind != claims.KindContributor {
 			return "", nil
