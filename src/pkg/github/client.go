@@ -490,6 +490,9 @@ type Client struct {
 	// feature is off, which every enumeration and relay check reads as "no
 	// path is ignored". See repo_path_ignore.go.
 	repoPathIgnored atomic.Pointer[RepoPathIgnoredFunc]
+	// hiveignore caches each repo's committed .hiveignore patterns
+	// (hivecommons/hive#22189). See repo_hiveignore.go.
+	hiveignore hiveignoreCache
 	// agentStartHook is told when an agent's own relay request shows it
 	// working an issue (#10527). See agent_start_hook.go.
 	agentStartHook atomic.Pointer[AgentStartHook]
