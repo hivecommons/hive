@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.99.0)
+
+### Added
+
+- A repo's `ignore_paths` list now says when it is working: the first time a pattern skips a path in a repository, the hive logs one line naming the repo, the pattern and that first path, and stays silent for later hits on the same pattern, so an operator can see which entries are actually filtering lane listings, review snapshots and prior-art search without a line per file or per kick ([#21574](https://github.com/hivecommons/hive/issues/21574)). Before this, the once-per-set skip log only ran from a helper no live path called, so skips were invisible. Repos with no list log nothing, as before.
+
 ## 2026-12-07 (v6.98.0)
 
 ### Added
