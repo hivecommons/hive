@@ -1,0 +1,1 @@
+- "Your contribution" now rebuilds its "Issues worked (24h)" and "PRs produced (24h)" counts from the hub run log when hourly buckets were lost, so counts undercounted by earlier hub restarts match the verified completions in /api/contribute/runs right away.
