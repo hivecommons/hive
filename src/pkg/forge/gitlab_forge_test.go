@@ -873,10 +873,12 @@ func TestGitLabRemoveLabel(t *testing.T) {
 // TestGitLabSetHold verifies SetHold(true) adds the hold label and SetHold(false)
 // removes it, hitting the right verbs/bodies.
 func TestGitLabSetHold(t *testing.T) {
-	var gotBody string
+	var gotBody, gotMethod, gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		gotBody = string(b)
+		gotMethod = r.Method
+		gotPath = r.RequestURI
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"iid":7}`))
 	}))
@@ -886,6 +888,11 @@ func TestGitLabSetHold(t *testing.T) {
 
 	if err := f.SetHold(context.Background(), "hive", 7, true); err != nil {
 		t.Fatalf("SetHold(true): %v", err)
+	}
+	// The hold gates a merge request, so it must land on the MR, not on the
+	// independently numbered issue with the same iid.
+	if want := "/api/v4/projects/hivecommons%2Fhive/merge_requests/7"; gotMethod != http.MethodPut || gotPath != want {
+		t.Errorf("SetHold(true) = %s %s, want PUT %s", gotMethod, gotPath, want)
 	}
 	if !strings.Contains(gotBody, `"add_labels":"hold"`) {
 		t.Errorf("SetHold(true) body = %q, want add_labels hold", gotBody)
