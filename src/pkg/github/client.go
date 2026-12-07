@@ -5695,14 +5695,16 @@ func ActionablePriorityOrder() []string {
 	return append([]string(nil), actionablePriorityOrder.labels...)
 }
 
-// ActionableIssuePriorityLabel returns the priority_order label that ranks
-// issue inside tier 0, or "" when the issue is not in tier 0 or carries none
-// of them. Kick lines show it so operators can see why an issue came first.
+// ActionableIssuePriorityLabel returns the label that ranks issue inside
+// tier 0, or "" when the issue is not in tier 0 or carries none of them.
+// Kick lines show it so operators can see why an issue came first. With
+// governor.labels.priority set (#22215) the label comes from the mapping;
+// otherwise it is the legacy priority_order label.
 func ActionableIssuePriorityLabel(issue Issue) string {
-	if actionableIssueRankTier(issue, makeLabelSet(ActionablePriorityLabels())) != 0 {
+	if actionableIssueRankTier(issue, effectivePriorityLabels()) != 0 {
 		return ""
 	}
-	order := ActionablePriorityOrder()
+	order := effectivePriorityOrder()
 	if rank := actionableIssuePriorityRank(issue, order); rank < len(order) {
 		return order[rank]
 	}
@@ -5724,11 +5726,12 @@ func actionableIssuePriorityRank(issue Issue, order []string) int {
 // RankActionableIssues orders the actionable issue snapshot for kick
 // presentation only: human-filed work first, hive-filed work with cheap human
 // acknowledgement next, and the remaining hive-filed backlog last. Inside
-// tier 0 issues are ordered by governor.labels.priority_order (#21461).
+// tier 0 issues are ordered by governor.labels.priority_order (#21461) or,
+// when governor.labels.priority is set, by mapped priority (#22215).
 // Counts are unchanged; oldest-first order is preserved otherwise.
 func RankActionableIssues(issues []Issue) {
-	priorityLabels := makeLabelSet(ActionablePriorityLabels())
-	order := ActionablePriorityOrder()
+	priorityLabels := effectivePriorityLabels()
+	order := effectivePriorityOrder()
 	sort.SliceStable(issues, func(i, j int) bool {
 		leftTier := actionableIssueRankTier(issues[i], priorityLabels)
 		rightTier := actionableIssueRankTier(issues[j], priorityLabels)

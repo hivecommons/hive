@@ -3272,8 +3272,30 @@ type LabelsConfig struct {
 	// (hivecommons/hive#21461). Absent uses
 	// github.DefaultActionablePriorityOrder (priority/critical-urgent, then
 	// priority/important-soon); an explicit empty list turns the ordering
-	// off. It does not admit issues to tier 0 on its own.
+	// off. It does not admit issues to tier 0 on its own. Ignored (with a
+	// boot warning) when Priority is set (hivecommons/hive#22215).
 	PriorityOrder []string `yaml:"priority_order,omitempty"`
+	// Priority maps GitHub labels onto the normalised priority scale
+	// (urgent/high/medium/low/none) shared with the Jira and Projects work
+	// sources, and replaces both legacy surfaces: the mapped labels are the
+	// tier-0 membership, and inside tier 0 issues are ordered by mapped
+	// priority (urgent first, then config order), then oldest first
+	// (hivecommons/hive#22215). Absent keeps the legacy behaviour: the
+	// mapping is seeded from HIVE_ACTIONABLE_PRIORITY_LABELS (membership)
+	// and PriorityOrder (ranking). An explicit empty list turns the
+	// ranking off while membership keeps its legacy source, exactly as
+	// priority_order: [] does. Labels mapped to none stay in tier 0
+	// unranked. When this key and a legacy surface are both set the legacy
+	// one is ignored and a boot warning is logged.
+	Priority []LabelPriorityConfig `yaml:"priority,omitempty"`
+}
+
+// LabelPriorityConfig is one governor.labels.priority entry: a label and
+// the normalised priority (urgent/high/medium/low/none) an issue carrying
+// it resolves to (hivecommons/hive#22215).
+type LabelPriorityConfig struct {
+	Label    string `yaml:"label" json:"label"`
+	Priority string `yaml:"priority" json:"priority"`
 }
 
 // Default hive gate label names (hivecommons/hive#18468); they match
@@ -3301,6 +3323,72 @@ func gateLabelOrDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+// ValidatePriority checks governor.labels.priority (hivecommons/hive#22215):
+// every entry needs a non-empty label, labels must be unique, the priority
+// must be one of the normalised scale names (urgent/high/medium/low/none),
+// and `hold` is never a priority label: a person's `hold` means hands-off
+// (hivecommons/hive#18468), not a ranking.
+func (c LabelsConfig) ValidatePriority() error {
+	seen := map[string]struct{}{}
+	for i, entry := range c.Priority {
+		label := strings.TrimSpace(entry.Label)
+		if label == "" {
+			return fmt.Errorf("governor.labels.priority[%d].label must not be empty", i)
+		}
+		if strings.EqualFold(label, "hold") {
+			return fmt.Errorf("governor.labels.priority[%d].label must not be %q: a hold is hands-off, never a priority (#18468)", i, label)
+		}
+		if _, dup := seen[strings.ToLower(label)]; dup {
+			return fmt.Errorf("governor.labels.priority lists %q more than once", label)
+		}
+		seen[strings.ToLower(label)] = struct{}{}
+		switch strings.ToLower(strings.TrimSpace(entry.Priority)) {
+		case "urgent", "high", "medium", "low", "none":
+		default:
+			return fmt.Errorf("governor.labels.priority[%d].priority %q must be one of urgent, high, medium, low, none", i, entry.Priority)
+		}
+	}
+	return nil
+}
+
+// NormalizedLabelPriorities returns governor.labels.priority with trimmed
+// labels and lower-cased priority values, ready for the github package.
+func (c LabelsConfig) NormalizedLabelPriorities() []LabelPriorityConfig {
+	if c.Priority == nil {
+		return nil
+	}
+	out := make([]LabelPriorityConfig, 0, len(c.Priority))
+	for _, entry := range c.Priority {
+		out = append(out, LabelPriorityConfig{
+			Label:    strings.TrimSpace(entry.Label),
+			Priority: strings.ToLower(strings.TrimSpace(entry.Priority)),
+		})
+	}
+	return out
+}
+
+// PriorityWarnings reports conflicts between governor.labels.priority and
+// the legacy surfaces it replaces (hivecommons/hive#22215): when the new
+// mapping is set, governor.labels.priority_order is ignored, and a
+// non-empty mapping also replaces the HIVE_ACTIONABLE_PRIORITY_LABELS
+// membership. The operator should see that at boot instead of wondering
+// which one won.
+func (c LabelsConfig) PriorityWarnings() []string {
+	if c.Priority == nil {
+		return nil
+	}
+	var warnings []string
+	if len(c.Priority) > 0 {
+		if raw := strings.TrimSpace(os.Getenv("HIVE_ACTIONABLE_PRIORITY_LABELS")); raw != "" {
+			warnings = append(warnings, "governor.labels.priority is set, so HIVE_ACTIONABLE_PRIORITY_LABELS is ignored (#22215)")
+		}
+	}
+	if len(c.PriorityOrder) > 0 {
+		warnings = append(warnings, "governor.labels.priority is set, so governor.labels.priority_order is ignored (#22215)")
+	}
+	return warnings
 }
 
 // AuthorLabelsConfig is governor.labels.author: the label names for the

@@ -125,6 +125,15 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Governor.Labels.Author.Validate(); err != nil {
 		return err
 	}
+	if err := c.Governor.Labels.ValidatePriority(); err != nil {
+		return err
+	}
+	// hivecommons/hive#22215: warn loudly (not fail) when the new
+	// label-to-priority mapping shadows a legacy surface the operator may
+	// still expect to work.
+	for _, w := range c.Governor.Labels.PriorityWarnings() {
+		log.Printf("WARNING: %s", w)
+	}
 	if err := c.Governor.Labels.Stage.Engine.Validate(); err != nil {
 		return err
 	}
