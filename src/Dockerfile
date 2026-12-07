@@ -696,6 +696,20 @@ RUN npm install -g --ignore-scripts --no-fund --no-audit \
     "@earendil-works/pi-coding-agent@${PI_VERSION}" && npm cache clean --force || \
     echo "WARN: pi CLI install failed — skipping"
 
+# pi-kiro-api: the Kiro API-key provider (kiro-api-key/* models). pi only
+# auto-discovers packages under each agent's ~/.pi/agent, so the image ships
+# one global copy and the crux launcher loads it with `pi -e <dir>` when
+# /usr/local/lib/node_modules/pi-kiro-api/package.json exists (piLaunchCmd).
+# No agent home is seeded or overwritten. --legacy-peer-deps keeps npm from
+# installing the @earendil-works/pi-ai peer: pi supplies it at load time, and
+# a physical copy would bypass pi's extension module mapping. Tolerant of
+# failure like the pi layer above: pi still launches, Kiro models stay
+# unavailable.
+ARG PI_KIRO_API_VERSION=0.3.1
+RUN npm install -g --ignore-scripts --legacy-peer-deps --no-fund --no-audit \
+    "pi-kiro-api@${PI_KIRO_API_VERSION}" && npm cache clean --force || \
+    echo "WARN: pi-kiro-api install failed, skipping"
+
 # --- Layer 9: Bob CLI (IBM bobshell — backend: bob) ---
 # bobshell is NOT published to the public npm registry; it is distributed as a
 # tarball from IBM Cloud Object Storage. The vendor's documented host install is

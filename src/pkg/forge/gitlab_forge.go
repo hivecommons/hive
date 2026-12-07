@@ -332,12 +332,21 @@ func (f *gitLabForge) RemoveLabel(ctx context.Context, repo string, number int, 
 	return nil
 }
 
-// SetHold applies or clears the hold gate label using AddLabels/RemoveLabel.
+// SetHold applies or clears the hold gate label on a merge request via PUT
+// /projects/:id/merge_requests/:iid. GitLab numbers issues and merge requests
+// independently, so the issue endpoint behind AddLabels/RemoveLabel would label
+// an unrelated issue (or 404) instead of the change request Merge checks.
 func (f *gitLabForge) SetHold(ctx context.Context, repo string, number int, hold bool) error {
+	slug := f.projectSlug(repo)
+	endpoint := fmt.Sprintf("/projects/%s/merge_requests/%d", url.PathEscape(slug), number)
+	payload := map[string]string{"remove_labels": holdLabel}
 	if hold {
-		return f.AddLabels(ctx, repo, number, []string{holdLabel})
+		payload = map[string]string{"add_labels": holdLabel}
 	}
-	return f.RemoveLabel(ctx, repo, number, holdLabel)
+	if err := f.doWrite(ctx, http.MethodPut, endpoint, payload); err != nil {
+		return fmt.Errorf("gitlab: set hold=%t on %q!%d: %w", hold, slug, number, err)
+	}
+	return nil
 }
 
 // --- Merge path ---

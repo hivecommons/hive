@@ -10896,10 +10896,14 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     }
     function dashboardWakeRender() {
       if (document.hidden || _dashboardRenderScheduled || !_dashboardRenderJobs.size) return;
+      // Defer renders while the feedback modal is open to prevent the
+      // description field from losing focus during background refreshes.
+      if (window._feedbackModalOpen) return;
       _dashboardRenderScheduled = true;
       dashboardIdle(function() {
         _dashboardRenderScheduled = false;
         if (document.hidden) return;
+        if (window._feedbackModalOpen) return;
         const job = dashboardNextWork(_dashboardRenderJobs);
         if (!job) return;
         _dashboardRenderJobs.delete(job.key);
@@ -11010,6 +11014,28 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       const d = { request_type: feedbackVal('feedback-type'), target_repo: feedbackVal('feedback-target'), title: feedbackVal('feedback-title'), description: feedbackVal('feedback-description'), include_diagnostics: document.getElementById('feedback-include-diagnostics')?.checked !== false, include_project_repos: document.getElementById('feedback-include-projects')?.checked === true };
       try { localStorage.setItem(FEEDBACK_DRAFT_KEY, JSON.stringify(d)); } catch {}
     }
+    function clearFeedbackForm() {
+      const overlay = document.getElementById('feedback-overlay'); if (!overlay) return;
+      const titleEl = document.getElementById('feedback-title');
+      const descEl = document.getElementById('feedback-description');
+      const typeRadios = overlay.querySelectorAll('input[name="feedback-kind"]');
+      const targetEl = document.getElementById('feedback-target');
+      const includeDiagEl = document.getElementById('feedback-include-diagnostics');
+      const includeProjEl = document.getElementById('feedback-include-projects');
+      if (titleEl) titleEl.value = '';
+      if (descEl) descEl.value = '';
+      typeRadios.forEach(function(r) { r.checked = r.value === 'bug'; });
+      if (targetEl) targetEl.value = 'hive';
+      if (includeDiagEl) includeDiagEl.checked = true;
+      if (includeProjEl) includeProjEl.checked = false;
+      window._feedbackScreenshots = [];
+      renderFeedbackThumbs();
+      updateFeedbackPreview();
+      const hiddenType = document.getElementById('feedback-type');
+      if (hiddenType) hiddenType.value = 'bug';
+      document.getElementById('feedback-description').placeholder = feedbackPlaceholder('bug');
+      renderFeedbackDiagnosticsDisclosure();
+    }
     function feedbackVal(id) { const el = document.getElementById(id); return el ? el.value : ''; }
     function feedbackMention(login) { login = feedbackGitHubLogin(login); return login ? '@' + login : ''; }
     function feedbackHubLabel(status) { return status && status.hub_linked ? ('hub-linked: ' + (status.hub_name || 'hub')) : 'hub-less'; }
@@ -11099,6 +11125,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       document.body.appendChild(overlay);
       overlay.addEventListener('click', function(e) { if (e.target === overlay) closeFeedbackModal(); });
       document.body.classList.add('modal-open'); document.documentElement.classList.add('modal-open');
+      window._feedbackModalOpen = true;
       const type = (tab === 'feature' || draft.request_type === 'feature') ? 'feature' : 'bug';
       overlay.querySelector('input[name="feedback-kind"][value="' + type + '"]').checked = true;
       document.getElementById('feedback-type')?.remove();
@@ -11134,7 +11161,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       ['feedback-submit-tab','feedback-reports-tab'].forEach(function(id) { const el = document.getElementById(id); if (!el) return; const active = (id === 'feedback-submit-tab') === (tab === 'submit'); el.classList.toggle('active', active); el.setAttribute('aria-selected', active ? 'true' : 'false'); });
       if (tab === 'reports') await loadFeedbackReports(true);
     }
-    function closeFeedbackModal() { const el = document.getElementById('feedback-overlay'); if (el) el.remove(); }
+    function closeFeedbackModal() { const el = document.getElementById('feedback-overlay'); if (el) el.remove(); document.body.classList.remove('modal-open'); document.documentElement.classList.remove('modal-open'); window._feedbackModalOpen = false; }
 
     // ---- iPhone widget (Scriptable) hand-off -------------------------------
     // Opens Scriptable in context: first `scriptable:///add` imports the widget
@@ -11358,6 +11385,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
         if (!r.ok) throw new Error('HTTP ' + r.status + (r.statusText ? ' ' + r.statusText : '') + ' from /api/feedback/report: ' + (data.error || String(raw).replace(/\s+/g, ' ').trim().slice(0, 200) || 'no error detail returned; check the hive server logs'));
         if (!data.prefill_url) throw new Error('the hive did not return a prefilled issue link');
         try { localStorage.removeItem(FEEDBACK_DRAFT_KEY); } catch {}
+        clearFeedbackForm();
         renderFeedbackPrefillResult(data);
         loadFeedbackReports(false);
       } catch (e) { console.error('feedback submission failed', e); showToast('Feedback failed: ' + ((e && e.message) || String(e)) + (responded ? '' : ' (before the request completed; see the browser console)'), 'error'); }
@@ -60609,8 +60637,9 @@ function burnAreaChart() {
       'aborted': 'Voice note stopped before any text was recognised.'
     });
 
-    let _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {} };
+    let _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
     let _sessionsRole = '';
+    let _sessionsUser = '';
     let _sessionsSelected = '';
     let _sessionsCollapsed = {};
     let _sessionsLoaded = false;
@@ -60628,6 +60657,14 @@ function burnAreaChart() {
     // "Seed from..." providers) register {id, label, title, run(ctx)} here and
     // get an entry in the bar's "More" menu. Empty registry renders no menu.
     const SESSIONS_INPUT_ACTIONS = [];
+    // Publish (POST /api/sessions/{id}/publish-request, #22045): the session
+    // hands its RFC over as .hive/outbound/publish-NAME.json and the person
+    // clicking Publish in the dashboard is the confirmation. Offered only when
+    // GET /api/sessions says dashboard.sessions.publish is on; off, the
+    // guidance keeps the manual path (`spektacular publish <name>` with the
+    // person's own login) and the dashboard offers nothing.
+    const SESSIONS_PUBLISH_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+    const SESSIONS_PUBLISH_NAME_MAX = 100;
 
     // ── Pure helpers (unit-tested) ──
     function sessionsRoleCanWrite(role) {
@@ -60827,6 +60864,31 @@ function burnAreaChart() {
       if (max > 0 && running >= max) return { ok: false, reason: 'This hive is at its limit of ' + max + ' running sessions. Close one first.' };
       return { ok: true, reason: '' };
     }
+    // The Publish action: the hive has dashboard.sessions.publish on, the
+    // caller has a write role and created the session (the server enforces
+    // all of it again), and the session has a repository to publish to.
+    function sessionsCanPublish(data, role, user, session) {
+      if (!data || data.publish !== true || !sessionsRoleCanWrite(role) || !session || !session.workspace_repo) return false;
+      if (session.status !== SESSIONS_STATUS_RUNNING && session.status !== SESSIONS_STATUS_ENDED) return false;
+      return !user || session.creator === user;
+    }
+    function sessionsCheckPublishName(name) {
+      const n = String(name || '').trim();
+      if (!n) return 'Enter the name of the spec the session handed over.';
+      if (n.length > SESSIONS_PUBLISH_NAME_MAX || !SESSIONS_PUBLISH_NAME_PATTERN.test(n)) return 'Use letters, digits, dot, dash or underscore (up to ' + SESSIONS_PUBLISH_NAME_MAX + ' characters), starting with a letter or digit.';
+      return true;
+    }
+    // One line for the toast from the 201 {publish: {repo, push, rfc, children}}.
+    function sessionsPublishResultText(pub) {
+      const p = pub || {};
+      const children = Array.isArray(p.children) ? p.children.length : 0;
+      const filed = [];
+      if (p.rfc && p.rfc.number) filed.push('RFC #' + p.rfc.number + (p.rfc.existed ? ' (already open)' : ''));
+      if (children) filed.push(children + ' child issue' + (children === 1 ? '' : 's'));
+      let text = 'Published to ' + (p.repo || 'the session\'s repository') + (filed.length ? ': ' + filed.join(' and ') : '');
+      if (p.push && p.push.branch) text += '; pushed ' + p.push.branch;
+      return text + '.';
+    }
     // Where a session's CLI runs: the hive's shared checkout (repo + path) or,
     // without one, the session's own empty directory.
     function sessionsWorkspaceLabel(ws) {
@@ -60946,7 +61008,8 @@ function burnAreaChart() {
         const resp = await fetch('/api/role');
         const data = await resp.json();
         _sessionsRole = data.role || '';
-      } catch (e) { _sessionsRole = ''; }
+        _sessionsUser = data.user || '';
+      } catch (e) { _sessionsRole = ''; _sessionsUser = ''; }
     }
     async function loadSessions() {
       try {
@@ -60959,9 +61022,10 @@ function burnAreaChart() {
           vendors: Array.isArray(data.vendors) ? data.vendors : [],
           limits: data.limits || {},
           workspace: data.workspace || {},
+          publish: data.publish === true,
         };
       } catch (e) {
-        if (!_sessionsLoaded) _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {} };
+        if (!_sessionsLoaded) _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
         else return;
       }
       const wasEnabled = sessionsIsEnabled();
@@ -61108,6 +61172,7 @@ function burnAreaChart() {
         ? '<details class="sessions-menu"><summary class="hv-btn btn-secondary btn-sm" aria-label="Session actions">⋯</summary><div class="sessions-menu-items">'
           + '<button type="button" data-action="sessionsRename" data-arg0="' + esc(s.id) + '">Rename</button>'
           + '<button type="button" data-action="sessionsRegroup" data-arg0="' + esc(s.id) + '">Change group</button>'
+          + (sessionsCanPublish(_sessionsData, _sessionsRole, _sessionsUser, s) ? '<button type="button" data-action="sessionsPublish" data-arg0="' + esc(s.id) + '" title="File the RFC and child issues this session handed over in ' + esc(s.workspace_repo) + ', with the hive\'s credential">Publish spec…</button>' : '')
           + closeItem + '</div></details>'
         : '';
       return '<div class="sessions-pane-head"><span class="sessions-pane-title">' + esc(s.name || s.id) + '</span>'
@@ -61576,6 +61641,20 @@ function burnAreaChart() {
         showToast('Resuming session…', 'success');
         await loadSessions();
       } catch (e) { showToast('Could not resume the session: ' + e.message, 'error'); }
+    }
+
+    // ── Publish ──
+    async function sessionsPublish(id) {
+      const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
+      if (!sessionsCanPublish(_sessionsData, _sessionsRole, _sessionsUser, s)) return;
+      const name = await hivePrompt({ title: 'Publish spec', label: 'Name of the spec the session handed over (.hive/outbound/publish-NAME.json). The hive pushes ' + 'hive-session/' + s.id + ' and files the RFC and its child issues in ' + s.workspace_repo + '.', confirmLabel: 'Publish', validate: sessionsCheckPublishName });
+      if (!name) return;
+      try {
+        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim() });
+        const pub = data.publish || {};
+        const url = pub.rfc && pub.rfc.url ? String(pub.rfc.url) : '';
+        showToast(sessionsPublishResultText(pub), 'success', url ? { actionLabel: 'Open RFC', onAction: function() { window.open(url, '_blank', 'noopener'); } } : false);
+      } catch (e) { showToast('Could not publish: ' + e.message, 'error'); }
     }
 
     // ── Input bar ──

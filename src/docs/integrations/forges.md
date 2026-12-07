@@ -66,16 +66,18 @@ The keys and defaults come from `GitLabConfig`, `GiteaConfig` and `ForgejoConfig
 
 The neutral interface is `forge.Forge` in `src/pkg/forge/forge.go`. Merging is a separate, optional `forge.Merger` interface.
 
-| Operation | GitHub | GitLab | Gitea / Forgejo |
-| --- | --- | --- | --- |
-| `GetRepo`, `ListOpenIssues`, `ListOpenChangeRequests` | Yes | Yes | Yes |
-| `CreateIssueComment`, `AddLabels`, `RemoveLabel` | Yes | Yes | Yes |
-| `SetHold` (the `hold` label gate) | Yes | Yes | Yes |
-| `Merge` (`forge.Merger`) | No | Yes: accepts the MR with `merge`, `squash` or `rebase` (rebase, then merge), an optional head-SHA guard and branch removal | Yes: with a hold gate and an optional head-SHA guard, run against a real Forgejo by the nightly smoke workflow |
-| `CreateIssue`, `FindIssueByMarker` (`forge.IssueSeam`) | Yes | No | Yes: the issue is created, then its labels are added by name |
-| `CreateChangeRequest` (`forge.ChangeRequestCreator`) | No: GitHub opens pull requests through the GitHub client | No | Yes: reuses an open pull request from the same head, and resolves an empty base to the default branch |
+| Operation | GitHub | GitLab | Gitea | Forgejo |
+| --- | --- | --- | --- | --- |
+| `GetRepo`, `ListOpenIssues`, `ListOpenChangeRequests` | Yes | Yes | Yes | Yes |
+| `CreateIssueComment`, `AddLabels`, `RemoveLabel` | Yes | Yes | Yes | Yes |
+| `SetHold` (the `hold` label gate) | Yes | Yes | Yes | Yes |
+| `Merge` (`forge.Merger`) | Yes: delegates to the GitHub client's merge. GitHub merges in production still call the GitHub client directly | Yes: accepts the MR with `merge`, `squash` or `rebase` (rebase, then merge), an optional head-SHA guard and branch removal | Yes: with a hold gate, a changes-requested review gate and an optional head-SHA guard | As Gitea, run against a real Forgejo by the nightly smoke workflow |
+| `CreateIssue`, `FindIssueByMarker` (`forge.IssueSeam`) | Yes | No | Yes: the issue is created, then its labels are added by name | As Gitea |
+| `CreateChangeRequest` (`forge.ChangeRequestCreator`) | No: GitHub opens pull requests through the GitHub client | No | Yes: reuses an open pull request from the same head, and resolves an empty base to the default branch | As Gitea |
+| Pull request, review, comment, commit status and Actions job reads (`forge.ReadAPI`) | No: the GitHub client reads them | No | No | Yes |
+| Automerge and close-on-merge sweep reads (`forge.SweepAPI`) | No: the GitHub sweeps use the GitHub client | No | No | Yes |
 
-The GitLab merge maps forge errors onto shared ones: an MR with the `hold` label returns `ErrHoldActive`; HTTP 405 returns `ErrNotMergeable`; 406 returns `ErrAlreadyMerged`; 409 returns `ErrConflict`. No production caller merges through `forge.Merger` yet. Routing the merge gate, stage engine and attribution trailer by forge kind is [#14113](https://github.com/hivecommons/hive/issues/14113).
+The GitLab merge maps forge errors onto shared ones: an MR with the `hold` label returns `ErrHoldActive`; HTTP 405 returns `ErrNotMergeable`; 406 returns `ErrAlreadyMerged`; 409 returns `ErrConflict`. Two production callers merge through `forge.Merger`: the Forgejo automerge sweep, and the GitHub merge relay of a mixed hive, which routes a request for a GitLab, Gitea or Forgejo repository to that forge's adapter. Routing the merge gate, stage engine and attribution trailer by forge kind is [#14113](https://github.com/hivecommons/hive/issues/14113).
 
 ## What runs through the adapter today
 
@@ -133,8 +135,10 @@ Each adapter has unit tests against a fake HTTP server (`src/pkg/forge/*_test.go
 ## Gaps
 
 - Enumeration through the forge covers forge-only hives and the non-GitHub repositories of a mixed hive. Agent request routing for a mixed hive is not done yet ([#19703](https://github.com/hivecommons/hive/issues/19703)). The stage engine, the advisory report and the merge gate are GitHub-only ([#14113](https://github.com/hivecommons/hive/issues/14113), [#14096](https://github.com/hivecommons/hive/issues/14096)).
-- No adapter can open a change request.
-- The forge request relay serves only `hive-open-pr`, the issue, comment and label requests, and `hive-review --record-verdict` on a Forgejo repository ([#20292](https://github.com/hivecommons/hive/issues/20292)). Claim, close, PR-edit requests and the review requests that post to the forge are refused on a forge-only hive.
-- There is no GitLab or Gitea webhook receiver, dashboard login provider or egress-proxy rule table.
+- The GitLab adapter cannot file an issue or open a merge request, and has no review, discussion or pipeline reads.
+- Gitea has no read adapter for pull requests, reviews, comments and Actions jobs, and no automerge or close-on-merge sweep. Those run on Forgejo only, so `hive-gh` reads on a Gitea repository are not answered.
+- On a forge-only hive the forge request relay serves `hive-open-pr`, push-branch requests, the issue, comment and label requests, and `hive-review --record-verdict` on a Forgejo repository ([#19916](https://github.com/hivecommons/hive/issues/19916), [#20292](https://github.com/hivecommons/hive/issues/20292)). Merge, claim, close and PR-edit requests and the review requests that post to the forge are refused with a reason.
+- The hub's get-started flow accepts only GitHub and GitHub Enterprise repository URLs.
+- There is no GitLab, Gitea or Forgejo webhook receiver, dashboard login provider or egress-proxy rule table.
 
 The complete list is in [What full support would require](../forge-app-setup.md#what-full-support-would-require). For Forgejo specifically, what works on v5 and what is in progress is on [Forgejo](forgejo.md).
