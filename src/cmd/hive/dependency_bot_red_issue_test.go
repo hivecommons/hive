@@ -88,7 +88,11 @@ type depBotRedIssueFake struct {
 	issueOpen    map[int]bool
 	issueOpenErr error
 	openReads    int
-	personQuery  github.DependencyBotRedPersonIssueQuery
+	// completed answers DependencyBotRedIssueClosedCompleted per issue
+	// (default: not closed as completed).
+	completed      map[int]bool
+	completedReads int
+	personQuery    github.DependencyBotRedPersonIssueQuery
 	// person is the person-filed open issue the PR's timeline shows (0:
 	// none), timelineErr fails the read.
 	person        github.DependencyBotRedPersonIssue
@@ -254,6 +258,11 @@ func (f *depBotRedIssueFake) DependencyBotRedIssueOpen(_ context.Context, _ stri
 	return open || !ok, nil
 }
 
+func (f *depBotRedIssueFake) DependencyBotRedIssueClosedCompleted(_ context.Context, _ string, number int) (bool, error) {
+	f.completedReads++
+	return f.completed[number], nil
+}
+
 func (f *depBotRedIssueFake) LookupDependencyBotRedIssue(_ context.Context, _ string, marker string, checks []string, now time.Time) (github.DependencyBotRedIssueLookup, error) {
 	f.lookups++
 	if f.lookupErr != nil {
@@ -325,7 +334,10 @@ func (f *depBotRedIssueFake) NoteDependencyBotRedIssue(_ context.Context, repo s
 	return false, nil
 }
 
-var _ depBotRedIssueGitHub = (*depBotRedIssueFake)(nil)
+var (
+	_ depBotRedIssueGitHub           = (*depBotRedIssueFake)(nil)
+	_ depBotRedIssueCompletionReader = (*depBotRedIssueFake)(nil)
+)
 
 // depBotCountingReader counts PR state reads.
 type depBotCountingReader struct {
@@ -1273,6 +1285,78 @@ func TestDependencyBotRedIssueLifecycleNotes(t *testing.T) {
 	h3.redIssuePassAt(at.Add(time.Hour), depBotAdoptPolicy{}, off, depBotPR("dependabot[bot]", "sha-2", nil))
 	if len(f3.notes) != 0 {
 		t.Fatalf("switch off posted notes %v", f3.notes)
+	}
+}
+
+// hivecommons/hive#21969 (projectbluefin/utah#1932): the hive filed the
+// repository issue for a red Renovate PR and told people a rebase would not
+// fix it. Once that issue closes as completed (the fix merged), the bot is
+// asked to rebase once on the next pass, so its checks run on the fixed
+// base. An issue still open, or closed as not planned, asks nothing, and a
+// Dependabot PR is never asked (it refuses commands from apps).
+func TestDependencyBotRedIssueAsksBotRebaseOnceFixLands(t *testing.T) {
+	renovateRed := depBotPR("renovate[bot]", "sha-1", func(p *github.PullRequest) {
+		redCI(p)
+		p.HeadRef = "renovate/widget-2.x"
+	})
+	setup := func(t *testing.T) (*depBotRebaseHarness, *depBotRedIssueFake, func(time.Time, github.PullRequest)) {
+		h := newDepBotRebaseHarness(t, renovateDefaultBody, depBotRRCommit("renovate[bot]", "sha-1"))
+		f := newDepBotRedIssueFake()
+		f.issues = append(f.issues, &depBotRedIssueFakeIssue{number: 101, owned: true})
+		h.store.markRedIssue(depBotKey, depBotRedIssueRecord{ChecksKey: "build,test", Checks: []string{"build", "test"}, Issue: 101, HeadSHA: "sha-1", FiledAt: depBotT0})
+		pass := func(at time.Time, pr github.PullRequest) {
+			a := &github.ActionableResult{}
+			a.PRs.Items = []github.PullRequest{pr}
+			sweepDependencyBotHandoffs(context.Background(), h.store, "acme", 0, depBotAdoptPolicy{}, f.policy(), h.writer, h.reader, a, func() time.Time { return at }, discardLogger())
+		}
+		return h, f, pass
+	}
+
+	h, f, pass := setup(t)
+	pass(depBotT0, renovateRed)
+	if len(h.reader.edits) != 0 || f.completedReads != 1 {
+		t.Fatalf("issue open: edits=%v reads=%d, want no request and one read", h.reader.edits, f.completedReads)
+	}
+	f.completed = map[int]bool{101: true}
+	pass(depBotT0.Add(10*time.Minute), renovateRed)
+	if len(h.reader.edits) != 0 || f.completedReads != 1 {
+		t.Fatalf("within the recheck interval: edits=%v reads=%d, want no request and no read", h.reader.edits, f.completedReads)
+	}
+	at := depBotT0.Add(depBotRedIssuePersonRecheck)
+	pass(at, renovateRed)
+	if len(h.reader.edits) != 1 || !strings.Contains(h.reader.edits[0], "- [x] <!-- rebase-check -->") {
+		t.Fatalf("issue closed as completed: edits=%v, want the rebase/retry box ticked once", h.reader.edits)
+	}
+	if st, ok := h.store.rebaseState(depBotKey); !ok || st.Trigger != staleRedBotTriggerRepoFix || st.Via != depBotViaRenovateCheckbox || !strings.EqualFold(st.HeadSHA, "sha-1") {
+		t.Fatalf("rebase state = %+v, %v, want the repository-fix request recorded on sha-1", st, ok)
+	}
+	if _, ok := h.store.redIssue(depBotKey); ok {
+		t.Fatal("record kept after the request")
+	}
+	pass(at.Add(2*depBotRedIssuePersonRecheck), renovateRed)
+	if len(h.reader.edits) != 1 || f.completedReads != 2 {
+		t.Fatalf("next pass: edits=%v reads=%d, want no second request or read", h.reader.edits, f.completedReads)
+	}
+	if len(h.writer.comments) != 0 {
+		t.Fatalf("comments = %v, want none", h.writer.comments)
+	}
+
+	// Closed as not planned: nothing asked, the record kept.
+	h2, f2, pass2 := setup(t)
+	pass2(depBotT0, renovateRed)
+	if len(h2.reader.edits) != 0 || f2.completedReads != 1 {
+		t.Fatalf("not planned: edits=%v reads=%d, want no request", h2.reader.edits, f2.completedReads)
+	}
+	if _, ok := h2.store.redIssue(depBotKey); !ok {
+		t.Fatal("not planned: record forgotten")
+	}
+
+	// Dependabot: never asked, and the issue is not even read.
+	h3, f3, pass3 := setup(t)
+	f3.completed = map[int]bool{101: true}
+	pass3(depBotT0, depBotPR("dependabot[bot]", "sha-1", redCI))
+	if len(h3.reader.edits) != 0 || f3.completedReads != 0 {
+		t.Fatalf("dependabot: edits=%v reads=%d, want nothing", h3.reader.edits, f3.completedReads)
 	}
 }
 
