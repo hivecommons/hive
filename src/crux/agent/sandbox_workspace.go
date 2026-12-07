@@ -135,13 +135,14 @@ func (e *SandboxExecutor) prepareRunStageWorkspace(ctx context.Context, spec *Sa
 		return e.runner().Run(ctx, dir, pushbroker.PushEnv(os.Environ()), name, args...)
 	}}
 	wt, err := mgr.Add(ctx, sandbox.WorktreeSpec{
-		SourceRepo:   source,
-		WorkspaceDir: spec.WorkspaceDir,
-		RunKey:       spec.RunKey,
-		Stage:        spec.Stage,
-		Generation:   spec.Generation,
-		TargetRef:    "FETCH_HEAD",
-		MaxWorktrees: spec.MaxWorktrees,
+		SourceRepo:     source,
+		WorkspaceDir:   spec.WorkspaceDir,
+		RunKey:         spec.RunKey,
+		Stage:          spec.Stage,
+		Generation:     spec.Generation,
+		TargetRef:      "FETCH_HEAD",
+		MaxWorktrees:   spec.MaxWorktrees,
+		SparseCheckout: spec.SparseCheckout,
 	})
 	if err != nil {
 		return "", "", err

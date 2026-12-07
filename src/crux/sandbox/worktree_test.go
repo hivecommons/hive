@@ -224,6 +224,100 @@ func TestWorktreeAddPropagatesFilesystemErrors(t *testing.T) {
 	}
 }
 
+// TestSparseRunStageWorktreeKeepsOtherLanesFull pins hivecommons/hive#22198
+// against real git: a run-stage worktree for an opted-in repo leaves the
+// ignored paths out, while an excluded lane's worktree (ci-maintainer, a test
+// lane) of the same source clone, added afterwards, still has the full tree,
+// because the sparse settings live in the sparse worktree's own config.
+func TestSparseRunStageWorktreeKeepsOtherLanesFull(t *testing.T) {
+	repo := initWorktreeRepo(t)
+	for name, body := range map[string]string{"docs/guide.md": "ignored\n", "src/main.go": "package main\n"} {
+		if err := os.MkdirAll(filepath.Join(repo, filepath.Dir(name)), 0o770); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "docs and src")
+	root := t.TempDir()
+	mgr := WorktreeManager{}
+
+	sparse, err := mgr.Add(context.Background(), WorktreeSpec{
+		SourceRepo: repo, WorkspaceDir: root, RunKey: "run", Stage: "build", Generation: 1, TargetRef: "main",
+		SparseCheckout: []string{"/*", "!docs/"},
+	})
+	if err != nil {
+		t.Fatalf("add sparse worktree: %v", err)
+	}
+	full, err := mgr.Add(context.Background(), WorktreeSpec{
+		SourceRepo: repo, WorkspaceDir: root, RunKey: "run", Stage: "test", Generation: 1, TargetRef: "main",
+	})
+	if err != nil {
+		t.Fatalf("add full worktree: %v", err)
+	}
+	if sparse.SHA == "" || sparse.SHA != full.SHA {
+		t.Fatalf("sparse SHA %q, full SHA %q: both must be the target commit", sparse.SHA, full.SHA)
+	}
+	for _, c := range []struct {
+		tree, path string
+		want       bool
+	}{
+		{sparse.Path, "docs/guide.md", false},
+		{sparse.Path, "src/main.go", true},
+		{sparse.Path, "README.md", true},
+		{full.Path, "docs/guide.md", true},
+		{full.Path, "src/main.go", true},
+		{repo, "docs/guide.md", true},
+	} {
+		_, err := os.Stat(filepath.Join(c.tree, c.path))
+		if got := err == nil; got != c.want {
+			t.Fatalf("%s in %s present = %v, want %v (stat err %v)", c.path, c.tree, got, c.want, err)
+		}
+	}
+	for _, tree := range []string{sparse.Path, full.Path} {
+		if status := gitOut(t, tree, "status", "--porcelain"); status != "" {
+			t.Fatalf("worktree %s not clean after add: %q", tree, status)
+		}
+	}
+	if got := gitConfig(t, sparse.Path, "core.sparseCheckout"); got != "true" {
+		t.Fatalf("sparse worktree core.sparseCheckout = %q, want true", got)
+	}
+	for _, tree := range []string{full.Path, repo} {
+		if got := gitConfig(t, tree, "core.sparseCheckout"); got != "" {
+			t.Fatalf("core.sparseCheckout leaked into %s: %q", tree, got)
+		}
+	}
+}
+
+func TestSparseWorktreeSetupFailureRemovesTheWorktree(t *testing.T) {
+	wantErr := errors.New("boom")
+	for _, failing := range []string{"sparse-checkout", "checkout"} {
+		t.Run(failing, func(t *testing.T) {
+			var removed bool
+			mgr := WorktreeManager{Runner: func(_ context.Context, _ string, _ string, args ...string) ([]byte, error) {
+				switch {
+				case args[0] == failing:
+					return []byte("nope"), wantErr
+				case len(args) >= 2 && args[0] == "worktree" && args[1] == "remove":
+					removed = true
+				case args[0] == "rev-parse":
+					t.Fatal("rev-parse ran after a failed sparse setup")
+				}
+				return nil, nil
+			}}
+			_, err := mgr.Add(context.Background(), WorktreeSpec{
+				SourceRepo: "/repo", WorkspaceDir: t.TempDir(), RunKey: "run", Stage: "build", Generation: 1,
+				SparseCheckout: []string{"/*", "!docs/"},
+			})
+			if err == nil || !strings.Contains(err.Error(), "git "+failing) || !strings.Contains(err.Error(), "nope") || !removed {
+				t.Fatalf("Add error = %v removed=%v, want the %s failure and the worktree removed", err, removed, failing)
+			}
+		})
+	}
+}
+
 func initWorktreeRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -252,4 +346,18 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v: %s", args, err, strings.TrimSpace(string(out)))
 	}
 	return string(out)
+}
+
+// gitConfig returns key's value as dir sees it, or "" when it is unset.
+func gitConfig(t *testing.T, dir, key string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "config", "--get", key).Output()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return ""
+	}
+	if err != nil {
+		t.Fatalf("git config --get %s in %s: %v", key, dir, err)
+	}
+	return strings.TrimSpace(string(out))
 }
