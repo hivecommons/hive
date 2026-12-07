@@ -71,10 +71,9 @@ func (c *Client) ReviewPreflightFiles(ctx context.Context, repo string, number i
 	if err != nil {
 		return nil, false
 	}
+	// Ignored paths (#21574) are checked too (#22244): a mixed PR merges
+	// its ignored files with the rest, so a dependency they add is real.
 	for _, f := range list {
-		if c.RepoPathIgnored(repo, f.Filename) {
-			continue
-		}
 		files = append(files, reviewpreflight.ChangedFile{Path: f.Filename, Patch: f.Patch})
 	}
 	return files, true

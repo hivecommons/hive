@@ -27,6 +27,9 @@ const (
 	prReviewKindConversation = "conversation"
 	prReviewKindReview       = "review"
 	prReviewKindInline       = "inline"
+	// prReviewOutOfScopeNote marks a changed file that matches the repo's
+	// ignore_paths (hivecommons/hive#22244).
+	prReviewOutOfScopeNote = "present but out of scope for this repo's ignore_paths: the change is still part of this PR and merges with it, so flag any executable code here"
 )
 
 var _ crux.PRReviewContextReader = (*Client)(nil)
@@ -103,19 +106,21 @@ func (c *Client) prReviewFiles(ctx context.Context, owner, name string, number i
 			if len(files) >= prReviewContextMaxFiles {
 				return files, true, nil
 			}
-			// An out-of-scope file (#21574) is not reviewed. It is skipped
-			// rather than summarised, so no lane spends context on it; the
-			// PR's in-scope files are reviewed normally.
-			if c.RepoPathIgnored(owner+"/"+name, f.GetFilename()) {
-				continue
-			}
-			files = append(files, crux.PRChangedFile{
+			cf := crux.PRChangedFile{
 				Path:         f.GetFilename(),
 				PreviousPath: f.GetPreviousFilename(),
 				Status:       f.GetStatus(),
 				Additions:    f.GetAdditions(),
 				Deletions:    f.GetDeletions(),
-			})
+			}
+			// An out-of-scope file (#21574) is listed and marked rather than
+			// dropped (#22244): a mixed PR is only refused when every path
+			// is ignored, so the ignored files merge with the in-scope ones
+			// and the reviewer must see that they are there.
+			if c.RepoPathIgnored(owner+"/"+name, f.GetFilename()) {
+				cf.OutOfScope = prReviewOutOfScopeNote
+			}
+			files = append(files, cf)
 		}
 		if resp == nil || resp.NextPage == 0 {
 			return files, false, nil

@@ -175,3 +175,43 @@ func TestPRReviewCommentsFrom_TruncatesLongBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A mixed PR (one in-scope file, one under ignore_paths) is not refused, so
+// its ignored file merges with the rest. The reviewer's file list keeps it,
+// marked out of scope, instead of dropping it (hivecommons/hive#22244).
+func TestPRReviewContext_ListsIgnoredFilesAsOutOfScope(t *testing.T) {
+	s := &prReviewContextServer{gqlBody: prReviewContextGQL, filePages: 2}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	c.SetRepoPathIgnored(func(repo, path string) bool { return repo == "o/r" && path == "b.go" })
+
+	got, err := c.PRReviewContext(context.Background(), "o/r", 7)
+	if err != nil {
+		t.Fatalf("PRReviewContext: %v", err)
+	}
+	if len(got.Files) != 2 {
+		t.Fatalf("an ignored file must stay listed: files = %+v", got.Files)
+	}
+	if got.Files[0].Path != "a.go" || got.Files[0].OutOfScope != "" {
+		t.Fatalf("in-scope file = %+v", got.Files[0])
+	}
+	if got.Files[1].Path != "b.go" || !strings.Contains(got.Files[1].OutOfScope, "ignore_paths") {
+		t.Fatalf("ignored file not marked out of scope: %+v", got.Files[1])
+	}
+}
+
+// The dependency preflight reads every changed file, ignored or not
+// (hivecommons/hive#22244).
+func TestReviewPreflightFiles_KeepsIgnoredFiles(t *testing.T) {
+	s := &prReviewContextServer{filePages: 2}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	c.SetRepoPathIgnored(func(repo, path string) bool { return path == "b.go" })
+
+	files, known := c.ReviewPreflightFiles(context.Background(), "o/r", 7)
+	if !known || len(files) != 2 || files[1].Path != "b.go" {
+		t.Fatalf("files = %+v known=%v", files, known)
+	}
+}

@@ -48,6 +48,11 @@ type PRChangedFile struct {
 	Status       string `json:"status,omitempty"`
 	Additions    int    `json:"additions"`
 	Deletions    int    `json:"deletions"`
+	// OutOfScope is set, to a note for the reviewer, when the path matches
+	// the repo's ignore_paths (hivecommons/hive#22244). The file is still
+	// listed: it is part of the PR and merges with it, so a reviewer must be
+	// able to see it is there.
+	OutOfScope string `json:"out_of_scope,omitempty"`
 }
 
 // PRReviewComment is one conversation comment, review body or inline review
