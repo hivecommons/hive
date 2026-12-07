@@ -1,0 +1,1 @@
+- Issues blocked on data rather than a decision can wait quietly on an attached file: the `<!-- hive:blocked-on artifact=<file name> -->` marker parks the issue `blocked` out of the decision queue, the relay refuses an agent's `needs-human` on it while the file is missing, and the blocked sweep returns it to actionable once a comment links that file (#22011).
