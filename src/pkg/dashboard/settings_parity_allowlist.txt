@@ -864,3 +864,8 @@ agent_sandbox.venv_cache.enabled # TODO #21499 (shared venv cache; edited in hiv
 agent_sandbox.venv_cache.dir # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.max_entries # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.max_bytes # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)
+ask.discord.bot_token_file # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
+ask.discord.channel_ids[] # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
+ask.discord.channel_per_hour # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
+ask.discord.enabled # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
+ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)

@@ -4955,6 +4955,7 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		}
 	}
 
+	b.startAskDiscord()
 	b.onDemandFromPack = deps.onDemandFromPack()
 	if len(b.onDemandFromPack) > 0 {
 		b.logger.Info("on-demand agents from pack definitions", "agents", b.onDemandFromPack)
