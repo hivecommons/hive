@@ -1,0 +1,1 @@
+- A `HIVE_VERDICT: wrong_base vN` verdict from a contributor whose CLI pads the pane line and closes it with a border glyph (such as the Copilot CLI's `┃`) now reaches the hub with its target branch, so the issue is re-dispatched to that branch instead of being parked for a maintainer ([#22046](https://github.com/hivecommons/hive/issues/22046)).
