@@ -806,9 +806,69 @@ const HUMAN_REQUIRED_BLOCKING_PATTERNS = [
   /\b(?:Paste|Enter).*(?:API key|token|code|password)\b/i,
 ];
 
+// OMP structured Ask modal (hivecommons/hive#21991). When an omp agent calls
+// its `ask` tool the turn is SUSPENDED on a bordered radio-choice dialog:
+//
+//   ╭─ Ask ─────────────────────────────────────╮
+//   │ Other open PRs already cover this. Stand down? │
+//   │ ❯ ◉ Stand down and discard local edits     │
+//   │   ○ Stand down and keep local edits        │
+//   │   Submit                                   │
+//   ╰────────────────────────────────────────────╯
+//     ⎋ Deciding whether to open a redundant PR
+//   ❓ > model > cwd ───────────20%───
+//   ╰─
+//
+// The activity row ("⎋ …") stays on screen while the dialog waits, so the
+// omp branch of classifyPane read the pane as WORKING and the task never
+// raised the blocked/attention signal. None of the generic detectors below
+// match it either: the line above the prompt is footer chrome, not a "?", and
+// the choices are radio rows, not a numbered menu.
+//
+// Only a LIVE dialog counts: the heading, a cursor-selected radio row and the
+// Submit row must sit in the recent tail, and everything after the Submit row
+// must be the short run of dialog border / activity row / footer that omp
+// draws under it, carrying the ❓ waiting icon. An answered Ask that scrolled
+// up above later output, or prose quoting the dialog, fails one of those.
+const OMP_ASK_TAIL_LINES = 20;
+const OMP_ASK_MAX_TRAILING_LINES = 6;
+function stripOmpAskChrome(line) {
+  return line.replace(/^[│\s]+/, '').replace(/[│\s]+$/, '');
+}
+function paneShowsOmpAskModal(text) {
+  const lines = String(text || '').split('\n').filter(line => line.trim()).slice(-OMP_ASK_TAIL_LINES);
+  let heading = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^\s*╭─+\s*Ask\b/.test(lines[i])) { heading = i; break; }
+  }
+  if (heading < 0) return false;
+  const body = lines.slice(heading + 1).map(stripOmpAskChrome);
+  let submit = -1;
+  for (let i = body.length - 1; i >= 0; i--) {
+    if (/^(?:❯\s*)?\[?\s*Submit\s*\]?$/.test(body[i])) { submit = i; break; }
+  }
+  if (submit < 0) return false;
+  const choices = body.slice(0, submit);
+  const radioRows = choices.filter(line => /^(?:❯\s*)?[◉○]\s+\S/.test(line));
+  if (radioRows.length < 2 || !radioRows.some(line => /^❯\s*[◉○]/.test(line))) return false;
+  const trailing = body.slice(submit + 1);
+  return trailing.length <= OMP_ASK_MAX_TRAILING_LINES && trailing.some(line => line.includes('❓'));
+}
+
 // classifyBlockedOnHumanReason returns one of the BLOCKED_REASON_* constants,
 // or null when the pane is not blocked at all.
 function classifyBlockedOnHumanReason(text) {
+  // A live omp Ask dialog is a selection widget: typed prose would land in it
+  // as keystrokes and Enter would accept whatever default is highlighted
+  // (possibly destructive). So it is never a nudge-eligible QUESTION; the
+  // human-required veto still wins when its wording asks for one (#21991).
+  if (paneShowsOmpAskModal(text)) {
+    const recent = recentPaneLines(text, OMP_ASK_TAIL_LINES).join('\n');
+    if (HUMAN_REQUIRED_BLOCKING_PATTERNS.some(re => re.test(recent))) {
+      return BLOCKED_REASON_HUMAN_REQUIRED;
+    }
+    return BLOCKED_REASON_MENU;
+  }
   const lines = recentPaneLines(text);
   if (lines.length === 0) return null;
   const recent = lines.join('\n');
@@ -1370,6 +1430,7 @@ module.exports = {
   recentPaneLines,
   classifyBlockedOnHumanReason,
   paneLooksBlockedOnHuman,
+  paneShowsOmpAskModal,
   paneTail,
   // An input widget still holding an unsubmitted prompt (#6717).
   PASTE_PLACEHOLDER_PATTERNS,
