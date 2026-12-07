@@ -143,6 +143,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+contributorFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if forkSweepFetchTimeout(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+forkSweepFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
@@ -716,6 +720,28 @@ func contributorFetchTimeout(r slog.Record) bool {
 		return true
 	})
 	return reason == "fetch-pr" && isTimeoutText(err)
+}
+
+const forkSweepFetchTimeoutKey = "fork-pr sweep fetch timeout"
+
+// forkSweepFetchTimeout reports whether r is the fork-pr automation sweep
+// failing because a GitHub read (listing a repo's open PRs) timed out. The
+// sweep runs again on its next tick, so the timeout is a transient fetch
+// failure rather than an unclassified runtime error (hivecommons/hive#22068).
+// Any other sweep error stays unclassified.
+func forkSweepFetchTimeout(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "fork-pr automation sweep failed" {
+		return false
+	}
+	err := ""
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			err = a.Value.String()
+			return false
+		}
+		return true
+	})
+	return isTimeoutText(err)
 }
 
 // automergeMergeGuardSkip reports whether r is an automerge sweep lane
