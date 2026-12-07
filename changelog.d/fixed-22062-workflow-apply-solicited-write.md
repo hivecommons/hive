@@ -1,1 +1,0 @@
-- The `/hive approve` workflow-diff reply is marked as a solicited write, so the write-back ratchet passes on `v5` again (#22062).

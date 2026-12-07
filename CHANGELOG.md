@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.469.1)
+
+### Fixed
+
+- A `HIVE_VERDICT: wrong_base vN` verdict from a contributor whose CLI pads the pane line and closes it with a border glyph (such as the Copilot CLI's `┃`) now reaches the hub with its target branch, so the issue is re-dispatched to that branch instead of being parked for a maintainer ([#22046](https://github.com/hivecommons/hive/issues/22046)).
+- The `/hive approve` workflow-diff reply is marked as a solicited write, so the write-back ratchet passes on `v5` again (#22062).
+
 ## 2026-12-07 (v5.469.0)
 
 ### Added
