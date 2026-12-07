@@ -1,1 +1,0 @@
-- The forge layer gains an optional `forge.CommitStatusReader` seam (combined commit status state and count at a SHA) that both the Gitea and Forgejo adapters now implement, so callers such as the merge relay can read CI state on Gitea as well as Forgejo; the Forgejo sweeps are unchanged (#22129, part of #22086).
