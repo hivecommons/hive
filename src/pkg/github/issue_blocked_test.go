@@ -535,6 +535,8 @@ func TestIssueRequestWatcherBlockedOnPRComment(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	// A cached 404 for o/r#5 can outlive a previous server on this port.
+	dropREST404NegativeEntriesForHost(srv.Listener.Addr().String())
 	c := issueTestClient(t, srv.URL)
 	dir := withIssueDir(t)
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
