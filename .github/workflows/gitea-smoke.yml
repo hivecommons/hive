@@ -1,0 +1,152 @@
+# Gitea smoke — the minimal governor loop against a real Gitea instance.
+#
+# Every Gitea adapter test in src/pkg/forge runs against httptest fakes that
+# encode our reading of the API. This workflow starts a throwaway Gitea
+# container, seeds a repo, an issue and a pull request through its REST API,
+# and runs src/pkg/forge/gitea_smoke_test.go (build tag gitea_smoke): read
+# the issue → kick it (comment + label) → merge the PR through forge.Merger,
+# including the hold gate (#22080, part of #22066). It mirrors
+# forgejo-smoke.yml; the GitLab lane has the same shape (gitlab-smoke.yml).
+#
+# Cadence (maintainer ruling on #14116, extended per lane): nightly, plus
+# push/PR runs path-filtered to the Gitea adapter and this file. NOT a
+# required check yet — promote it once it has run green for two weeks. One
+# job, one runner, 30-minute cap; the image is pinned by digest. Bump the
+# tag and digest together.
+name: Gitea smoke
+
+on:
+  schedule:
+    # Nightly at :20 — the 04:50 (forgejo-smoke) and 05:05 (gitlab-smoke)
+    # slots are taken.
+    - cron: '20 5 * * *'
+  push:
+    branches:
+      - v5
+    paths:
+      - 'src/pkg/forge/gitea*'
+      - '.github/workflows/gitea-smoke.yml'
+  pull_request:
+    branches:
+      - v5
+    paths:
+      - 'src/pkg/forge/gitea*'
+      - '.github/workflows/gitea-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Build-cache isolation for the self-hosted pool (see
+# .github/scripts/go-cache-guard.sh).
+env:
+  GO_CACHE_GUARD_BUILD_CACHE: ${{ vars.HIVE_GO_BUILD_CACHE || 'job' }}
+  GITEA_IMAGE: gitea/gitea:28.4.0@sha256:aa90e8f00b755b0d665214ab9c14447ea44d3190dbe6b6d0cb46cd9c4f55d309
+  GITEA_URL: http://127.0.0.1:3000
+  GITEA_ADMIN: hive-smoke
+
+jobs:
+  smoke:
+    if: github.repository == 'hivecommons/hive'
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - name: Record start time
+        run: echo "SMOKE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Warm shared Go tool cache (serialize the cold-cache population)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: src/go.mod
+      - name: Guard shared Go cache (fall back when the runner volume is full)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+
+      - name: Start Gitea
+        run: |
+          set -euo pipefail
+          name="gitea-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "GITEA_CONTAINER=$name" >> "$GITHUB_ENV"
+          docker run -d --name "$name" -p 127.0.0.1:3000:3000 \
+            -e USER_UID=1000 -e USER_GID=1000 \
+            -e GITEA__database__DB_TYPE=sqlite3 \
+            -e GITEA__security__INSTALL_LOCK=true \
+            -e GITEA__server__ROOT_URL="$GITEA_URL/" \
+            -e GITEA__server__DISABLE_SSH=true \
+            -e GITEA__service__DISABLE_REGISTRATION=true \
+            -e GITEA__repository__DEFAULT_BRANCH=main \
+            "$GITEA_IMAGE"
+          for _ in $(seq 1 90); do
+            if curl -fsS "$GITEA_URL/api/healthz" >/dev/null 2>&1; then
+              curl -fsS "$GITEA_URL/api/v1/version"; echo
+              exit 0
+            fi
+            sleep 2
+          done
+          echo '::error::Gitea did not become healthy within 3 minutes'
+          docker logs "$name" | tail -100
+          exit 1
+
+      - name: Seed admin, token, repo, issue and pull request
+        run: |
+          set -euo pipefail
+          pass="Sm0ke-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          docker exec -u git "$GITEA_CONTAINER" gitea admin user create \
+            --admin --username "$GITEA_ADMIN" --password "$pass" \
+            --email "$GITEA_ADMIN@example.invalid" --must-change-password=false
+          api() { curl -fsS -H 'Content-Type: application/json' "$@"; }
+          token="$(api -u "$GITEA_ADMIN:$pass" -X POST "$GITEA_URL/api/v1/users/$GITEA_ADMIN/tokens" \
+            -d '{"name":"smoke","scopes":["write:repository","write:issue","write:user"]}' | jq -r .sha1)"
+          echo "::add-mask::$token"
+          echo "GITEA_TOKEN=$token" >> "$GITHUB_ENV"
+          auth=(-H "Authorization: token $token")
+          repo="$GITEA_ADMIN/smoke"
+          api "${auth[@]}" -X POST "$GITEA_URL/api/v1/user/repos" \
+            -d '{"name":"smoke","auto_init":true,"default_branch":"main","readme":"Default"}' >/dev/null
+          for l in 'hold:#e11d21' 'hive/kicked:#0e8a16'; do
+            api "${auth[@]}" -X POST "$GITEA_URL/api/v1/repos/$repo/labels" \
+              -d "$(jq -nc --arg n "${l%%:*}" --arg c "${l#*:}" '{name:$n,color:$c}')" >/dev/null
+          done
+          # One commit on a new branch, via the contents API.
+          api "${auth[@]}" -X POST "$GITEA_URL/api/v1/repos/$repo/contents/SMOKE.md" \
+            -d "$(jq -nc --arg c "$(printf 'gitea smoke %s\n' "$GITHUB_RUN_ID" | base64 -w0)" \
+              '{content:$c,message:"smoke: add SMOKE.md",branch:"main",new_branch:"smoke-change"}')" >/dev/null
+          issue="$(api "${auth[@]}" -X POST "$GITEA_URL/api/v1/repos/$repo/issues" \
+            -d '{"title":"Smoke issue","body":"Seeded by the Gitea smoke workflow."}' | jq -r .number)"
+          pr="$(api "${auth[@]}" -X POST "$GITEA_URL/api/v1/repos/$repo/pulls" \
+            -d '{"title":"Smoke change","head":"smoke-change","base":"main","body":"Seeded by the Gitea smoke workflow."}' | jq -r .number)"
+          {
+            echo "GITEA_REPO=$repo"
+            echo "GITEA_ISSUE=$issue"
+            echo "GITEA_PR=$pr"
+          } >> "$GITHUB_ENV"
+          echo "Seeded $repo issue #$issue, PR #$pr"
+
+      - name: Minimal governor loop (read issue → kick → merge via forge.Merger)
+        working-directory: src
+        run: go test -tags gitea_smoke -run '^TestGiteaSmoke$' -count=1 -v ./pkg/forge/
+
+      - name: Gitea logs
+        if: failure()
+        run: docker logs "$GITEA_CONTAINER" 2>&1 | tail -200
+
+      - name: Stop Gitea
+        if: always()
+        run: |
+          if [ -n "${GITEA_CONTAINER:-}" ]; then
+            docker rm -f -v "$GITEA_CONTAINER" >/dev/null 2>&1 || true
+          fi
+
+      - name: Record job runtime
+        if: always()
+        run: |
+          secs=$(( $(date +%s) - ${SMOKE_STARTED:-$(date +%s)} ))
+          echo "Gitea smoke runtime: ${secs}s"
+          echo "Gitea smoke runtime: **${secs}s** on one runner (\`${{ runner.name }}\`)" >> "$GITHUB_STEP_SUMMARY"

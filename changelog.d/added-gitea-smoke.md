@@ -1,0 +1,1 @@
+- A nightly, path-filtered Gitea smoke workflow now runs the adapter-level governor loop (read, comment and label, hold gate, merge through `forge.Merger`) against a throwaway Gitea container pinned by digest, giving the Gitea adapter the same real-instance coverage the Forgejo and GitLab smokes give their lanes (#22080, part of #22066).
