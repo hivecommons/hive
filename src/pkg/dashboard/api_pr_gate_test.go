@@ -249,3 +249,24 @@ func TestPRGateBannerMarkupPinsTheContract(t *testing.T) {
 		}
 	}
 }
+
+func TestPRGateDropWarnIsRateLimited(t *testing.T) {
+	var buf strings.Builder
+	l := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	var d prGateDropLog
+	now := time.Now()
+	for i := 0; i < 5; i++ {
+		d.log(l, now.Add(time.Duration(i)*time.Second), prGateTestRepo, i+1)
+	}
+	if n := strings.Count(buf.String(), "level=WARN"); n != 1 {
+		t.Fatalf("warns within the window = %d, want 1:\n%s", n, buf.String())
+	}
+	if n := strings.Count(buf.String(), "level=DEBUG"); n != 4 {
+		t.Fatalf("debug repeats = %d, want 4", n)
+	}
+	buf.Reset()
+	d.log(l, now.Add(2*time.Minute), prGateTestRepo, 9)
+	if out := buf.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "suppressed=4") {
+		t.Fatalf("warn after the window should report 4 suppressed:\n%s", out)
+	}
+}
