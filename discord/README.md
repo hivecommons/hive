@@ -31,6 +31,7 @@ pushes alerts; this bot is two-way.
    | `HIVE_DASHBOARD_URL` | Base URL of the hive dashboard API the bot drives. |
    | `HIVE_METRICS_DIR` | Optional path to the hive metrics dir for local reads. |
    | `HIVE_PROJECT_CONFIG` | Optional path to the project config for agent names/prefix. |
+   | `DISCORD_ASK_CHANNEL` | Optional channel ID for the community ask channel (or `discord.ask.channel_id` in the project config). Off when empty — see [Ask channel](#ask-channel) below. |
 
    The command prefix defaults to `!` and can be overridden with
    `command_prefix` in the project config.
@@ -54,6 +55,27 @@ Send these in the primary channel (default prefix `!`):
 | `!help` | `!h`, `!?` | Command usage. |
 
 Unknown agents and unreachable-dashboard conditions are reported back in-channel.
+
+## Ask channel
+
+Set `DISCORD_ASK_CHANNEL` (or `discord.ask.channel_id`) to a channel ID — ideally
+a forum channel — to let community members ask product questions there. Each
+new post (or message, in a plain text channel) is answered through the
+dashboard's ask route, which calls the same `askai.Asker` the Ask Hive
+dashboard panel uses: the bot never holds a vendor key. The reply carries the
+server's answer, a numbered Sources list, and the server-provided
+"AI generated, may be wrong" label, exactly as sent — the bot never rewrites
+any of it. A non-OK outcome (rate limited, no cited answer, refused, the
+relay disabled) replies with the server's own message and docs link instead.
+Follow-up questions inside the same forum thread reuse the conversation
+handle the server returned for the first question.
+
+This uses only the gateway intents the bot already requests (`Guilds`,
+`GuildMessages`, `MessageContent`); no extra intent is needed to read forum
+threads. The ask channel is never added to the operator command channels: no
+`!kick`/`!pause`/`!resume` there, and bot authors are always ignored. Leave
+`DISCORD_ASK_CHANNEL` unset to keep the feature off — with it off, the bot
+does not read or answer anything there.
 
 ## Security
 

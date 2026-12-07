@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine/stageenginetest"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -847,6 +848,76 @@ func TestSweepSupersededOpenPRs_KeptOpenDetection(t *testing.T) {
 	}
 }
 
+// TestSweepSupersededOpenPRs_ApprovedDecisionKeepsOpen is hivecommons/hive#22165:
+// a trusted merger's `/hive decision approve` on a supersession-pending PR's
+// current head told the maintainer the PR "follows the merge path on the
+// next pass", but with no HumanChangeRequests wired in the sweep never saw
+// the approval, so the park never lifted and the sweep kept re-escalating
+// (and, with auto-close on, would eventually have closed the PR the
+// maintainer just approved). A recorded approval for the live head must be
+// honoured exactly like the hive/keep-open label.
+func TestSweepSupersededOpenPRs_ApprovedDecisionKeepsOpen(t *testing.T) {
+	const approvedHeadSHA = "head12sha0000000"
+	for _, enabled := range []bool{false, true} {
+		store := review.NewHumanChangeRequests("")
+		if err := store.Record(review.HumanChangeRequest{
+			Repo:    autoCloseRepo,
+			Number:  12,
+			HeadSHA: approvedHeadSHA,
+			Source:  review.HumanChangeRequestSourceDecision,
+			Actor:   "maintainer",
+			Kind:    review.HumanChangeRequestKindApprove,
+		}); err != nil {
+			t.Fatalf("record approval: %v", err)
+		}
+		var events []SupersessionSweepEvent
+		res, _ := runAutoCloseSweep(t, supersessionPRFixture{Labels: []string{"size/S"}}, SupersessionSweepOptions{
+			CloseContributorPRs: enabled,
+			HumanChangeRequests: store,
+			Audit:               func(e SupersessionSweepEvent) { events = append(events, e) },
+		})
+		if len(res.Closed) != 0 || len(events) < 2 || events[0].Action != "detected-contributor" || events[1].Action != "kept-open" {
+			t.Fatalf("auto-close=%t: result=%+v events=%+v", enabled, res, events)
+		}
+	}
+}
+
+// TestSweepSupersededOpenPRs_ApprovedDecisionReleasesStalePark covers the
+// park half of hivecommons/hive#22165: a PR already escalated to
+// needs-human by an earlier pass must have that park lifted once a trusted
+// merger's approval lands for the live head, the same as removing the park
+// label by hand (hivecommons/hive#14155's release path).
+func TestSweepSupersededOpenPRs_ApprovedDecisionReleasesStalePark(t *testing.T) {
+	const approvedHeadSHA = "head12sha0000000"
+	closer := supersessionCloser{Repo: autoCloseOrg + "/" + autoCloseRepo, Number: 22, URL: fmt.Sprintf("https://github.com/%s/%s/pull/22", autoCloseOrg, autoCloseRepo)}
+	event := SupersessionSweepEvent{Repo: autoCloseRepo, Number: 12, Author: "contributor", IssueRepo: autoCloseRepo, Issue: 3, CloserPR: 22}
+	escalation := renderSupersessionComment(event, closer, supersessionDecisionNotice(autoCloseOrg, closer, ""))
+	store := review.NewHumanChangeRequests("")
+	if err := store.Record(review.HumanChangeRequest{
+		Repo:    autoCloseRepo,
+		Number:  12,
+		HeadSHA: approvedHeadSHA,
+		Source:  review.HumanChangeRequestSourceDecision,
+		Actor:   "maintainer",
+		Kind:    review.HumanChangeRequestKindApprove,
+	}); err != nil {
+		t.Fatalf("record approval: %v", err)
+	}
+
+	res, obs := runAutoCloseSweep(t, supersessionPRFixture{
+		Labels:      []string{"size/S", issueNeedsHumanLabel},
+		LabelEvents: []supersessionLabelEventFixture{{Event: "labeled", Label: issueNeedsHumanLabel, Actor: "hive-app[bot]"}},
+		Comments:    []supersessionCommentFixture{{ID: 900, Body: escalation, Author: "hive-app[bot]", Bot: true, CreatedAt: time.Now().Add(-time.Hour)}},
+	}, SupersessionSweepOptions{HumanChangeRequests: store})
+	removed := obs.removedLabels[12]
+	if len(removed) != 1 || removed[0] != issueNeedsHumanLabel {
+		t.Fatalf("approval should release the stale needs-human park: removed=%v result=%+v", removed, res)
+	}
+	if len(res.Resolved) != 1 || res.Resolved[0].Action != SupersessionActionReleased {
+		t.Fatalf("result = %+v, want one %q", res, SupersessionActionReleased)
+	}
+}
+
 func TestSupersessionDecisionNotice(t *testing.T) {
 	closer := supersessionCloser{Repo: "o/r", Number: 334}
 	cases := []struct {
@@ -857,7 +928,7 @@ func TestSupersessionDecisionNotice(t *testing.T) {
 		{"duplicate", "owner", "", []string{"**Decision needed (@owner):**", "duplicate #334", "**close as superseded**", "file names, not contents"}, []string{"did not close it automatically"}},
 		{"duplicate with keep reason", "owner", "the author replied", []string{"**Decision needed (@owner):**", "**close as superseded**", "did not close it automatically: the author replied."}, nil},
 		{"extra files", "owner", supersessionReasonExtraFiles, []string{"**Decision needed (@owner):**", supersessionReasonExtraFiles, "**keep open**"}, []string{"close as superseded**"}},
-		{"kept open", "owner", supersessionReasonKeptOpen, []string{"An operator chose to keep this PR open", SupersessionKeepOpenLabel, "#334"}, []string{"Decision needed", "Recommended", "@owner"}},
+		{"kept open", "owner", supersessionReasonKeptOpen, []string{"An operator chose to keep this PR open", SupersessionKeepOpenLabel, "/hive decision approve", "close superseded by #334", "#334"}, []string{"Decision needed", "Recommended", "@owner"}},
 		{"no operator", "", "", []string{"**Decision needed (maintainers):**"}, []string{"@"}},
 	}
 	for _, tc := range cases {
