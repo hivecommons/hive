@@ -1626,7 +1626,28 @@ contribute-hive backend="" mode="docker": check-version
       fi
       if [[ "${HIVE_SKIP_PULL:-}" != "true" ]]; then
         echo "Pulling {{hive_image}} (${RUNTIME})..."
-        "$RUNTIME" pull {{hive_image}} 2>/dev/null || echo "Pull failed — using local image"
+        # Remember the image this tag points at so the one the pull replaces
+        # can be removed afterwards (#21924). Empty when absent or unreadable.
+        OLD_IMAGE_ID="$("$RUNTIME" image inspect --format '{{ "{{" }}.Id{{ "}}" }}' {{hive_image}} 2>/dev/null || true)"
+        if "$RUNTIME" pull {{hive_image}} 2>/dev/null; then
+          NEW_IMAGE_ID="$("$RUNTIME" image inspect --format '{{ "{{" }}.Id{{ "}}" }}' {{hive_image}} 2>/dev/null || true)"
+          # No -f: rmi refuses an image a container still uses. Cleanup must
+          # never block or fail a launch, so every failure here is ignored.
+          if [[ -n "$OLD_IMAGE_ID" && -n "$NEW_IMAGE_ID" && "$OLD_IMAGE_ID" != "$NEW_IMAGE_ID" ]]; then
+            RMI_OK=1
+            if [[ "$RUNTIME" == "podman" ]]; then
+              # shellcheck source=bin/hive-podman-cleanup.sh disable=SC1091
+              source "{{justfile_directory()}}/bin/hive-podman-cleanup.sh" 2>/dev/null \
+                && hive_podman_cleanup_check "$RUNTIME" rmi "$OLD_IMAGE_ID" >/dev/null 2>&1 || RMI_OK=""
+            fi
+            if [[ -n "$RMI_OK" ]]; then
+              "$RUNTIME" rmi "$OLD_IMAGE_ID" >/dev/null 2>&1 \
+                || echo "Replaced image $OLD_IMAGE_ID still in use; left in place"
+            fi
+          fi
+        else
+          echo "Pull failed — using local image"
+        fi
         echo ""
       fi
       # Mount CLI-specific config directories.

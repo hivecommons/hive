@@ -77,7 +77,14 @@ case "${1:-}" in
       *) exit 1 ;;
     esac ;;
   logs) [ "$name" = "docker" ] && echo "${STUB_DOCKER_LOGS:-}"; exit 0 ;;
-  rm|pull) exit 0 ;;
+  image)
+    # image inspect: ID "old" until a pull succeeds, then "new" (#21924).
+    [ "${2:-}" = inspect ] || exit 1
+    if [ -f "$STUB_CALLS.pulled" ] && [ -z "${STUB_SAME_ID:-}" ]; then echo new; else echo "${STUB_OLD_ID-old}"; fi ;;
+  pull)
+    [ -n "${STUB_PULL_FAIL:-}" ] && exit 1
+    : > "$STUB_CALLS.pulled"; exit 0 ;;
+  rm|rmi) exit 0 ;;
   *) exit 1 ;;
 esac
 STUB
@@ -91,7 +98,7 @@ chmod +x "$STUB_BIN/gh" "$STUB_BIN/sleep"
 # scenario <forced-runtime-or-empty> [VAR=value...]; output lands in $OUT.
 scenario() {
   local forced="$1"; shift
-  : > "$CALLS"; rm -f "$CALLS.mode"
+  : > "$CALLS"; rm -f "$CALLS.mode" "$CALLS.pulled"
   OUT="$(cd "$ROOT" && env -u HIVE_CONTAINER_RUNTIME -u HIVE_RUNTIME_FALLBACK \
     HOME="$FAKE_HOME" PATH="$STUB_BIN:$PATH" XDG_RUNTIME_DIR="$WORK/runtime-dir" \
     STUB_CALLS="$CALLS" HIVE_SKIP_VERSION_CHECK=true HIVE_SKIP_PULL=true \
@@ -141,5 +148,23 @@ echo ""
 echo "-- explicit runtime is never overridden --"
 scenario docker STUB_DOCKER_RUNNING=false STUB_DOCKER_LOGS='contributor.env: Permission denied'
 hasnt "no podman fallback when docker was forced" "$CALLS" "podman run -d"
+
+echo ""
+echo "-- replaced image is removed after a successful pull (#21924) --"
+scenario docker HIVE_SKIP_PULL=false
+has "removes the old image ID" "$CALLS" "docker rmi old"
+hasnt "never forces the removal" "$CALLS" "rmi -f"
+scenario podman HIVE_SKIP_PULL=false
+has "podman removes the old image ID" "$CALLS" "podman rmi old"
+hasnt "podman never forces the removal" "$CALLS" "rmi -f"
+scenario docker HIVE_SKIP_PULL=false STUB_PULL_FAIL=1
+has "pull was attempted" "$CALLS" "docker pull"
+hasnt "no rmi when the pull failed" "$CALLS" "rmi"
+scenario docker HIVE_SKIP_PULL=true
+hasnt "no rmi when HIVE_SKIP_PULL=true" "$CALLS" "rmi"
+scenario docker HIVE_SKIP_PULL=false STUB_SAME_ID=1
+hasnt "no rmi when the image ID did not change" "$CALLS" "rmi"
+scenario docker HIVE_SKIP_PULL=false STUB_OLD_ID=
+hasnt "no rmi when there was no previous image" "$CALLS" "rmi"
 
 hive_test_report
