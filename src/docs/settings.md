@@ -121,6 +121,21 @@ Syntax and safeguards:
 - Overbroad patterns (`**`, `*`, `/`, `**/*`, …) and negation (`!pattern`) are refused at load and at save, with an error naming the entry.
 - Each distinct set of skipped paths is logged once, naming the paths, rather than once per kick.
 
+Sparse checkout (opt-in, [#22190](https://github.com/hivecommons/hive/issues/22190)): set `sparse_checkout_ignore_paths: true` on the same repo policy row to let agent checkouts leave the ignored paths out of the working tree, so agents spend no tokens reading them. The default is off (unset or `false`), and with it every checkout stays full exactly as before.
+
+```yaml
+project:
+  repo_policies:
+    - repo: org/flux
+      ignore_paths:
+        - apps/sandbox/**
+      sparse_checkout_ignore_paths: true
+```
+
+- The checkout uses non-cone sparse-checkout patterns: everything, minus one exclusion per ignore path, plus re-includes for `.github/` and the root metadata above, so the checkout and the ignore list agree on what is in scope.
+- `ci-maintainer` and any test lane (a lane whose name or role contains the word `test`, `tests` or `tester`) always keep a full checkout, because CI and test runs may need the whole tree.
+- A repo with no ignore paths, or with a list that fails validation, keeps a full checkout whatever the key says.
+
 A change saves at once and applies on the next listing or kick, without a restart. A committed `.hiveignore` file is not read yet; that is tracked as a follow-up on the issue.
 
 ## Budget
