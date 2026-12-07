@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v6.95.0)
+
+### Added
+
+- Run log records (`/api/contribute/runs`) now carry a versioned `run_config`: backend, executor model and effort, prewalk state with planner model and effort, advisor state with model and effort, which roles were observed doing work, a stable configuration `id`, and a `mode` (solo, prewalk, advisor, prewalk+advisor, unknown). It is captured from the run's own connection snapshot for completed, failed, abandoned and no-PR runs, so explicit off differs from not reported, and records written before this load as `legacy` with unknown roles instead of being counted as solo. Existing `model`, `effort`, `advisor_model` and `advisor_effort` fields are unchanged (#21931).
+
 ## 2026-12-07 (v6.94.2)
 
 ### Fixed
