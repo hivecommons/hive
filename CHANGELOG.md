@@ -11,6 +11,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.471.0)
+
+### Added
+
+- GitLab repos now get the per-change reads Forgejo has: work discovery fills a GitLab merge request's CI status (from its pipeline job statuses) and conflict state so the merge classifier gives it a real verdict instead of "CI unknown", and the hive's read relay answers `hive-gh pr view`, `issue view`, `pr checks`, `pr reviews` (approvals and inline notes), `pr comments`, `issue comments` and `run view --log` (pipeline jobs) on a GitLab repo. `hive-gh pr comments` now asks the relay for a `pr-comments` read, since GitLab numbers merge requests and issues apart.
+- GitLab repos now get the automerge and close-on-merge sweeps: the GitLab adapter implements the forge sweep API (merge requests, commit statuses, label events, membership levels), so a GitLab merge request carrying the automerge label from a Developer or higher, with green CI and no push since, is merged, and issues a merged merge request closes outside the default branch are closed (#22114).
+- A nightly, path-filtered GitLab smoke workflow now runs the adapter-level governor loop (read, comment and label, hold gate, merge through `forge.Merger`) against a throwaway self-managed GitLab CE container, and the GitLab adapter's `SetHold` now labels the merge request itself instead of the independently numbered issue with the same iid, so a held MR is actually gated (#22083, part of #22066).
+
+### Changed
+
+- dashboard: add close button to code activity reader for mobile (#22010)
+
+### Fixed
+
+- Fix feedback widget issues (Fixes #21997) (#21999)
+- lanes: a PR the hive parked with `needs-human` returns to the automated lane on its own once the head moves past the park and the swarm approves the new head; a `needs-human` a person applied, or sent from the dashboard's send-to-human action, is never removed (#22012)
+- fix: enlarge popup close button touch targets to 4444px on touch devices (#22019)
+- fix: isolate the blocked-on-PR watcher test from cached 404s (#22061)
+- fix: annotate pricetable snapshot writes for gosec G703 (#22101)
+- A fork-pr automation sweep whose GitHub open-PR listing times out is now reported as a transient GitHub fetch instead of an unclassified repeated error (#22068).
+- Fleet self-report no longer files pr-gate commit status posts that time out as unclassified_error_repeated; the gate retries them on its next pass, and other post failures still report.
+
 ## 2026-12-07 (v5.470.0)
 
 ### Added

@@ -1,1 +1,0 @@
-- Fleet self-report no longer files pr-gate commit status posts that time out as unclassified_error_repeated; the gate retries them on its next pass, and other post failures still report.
