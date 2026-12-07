@@ -46,8 +46,12 @@ type PriorArtCheckout struct {
 // rebuilt in the background.
 type PriorArtCodeIndex struct {
 	checkouts func() []PriorArtCheckout
-	ttl       time.Duration
-	now       func() time.Time
+	// ignore, when non-nil, reports whether a path is out of scope in a repo
+	// (repo_policies[].ignore_paths, hivecommons/hive#21574), so prior-art
+	// search never indexes or cites it.
+	ignore func(repo, path string) bool
+	ttl    time.Duration
+	now    func() time.Time
 
 	mu       sync.Mutex
 	idx      *codeindex.Index
@@ -64,6 +68,15 @@ func NewPriorArtCodeIndex(checkouts func() []PriorArtCheckout, ttl time.Duration
 		ttl = DefaultPriorArtCodeIndexTTL
 	}
 	return &PriorArtCodeIndex{checkouts: checkouts, ttl: ttl, now: time.Now}
+}
+
+// SetRepoPathIgnored installs the per-repo path ignore predicate. It is read
+// at every rebuild, so a dashboard edit applies to the next snapshot.
+func (p *PriorArtCodeIndex) SetRepoPathIgnored(fn func(repo, path string) bool) {
+	if p == nil {
+		return
+	}
+	p.ignore = fn
 }
 
 // Sources returns the gate's "docs" (README, CHANGELOG, docs/) and "code"
@@ -206,7 +219,10 @@ func (p *PriorArtCodeIndex) rebuild(done chan struct{}) {
 		if out, err := exec.CommandContext(ctx, "git", "-C", c.Root, "status", "--porcelain", "--untracked-files=no").Output(); err == nil && len(strings.TrimSpace(string(out))) > 0 {
 			gaps = append(gaps, fmt.Sprintf("checkout partial for %s: uncommitted changes, indexed text may differ from the linked revision", c.Repo))
 		}
-		repos = append(repos, codeindex.Repo{Name: c.Repo, Root: c.Root})
+		repoName := c.Repo
+		repos = append(repos, codeindex.Repo{Name: repoName, Root: c.Root, Ignore: func(path string) bool {
+			return p.ignore != nil && p.ignore(repoName, path)
+		}})
 	}
 	idx, errs := codeindex.Build(ctx, repos)
 	for _, r := range repos {

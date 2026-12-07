@@ -21,6 +21,10 @@ type WorktreeSpec struct {
 	Generation   uint64
 	TargetRef    string
 	MaxWorktrees int
+	// SparseCheckout are non-cone sparse-checkout patterns applied to this
+	// worktree only, so the repo's ignored paths are left out of it
+	// (hivecommons/hive#22198). Empty checks out the full tree.
+	SparseCheckout []string
 }
 
 type WorktreeResult struct {
@@ -60,8 +64,12 @@ func (m WorktreeManager) Add(ctx context.Context, spec WorktreeSpec) (WorktreeRe
 	if ref == "" {
 		ref = "HEAD"
 	}
-	if out, err := m.run(ctx, spec.SourceRepo, "git", "worktree", "add", "--detach", path, ref); err != nil {
-		return WorktreeResult{}, fmt.Errorf("git worktree add: %w: %s", err, strings.TrimSpace(string(out)))
+	if len(spec.SparseCheckout) == 0 {
+		if out, err := m.run(ctx, spec.SourceRepo, "git", "worktree", "add", "--detach", path, ref); err != nil {
+			return WorktreeResult{}, fmt.Errorf("git worktree add: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+	} else if err := m.addSparse(ctx, spec.SourceRepo, path, ref, spec.SparseCheckout); err != nil {
+		return WorktreeResult{}, err
 	}
 	sha, err := m.run(ctx, path, "git", "rev-parse", "HEAD")
 	if err != nil {
@@ -69,6 +77,33 @@ func (m WorktreeManager) Add(ctx context.Context, spec WorktreeSpec) (WorktreeRe
 		return WorktreeResult{}, fmt.Errorf("git rev-parse HEAD: %w", err)
 	}
 	return WorktreeResult{Path: path, SHA: strings.TrimSpace(string(sha))}, nil
+}
+
+// addSparse adds the worktree at path with only the paths patterns select
+// checked out. A worktree shares its source clone's config, so the sparse
+// settings must live in the worktree's own config.worktree
+// (extensions.worktreeConfig on the source): another lane's worktree of the
+// same source, such as ci-maintainer or a test lane, stays full. A failure
+// removes the worktree rather than leaving a full or empty tree behind.
+func (m WorktreeManager) addSparse(ctx context.Context, source, path, ref string, patterns []string) error {
+	if out, err := m.run(ctx, source, "git", "config", "extensions.worktreeConfig", "true"); err != nil {
+		return fmt.Errorf("git config extensions.worktreeConfig: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if out, err := m.run(ctx, source, "git", "worktree", "add", "--no-checkout", "--detach", path, ref); err != nil {
+		return fmt.Errorf("git worktree add: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	set := append([]string{"sparse-checkout", "set", "--no-cone", "--"}, patterns...)
+	if out, err := m.run(ctx, path, "git", set...); err != nil {
+		_ = m.Remove(ctx, source, path)
+		return fmt.Errorf("git sparse-checkout set: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	// The worktree has no index yet, so this is an initial checkout of HEAD
+	// that writes only the paths the patterns keep.
+	if out, err := m.run(ctx, path, "git", "checkout", "--detach", "HEAD"); err != nil {
+		_ = m.Remove(ctx, source, path)
+		return fmt.Errorf("git checkout: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func (m WorktreeManager) Remove(ctx context.Context, sourceRepo, path string) error {

@@ -424,14 +424,23 @@ func TestSessionsSendIsQueuedUntilThePaneIsIdle(t *testing.T) {
 // fakeQueueClock is a hand-advanced clock for the queue worker's fail-open
 // deadline, so the test never depends on how fast the machine runs.
 type fakeQueueClock struct {
-	mu  sync.Mutex
-	cur time.Time
+	mu    sync.Mutex
+	cur   time.Time
+	reads int
 }
 
 func (c *fakeQueueClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.reads++
 	return c.cur
+}
+
+// Reads is how many times the worker has read the clock so far.
+func (c *fakeQueueClock) Reads() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reads
 }
 
 func (c *fakeQueueClock) Advance(d time.Duration) {
@@ -464,6 +473,13 @@ func TestSessionsSendFailsOpenAfterTheDeadline(t *testing.T) {
 	waitSessionsFor(t, "the worker to pick up the head", func() bool {
 		return sessionOf(t, e, callerRW, id)["queue"].(map[string]any)["items"].([]any)[0].(map[string]any)["delivering"] == true
 	})
+	// The head is marked delivering before waitSessionIdle fixes its deadline
+	// (it first waits out the startup auto-answer), so advancing the clock now
+	// could land before the deadline is taken and push it out of reach. Only
+	// this worker reads the fake clock: once for start, once for the deadline,
+	// then once per poll. A third read means the deadline is fixed and the
+	// worker is polling the busy pane.
+	waitSessionsFor(t, "the worker to fix its deadline", func() bool { return clock.Reads() >= 3 })
 	clock.Advance(deadline - time.Second)
 	e.waitPolls(t, 10)
 	if typed := e.rt.typedTexts(); len(typed) != 0 {

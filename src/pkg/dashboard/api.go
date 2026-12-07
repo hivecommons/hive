@@ -676,6 +676,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Timed governor boost: start, stop and read (#21675,
 	// api_governor_boost.go). Registered last for the same reason.
 	s.registerGovernorBoostRoutes()
+	// Per-repo path ignore list (#21574, api_repo_ignore_paths.go).
+	// Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("POST /api/repos/ignore-paths", s.handleRepoIgnorePaths)
 }
 
 var (

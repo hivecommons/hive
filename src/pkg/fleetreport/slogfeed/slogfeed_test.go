@@ -194,6 +194,24 @@ func TestClaudeCredentialRebridgeStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+func TestClaudeFirstRunSeedUnreadableStaysInLogsWithoutFleetReport(t *testing.T) {
+	const path = "/data/home/agents/strategist/.claude.json"
+	logger, seen, out := newFeed(t)
+	for range 6 {
+		logger.Warn(claudeFirstRunSeedSkippedMessage, "agent", "strategist", "path", path, "reason", "read: open "+path+": permission denied")
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("unreadable agent-owned file produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "first-run seed skipped"); n != 6 {
+		t.Fatalf("local logs lost the seed warning: got %d, want 6: %s", n, out.String())
+	}
+	logger.Warn(claudeFirstRunSeedSkippedMessage, "agent", "strategist", "path", path, "reason", "not parseable as a JSON object: unexpected end of JSON input")
+	if len(*seen) != 1 || (*seen)[0].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("other seed skip reasons must remain reportable: %+v", *seen)
+	}
+}
+
 func TestSelfUpgradeBoundedRetryStaysInLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	for range 6 {
@@ -1870,6 +1888,40 @@ func TestStageLabelGitHubDNSFailureFeedClass(t *testing.T) {
 				logger.Warn(tc.msg)
 			} else {
 				logger.Warn(tc.msg, "error", tc.err)
+			}
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), tc.msg) || !strings.Contains((*seen)[0].diagnostics, tc.err) {
+				t.Fatalf("lost error detail: log=%s observation=%+v", out.String(), (*seen)[0])
+			}
+		})
+	}
+}
+
+// #22042: a DNS SERVFAIL while the un-park sweep lists one repository's open
+// issues is a transient GitHub fetch; any other listing failure still reports.
+func TestUnparkListingGitHubDNSFailureFeedClass(t *testing.T) {
+	const msg = "unpark sweep: listing open issues failed, continuing with the next repository"
+	const dns = `listing open issues for hanthor/tuna-installer-xfce: Get "https://api.github.com/repos/hanthor/tuna-installer-xfce/issues?per_page=100&state=open": dial tcp: lookup api.github.com on 10.89.0.1:53: server misbehaving`
+	for _, tc := range []struct {
+		name, msg, err, class string
+		bound                 bool
+	}{
+		{"dns servfail", msg, dns, fleetreport.ClassGitHubFetchTransient, false},
+		{"bound error", msg, dns, fleetreport.ClassGitHubFetchTransient, true},
+		{"other message", "other failure", dns, fleetreport.ClassUnclassifiedRepeated, false},
+		{"other host", msg, strings.ReplaceAll(dns, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated, false},
+		{"other dns failure", msg, strings.Replace(dns, "server misbehaving", "no such host", 1), fleetreport.ClassUnclassifiedRepeated, false},
+		{"other error", msg, "listing open issues for hanthor/tuna-installer-xfce: GET https://api.github.com/repos/hanthor/tuna-installer-xfce/issues: 404 Not Found []", fleetreport.ClassUnclassifiedRepeated, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			if tc.bound {
+				logger = logger.With("error", tc.err)
+				logger.Warn(tc.msg, "repo", "tuna-installer-xfce")
+			} else {
+				logger.Warn(tc.msg, "repo", "tuna-installer-xfce", "error", tc.err)
 			}
 			if len(*seen) != 1 || (*seen)[0].class != tc.class {
 				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)

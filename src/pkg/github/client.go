@@ -499,6 +499,11 @@ type Client struct {
 	// prOpenModeGate is the per-repo open-PRs gate (repo_policies[].open_prs).
 	// See pr_open_mode_gate.go.
 	prOpenModeGate atomic.Pointer[PROpenModeGate]
+	// repoPathIgnored is the per-repo path ignore predicate
+	// (repo_policies[].ignore_paths, hivecommons/hive#21574). nil means the
+	// feature is off, which every enumeration and relay check reads as "no
+	// path is ignored". See repo_path_ignore.go.
+	repoPathIgnored atomic.Pointer[RepoPathIgnoredFunc]
 	// agentStartHook is told when an agent's own relay request shows it
 	// working an issue (#10527). See agent_start_hook.go.
 	agentStartHook atomic.Pointer[AgentStartHook]

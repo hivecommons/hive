@@ -601,6 +601,17 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		body = AppendTrailer(body, meta)
 	}
 
+	// Per-repo path ignore list (#21574): refuse a PR whose every changed
+	// path is out of scope. Checked before the signed-commit rewrite and
+	// CreatePR because both are writes; an all-ignored change should create
+	// nothing. A PR that also touches an in-scope path is left alone, so this
+	// never changes the agent's claim or merge eligibility for real work. An
+	// unreadable diff is not a refusal.
+	if reason := c.PRPathIgnoreRefusal(ctx, req.Repo, req.Base, req.Head); reason != "" {
+		c.rejectPRRequest(path, req, GatePathIgnore, reason, nowFn)
+		return
+	}
+
 	// Signed commits (github.app_signed_commits): re-author the head branch
 	// through createCommitOnBranch so the PR's commit is GitHub-signed and
 	// authored by the App bot. After every gate above — they judged the branch

@@ -64,6 +64,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		if err := ValidateRepoWorkflowFenceScope(fmt.Sprintf("project.repo_policies: repo %q", rp.Repo), rp.WorkflowFenceScope); err != nil {
 			return err
 		}
+		if err := ValidateRepoIgnorePaths(fmt.Sprintf("project.repo_policies: repo %q", rp.Repo), rp.IgnorePaths); err != nil {
+			return err
+		}
 	}
 	if err := ValidateMergeFrontTimeout("project", c.Project.MergeFrontTimeout); err != nil {
 		return err

@@ -87,6 +87,59 @@ project:
 - Narrowing the mode needs repo write or the owner role. Widening it needs a verified owner, as for switching auto-merge back on. Switching back to **On** is stored as `open_prs: on`, so it also outranks a seed `hive.yaml` that says otherwise.
 - Pushing more commits to a PR that is already open is not opening a PR, and the mode does not stop it.
 
+### Ignore paths per repo
+
+Each repo row also has an **Ignore paths** box (`project.repo_policies[].ignore_paths`, [#21574](https://github.com/hivecommons/hive/issues/21574)). It lists, one gitignore-style pattern per line, paths the hive treats as out of scope in that repository even though the repository is watched. The default is empty, and an empty box means every path is in scope; nothing changes for a repo that does not set it.
+
+```yaml
+project:
+  repo_policies:
+    - repo: org/flux
+      ignore_paths:
+        - clusters/*/apps/personal-*/**   # operator's side projects
+        - apps/sandbox/**
+```
+
+What the list does:
+
+- **Listing and context.** Ignored paths are dropped from the review-preflight tree, the reviewer's changed-file snapshot, the prior-art code index, and the kick's per-repo out-of-scope block, so a lane does not read or cite them.
+- **Issues.** A finding whose *only* cited paths are ignored is not filed. A finding citing no files, or any single in-scope file, is filed as before.
+- **PRs.** `hive-open-pr` refuses a request whose entire diff is ignored, naming the paths. A PR that also touches an in-scope path opens normally, so the list never changes an agent's claim or merge eligibility for real work. An unreadable diff is not a refusal.
+- **Agents** are told in their kick that the paths are out of scope: do not scan, review, refactor, or file issues or PRs about them.
+
+Syntax and safeguards:
+
+| Pattern | Matches |
+|---|---|
+| `personal-*` | that name at any depth, and everything below a directory match |
+| `apps/sandbox/**` | the path relative to the repo root; `**` crosses directories |
+| `/vendor` | only the root `vendor` (a leading `/` anchors) |
+| `generated/` | a directory and everything below it |
+| `src/file?.go` | `?` is one character; `*` and `?` never cross `/` |
+
+- `.github/**` and root metadata (`README*`, `LICENSE*`, `SECURITY*`, `CODEOWNERS`, `CONTRIBUTING*`, `GOVERNANCE*`, `OWNERS`, `.gitignore`, `.gitattributes`, …) are **never** ignored, whatever the pattern says.
+- Overbroad patterns (`**`, `*`, `/`, `**/*`, …) and negation (`!pattern`) are refused at load and at save, with an error naming the entry.
+- The first time a pattern skips a path in a repo, the hive logs one line (`repo path ignore list: pattern is skipping out-of-scope paths`) naming the repo, the pattern and that first path. Later hits on the same pattern are not logged, so the line does not repeat per file or per kick; it appears again only after a restart.
+
+Sparse checkout (opt-in, [#22190](https://github.com/hivecommons/hive/issues/22190)): the `sparse_checkout_ignore_paths` key on a repo policy row records whether agent checkouts of that repo should leave the ignored paths out of the working tree, so agents spend no tokens reading them. The key is accepted and saved today, but no clone or worktree code reads it yet: setting it does not change any checkout until that wiring lands in a follow-up change. The default is off (unset or `false`).
+
+```yaml
+project:
+  repo_policies:
+    - repo: org/flux
+      ignore_paths:
+        - apps/sandbox/**
+      sparse_checkout_ignore_paths: true
+```
+
+Once the wiring lands:
+
+- The checkout uses non-cone sparse-checkout patterns: everything, minus one exclusion per ignore path, plus re-includes for `.github/` and the root metadata above, so the checkout and the ignore list agree on what is in scope.
+- `ci-maintainer` and any test lane (a lane whose name or role contains the word `test`, `tests` or `tester`) always keep a full checkout, because CI and test runs may need the whole tree. A checkout made for no named agent stays full too.
+- A repo with no ignore paths, or with a list that fails validation, keeps a full checkout whatever the key says.
+
+A change saves at once and applies on the next listing or kick, without a restart. A committed `.hiveignore` file is not read yet; that is tracked as a follow-up on the issue.
+
 ## Budget
 
 The token budget and its rolling period, optional dollar and coin caps, the percentage at which the governor enters budget-critical mode, per-agent exemptions, and the model lock that stops automatic model downgrades. See [Governor cadence and budget](operator-reference.md#governor-cadence-and-budget) and [Token collection and usage tracking](token-tracking.md).

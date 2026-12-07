@@ -339,6 +339,12 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 		spec.appBotUserID = m.project.AppBotUserID
 		spec.appBotLogin = m.project.AppBotLogin
 	}
+	// Opt-in per repo (#22190): the hook returns nil for a repo that has not
+	// turned sparse_checkout_ignore_paths on and for lanes that need the
+	// whole tree, so those kicks clone exactly as before.
+	if m.project.SparseCheckoutPatterns != nil {
+		spec.SparseCheckout = m.project.SparseCheckoutPatterns(agent.Name, m.project.Org+"/"+repo)
+	}
 	if spec.AgentConfig.Backend == "cline" {
 		spec.AgentConfig.Model = agent.effectiveModel()
 	}

@@ -186,6 +186,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// relay and sandbox PR paths at every ACMM level, so it is installed
 	// whether or not the hive has a usable App (repo_open_prs.go).
 	client.SetPROpenModeGate(hiveOpenPRsGate(func() *config.Config { return b.cfg }, b.logger))
+	// Per-repo path ignore list (#21574): the same live predicate is used by
+	// every enumeration (review preflight, the reviewer snapshot, prior-art
+	// search) and by the PR relay's all-ignored refusal, so a dashboard edit
+	// applies without a restart. nil-safe and off until a repo sets a list.
+	client.SetRepoPathIgnored(b.cfg.RepoPathIgnored)
 	// Per-lane mention sanitizing for relay-posted bodies (#9587), same
 	// live-config contract.
 	client.SetMentionNeutralizeFunc(b.cfg.WriteSurfaceNeutralizesMentions)

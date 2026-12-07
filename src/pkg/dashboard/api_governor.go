@@ -78,6 +78,9 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 	// Per-repo open-PRs mode (repo_policies[].open_prs): the repo's own
 	// mode and the effective one after project.open_prs.
 	repoOpenPRs := make(map[string]map[string]any, len(cfg.Project.Repos))
+	// Per-repo path ignore list (#21574): the patterns the owner declared
+	// out of scope, always an array so the editor can render its empty state.
+	repoIgnorePaths := make(map[string]map[string]any, len(cfg.Project.Repos))
 	for _, repo := range cfg.Project.Repos {
 		full := repo
 		if strings.Contains(repo, "/") {
@@ -103,6 +106,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		}
 		repoCurrentBase[full] = cbEntry
 		repoOpenPRs[full] = repoOpenPRsPayload(cfg, repo)
+		repoIgnorePaths[full] = repoIgnorePathsPayload(cfg, repo)
 	}
 	// hivecommons/hive#11313 label-driven approval, rendered on the Repos tab
 	// next to the per-repo opt-in. EFFECTIVE values are sent for the defaulted
@@ -230,6 +234,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		"currentBaseDefault":             cfg.AutoMerge.CurrentBaseDefaultEnabled(),
 		"repoCurrentBase":                repoCurrentBase,
 		"repoOpenPRs":                    repoOpenPRs,
+		"repoIgnorePaths":                repoIgnorePaths,
 		"openPRsHiveWide":                cfg.Project.PRsAllowed(),
 		// Kick-list caps, rendered on the Repos tab. The EFFECTIVE values are
 		// sent (defaults and ceiling already resolved) so the fields always

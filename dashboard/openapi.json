@@ -54938,6 +54938,87 @@
         }
       }
     },
+    "/api/repos/ignore-paths": {
+      "post": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Set the out-of-scope path list for one repository",
+        "description": "Persists project.repo_policies[].ignore_paths for one watched repository (hivecommons/hive#21574): gitignore-style globs for paths lanes must skip even though the repository is watched. An empty list clears the setting, and every path is then in scope (the default and the pre-feature behaviour). Lanes drop ignored paths from review preflight, the reviewer's changed-file snapshot, prior-art search and the kick, suppress a finding whose only cited paths are ignored, and refuse a hive-open-pr request whose whole diff is ignored; a PR that also touches an in-scope path is unaffected. .github/** and root metadata are never ignored, and an overbroad or negated pattern is refused. Needs the owner role or repository write permission. The live config is updated before the response.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "repo",
+                  "paths"
+                ],
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "description": "Repository as project.repos spells it: a bare name or owner/repo."
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The complete new list, one gitignore-style pattern per element. An empty array clears it."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ignore-path result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "repo": {
+                      "type": "string"
+                    },
+                    "patterns": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The stored list after trimming and de-duplication."
+                    },
+                    "changed": {
+                      "type": "boolean"
+                    },
+                    "persisted": {
+                      "type": "boolean"
+                    },
+                    "minStatusSeq": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing repo, an invalid, overbroad, negated or protected-path pattern, or a repo not listed in project.repos"
+          },
+          "403": {
+            "description": "Owner or repository write permission required"
+          },
+          "503": {
+            "description": "No config loaded"
+          }
+        }
+      }
+    },
     "/api/github-token": {
       "get": {
         "tags": [
