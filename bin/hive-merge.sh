@@ -21,8 +21,6 @@
 # Usage:
 #   hive-merge --repo <owner/repo> --number <N> [--method squash|merge|rebase] \
 #              [--expect-sha <sha>] [--update-branch]
-#   hive-merge <N> --repo <owner/repo> --expect-sha <sha>
-#   # The number may be given bare (or as a PR URL), as the Forgejo kick names it.
 #   # --method defaults to squash.
 #   # --expect-sha, if given, requires the PR head to match (fails cleanly if it moved).
 #   # --update-branch syncs the PR with base before merging (resolves "behind main").
@@ -52,15 +50,7 @@ while [ $# -gt 0 ]; do
     --merge)  METHOD="merge"; shift;;
     --rebase) METHOD="rebase"; shift;;
     --admin) shift;;  # ignored: the hive never admin-bypasses branch protection
-    *)
-      # A bare positional is the PR number or URL, as in hive-review.
-      if [ -z "$NUMBER" ]; then
-        case "$1" in
-          http://*|https://*) NUMBER="$(printf '%s' "$1" | sed -n 's#.*/\(issues\|pull\|pulls\)/\([0-9][0-9]*\).*#\2#p')";;
-          [0-9]*) NUMBER="$1";;
-        esac
-      fi
-      shift;;
+    *) shift;;
   esac
 done
 

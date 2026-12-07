@@ -1,1 +1,0 @@
-- `hive-merge` accepts the pull request number as a bare positional (or a PR URL), as the Forgejo kick documents it (`hive-merge <N> --repo <owner/repo> --expect-sha <sha>`); before, it ignored the positional and refused the request for a missing `--number`, which failed the Forgejo hive e2e `kick-tools-live` row since #22142.
