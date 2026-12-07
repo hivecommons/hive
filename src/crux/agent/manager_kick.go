@@ -519,6 +519,13 @@ func (m *Manager) recordDeliveredKickLocked(agent *AgentProcess, message, trigge
 // kick is dropped because the CLI never became ready.
 const startupKickDropPaneTailLines = 15
 
+// startupKickDropPaneTailRunes caps that excerpt from its end. The slog feed
+// keeps only the first 4096 bytes of a report's diagnostics and pane_tail is
+// the last attr, so a wide TUI pane (box-drawing runes are 3 bytes) would
+// otherwise lose its newest lines, where the error usually is. 1000 runes is
+// at most ~3000 bytes for such panes, leaving room for the other attrs.
+const startupKickDropPaneTailRunes = 1000
+
 // deliverStartupKick delivers a bootstrap prompt to a freshly launched agent
 // once its CLI is actually ready for input, mirroring SendKick's readiness
 // chain (CLI marker visible, input prompt shown, not parked on a consent
@@ -540,7 +547,7 @@ func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int
 		m.logger.Warn("startup kick dropped: CLI never became ready",
 			"name", agent.Name, "session", agent.tmuxSession, "trigger", "startup",
 			"backend", effectiveBackend(agent),
-			"pane_tail", paneTail(m.captureTmuxPaneForAgent(agent), startupKickDropPaneTailLines))
+			"pane_tail", truncateTail(paneTail(m.captureTmuxPaneForAgent(agent), startupKickDropPaneTailLines), startupKickDropPaneTailRunes))
 		m.clearStartupKickInFlight(agent, gen)
 		return
 	}
