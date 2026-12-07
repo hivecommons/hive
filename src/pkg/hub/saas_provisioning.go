@@ -46,7 +46,14 @@ type ProvisionRequest struct {
 	// github.com, otherwise a GitHub Enterprise host (github.ibm.com,
 	// github.cisco.com, …). Captured so an admin can see which instance a
 	// request targets before deciding where to place the hive.
-	GitHubHost  string `json:"github_host,omitempty"`
+	GitHubHost string `json:"github_host,omitempty"`
+	// Forge names the forge family the requested project lives on. "" (the
+	// default, and the value on every request filed before #22076) and
+	// "github" both mean the GitHub path, byte-for-byte unchanged. "forgejo"
+	// means the project lives on a Forgejo instance whose host GitHubHost
+	// carries (codeberg.org, forgejo.example.com). omitempty keeps legacy
+	// records byte-identical on disk.
+	Forge       string `json:"forge,omitempty"`
 	Org         string `json:"org"`
 	Repos       string `json:"repos"`
 	PrimaryRepo string `json:"primary_repo"`
@@ -393,6 +400,10 @@ func (s *HubServer) handleRequestProvision(w http.ResponseWriter, r *http.Reques
 		FullName    string `json:"full_name"`
 		SlackID     string `json:"slack_id"`
 		Country     string `json:"country"`
+		// Forge optionally names a non-GitHub forge family for the request
+		// (#22076): "forgejo" today. Absent, "" and "github" all mean the
+		// GitHub path below, so every existing caller is unchanged.
+		Forge string `json:"forge"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON")
@@ -431,6 +442,29 @@ func (s *HubServer) handleRequestProvision(w http.ResponseWriter, r *http.Reques
 	if ghHost != "" {
 		body.GitHubHost = ghHost
 	}
+	// Forge selection (#22076). The field is OPTIONAL and additive: absent,
+	// "" and "github" all take the GitHub path exactly as before, so every
+	// caller that never heard of Forgejo is unchanged. "forgejo" switches the
+	// meaning of the host field from "which GitHub" to "which Forgejo
+	// instance": any well-formed host can be a Forgejo instance (codeberg.org,
+	// forgejo.example.com), so the GitHub-only shape rule cannot apply to it,
+	// but a host that IS a GitHub forge (github.com, github.ibm.com) names no
+	// Forgejo instance and is refused rather than silently mis-recorded.
+	// Anything else is an unknown forge and is refused with the supported
+	// list, the same refuse-don't-guess rule the wizard's allow-list follows.
+	body.Forge = strings.ToLower(strings.TrimSpace(body.Forge))
+	switch body.Forge {
+	case "", string(ForgeGitHub):
+		body.Forge = ""
+	case string(ForgeForgejo):
+		if looksLikeGitHubForgeHost(body.GitHubHost) {
+			http.Error(w, fmt.Sprintf(`{"error":"%s is a GitHub forge, not a Forgejo instance - keep the forge as GitHub for it, or name the host your Forgejo instance runs on (e.g. codeberg.org or forgejo.example.com)"}`, body.GitHubHost), http.StatusBadRequest)
+			return
+		}
+	default:
+		http.Error(w, fmt.Sprintf(`{"error":"unsupported forge %q - request a hive on GitHub (github.com or a GitHub Enterprise host) or on Forgejo; GitLab and Gitea are not supported yet"}`, body.Forge), http.StatusBadRequest)
+		return
+	}
 	// The forge is REQUIRED. A bare org name ("z-innersource") does not say
 	// whether the org lives on github.com or on a GitHub Enterprise instance,
 	// and the hub cannot guess: the wrong choice provisions the hive against
@@ -439,6 +473,10 @@ func (s *HubServer) handleRequestProvision(w http.ResponseWriter, r *http.Reques
 	// "https://github.ibm.com/" and isValidName rejects ":" and "/", so
 	// validating the raw value would reject a form the form itself advertises.
 	forgeHost, ok := normalizeForgeHost(body.GitHubHost)
+	if !ok && body.Forge == string(ForgeForgejo) {
+		http.Error(w, `{"error":"a Forgejo instance host is required - enter the host your org lives on (e.g. codeberg.org or forgejo.example.com); without it we cannot tell which Forgejo instance to provision against"}`, http.StatusBadRequest)
+		return
+	}
 	if !ok {
 		http.Error(w, `{"error":"a GitHub forge is required — enter the host your org lives on (e.g. github.com or github.ibm.com); without it we cannot tell which GitHub to provision against"}`, http.StatusBadRequest)
 		return
@@ -546,6 +584,7 @@ func (s *HubServer) handleRequestProvision(w http.ResponseWriter, r *http.Reques
 		UserID:       userID,
 		UserIDSource: userIDSource,
 		GitHubHost:   body.GitHubHost,
+		Forge:        body.Forge,
 		Org:          body.Org,
 		Repos:        body.Repos,
 		PrimaryRepo:  primaryRepo,
@@ -710,6 +749,32 @@ func (s *HubServer) handleApproveProvision(w http.ResponseWriter, r *http.Reques
 	// created without one — stamp the pool it came from rather than leaving a
 	// blank that later resolves to the wrong (default) cluster's App/host.
 	s.ensureClusterIDForClaim(h, pool)
+	// A Forgejo request (#22076): the project lives on a Forgejo instance, not
+	// on any GitHub, so the GitHub host-override and cluster-backfill logic
+	// below must not touch this hive. Record the forge family and the instance
+	// host exactly as the operator forge switch does (handleSwitchForge's
+	// non-GitHub branch), and re-arm the same delivery handshake: the claim
+	// push (projectConfigForHiveID) then carries project.forge and
+	// forgejo.forgejo_url to the spoke on its next heartbeats. The admin's
+	// github_host override is ignored here on purpose - it names a GitHub, and
+	// a GitHub host on a Forgejo hive is the half-applied identity this branch
+	// exists to prevent.
+	if pr.Forge == string(ForgeForgejo) {
+		host := strings.TrimSpace(pr.GitHubHost)
+		if host == "" {
+			host = strings.TrimSpace(h.GitHubHost)
+		}
+		if host == "" {
+			http.Error(w, `{"error":"the request names a Forgejo forge but no instance host - ask the requester to re-file with the Forgejo instance URL"}`, http.StatusBadRequest)
+			return
+		}
+		h.Forge = string(ForgeForgejo)
+		h.GitHubHost = host
+		h.GitHubBaseURL = "https://" + host
+		h.GitHubAPIURL = ""
+		h.RequestedGitHubHost = host
+		h.ForgeDelivered = false
+	} else
 	// The requester already told us which GitHub their org lives on (parsed
 	// from the org URL they pasted, or picked explicitly), so honour it. Before
 	// this, approve dropped github_host entirely — only the manual assign path
@@ -1431,6 +1496,26 @@ func projectConfigForHiveID(hiveID, curOrg string, curRepos []string, curPrimary
 		pushACMM = h.RequestedACMMLevel
 	}
 
+	// A Forgejo hive (#22076): deliver the forge family and the instance root
+	// with the claim so the spoke adopts project.forge and forgejo.forgejo_url
+	// as a pair - config validation requires the URL the moment the kind is
+	// forgejo, so adopting one without the other would leave a config that
+	// cannot load. Both stay empty on every GitHub hive, and the spoke reads
+	// empty as "the hub is not speaking to these fields", so a GitHub claim is
+	// byte-for-byte unchanged.
+	pushForge, pushForgejoURL := "", ""
+	if h.Forge == string(ForgeForgejo) {
+		pushForge = string(ForgeForgejo)
+		pushForgejoURL = strings.TrimRight(strings.TrimSpace(h.GitHubBaseURL), "/")
+		if pushForgejoURL == "" && h.GitHubHost != "" && !strings.EqualFold(h.GitHubHost, publicForgeHost) {
+			// A record whose BaseURL was never written (approved before this
+			// field existed, or hand-edited): the instance host still names the
+			// instance, so derive the root from it rather than pushing a forge
+			// with no URL - which validation on the spoke would refuse.
+			pushForgejoURL = "https://" + h.GitHubHost
+		}
+	}
+
 	return &HeartbeatProjectConfig{
 		Org:          h.Org,
 		Repos:        pushRepos,
@@ -1461,6 +1546,8 @@ func projectConfigForHiveID(hiveID, curOrg string, curRepos []string, curPrimary
 		// knows the agents' GitHub account — the spoke owns it — and the spoke
 		// treats an empty author as "leave mine alone". Setting it from this
 		// struct would reintroduce the blanking bug.
+		Forge:      pushForge,
+		ForgejoURL: pushForgejoURL,
 	}
 }
 

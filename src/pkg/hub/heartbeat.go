@@ -452,6 +452,18 @@ type HeartbeatProjectConfig struct {
 	DashboardURL string                    `json:"dashboard_url,omitempty"`
 	GitHubAPIURL string                    `json:"github_api_url,omitempty"`
 	IssueFilter  *config.IssueFilterConfig `json:"issue_filter,omitempty"`
+	// Forge names the forge family of the claimed project when it is not
+	// GitHub: "forgejo" today (#22076, phase 1 of the forge-parity epic
+	// #22066). Empty means GitHub or "the hub is not speaking to this field",
+	// so the every-beat echo can never flip a GitHub hive's project.forge.
+	// Keep the JSON tags in step with spoke.HeartbeatProjectConfig, which is
+	// what actually decodes the wire body.
+	Forge string `json:"forge,omitempty"`
+	// ForgejoURL is the Forgejo instance root ("https://codeberg.org") a
+	// Forgejo claim adopts as forgejo.forgejo_url. It travels with Forge and
+	// is only meaningful when Forge is "forgejo"; empty = leave the spoke's
+	// forgejo.forgejo_url unchanged.
+	ForgejoURL string `json:"forgejo_url,omitempty"`
 }
 
 type HeartbeatGatewayConfig struct {
