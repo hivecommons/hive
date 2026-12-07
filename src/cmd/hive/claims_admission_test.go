@@ -413,6 +413,47 @@ func TestContributorLeaseReleasedByOutOfLedgerHumanClaim(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#22153: the owner posted `/claim` on #22074 and the
+// scanner claimed it ten minutes later, because the out-of-ledger human
+// claim check ran for contributors only. An agent's fresh claim is now
+// refused with the human-claim reason; the person's own ledger claim still
+// lands.
+func TestAgentClaimRefusedByOutOfLedgerOwnerClaim(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/5":
+			fmt.Fprint(w, `{"number":5,"state":"open","labels":[{"name":"bug"}]}`)
+		case "/repos/o/r/issues/5/comments":
+			fmt.Fprint(w, `[{"user":{"login":"andy"},"author_association":"OWNER","body":"/claim"}]`)
+		case "/repos/o/r/pulls", "/repos/o/r/issues/5/labels", "/repos/o/r/labels":
+			fmt.Fprint(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
+	ledger := testClaimsLedger(t)
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
+
+	res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 5, Holder: "scanner", HolderID: "scanner", Kind: claims.KindAgent})
+	if err != nil || res.Outcome != claims.OutcomeRefused {
+		t.Fatalf("agent claim after the owner's /claim = %+v, %v; want refused", res, err)
+	}
+	if login, ok := claims.ParseHumanClaimReason(res.Reason); !ok || login != "andy" {
+		t.Fatalf("refusal reason = %q, want a human-claim reason naming andy", res.Reason)
+	}
+	ledger.MarkListed("o/r", 5, "scanner")
+	recordAgentStart(ledger, "o", "scanner", "r", 5, github.AgentStartSignalClaim, logger)
+	if c, ok := ledger.Lookup("o/r", 5); ok {
+		t.Fatalf("scanner start signal claimed an owner-claimed issue: %+v", c)
+	}
+	if res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 5, Holder: "andy", Kind: claims.KindHuman}); err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("owner's ledger claim = %+v, %v; want claimed", res, err)
+	}
+}
+
 func TestForgejoClaimsUseLiveGateAndLocalLedger(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Project.Forge = config.ForgeForgejo
