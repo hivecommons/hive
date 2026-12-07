@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.467.2)
+
+### Security
+
+- Image builds compile with Go 1.27.4: the `golang:1.27-alpine` builder digest now resolves to `1.27.4-alpine` and the contributor image toolchain moves to Go 1.27.4, so the shipped binaries carry the `net/http` fix for GO-2026-6859 ([#21971](https://github.com/hivecommons/hive/issues/21971)).
+
 ## 2026-12-07 (v5.467.1)
 
 ### Fixed
