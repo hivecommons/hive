@@ -132,7 +132,9 @@ func TestPRRingCountsWorkAcrossRestart(t *testing.T) {
 
 // TestRollupFillsMissedHours proves the trailing window stays in real hours:
 // a downtime gap appends empty buckets, so work from before the gap ages out
-// on time instead of 24 samples spanning more than a day.
+// on time instead of 24 samples spanning more than a day. Work from a gap
+// longer than the window cannot be dated inside it and is not booked; work
+// from a shorter gap is booked in the tick that observes it.
 func TestRollupFillsMissedHours(t *testing.T) {
 	m := newMetricsStore(filepath.Join(t.TempDir(), "metrics.json"), slog.Default())
 	base := time.Date(2026, 12, 7, 10, 30, 0, 0, time.UTC)
@@ -145,14 +147,25 @@ func TestRollupFillsMissedHours(t *testing.T) {
 	}
 	at(0, 0, 0)
 	at(1, 3, 3)  // 3 PRs at hour 1
-	at(30, 4, 4) // 28 hours missed, 1 PR booked now
+	at(30, 4, 4) // 28 hours missed: the gap PR cannot be dated, so it re-seeds
 
 	snap := m.snapshot()
 	if got := len(snap.TasksDone); got != 31 {
 		t.Fatalf("tasks_done length = %d, want 31 (one bucket per elapsed hour)", got)
 	}
-	if sum, _, _ := m.userRecentPR("w", recentWindowBuckets); sum != 1 {
-		t.Fatalf("PRs (24h) = %d, want 1: hour-1 work is 29h old", sum)
+	if sum, _, _ := m.userRecentPR("w", recentWindowBuckets); sum != 0 {
+		t.Fatalf("PRs (24h) = %d, want 0: hour-1 work is 29h old and the gap PR is undatable", sum)
+	}
+
+	at(35, 6, 6) // 4 hours missed: both gap PRs fall inside the window
+	if got := len(m.snapshot().TasksDone); got != 36 {
+		t.Fatalf("tasks_done length = %d, want 36", got)
+	}
+	if sum, _, _ := m.userRecentPR("w", recentWindowBuckets); sum != 2 {
+		t.Fatalf("PRs (24h) = %d, want 2: short-gap work is still counted", sum)
+	}
+	if done, _, _ := m.userRecent("w", recentWindowBuckets); done != 2 {
+		t.Fatalf("completions (24h) = %d, want 2", done)
 	}
 }
 

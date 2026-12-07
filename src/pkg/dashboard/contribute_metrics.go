@@ -371,6 +371,12 @@ func (m *metricsStore) rollup(s rollupSample) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// Work from a gap longer than the trailing window cannot be dated inside it:
+	// re-seed rather than book days-old work as this hour's.
+	if !m.collectedAt.IsZero() && s.now.Truncate(time.Hour).Sub(m.collectedAt) > recentWindowBuckets*time.Hour {
+		m.seededTotals = false
+	}
+
 	// Seed the baselines on the first tick after a (re)start so we book only the
 	// completions that happen AFTER we start watching, never the whole historical
 	// cumulative total as a single hour's work.
@@ -391,9 +397,10 @@ func (m *metricsStore) rollup(s rollupSample) {
 
 	// Keep "the last 24 buckets" meaning the last 24 hours: when ticks were
 	// missed (downtime, a restart that reset the ticker), append an empty bucket
-	// for each skipped hour so this tick's bucket lands on its real hour. The
-	// work done during the gap is booked in this tick's bucket — its exact hour
-	// is unknown, but it is counted once instead of being lost (#22187).
+	// for each skipped hour so this tick's bucket lands on its real hour. Work
+	// done during a gap shorter than the window is booked in this tick's bucket —
+	// its exact hour is unknown, but it is counted once instead of being lost
+	// (#22187). A longer gap re-seeded the baselines above, so none is booked.
 	m.fillMissedHoursLocked(s.now.Truncate(time.Hour))
 	m.queueDepth = capRing(append(m.queueDepth, s.queueDepth))
 	m.fleetSize = capRing(append(m.fleetSize, s.fleetSize))
