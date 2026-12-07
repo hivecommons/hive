@@ -11,6 +11,7 @@ Status key:
 | **Opt-in** | Works, but an operator must turn it on, or it needs a per-backend escape hatch. |
 | **Planned** | Not usable today. The linked issue tracks the work. |
 | **In progress** | Started, not finished. The linked tracker lists what is left. |
+| **Partial** | Usable with gaps. The linked doc lists what works and what does not. |
 
 ## Agent backends
 
@@ -69,19 +70,21 @@ The governor reads work through one provider contract. The adapters live in
 
 ## Forges
 
-GitHub is the only forge agents can work against today. The GitLab and
-Gitea/Forgejo adapters in `src/pkg/forge/` cover reads and core writes
-(comment, label, hold), and GitLab's can merge. Two governor writes use them,
-but the GitHub-only enumeration that feeds those writes means they never fire
-on a non-GitHub hive. See [Forges](integrations/forges.md). Forgejo has its
-own page: [Forgejo](integrations/forgejo.md).
+GitHub.com and GitHub Enterprise are fully supported. GitLab, Gitea and
+Forgejo are partial: a hive with every repository on one of them boots
+without GitHub credentials and finds work through the adapters in
+`src/pkg/forge/`, with gaps that differ per forge. Agents still reach their
+forge through the `gh` CLI wrapper, and the stage engine, advisory report and
+merge gate are GitHub-only. See [Forges](integrations/forges.md) for the
+supported-operations matrix and the gaps. Forgejo has its own page:
+[Forgejo](integrations/forgejo.md).
 
 <table>
 <tr><th>Logo</th><th>Integration</th><th>Status</th><th>Docs</th></tr>
 <tr><td><img src="assets/logos/github.svg" height="40" alt="GitHub logo"></td><td>GitHub.com and GitHub Enterprise</td><td>Supported</td><td><a href="github-app-setup.md">github-app-setup.md</a></td></tr>
-<tr><td><img src="assets/logos/gitlab.svg" height="40" alt="GitLab logo"></td><td>GitLab (SaaS or self-managed)</td><td>Planned</td><td><a href="forge-app-setup.md">forge-app-setup.md</a>, <a href="https://github.com/hivecommons/hive/issues/14096">#14096</a></td></tr>
-<tr><td><img src="assets/logos/gitea.svg" height="40" alt="Gitea logo"></td><td>Gitea</td><td>Planned</td><td><a href="forge-app-setup.md">forge-app-setup.md</a>, <a href="https://github.com/hivecommons/hive/issues/14096">#14096</a></td></tr>
-<tr><td><img src="assets/logos/forgejo.svg" height="40" alt="Forgejo logo"></td><td>Forgejo (self-hosted or Codeberg)</td><td>Partial, in progress: forge kind and config on v5, agent work not yet</td><td><a href="integrations/forgejo.md">integrations/forgejo.md</a>, <a href="https://github.com/hivecommons/hive/issues/19494">#19494</a></td></tr>
+<tr><td><img src="assets/logos/gitlab.svg" height="40" alt="GitLab logo"></td><td>GitLab (SaaS or self-managed)</td><td>Partial: work discovery, comments, labels, hold and merge; no issue or merge request creation</td><td><a href="integrations/forges.md">integrations/forges.md</a>, <a href="forge-app-setup.md">forge-app-setup.md</a>, <a href="https://github.com/hivecommons/hive/issues/14096">#14096</a></td></tr>
+<tr><td><img src="assets/logos/gitea.svg" height="40" alt="Gitea logo"></td><td>Gitea</td><td>Partial: work discovery, comments, labels, hold, merge, issue and pull request creation; no review or CI reads</td><td><a href="integrations/forges.md">integrations/forges.md</a>, <a href="forge-app-setup.md">forge-app-setup.md</a>, <a href="https://github.com/hivecommons/hive/issues/14096">#14096</a></td></tr>
+<tr><td><img src="assets/logos/forgejo.svg" height="40" alt="Forgejo logo"></td><td>Forgejo (self-hosted or Codeberg)</td><td>Partial, in progress: finds work, clones, pushes and merges; some agent requests not served yet</td><td><a href="integrations/forgejo.md">integrations/forgejo.md</a>, <a href="https://github.com/hivecommons/hive/issues/19494">#19494</a></td></tr>
 </table>
 
 ## Isolation

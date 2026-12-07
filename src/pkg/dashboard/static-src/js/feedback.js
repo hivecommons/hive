@@ -70,6 +70,28 @@
       const d = { request_type: feedbackVal('feedback-type'), target_repo: feedbackVal('feedback-target'), title: feedbackVal('feedback-title'), description: feedbackVal('feedback-description'), include_diagnostics: document.getElementById('feedback-include-diagnostics')?.checked !== false, include_project_repos: document.getElementById('feedback-include-projects')?.checked === true };
       try { localStorage.setItem(FEEDBACK_DRAFT_KEY, JSON.stringify(d)); } catch {}
     }
+    function clearFeedbackForm() {
+      const overlay = document.getElementById('feedback-overlay'); if (!overlay) return;
+      const titleEl = document.getElementById('feedback-title');
+      const descEl = document.getElementById('feedback-description');
+      const typeRadios = overlay.querySelectorAll('input[name="feedback-kind"]');
+      const targetEl = document.getElementById('feedback-target');
+      const includeDiagEl = document.getElementById('feedback-include-diagnostics');
+      const includeProjEl = document.getElementById('feedback-include-projects');
+      if (titleEl) titleEl.value = '';
+      if (descEl) descEl.value = '';
+      typeRadios.forEach(function(r) { r.checked = r.value === 'bug'; });
+      if (targetEl) targetEl.value = 'hive';
+      if (includeDiagEl) includeDiagEl.checked = true;
+      if (includeProjEl) includeProjEl.checked = false;
+      window._feedbackScreenshots = [];
+      renderFeedbackThumbs();
+      updateFeedbackPreview();
+      const hiddenType = document.getElementById('feedback-type');
+      if (hiddenType) hiddenType.value = 'bug';
+      document.getElementById('feedback-description').placeholder = feedbackPlaceholder('bug');
+      renderFeedbackDiagnosticsDisclosure();
+    }
     function feedbackVal(id) { const el = document.getElementById(id); return el ? el.value : ''; }
     function feedbackMention(login) { login = feedbackGitHubLogin(login); return login ? '@' + login : ''; }
     function feedbackHubLabel(status) { return status && status.hub_linked ? ('hub-linked: ' + (status.hub_name || 'hub')) : 'hub-less'; }
@@ -159,6 +181,7 @@
       document.body.appendChild(overlay);
       overlay.addEventListener('click', function(e) { if (e.target === overlay) closeFeedbackModal(); });
       document.body.classList.add('modal-open'); document.documentElement.classList.add('modal-open');
+      window._feedbackModalOpen = true;
       const type = (tab === 'feature' || draft.request_type === 'feature') ? 'feature' : 'bug';
       overlay.querySelector('input[name="feedback-kind"][value="' + type + '"]').checked = true;
       document.getElementById('feedback-type')?.remove();
@@ -194,7 +217,7 @@
       ['feedback-submit-tab','feedback-reports-tab'].forEach(function(id) { const el = document.getElementById(id); if (!el) return; const active = (id === 'feedback-submit-tab') === (tab === 'submit'); el.classList.toggle('active', active); el.setAttribute('aria-selected', active ? 'true' : 'false'); });
       if (tab === 'reports') await loadFeedbackReports(true);
     }
-    function closeFeedbackModal() { const el = document.getElementById('feedback-overlay'); if (el) el.remove(); }
+    function closeFeedbackModal() { const el = document.getElementById('feedback-overlay'); if (el) el.remove(); document.body.classList.remove('modal-open'); document.documentElement.classList.remove('modal-open'); window._feedbackModalOpen = false; }
 
     // ---- iPhone widget (Scriptable) hand-off -------------------------------
     // Opens Scriptable in context: first `scriptable:///add` imports the widget
@@ -418,6 +441,7 @@
         if (!r.ok) throw new Error('HTTP ' + r.status + (r.statusText ? ' ' + r.statusText : '') + ' from /api/feedback/report: ' + (data.error || String(raw).replace(/\s+/g, ' ').trim().slice(0, 200) || 'no error detail returned; check the hive server logs'));
         if (!data.prefill_url) throw new Error('the hive did not return a prefilled issue link');
         try { localStorage.removeItem(FEEDBACK_DRAFT_KEY); } catch {}
+        clearFeedbackForm();
         renderFeedbackPrefillResult(data);
         loadFeedbackReports(false);
       } catch (e) { console.error('feedback submission failed', e); showToast('Feedback failed: ' + ((e && e.message) || String(e)) + (responded ? '' : ' (before the request completed; see the browser console)'), 'error'); }
