@@ -93,9 +93,16 @@ type metricsPersistShape struct {
 	// sparklines do not read it, and doubling the per-user payload every poll
 	// for a series nothing draws would be pure cost on a large hub. Rings here
 	// may be SHORTER than tasks_done (tail-aligned, see the package comment).
-	PerUserPR   map[string][]int `json:"per_user_pr,omitempty"`
-	Bucket      string           `json:"bucket"`
-	CollectedAt string           `json:"collected_at"`
+	PerUserPR map[string][]int `json:"per_user_pr,omitempty"`
+	// BaselineTotals / BaselinePRTotals are the cumulative per-user
+	// TasksCompleted / TasksWithPR as of the last rollup (#22187). Persisting
+	// them lets the first post-restart tick book the work done between the last
+	// pre-restart rollup and now, instead of re-seeding and silently dropping
+	// it. Absent from older files, which fall back to the first-tick seed.
+	BaselineTotals   map[string]int `json:"baseline_totals,omitempty"`
+	BaselinePRTotals map[string]int `json:"baseline_pr_totals,omitempty"`
+	Bucket           string         `json:"bucket"`
+	CollectedAt      string         `json:"collected_at"`
 }
 
 // metricsStore is a concurrency-safe ring of hourly buckets per series. Every
@@ -114,10 +121,10 @@ type metricsStore struct {
 	perUserPR   map[string][]int
 
 	// lastTotals is the cumulative TasksCompleted per user as of the previous
-	// rollup, used to compute this hour's completion delta. Not persisted: it is
-	// re-seeded from the live profiles on the first tick after a restart, so the
-	// first post-restart bucket may under-count a partial hour rather than
-	// mistaking the whole cumulative total for a single hour's work.
+	// rollup, used to compute this hour's completion delta. Persisted (#22187)
+	// so work finished across a restart is booked on the next tick; only a file
+	// with no stored baseline is re-seeded from the live profiles, so a first
+	// boot never mistakes the whole cumulative total for a single hour's work.
 	lastTotals map[string]int
 
 	// lastPRTotals is the same baseline for TasksWithPR, feeding perUserPR.
@@ -254,6 +261,16 @@ func (m *metricsStore) load() {
 	if t, err := time.Parse(time.RFC3339, stored.CollectedAt); err == nil {
 		m.collectedAt = t
 	}
+	// A stored baseline means the previous process already rolled up against
+	// these totals: keep diffing against them so the restart gap is counted.
+	if stored.BaselineTotals != nil {
+		m.lastTotals = stored.BaselineTotals
+		m.lastPRTotals = stored.BaselinePRTotals
+		if m.lastPRTotals == nil {
+			m.lastPRTotals = make(map[string]int)
+		}
+		m.seededTotals = true
+	}
 	if m.logger != nil {
 		m.logger.Info("restored contribute metrics from PVC",
 			"buckets", len(m.tasksDone), "users", len(m.perUserDone),
@@ -301,6 +318,10 @@ func (m *metricsStore) persistLocked() {
 		PerUserDone: m.perUserDone,
 		PerUserPR:   m.perUserPR,
 		Bucket:      "hour",
+	}
+	if m.seededTotals {
+		shape.BaselineTotals = m.lastTotals
+		shape.BaselinePRTotals = m.lastPRTotals
 	}
 	if !m.collectedAt.IsZero() {
 		shape.CollectedAt = m.collectedAt.UTC().Format(time.RFC3339)
@@ -368,6 +389,12 @@ func (m *metricsStore) rollup(s rollupSample) {
 	deltas, hourTasks := cumulativeDeltas(s.userTotals, m.lastTotals)
 	prDeltas, _ := cumulativeDeltas(s.userPRTotals, m.lastPRTotals)
 
+	// Keep "the last 24 buckets" meaning the last 24 hours: when ticks were
+	// missed (downtime, a restart that reset the ticker), append an empty bucket
+	// for each skipped hour so this tick's bucket lands on its real hour. The
+	// work done during the gap is booked in this tick's bucket — its exact hour
+	// is unknown, but it is counted once instead of being lost (#22187).
+	m.fillMissedHoursLocked(s.now.Truncate(time.Hour))
 	m.queueDepth = capRing(append(m.queueDepth, s.queueDepth))
 	m.fleetSize = capRing(append(m.fleetSize, s.fleetSize))
 	m.tasksDone = capRing(append(m.tasksDone, hourTasks))
@@ -385,6 +412,32 @@ func (m *metricsStore) rollup(s rollupSample) {
 	appendUserBuckets(m.perUserPR, prDeltas, 0)
 
 	m.persistLocked()
+}
+
+// fillMissedHoursLocked appends zero buckets to every series for each whole
+// hour between the last collected bucket and now that no rollup recorded.
+// Callers hold m.mu.
+func (m *metricsStore) fillMissedHoursLocked(now time.Time) {
+	if m.collectedAt.IsZero() || len(m.tasksDone) == 0 {
+		return
+	}
+	missed := int(now.Sub(m.collectedAt)/time.Hour) - 1
+	if missed <= 0 {
+		return
+	}
+	if missed > metricsRetentionBuckets {
+		missed = metricsRetentionBuckets
+	}
+	zeros := make([]int, missed)
+	m.queueDepth = capRing(append(m.queueDepth, zeros...))
+	m.fleetSize = capRing(append(m.fleetSize, zeros...))
+	m.tasksDone = capRing(append(m.tasksDone, zeros...))
+	for user, ring := range m.perUserDone {
+		m.perUserDone[user] = capRing(append(ring, zeros...))
+	}
+	for user, ring := range m.perUserPR {
+		m.perUserPR[user] = capRing(append(ring, zeros...))
+	}
 }
 
 // cumulativeDeltas diffs this tick's cumulative per-user totals against the
