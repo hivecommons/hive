@@ -291,16 +291,17 @@ func (s *Server) handleFeedbackReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	bundleURL, warning := s.storeFeedbackBundle(r.Context(), req)
-	prefill := feedbackPrefillURL(req, bundleURL)
+	var bundleMarkdown string
+	if bundleURL == "" {
+		bundleMarkdown = buildFeedbackBundleReport(req)
+	}
+	prefill := feedbackPrefillURL(req, bundleURL, bundleMarkdown)
 	via := "prefill"
 	if bundleURL != "" {
 		via = "prefill+bundle"
 	}
 	s.auditFromRequest(r, "feedback_submit", auditDetail("target", req.TargetRepo, "type", req.RequestType, "via", via), "")
-	resp := feedbackReportResponse{OK: true, PrefillURL: prefill, BundleURL: bundleURL, Warning: warning}
-	if bundleURL == "" {
-		resp.BundleMarkdown = buildFeedbackBundleReport(req)
-	}
+	resp := feedbackReportResponse{OK: true, PrefillURL: prefill, BundleURL: bundleURL, Warning: warning, BundleMarkdown: bundleMarkdown}
 	jsonResponse(w, resp)
 }
 
@@ -1066,7 +1067,9 @@ func writeFeedbackDiagnostics(b *strings.Builder, d *feedbackDiagnostics, submit
 // feedbackPrefillURL builds the issues/new URL the browser opens so the user
 // files the issue as themselves. The body is a short summary plus a link to
 // the stored bundle; feedbackbundle caps it so the URL stays browser-safe.
-func feedbackPrefillURL(req feedbackReportRequest, bundleURL string) string {
+// When bundleURL is empty (self-hosted, bundle could not be stored), the full
+// diagnostic bundle markdown is included in the issue body via BundleMarkdown.
+func feedbackPrefillURL(req feedbackReportRequest, bundleURL, bundleMarkdown string) string {
 	base := feedbackPrefillBaseHive
 	target := "Target: Hive"
 	if req.TargetRepo == feedbackTargetDocs {
@@ -1081,13 +1084,14 @@ func feedbackPrefillURL(req feedbackReportRequest, bundleURL string) string {
 		footer += fmt.Sprintf("\nScreenshots: %d, in the diagnostic bundle.", n)
 	}
 	return feedbackbundle.PrefillURL(feedbackbundle.Prefill{
-		Base:        base,
-		Title:       req.Title,
-		OpenedBy:    feedbackPrefillOpenedByLine(req),
-		Description: req.Description,
-		Footer:      footer,
-		BundleURL:   bundleURL,
-		Labels:      feedbackLabels(req),
+		Base:            base,
+		Title:           req.Title,
+		OpenedBy:        feedbackPrefillOpenedByLine(req),
+		Description:     req.Description,
+		Footer:          footer,
+		BundleURL:       bundleURL,
+		BundleMarkdown:  bundleMarkdown,
+		Labels:          feedbackLabels(req),
 	})
 }
 
