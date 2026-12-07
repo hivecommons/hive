@@ -167,21 +167,37 @@ func TestSessionGuidanceNotTypedWithoutAnIdlePrompt(t *testing.T) {
 	}
 }
 
+// sessionCodexLogoReadyPane is Codex 0.174.0 waiting at its input prompt
+// (recorded live; logo cut to four rows). Its braille logo holds spinner
+// frames (⠋ ⠙ ⠸), which read as a running turn and dropped the guidance.
+const sessionCodexLogoReadyPane = "  >_ OpenAI Codex (v0.174.0)\n" +
+	"     ~/repo\n" +
+	"        ⢀⣾⣿⣿⡿⠛⠋⠉⠉⣹⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣄\n" +
+	"        ⣾⣿⣿⠋ ⢀⣤⣶⣿⣿⣿⠿⠋⠁   ⠉⠻⢿⣿⣿⣧\n" +
+	"   ⣰⣿⣿⣿⢿⣿⣿⡇ ⢸⣿⣿⢀⣠⣶⣿⣿⣿⠿⠛⠿⣿⣿⣿⣷⣮⣿⣿⡷\n" +
+	"         ⠉⠙⠛⠛⠛⠛⠿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠿⠋\n" +
+	"────────────────────────────────────────\n" +
+	"› Ask Codex to do anything\n" +
+	"────────────────────────────────────────\n" +
+	"  gpt-5.6 default · ~/repo\n" +
+	"  ← for agents · ? for shortcuts\n"
+
 // The recorded Claude and Codex ready prompts are not bare carets; the startup
 // verdict still gets the guidance delivered on them.
 func TestSessionGuidanceTypedOnVendorReadyPanes(t *testing.T) {
-	for vendor, pane := range map[string]string{
-		"claude": "╭──────────╮\n│ ❯        │\n╰──────────╯\n  ? for shortcuts",
-		"codex":  "› Implement {feature}\n  gpt-5.6 default · /work",
+	for name, c := range map[string]struct{ vendor, pane string }{
+		"claude":     {"claude", "╭──────────╮\n│ ❯        │\n╰──────────╯\n  ? for shortcuts"},
+		"codex":      {"codex", "› Implement {feature}\n  gpt-5.6 default · /work"},
+		"codex logo": {"codex", sessionCodexLogoReadyPane},
 	} {
-		t.Run(vendor, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			e := newSessionTestEnv(t, true)
 			withGuidanceWorkspace(t, e)
-			e.rt.setCapture(pane)
-			if sessionPaneIdle(vendor, pane) {
+			e.rt.setCapture(c.pane)
+			if sessionPaneIdle(c.vendor, c.pane) {
 				t.Fatal("pane is idle by the heuristic; the test covers nothing")
 			}
-			rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]string{"name": "x", "vendor": vendor})
+			rec := e.do(t, callerRW, "POST", "/api/sessions", map[string]string{"name": "x", "vendor": c.vendor})
 			if rec.Code != http.StatusAccepted {
 				t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
 			}
