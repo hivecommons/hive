@@ -173,10 +173,63 @@ the page loads nothing for it.
 | `ask.limits.person_per_minute`, `ask.limits.person_per_hour` | `HIVE_ASK_LIMIT_PERSON_PER_MINUTE`, `HIVE_ASK_LIMIT_PERSON_PER_HOUR` | 3, 20 | Per person, with one question in flight. |
 | `ask.limits.global_per_minute`, `ask.limits.in_flight`, `ask.limits.daily` | `HIVE_ASK_LIMIT_GLOBAL_PER_MINUTE`, `HIVE_ASK_LIMIT_IN_FLIGHT`, `HIVE_ASK_LIMIT_DAILY` | 4, 2, 500 | Process-wide. The per-minute cap is a fifth of Kapa.ai's 20 per minute per-team limit and is never allowed above half of it. |
 | `ask.limits.hive_per_hour` | `HIVE_ASK_LIMIT_HIVE_PER_HOUR` | 60 | Read by the hub: relayed questions per hive per hour. |
+| `ask.discord.enabled` | `HIVE_ASK_DISCORD_ENABLED` | off | The Discord front-end ([Ask on Discord](#ask-on-discord)). Needs Ask itself on too. |
+| `ask.discord.channel_ids` | `HIVE_ASK_DISCORD_CHANNEL_IDS` (comma list) | unset | The watched text or forum channels, by id. Required. |
+| `ask.discord.bot_token_file` | `HIVE_ASK_DISCORD_BOT_TOKEN_FILE` | `/data/secrets/ask_discord_bot_token` | The bot token, under `/secrets` or `/data/secrets`. Read through the keystore; never logged. |
+| `ask.discord.escalation_channel_id` | `HIVE_ASK_DISCORD_ESCALATION_CHANNEL_ID` | unset | Where a link to an unanswered question is posted. Unset: the 🙋 reaction only. |
+| `ask.discord.channel_per_hour` | `HIVE_ASK_DISCORD_CHANNEL_PER_HOUR` | 30 | Questions per watched channel per hour, its threads included. |
 
 If `ask.enabled` is on but a value is missing or the key file is unreadable,
 Ask stays off, Settings shows the reason, and one warning line is logged that
 names no value.
+
+## Ask on Discord
+
+The hive can answer questions in a community Discord channel through the
+same Ask path as the panel (#22099): direct mode with this hive's own key,
+or the hub relay in hub mode. It runs inside the hive process, so it shares
+the panel's limits, breaker, daily budget and audit log. It is off by
+default.
+
+- **Trigger.** A person mentions the bot in a watched channel, or in a thread
+  or forum post under one: `@Ask Hive how do I pause an agent?`. Replying to
+  one of its answers mentions it too and continues that conversation, for the
+  person who asked only. Nothing else is read: the bot asks Discord for no
+  privileged intent, and without the Message Content intent Discord sends the
+  text of a message only when it mentions the bot.
+- **Consent.** The bot posts and pins a notice in each watched text channel
+  saying what is sent to Kapa.ai and that answers are AI generated. Mentioning
+  the bot under that notice is the consent the panel asks for with its dialog.
+  A forum channel takes no plain messages: copy the notice (the bot's reply to
+  a bare mention) into the forum's guidelines.
+- **What is sent.** The question text only, with mentions removed. A message
+  that looks like a token, password or key is refused before anything leaves
+  the hive; the reply asks the person to delete it. The person is counted
+  under a hash of their Discord id; the id, name and server are not sent.
+- **Answers.** A reply to the question with the answer, its cited sources and
+  the AI label. With no cited answer the bot says so, adds 🙋 to the question
+  and, if `escalation_channel_id` is set, posts a link to it there for the
+  maintainers (the link, not the text).
+- **Limits.** The panel's per-person limits apply per Discord account, and
+  `channel_per_hour` caps each watched channel.
+
+To set it up:
+
+1. Create a bot in the Discord developer portal. Leave every privileged
+   intent off. Invite it with the `bot` scope and View Channel, Send Messages,
+   Send Messages in Threads, Read Message History, Add Reactions and Pin
+   Messages (or Manage Messages) in the watched channels, and Send Messages
+   in the escalation channel.
+2. Put the token in a file under `/data/secrets` (or mount a Secret under
+   `/secrets`), for example `/data/secrets/ask_discord_bot_token`. A
+   plaintext file under `/data/secrets` is sealed by the keystore on first
+   read.
+3. Set `ask.discord.enabled: true` and `ask.discord.channel_ids` (turn on
+   Developer Mode in Discord, then Copy Channel ID). Ask must be on.
+
+The hive checks the settings every 30 seconds, so changes need no restart;
+turning it off closes the Discord connection. If it stays off, one log line
+names the reason without any value.
 
 ## Failure and fallback
 

@@ -1,0 +1,150 @@
+package discord
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// fakeGateway says hello, checks identify, sends one dispatch, then closes
+// with closeCode.
+func fakeGateway(t *testing.T, closeCode int, identified chan<- map[string]any) {
+	t.Helper()
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.WriteJSON(map[string]any{"op": gatewayOpHello, "d": map[string]any{"heartbeat_interval": 60000}})
+		var id struct {
+			Op int            `json:"op"`
+			D  map[string]any `json:"d"`
+		}
+		if conn.ReadJSON(&id) != nil || id.Op != gatewayOpIdentify {
+			return
+		}
+		identified <- id.D
+		_ = conn.WriteJSON(map[string]any{"op": gatewayOpDispatch, "s": 1, "t": "MESSAGE_CREATE", "d": map[string]any{"id": "m1"}})
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(closeCode, ""))
+		time.Sleep(100 * time.Millisecond)
+	}))
+	t.Cleanup(srv.Close)
+	prev := gatewayURL
+	gatewayURL = "ws" + strings.TrimPrefix(srv.URL, "http")
+	t.Cleanup(func() { gatewayURL = prev })
+}
+
+func TestRunGatewayIdentifiesDispatchesAndStopsOnFatalClose(t *testing.T) {
+	identified := make(chan map[string]any, 4)
+	fakeGateway(t, 4004, identified)
+	events := make(chan GatewayEvent, 4)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := RunGateway(ctx, "tok", IntentGuilds|IntentGuildMessages, func(ev GatewayEvent) { events <- ev }, discardLogger())
+	var fatal *GatewayFatalError
+	if !errors.As(err, &fatal) || fatal.Code != 4004 {
+		t.Fatalf("want fatal 4004, got %v", err)
+	}
+	d := <-identified
+	if d["token"] != "tok" || d["intents"] != float64(IntentGuilds|IntentGuildMessages) {
+		t.Fatalf("identify %v", d)
+	}
+	ev := <-events
+	var m struct{ ID string }
+	if ev.Type != "MESSAGE_CREATE" || json.Unmarshal(ev.Data, &m) != nil || m.ID != "m1" {
+		t.Fatalf("event %+v", ev)
+	}
+}
+
+func TestRunGatewayReturnsNilWhenCancelled(t *testing.T) {
+	identified := make(chan map[string]any, 8)
+	fakeGateway(t, websocket.CloseGoingAway, identified)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- RunGateway(ctx, "tok", IntentGuilds, func(GatewayEvent) {}, discardLogger()) }()
+	<-identified
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("cancelled gateway returned %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("gateway did not stop on cancel")
+	}
+}
+
+func TestAskRESTCalls(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		got    []string
+		bodies []map[string]any
+	)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		got = append(got, r.Method+" "+r.URL.EscapedPath())
+		bodies = append(bodies, body)
+		mu.Unlock()
+		switch {
+		case r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"id":"answer"}`))
+		case strings.HasSuffix(r.URL.Path, "/channels/thread1"):
+			_, _ = w.Write([]byte(`{"id":"thread1","type":11,"parent_id":"forum1","guild_id":"g"}`))
+		case r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"id":"text1","type":0}`))
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer ts.Close()
+	b := newTestBot(ts, "")
+
+	if id, err := b.ReplyTo("c1", "m1", "hello"); err != nil || id != "answer" {
+		t.Fatalf("reply: %q %v", id, err)
+	}
+	mu.Lock()
+	first := bodies[0]
+	mu.Unlock()
+	ref, _ := first["message_reference"].(map[string]any)
+	am, _ := first["allowed_mentions"].(map[string]any)
+	if ref["message_id"] != "m1" || am["replied_user"] != true || len(am["parse"].([]any)) != 0 {
+		t.Fatalf("reply body %v", first)
+	}
+	if err := b.AddReaction("c1", "m1", "🙋"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.PinMessage("c1", "m2"); err != nil {
+		t.Fatal(err)
+	}
+	if root, err := b.ChannelRoot("thread1"); err != nil || root != "forum1" {
+		t.Fatalf("thread root %q %v", root, err)
+	}
+	if root, err := b.ChannelRoot("text1"); err != nil || root != "text1" {
+		t.Fatalf("text root %q %v", root, err)
+	}
+	mu.Lock()
+	calls := strings.Join(got, "\n")
+	mu.Unlock()
+	want := []string{
+		"POST /api/v10/channels/c1/messages",
+		"PUT /api/v10/channels/c1/messages/m1/reactions/%F0%9F%99%8B/@me",
+		"PUT /api/v10/channels/c1/pins/m2",
+		"GET /api/v10/channels/thread1",
+		"GET /api/v10/channels/text1",
+	}
+	if calls != strings.Join(want, "\n") {
+		t.Fatalf("calls:\n%s", calls)
+	}
+}

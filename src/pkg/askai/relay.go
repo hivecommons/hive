@@ -125,7 +125,7 @@ func (a *RelayAsker) ask(ctx context.Context, req Request, start time.Time) Resu
 	if outcome == OutcomeInvalidQuestion {
 		return a.result(OutcomeInvalidQuestion, msgInvalid)
 	}
-	if a.consent == nil || !a.consent.Has(req.Person) {
+	if !req.TriggerConsent && (a.consent == nil || !a.consent.Has(req.Person)) {
 		return a.result(OutcomeNotConsented, msgNotConsented)
 	}
 	if outcome == OutcomeRefusedSecretShape {

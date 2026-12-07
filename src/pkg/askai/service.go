@@ -87,6 +87,11 @@ type Request struct {
 	// HiveHourlyCap lowers the hourly cap for HiveID when positive. Only the
 	// hub sets it (registered self-hosted hives); never read from a body.
 	HiveHourlyCap int `json:"-"`
+	// TriggerConsent is set only by a server-side front-end whose own
+	// explicit trigger stands in for the panel's consent dialog (the Discord
+	// front-end: a person mentions the bot under a pinned notice). It is
+	// never read from a body; the dashboard clears it.
+	TriggerConsent bool `json:"-"`
 }
 
 // Result is what the page receives. Answer is plain text; Sources passed the
@@ -212,7 +217,7 @@ func (s *Service) ask(ctx context.Context, req Request, checkConsent bool) Resul
 	if outcome == OutcomeInvalidQuestion {
 		return s.finish(req, s.result(OutcomeInvalidQuestion, msgInvalid), questionLen, start)
 	}
-	if checkConsent && (s.opts.Consent == nil || !s.opts.Consent.Has(req.Person)) {
+	if checkConsent && !req.TriggerConsent && (s.opts.Consent == nil || !s.opts.Consent.Has(req.Person)) {
 		return s.finish(req, s.result(OutcomeNotConsented, msgNotConsented), questionLen, start)
 	}
 	if outcome == OutcomeRefusedSecretShape {
