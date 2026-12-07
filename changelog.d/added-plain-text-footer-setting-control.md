@@ -1,1 +1,0 @@
-- Settings > General now has a Plain-text agent footer toggle for `project.plain_text_agent_footer`, saved through the general-advanced settings endpoint and reported by `GET /api/config`, so a hub-hosted hive can turn off the emoji in agent footers without editing hive.yaml (#21974).
