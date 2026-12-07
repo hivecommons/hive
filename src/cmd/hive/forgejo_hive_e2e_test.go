@@ -560,6 +560,12 @@ type fjHiveKickTool struct {
 // not a command an agent runs.
 var fjHiveKickCommands = regexp.MustCompile("`(hive-[a-z-]+ [^`]+)`")
 
+// fjHiveKickUnserved lists commands the Forgejo kick names only to say they
+// are not served on a forge-only hive, so they need no live row.
+var fjHiveKickUnserved = map[string]bool{
+	"hive-review --resolve-thread": true,
+}
+
 // fjHiveUnsupported reports an answer that says the tool is not served.
 func fjHiveUnsupported(msg string) bool {
 	m := strings.ToLower(msg)
@@ -874,7 +880,7 @@ func (l *fjHiveLane) kickToolsLive(t *testing.T) {
 		}
 	}
 	for _, m := range fjHiveKickCommands.FindAllStringSubmatch(kick, -1) {
-		if !rows[m[1]] {
+		if !rows[m[1]] && !fjHiveKickUnserved[m[1]] {
 			t.Errorf("the Forgejo kick names `%s`, which has no live row here; add one that drives it on the running relay", m[1])
 		}
 	}
@@ -1018,6 +1024,12 @@ func (l *fjHiveLane) pushRelay(t *testing.T) {
 	})
 
 	t.Run("default branch", func(t *testing.T) {
+		// kick-tools-live merges a pull request, so main on Forgejo may have
+		// moved past the seeded sha: compare against where it is now.
+		before, code := l.forgeBranch(t, "main")
+		if code != http.StatusOK {
+			t.Fatalf("reading main on Forgejo before the push: HTTP %d", code)
+		}
 		l.commitOnBranch(t, "main", "", true)
 		// Put the checkout's main back where Forgejo has it, whatever the
 		// relay did.
@@ -1026,8 +1038,8 @@ func (l *fjHiveLane) pushRelay(t *testing.T) {
 		if out.OK || out.Settled != ".rejected" || !strings.Contains(out.Error, "default branch") {
 			t.Errorf("push of the default branch: ok=%v settled=%q error=%s, want rejected as the default branch", out.OK, out.Settled, out.Error)
 		}
-		if got, code := l.forgeBranch(t, "main"); code != http.StatusOK || got != l.mainSHA {
-			t.Errorf("Forgejo has main at %q (HTTP %d) after a refused push, want it unchanged at %s", got, code, l.mainSHA)
+		if got, code := l.forgeBranch(t, "main"); code != http.StatusOK || got != before {
+			t.Errorf("Forgejo has main at %q (HTTP %d) after a refused push, want it unchanged at %s", got, code, before)
 		}
 	})
 }
