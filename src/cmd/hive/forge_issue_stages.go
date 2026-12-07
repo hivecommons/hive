@@ -89,14 +89,14 @@ func (l *forgeStageIO) AddLabels(ctx context.Context, owner, repo string, number
 	if l.Labeler == nil {
 		return fmt.Errorf("forge issue stages: write before read on %s", l.ref)
 	}
-	return l.gated(l.Labeler.AddLabels(ctx, owner, repo, number, labels))
+	return l.gated(l.Labeler.AddLabels(ctx, owner, repo, number, labels)) // writeback:gated — OpenIssueLabeler consults the gate after the fresh read
 }
 
 func (l *forgeStageIO) RemoveLabel(ctx context.Context, owner, repo string, number int, label string) error {
 	if l.Labeler == nil {
 		return fmt.Errorf("forge issue stages: write before read on %s", l.ref)
 	}
-	return l.gated(l.Labeler.RemoveLabel(ctx, owner, repo, number, label))
+	return l.gated(l.Labeler.RemoveLabel(ctx, owner, repo, number, label)) // writeback:gated — OpenIssueLabeler consults the gate after the fresh read
 }
 
 func (l *forgeStageIO) gated(err error) error {
