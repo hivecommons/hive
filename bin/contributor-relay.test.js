@@ -7452,7 +7452,9 @@ test('#7760: an advisor configured but disabled is not reported, and the sidecar
   const fx = makeOmpFixture({
     config: OMP_CONFIG_WITH_ADVISOR.replace('enabled: true', 'enabled: false'),
     session: [OMP_MODEL_CHANGE],
-    advisor: [OMP_ADVISOR_TURN],
+    // #21975: a sidecar with no advisor answer in it; an answer would be
+    // evidence of use and outrank the staged switch.
+    advisor: [{ type: 'message', message: { role: 'user', content: 'review this' } }],
   });
   const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
   try {
@@ -7464,6 +7466,99 @@ test('#7760: an advisor configured but disabled is not reported, and the sidecar
     const sel = relay.detectOmpSelection();
     assert.strictEqual(sel.model, 'openai-codex/gpt-5.6-terra', 'the primary comes from the session, not the newer sidecar');
     assert.strictEqual(sel.advisorModel, '', 'advisor.enabled: false means no advisor reviewed this work');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// hivecommons/hive#21975: the staged launch config said `advisor.enabled:
+// false`, the advisor was then turned on mid-task, and the session's own
+// __advisor.jsonl recorded Luna's answers in the shape current omp writes:
+// provider and model nested under `message`.
+const OMP_CONFIG_PREWALK_ADVISOR_OFF = OMP_CONFIG_PREWALK.replace('advisor:\n  enabled: true', 'advisor:\n  enabled: false');
+const OMP_LIVE_ADVISOR_TURNS = [
+  { type: 'session', version: 3, id: 'adv1', timestamp: '2026-12-07T11:42:00.000Z' },
+  { type: 'message', id: 'u1', timestamp: '2026-12-07T11:42:00.100Z', message: { role: 'user', content: [{ type: 'text', text: 'review' }] } },
+  { type: 'message', id: 'a1', timestamp: '2026-12-07T11:42:17.160Z', message: { role: 'assistant', provider: 'openai-codex', model: 'gpt-6-luna', stopReason: 'toolUse', content: [] } },
+  { type: 'message', id: 'a2', timestamp: '2026-12-07T11:58:46.670Z', message: { role: 'assistant', provider: 'openai-codex', model: 'gpt-6-luna', stopReason: 'stop', content: [] } },
+];
+
+// ageOmpConfig backdates config.yml so the sidecar's turns come after it, as
+// they do for a config staged at launch.
+function ageOmpConfig(fx, ms = 60000) {
+  const then = new Date(Date.now() - ms);
+  fs.utimesSync(path.join(fx.agentDir, 'config.yml'), then, then);
+}
+
+test('#21975: advisor turns in the live session outrank a staged advisor.enabled false', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK_ADVISOR_OFF, session: OMP_PREWALK_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    ageOmpConfig(fx);
+    relay.refreshDetectedModel();
+    assert.strictEqual(relay.progressModelFields().advisor_state, 'disabled', 'before any advisor turn the staged off stands');
+    assert.strictEqual(relay.progressModelFields().advisor_model, undefined);
+
+    // The advisor is turned on during the task and answers.
+    const sidecarDir = fx.sessionFile.slice(0, -'.jsonl'.length);
+    fs.mkdirSync(sidecarDir, { recursive: true });
+    fs.writeFileSync(path.join(sidecarDir, '__advisor.jsonl'), OMP_LIVE_ADVISOR_TURNS.map(t => JSON.stringify(t)).join('\n') + '\n');
+
+    relay.refreshDetectedModel();
+    const progress = relay.progressModelFields();
+    assert.strictEqual(progress.advisor_model, 'openai-codex/gpt-6-luna', 'provider and model are read from message.*');
+    assert.strictEqual(progress.advisor_reasoning_effort, 'max', 'the configured advisor effort, since it names the same model');
+    assert.strictEqual(progress.advisor_state, 'enabled', 'the staged off no longer stands once the advisor answered');
+    assert.strictEqual(progress.prewalk_planner_model, 'openai-codex/gpt-6-luna', 'the planner is reported separately, though it is also Luna');
+    assert.strictEqual(progress.prewalk_planner_reasoning_effort, 'max');
+    assert.strictEqual(progress.prewalk_executor_model, 'ollama/qwen3.6-35b-a3b-text:64k', 'the executor is unchanged');
+    assert.strictEqual(progress.prewalk_executor_reasoning_effort, 'low');
+    assert.strictEqual(progress.model, 'ollama/qwen3.6-35b-a3b-text:64k');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21975: a legacy top-level sidecar record still counts as advisor use', () => {
+  const fx = makeOmpFixture({
+    config: OMP_CONFIG_WITH_ADVISOR.replace('enabled: true', 'enabled: false'),
+    session: [OMP_MODEL_CHANGE],
+    advisor: [OMP_ADVISOR_TURN],
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    ageOmpConfig(fx);
+    const sel = relay.detectOmpSelection();
+    assert.strictEqual(sel.advisorModel, 'anthropic/claude-opus-5');
+    assert.strictEqual(sel.advisorEffort, 'high');
+    relay.refreshDetectedModel();
+    assert.strictEqual(relay.progressModelFields().advisor_state, 'enabled');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21975: a configured advisor that never answered is not reported as used', () => {
+  const fx = makeOmpFixture({
+    config: OMP_CONFIG_PREWALK_ADVISOR_OFF,
+    session: OMP_PREWALK_SESSION,
+    advisor: OMP_LIVE_ADVISOR_TURNS.slice(0, 2),
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    ageOmpConfig(fx);
+    relay.refreshDetectedModel();
+    const progress = relay.progressModelFields();
+    assert.strictEqual(progress.advisor_model, undefined, 'a sidecar with no assistant turn is not evidence of use');
+    assert.strictEqual(progress.advisor_state, 'disabled');
+    assert.strictEqual(progress.prewalk_planner_model, 'openai-codex/gpt-6-luna');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#21975: an advisor turned off after it answered keeps attribution but is not claimed on', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK_ADVISOR_OFF, session: OMP_PREWALK_SESSION, advisor: OMP_LIVE_ADVISOR_TURNS });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    const earlier = new Date(Date.now() - 60000);
+    fs.utimesSync(fx.advisorFile, earlier, earlier);
+    relay.refreshDetectedModel();
+    const progress = relay.progressModelFields();
+    assert.strictEqual(progress.advisor_model, 'openai-codex/gpt-6-luna', 'used earlier in this run: still attributed');
+    assert.strictEqual(progress.advisor_state, undefined, 'off now: neither claimed enabled nor reported as never used');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
