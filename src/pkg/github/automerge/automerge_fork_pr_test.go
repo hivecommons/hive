@@ -6,6 +6,8 @@ package automerge
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -337,5 +339,42 @@ func TestMaybeRehomeForkPRSkipsContentFailure(t *testing.T) {
 	}
 	if len(fx.refsCreated) != 0 || len(fx.prsCreated) != 0 || fx.closed != 0 {
 		t.Fatalf("actions happened on a content failure: refs=%v prs=%v closed=%d", fx.refsCreated, fx.prsCreated, fx.closed)
+	}
+}
+
+// TestSweepForkPRAutomationContinuesPastListFailure pins hivecommons/hive#22228:
+// one repository whose open-PR listing fails (a timeout in production) must
+// not stop the pass from reaching the repositories after it, and the error
+// must still be returned for the caller's warning and classification.
+func TestSweepForkPRAutomationContinuesPastListFailure(t *testing.T) {
+	fx := validContributorFixture()
+	fx.headRepo = "karibhou/widget"
+	inner := newContributorLaneAPI(t, &fx)
+	defer inner.Close()
+	brokenLists := 0
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/broken/pulls" {
+			brokenLists++
+			http.Error(w, "list error", http.StatusInternalServerError)
+			return
+		}
+		inner.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer api.Close()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	opts := Options{ForkPRAutomation: func() ForkPRAutomationPolicy {
+		return ForkPRAutomationPolicy{OKToTestEnabled: true, OKToTestMinAge: 5 * time.Minute}
+	}}
+	engine := newContributorLaneEngineRepos(api.URL, []string{"broken", "widget"}, ContributorLanePolicy{}, clock, opts)
+
+	result, err := engine.SweepForkPRAutomation(context.Background(), nil)
+	if err == nil {
+		t.Fatalf("err = nil, want the broken repo's listing error returned")
+	}
+	if brokenLists == 0 {
+		t.Fatalf("broken repo was never listed; the test does not exercise the failure")
+	}
+	if result.Seen != 1 {
+		t.Fatalf("result = %+v, want acme/widget's fork PR seen after acme/broken failed", result)
 	}
 }
