@@ -197,6 +197,17 @@ class NativeQueueWorkflows(unittest.TestCase):
         for file in ("changelog-fragment-guard.yml", "notice-autofix.yml", "cli-pin-bump.yml"):
             self.assertNotIn("pr-verifier.yml", (ROOT / ".github/workflows" / file).read_text(), file)
 
+    def test_notice_autofix_installs_gh_before_using_it(self):
+        # The self-hosted runner pool has no gh; the re-run step failed with
+        # exit 127 after every successful push (#21954).
+        steps = workflow("notice-autofix.yml")["jobs"]["regenerate-notice"]["steps"]
+        names = [s.get("name") for s in steps]
+        ensure = names.index("Ensure gh CLI is available")
+        for i, step in enumerate(steps):
+            if re.search(r"(^|\s)gh ", str(step.get("run", ""))):
+                self.assertGreater(i, ensure, step.get("name"))
+        self.assertIn("sha256sum -c", steps[ensure]["run"])
+
     def test_native_queue_gate_reads_the_hive_status_creator(self):
         # With the workflow gone, the hive App's `verify PR contents` status is
         # the only evidence for that context; the gate trusts it only from the
