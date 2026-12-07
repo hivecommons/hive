@@ -1,0 +1,1 @@
+- The pi model picker's Kiro fallback list now offers `claude-opus-5-5`, `claude-haiku-5-5`, `amazon-ergo` and `auto` alongside the existing ids; it stays marked as a fallback.
