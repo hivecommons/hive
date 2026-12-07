@@ -515,6 +515,17 @@ func (m *Manager) recordDeliveredKickLocked(agent *AgentProcess, message, trigge
 	m.notifyKickObserver(agent.Name, KickObserverEventDelivered, trigger)
 }
 
+// startupKickDropPaneTailLines bounds the pane excerpt logged when a startup
+// kick is dropped because the CLI never became ready.
+const startupKickDropPaneTailLines = 15
+
+// startupKickDropPaneTailRunes caps that excerpt from its end. The slog feed
+// keeps only the first 4096 bytes of a report's diagnostics and pane_tail is
+// the last attr, so a wide TUI pane (box-drawing runes are 3 bytes) would
+// otherwise lose its newest lines, where the error usually is. 1000 runes is
+// at most ~3000 bytes for such panes, leaving room for the other attrs.
+const startupKickDropPaneTailRunes = 1000
+
 // deliverStartupKick delivers a bootstrap prompt to a freshly launched agent
 // once its CLI is actually ready for input, mirroring SendKick's readiness
 // chain (CLI marker visible, input prompt shown, not parked on a consent
@@ -529,8 +540,14 @@ func (m *Manager) recordDeliveredKickLocked(agent *AgentProcess, message, trigge
 // stop drop is expected and logged at Info so it is not self-reported.
 func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int) {
 	if !m.waitForCLIReadyForAgent(agent) {
+		// Unlike the input-prompt wait, the CLI-ready wait dumps no pane, so
+		// without this excerpt the agent_pane_timeout self-report carried only
+		// name/session/trigger and could not say why the CLI never started
+		// (#22178). The slog feed scrubs and bounds it before storage.
 		m.logger.Warn("startup kick dropped: CLI never became ready",
-			"name", agent.Name, "session", agent.tmuxSession, "trigger", "startup")
+			"name", agent.Name, "session", agent.tmuxSession, "trigger", "startup",
+			"backend", effectiveBackend(agent),
+			"pane_tail", truncateTail(paneTail(m.captureTmuxPaneForAgent(agent), startupKickDropPaneTailLines), startupKickDropPaneTailRunes))
 		m.clearStartupKickInFlight(agent, gen)
 		return
 	}
