@@ -1520,11 +1520,12 @@ func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, 
 	//
 	// It touches ONLY the feed. The #2356 duplicate-PR guarantee is untouched and is
 	// not this function's to weaken: the release cooldown is still booked eagerly by
-	// the disconnect defer, and is withdrawn only by the lease-bound resume in
-	// task_progress via clearReleaseCooldown (#5322) — which withdraws it because the
-	// original owner has re-entered activeIssues, the stronger guard the cooldown was
-	// standing in for. No window is ever open in which the issue is both out of
-	// activeIssues and out of cooldown.
+	// the disconnect defer, and is withdrawn only once the original owner has
+	// re-entered activeIssues, the stronger guard the cooldown was standing in for:
+	// by the lease-bound resume in task_progress via clearReleaseCooldown (#5322), or
+	// by the defer itself when that resume landed while it was booking (#22208). No
+	// window is ever open in which the issue is both out of activeIssues and out of
+	// cooldown.
 	if action == "joined" {
 		h.absorbReconnectFlapLocked(username)
 	}
@@ -2681,6 +2682,13 @@ type wsSession struct {
 	pendingReleased bool
 }
 
+// disconnectBeforeReleaseHedge, when set, runs in releaseOnDisconnect after the
+// #5322 re-adoption check has decided to release a task and before the #2356
+// hedge is booked. A test seam: it places "the relay resumes" exactly in the
+// window the check and the booking used to race over (#22208). Never set in
+// production.
+var disconnectBeforeReleaseHedge atomic.Pointer[func(*WSTaskAssign)]
+
 // releaseOnDisconnect is the teardown phase of HandleWS: it runs exactly once
 // when the read loop exits, releases any task this socket still holds (unless a
 // live reconnect has already re-adopted it, #5322), records the abandonment, and
@@ -2791,19 +2799,45 @@ func (s *wsSession) releaseOnDisconnect() {
 			// byte, so nothing changes there; a synthetic pr-review task has
 			// no identity and is skipped by the helper, which is what the old
 			// Number > 0 guard was for.
-			h.bookReleaseCooldownKey(abandonedTask.identityKey())
-			// #7838: the VISIBLE booking — the activity row and the run-log
-			// row — waits out a grace window first. The #5322 check above is
-			// zero-width for a 1006: the hub processes the dead socket the
-			// instant its read fails, while the relay does not even start
-			// redialing for BASE_RECONNECT_DELAY_MS, so on a real blip the
-			// release always won the race and every blip wrote an
-			// `abandoned_disconnect` row for a task that resumed one second
-			// later. The cooldown above is booked NOW regardless — it is the
-			// #2356 double-assign hedge and must cover the window — but the
-			// ledger waits: if a live connection re-adopts the task, or the
-			// task finishes, before the deadline, nothing is written.
-			h.bookAbandonmentAfterGrace(s.contributor, abandonedTask, abandonedTaskAt)
+			key := abandonedTask.identityKey()
+			if hook := disconnectBeforeReleaseHedge.Load(); hook != nil {
+				(*hook)(abandonedTask)
+			}
+			h.bookReleaseCooldownKey(key)
+			// hivecommons/hive#22208: the #5322 check above and the booking are
+			// not atomic against a resume, which adopts the task and THEN
+			// withdraws the hedge. A resume landing between the two found no
+			// hedge to withdraw, and the booking then stamped an issue a live
+			// connection was working. So look again now the hedge is in place:
+			// both the booking and the resume's withdrawal take completedMu,
+			// and whichever runs second sees the other — the resume deletes
+			// this booking, or this check sees the adoption that preceded the
+			// withdrawal and withdraws the hedge itself. The task was
+			// re-adopted, so nothing is released and the visible booking below
+			// is skipped as the check above skips it.
+			if h.taskReadoptedByLiveConnection(s.contributor, abandonedTask) {
+				h.clearReleaseCooldownKey(key)
+				h.logger.Info("[contribute-ws] disconnect release withdrawn: task re-adopted on a live connection while the release was being booked",
+					"id", s.connID,
+					"username", s.contributor.profile.GitHubUsername,
+					"task", abandonedTask.TaskID,
+					"repo", abandonedTask.Repo,
+					"number", abandonedTask.Number,
+				)
+			} else {
+				// #7838: the VISIBLE booking — the activity row and the run-log
+				// row — waits out a grace window first. The #5322 check above is
+				// zero-width for a 1006: the hub processes the dead socket the
+				// instant its read fails, while the relay does not even start
+				// redialing for BASE_RECONNECT_DELAY_MS, so on a real blip the
+				// release always won the race and every blip wrote an
+				// `abandoned_disconnect` row for a task that resumed one second
+				// later. The cooldown above is booked NOW regardless — it is the
+				// #2356 double-assign hedge and must cover the window — but the
+				// ledger waits: if a live connection re-adopts the task, or the
+				// task finishes, before the deadline, nothing is written.
+				h.bookAbandonmentAfterGrace(s.contributor, abandonedTask, abandonedTaskAt)
+			}
 		}
 		h.logger.Info("[contribute-ws] disconnected", "id", s.connID, "username", s.contributor.profile.GitHubUsername)
 		s.contributor.mu.Lock()
