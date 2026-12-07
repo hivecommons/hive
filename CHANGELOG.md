@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.466.9)
+
+### Fixed
+
+- The self-satisfy merge gate now skips a PR carrying the sentinel alert label instead of attempting the `lgtm`/`approved` write every pass, and treats a sentinel refusal from the label gate as an expected skip logged at debug, so "self-satisfy merge gate could not apply labels" no longer self-reports as `unclassified_error_repeated` ([#21964](https://github.com/hivecommons/hive/issues/21964)).
+
 ## 2026-12-07 (v5.466.8)
 
 ### Fixed
