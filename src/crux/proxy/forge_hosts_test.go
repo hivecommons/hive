@@ -164,3 +164,57 @@ func TestForgeHostHardDeniesApply(t *testing.T) {
 		}
 	}
 }
+
+// A configured GitLab or Gitea host is proxy-enforced like a Forgejo one
+// (hivecommons/hive#22087): the proxy inspects it, the per-forge hard denies
+// (GitLab MR create/merge, Gitea PR create/merge) hold for EVERY mode, and
+// the mode rules gate GitLab writes by tier.
+func TestGitLabGiteaForgeHostsEnforced(t *testing.T) {
+	const gitlabHost = "gitlab.example.test"
+	const giteaHost = "gitea.example.test"
+	withForgeHosts(t, gitlabHost, giteaHost)
+	for _, h := range []string{gitlabHost, giteaHost} {
+		if !IsForgeHost(h) || !NeedsInspection(h) || !NeedsMITM(h) {
+			t.Fatalf("%s is not inspected", h)
+		}
+		if IsGitHubHost(h) || injectsGitHubAuthForHost(h) {
+			t.Fatalf("%s is treated as GitHub for credential injection", h)
+		}
+	}
+	p := injectionTestProxy(nil)
+	// Hard denies: MR/PR create and merge never reach the forge, at any mode.
+	for _, tc := range []struct {
+		host string
+		line string
+	}{
+		{gitlabHost, "POST /api/v4/projects/team%2Fapp/merge_requests"},
+		{gitlabHost, "PUT /api/v4/projects/team%2Fapp/merge_requests/7/merge"},
+		{gitlabHost, "POST /api/v4/projects/team%2Fapp/merge_requests/7/merge"},
+		{giteaHost, "POST /api/v1/repos/team/app/pulls"},
+		{giteaHost, "POST /api/v1/repos/team/app/pulls/3/merge"},
+	} {
+		status, raw := relayForgeRequest(t, p, tc.host, agent.ModeIssuesPRsMerge,
+			tc.line+" HTTP/1.1\r\nHost: "+tc.host+"\r\nContent-Length: 2\r\n\r\n{}")
+		if status != http.StatusForbidden {
+			t.Fatalf("%s %s = %d, want 403", tc.host, tc.line, status)
+		}
+		if raw != "" {
+			t.Fatalf("%s %s reached the forge:\n%s", tc.host, tc.line, raw)
+		}
+	}
+	// Mode rules: an advisory-tier agent's GitLab issue comment is blocked,
+	// an issues-tier agent's is forwarded.
+	status, _ := relayForgeRequest(t, p, gitlabHost, agent.ModeAdvisory,
+		"POST /api/v4/projects/team%2Fapp/issues/7/notes HTTP/1.1\r\nHost: "+gitlabHost+"\r\nContent-Length: 2\r\n\r\n{}")
+	if status != http.StatusForbidden {
+		t.Fatalf("advisory note on the gitlab host = %d, want 403", status)
+	}
+	status, raw := relayForgeRequest(t, p, gitlabHost, agent.ModeIssuesOnly,
+		"POST /api/v4/projects/team%2Fapp/issues/7/notes HTTP/1.1\r\nHost: "+gitlabHost+"\r\nContent-Length: 2\r\n\r\n{}")
+	if status != http.StatusOK {
+		t.Fatalf("issues-tier note on the gitlab host = %d, want it forwarded", status)
+	}
+	if !strings.Contains(raw, "POST /api/v4/projects/team%2Fapp/issues/7/notes") {
+		t.Fatalf("the forwarded request changed shape:\n%s", raw)
+	}
+}

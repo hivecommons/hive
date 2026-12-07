@@ -239,3 +239,69 @@ func TestForgejoServedKeyListBootstrap(t *testing.T) {
 		t.Fatalf("unexpected partial configuration warning: %s", logs.String())
 	}
 }
+
+// A GitLab or Gitea host in config is registered with the proxy at boot, so
+// its traffic is MITM'd and mode-enforced instead of tunneled opaquely
+// (hivecommons/hive#22087). Clone and push stay unimplemented for those
+// forges; only the host registration changes.
+func TestWireForgeRemotesRegistersGitLabGiteaHosts(t *testing.T) {
+	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
+	b := &boot{cfg: &config.Config{}}
+	b.cfg.Project.Org = "team"
+	b.cfg.Project.Repos = []string{"app"}
+	b.cfg.Project.RepoPolicies = []config.RepoPolicy{
+		{Repo: "gl", Forge: config.ForgeGitLab, ForgeURL: "https://gitlab.example.com"},
+		{Repo: "gt", Forge: config.ForgeGitea, ForgeURL: "https://gitea.example.com"},
+	}
+	b.wireForgeRemotes()
+	for _, h := range []string{"gitlab.example.com", "gitea.example.com"} {
+		if !proxy.IsForgeHost(h) || !proxy.NeedsInspection(h) {
+			t.Fatalf("%s is not proxy-enforced after boot", h)
+		}
+	}
+	if proxy.IsForgeHost("github.com") || proxy.IsForgeHost("example.com") {
+		t.Fatal("an unconfigured host was registered as a forge host")
+	}
+}
+
+// A project.forge: gitlab hive with no gitlab.gitlab_url still registers
+// gitlab.com, because the GitLab block defaults there and the hive's repos
+// resolve to it.
+func TestWireForgeRemotesRegistersGitLabDefaultHost(t *testing.T) {
+	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
+	b := &boot{cfg: &config.Config{}}
+	b.cfg.Project.Org = "team"
+	b.cfg.Project.Repos = []string{"app"}
+	b.cfg.Project.Forge = config.ForgeGitLab
+	b.wireForgeRemotes()
+	if !proxy.IsForgeHost("gitlab.com") {
+		t.Fatal("a gitlab hive without gitlab.gitlab_url did not register gitlab.com")
+	}
+}
+
+func TestNonGitHubForgeHosts(t *testing.T) {
+	if got := nonGitHubForgeHosts(nil); got != nil {
+		t.Fatalf("nil config hosts = %v, want none", got)
+	}
+	cfg := &config.Config{}
+	cfg.Project.Org = "team"
+	cfg.Project.Repos = []string{"app"}
+	cfg.Project.Forge = config.ForgeForgejo
+	cfg.Forgejo.URL = "https://forgejo.example.com"
+	cfg.Project.RepoPolicies = []config.RepoPolicy{
+		{Repo: "gl", Forge: config.ForgeGitLab, ForgeURL: "https://gitlab.example.com"},
+		{Repo: "gt", Forge: config.ForgeGitea, ForgeURL: "https://gitea.example.com"},
+		{Repo: "gt2", Forge: config.ForgeGitea, ForgeURL: "https://Gitea.Example.com/"},
+		{Repo: "gh", Forge: config.ForgeGitHub},
+	}
+	got := nonGitHubForgeHosts(cfg)
+	want := []string{"forgejo.example.com", "gitea.example.com", "gitlab.example.com"}
+	if len(got) != len(want) {
+		t.Fatalf("hosts = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("hosts = %v, want %v", got, want)
+		}
+	}
+}

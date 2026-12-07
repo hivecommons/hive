@@ -57,10 +57,25 @@ project:
 | `forgejo.token_env` | `FORGEJO_TOKEN` | Sent as `Authorization: token <TOKEN>`. |
 | `forgejo.token_file` | none | A file holding the token. See below. |
 | `forgejo.login` | none | The hive's own Forgejo username. Optional: lets the close-on-merge sweep use it when the `GET /user` lookup fails with 403, as it does for a repository-limited token ([#19994](https://github.com/hivecommons/hive/issues/19994)). It must be the token's own user, and it is trusted only with write on the repository. For a non-admin token that check fails for any other user; for an admin token it does not, so a wrong login there is not caught. |
+| `gitlab.oauth_client_id` | none | The GitLab OAuth application's client id for dashboard sign-in. Set it (and the client secret) and a `project.forge: gitlab` hive offers "Sign in with GitLab" instead of the GitHub device flow ([#22087](https://github.com/hivecommons/hive/issues/22087)). |
+| `gitlab.oauth_client_secret_env` | `GITLAB_OAUTH_CLIENT_SECRET` | The env var holding that application's client secret. |
+| `gitlab.webhook_secret_env` | `GITLAB_WEBHOOK_SECRET` | The env var holding the shared secret GitLab sends in `X-Gitlab-Token` on webhook deliveries. |
+| `gitea.oauth_client_id` | none | The Gitea OAuth application's client id for dashboard sign-in, as `gitlab.oauth_client_id`. |
+| `gitea.oauth_client_secret_env` | `GITEA_OAUTH_CLIENT_SECRET` | The env var holding that application's client secret. |
+| `gitea.webhook_secret_env` | `GITEA_WEBHOOK_SECRET` | The env var holding the secret Gitea HMAC-signs webhook deliveries with (`X-Gitea-Signature`). |
 
 Each block reads its token the same way. When `token_file` is set, hive reads the token from that file and ignores the env var. The path must be absolute and under `/secrets` or `/data/secrets`, like other secret files in hive. The file is read each time the token is needed, so a rotated file takes effect on the next tick. A path outside those directories, an unreadable file, or an empty file is an error, and no request is sent. This includes the token git clone and push use on a Forgejo repo when `forgejo.integration` is unset. With no `token_file`, hive reads the env var as before.
 
 The keys and defaults come from `GitLabConfig`, `GiteaConfig` and `ForgejoConfig` in `src/pkg/config/config.go`. The adapter is built per governor cycle in `src/cmd/hive/forgewire.go`, so a config reload takes effect on the next tick. An unknown `project.forge` value also falls back to the GitHub client and logs a warning.
+
+## Webhooks and dashboard sign-in
+
+A GitLab or Gitea hive can receive webhooks and offer its forge's own sign-in ([#22087](https://github.com/hivecommons/hive/issues/22087)):
+
+- **Webhooks.** Point a GitLab or Gitea webhook at `https://<your-hive>/api/webhook/gitlab` or `/api/webhook/gitea` and set the matching secret env var (`GITLAB_WEBHOOK_SECRET` for the token GitLab sends in `X-Gitlab-Token`, `GITEA_WEBHOOK_SECRET` for the HMAC Gitea signs with). A verified delivery for a repo the hive manages wakes the governor within the wake debounce, like a GitHub delivery; without webhooks the hive polls. The receiver fails closed with `503` when no secret is set.
+- **Sign-in.** With `gitlab.oauth_client_id` (or `gitea.oauth_client_id`) and the client secret env var set, the dashboard's sign-in page offers "Sign in with GitLab"/"Sign in with Gitea": an OAuth redirect whose callback resolves the contributor's identity and mints the same per-user session the GitHub device flow does, allowlist and all. The token is used only to prove identity and is never stored.
+
+The egress proxy registers every GitLab, Gitea and Forgejo host the config resolves a repository to, so an agent's direct API calls to it are mode-enforced and the direct MR/PR create and merge operations are hard-denied for every mode.
 
 ## Supported operations
 
@@ -144,5 +159,6 @@ Each adapter has unit tests against a fake HTTP server (`src/pkg/forge/*_test.go
 - Gitea can file issues and open pull requests, but has no git clone or push, no clone or read relay, no `hive-review --record-verdict`, and no automerge or close-on-merge sweep ([#22079](https://github.com/hivecommons/hive/issues/22079)).
 - On a forge-only hive the forge request relay serves `hive-open-pr`, push-branch requests, the issue, comment, label, claim, close and edit-pr requests, `hive-review --record-verdict` and the review requests that post to the forge, and merge requests, on a Forgejo repository ([#19916](https://github.com/hivecommons/hive/issues/19916), [#20292](https://github.com/hivecommons/hive/issues/20292), [#22074](https://github.com/hivecommons/hive/issues/22074)). `hive-review --resolve-thread` is refused with a reason: its guard reads GitHub review-thread nodes.
 - The hub's get-started flow accepts only GitHub and GitHub Enterprise repository URLs ([#22076](https://github.com/hivecommons/hive/issues/22076)).
-- There is no GitLab, Gitea or Forgejo webhook receiver or dashboard login provider. The egress proxy registers Forgejo hosts for mode enforcement, but not GitLab or Gitea hosts ([#22087](https://github.com/hivecommons/hive/issues/22087)).
+- GitLab and Gitea have a webhook receiver, a dashboard login provider and egress-proxy registration ([#22087](https://github.com/hivecommons/hive/issues/22087)); Forgejo has egress-proxy registration but no webhook receiver or dashboard login provider yet. A GitLab or Gitea webhook wakes the governor cycle but does not patch a cache the way a GitHub delivery does: a forge-only hive re-enumerates on the wake.
+
 The complete list is in [What full support would require](../forge-app-setup.md#what-full-support-would-require). For Forgejo specifically, what works on v5 and what is in progress is on [Forgejo](forgejo.md).
