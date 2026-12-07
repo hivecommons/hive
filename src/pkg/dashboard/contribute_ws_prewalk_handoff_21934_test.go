@@ -220,8 +220,8 @@ func TestExplicitAdvisorOffClearsStaleAdvisor(t *testing.T) {
 	conn := dialPrewalkSession(t, ts, reg, on)
 	defer func() { conn.Close() }()
 	c := mustConn(t, h, reg["contributor_id"])
-	if row := fleetRow(t, h, "pwadvisor"); row.AdvisorModel != prewalkPlanner || row.AdvisorState != roleStateEnabled {
-		t.Fatalf("legacy advisor report must read as enabled: %+v", row)
+	if row := fleetRow(t, h, "pwadvisor"); row.AdvisorModel != prewalkPlanner || row.AdvisorState != roleStateUsedEarlier {
+		t.Fatalf("an advisor model with no state must read as used earlier, off now (#21979): %+v", row)
 	}
 
 	// The relay now reports the advisor explicitly off on a progress tick.
@@ -351,6 +351,10 @@ assert.ok(!html.includes(qwen + ' (max)'), "Luna's effort never follows the hand
 
 html = sub({model: qwen, reasoning_effort: 'high', prewalk_phase: 'executing', advisor_state: 'enabled', advisor_model: luna, advisor_effort: 'max'});
 assert.ok(html.includes(pair + ' &middot; advisor ' + luna + ' (max)'), 'an enabled advisor is named with its own effort\n' + html);
+
+// #21979: a model with no relay state is used earlier in the run, off now.
+html = sub({model: qwen, advisor_state: 'used_earlier', advisor_model: luna, advisor_effort: 'max'});
+assert.ok(html.includes('advisor ' + luna + ' (max), used earlier, off now'), 'an advisor off now keeps its model and says so\n' + html);
 
 // An older hub/relay sent no state: nothing about the advisor is invented.
 html = sub({model: qwen, advisor_state: undefined});
