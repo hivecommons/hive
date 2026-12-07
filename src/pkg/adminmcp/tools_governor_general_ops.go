@@ -67,6 +67,7 @@ var governorGeneralFields = []governorGeneralField{
 	{name: "provider_budget_probe_interval_s", kind: "loop", seconds: true, lower: "a provider that refused on a spending limit is probed again sooner, which can spend a run", desc: "governor.provider_budget.probe_interval_s: how long a provider spending-limit refusal withholds kicks before one cycle probes again. 0 uses the default (1800)."},
 	{name: "explain_mode", kind: "mode", desc: "governor.explain_mode: the hive-wide default explain mode, one of off, brief or full, or empty to clear it (HIVE_EXPLAIN_MODE then decides)."},
 	{name: "attribution_trailer", kind: "bool", desc: "governor.attribution_trailer: append the visible attribution line to PRs and issues the hive creates (default on)."},
+	{name: "plain_text_agent_footer", kind: "bool", desc: "project.plain_text_agent_footer: write the footer on agent comments, PRs and issues without the emoji, for projects that ask for plain text (default off). Hive-wide; agent sessions read it at launch, so it applies to new sessions without a restart."},
 	{name: "write_for_floor_tier", kind: "bool", desc: "issues.write_for_floor_tier: show the agents that file work items for contributors the models contributors ran in the last 30 days (backend, model and effort, with run counts, verified-PR rate and failure rate; a model with fewer than 5 runs is marked too few to judge) and ask them to write each issue so the weakest of those models can finish it on the first try, picking the weakest by the model itself (the rates can only add detail, never less), and have the issue relay add a short note to a new work item that lacks file references, tests or an out-of-scope section (default off). It only changes the wording of new issues and adds a marker naming those models and a note naming missing parts: it never blocks or drops an issue and never changes who may take one. Applies from the next kick and the next issue request."},
 }
 
@@ -82,7 +83,7 @@ func GovernorGeneralSettingsFields() []string {
 
 func (governorGeneralSettingsOp) Name() string { return WriteOpGovernorGeneralSettings }
 func (governorGeneralSettingsOp) Description() string {
-	return "Change the Settings → General governor settings through PUT " + governorGeneralSettingsPath + ", the endpoint the General tab saves through. Owner only. Pass only what changes: " + strings.Join(GovernorGeneralSettingsFields(), ", ") + ". eval_interval_s sets how often the governor evaluates; api_budget_pacing turns GitHub API budget pacing on or off; write_for_floor_tier turns issues.write_for_floor_tier on or off. The preview reads the current settings, shows each change before and after, and says when the hive would call GitHub more often. Fields already at the requested value are not sent. write_confirm is refused if a setting this change names moved after the preview. The loop reads these every cycle, so a change applies from the next eval cycle without a restart; write_for_floor_tier applies from the next kick and the next issue request. This operation kicks, merges and labels nothing."
+	return "Change the Settings → General governor settings through PUT " + governorGeneralSettingsPath + ", the endpoint the General tab saves through. Owner only. Pass only what changes: " + strings.Join(GovernorGeneralSettingsFields(), ", ") + ". eval_interval_s sets how often the governor evaluates; api_budget_pacing turns GitHub API budget pacing on or off; write_for_floor_tier turns issues.write_for_floor_tier on or off; plain_text_agent_footer turns project.plain_text_agent_footer (agent footers without the emoji) on or off. The preview reads the current settings, shows each change before and after, and says when the hive would call GitHub more often. Fields already at the requested value are not sent. write_confirm is refused if a setting this change names moved after the preview. The loop reads these every cycle, so a change applies from the next eval cycle without a restart; write_for_floor_tier applies from the next kick and the next issue request; plain_text_agent_footer applies to agent sessions launched after the change. This operation kicks, merges and labels nothing."
 }
 
 func (governorGeneralSettingsOp) InputSchema() map[string]any {
@@ -245,6 +246,13 @@ func (governorGeneralSettingsOp) PreviewWithProvider(ctx context.Context, args m
 					c.Note = "changes issue wording only: filing kicks list the models contributors ran in the last 30 days and ask agents to write each contributor work item so the weakest of them can finish it on the first try, and the issue relay adds a marker naming those models and, when file references, tests or an out-of-scope section are missing, a short note to each new work item; it never blocks or drops an issue, and who may take an issue does not change"
 				} else {
 					c.Note = "filing kicks drop the model list and the checklist, and the issue relay stops adding the models marker and the missing-parts note; issues are filed exactly as before"
+				}
+			}
+			if f.name == "plain_text_agent_footer" {
+				if v.(bool) {
+					c.Note = "agent sessions launched after this write their footers without the emoji; sessions already running keep the emoji until they restart"
+				} else {
+					c.Note = "agent sessions launched after this write their footers with the emoji again"
 				}
 			}
 			if f.name == "api_budget_pacing" {

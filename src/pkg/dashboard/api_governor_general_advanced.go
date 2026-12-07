@@ -20,8 +20,8 @@ const (
 
 // handleGovernorGeneralAdvancedGet returns the general-tab advanced settings
 // (governor eval interval and loop pacing, the hive-wide default explain
-// mode, the attribution-trailer toggle, issues.write_for_floor_tier and the
-// issue-writing agents) so the Governor dialog's General tab can prefill
+// mode, the attribution-trailer toggle, the plain-text agent footer toggle,
+// issues.write_for_floor_tier and the issue-writing agents) so the Governor dialog's General tab can prefill
 // its controls. OWNER-ONLY, matching the rest of the governor-config surface.
 func (s *Server) handleGovernorGeneralAdvancedGet(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
@@ -92,6 +92,10 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 	if body.WriteForFloorTier != nil {
 		cfg.Issues.WriteForFloorTier = *body.WriteForFloorTier
 	}
+	// Read when an agent session launches: new sessions pick it up.
+	if body.PlainTextAgentFooter != nil {
+		cfg.Project.PlainTextAgentFooter = *body.PlainTextAgentFooter
+	}
 	// Empty is a real value here — it CLEARS the hive default and hands the
 	// question back to HIVE_EXPLAIN_MODE — so this writes whatever was sent
 	// rather than skipping on "".
@@ -114,6 +118,8 @@ func (s *Server) generalAdvancedSectionResponse(cfg *config.Config) map[string]i
 	return map[string]interface{}{
 		"eval_interval_s":     cfg.Governor.EvalIntervalS,
 		"attribution_trailer": cfg.Governor.AttributionTrailerEnabled(),
+		// project.plain_text_agent_footer: footers without the emoji.
+		"plain_text_agent_footer": cfg.Project.PlainTextAgentFooter,
 		// issues.write_for_floor_tier: how the hive's agents write the work
 		// items they file for contributors. It never changes who may take one.
 		"write_for_floor_tier": cfg.Issues.WriteForFloorTierEnabled(),

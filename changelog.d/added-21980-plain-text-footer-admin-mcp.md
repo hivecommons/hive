@@ -1,0 +1,1 @@
+- The admin MCP's `governor.general_settings` operation can now turn `project.plain_text_agent_footer` on or off, through the same `PUT /api/config/governor/general-advanced` endpoint, which now accepts and reports the field; `settings_read` section `project` reports it too. A hub-hosted hive can drop the emoji from agent footers without editing hive.yaml (#21980).
