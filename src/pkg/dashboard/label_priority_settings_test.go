@@ -70,8 +70,12 @@ func TestHandleGovernorLabels_LabelPriorityRoundTrip(t *testing.T) {
 	if entries := srv.deps.Config.Governor.Labels.Priority; entries == nil || len(entries) != 0 {
 		t.Fatalf("empty list saved as %v, want non-nil empty", entries)
 	}
-	if order := github.ActionablePriorityOrder(); len(order) != 0 {
-		t.Fatalf("empty mapping left ranking on: %v", order)
+	// The legacy priority_order stays installed but is ignored: no label
+	// ranks an issue any more, so the resolved priority is empty even for
+	// an issue carrying a default ranking label.
+	ranked := github.Issue{Repo: "org/repo", Number: 9, Author: "alice", AuthorIsHuman: true, Labels: []string{"priority/critical-urgent"}}
+	if p := github.ActionableIssuePriority(ranked); p != "" {
+		t.Fatalf("empty mapping left ranking on: %q", p)
 	}
 }
 
