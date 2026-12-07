@@ -107,7 +107,7 @@ var outboundSites = map[string]outboundSite{
 	"hub.postHubGitHubIssueComment":      template("pkg/fleetreport", reasonFleetReport),
 	"hub.patchHubGitHubIssueBody":        template("pkg/fleetreport", reasonFleetReport),
 	"hub.patchHubGitHubIssueComment":     template("pkg/fleetreport", reasonFleetReport),
-	"forge.(*gitLabForge).doWrite":       template("pkg/forge", reasonForgeWrite),
+	"forge.(*gitLabForge).doWriteJSON":   template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWrite":        template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWriteJSON":    template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).Merge":          template("pkg/forge", "merge request on a non-GitHub forge"),

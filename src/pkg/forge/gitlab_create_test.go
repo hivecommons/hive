@@ -116,9 +116,9 @@ func TestGitLabImplementsCreateSeams(t *testing.T) {
 
 func TestGitLabCreateIssueAddsLabelsByName(t *testing.T) {
 	fake := newFakeGitLabCreates()
-	f := newTestGitLab(t, fake.server(t).URL, "acme")
+	var f IssueCreator = newTestGitLab(t, fake.server(t).URL, "acme")
 
-	ref, err := f.(IssueCreator).CreateIssue(context.Background(), "widgets", "Title", "Body", []string{"kind/bug"})
+	ref, err := f.CreateIssue(context.Background(), "widgets", "Title", "Body", []string{"kind/bug"})
 	if err != nil {
 		t.Fatalf("CreateIssue: %v", err)
 	}
@@ -142,9 +142,9 @@ func TestGitLabCreateIssueAddsLabelsByName(t *testing.T) {
 func TestGitLabCreateIssueLabelFailureKeepsRef(t *testing.T) {
 	fake := newFakeGitLabCreates()
 	fake.labelsFail = true
-	f := newTestGitLab(t, fake.server(t).URL, "acme")
+	var f IssueCreator = newTestGitLab(t, fake.server(t).URL, "acme")
 
-	ref, err := f.(IssueCreator).CreateIssue(context.Background(), "widgets", "Title", "", nil)
+	ref, err := f.CreateIssue(context.Background(), "widgets", "Title", "", nil)
 	if !errors.Is(err, ErrLabelsNotApplied) {
 		t.Fatalf("err = %v, want ErrLabelsNotApplied", err)
 	}
@@ -156,8 +156,7 @@ func TestGitLabCreateIssueLabelFailureKeepsRef(t *testing.T) {
 func TestGitLabCreateIssueRefusals(t *testing.T) {
 	fake := newFakeGitLabCreates()
 	fake.createFail = true
-	f := newTestGitLab(t, fake.server(t).URL, "acme")
-	c := f.(IssueCreator)
+	var c IssueCreator = newTestGitLab(t, fake.server(t).URL, "acme")
 	if _, err := c.CreateIssue(context.Background(), "widgets", "  ", "", nil); err == nil {
 		t.Error("empty title accepted")
 	}
@@ -168,7 +167,7 @@ func TestGitLabCreateIssueRefusals(t *testing.T) {
 
 func TestGitLabFindIssueByMarker(t *testing.T) {
 	fake := newFakeGitLabCreates()
-	f := newTestGitLab(t, fake.server(t).URL, "acme").(IssueFinder)
+	var f IssueFinder = newTestGitLab(t, fake.server(t).URL, "acme")
 
 	ref, ok, err := f.FindIssueByMarker(context.Background(), "widgets", "<!-- m:abc -->")
 	if err != nil || !ok || ref.Number != 5 || ref.URL != "u5" {
@@ -192,7 +191,7 @@ func TestGitLabFindIssueByMarkerScansPages(t *testing.T) {
 	}
 	fake.issues = "[" + strings.Join(page1, ",") + "]"
 	fake.issuesPage2 = `[{"iid": 500, "description": "x <!-- m:z9 --> y", "web_url": "u500"}]`
-	f := newTestGitLab(t, fake.server(t).URL, "acme").(IssueFinder)
+	var f IssueFinder = newTestGitLab(t, fake.server(t).URL, "acme")
 
 	ref, ok, err := f.FindIssueByMarker(context.Background(), "widgets", "<!-- m:z9 -->")
 	if err != nil || !ok || ref.Number != 500 {
@@ -202,7 +201,7 @@ func TestGitLabFindIssueByMarkerScansPages(t *testing.T) {
 
 func TestGitLabCreateChangeRequest(t *testing.T) {
 	fake := newFakeGitLabCreates()
-	f := newTestGitLab(t, fake.server(t).URL, "acme").(ChangeRequestCreator)
+	var f ChangeRequestCreator = newTestGitLab(t, fake.server(t).URL, "acme")
 
 	ref, err := f.CreateChangeRequest(context.Background(), "widgets", ChangeRequestSpec{
 		Head: "fix-1", Title: "fix: one", Body: "Fixes #1", Labels: []string{"ready-for-review"},
@@ -226,7 +225,7 @@ func TestGitLabCreateChangeRequest(t *testing.T) {
 func TestGitLabCreateChangeRequestReusesOpenHead(t *testing.T) {
 	fake := newFakeGitLabCreates()
 	fake.openMRs = `[{"iid": 9, "web_url": "u9", "source_branch": "fix-1", "target_branch": "trunk", "state": "opened"}]`
-	f := newTestGitLab(t, fake.server(t).URL, "acme").(ChangeRequestCreator)
+	var f ChangeRequestCreator = newTestGitLab(t, fake.server(t).URL, "acme")
 
 	ref, err := f.CreateChangeRequest(context.Background(), "widgets", ChangeRequestSpec{Head: "fix-1", Title: "t"})
 	if err != nil {
@@ -243,7 +242,7 @@ func TestGitLabCreateChangeRequestReusesOpenHead(t *testing.T) {
 func TestGitLabCreateChangeRequestRefusals(t *testing.T) {
 	fake := newFakeGitLabCreates()
 	fake.createFail = true
-	f := newTestGitLab(t, fake.server(t).URL, "acme").(ChangeRequestCreator)
+	var f ChangeRequestCreator = newTestGitLab(t, fake.server(t).URL, "acme")
 	ctx := context.Background()
 	if _, err := f.CreateChangeRequest(ctx, "widgets", ChangeRequestSpec{Title: "t"}); err == nil {
 		t.Error("missing head accepted")
