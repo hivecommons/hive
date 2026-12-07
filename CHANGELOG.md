@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.466.6)
+
+### Fixed
+
+- Betty no longer files public knowledge-gap issues for conversational turns that ask the hive nothing: a spoken detail dictation ("Betty, Jonas, 9:30, Albany, California, quorum repo") is a statement unless its words ask something, and a bare confirmation request ("can you confirm the final details") is answered by reading back the details she just heard or by asking which details, with no model lookup ([#21913](https://github.com/hivecommons/hive/issues/21913), [#21914](https://github.com/hivecommons/hive/issues/21914)).
+
 ## 2026-12-07 (v5.466.5)
 
 ### Fixed
