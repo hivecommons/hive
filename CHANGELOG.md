@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-07 (v5.469.0)
+
+### Added
+
+- hive-open-pr's duplicate guard now lets a PR through when its body declares `Supersedes #N` for an open App-bot PR in the same repository that has been red, or has conflicted with its base, for at least 24h, and closes #N with a comment naming the superseding PR; a supersede claim against a green, recently red or recently conflicted PR is still refused (#22013).
+- lanes: a held issue or PR whose title pins a date (YYYY-MM-DD) is raised once for reconciliation (notification plus a `dated-hold-expired` blocked journey stage) on the first pass after that date; the hold itself is never lifted (#22014)
+
+### Changed
+
+- The pi model picker's Kiro fallback list now offers `claude-opus-5-5`, `claude-haiku-5-5`, `amazon-ergo` and `auto` alongside the existing ids; it stays marked as a fallback.
+
+### Fixed
+
+- OpenCode now works for every agent UID on agent homes created before the auth.json-only layout: provisioning replaces the legacy whole-directory `~/.local/share/opencode` symlink with a per-agent dir that shares only `auth.json`, leaving the shared data untouched (#22032).
+
 ## 2026-12-07 (v5.468.0)
 
 ### Added
