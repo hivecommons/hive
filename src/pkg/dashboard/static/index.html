@@ -36320,9 +36320,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (el) { el.hidden = true; el.innerHTML = ''; }
     }
 
+    // /api/status `alerts` (#22447) render as system-alert rows. The App
+    // banner entry (github_app) is skipped: renderGitHubAppBanner already
+    // shows it, and it must not appear twice.
+    function statusAlertsAsSystemAlerts(alerts) {
+      if (!Array.isArray(alerts)) return [];
+      return alerts.filter(function(a) { return a && a.id && a.id !== 'github_app'; }).map(function(a) {
+        var msg = (a.title || '') + (a.detail ? ' - ' + a.detail : '');
+        if (a.remedy_url) msg += ' Fix it at ' + a.remedy_url;
+        return { id: a.id, severity: a.severity === 'error' ? 'error' : 'warn', message: msg };
+      });
+    }
+
     function renderSystemAlerts(alerts) {
       var banner = document.getElementById('system-alerts-banner');
       if (!banner) return;
+      alerts = (alerts || []).concat(statusAlertsAsSystemAlerts(window._lastStatus && window._lastStatus.alerts));
       if (!alerts || alerts.length === 0) {
         banner.style.display = 'none';
         banner.innerHTML = '';
@@ -77667,12 +77680,18 @@ function burnAreaChart() {
           body: JSON.stringify({ scope, repo: repo || '' })
         });
         const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+        if (!res.ok) {
+          const err = new Error(body.error || ('HTTP ' + res.status));
+          err.remedyURL = body.remedy_url || '';
+          throw err;
+        }
         const verb = body.created === false ? 'Already set up:' : 'Created';
         if (out) out.innerHTML = `<span class="wh-ok">${verb} ${esc(body.scope)} hook #${esc(String(body.id || body.hook_id))} on ${esc(body.target)}.</span> <a href="${esc(body.url)}" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a> — push a commit or comment on a PR and watch “Deliveries (1h)” move.`;
         showToast(body.created === false ? 'Webhook already exists' : 'Webhook created', 'info');
       } catch (e) {
-        if (out) out.innerHTML = `<span class="wh-error">${esc(e.message)}</span>`;
+        // A 412 carries remedy_url, the App permissions page (#22447).
+        if (out) out.innerHTML = `<span class="wh-error">${esc(e.message)}</span>`
+          + (e.remedyURL ? ` <a href="${esc(e.remedyURL)}" target="_blank" rel="noopener noreferrer">App permissions ↗</a>` : '');
       } finally {
         if (btn) btn.disabled = false;
       }

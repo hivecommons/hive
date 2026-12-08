@@ -643,9 +643,22 @@
       if (el) { el.hidden = true; el.innerHTML = ''; }
     }
 
+    // /api/status `alerts` (#22447) render as system-alert rows. The App
+    // banner entry (github_app) is skipped: renderGitHubAppBanner already
+    // shows it, and it must not appear twice.
+    function statusAlertsAsSystemAlerts(alerts) {
+      if (!Array.isArray(alerts)) return [];
+      return alerts.filter(function(a) { return a && a.id && a.id !== 'github_app'; }).map(function(a) {
+        var msg = (a.title || '') + (a.detail ? ' - ' + a.detail : '');
+        if (a.remedy_url) msg += ' Fix it at ' + a.remedy_url;
+        return { id: a.id, severity: a.severity === 'error' ? 'error' : 'warn', message: msg };
+      });
+    }
+
     function renderSystemAlerts(alerts) {
       var banner = document.getElementById('system-alerts-banner');
       if (!banner) return;
+      alerts = (alerts || []).concat(statusAlertsAsSystemAlerts(window._lastStatus && window._lastStatus.alerts));
       if (!alerts || alerts.length === 0) {
         banner.style.display = 'none';
         banner.innerHTML = '';

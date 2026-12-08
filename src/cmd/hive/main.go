@@ -4276,6 +4276,9 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 		}
 		if primaryRepo != "" {
 			deps.startSelfHeal(b.ctx, func() {
+				// #22447: the App permission preflight runs on this cadence,
+				// never per request, so /api/status alerts cost no API call.
+				b.dashSrv.RefreshAppPermissionAlerts(b.ctx)
 				if !b.dashSrv.IsGitHubAppRequired() && b.ghClient != nil {
 					if raise, diag, state := deps.classifyRepoCoverage(b.ctx, b.ghClient.AppAuth(), b.cfg.Project.Org, appCoverageRepos(b.cfg), b.logger); raise {
 						b.dashSrv.SetGitHubAppRequired(true)

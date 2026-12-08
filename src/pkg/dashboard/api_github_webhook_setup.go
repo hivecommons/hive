@@ -81,6 +81,18 @@ const (
 	payloadURLSourceNone    = "unknown — set dashboard.public_url"
 )
 
+// missingHookPermission is the 412 for a hook scope the installation cannot
+// manage. It carries remedy_url, the same App permissions page the
+// app_permission_missing alerts link (hivecommons/hive#22447), so the card and
+// the banner send the operator to one place.
+func (s *Server) missingHookPermission(w http.ResponseWriter, info *ghpkg.InstallationInfo, permission string) {
+	jsonStatusResponse(w, http.StatusPreconditionFailed, map[string]any{
+		"ok":         false,
+		"error":      "the App installation lacks " + permission + ": write permission - grant it on the App and accept the installation update",
+		"remedy_url": s.appPermissionRemedyURL(info),
+	})
+}
+
 // webhookPermissionProbe is the installation lookup; tests swap it.
 var webhookPermissionProbe = installationPermissionProbe
 
@@ -297,12 +309,12 @@ func (s *Server) handleConfigGitHubWebhooksCreate(w http.ResponseWriter, r *http
 	switch strings.ToLower(strings.TrimSpace(body.Scope)) {
 	case "", "organization", "org":
 		if !orgHooks {
-			jsonError(w, "the App installation lacks organization_hooks: write permission — grant it on the App and accept the installation update", http.StatusPreconditionFailed)
+			s.missingHookPermission(w, info, ghpkg.PermissionOrganizationHooks)
 			return
 		}
 	case "repository", "repo":
 		if !repoHooks {
-			jsonError(w, "the App installation lacks repository_hooks: write permission — grant it on the App and accept the installation update", http.StatusPreconditionFailed)
+			s.missingHookPermission(w, info, ghpkg.PermissionRepositoryHooks)
 			return
 		}
 		repo := strings.TrimSpace(body.Repo)

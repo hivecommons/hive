@@ -209,9 +209,9 @@ type Server struct {
 	// agentActivityDebounce guards the sub-second debounce for activity-driven
 	// agent-status broadcasts (hivecommons/hive#22386).
 	agentActivityDebounce *time.Timer
-	logger       *slog.Logger
-	mux          *http.ServeMux
-	deps         *Dependencies
+	logger                *slog.Logger
+	mux                   *http.ServeMux
+	deps                  *Dependencies
 
 	// benchmarksPub is the hourly hivecommons/benchmarks publisher state
 	// (api_benchmarks.go), built lazily by benchmarks().
@@ -740,7 +740,10 @@ type Server struct {
 	// USER-side one (App not installed, wrong installation_id) and stop
 	// blaming users for problems only an admin can fix. Empty means the
 	// state was never classified.
-	githubAppState            string
+	githubAppState string
+	// appPermissionAlerts are the App permission preflight's alerts
+	// (status_alerts.go), one per missing permission; guarded by githubAppMu.
+	appPermissionAlerts       []Alert
 	pendingGitHubAppInstall   bool
 	pendingGitHubAppInstallAt time.Time
 
@@ -4697,7 +4700,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	status := s.status
 	snapshot := s.statusForDashboard(status, now)
 	s.statusMu.RUnlock()
-	payload := statusWithWebhooks{statusWithWriteback: snapshot, Webhooks: github.WebhookHealthSnapshot(), CIFailureSignals: github.CIFailureSignals().Snapshot(), MatrixEnabled: s.currentMatrixConfig().Active(), ReviewQuestionsAutodecided1h: s.reviewQuestionsAutodecided1h(now)}
+	payload := statusWithWebhooks{statusWithWriteback: snapshot, Webhooks: github.WebhookHealthSnapshot(), CIFailureSignals: github.CIFailureSignals().Snapshot(), MatrixEnabled: s.currentMatrixConfig().Active(), ReviewQuestionsAutodecided1h: s.reviewQuestionsAutodecided1h(now), Alerts: s.statusAlerts()}
 	if s.deps != nil && s.deps.EvalLoop != nil {
 		loop := s.deps.EvalLoop()
 		payload.EvalLoopStatus = &loop

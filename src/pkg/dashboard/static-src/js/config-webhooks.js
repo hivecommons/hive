@@ -201,12 +201,18 @@
           body: JSON.stringify({ scope, repo: repo || '' })
         });
         const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+        if (!res.ok) {
+          const err = new Error(body.error || ('HTTP ' + res.status));
+          err.remedyURL = body.remedy_url || '';
+          throw err;
+        }
         const verb = body.created === false ? 'Already set up:' : 'Created';
         if (out) out.innerHTML = `<span class="wh-ok">${verb} ${esc(body.scope)} hook #${esc(String(body.id || body.hook_id))} on ${esc(body.target)}.</span> <a href="${esc(body.url)}" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a> — push a commit or comment on a PR and watch “Deliveries (1h)” move.`;
         showToast(body.created === false ? 'Webhook already exists' : 'Webhook created', 'info');
       } catch (e) {
-        if (out) out.innerHTML = `<span class="wh-error">${esc(e.message)}</span>`;
+        // A 412 carries remedy_url, the App permissions page (#22447).
+        if (out) out.innerHTML = `<span class="wh-error">${esc(e.message)}</span>`
+          + (e.remedyURL ? ` <a href="${esc(e.remedyURL)}" target="_blank" rel="noopener noreferrer">App permissions ↗</a>` : '');
       } finally {
         if (btn) btn.disabled = false;
       }
