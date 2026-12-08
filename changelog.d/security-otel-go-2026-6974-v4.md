@@ -1,0 +1,1 @@
+- Bump the OpenTelemetry Go modules (`go.opentelemetry.io/otel`, `otel/sdk`, `otel/trace`, `otel/metric` and the OTLP trace exporters) from v1.46.0 to v1.48.0 on v4 to fix GO-2026-6974, which govulncheck reports as reachable from `pkg/tracing` `StartSpan`; matches the version already used on v5 and v6 (#22495).
