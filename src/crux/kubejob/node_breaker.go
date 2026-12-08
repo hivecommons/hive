@@ -17,7 +17,10 @@ import (
 
 const (
 	// nodeBreakerThreshold failures inside nodeBreakerWindow trip a node.
-	nodeBreakerThreshold = 3
+	// Two is the number #22510 gives: each failure already costs a kick its
+	// whole start grace, while a false trip only costs the node its 30-minute
+	// cooldown, so the breaker errs toward quarantining a sick node early.
+	nodeBreakerThreshold = 2
 	nodeBreakerWindow    = time.Hour
 	// nodeBreakerCooldown is how long a tripped node is avoided.
 	nodeBreakerCooldown = 30 * time.Minute

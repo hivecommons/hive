@@ -36,6 +36,11 @@ const (
 	auditSandboxStartExtended   = "sandbox_start_grace_extended"
 	auditSandboxJobStartStalled = "sandbox_job_start_stalled"
 	auditSandboxNodeAvoided     = "sandbox_node_avoided"
+	// auditSandboxJobNeverStartedRetry: a never-started kick is being
+	// re-created on another node, with the hung node and its pod-start
+	// detail (#22510), so the audit trail names the node even when the
+	// retry succeeds.
+	auditSandboxJobNeverStartedRetry = "sandbox_job_never_started_retry"
 	// neverStartedKeySep joins the (agent, node, pod-start detail) parts of the
 	// never-started self-report key.
 	neverStartedKeySep = "|"
@@ -143,6 +148,7 @@ func (m *Manager) onJobEvent(name string, e kubejob.Event) {
 		// The retry elsewhere may succeed, leaving no failed Result to name
 		// this node: report it now, under the key its own final failure
 		// would use, so a sick node always becomes a filed issue (#22253).
+		m.auditSandbox(name, auditSandboxJobNeverStartedRetry, fmt.Sprintf("node=%s detail=%s", e.Node, e.Detail))
 		m.observeCondition(crux.ClassSandboxJobNeverStarted, neverStartedKey(name, sandbox.Result{Node: e.Node, FailDetail: e.Detail}), e.Message, "")
 	}
 }
