@@ -128,6 +128,15 @@ hive works from the ones that only add a document:
 - `informational`: documentation or reports for people; nothing in the hive
   reads them.
 
+Cross-session knowledge is the one per-repository marker (#22276). The hive
+reads `docs/knowledge/` (or `src/docs/knowledge/`) only in a repository it
+indexes as a knowledge git source: the primary repository, seeded at boot
+while `knowledge.git_sources` is empty, or a repository a configured
+`knowledge.git_sources` entry points at. Every other repository shows the
+criterion as `informational`, and its gap issue says the folder is not read
+until an operator adds the repository to `knowledge.git_sources`. The
+fleet-wide row is `used` when any evaluated repository is indexed.
+
 `hive_use_note` names the reader. The table is `acmmHiveUseByID` in
 `src/pkg/dashboard/acmm_hive_use.go`. The dashboard shows the marker on each
 criterion row, in the all-criteria dialog and in the per-level "Open Issues"

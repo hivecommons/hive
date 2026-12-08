@@ -356,7 +356,7 @@ func (s *Server) handleACMMCreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	title, body := acmmIssueContent(criterion)
+	title, body := acmmIssueContentFor(criterion, s.deps.Config, owner+"/"+req.Repo)
 
 	// Invocation-attribution trail: this issue is created by the hive on an
 	// operator's dashboard action — stamp the (config-gated) visible trailer
@@ -515,6 +515,14 @@ func (s *Server) createACMMLinearIssue(ctx context.Context, w http.ResponseWrite
 // text (before the attribution trailer), so an operator switching trackers
 // sees the same issue either way.
 func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
+	return acmmIssueContentFor(criterion, nil, "")
+}
+
+// acmmIssueContentFor is acmmIssueContent for one repository of the hive
+// described by cfg: its hive-use line and "How to fix" say whether this hive
+// reads what the issue asks for in that repository (#22276). A nil cfg gives
+// the catalogue's static text.
+func acmmIssueContentFor(criterion *ACMMCriterion, cfg *config.Config, fullRepo string) (title, body string) {
 	levelName := acmmLevelNames[criterion.Level]
 	if levelName == "" {
 		levelName = "Unknown"
@@ -529,6 +537,15 @@ func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
 			"adding one of these does not change the repository's ACMM level, and a repository " +
 			"without them can still pass every level."
 	}
+
+	howToFix := acmmIssueHowToFix(criterion)
+	if criterion.ID == acmmCrossSessionKnowledgeID && !acmmKnowledgeIndexed(cfg, fullRepo) {
+		howToFix = "This hive will not read this repository's `docs/knowledge/`: it indexes that folder with no " +
+			"configuration only in its primary repository, and only while `knowledge.git_sources` is empty. " +
+			"For the hive to read it, an operator must add this repository as a `knowledge.git_sources` entry. " +
+			"Without that, the folder is notes for people and other tools only.\n\n" + howToFix
+	}
+	hiveUse, hiveUseNote := criterion.HiveUseFor(cfg, fullRepo)
 
 	// The summary, recommended file, "Do not change" list and check step
 	// give the contributor agent that picks the issue up something to
@@ -556,11 +573,11 @@ func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
 		criterion.Level, levelName,
 		criterion.Category,
 		criterion.ID,
-		acmmHiveUseIssueLine(criterion),
+		acmmHiveUseLine(hiveUse, hiveUseNote),
 		acmmIssueWhatsNeeded(criterion, advance),
 		acmmCriterionWhyItMatters(criterion.Level, criterion.Category),
-		acmmIssueHowToFix(criterion),
-		acmmIssueHiveReadsNote(criterion),
+		howToFix,
+		acmmIssueHiveReadsNote(hiveUse),
 		acmmIssueDoNotChange(criterion),
 		acmmIssueCheckStep(criterion),
 	)
@@ -712,7 +729,7 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 				Repo:     repo,
 				Unscored: c.Unscored,
 			}
-			res.HiveUse, res.HiveUseNote = c.HiveUse()
+			res.HiveUse, res.HiveUseNote = c.HiveUseFor(s.deps.Config, owner+"/"+repo)
 			// A waiver is only consulted when detection failed, so a repo
 			// that later adds the real file stops depending on it silently
 			// and the declaration becomes a no-op rather than a lie.
@@ -806,7 +823,7 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 			Passed:   aggPassed[c.ID],
 			Unscored: c.Unscored,
 		}
-		row.HiveUse, row.HiveUseNote = c.HiveUse()
+		row.HiveUse, row.HiveUseNote = acmmAggregateHiveUse(c, s.deps.Config, owner, repos)
 		// Mark the aggregate waived only when no repo detected the real
 		// thing. One repo holding the file makes the fleet-wide claim true
 		// on its own, and a waiver elsewhere should not dilute that.
@@ -829,6 +846,21 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 	eval := s.scoreResults(aggResults)
 	eval.RepoResults = repoEvals
 	return eval
+}
+
+// acmmAggregateHiveUse is the fleet-wide hive-use marker: "used" when the
+// hive reads the criterion's files in any evaluated repository, otherwise
+// the first repository's marker (#22276).
+func acmmAggregateHiveUse(c ACMMCriterion, cfg *config.Config, owner string, repos []string) (ACMMHiveUse, string) {
+	if len(repos) == 0 {
+		return c.HiveUse()
+	}
+	for _, repo := range repos {
+		if use, note := c.HiveUseFor(cfg, owner+"/"+repo); use == ACMMHiveUseUsed {
+			return use, note
+		}
+	}
+	return c.HiveUseFor(cfg, owner+"/"+repos[0])
 }
 
 // prefetchDirectories fetches directory listings for parent dirs that

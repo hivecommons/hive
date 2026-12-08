@@ -131,9 +131,10 @@ func acmmIssueHowToFix(criterion *ACMMCriterion) string {
 }
 
 // acmmIssueHiveReadsNote is the line on a gap issue whose files the hive
-// reads (ACMMHiveUseUsed): their content steers the hive's agents.
-func acmmIssueHiveReadsNote(criterion *ACMMCriterion) string {
-	if use, _ := criterion.HiveUse(); use != ACMMHiveUseUsed {
+// reads (ACMMHiveUseUsed) in the repository the issue is filed against:
+// their content steers the hive's agents.
+func acmmIssueHiveReadsNote(use ACMMHiveUse) string {
+	if use != ACMMHiveUseUsed {
 		return ""
 	}
 	return "\n\n**The hive reads this file.** Its content steers the hive's agents on every later issue and " +
