@@ -663,6 +663,21 @@ A spoke may send `protocol: {"version": 1, "features": [...]}` in its heartbeat 
 - **Unknown version** (below `1`): the beat is still accepted, every requested feature is listed under `ignored`, and `unsupported_version` echoes what the spoke sent. A version above the hub's is answered with the hub's version, so a newer spoke can fall back to it.
 - **Bounds:** at most 32 features are evaluated per beat. Names must be lowercase letters, digits, `_`, `-` or `.`, start with a letter and be at most 64 bytes; anything else is not echoed back.
 
+#### Desired-permissions manifest
+
+The hub can publish the GitHub App's desired permission set as a versioned manifest ([#22483](https://github.com/hivecommons/hive/issues/22483), part of [#22480](https://github.com/hivecommons/hive/issues/22480)), so a new requirement reaches the fleet without waiting for every hive to upgrade. The hub reads it from `/data/saas/app-permissions-manifest.json`, or from the path in `HIVE_HUB_PERMISSIONS_MANIFEST` (for example a mounted ConfigMap), at startup and every minute after:
+
+```json
+{"app_slug": "my-hive-app", "version": 3, "permissions": [
+  {"name": "workflows", "level": "write", "feature": "merging workflow edits",
+   "min_hive_version": "v6.1.0", "rationale": "the contributor lane merges .github/workflows changes", "since": "2026-12-08"}
+]}
+```
+
+- **Served:** every heartbeat response carries `permissions_manifest_version`. A hive fetches the full manifest from `GET /api/hub/permissions-manifest` with its heartbeat bearer and `X-Hive-ID`. The response has an `ETag` of the version, and the endpoint answers `404` when no manifest is configured.
+- **Recheck signal:** when the hub has recorded the hive's installation grant from the App's installation webhooks ([#22482](https://github.com/hivecommons/hive/issues/22482)) and that grant is below the manifest, the heartbeat response also carries `permission_recheck: {manifest_version, installation_id, missing: [{name, required, granted}]}`. It is sent only when the hive reports the manifest's App slug and that installation, the grant belongs to the hive's org and is not suspended, and at least one permission is short.
+- **Refusals keep the last good manifest:** the hub keeps serving the manifest already in force when a reload finds a file that is unreadable, larger than 256 KiB, not JSON, or invalid. Invalid means: an `app_slug` that is not a GitHub App slug, a `version` below 1, no permissions, more than 100 permissions, a duplicate or malformed name, or a `level` other than `read`, `write` or `admin`. A lower `version` than the one in force is also refused, and so is changed content without a version bump. It logs each distinct refusal reason once. A missing file means no manifest until one has loaded; after that, a missing file is a refusal too.
+
 #### Rotation
 
 The owner can rotate from the **Self-hosted hives** list or with `POST /api/hub/selfservice/hives/{id}/rotate`. The hub mints a new key and keeps the previous hash live for a 10 minute overlap so a running spoke can pick up the new value without a gap. After the overlap only the new key is accepted. Only the owner can rotate; a hub admin who does not own the hive gets `404`, the same answer as for a missing hive.

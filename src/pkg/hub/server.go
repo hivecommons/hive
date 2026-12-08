@@ -1516,6 +1516,16 @@ type HubServer struct {
 	// with a fake API.
 	githubInstallationAccount func(context.Context, int64) (string, error)
 
+	// permissionsManifest is the hub-published desired-permissions manifest
+	// (#22483, permissions_manifest.go). Zero value: none loaded.
+	permissionsManifest permissionsManifestState
+
+	// installationGrantLookup returns the grant the hub recorded for a GitHub
+	// App installation from verified installation webhooks (#22482). Nil
+	// means no grants are recorded, so heartbeats never carry
+	// permission_recheck.
+	installationGrantLookup func(installationID int64) (installationGrantView, bool)
+
 	// reachReporter / reachPRSource / reachAncestry are the three injected
 	// dependencies of the read-only /api/reach endpoint (#3994, phase 2b of
 	// #3973). The reporter defaults to reach.StubReachReporter until phase
@@ -1830,6 +1840,9 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("PUT /api/shared-agent-pool/leases", handleSharedPoolLeases)
 	s.mux.HandleFunc("DELETE /api/shared-agent-pool/leases", handleSharedPoolLeases)
 	s.mux.HandleFunc("POST /api/heartbeat", s.handleHeartbeat)
+	// Desired-permissions manifest for hives (#22483): per-hive heartbeat
+	// bearer plus X-Hive-ID, like the ask relay.
+	s.mux.HandleFunc("GET /api/hub/permissions-manifest", s.handlePermissionsManifest)
 	s.mux.HandleFunc("POST /api/task-status", s.handleTaskStatus)
 	// NPS feedback forwarded by spokes (#9610): per-hive heartbeat bearer, the
 	// same credential as /api/task-status. The only read path is the admin-gated
@@ -3039,6 +3052,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	resp.ActivityETag = activityAck
 	resp.ActivityEventsAck = s.activity.eventsAck(payload.HiveID)
 	resp.Protocol = heartbeatProtocolAckFor(payload.Protocol)
+	s.applyPermissionsManifest(&resp, &payload)
 
 	if entry.IsPublic != payload.IsPublic {
 		resp.IsPublic = &entry.IsPublic
