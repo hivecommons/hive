@@ -29,6 +29,9 @@ const (
 	// after the start grace, with the node and the pod-start detail.
 	auditSandboxWaitingForStart = "sandbox_waiting_for_start"
 	auditSandboxJobNeverStarted = "sandbox_job_never_started"
+	// auditSandboxJobStartStalled: the pod showed image-pull progress, so the
+	// start grace was extended, but it had not started at the cap (#22509).
+	auditSandboxJobStartStalled = "sandbox_job_start_stalled"
 	// neverStartedKeySep joins the (agent, node, pod-start detail) parts of the
 	// never-started self-report key.
 	neverStartedKeySep = "|"
@@ -126,10 +129,11 @@ func (m *Manager) onJobEvent(name string, e kubejob.Event) {
 }
 
 // sandboxInfraFailureLocked handles a kick that failed for the infrastructure's
-// reason (node_unhealthy, waiting_for_node, job_never_started): the agent never
-// ran, so it goes back to Idle with the reason, not to Failed, and nothing that
-// watches Failed agents (restart, escalation, a failure-fix loop) sees it. The
-// next cadence tries again. It reports whether it handled the failure.
+// reason (node_unhealthy, waiting_for_node, job_never_started,
+// job_start_stalled): the agent never ran, so it goes back to Idle with the
+// reason, not to Failed, and nothing that watches Failed agents (restart,
+// escalation, a failure-fix loop) sees it. The next cadence tries again. It
+// reports whether it handled the failure.
 func (m *Manager) sandboxInfraFailureLocked(agent *AgentProcess, name string, res SandboxKickResult, err error) bool {
 	reason := res.Sandbox.FailReason
 	if reason == "" {
@@ -142,11 +146,13 @@ func (m *Manager) sandboxInfraFailureLocked(agent *AgentProcess, name string, re
 		m.auditSandbox(name, auditSandboxSetupFailed, fmt.Sprintf("node=%s reason=%s workspace=%s", res.Sandbox.Node, err.Error(), res.Workspace))
 		return false
 	}
-	if reason == sandbox.FailReasonJobNeverStarted {
+	if reason == sandbox.FailReasonJobNeverStarted || reason == sandbox.FailReasonJobStartStalled {
 		// The pod was placed but its sandbox never came up: a bad node,
 		// container runtime or storage backend, not anything the agent did.
 		// Report it once per (agent, node, pod-start detail) so it becomes a
-		// filed issue instead of an ordinary "kick timed out" (#22253).
+		// filed issue instead of an ordinary "kick timed out" (#22253). A
+		// pull that outran the extended grace (#22509) says so in its
+		// message and key.
 		m.observeCondition(crux.ClassSandboxJobNeverStarted, neverStartedKey(name, res.Sandbox), err.Error(), "")
 	}
 	if agent.Paused || agent.State == StatePaused {
@@ -164,9 +170,11 @@ func (m *Manager) sandboxInfraFailureLocked(agent *AgentProcess, name string, re
 		action = auditSandboxWaitingForNodeFail
 	case sandbox.FailReasonJobNeverStarted:
 		action = auditSandboxJobNeverStarted
+	case sandbox.FailReasonJobStartStalled:
+		action = auditSandboxJobStartStalled
 	}
 	detail := fmt.Sprintf("node=%s reason=%s workspace=%s", res.Sandbox.Node, err.Error(), res.Workspace)
-	if reason == sandbox.FailReasonJobNeverStarted && res.Sandbox.FailDetail != "" {
+	if (reason == sandbox.FailReasonJobNeverStarted || reason == sandbox.FailReasonJobStartStalled) && res.Sandbox.FailDetail != "" {
 		detail += " detail=" + res.Sandbox.FailDetail
 	}
 	m.auditSandbox(name, action, detail)
@@ -175,7 +183,9 @@ func (m *Manager) sandboxInfraFailureLocked(agent *AgentProcess, name string, re
 
 // neverStartedKey is the self-report key a never-started kick is filed under:
 // agent, node and the pod-start detail, so one bad node or storage backend is
-// one issue and a later kick on another node is not folded into it.
+// one issue and a later kick on another node is not folded into it. A
+// job_start_stalled kick (#22509) prefixes the detail with its reason, so a
+// slow pull is not folded into a never-started report for the same node.
 func neverStartedKey(agent string, res sandbox.Result) string {
 	node := res.Node
 	if node == "" {
@@ -184,6 +194,9 @@ func neverStartedKey(agent string, res sandbox.Result) string {
 	detail := res.FailDetail
 	if detail == "" {
 		detail = "unknown-detail"
+	}
+	if res.FailReason == sandbox.FailReasonJobStartStalled {
+		detail = res.FailReason + ": " + detail
 	}
 	return agent + neverStartedKeySep + node + neverStartedKeySep + detail
 }

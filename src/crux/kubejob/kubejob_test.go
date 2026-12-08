@@ -73,6 +73,8 @@ type fakeAPI struct {
 	podNodes     []string         // spec.nodeName per pod GET ("" = none)
 	logs         []string         // pod log per log GET
 	podLists     []string         // body per pods-list GET (the schedule watch)
+	podEvents    []string         // body per pod events GET (the start grace)
+	eventGets    int
 	podGets      int
 	logGets      int
 	podListGets  int
@@ -231,6 +233,10 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 				return
 			}
 			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"` + f.podName + `"}}]}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/events"):
+			body := pick(f.podEvents, f.eventGets, `{"items":[]}`)
+			f.eventGets++
+			_, _ = w.Write([]byte(body))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/log"):
 			if f.jobCompleted && f.onPodLogAfterComplete != nil {
 				f.onPodLogAfterComplete()

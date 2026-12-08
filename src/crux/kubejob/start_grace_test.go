@@ -152,4 +152,119 @@ func TestStartGraceDefaultAndOverride(t *testing.T) {
 	if got := (Options{StartGrace: 90 * time.Second}).startGrace(); got != 90*time.Second {
 		t.Errorf("configured start grace = %s, want 90s", got)
 	}
+	// The pull-progress cap is a fixed 4 x the grace, not a knob (#22509).
+	if got := (Options{}).startGraceCap(); got != 20*time.Minute {
+		t.Errorf("default start grace cap = %s, want 20m", got)
+	}
+	if got := (Options{StartGrace: 90 * time.Second}).startGraceCap(); got != 6*time.Minute {
+		t.Errorf("configured start grace cap = %s, want 6m", got)
+	}
+}
+
+// Pod and event bodies for the progress-aware grace (#22509). pullingPod is
+// the cold-node shape: placed, Init waiting on PodInitializing while the
+// kubelet pulls a multi-GB image. backOffPod waits on ImagePullBackOff.
+const (
+	pullingPod = `{"items":[{"metadata":{"name":"hive-kick-deps-1-abcde"},"spec":{"nodeName":"node-a"},"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"True"},{"type":"PodReadyToStartContainers","status":"False"}],"initContainerStatuses":[{"name":"relay","state":{"waiting":{"reason":"PodInitializing"}}}],"containerStatuses":[]}}]}`
+	backOffPod = `{"items":[{"metadata":{"name":"hive-kick-deps-1-abcde"},"spec":{"nodeName":"node-a"},"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"True"}],"containerStatuses":[{"name":"kick","state":{"waiting":{"reason":"ImagePullBackOff","message":"Back-off pulling image"}}}]}}]}`
+
+	scheduledOnlyEvents = `{"items":[{"reason":"Scheduled","count":1,"lastTimestamp":"2026-12-08T10:00:00Z"}]}`
+	pullingEvents       = `{"items":[{"reason":"Scheduled","count":1,"lastTimestamp":"2026-12-08T10:00:00Z"},{"reason":"Pulling","count":1,"lastTimestamp":"2026-12-08T10:00:01Z"}]}`
+	backOffEvents1      = `{"items":[{"reason":"Scheduled","count":1,"lastTimestamp":"2026-12-08T10:00:00Z"},{"reason":"BackOff","count":1,"lastTimestamp":"2026-12-08T10:01:00Z"}]}`
+	backOffEvents2      = `{"items":[{"reason":"Scheduled","count":1,"lastTimestamp":"2026-12-08T10:00:00Z"},{"reason":"BackOff","count":2,"lastTimestamp":"2026-12-08T10:02:00Z"}]}`
+	mountEvents         = `{"items":[{"reason":"Scheduled","count":1,"lastTimestamp":"2026-12-08T10:00:00Z"},{"reason":"FailedMount","count":3,"lastTimestamp":"2026-12-08T10:04:00Z"}]}`
+)
+
+// TestRunStartGraceProgress drives the wait with a clock that steps a minute
+// per pod read: with a 2m grace the first check past the grace is the third
+// pod read and the 8m cap is the ninth.
+func TestRunStartGraceProgress(t *testing.T) {
+	cases := []struct {
+		name          string
+		podLists      []string
+		statuses      []string
+		events        []string
+		wantReason    string // "" = the kick completes
+		wantEventGets int
+		wantMessage   string
+	}{
+		{
+			name:          "silent past the grace fails at the base grace",
+			podLists:      []string{sickPod},
+			statuses:      []string{statusPending},
+			events:        []string{scheduledOnlyEvents},
+			wantReason:    sandbox.FailReasonJobNeverStarted,
+			wantEventGets: 1,
+			wantMessage:   "did not start its sandbox within 2m0s",
+		},
+		{
+			name:          "mount failures are not pull progress",
+			podLists:      []string{sickPod},
+			statuses:      []string{statusPending},
+			events:        []string{mountEvents},
+			wantReason:    sandbox.FailReasonJobNeverStarted,
+			wantEventGets: 1,
+		},
+		{
+			name:          "pulling past the grace extends and fails at the cap",
+			podLists:      []string{pullingPod},
+			statuses:      []string{statusPending},
+			events:        []string{pullingEvents},
+			wantReason:    sandbox.FailReasonJobStartStalled,
+			wantEventGets: 6,
+			wantMessage:   "was still pulling its images and did not start its sandbox within 8m0s (4 x the 2m0s start grace)",
+		},
+		{
+			name:          "a back-off whose events stop advancing fails as stalled",
+			podLists:      []string{backOffPod},
+			statuses:      []string{statusPending},
+			events:        []string{backOffEvents1, backOffEvents2},
+			wantReason:    sandbox.FailReasonJobStartStalled,
+			wantEventGets: 3,
+		},
+		{
+			name:          "a pull that finishes inside the cap succeeds",
+			podLists:      []string{pullingPod, pullingPod, pullingPod, pullingPod, runningPod},
+			statuses:      []string{statusPending, statusPending, statusPending, statusPending, statusPending, statusComplete},
+			events:        []string{pullingEvents},
+			wantEventGets: 2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeAPI()
+			api.statuses = tc.statuses
+			api.podLists = tc.podLists
+			api.podEvents = tc.events
+			api.podNodes = []string{"node-a"}
+			srv := httptest.NewServer(api.handler(t))
+			defer srv.Close()
+			l := newLauncher(srv, Options{StartGrace: 2 * time.Minute})
+			l.Now = steppingClock()
+
+			res, err := l.Run(context.Background(), specFor(preflightWorkspace))
+			if tc.wantReason == "" {
+				if err != nil || res.FailReason != "" {
+					t.Fatalf("Run = %+v, %v; want a normal completion", res, err)
+				}
+			} else {
+				var fe *sandbox.FailError
+				if !errors.As(err, &fe) || fe.Reason != tc.wantReason {
+					t.Fatalf("Run error = %v, want %s", err, tc.wantReason)
+				}
+				if res.FailReason != tc.wantReason || res.Node != "node-a" {
+					t.Errorf("result = %+v", res)
+				}
+				if tc.wantMessage != "" && !strings.Contains(fe.Message, tc.wantMessage) {
+					t.Errorf("message %q missing %q", fe.Message, tc.wantMessage)
+				}
+				if !api.deleted {
+					t.Error("a pod that did not start must have its Job deleted")
+				}
+			}
+			if api.eventGets != tc.wantEventGets {
+				t.Errorf("event reads = %d, want %d", api.eventGets, tc.wantEventGets)
+			}
+		})
+	}
 }

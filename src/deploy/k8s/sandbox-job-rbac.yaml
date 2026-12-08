@@ -42,6 +42,12 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "pods/log"]
     verbs: ["get", "list"]
+  # The kick pod's events, read past the start grace to tell an image pull
+  # in progress from a pod that never started (#22509). Optional: without it
+  # the grace is not extended.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
   # Names of the Job service account's imagePullSecrets (#18819). Optional:
   # without it hive warns and uses job.image_pull_secrets only.
   - apiGroups: [""]

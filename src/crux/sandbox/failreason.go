@@ -21,6 +21,11 @@ const (
 	// Like waiting_for_node the agent never ran: the manager reports it under
 	// its own class and releases the slot, and the next cadence may retry.
 	FailReasonJobNeverStarted = "job_never_started"
+	// FailReasonJobStartStalled: like job_never_started, but the pod showed
+	// image-pull progress past job.start_grace_s, so hive extended the grace
+	// and gave up only at the cap, 4 x start_grace_s (hivecommons/hive#22509).
+	// The manager handles it as it does job_never_started.
+	FailReasonJobStartStalled = "job_start_stalled"
 	// ExitCodeNodeUnhealthy is the exit code of a Job container whose node
 	// preflight failed (EX_TEMPFAIL).
 	ExitCodeNodeUnhealthy = 75

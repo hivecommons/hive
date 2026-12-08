@@ -135,6 +135,12 @@ func (o Options) startGrace() time.Duration {
 	return DefaultStartGrace
 }
 
+// startGraceCap is how far image-pull progress may stretch the start grace:
+// StartGraceCapFactor times the grace (hivecommons/hive#22509).
+func (o Options) startGraceCap() time.Duration {
+	return StartGraceCapFactor * o.startGrace()
+}
+
 // validatePreflight reports the preflight and schedule-timeout settings that
 // could not run.
 func (o Options) validatePreflight() error {

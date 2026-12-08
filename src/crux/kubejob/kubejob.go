@@ -79,6 +79,14 @@ const (
 	// launcher cannot drift apart.
 	DefaultStartGrace = time.Duration(config.DefaultSandboxJobStartGraceS) * time.Second
 
+	// StartGraceCapFactor caps how far image-pull progress may extend the
+	// start grace: a pod still pulling at StartGraceCapFactor x StartGrace
+	// fails with sandbox.FailReasonJobStartStalled (hivecommons/hive#22509).
+	// A cold node pulling a multi-GB hive image plus a larger backend image
+	// legitimately needs several minutes; a fixed factor keeps a stuck pull
+	// bounded without another config knob.
+	StartGraceCapFactor = 4
+
 	// DeadlineMargin is added to a kick's timeout to give the Job's
 	// activeDeadlineSeconds. Hive cancels a kick at its timeout and deletes
 	// the Job itself; the deadline is the cluster-side backstop for a Job
@@ -208,7 +216,8 @@ type Options struct {
 	ScheduleTimeout time.Duration
 	// StartGrace is how long a scheduled pod may go without starting its
 	// sandbox or any container before the kick fails with job_never_started;
-	// zero uses DefaultStartGrace.
+	// zero uses DefaultStartGrace. A pod showing image-pull progress gets up
+	// to StartGraceCapFactor times this and then fails with job_start_stalled.
 	StartGrace time.Duration
 	// OnEvent, when set, is told about scheduling and preflight-retry events
 	// so the manager can surface them (see Event). It must not block.
@@ -390,7 +399,9 @@ type jobOutcome struct {
 	succeeded bool
 	reason    string
 	// failReason is sandbox.FailReasonWaitingForNode when the pod stayed
-	// Unschedulable past the schedule timeout; node is where the pod landed.
+	// Unschedulable past the schedule timeout, or FailReasonJobNeverStarted or
+	// FailReasonJobStartStalled when it was placed but did not start; node is
+	// where the pod landed.
 	failReason string
 	node       string
 }

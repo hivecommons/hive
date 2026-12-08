@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -21,6 +22,14 @@ import (
 // and then fail as an ordinary timeout; wait now also reads that pod's start
 // state and gives up with sandbox.FailReasonJobNeverStarted after the start
 // grace.
+//
+// A cold node pulling a multi-GB image is also placed and not started, but it
+// is making progress (#22509). Past the grace, wait reads the pod's events: a
+// Pulling/Pulled event, or an image-pull waiting reason whose events advanced
+// since the last check, extends the grace up to StartGraceCapFactor times it,
+// and a pod still not started at that cap fails with
+// sandbox.FailReasonJobStartStalled. A pod with no event past Scheduled still
+// fails at the grace with job_never_started.
 
 const (
 	podScheduledCond = "PodScheduled"
@@ -41,7 +50,29 @@ const (
 	// startDetailMax bounds the never-started detail carried in the error and
 	// in the self-report key.
 	startDetailMax = 300
+	// Event reasons the kubelet records while it pulls an image.
+	eventPulling = "Pulling"
+	eventPulled  = "Pulled"
 )
+
+// imagePullWaiting is the set of container waiting reasons an image pull can
+// show; with advancing events they count as pull progress (#22509).
+var imagePullWaiting = map[string]bool{
+	"ContainerCreating": true,
+	"ImagePullBackOff":  true,
+	"ErrImagePull":      true,
+}
+
+// eventsNotProgress are pod event reasons that are not image-pull progress:
+// placement, and the sandbox and mount failures #22253 fails fast on, which
+// the kubelet repeats while the pod is stuck.
+var eventsNotProgress = map[string]bool{
+	"Scheduled":              true,
+	"FailedScheduling":       true,
+	"FailedMount":            true,
+	"FailedAttachVolume":     true,
+	"FailedCreatePodSandBox": true,
+}
 
 // podState is what the pod watch reads off the Job's pod.
 type podState struct {
@@ -60,6 +91,9 @@ type podState struct {
 	// pod has not started: phase, PodReadyToStartContainers and the last
 	// waiting reason/message.
 	detail string
+	// waitingReason is the first waiting container's reason (init
+	// containers first), for the image-pull progress check.
+	waitingReason string
 }
 
 // podWatch is the watch's state across polls.
@@ -72,6 +106,12 @@ type podWatch struct {
 	// started latches once the pod's sandbox is up, so a long kick stops
 	// reading the pod on every poll.
 	started bool
+	// pulling latches once the pod has shown image-pull progress past the
+	// grace, so a pod that fails afterwards reports job_start_stalled.
+	pulling bool
+	// eventMark summarizes the pod's progress events at the last check, so
+	// the next check can tell whether the event stream advanced.
+	eventMark string
 }
 
 func (w *podWatch) waiting() bool  { return !w.since.IsZero() }
@@ -125,7 +165,7 @@ func (l *Launcher) watchPod(ctx context.Context, ns, job string, w *podWatch) (j
 			w.since = time.Time{}
 			l.emit(Event{Kind: EventScheduled, Node: st.node})
 		}
-		return l.watchStart(st, w)
+		return l.watchStart(ctx, ns, st, w)
 	}
 	if !st.unschedulable {
 		if w.waiting() {
@@ -148,8 +188,9 @@ func (l *Launcher) watchPod(ctx context.Context, ns, job string, w *podWatch) (j
 // watchStart reports the outcome once a placed pod has gone the start grace
 // without starting its sandbox or a container: a hung container runtime or a
 // hung volume mount cannot recover inside the kick, and waiting out
-// activeDeadlineSeconds hides the cause (hivecommons/hive#22253).
-func (l *Launcher) watchStart(st podState, w *podWatch) (jobOutcome, bool) {
+// activeDeadlineSeconds hides the cause (hivecommons/hive#22253). A pod that
+// is pulling its images gets up to the grace cap instead (#22509).
+func (l *Launcher) watchStart(ctx context.Context, ns string, st podState, w *podWatch) (jobOutcome, bool) {
 	if st.started {
 		wasStarting := w.starting()
 		w.started, w.startSince = true, time.Time{}
@@ -163,10 +204,93 @@ func (l *Launcher) watchStart(st podState, w *podWatch) (jobOutcome, bool) {
 		w.startSince = now
 		l.emit(Event{Kind: EventWaitingForStart, Node: st.node, Detail: st.detail})
 	}
-	if now.Sub(w.startSince) >= l.Options.startGrace() {
-		return jobOutcome{failReason: sandbox.FailReasonJobNeverStarted, reason: st.detail, node: st.node}, true
+	elapsed := now.Sub(w.startSince)
+	if elapsed < l.Options.startGrace() {
+		return jobOutcome{}, false
 	}
-	return jobOutcome{}, false
+	if elapsed < l.Options.startGraceCap() && l.pullProgress(ctx, ns, st, w) {
+		return jobOutcome{}, false
+	}
+	reason := sandbox.FailReasonJobNeverStarted
+	if w.pulling {
+		reason = sandbox.FailReasonJobStartStalled
+	}
+	return jobOutcome{failReason: reason, reason: st.detail, node: st.node}, true
+}
+
+// pullProgress reports whether the not-started pod is pulling its images: a
+// Pulling or Pulled event, or an image-pull waiting reason whose progress
+// events advanced since the last check. Only events past Scheduled (and past
+// the mount and sandbox failures #22253 is about) count, so a silent pod is
+// never progress. When the events cannot be read it keeps a pod that already
+// showed progress going, and fails a silent one as before.
+func (l *Launcher) pullProgress(ctx context.Context, ns string, st podState, w *podWatch) bool {
+	pulling, mark, err := l.podPullEvents(ctx, ns, st.name)
+	if err != nil {
+		return w.pulling
+	}
+	advanced := mark != w.eventMark
+	w.eventMark = mark
+	if pulling || (advanced && imagePullWaiting[st.waitingReason]) {
+		w.pulling = true
+		return true
+	}
+	return false
+}
+
+// podPullEvents reads the pod's events: whether any is a Pulling or Pulled
+// event, and a mark (count, total repeats, latest time) of the events that
+// can be progress, which changes when the kubelet records a new one or
+// repeats one.
+func (l *Launcher) podPullEvents(ctx context.Context, ns, pod string) (bool, string, error) {
+	path := fmt.Sprintf("/api/v1/namespaces/%s/events?fieldSelector=%s", ns, url.QueryEscape("involvedObject.name="+pod))
+	raw, err := l.do(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return false, "", err
+	}
+	var list struct {
+		Items []struct {
+			Reason        string `json:"reason"`
+			Count         int    `json:"count"`
+			LastTimestamp string `json:"lastTimestamp"`
+			EventTime     string `json:"eventTime"`
+			Series        *struct {
+				Count            int    `json:"count"`
+				LastObservedTime string `json:"lastObservedTime"`
+			} `json:"series"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return false, "", err
+	}
+	pulling, n, repeats, latest := false, 0, 0, ""
+	for _, e := range list.Items {
+		if eventsNotProgress[e.Reason] {
+			continue
+		}
+		if e.Reason == eventPulling || e.Reason == eventPulled {
+			pulling = true
+		}
+		n++
+		repeats += e.Count
+		at := e.LastTimestamp
+		if at == "" {
+			at = e.EventTime
+		}
+		if e.Series != nil {
+			repeats += e.Series.Count
+			if e.Series.LastObservedTime != "" {
+				at = e.Series.LastObservedTime
+			}
+		}
+		if at > latest {
+			latest = at
+		}
+	}
+	if n == 0 {
+		return pulling, "", nil
+	}
+	return pulling, fmt.Sprintf("%d/%d/%s", n, repeats, latest), nil
 }
 
 // containerState is the subset of a container status's state the start watch
@@ -254,6 +378,7 @@ func (l *Launcher) podState(ctx context.Context, ns, job string) (podState, erro
 		}
 	}
 	st.detail = neverStartedDetail(item.Status.Phase, readyToStart, waitingReason, waitingMessage)
+	st.waitingReason = waitingReason
 	return st, nil
 }
 
