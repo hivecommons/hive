@@ -81,6 +81,22 @@
     /* The hover-revealed row actions (⚙/✕) take the right edge — fade the
        passive mode icon out so they never overlap it at any sidebar width. */
     .oc-nav-item:hover .oc-nav-mode { opacity: 0; }
+    /* Queue-effect category badge and filter chips (hivecommons/hive#22462). */
+    .oc-nav-qe { flex-shrink: 0; font-size: var(--fs-2xs); margin-left: var(--sp-1); transition: opacity 0.15s; }
+    .oc-nav-item:hover .oc-nav-qe { opacity: 0; }
+    .qe-produces { color: var(--yellow); }
+    .qe-resolves { color: var(--green); }
+    .qe-gates { color: var(--blue); }
+    .qe-paused, .qe-none { color: var(--muted); }
+    .oc-nav-item[hidden] { display: none; }
+    .oc-qe-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2); }
+    .oc-qe-chip { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent; cursor: pointer; }
+    .oc-qe-chip.active { border-color: currentColor; background: var(--surface); }
+    .oc-qe-chip-count { color: var(--muted); }
+    .gov-agent-meta { font-size: var(--fs-xs); color: var(--muted); margin-left: var(--sp-2); }
+    .gov-agent-meta .gov-agent-qe.qe-produces { color: var(--yellow); }
+    .gov-agent-meta .gov-agent-qe.qe-resolves { color: var(--green); }
+    .gov-agent-meta .gov-agent-qe.qe-gates { color: var(--blue); }
     .oc-nav-item:hover { background: var(--bg); color: var(--text); }
     .oc-nav-item .oc-nav-actions {
       display: none; position: absolute; right: 4px; top: 50%;
