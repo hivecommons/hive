@@ -93,6 +93,7 @@ var hubTestPathVars = []hubTestPathVar{
 	{ptr: &alertAcksPath, prod: alertAcksPath, rel: filepath.Join("saas", "hub-alert-acks.json")},
 	{ptr: &revokedSessionsPath, prod: revokedSessionsPath, rel: filepath.Join("saas", "hub-revoked-sessions.json")},
 	{ptr: &hubMarketplaceDir, prod: hubMarketplaceDir, rel: "marketplace"},
+	{ptr: &permissionsManifestPath, prod: permissionsManifestPath, rel: filepath.Join("saas", "app-permissions-manifest.json")},
 }
 
 // hubTestConfig is the resolved set of NewHubServer arguments plus the one
