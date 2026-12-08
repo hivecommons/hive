@@ -208,7 +208,7 @@ project:
 #   # Non-exempt reporters' SHA-less bugs get this soft label, not `hold` (#12002).
 #   # Owners/maintainers, hive accounts, issues naming repo paths and waived issues are exempt (#18866).
 #   sha_hold_trusted_label: needs-sha
-#   # Lift hive-applied hold/blocked once a referencing PR merges (#12002).
+#   # Recheck hive-applied hold/blocked; a named blocker must settle before blocked lifts.
 #   lift_hive_hard_suppress: true
 #   hard_suppress_reconcile_interval: 30m
 #   # Comment once on new RFC/feature issues with the existing settings that
