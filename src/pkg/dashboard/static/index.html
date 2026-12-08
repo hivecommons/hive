@@ -36690,6 +36690,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // shared link keeps it. Nothing set means the server's saved default.
     const GOV_PR_MODELS_SAMPLE_PRESETS = [5, 25, 50, 100, 200];
     const GOV_PR_MODELS_SAMPLE_MAX = 1000;
+    // Composite formula (#22335) and recency half-life (#22346) ride the same
+    // selection: ?rank_by= and ?half_life= under the API's own names, so a
+    // shared link opens the same view. An empty half-life follows the hive's
+    // saved default; 'off' asks for no weighting explicitly.
+    const GOV_PR_MODELS_HALF_LIVES = ['7d', '14d', '30d'];
     let govPRModelsSample = readGovernorPRModelsSampleFromURL();
     // The custom-value input stays open after "custom…" is picked, even while
     // the value still matches a preset.
@@ -36700,10 +36705,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       try { q = new URLSearchParams(window.location.search); } catch (_) { q = new URLSearchParams(''); }
       const n = parseInt(q.get('min_sample') || '', 10);
       const basis = q.get('sample_basis');
+      const halfLife = q.get('half_life');
       return {
         min: n >= 1 && n <= GOV_PR_MODELS_SAMPLE_MAX ? n : 0,
         basis: basis === 'runs' || basis === 'merged_prs' ? basis : '',
         group: q.get('group_by') === 'model_effort_config' ? 'model_effort_config' : 'model',
+        rankBy: q.get('rank_by') === 'quality' || q.get('rank_by') === 'cost' ? q.get('rank_by') : 'success',
+        halfLife: GOV_PR_MODELS_HALF_LIVES.includes(halfLife) ? halfLife : (halfLife === '0' || halfLife === '0d' || halfLife === 'off' ? 'off' : ''),
       };
     }
 
@@ -36714,6 +36722,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (s.min) u.searchParams.set('min_sample', String(s.min)); else u.searchParams.delete('min_sample');
         if (s.basis) u.searchParams.set('sample_basis', s.basis); else u.searchParams.delete('sample_basis');
         if (s.group !== 'model') u.searchParams.set('group_by', s.group); else u.searchParams.delete('group_by');
+        if (s.rankBy !== 'success') u.searchParams.set('rank_by', s.rankBy); else u.searchParams.delete('rank_by');
+        if (s.halfLife === 'off') u.searchParams.set('half_life', '0');
+        else if (s.halfLife) u.searchParams.set('half_life', s.halfLife);
+        else u.searchParams.delete('half_life');
         window.history.replaceState(window.history.state, '', u.toString());
       } catch (_) { /* no history API: keep the choice for this page only */ }
     }
@@ -36721,7 +36733,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Query-string suffix for /api/governor/pr-models; empty when nothing is set.
     function governorPRModelsSampleQuery() {
       const s = govPRModelsSample;
-      return (s.min ? `&min_sample=${s.min}` : '') + (s.basis ? `&sample_basis=${s.basis}` : '') + (s.group !== 'model' ? `&group_by=${s.group}` : '');
+      return (s.min ? `&min_sample=${s.min}` : '') + (s.basis ? `&sample_basis=${s.basis}` : '') + (s.group !== 'model' ? `&group_by=${s.group}` : '')
+        + (s.rankBy !== 'success' ? `&rank_by=${s.rankBy}` : '')
+        + (s.halfLife === 'off' ? '&half_life=0' : (s.halfLife ? `&half_life=${s.halfLife}` : ''));
     }
 
     function governorPRModelsSampleBasisLabel(basis) {
@@ -36766,6 +36780,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     window.setGovernorPRModelsGroupBy = setGovernorPRModelsGroupBy;
 
+    // Composite formula (#22335): rank_by=success|quality|cost.
+    function setGovernorPRModelsRankBy(rankBy) {
+      return applyGovernorPRModelsSample({ rankBy: rankBy === 'quality' || rankBy === 'cost' ? rankBy : 'success' });
+    }
+    window.setGovernorPRModelsRankBy = setGovernorPRModelsRankBy;
+
+    // Recency half-life (#22346): '' follows the saved default, 'off' asks
+    // for no weighting, else a day count.
+    function setGovernorPRModelsHalfLife(halfLife) {
+      return applyGovernorPRModelsSample({ halfLife: GOV_PR_MODELS_HALF_LIVES.includes(halfLife) || halfLife === 'off' ? halfLife : '' });
+    }
+    window.setGovernorPRModelsHalfLife = setGovernorPRModelsHalfLife;
+
     // The threshold and basis the server applied; older servers only report
     // min_merged_prs.
     function governorPRModelsAppliedSample(data) {
@@ -36786,10 +36813,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const basis = s.basis || (data?.sample_fallback ? 'runs' : (data?.sample_basis === 'runs' ? 'runs' : 'merged_prs'));
       const basisButtons = [['merged_prs', 'merged PRs'], ['runs', 'runs']].map(([v, label]) => `<button type="button" class="${basis === v ? 'active' : ''}" aria-pressed="${basis === v}" data-action="setGovernorPRModelsSampleBasis" data-arg0="${v}" title="Count the minimum sample in ${label}">${label}</button>`).join('');
       const groupButtons = [['model', 'collapse', 'One row per model: every effort and run configuration rolled up'], ['model_effort_config', 'split', 'One row per model, reasoning effort and run configuration']].map(([v, label, help]) => `<button type="button" class="${s.group === v ? 'active' : ''}" aria-pressed="${s.group === v}" data-action="setGovernorPRModelsGroupBy" data-arg0="${v}" title="${help}">${label}</button>`).join('');
+      const rankButtons = [['success', 'success', 'Rank by the composite success score'], ['quality', 'quality', 'Success times one minus the Wilson upper bounds of the maintainer-edit and 14-day revert rates'], ['cost', 'cost', 'Success divided by tokens per merged PR; rows with unknown usage stay unranked']].map(([v, label, help]) => `<button type="button" class="${s.rankBy === v ? 'active' : ''}" aria-pressed="${s.rankBy === v}" data-action="setGovernorPRModelsRankBy" data-arg0="${v}" title="${help}">${label}</button>`).join('');
+      const halfLifeButtons = [['', 'default', 'Follow the hive\'s saved recency half-life default'], ['off', 'off', 'No recency weighting: every PR and run counts equally'], ...GOV_PR_MODELS_HALF_LIVES.map(v => [v, v, `Each PR and run contributes 0.5^(age/${v}) to the counts behind the score`])].map(([v, label, help]) => `<button type="button" class="${s.halfLife === v ? 'active' : ''}" aria-pressed="${s.halfLife === v}" data-action="setGovernorPRModelsHalfLife" data-arg0="${v}" title="${help}">${label === 'default' ? 'half-life default' : (label === 'off' ? 'half-life off' : `half-life ${label}`)}</button>`).join('');
       return `<div class="gov-pr-models-sample gov-pr-models-toggle" role="group" aria-label="Minimum sample and grouping">
         <label>min sample <select class="hv-btn btn-secondary btn-sm" data-change-action="setGovernorPRModelsMinSample" data-arg-types="v" aria-label="Minimum sample">${opts}</select></label>${customInput}
         <span class="gov-pr-models-sample-group" role="group" aria-label="Sample basis">${basisButtons}</span>
         <span class="gov-pr-models-sample-group" role="group" aria-label="Rows">${groupButtons}</span>
+        <span class="gov-pr-models-sample-group" role="group" aria-label="Rank by">${rankButtons}</span>
+        <span class="gov-pr-models-sample-group" role="group" aria-label="Recency half-life">${halfLifeButtons}</span>
       </div>`;
     }
 
@@ -37466,6 +37497,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['runs', 'Runs', 'Recorded task runs the PR runs, fail and no ship rates rest on. A dash means none were recorded.'],
       ['ci_first', 'CI 1st push', 'Share of PRs whose first pushed head passed CI. PRs whose first-push CI is unknown (no checks, pending, cancelled, not measured) are left out of the denominator; the tooltip shows the sample.'],
       ['maint_edit', 'Maint edit', 'Share of merged or closed PRs a human other than the PR author pushed commits to before merge. Bot commits are ignored; PRs with unknown commit authorship are left out of the denominator.'],
+      ['revert', 'Revert 14d', 'Share of merged PRs at least 14 days old that were reverted within 14 days of their merge. Younger merges stay out of the denominator, so a recent PR cannot look clean by default.'],
       ['closed', 'Closed', 'Share of merged or closed PRs that were closed without merging. The row tooltip splits them by close reason.'],
       ['claim_pr', 'Claim→PR', 'Median time from a contributor run claiming its task to the PR it opened, over runs that opened a verified PR. A dash means no sample.'],
       ['pr_merge', 'PR→merge', 'Median time from PR creation to merge over merged PRs. A dash means no sample.'],
@@ -37518,6 +37550,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'no_ship': return measured ? pct(eff.nothing_to_ship_rate) : null;
         case 'ci_first': return num(eff.first_push_ci_samples) > 0 ? pct(eff.first_push_ci_pass_rate) : null;
         case 'maint_edit': return num(eff.maintainer_edit_samples) > 0 ? pct(eff.maintainer_edit_rate) : null;
+        case 'revert': return num(eff.revert_eligible_14d) > 0 ? pct(eff.revert_rate_14d) : null;
         case 'closed': return num(b?.merged) + num(b?.closed_unmerged) > 0 ? pct(eff.closed_unmerged_rate) : null;
         case 'claim_pr': return num(eff.claim_to_pr_samples) > 0 ? num(eff.median_claim_to_pr_minutes) : null;
         case 'pr_merge': return num(eff.pr_to_merge_samples) > 0 ? num(eff.median_pr_to_merge_minutes) : null;
@@ -37867,6 +37900,52 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const opts = GOV_BOOST_DURATIONS.map(d => `<option value="${d}"${d === govBoostDuration ? ' selected' : ''}>${d}</option>`).join('');
       return `<div class="gov-boost"><label>Boost for <select class="hv-btn btn-secondary btn-sm" data-change-action="setGovernorBoostDuration" data-arg-types="v" aria-label="Boost duration">${opts}</select></label> <button type="button" class="hv-btn btn-primary btn-sm" data-action="startGovernorBoost" ${govBoostBusy ? 'disabled' : ''} title="Run scanner agents at the continuous cadence for this long">Boost</button></div>`;
     }
+    // Per-executor configuration comparison (#22356): each executor's run
+    // configurations side by side, solo / +prewalk / +advisor / both, with
+    // the delta against its solo configuration. 'not enough data' marks a
+    // delta whose sides do not both meet the sample threshold; a legacy row
+    // is never the baseline.
+    function governorPRModelComparisonCellHtml(value, isRate) {
+      if (value == null) return 'unknown';
+      return isRate ? `${Math.round((Number(value) || 0) * 100)}%` : String(Math.round(Number(value) || 0));
+    }
+    function governorPRModelComparisonHtml(list) {
+      const groups = list.map(g => {
+        const rows = (g.rows || []).map(r => {
+          let vsSolo;
+          if (g.solo && r.config_id === g.solo.config_id) vsSolo = 'baseline';
+          else if (!g.solo) vsSolo = 'no solo baseline';
+          else if (!r.delta) vsSolo = 'not enough data';
+          else vsSolo = `${Math.round((Number(r.delta.merge_rate) || 0) * 100)}% merge · ${(Number(r.delta.avg_review_rounds) || 0).toFixed(1)} rounds${Number(r.delta.tokens_per_merged_pr_ratio || 0) > 0 ? ` · ×${(Number(r.delta.tokens_per_merged_pr_ratio) || 0).toFixed(1)} tokens` : ''}`;
+          const ci = Array.isArray(r.merge_rate_ci) && r.merge_rate_ci.length === 2 ? `<span class="gov-pr-model-ci">n=${r.prs || 0} · ${Math.round((Number(r.merge_rate_ci[0]) || 0) * 100)}-${Math.round((Number(r.merge_rate_ci[1]) || 0) * 100)}%</span>` : '';
+          return `<tr><td><div class="gov-pr-model-name">${escapeHtml(r.configuration || 'unknown')}</div><div class="gov-pr-model-sub">${escapeHtml(r.mode || 'unknown')}</div></td>` +
+            `<td class="gov-pr-model-metric">${r.prs || 0}</td>` +
+            `<td class="gov-pr-model-metric">${r.merged_prs || 0}</td>` +
+            `<td class="gov-pr-model-metric">${escapeHtml(governorPRModelComparisonCellHtml(r.merge_rate, true))}${ci}</td>` +
+            `<td class="gov-pr-model-metric">${(Number(r.avg_review_rounds) || 0).toFixed(1)}</td>` +
+            `<td class="gov-pr-model-metric">${r.runs || 0}</td>` +
+            `<td class="gov-pr-model-metric">${escapeHtml(governorPRModelComparisonCellHtml(r.tokens_per_merged_pr))}</td>` +
+            `<td>${escapeHtml(vsSolo)}</td></tr>`;
+        }).join('');
+        return `<details class="gov-pr-model-compare"><summary>${escapeHtml(g.model || 'unknown')}${g.effort ? ` · effort ${escapeHtml(g.effort)}` : ''}</summary>` +
+          `<table class="gov-pr-model-compare-table"><thead><tr><th>Configuration</th><th>PRs</th><th>Merged</th><th>Merge rate</th><th>Review rounds</th><th>Runs</th><th>Tokens / merged PR</th><th>vs solo</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+      }).join('');
+      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Prewalk and advisor by executor</div>${groups}`;
+    }
+
+    // The split view (#22318): one row per model x effort x run
+    // configuration, listed under the model rollup.
+    function governorPRModelSplitRowHtml(r) {
+      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">#${r.effectiveness_rank || '-'} ${escapeHtml(r.model || 'unknown')}${r.effort ? ` · effort ${escapeHtml(r.effort)}` : ''} · ${escapeHtml(r.configuration || 'unknown')} · score ${(Number(r.score) || 0).toFixed(3)} · ${r.merged_prs || 0} merged of ${r.prs || 0} PRs · ${r.runs || 0} runs</div>`;
+    }
+    function governorPRModelSplitRowsHtml(split) {
+      const ranked = (split.ranked || []).map(governorPRModelSplitRowHtml).join('');
+      const insufficient = (split.insufficient || []).length
+        ? `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Not enough data yet (split by model, effort and run configuration)</div>${(split.insufficient || []).map(governorPRModelSplitRowHtml).join('')}`
+        : '';
+      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Ranked (split by model, effort and run configuration)</div>${ranked}${insufficient}`;
+    }
+
     function renderGovernorPRModelsTile() {
       const data = governorPRModelsDataCurrent(govPRModelsData) ? govPRModelsData : null;
       const total = data?.total || 0;
@@ -37943,6 +38022,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 runs: measured ? String(eff.runs) : runPct(0),
                 ci_first: governorPRModelSampledPct(eff.first_push_ci_pass_rate, eff.first_push_ci_samples),
                 maint_edit: governorPRModelSampledPct(eff.maintainer_edit_rate, eff.maintainer_edit_samples),
+                revert: governorPRModelSampledPct(eff.revert_rate_14d, eff.revert_eligible_14d),
                 closed: governorPRModelSampledPct(eff.closed_unmerged_rate, (b.merged || 0) + (b.closed_unmerged || 0)),
                 claim_pr: escapeHtml(governorPRModelSampledMinutes(eff.median_claim_to_pr_minutes, eff.claim_to_pr_samples)),
                 pr_merge: escapeHtml(governorPRModelSampledMinutes(eff.median_pr_to_merge_minutes, eff.pr_to_merge_samples)),
@@ -37978,7 +38058,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               const tierLine = eff.tier ? `\nTier ${eff.tier}${Array.isArray(eff.score_interval) && eff.score_interval.length === 2 ? ` · score interval ${(Number(eff.score_interval[0]) || 0).toFixed(3)}–${(Number(eff.score_interval[1]) || 0).toFixed(3)}` : ''}` : '';
               const evidenceLine = evidence ? `\nEvidence: ${evidence}${eff.concentrated ? ' · single setup' : ''}` : '';
               const effortChip = governorPRModelEffortChipHtml(b);
-              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
+              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · reverted within 14d ${values.revert} of ${eff.revert_eligible_14d || 0} old enough · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
               return `${tierHead}<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
                 <div><div class="gov-pr-model-name">${rank}${escapeHtml(b.model || 'unknown')}${effortChip}${singleSetup}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
                 <div class="gov-pr-model-bar" aria-label="${escapeHtml(tip)}">
@@ -37990,6 +38070,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 <div class="gov-pr-model-share">${prs} · ${share.toFixed(1)}%</div>
               </div>${b.effort ? '' : governorPRModelPRListHtml(b.model || 'unknown')}`;
             }).join('');
+      const configComparison = data && Array.isArray(data.config_comparison) && data.config_comparison.length ? governorPRModelComparisonHtml(data.config_comparison) : '';
+      const splitRowsHtml = data && data.split_rows && ((data.split_rows.ranked || []).length || (data.split_rows.insufficient || []).length) ? governorPRModelSplitRowsHtml(data.split_rows) : '';
       const reworkTable = data && total > 0 ? governorPRModelReworkTableHtml(data) : '';
       const mostReworked = data && (data.most_reworked || []).length ? `<div class="gov-pr-model-reworked">
         <div class="gov-pr-model-reworked-title">Most reworked PRs</div>
@@ -38029,6 +38111,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${hiveCostNote}
           ${header}
           ${rows}
+          ${splitRowsHtml}
+          ${configComparison}
           ${reworkTable}
           ${mostReworked}
           <div class="gov-pr-model-legend"><span class="merged">merged</span><span class="open">open</span><span class="closed">closed-unmerged</span></div>
@@ -72861,7 +72945,7 @@ function burnAreaChart() {
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Inception (spek) sessions', key: 'dashboard.sessions.enabled', text: 'sessions enabled shared cli terminal tmux ttyd inception spek replace HIVE_SESSIONS_ENABLED dashboard.sessions.enabled' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Answer the CLI startup screens', key: 'dashboard.sessions.autostart', text: 'sessions autostart auto-answer startup screens first-run trust onboarding press enter inception spek HIVE_SESSIONS_AUTOSTART dashboard.sessions.autostart' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Session limits', key: 'dashboard.sessions.max_sessions', text: 'sessions limits max running per user idle close hours ttl HIVE_SESSIONS_MAX HIVE_SESSIONS_MAX_PER_USER HIVE_SESSIONS_IDLE_TTL_HOURS dashboard.sessions.max_sessions dashboard.sessions.max_per_user dashboard.sessions.idle_ttl_hours' },
-      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Model effectiveness rank minimum sample', key: 'dashboard.effective_models.min_merged_prs', text: 'model effectiveness rank minimum sample merged prs runs not enough data prs by model most effective models HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS dashboard.effective_models.min_merged_prs dashboard.effective_models.min_runs' },
+      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Model effectiveness rank minimum sample', key: 'dashboard.effective_models.min_merged_prs', text: 'model effectiveness rank minimum sample merged prs runs not enough data prs by model most effective models HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS dashboard.effective_models.min_merged_prs dashboard.effective_models.min_runs dashboard.effective_models.half_life_days recency half-life 0.5 age weighting' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Subscription usage gauge in header', key: 'dashboard.subscription_gauge_header', text: 'subscription_gauge_header subscription usage gauge fuel header chip claude usage claude plan copilot premium requests monthly provider weekly 5-hour limit left remaining quota headroom' },
       { tab: 'Project Observability', section: 'Target platforms', label: 'Project observability targets', key: 'governor.project_observability.open_source[]', text: 'project observability telemetry operations open source kube native commercial references endpoint env credential secret' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Question auto-close', key: 'governor.question_autoclose.enabled', text: 'question auto close answered questions labels human objection window' },
@@ -75173,12 +75257,13 @@ function burnAreaChart() {
 
     function renderGovDashboardEffectiveModels(dash) {
       const em = dash.effective_models || {};
-      const field = (key, label, help) =>
-        '<div class="config-field"><label>' + label + ' ' + yamlHint('dashboard.effective_models.' + key) + '</label><input type="number" min="0" max="1000" step="1" value="' + esc(String(em[key] || 0)) + '" data-change-action="markDashboardEffectiveModels" data-arg0="' + key + '" data-arg-types="s,v"><div class="config-help">' + help + '</div></div>';
+      const field = (key, label, help, max) =>
+        '<div class="config-field"><label>' + label + ' ' + yamlHint('dashboard.effective_models.' + key) + '</label><input type="number" min="0" max="' + (max || 1000) + '" step="1" value="' + esc(String(em[key] || 0)) + '" data-change-action="markDashboardEffectiveModels" data-arg0="' + key + '" data-arg-types="s,v"><div class="config-help">' + help + '</div></div>';
       return '<h3>Model effectiveness rank ' + settingHelpMark('settings', 'dashboard', 'Model effectiveness rank', 'Governor > PRs by model and Operations > Most effective models rank a model only once it has enough evidence. A row under either minimum is listed under Not enough data yet instead of being ranked. Hive-agent PRs never have contributor runs, so a minimum number of runs leaves their rows unranked.') + '</h3>' +
         '<div class="config-field-row">' +
           field('min_merged_prs', 'Minimum merged PRs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS, else 5.') +
           field('min_runs', 'Minimum runs', '0 uses HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS, else no minimum.') +
+          field('half_life_days', 'Recency half-life (days)', '0 keeps recency weighting off and every score unchanged; else each merged PR and run contributes 0.5^(age/half-life) to the counts behind the score. The Operations and governor views can override it per request.', 365) +
         '</div>';
     }
 

@@ -98,13 +98,13 @@ func TestGovernorPRModelEffectivenessMirrorsQualityColumns(t *testing.T) {
 	sample := effectiveModelsSample{MinMergedPRs: 1}
 	superseded := governorPRModelsSupersededKeys(prs)
 
-	contribute := aggregateContributeEffectiveModelsSuperseded(prs, runs, "7d", "all", sample, effectiveModelsSortRaw, superseded, now, effectiveModelsFailureAttributionAll)
+	contribute := aggregateContributeEffectiveModelsSuperseded(prs, runs, "7d", "all", sample, effectiveModelsSortRaw, superseded, now, effectiveModelsFailureAttributionAll, effectiveModelsOptions{Now: now})
 
 	resp := aggregateGovernorPRModels(prs, "7d", now)
 	applyGovernorPRModelCloseReasons(&resp, prs, superseded, now)
 	runStats := aggregateEffectiveRunStats(runs, effectiveModelsFilterAll)
 	addEffectiveClaimToPR(runStats, runs, prs, effectiveRunStatsModelKey)
-	effective := aggregateEffectiveModelsFromPRAggregationSample(resp, runStats, effectiveModelsFilterAll, sample, effectiveModelsFailureAttributionAll)
+	effective := aggregateEffectiveModelsFromPRAggregationSample(resp, runStats, effectiveModelsFilterAll, sample, effectiveModelsFailureAttributionAll, effectiveModelsOptions{Now: now})
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
 
 	if len(resp.Buckets) != 1 {

@@ -85,6 +85,20 @@ const (
 	abandonCauseDisconnect = "disconnect"
 )
 
+// RunTokenUsage is the per-role token usage a relay reported for one run
+// (hivecommons/hive#22331, storage side): total tokens the executor, the
+// prewalk planner and the advisor each consumed. A nil RunTokenUsage means
+// the relay reported nothing, which is unknown, never a measured zero; a
+// non-nil zero value is a real report of zero tokens.
+type RunTokenUsage struct {
+	Executor int64 `json:"executor,omitempty"`
+	Prewalk  int64 `json:"prewalk,omitempty"`
+	Advisor  int64 `json:"advisor,omitempty"`
+}
+
+// Total is the run's token total across every role.
+func (u RunTokenUsage) Total() int64 { return u.Executor + u.Prewalk + u.Advisor }
+
 // TaskRunRecord is one terminal task report, flattened to the fields an
 // operator aggregates on. All enum-ish fields hold hub-NORMALIZED values
 // (normalizeCompletionSignal, NormalizeTaskFailureKind,
@@ -114,6 +128,11 @@ type TaskRunRecord struct {
 	// and its effort (hivecommons/hive#7760), when the relay reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
 	AdvisorEffort string `json:"advisor_effort,omitempty"`
+	// ModelVersion is the provider-reported model version the CLI's own
+	// transcript exposed (hivecommons/hive#22346), e.g. the 20250929 in
+	// claude-sonnet-4-5-20250929. Informational only: rows are never split
+	// by version. Empty when the relay reported none; never guessed.
+	ModelVersion string `json:"model_version,omitempty"`
 	// RunConfig is the versioned configuration the task ran under
 	// (hivecommons/hive#21931): executor, prewalk and advisor, each with its
 	// own state and effort, plus which roles were observed doing work. Nil on
@@ -151,7 +170,12 @@ type TaskRunRecord struct {
 	PRVerified    bool   `json:"pr_verified,omitempty"`
 	// PRVerifyReason explains why ReportedPRURL did or did not verify.
 	PRVerifyReason string `json:"pr_verify_reason,omitempty"`
-	Scenario       string `json:"scenario"`
+	// TokenUsage is the per-role token usage the relay reported for the run
+	// (hivecommons/hive#22331, storage side): total tokens for the executor,
+	// prewalk planner and advisor. Nil when the relay reported none, which
+	// is unknown, never a measured zero.
+	TokenUsage *RunTokenUsage `json:"token_usage,omitempty"`
+	Scenario   string         `json:"scenario"`
 	// Session mirrors TaskID for now: the correlation key reserved by
 	// github.InvocationMeta.Session, so a PR trailer can one day join back to
 	// this record without a format change.

@@ -1353,6 +1353,12 @@ type PullRequest struct {
 	// a contributor PR), read from the list payload; 0 when none.
 	// IsHiveSupersedingPR pairs it with AppAuthored.
 	Supersedes int `json:"supersedes,omitempty"`
+	// Reverts is the pull request this one declares it reverts ("Reverts
+	// #N" or "Reverts owner/repo#N" in the body, GitHub's generated revert
+	// copy), read from the list payload as the raw reference; "" when none.
+	// It feeds the effective-models 14-day revert rate (hivecommons/hive
+	// #22348); the body itself is not kept on this struct.
+	Reverts string `json:"reverts,omitempty"`
 	// BaseDiffEmpty is true when the per-PR detail fetch reported zero
 	// changed files, additions and deletions against the base: the PR
 	// carries nothing the base does not already have (an adoption whose
@@ -2911,6 +2917,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 			ReferencedIssues:   PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
 			DependsOn:          ParseDependsOn(pr.GetBody(), repo),
 			Supersedes:         prSupersedesNumberOrZero(pr.GetBody()),
+			Reverts:            PRRevertsReference(pr.GetBody()),
 		})
 	}
 
@@ -3115,9 +3122,11 @@ func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta Invocati
 		HivePrewalkExecutor:       meta.PrewalkExecutorModel,
 		HivePrewalkExecutorEffort: meta.PrewalkExecutorEffort,
 		// Supersedes lets the PRs-by-model card count a closed PR that
-		// another PR replaced as superseded (#18719); the body is already
+		// another PR replaced as superseded (#18719), and Reverts feeds its
+		// 14-day revert rate (hivecommons/hive#22348); the body is already
 		// in hand, so this costs no GitHub call.
 		Supersedes: prSupersedesNumberOrZero(pr.GetBody()),
+		Reverts:    PRRevertsReference(pr.GetBody()),
 	}
 }
 

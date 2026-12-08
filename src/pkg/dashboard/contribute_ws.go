@@ -650,6 +650,17 @@ type WSMessage struct {
 	// routing authority; Model remains the canonical selection transport.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// ModelVersion is the provider-reported model version a relay's CLI
+	// transcript detection exposes (hivecommons/hive#22346): optional and
+	// additive on task_complete / task_failed; an older relay omits it and
+	// an older hub ignores it. Stored verbatim on the run record;
+	// informational only.
+	ModelVersion string `json:"model_version,omitempty"`
+	// TokenUsage is the per-role token usage a relay reports on
+	// task_complete / task_failed (hivecommons/hive#22331, storage side):
+	// total tokens for the executor, prewalk planner and advisor. Optional
+	// and additive; nil means no report, which is unknown, never zero.
+	TokenUsage *RunTokenUsage `json:"token_usage,omitempty"`
 	// KnowledgeLoaded is optional on auth_response/knowledge_state: nil means an
 	// old relay did not report whether ~/agent.md loaded, not false.
 	KnowledgeLoaded *bool  `json:"knowledge_loaded,omitempty"`
@@ -5719,6 +5730,8 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				PRURL:          verifiedPR,
 				PRVerified:     verifiedPR != "",
 				PRVerifyReason: strings.TrimSpace(prDetail.Reason),
+				ModelVersion:   strings.TrimSpace(msg.ModelVersion),
+				TokenUsage:     msg.TokenUsage,
 			}
 			if verdict == completionVerdictNoWorkNeeded {
 				if _, alreadyDone := alreadyDoneVerdictRefs("", 0, verdictReason, msg.VerdictReasonKind, msg.Evidence); alreadyDone {
@@ -6066,7 +6079,9 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				// captures it BEFORE stopping the agent precisely so this
 				// report carries the evidence (see failCurrentTask); until now
 				// the hub read it and kept nothing.
-				PaneTail: boundPaneTail(msg.TmuxOutput),
+				PaneTail:     boundPaneTail(msg.TmuxOutput),
+				ModelVersion: strings.TrimSpace(msg.ModelVersion),
+				TokenUsage:   msg.TokenUsage,
 			}
 			if failedTask != nil {
 				runRec.Repo = failedTask.Repo

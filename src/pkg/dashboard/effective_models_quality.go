@@ -13,10 +13,11 @@ import (
 // whose measurement is unknown from its denominator and reports the sample
 // it rests on, so "no data" never reads as 0% or as a pass.
 
-// governorPRModelQuality is a bucket's first-push CI and maintainer-edit
-// figures. First-push CI counts every PR whose first head commit has a CI
-// verdict; maintainer edits count decided (merged or closed) PRs whose
-// commit authorship could be read.
+// governorPRModelQuality is a bucket's first-push CI, maintainer-edit and
+// 14-day revert figures. First-push CI counts every PR whose first head
+// commit has a CI verdict; maintainer edits count decided (merged or closed)
+// PRs whose commit authorship could be read; the revert rate counts merged
+// PRs at least 14 days old (#22348).
 type governorPRModelQuality struct {
 	FirstPushCISamples    int     `json:"first_push_ci_samples"`
 	FirstPushCIPassed     int     `json:"first_push_ci_passed"`
@@ -24,11 +25,18 @@ type governorPRModelQuality struct {
 	MaintainerEditSamples int     `json:"maintainer_edit_samples"`
 	MaintainerEditedPRs   int     `json:"maintainer_edited_prs"`
 	MaintainerEditRate    float64 `json:"maintainer_edit_rate"`
+	// RevertEligible14d is how many merged PRs were at least 14 days old at
+	// now, the denominator behind RevertRate14d; Reverted14d is how many of
+	// them were reverted within 14 days of their merge (#22348).
+	RevertEligible14d int     `json:"revert_eligible_14d"`
+	Reverted14d       int     `json:"reverted_14d"`
+	RevertRate14d     float64 `json:"revert_rate_14d"`
 }
 
 type prQualityAccumulator struct {
 	firstPushSamples, firstPushPassed int
 	maintainerSamples, maintainerEdit int
+	revertEligible, reverted          int
 }
 
 func (a *prQualityAccumulator) add(outcome string, r ghpkg.PRReworkStats) {
@@ -46,18 +54,37 @@ func (a *prQualityAccumulator) add(outcome string, r ghpkg.PRReworkStats) {
 	}
 }
 
+// addRevert counts one merged PR against the 14-day revert rate (#22348):
+// eligible when its merge is at least 14 days old (a younger PR's revert
+// window has not closed, so it stays out of the denominator rather than read
+// as clean), reverted when a revert merged within 14 days of the merge.
+func (a *prQualityAccumulator) addRevert(pr ghpkg.PullRequest, revertAt time.Time, now time.Time) {
+	if pr.MergedAt.IsZero() || now.Sub(pr.MergedAt) < effectiveModelsRevertWindow {
+		return
+	}
+	a.revertEligible++
+	if !revertAt.IsZero() && !revertAt.Before(pr.MergedAt) && revertAt.Sub(pr.MergedAt) <= effectiveModelsRevertWindow {
+		a.reverted++
+	}
+}
+
 func (a prQualityAccumulator) finish() governorPRModelQuality {
 	out := governorPRModelQuality{
 		FirstPushCISamples:    a.firstPushSamples,
 		FirstPushCIPassed:     a.firstPushPassed,
 		MaintainerEditSamples: a.maintainerSamples,
 		MaintainerEditedPRs:   a.maintainerEdit,
+		RevertEligible14d:     a.revertEligible,
+		Reverted14d:           a.reverted,
 	}
 	if a.firstPushSamples > 0 {
 		out.FirstPushCIPassRate = float64(a.firstPushPassed) / float64(a.firstPushSamples)
 	}
 	if a.maintainerSamples > 0 {
 		out.MaintainerEditRate = float64(a.maintainerEdit) / float64(a.maintainerSamples)
+	}
+	if a.revertEligible > 0 {
+		out.RevertRate14d = float64(a.reverted) / float64(a.revertEligible)
 	}
 	return out
 }

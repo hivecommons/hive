@@ -60,6 +60,28 @@ type governorPRModelsResponse struct {
 	// "all", or one stored provenance (observed, explicit_override,
 	// inferred_default, unknown).
 	EffortSource string `json:"effort_source,omitempty"`
+	// RankBy / HalfLife / GroupBy echo the resolved ?rank_by=, ?half_life=
+	// and ?group_by= knobs behind the effectiveness scores (#22335/#22346/
+	// #22318), the same values and defaults as
+	// /api/contribute/effective-models.
+	RankBy   string `json:"rank_by,omitempty"`
+	HalfLife string `json:"half_life,omitempty"`
+	GroupBy  string `json:"group_by,omitempty"`
+	// ConfigComparison is each executor model's run configurations side by
+	// side with the delta against its solo configuration (#22356): the same
+	// rows /api/contribute/effective-models serves as executor_comparison.
+	ConfigComparison []effectiveModelsExecutorComparison `json:"config_comparison,omitempty"`
+	// SplitRows is the model x effort x run configuration view (#22318),
+	// present only when ?group_by=model_effort_config.
+	SplitRows *governorPRModelSplitRows `json:"split_rows,omitempty"`
+}
+
+// governorPRModelSplitRows is the split view of the PRs-by-model
+// effectiveness ranking (#22318): the same rows
+// /api/contribute/effective-models ranks in that mode.
+type governorPRModelSplitRows struct {
+	Ranked       []contributeEffectiveModelRow `json:"ranked"`
+	Insufficient []contributeEffectiveModelRow `json:"insufficient"`
 }
 
 // governorPRModelBucket is one canonical model (modelfamily.Canonical folds
@@ -335,6 +357,7 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
 	attribution := normalizeEffectiveModelsFailureAttribution(r.URL.Query().Get("failures"))
 	sample := s.effectiveModelsSample().withQuery(r.URL.Query())
+	opts := s.effectiveModelsOptions(r.URL.Query())
 	actionable := s.lastActionableForPRModels()
 	// Live attributed PRs plus the persisted history's closed ones, so the
 	// 30d/All windows keep PRs the bounded live scan no longer lists.
@@ -344,6 +367,7 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	resp.FixerQueue = s.governorFixerQueue()
 	resp.FailureAttribution = attribution
 	now := time.Now()
+	opts.Now = now
 	windowDur := governorPRModelsWindowDuration(window)
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
@@ -352,7 +376,7 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	// /api/contribute/effective-models, so both endpoints score the same
 	// runs and never rank a row on runs older than its PR history.
 	runs = clampRunsToPRHistory(runs, &resp.Coverage, now)
-	effective, sample := rankEffectiveModels(resp, attributed, runs, effectiveModelsFilterAll, sample, attribution)
+	effective, sample := rankEffectiveModels(resp, attributed, runs, effectiveModelsFilterAll, sample, attribution, opts)
 	order := normalizeEffectiveModelsSort(r.URL.Query().Get("sort"))
 	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, effectiveModelsFilterAll, now), order)
 	resp.Sort, resp.ConcentrationThreshold = effective.Sort, effective.ConcentrationThreshold
@@ -362,6 +386,15 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	resp.EffortSource = effortSource
 	applyGovernorPRModelEffortEffectiveness(&resp, runs, sample, attribution, effortSource)
 	applyGovernorPRModelConfigurations(&resp, attributed, runs, sample, now, attribution)
+	// The per-executor configuration comparison (#22356): the same rows
+	// /api/contribute/effective-models serves as executor_comparison, and
+	// the split view when ?group_by=model_effort_config (#22318).
+	resp.RankBy, resp.HalfLife, resp.GroupBy = opts.RankBy, effectiveModelsHalfLifeString(opts.HalfLife), opts.GroupBy
+	resp.ConfigComparison = effectiveModelsConfigCompare(aggregateEffectiveConfigurations(attributed, runs, window, effectiveModelsFilterAll, sample, now, attribution), sample)
+	if opts.GroupBy == effectiveModelsGroupModelEffortConfig {
+		ranked, insufficient := effectiveModelsSplitRows(attributed, runs, window, effectiveModelsFilterAll, sample, now, attribution, opts)
+		resp.SplitRows = &governorPRModelSplitRows{Ranked: ranked, Insufficient: insufficient}
+	}
 	launchCost, launchCostReady := s.launchCostSnapshotForPRModels()
 	applyGovernorPRModelHiveCost(&resp, attributed, launchCost, launchCostReady, now)
 	w.Header().Set("Content-Type", "application/json")
@@ -400,6 +433,9 @@ func normalizeGovernorPRModelsWindow(window string) string {
 func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.Time) governorPRModelsResponse {
 	window = normalizeGovernorPRModelsWindow(window)
 	cutoff := governorPRModelsCutoff(window, now)
+	// Which merged PRs were reverted, and when (#22348): computed once from
+	// the same list so every bucket (and both endpoints) counts identically.
+	reverted := revertedPRKeys(prs, effectiveModelsRevertWindow)
 
 	type bucketState struct {
 		governorPRModelBucket
@@ -466,6 +502,9 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 			b.rework.add(pr.Rework)
 		}
 		b.quality.add(outcome, pr.Rework)
+		if outcome == "merged" {
+			b.quality.addRevert(pr, reverted[effectivePRKey(effectivePRRepo(pr), pr.Number)], now)
+		}
 		governorPRModelSlice(b.sourceStats, srcKey).add(outcome, pr.Rework)
 		governorPRModelSlice(b.efforts, governorPRModelEffortKey(pr.HiveEffort)).add(outcome, pr.Rework)
 		repoName := strings.TrimSpace(effectivePRRepo(pr))

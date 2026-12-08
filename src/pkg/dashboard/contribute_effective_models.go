@@ -34,7 +34,96 @@ const (
 	// behavior for anyone who wants every failure charged to the model.
 	effectiveModelsFailureAttributionModel = "model"
 	effectiveModelsFailureAttributionAll   = "all"
+
+	// Composite rank formulas (#22335, part of #22315): "success" is today's
+	// score; "quality" multiplies it by one minus the Wilson upper bounds of
+	// the maintainer-edit and 14-day revert rates; "cost" divides it by
+	// tokens per merged PR, and rows with unknown usage stay unranked in that
+	// mode.
+	effectiveModelsRankBySuccess = "success"
+	effectiveModelsRankByQuality = "quality"
+	effectiveModelsRankByCost    = "cost"
+
+	// Row groupings (#22318): the model-only rollup (default, today's rows)
+	// or one row per model x reasoning effort x run configuration.
+	effectiveModelsGroupModel             = "model"
+	effectiveModelsGroupModelEffortConfig = "model_effort_config"
+
+	// effectiveModelsHalfLifeMaxDays bounds ?half_life= and the saved
+	// default: a year is far past any window the PR history retains.
+	// effectiveModelsHalfLifeBase is the decay base: a PR or run exactly one
+	// half-life old weighs half a fresh one (#22346).
+	effectiveModelsHalfLifeMaxDays = 365
+	effectiveModelsHalfLifeBase    = 0.5
 )
+
+// normalizeEffectiveModelsRankBy maps the ?rank_by= query value onto the
+// three composite formulas (#22335); absent or unknown values mean "success",
+// today's score, so existing callers see no change.
+func normalizeEffectiveModelsRankBy(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case effectiveModelsRankByQuality:
+		return effectiveModelsRankByQuality
+	case effectiveModelsRankByCost:
+		return effectiveModelsRankByCost
+	default:
+		return effectiveModelsRankBySuccess
+	}
+}
+
+// normalizeEffectiveModelsGroupBy maps the ?group_by= query value onto the
+// two row groupings (#22318); absent or unknown values mean the model-only
+// rollup.
+func normalizeEffectiveModelsGroupBy(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case effectiveModelsGroupModelEffortConfig:
+		return effectiveModelsGroupModelEffortConfig
+	default:
+		return effectiveModelsGroupModel
+	}
+}
+
+// parseEffectiveModelsHalfLife reads a ?half_life= value: "<n>d" (or a bare
+// day count) between 1 and effectiveModelsHalfLifeMaxDays days. ok is false
+// for anything else, including 0 (weighting off, the default).
+func parseEffectiveModelsHalfLife(v string) (time.Duration, bool) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	v = strings.TrimSuffix(v, "d")
+	days, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || days < 1 || days > effectiveModelsHalfLifeMaxDays {
+		return 0, false
+	}
+	return time.Duration(days) * 24 * time.Hour, true
+}
+
+// effectiveModelsHalfLifeString renders a half-life for a response echo, as
+// the query's own spelling ("<n>d"); "" when weighting is off.
+func effectiveModelsHalfLifeString(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	return strconv.Itoa(int(d/(24*time.Hour))) + "d"
+}
+
+// effectiveModelsOptions are the per-request scoring and grouping knobs both
+// ranking endpoints share (#22318/#22335/#22346): the row grouping, the
+// composite formula, the optional recency half-life and the instant the
+// window and ages are measured at. The zero value is today's behavior.
+type effectiveModelsOptions struct {
+	GroupBy  string
+	RankBy   string
+	HalfLife time.Duration
+	Now      time.Time
+}
+
+func (o effectiveModelsOptions) normalized() effectiveModelsOptions {
+	o.GroupBy = normalizeEffectiveModelsGroupBy(o.GroupBy)
+	o.RankBy = normalizeEffectiveModelsRankBy(o.RankBy)
+	if o.HalfLife < 0 {
+		o.HalfLife = 0
+	}
+	return o
+}
 
 // normalizeEffectiveModelsFailureAttribution maps the ?failures= query value
 // onto the two attribution modes; absent or unknown values mean "model", the
@@ -59,11 +148,27 @@ type contributeEffectiveModelsResponse struct {
 	Ranked             []contributeEffectiveModelRow     `json:"ranked"`
 	Insufficient       []contributeEffectiveModelRow     `json:"insufficient"`
 	Coverage           contributeEffectiveModelsCoverage `json:"coverage"`
+	// RankBy echoes the resolved ?rank_by= composite formula (#22335):
+	// "success" (default), "quality" or "cost". HalfLife echoes the resolved
+	// ?half_life= recency weighting as "<n>d" (#22346), omitted when off.
+	RankBy   string `json:"rank_by,omitempty"`
+	HalfLife string `json:"half_life,omitempty"`
+	// GroupBy echoes the resolved ?group_by= row grouping (#22318): "model"
+	// (default) or "model_effort_config". In the split view Ranked and
+	// Insufficient are keyed by model x effort x run configuration, and
+	// ModelRollup says so.
+	GroupBy string `json:"group_by,omitempty"`
 	// ModelRollup labels Ranked and Insufficient as the model-only rollup
 	// ("model_only"): each row mixes every run configuration of its model.
 	// Configurations ranks run configurations on their own (#21933).
 	ModelRollup    string                            `json:"model_rollup"`
 	Configurations contributeEffectiveConfigurations `json:"configurations"`
+	// ExecutorComparison is each executor model's configurations side by
+	// side, solo / +prewalk / +advisor / both, with the delta against its
+	// solo configuration (#22335/#22356). ConfigComparison carries the same
+	// rows under the name #22356 asked for, only in the split view.
+	ExecutorComparison []effectiveModelsExecutorComparison `json:"executor_comparison"`
+	ConfigComparison   []effectiveModelsExecutorComparison `json:"config_comparison,omitempty"`
 	// The applied sample rule (#22317): min_sample, sample_basis,
 	// sample_fallback and hidden_rows.
 	effectiveModelsSampleReport
@@ -192,8 +297,46 @@ type contributeEffectiveModelRow struct {
 	// (assignEffectiveModelTiers); unranked rows have neither.
 	Tier          int       `json:"tier,omitempty"`
 	ScoreInterval []float64 `json:"score_interval,omitempty"`
-	// First-push CI, maintainer edits, closed-unmerged and timing (#22347).
+	// First-push CI, maintainer edits, closed-unmerged, reverts and timing
+	// (#22347, #22348).
 	effectiveModelQualityColumns
+	// Effort / ConfigID / Configuration name a split row (#22318): set when
+	// group_by=model_effort_config, empty on the model-only rollup. A record
+	// with no run configuration lands in the explicit "configuration
+	// unknown" bucket and is never merged into solo.
+	Effort        string `json:"effort,omitempty"`
+	ConfigID      string `json:"config_id,omitempty"`
+	Configuration string `json:"configuration,omitempty"`
+	// ModelVersions is the distinct provider-reported model versions
+	// (#22346) among the row's runs, sorted; empty when no relay reported
+	// one. Informational only: rows are not split by version.
+	ModelVersions []string `json:"model_versions,omitempty"`
+	// TokenUsage is the per-role token total the relay reported for the
+	// row's runs (#22335): executor, prewalk and advisor separately, nil
+	// when no run carried a report (unknown, not a measured 0). TokensPer-
+	// MergedPR is the row's token total per merged PR, nil when unknown;
+	// rank_by=cost divides the score by it.
+	TokenUsage        *RunTokenUsage `json:"token_usage,omitempty"`
+	TokensPerMergedPR *float64       `json:"tokens_per_merged_pr,omitempty"`
+	// rankBy is the resolved composite formula (#22335), a scoring knob
+	// rather than row data; recencyWeighted marks that the w* fields below
+	// hold half-life weighted counts (#22346) the score reads instead of the
+	// raw counts. Both are unexported for the same reason failureAttribution
+	// is.
+	rankBy          string
+	recencyWeighted bool
+	// wMergedPRs / wFirstPassMerged / wRuns / wFailedRuns / wTaskFailedRuns /
+	// wUnspecifiedFailedRuns / wNothingToShipRuns are the half-life weighted
+	// counts behind the score (#22346): each PR and run contributes
+	// 0.5^(age/half_life), and the Wilson bounds read the weighted sums, so
+	// weighting cannot inflate confidence.
+	wMergedPRs             float64
+	wFirstPassMerged       float64
+	wRuns                  float64
+	wFailedRuns            float64
+	wTaskFailedRuns        float64
+	wUnspecifiedFailedRuns float64
+	wNothingToShipRuns     float64
 }
 
 type effectiveRunStats struct {
@@ -207,8 +350,25 @@ type effectiveRunStats struct {
 	// claimToPRMinutes are the verified-PR runs' claim-to-PR times, filled
 	// by addEffectiveClaimToPR (#22347).
 	claimToPRMinutes []int
-	backends         map[string]bool
-	sources          map[string]*governorPRModelSource
+	// tokens is the per-role token total over the runs that reported usage
+	// (#22331 storage side / #22335); tokensKnown is false when no run did,
+	// which is unknown, never zero. modelVersions collects the distinct
+	// provider-reported model versions (#22346).
+	tokens        RunTokenUsage
+	tokensKnown   bool
+	modelVersions map[string]bool
+	// recencyWeighted marks that the w* fields hold half-life weighted
+	// counts (#22346), filled by addEffectiveRecencyWeights.
+	recencyWeighted        bool
+	wMergedPRs             float64
+	wFirstPassMerged       float64
+	wRuns                  float64
+	wFailedRuns            float64
+	wTaskFailedRuns        float64
+	wUnspecifiedFailedRuns float64
+	wNothingToShipRuns     float64
+	backends               map[string]bool
+	sources                map[string]*governorPRModelSource
 }
 
 func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.Request) {
@@ -217,23 +377,57 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	attribution := normalizeEffectiveModelsFailureAttribution(r.URL.Query().Get("failures"))
 	sample := s.effectiveModelsSample().withQuery(r.URL.Query())
 	order := normalizeEffectiveModelsSort(r.URL.Query().Get("sort"))
+	opts := s.effectiveModelsOptions(r.URL.Query())
 
 	actionable := s.lastActionableForPRModels()
 	prs, history := s.prModelsAttributedPRs(actionable)
 	windowDur := governorPRModelsWindowDuration(window)
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
 	now := time.Now()
+	opts.Now = now
 	// #22324: the PR-history window clamp must run BEFORE aggregation, so no
 	// row is scored on runs older than its PR history. Coverage is therefore
 	// computed first and carried into the response below.
 	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&cov, history, prs, windowDur, now)
 	runs = clampRunsToPRHistory(runs, &cov, now)
-	resp := aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs, actionable.PRs.Items), now, attribution)
+	resp := aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs, actionable.PRs.Items), now, attribution, opts)
 	resp.Coverage = cov
 	annotateEffectiveModelRateIntervals(&resp)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// effectiveModelsOptions resolves the per-request scoring and grouping knobs
+// (#22318/#22335/#22346) from the query: ?group_by=, ?rank_by= and
+// ?half_life=, with the half-life falling back to the saved
+// dashboard.effective_models.half_life_days default. Without any of them the
+// zero value is today's behavior.
+func (s *Server) effectiveModelsOptions(q url.Values) effectiveModelsOptions {
+	opts := effectiveModelsOptions{
+		GroupBy:  normalizeEffectiveModelsGroupBy(q.Get("group_by")),
+		RankBy:   normalizeEffectiveModelsRankBy(q.Get("rank_by")),
+		HalfLife: s.effectiveModelsHalfLifeDefault(),
+	}
+	if d, ok := parseEffectiveModelsHalfLife(q.Get("half_life")); ok {
+		opts.HalfLife = d
+	} else if strings.TrimSpace(q.Get("half_life")) == "0d" || strings.TrimSpace(q.Get("half_life")) == "0" || strings.EqualFold(strings.TrimSpace(q.Get("half_life")), "off") {
+		opts.HalfLife = 0
+	}
+	return opts
+}
+
+// effectiveModelsHalfLifeDefault is the saved recency weighting default
+// (#22346): dashboard.effective_models.half_life_days, 0 (off) when unset.
+func (s *Server) effectiveModelsHalfLifeDefault() time.Duration {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return 0
+	}
+	days := s.deps.Config.Dashboard.EffectiveModels.HalfLifeDays
+	if days < 1 || days > effectiveModelsHalfLifeMaxDays {
+		return 0
+	}
+	return time.Duration(days) * 24 * time.Hour
 }
 
 // annotateEffectiveModelRateIntervals fills the sample size and Wilson
@@ -382,13 +576,15 @@ func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []Ta
 }
 
 func aggregateContributeEffectiveModelsSorted(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, order string, now time.Time, attribution string) contributeEffectiveModelsResponse {
-	return aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs), now, attribution)
+	return aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs), now, attribution, effectiveModelsOptions{})
 }
 
 // aggregateContributeEffectiveModelsSuperseded is the aggregation with the
 // superseded-PR keys the close-reason split uses, so the handler can pass the
-// same set /api/governor/pr-models does (#22347).
-func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, order string, superseded map[string]bool, now time.Time, attribution string) contributeEffectiveModelsResponse {
+// same set /api/governor/pr-models does (#22347). opts carries the per-request
+// scoring and grouping knobs (#22318/#22335/#22346).
+func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, order string, superseded map[string]bool, now time.Time, attribution string, opts effectiveModelsOptions) contributeEffectiveModelsResponse {
+	opts = opts.normalized()
 	window = normalizeGovernorPRModelsWindow(window)
 	filter = normalizeEffectiveModelsFilter(filter)
 	attribution = normalizeEffectiveModelsFailureAttribution(attribution)
@@ -407,10 +603,18 @@ func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs 
 	}
 	prAgg := aggregateGovernorPRModels(filtered, window, now)
 	applyGovernorPRModelCloseReasons(&prAgg, filtered, superseded, now)
-	resp, sample := rankEffectiveModels(prAgg, filtered, runs, filter, sample, attribution)
+	resp, sample := rankEffectiveModels(prAgg, filtered, runs, filter, sample, attribution, opts)
 	applyEffectiveModelsEvidence(&resp, collectEffectiveModelEvidence(filtered, runs, window, filter, now), order)
 	resp.ModelRollup = runStatsModelRollup
 	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now, attribution)
+	resp.ExecutorComparison = effectiveModelsConfigCompare(resp.Configurations, sample)
+	resp.RankBy, resp.HalfLife, resp.GroupBy = opts.RankBy, effectiveModelsHalfLifeString(opts.HalfLife), opts.GroupBy
+	if opts.GroupBy == effectiveModelsGroupModelEffortConfig {
+		ranked, insufficient := effectiveModelsSplitRows(filtered, runs, window, filter, sample, now, attribution, opts)
+		resp.Ranked, resp.Insufficient = ranked, insufficient
+		resp.ModelRollup = effectiveModelsGroupModelEffortConfig
+		resp.ConfigComparison = resp.ExecutorComparison
+	}
 	return resp
 }
 
@@ -419,13 +623,16 @@ func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs 
 // rolls the run log up for filter, resolves the sample rule against it (the
 // runs basis falls back to merged PRs when there is no run data) and ranks
 // the rows. prs supply the PR creation times behind claim-to-PR (#22347).
+// opts carries the rank_by formula and the recency half-life (#22335/#22346).
 // The resolved sample is returned so the per-effort and
 // per-configuration splits apply the same rule.
-func rankEffectiveModels(prAgg governorPRModelsResponse, prs []ghpkg.PullRequest, runs []TaskRunRecord, filter string, sample effectiveModelsSample, attribution string) (contributeEffectiveModelsResponse, effectiveModelsSample) {
+func rankEffectiveModels(prAgg governorPRModelsResponse, prs []ghpkg.PullRequest, runs []TaskRunRecord, filter string, sample effectiveModelsSample, attribution string, opts effectiveModelsOptions) (contributeEffectiveModelsResponse, effectiveModelsSample) {
+	opts = opts.normalized()
 	runStats := aggregateEffectiveRunStats(runs, filter)
 	addEffectiveClaimToPR(runStats, runs, prs, effectiveRunStatsModelKey)
+	addEffectiveRecencyWeights(runStats, runs, prs, filter, opts.HalfLife, opts.Now, effectiveRecencyPRModelKey, effectiveRecencyRunModelKey)
 	sample = sample.resolved(runStats)
-	return aggregateEffectiveModelsFromPRAggregationSample(prAgg, runStats, filter, sample, attribution), sample
+	return aggregateEffectiveModelsFromPRAggregationSample(prAgg, runStats, filter, sample, attribution, opts), sample
 }
 
 // aggregateEffectiveRunStats is the model-only rollup of the run log, keyed
@@ -452,13 +659,25 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 		k := key(rec, model)
 		st := runStats[k]
 		if st == nil {
-			st = &effectiveRunStats{backends: map[string]bool{}, sources: map[string]*governorPRModelSource{}}
+			st = &effectiveRunStats{backends: map[string]bool{}, sources: map[string]*governorPRModelSource{}, modelVersions: map[string]bool{}}
 			runStats[k] = st
 		}
 		st.backends[backend] = true
 		srcKey := rawModel + "\x00" + backend
 		if st.sources[srcKey] == nil {
 			st.sources[srcKey] = &governorPRModelSource{Model: rawModel, Backend: backend}
+		}
+		// Per-role token totals and the provider-reported model version
+		// (#22346/#22335): stored only when the relay reported them, so an
+		// absent report stays unknown rather than reading as zero.
+		if rec.TokenUsage != nil {
+			st.tokensKnown = true
+			st.tokens.Executor += rec.TokenUsage.Executor
+			st.tokens.Prewalk += rec.TokenUsage.Prewalk
+			st.tokens.Advisor += rec.TokenUsage.Advisor
+		}
+		if v := strings.TrimSpace(rec.ModelVersion); v != "" {
+			st.modelVersions[v] = true
 		}
 		if taskRunEnvironmentFailure(rec) {
 			st.EnvironmentFailedRuns++
@@ -489,10 +708,11 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 	return runStats
 }
 
-func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsResponse, runStats map[string]*effectiveRunStats, filter string, sample effectiveModelsSample, attribution string) contributeEffectiveModelsResponse {
+func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsResponse, runStats map[string]*effectiveRunStats, filter string, sample effectiveModelsSample, attribution string, opts effectiveModelsOptions) contributeEffectiveModelsResponse {
 	filter = normalizeEffectiveModelsFilter(filter)
 	sample = sample.resolved(runStats)
 	attribution = normalizeEffectiveModelsFailureAttribution(attribution)
+	opts = opts.normalized()
 	rows := map[string]*contributeEffectiveModelRow{}
 	for _, b := range prAgg.Buckets {
 		row := effectiveRowForModel(rows, b.Model)
@@ -535,8 +755,16 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)
 		row.Unattributed = row.Model == modelfamily.Unknown
 		row.failureAttribution = attribution
+		row.rankBy = opts.RankBy
 		row.Score = effectiveModelScore(*row)
-		if sample.ranks(*row) {
+		// rank_by=cost ranks only rows with a known token cost (#22335):
+		// a row whose usage is unknown stays in the insufficient list for
+		// that mode rather than reading as free.
+		ranks := sample.ranks(*row)
+		if opts.RankBy == effectiveModelsRankByCost && row.TokensPerMergedPR == nil {
+			ranks = false
+		}
+		if ranks {
 			resp.Ranked = append(resp.Ranked, *row)
 		} else {
 			resp.Insufficient = append(resp.Insufficient, *row)
@@ -589,6 +817,33 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 	if attempted > 0 {
 		row.SetupReliability = float64(attempted-row.SetupFailedRuns) / float64(attempted)
 	}
+	// Token usage and provider model versions (#22335/#22346): copied only
+	// when at least one run reported them, so nil still means unknown.
+	if st.tokensKnown {
+		tokens := st.tokens
+		row.TokenUsage = &tokens
+		if row.MergedPRs > 0 {
+			perMerged := float64(tokens.Total()) / float64(row.MergedPRs)
+			row.TokensPerMergedPR = &perMerged
+		}
+	}
+	if len(st.modelVersions) > 0 {
+		row.ModelVersions = make([]string, 0, len(st.modelVersions))
+		for v := range st.modelVersions {
+			row.ModelVersions = append(row.ModelVersions, v)
+		}
+		sort.Strings(row.ModelVersions)
+	}
+	// Half-life weighted counts behind the score (#22346): the raw counts
+	// above are unchanged; the score reads these only when weighting is on.
+	row.recencyWeighted = st.recencyWeighted
+	row.wMergedPRs = st.wMergedPRs
+	row.wFirstPassMerged = st.wFirstPassMerged
+	row.wRuns = st.wRuns
+	row.wFailedRuns = st.wFailedRuns
+	row.wTaskFailedRuns = st.wTaskFailedRuns
+	row.wUnspecifiedFailedRuns = st.wUnspecifiedFailedRuns
+	row.wNothingToShipRuns = st.wNothingToShipRuns
 	row.setClaimToPR(st.claimToPRMinutes)
 	if st.Runs > 0 {
 		denom := st.Runs
@@ -612,10 +867,16 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 // 203/313 ~0.60, so a perfect score on a handful of PRs cannot out-rank a
 // near-perfect score on many.
 func wilsonLowerBound(successes, n int) float64 {
+	return wilsonLowerBoundF(float64(successes), float64(n))
+}
+
+// wilsonLowerBoundF is wilsonLowerBound over float counts, so the half-life
+// weighted sums can feed the same bound (#22346).
+func wilsonLowerBoundF(successes, n float64) float64 {
 	if n <= 0 || successes <= 0 {
 		return 0
 	}
-	low, _, _ := wilsonInterval(successes, n)
+	low, _, _ := wilsonIntervalF(successes, n)
 	return low
 }
 
@@ -623,6 +884,13 @@ func wilsonLowerBound(successes, n int) float64 {
 // effectiveModelsWilsonZ. ok is false when n <= 0 (no denominator, so no
 // interval). successes is clamped into [0, n].
 func wilsonInterval(successes, n int) (low, high float64, ok bool) {
+	return wilsonIntervalF(float64(successes), float64(n))
+}
+
+// wilsonIntervalF is wilsonInterval over float counts. The half-life
+// weighting passes the weighted successes and the effective sample size (the
+// sum of weights) as n, so weighting can never inflate confidence (#22346).
+func wilsonIntervalF(successes, n float64) (low, high float64, ok bool) {
 	if n <= 0 {
 		return 0, 0, false
 	}
@@ -633,11 +901,10 @@ func wilsonInterval(successes, n int) (low, high float64, ok bool) {
 		successes = n
 	}
 	z := effectiveModelsWilsonZ
-	nf := float64(n)
-	p := float64(successes) / nf
-	denom := 1 + z*z/nf
-	centre := p + z*z/(2*nf)
-	margin := z * math.Sqrt(p*(1-p)/nf+z*z/(4*nf*nf))
+	p := successes / n
+	denom := 1 + z*z/n
+	centre := p + z*z/(2*n)
+	margin := z * math.Sqrt(p*(1-p)/n+z*z/(4*n*n))
 	low = math.Max(0, math.Min(p, (centre-margin)/denom))
 	high = math.Min(1, math.Max(p, (centre+margin)/denom))
 	return low, high, true
@@ -654,8 +921,8 @@ func wilsonCI(successes, n int) []float64 {
 }
 
 // effectiveModelScore is the composite rank key: Wilson lower bound of
-// first-pass merges over merged PRs × (1 − upper Wilson bound of the failure
-// rate) × (1 − upper Wilson bound of the nothing-to-ship rate). The run
+// first-pass merges over merged PRs x (1 - upper Wilson bound of the failure
+// rate) x (1 - upper Wilson bound of the nothing-to-ship rate). The run
 // factors are scored pessimistically like first pass, so 0 failures in 3 runs
 // is not worth a full 1.0 (#21606). A row with no runs keeps the first-pass
 // bound alone: hive-agent PRs never have contributor runs.
@@ -668,19 +935,48 @@ func wilsonCI(successes, n int) []float64 {
 // are left out the same way rather than charged, because the relay cannot
 // prove they are the model's fault. Nothing-to-ship stays charged: the agent
 // ran and shipped nothing. "all" restores the previous behavior.
+//
+// Recency weighting (#22346): when the row carries half-life weighted counts
+// the bounds read those instead of the raw counts, with the weighted sum as
+// the effective sample size, so an old perfect record cannot out-rank a
+// smaller fresh one and weighting cannot inflate confidence.
+//
+// Composite formulas (#22335, part of #22315): rank_by=quality multiplies the
+// score by (1 - the upper Wilson bound of the maintainer-edit rate) and (1 -
+// the upper Wilson bound of the 14-day revert rate) over their known samples,
+// so a rate with no sample leaves the score unchanged rather than reading as
+// perfect; rank_by=cost divides it by tokens per merged PR, and a row with
+// unknown usage is never ranked in that mode (the caller keeps it
+// insufficient). rank_by=success, the default, is the score above unchanged.
 func effectiveModelScore(row contributeEffectiveModelRow) float64 {
-	score := wilsonLowerBound(row.FirstPassMerged, row.MergedPRs)
-	if row.RunCount > 0 {
-		runs := row.RunCount
-		failed := row.FailedRuns
-		nothingToShip := row.NothingToShipRuns
-		if normalizeEffectiveModelsFailureAttribution(row.failureAttribution) == effectiveModelsFailureAttributionModel {
-			runs -= row.UnspecifiedFailedRuns
-			failed = row.TaskFailedRuns
+	merged, firstPass := float64(row.MergedPRs), float64(row.FirstPassMerged)
+	runs, failed, nothingToShip := float64(row.RunCount), float64(row.FailedRuns), float64(row.NothingToShipRuns)
+	if row.recencyWeighted {
+		merged, firstPass = row.wMergedPRs, row.wFirstPassMerged
+		runs, failed, nothingToShip = row.wRuns, row.wFailedRuns, row.wNothingToShipRuns
+	}
+	modelMode := normalizeEffectiveModelsFailureAttribution(row.failureAttribution) == effectiveModelsFailureAttributionModel
+	if modelMode {
+		if row.recencyWeighted {
+			runs -= row.wUnspecifiedFailedRuns
+			failed = row.wTaskFailedRuns
+		} else {
+			runs -= float64(row.UnspecifiedFailedRuns)
+			failed = float64(row.TaskFailedRuns)
 		}
-		if runs > 0 {
-			score *= math.Max(0, 1-wilsonUpperBound(failed, runs))
-			score *= math.Max(0, 1-wilsonUpperBound(nothingToShip, runs))
+	}
+	score := wilsonLowerBoundF(firstPass, merged)
+	if runs > 0 {
+		score *= math.Max(0, 1-wilsonUpperBoundF(failed, runs))
+		score *= math.Max(0, 1-wilsonUpperBoundF(nothingToShip, runs))
+	}
+	switch normalizeEffectiveModelsRankBy(row.rankBy) {
+	case effectiveModelsRankByQuality:
+		score *= math.Max(0, 1-wilsonUpperBound(row.MaintainerEditedPRs, row.MaintainerEditSamples))
+		score *= math.Max(0, 1-wilsonUpperBound(row.Reverted14d, row.RevertEligible14d))
+	case effectiveModelsRankByCost:
+		if row.TokensPerMergedPR != nil && *row.TokensPerMergedPR > 0 {
+			score /= *row.TokensPerMergedPR
 		}
 	}
 	return score
@@ -689,7 +985,12 @@ func effectiveModelScore(row contributeEffectiveModelRow) float64 {
 // wilsonUpperBound is the upper end of the Wilson score interval for
 // successes/n; 0 when n <= 0.
 func wilsonUpperBound(successes, n int) float64 {
-	_, high, ok := wilsonInterval(successes, n)
+	return wilsonUpperBoundF(float64(successes), float64(n))
+}
+
+// wilsonUpperBoundF is wilsonUpperBound over float counts (#22346).
+func wilsonUpperBoundF(successes, n float64) float64 {
+	_, high, ok := wilsonIntervalF(successes, n)
 	if !ok {
 		return 0
 	}
