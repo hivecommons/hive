@@ -563,7 +563,8 @@
       "MaxFacts": 0,
       "Priority": null,
       "MergeStrategy": "",
-      "MaxBytes": 0
+      "MaxBytes": 0,
+      "MMRLambda": 0
     },
     "BeadSynthesizer": {
       "Enabled": null,

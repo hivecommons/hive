@@ -61,7 +61,7 @@ func TestPrimerMMR_CollapsesNearDuplicatesIntoOne(t *testing.T) {
 	pk := primer.Prime(context.Background(), []string{"card.tsx"}, []string{"join"})
 
 	if len(pk.Facts) != 2 {
-		t.Fatalf("expected the duplicate cluster to collapse to 2 facts, got %d: %+v", len(pk.Facts), slugsOf(pk.Facts))
+		t.Fatalf("expected the duplicate cluster to collapse to 2 facts, got %d: %+v", len(pk.Facts), strings.Join(slugsInOrder(pk.Facts), ","))
 	}
 	if pk.Collapsed != 1 {
 		t.Fatalf("expected Collapsed=1, got %d", pk.Collapsed)
@@ -76,7 +76,7 @@ func TestPrimerMMR_CollapsesNearDuplicatesIntoOne(t *testing.T) {
 		}
 	}
 	if survivors != 1 {
-		t.Fatalf("the duplicate cluster should leave exactly one fact, got %v", slugsOf(pk.Facts))
+		t.Fatalf("the duplicate cluster should leave exactly one fact, got %v", strings.Join(slugsInOrder(pk.Facts), ","))
 	}
 
 	out, omitted := pk.Render()
@@ -187,7 +187,7 @@ func TestPrimerMMR_DeterministicOutput(t *testing.T) {
 		out, collapsed := p.collapseAndDiversify(append([]Fact(nil), candidates...))
 		pk := &PrimedKnowledge{Facts: out, Collapsed: collapsed, MaxBytes: DefaultPrimerMaxBytes}
 		text, _ := pk.Render()
-		slugs := strings.Join(slugsOf(out), ",")
+		slugs := strings.Join(slugsInOrder(out), ",")
 		if i == 0 {
 			want, wantSlugs = text, slugs
 			continue
@@ -201,7 +201,7 @@ func TestPrimerMMR_DeterministicOutput(t *testing.T) {
 	}
 }
 
-func slugsOf(facts []Fact) []string {
+func slugsInOrder(facts []Fact) []string {
 	out := make([]string, len(facts))
 	for i, f := range facts {
 		out[i] = f.Slug
