@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.102.0)
+
+### Added
+
+- **Each agent's tool processes now run under their own memory and CPU limit** ([#22206](https://github.com/hivecommons/hive/issues/22206)). One agent's test run (jest starting a 1 GB worker per core) could push a 16 GB hive host deep into swap and slow every other agent and hive itself. Hive now moves each agent's tmux pane into its own cgroup v2 child with `memory.max`, `memory.high`, `memory.swap.max` and `cpu.max`, derived from the host's size and the number of agents, so a heavy run hits its own limit instead of the host's; Podman sandbox runs get the same limits as `--memory`/`--memory-swap`/`--cpus`. Change them with `HIVE_AGENT_MEMORY_MAX` and `HIVE_AGENT_CPU_MAX`, or turn them off with `HIVE_AGENT_RESOURCE_LIMITS=off`. Where the cgroup is not writable (cgroup v1, read-only `/sys/fs/cgroup`), hive logs one warning and agents run as before.
+
+### Security
+
+- A PR that mixes in-scope files with files under a repo's `ignore_paths` globs is now reviewed in full ([#22244](https://github.com/hivecommons/hive/issues/22244)). The reviewer's changed-file snapshot used to drop every ignored file, so a mixed PR was reviewed, approved and merged as if those files did not exist, even though they ship with the merge, and the ignore list is editable at the pause tier through POST /api/repos/ignore-paths. Ignored files now stay in the snapshot marked `path_ignored`, the sandbox review prompt tells the reviewer the flag means the lanes skipped the file, not that the review may, and the dependency preflight checks the whole diff, so a manifest under an ignored glob can no longer reach merge with no vulnerability or release-age check. Lanes still skip working on ignored paths everywhere else: the all-ignored `hive-open-pr` refusal, the rule-document tree, the prior-art index and the per-repo out-of-scope kick block are unchanged, and the kick wording now names reviewing a PR as the one exception to "do not work these paths".
+
 ## 2026-12-08 (v6.101.0)
 
 ### Added
