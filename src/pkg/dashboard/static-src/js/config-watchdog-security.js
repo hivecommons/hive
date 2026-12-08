@@ -1106,6 +1106,19 @@
           <div id="sentinel-findings-host"><div class="qa-note">Loading…</div></div>
         </div>`;
 
+      /* Release feedback (#22246, #22247): when a maintainer releases a
+         sentinel hold as reviewed-benign, Hive records the flagged path and
+         the normalized shape of its change; the panel below proposes "do
+         not alert on <shape> under <path>" for a maintainer to confirm
+         (written to sentinel.refinements and revertable here) or dismiss.
+         Loaded asynchronously, like the findings table above. */
+      setTimeout(loadSentinelRefinements, 0);
+      const releaseFeedback = `
+        <div class="qa-schedule" id="sentinel-refinements">
+          <div class="qa-schedule-label">Rule refinements from released holds ${settingHelpMark('settings', 'features', 'Rule refinements from released holds', `When a maintainer releases a sentinel hold as reviewed-benign, Hive records the flagged path and the shape of its change. Pairs with at least one supporting release are proposed here; Confirm writes the refinement to <code>sentinel.refinements</code> so sensitive_path stops alerting on that exact path and shape (behavior rules are never refined), Revert removes the refinement (the hunk-aware rule still applies on its own), and Dismiss remembers the decision for those releases. Nothing is refined without a confirmation.`)}</div>
+          <div id="sentinel-refinements-host"><div class="qa-note">Loading…</div></div>
+        </div>`;
+
       return `
         ${securityModelDatalistHtml()}${agentList}
         <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px">Security posture and access controls saved through the dashboard overlay.</p>
@@ -1114,7 +1127,7 @@
         ${renderSecuritySection('Access', renderGovAccess())}
         ${renderSecuritySection('Input Defense', inputDefense)}
         ${renderSecuritySection('Merge Gates', mergeGates)}
-        ${renderSecuritySection('Suspicious Activity', suspicious + suspiciousFindings)}
+        ${renderSecuritySection('Suspicious Activity', suspicious + suspiciousFindings + releaseFeedback)}
         ${renderSecuritySection('Isolation', isolation)}
         ${renderSecuritySection('Write Surface', writeSurface)}
         ${renderSecuritySection('Prompt sources', promptSources)}
