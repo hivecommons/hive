@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.478.1)
+
+### Fixed
+
+- **proxy: a plain HTTP forward to a host that does not resolve no longer self-reports `proxy_plain_forward_failed`** ([#22296](https://github.com/hivecommons/hive/issues/22296)). An agent probing an in-cluster URL for a service the cluster does not run (for example a kagenti controller health endpoint) got NXDOMAIN on every attempt, and each one logged `proxy: plain HTTP forward failed` at WARN, so the fleet self-reporter filed an environment condition as a proxy defect. NXDOMAIN failures now log at Debug, matching the CONNECT dial path; the agent still gets the 502, and every other failure still logs at WARN, now with an `error_class` field.
+
 ## 2026-12-08 (v5.478.0)
 
 ### Added
