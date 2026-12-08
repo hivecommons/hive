@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.103.0)
+
+### Added
+
+- Hive now accepts the desktop companion's additive smart-turn signal, `POST /api/companion/meetings/{id}/turn?channel=call|mic&seq=N&probability=P`, which quorum-companion#100 sends when its smart-turn model is on; until now every hive answered 404 to it. The hint is validated, checked against the companion meeting (404 when unknown) and logged, then answered 204; it never ends a turn or changes the meeting until the real-fixture scorecard of [#21472](https://github.com/hivecommons/hive/issues/21472) decides whether to use it ([#22308](https://github.com/hivecommons/hive/issues/22308)).
+
 ## 2026-12-08 (v6.102.1)
 
 ### Fixed
