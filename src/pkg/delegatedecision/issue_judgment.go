@@ -103,7 +103,7 @@ var selfreportOpsRemedies = map[string]string{
 	"github_app_not_installed":               "install the GitHub App on the organisation or repositories the spoke serves",
 	"github_app_repo_not_covered":            "add the repository to the GitHub App installation the spoke uses",
 	"github_app_alerts_permission_missing":   "grant Dependabot alerts read-only in the GitHub App settings and re-accept the permission on its installation",
-	"github_app_statuses_permission_missing": "grant Commit statuses read & write in the GitHub App settings and re-accept the permission on its installation",
+	"github_app_statuses_permission_missing": "upgrade to a hive release that degrades without Commit statuses write (it skips the prow/lgtm commit status and keeps the lgtm label plus a PR comment, #22303); the App needs no new permission (#22015)",
 	"proxy_connect_dial_failed":              "restore the spoke's outbound proxy or network path",
 	"proxy_plain_forward_failed":             "check the requested HTTP host, DNS and outbound network path on the spoke",
 	"proxy_tls_handshake_failed":             "fix the spoke's proxy TLS trust (certificate or CA bundle)",
