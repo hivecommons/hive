@@ -25,7 +25,7 @@ func TestAggregateContributeEffectiveModelsThresholdRankingAndPrivacy(t *testing
 	runs := []TaskRunRecord{
 		{TS: now.Format(time.RFC3339), Username: "alice", Backend: "copilot", Model: "opus", Outcome: outcomeCompleted, PRVerified: true, PRURL: "https://github.com/org/repo/pull/1"},
 		{TS: now.Format(time.RFC3339), Username: "alice", Backend: "copilot", Model: "opus", Outcome: outcomeCompleted},
-		{TS: now.Format(time.RFC3339), Username: "bob", Backend: "copilot", Model: "opus", Outcome: outcomeFailed},
+		{TS: now.Format(time.RFC3339), Username: "bob", Backend: "copilot", Model: "opus", Outcome: outcomeFailed, FailureKind: TaskFailureKindTask},
 	}
 	got := aggregateContributeEffectiveModels(prs, runs, "7d", "all", 2, now)
 	if len(got.Ranked) != 2 {
@@ -128,6 +128,39 @@ func TestContributeOperationsRendersEffectiveModelsPanel(t *testing.T) {
 	}
 }
 
+// The failure-attribution half of the card (#22325, part of #22313): the
+// toggle, the four attribution columns, and the coverage note for runs
+// excluded before the PR history.
+func TestContributeOperationsEffectiveModelsFailureAttributionPanel(t *testing.T) {
+	raw, err := os.ReadFile("contribute_landing.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(raw)
+	for _, want := range []string{
+		`data-eff-failures="model"`,
+		`data-eff-failures="all"`,
+		"Model-attributable only",
+		"Count all failures",
+		"effectiveModelsFailures",
+		`'&failures='+encodeURIComponent(effectiveModelsFailures)`,
+		"effectiveSetupPct",
+		"task_failed_runs",
+		"setup_reliability",
+		"unspecified_failed_runs",
+		"setup_failed_runs",
+		"runs_excluded_before_pr_history",
+		"scored_runs_since",
+		"Scoring starts",
+		`function effectiveSetupPct(x){`,
+		`setup reliability`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("effective models failure-attribution panel missing %q", want)
+		}
+	}
+}
+
 func TestContributeOperationsEffectiveModelsPanelCollapsiblePersists(t *testing.T) {
 	raw, err := os.ReadFile("contribute_landing.go")
 	if err != nil {
@@ -193,7 +226,7 @@ func TestContributeOperationsEffectiveModelsDefaultCollapsedBehaviour(t *testing
 	}
 	script := `
 var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
-var effectiveModelsWindow='7d',effectiveModelsFilter='all',effectiveModelsSort='raw',effectiveModelsRequested=false,effectiveModelsLoadSeq=0;
+var effectiveModelsWindow='7d',effectiveModelsFilter='all',effectiveModelsSort='raw',effectiveModelsFailures='model',effectiveModelsRequested=false,effectiveModelsLoadSeq=0;
 function effSampleQuery(){return '';}
 var fetches=0;function fetch(){fetches++;return new Promise(function(){});}
 var store={},lsThrows=false;
@@ -428,5 +461,104 @@ func TestContributeOperationsEffectiveModelsUnmeasuredRunRates(t *testing.T) {
 		if strings.Contains(page, bad) {
 			t.Fatalf("run-derived rate still rendered unconditionally: %q", bad)
 		}
+	}
+}
+
+// TestContributeOperationsEffectiveModelsRendersAttributionValues runs the
+// SHIPPED renderEffectiveModels in node over one fixture response (#22325,
+// part of #22313) and asserts the failure-attribution columns render the
+// fixture's row values: task failures, setup reliability with its failed
+// count, the unspecified count, and the coverage note for runs excluded
+// before the PR history. The governor view reads the same field names from
+// the same response (TestGovernorPRModelsUIRendersFailureAttribution), so
+// both pages render one fixture's values.
+func TestContributeOperationsEffectiveModelsRendersAttributionValues(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; the presence assertions above still ran")
+	}
+	page := renderContributePage(t)
+	var src strings.Builder
+	for _, decl := range []string{
+		"function effectivePct(v){",
+		"function effectiveRateCI(x,key,cell){",
+		"function effectiveRunPct(x,v){",
+		"function effectiveSetupPct(x){",
+		"function effectiveBreadthCell(x){",
+		"function effectiveDifficultyCell(x){",
+		"function effectiveScoreCell(x){",
+		"function effectiveCoverageText(c){",
+		"function effectiveFixed(v){",
+		"function effectiveConfigRows(list){",
+		"function renderEffectiveModels(data){",
+	} {
+		src.WriteString(extractJSFunc(t, page, decl))
+		src.WriteString("\n")
+	}
+	script := `
+function esc(s){return String(s==null?'':s);}
+function opsSortableTable(id,opts){return{rows:(opts&&opts.rows)||[],state:{col:'',dir:'asc'},ariaSort:function(){return 'none';},header:function(c,l){return l;}};}
+function effSampleApplied(d){return{min:(d&&d.min_sample)||(d&&d.min_merged_prs)||5,basis:'merged_prs'};}
+function effSampleBasisLabel(b){return b==='runs'?'runs':'merged PRs';}
+function effSampleSyncControls(){}
+function effSampleNote(){}
+var effectiveModelsWindow='7d',effectiveModelsFilter='all',effectiveModelsFailures='model',effectiveModelsSort='raw',effectiveModelsLastData=null;
+var effectiveModelsSample={group:'model'};
+function El(){this.innerHTML='';this.textContent='';}
+var els={};
+var document={getElementById:function(id){if(!els[id])els[id]=new El();return els[id];}};
+` + src.String() + `
+var FIXTURE={
+  window:'7d',filter:'all',min_merged_prs:1,min_runs:0,failure_attribution:'model',
+  ranked:[{model:'claude-sonnet-5.5',backend:'claude',runtime:'hosted',merged_prs:6,prs:6,
+    first_pass_merge_rate:1,first_pass_merge_rate_n:6,avg_review_rounds:0,avg_fix_attempts:0,
+    runs:12,verified_pr_runs:10,verified_pr_run_rate:10/12,
+    failure_rate:0,task_failed_runs:1,unspecified_failed_runs:30,environment_failed_runs:2,
+    setup_failed_runs:32,setup_reliability:12/44,
+    nothing_to_ship_runs:2,nothing_to_ship_rate:2/12,most_reworked:[]}],
+  insufficient:[],
+  configurations:{ranked:[{configuration:'claude | executor: claude-sonnet-5.5',legacy:false,mode:'solo',runtime:'hosted',
+    merged_prs:6,prs:6,first_pass_merge_rate:1,runs:12,verified_pr_run_rate:10/12,failure_rate:0,
+    task_failed_runs:1,setup_failed_runs:32,setup_reliability:12/44,unspecified_failed_runs:30,nothing_to_ship_rate:2/12,
+    effectiveness_rank:1}],insufficient:[]},
+  coverage:{closed_pr_lookback_days:14,closed_prs_partial:true,runs_since:'2026-09-05T00:00:00Z',
+    scored_runs_since:'2026-10-21T00:00:00Z',runs_excluded_before_pr_history:37}
+};
+renderEffectiveModels(FIXTURE);
+var html=els['effective-models-ranked'].innerHTML;
+var cov=els['effective-models-coverage'].textContent;
+var count=els['effective-models-count'].textContent;
+console.log(JSON.stringify({html:html,cov:cov,count:count}));
+`
+	cmd := exec.Command(node, "-e", script)
+	raw, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node failed: %v\n%s", err, raw)
+	}
+	var got struct {
+		HTML  string `json:"html"`
+		Cov   string `json:"cov"`
+		Count string `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &got); err != nil {
+		t.Fatalf("decode node output %q: %v", raw, err)
+	}
+	for _, want := range []string{
+		// The three new columns, in both the model table and the
+		// configuration table, rendering the fixture's values.
+		"Task fails",
+		"Setup reliability",
+		"Unspecified",
+		">1</td>",             // task_failed_runs
+		"27% (32 setup)</td>", // setup_reliability 12/44 with the failed count beside it
+		">30</td>",            // unspecified_failed_runs
+		"Scoring starts 2026-10-21: 37 older run(s) are excluded",
+	} {
+		if !strings.Contains(got.HTML, want) && !strings.Contains(got.Cov, want) {
+			t.Fatalf("rendered card missing %q: html=%s cov=%s", want, got.HTML, got.Cov)
+		}
+	}
+	if !strings.Contains(got.Cov, "Scoring starts 2026-10-21") || !strings.Contains(got.Cov, "37 older run(s)") {
+		t.Fatalf("coverage note = %q, want the PR-history exclusion explained", got.Cov)
 	}
 }

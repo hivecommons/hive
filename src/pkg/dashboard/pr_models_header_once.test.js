@@ -19,7 +19,7 @@ function pick(re, what) {
 
 const src = [
   'const window = {}; const localStorage = { getItem: () => null, setItem: () => {} };',
-  'let govPRModelsSort = "effectiveness"; let govPRModelsColumnSort = { key: "", dir: "desc" }; let govPRModelsWindow = "7d"; let govPRModelsData = null; let govPRModelsRankOrder = "raw";',
+  'let govPRModelsSort = "effectiveness"; let govPRModelsColumnSort = { key: "", dir: "desc" }; let govPRModelsWindow = "7d"; let govPRModelsData = null; let govPRModelsRankOrder = "raw"; let govPRModelsFailures = "model";',
   // Rank order and evidence helpers (#22314).
   pick(/function governorPRModelsDataCurrent\(data\) \{[\s\S]*?\n    \}\n/, 'governorPRModelsDataCurrent'),
   pick(/function governorPRModelEvidenceText\(eff\) \{[\s\S]*?\n    \}\n/, 'governorPRModelEvidenceText'),

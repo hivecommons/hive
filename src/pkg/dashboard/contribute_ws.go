@@ -630,7 +630,13 @@ type WSMessage struct {
 	// Self-reported and advisory, like Capabilities below. It is recorded and
 	// shown to operators; it does NOT affect selection, admission, or the
 	// failure cooldown. See NormalizeTaskFailureKind.
-	FailureKind       string `json:"failure_kind,omitempty"`
+	FailureKind string `json:"failure_kind,omitempty"`
+	// FailureReason is the OPTIONAL closed reason code that refines
+	// FailureKind "environment" (#22321, part of #22313): which environment
+	// failed (auth wall, quota, provider 5xx, toolchain, ...). Allowlisted by
+	// NormalizeTaskFailureReason; anything unknown or absent normalizes to ""
+	// and is dropped, never echoed verbatim. Advisory exactly like the kind.
+	FailureReason     string `json:"failure_reason,omitempty"`
 	Message           string `json:"message,omitempty"`
 	RegistrationToken string `json:"registration_token,omitempty"`
 	CLIBackend        string `json:"cli_backend,omitempty"`
@@ -743,6 +749,10 @@ type WSMessage struct {
 	TaskKey    string `json:"task_key,omitempty"`
 	SourceType string `json:"source_type,omitempty"`
 	ExternalID string `json:"external_id,omitempty"`
+	// BundleIssues lists the bundled children a task_assign's work package
+	// covers when the assigned issue is a decomposed root claimed as a bundle
+	// (hivecommons/hive#22408). Absent on every single-issue assignment.
+	BundleIssues []int `json:"bundle_issues,omitempty"`
 	// GitHubToken carries the scoped, expiring credential. As of #2537 it is
 	// NEVER populated on task_assign — the credential is split OUT of the
 	// assignment message and delivered only AFTER the task's acceptance decision,
@@ -993,6 +1003,11 @@ type WSTaskAssign struct {
 	Priority string    `json:"priority,omitempty"`
 	Mode     string    `json:"mode,omitempty"`
 	FixPRs   []WSFixPR `json:"fix_prs,omitempty"`
+	// BundleKeys are the canonical keys of the bundled children a bundle
+	// claim covers (hivecommons/hive#22408): the assignment is on the root,
+	// and these children are held by it exactly as the root is, so no other
+	// selection offers them while the package is in flight.
+	BundleKeys []string `json:"bundle_keys,omitempty"`
 }
 
 type WSTaskMCP struct {
@@ -1013,6 +1028,16 @@ func (t *WSTaskAssign) identityKey() string {
 		return t.Key
 	}
 	return worksource.Ref{Repo: t.Repo, Number: t.Number}.Key()
+}
+
+// heldKeys is every work item this assignment holds: the assigned item and,
+// for a bundle claim, each bundled child.
+func (t *WSTaskAssign) heldKeys() []string {
+	key := t.identityKey()
+	if key == "" {
+		return nil
+	}
+	return append([]string{key}, t.BundleKeys...)
 }
 
 // assignDesc renders one assigned work item for the activity feed:
@@ -4911,6 +4936,8 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				Number:     lease.number,
 				Key:        lease.key,
 				Title:      msg.Title,
+				// A resumed bundle claim keeps holding its children (#22408).
+				BundleKeys: append([]string(nil), lease.bundleKeys...),
 			}
 			if lease.number == 0 {
 				if ref, ok := worksource.ParseKey(lease.key); ok {
@@ -5937,6 +5964,12 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			// as quota or as a push hold takes the sender out of the queue or
 			// the repository, and the issue still waits its ten minutes.
 			failureKind := recordedTaskFailureKind(msg)
+			// #22321: the optional closed reason code, allowlisted the same
+			// way the kind is. Unknown or hostile values collapse to "" — the
+			// field is rendered to operators, so no client free text lands in
+			// it. Older relays that send no reason keep "" and behave exactly
+			// as before.
+			failureReason := NormalizeTaskFailureReason(msg.FailureReason)
 			s.contributor.mu.Lock()
 			s.contributor.lastFailure = &ContributorFailure{
 				TaskID:    msg.TaskID,
@@ -5970,6 +6003,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				"result", "failed",
 				"reason", msg.Reason,
 				"failure_kind", failureKind,
+				"failure_reason", failureReason,
 				"permanent", msg.Permanent,
 			)
 			// Durable per-run record (task_run_log.go). The reason is
@@ -5989,6 +6023,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				Role:          s.contributor.role,
 				Outcome:       "failed",
 				FailureKind:   failureKind,
+				FailureReason: failureReason,
 				Reason:        msg.Reason,
 				Permanent:     msg.Permanent,
 				// #7317 item 3: the pane at the moment of failure. The relay

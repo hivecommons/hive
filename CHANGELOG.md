@@ -11,6 +11,32 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.106.0)
+
+### Added
+
+- The Activity monitor shows a person's clanker counts on demand: hovering a PR author icon or a claim holder icon shows issues filed, PRs opened, PRs merged and claims for this week and all on record, with the clanker's backend and model from the attribution trailer (a person without a registered clanker gets their own counts). The new **Group → Contributor** option (off by default) puts rows under one header per person with a single muted count chip. `GET /api/stage-tracker` carries the counts as a `people` block ([#22383](https://github.com/hivecommons/hive/issues/22383)).
+- A contributor relay claiming a decomposed root now receives the same work package the hive's implementing lanes get: a root whose open children edit overlapping files is offered with those children bundled, `task_assign` lists them in `bundle_issues`, the prompt asks for one PR carrying a `Fixes` keyword per child, and the task's single lease on the root holds every bundled child so no other contributor is offered one meanwhile. Unbundled issues are assigned as before ([#22408](https://github.com/hivecommons/hive/issues/22408)).
+
+### Fixed
+
+- A `stage/090-ready-for-human-merge` pull request no longer drops into the Overview card's **No rule matched** while GitHub's mergeability or the hive's merge verdict is unknown, for example while GitHub reads fail on a secondary rate limit or right after a restart. In a repository whose auto-merge is off, the merge classifier now marks an `unknown` verdict as a hand merge too (no sweep merges there whatever GitHub says), so the PR stays **Merge by hand** through the read failure. Any other 090 PR whose merge state was not read is **Other reason** (`stage:090:merge_state_unread`) until a refresh reads it, while a red check the base branch is known to require still sends it to **Author to update the PR** (#22405)
+- `just contribute-hive claude` now stages the Claude login into the contributor container without its rotating refresh token, so a refresh on the host no longer logs a running container out mid-task (and a container can no longer log the host or another container out). When the staged access token expires the relay reports that cause and says to restart the instance to re-stage the host login, and the launch gate names `claude` on the host as the fix for an expired host access token (#22403)
+
+## 2026-12-08 (v6.105.0)
+
+### Added
+
+- Model rankings (Operations > Most effective models and Governor > PRs by model) now show how far each row's evidence reaches and how sure the order is: distinct contributors, repos and run configurations with a **single setup** badge when one contributor or configuration produced more than 80% of the row (`HIVE_EFFECTIVE_MODELS_CONCENTRATION`), each row's merged PRs as easy / medium / hard / unknown (from size and complexity labels, then the PR's diff size, now kept in the attributed PR history), a **difficulty-adjusted** score selectable with `sort=adjusted` beside the raw score (still the default), and **tiers** that group rows whose score intervals overlap so small differences no longer read as a strict order. `docs/model-rankings.md` explains the scores, ties and known limits ([#22314](https://github.com/hivecommons/hive/issues/22314)).
+- knowledge: MMR + near-duplicate collapse in the kick primer (#22363)
+- Lanes now bundle same-file decomposed children into one work package at dispatch time: a kick offers a root's children that edit overlapping files (the same file-set rule the PR-overlap guard applies) as a single item to claim on the root, implemented in one PR carrying a Fixes keyword for every child, sequenced by dependency - instead of one PR per child that the overlap guard then serializes into a slow merge train. Unrelated children still get separate offers. A maintainer directive on the root (`<!-- hive:bundle consolidate -->` / `<!-- hive:bundle separate -->`, or the plain-language "Dispatch directive ... CONSOLIDATE ... one PR per root") is honored as the grouping instruction, and every grouping decision is logged to the lane log naming the issues and the reason ([#22364](https://github.com/hivecommons/hive/issues/22364)).
+- A maintainer can now leave a self-closing workflow issue (`<!-- hive:closes-on-next-run -->`) for its workflow's next run with no fix merged: reply `/hive wait-for-run [why]` (the "What to reply" notice offers it on such an issue). Hive clears its park labels, records the decision in a marked reply, and from then on keeps the issue off the agent and contributor queues and shows it under **Waiting on another item** ("Its workflow closes it after the next run passes."), the same as after a merged fix, instead of re-queueing it for scanners or parking it as **Review** until the run. A new comment from a maintainer puts it back in the queue; the workflow's own comments do not ([#22381](https://github.com/hivecommons/hive/issues/22381)).
+
+### Fixed
+
+- The governor now keeps a bounded per-agent no-progress ledger keyed on `(prompt hash, head SHA, outcome kind)`. When the same kick produces the same non-progressing outcome (`no-op` or `question`) three times in a row, the agent's item is labelled `needs-human` with one comment naming the repeated key and outcome, and an identical kick is withheld until the prompt or head changes. A new head, a new prompt or a progressing outcome resets the run; `governor.kick_no_progress` turns it off or changes the threshold. The ring is in memory, so a restart forgets it (#22337)
+- The issue relay's `label` command re-applies a label that was added once and later removed, instead of reporting it added while making no GitHub call ([#22379](https://github.com/hivecommons/hive/issues/22379)).
+
 ## 2026-12-08 (v6.104.0)
 
 ### Added

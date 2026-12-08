@@ -48,7 +48,7 @@ func TestEffectiveModelsMinSampleFiltersOnEachBasis(t *testing.T) {
 	prs, runs := minSampleFixture(now)
 
 	merged := effectiveModelsSample{}.withQuery(url.Values{"min_sample": {"5"}, "sample_basis": {"merged_prs"}})
-	got := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", merged, now)
+	got := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", merged, now, effectiveModelsFailureAttributionAll)
 	if m := rankedModels(got.Ranked); strings.Join(m, ",") != "hive-only,many-prs" {
 		t.Fatalf("merged_prs basis ranked %v, want hive-only and many-prs", m)
 	}
@@ -57,7 +57,7 @@ func TestEffectiveModelsMinSampleFiltersOnEachBasis(t *testing.T) {
 	}
 
 	byRuns := effectiveModelsSample{}.withQuery(url.Values{"min_sample": {"5"}, "sample_basis": {"runs"}})
-	got = aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", byRuns, now)
+	got = aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", byRuns, now, effectiveModelsFailureAttributionAll)
 	if m := rankedModels(got.Ranked); strings.Join(m, ",") != "many-runs" {
 		t.Fatalf("runs basis ranked %v, want only many-runs", m)
 	}
@@ -77,7 +77,7 @@ func TestEffectiveModelsRunsBasisFallsBackForHiveAgents(t *testing.T) {
 	byRuns := effectiveModelsSample{MinRuns: 3}.withQuery(url.Values{"min_sample": {"5"}, "sample_basis": {"runs"}})
 
 	// The hive filter never has run data: rank on merged PRs and say so.
-	got := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "hive", byRuns, now)
+	got := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "hive", byRuns, now, effectiveModelsFailureAttributionAll)
 	if !got.SampleFallback || got.SampleBasis != effectiveModelsBasisMergedPRs || got.MinSample != got.MinMergedPRs {
 		t.Fatalf("hive filter report = %+v, want fallback to merged_prs at min_merged_prs %d", got.effectiveModelsSampleReport, got.MinMergedPRs)
 	}
@@ -86,7 +86,7 @@ func TestEffectiveModelsRunsBasisFallsBackForHiveAgents(t *testing.T) {
 	}
 
 	// An empty run log falls back the same way on any filter.
-	got = aggregateContributeEffectiveModelsSample(prs, nil, "7d", "all", byRuns, now)
+	got = aggregateContributeEffectiveModelsSample(prs, nil, "7d", "all", byRuns, now, effectiveModelsFailureAttributionAll)
 	if !got.SampleFallback || len(got.Ranked) != 2 {
 		t.Fatalf("no-run report = %+v ranked %v, want fallback and two ranked rows", got.effectiveModelsSampleReport, rankedModels(got.Ranked))
 	}
@@ -96,8 +96,8 @@ func TestEffectiveModelsLegacyMinMergedPRsUnchanged(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	prs, runs := minSampleFixture(now)
 	legacy := aggregateContributeEffectiveModels(prs, runs, "7d", "all", 5, now)
-	viaQuery := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", effectiveModelsSample{}.withQuery(url.Values{"min_merged_prs": {"5"}}), now)
-	alias := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", effectiveModelsSample{}.withQuery(url.Values{"min_sample": {"5"}, "sample_basis": {"merged_prs"}}), now)
+	viaQuery := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", effectiveModelsSample{}.withQuery(url.Values{"min_merged_prs": {"5"}}), now, effectiveModelsFailureAttributionAll)
+	alias := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", effectiveModelsSample{}.withQuery(url.Values{"min_sample": {"5"}, "sample_basis": {"merged_prs"}}), now, effectiveModelsFailureAttributionAll)
 	for name, got := range map[string]contributeEffectiveModelsResponse{"query": viaQuery, "alias": alias} {
 		if got.MinMergedPRs != legacy.MinMergedPRs || strings.Join(rankedModels(got.Ranked), ",") != strings.Join(rankedModels(legacy.Ranked), ",") || len(got.Insufficient) != len(legacy.Insufficient) {
 			t.Fatalf("%s: min_merged_prs %d ranked %v, want legacy %d ranked %v", name, got.MinMergedPRs, rankedModels(got.Ranked), legacy.MinMergedPRs, rankedModels(legacy.Ranked))

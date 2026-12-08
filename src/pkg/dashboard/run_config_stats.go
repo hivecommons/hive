@@ -246,7 +246,9 @@ func effectiveConfigRow(rc RunConfig) contributeEffectiveConfigRow {
 // aggregateEffectiveModelsFromPRAggregationSample ranks models: every PR in
 // the window counted once under prRunConfig, every run once under its
 // configuration, and the existing score and sample rule applied per row.
-func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, now time.Time) contributeEffectiveConfigurations {
+// The failure attribution mode (#22323) is the same as the model rows', so
+// model and configuration rows reconcile in both modes.
+func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, now time.Time, attribution string) contributeEffectiveConfigurations {
 	sample = sample.normalized()
 	cutoff := governorPRModelsCutoff(window, now)
 	byPR := runConfigsByPR(runs)
@@ -287,6 +289,7 @@ func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRec
 		for b := range rs.backends {
 			st.backends[b] = true
 		}
+		st.row.failureAttribution = normalizeEffectiveModelsFailureAttribution(attribution)
 		st.row.setRunStats(rs)
 	}
 	var out contributeEffectiveConfigurations
@@ -298,6 +301,7 @@ func aggregateEffectiveConfigurations(prs []ghpkg.PullRequest, runs []TaskRunRec
 		row.Backends, row.Backend = joinedBackends(st.backends)
 		row.Runtime = runConfigRuntime(st.rc)
 		row.Unattributed = row.Model == modelfamily.Unknown
+		row.failureAttribution = normalizeEffectiveModelsFailureAttribution(attribution)
 		row.Score = effectiveModelScore(row.contributeEffectiveModelRow)
 		if sample.ranks(row.contributeEffectiveModelRow) {
 			out.Ranked = append(out.Ranked, row)
@@ -345,8 +349,8 @@ type governorPRModelConfiguration struct {
 // aggregateGovernorPRModels from the same prs, window and now) by run
 // configuration, and scores each (model, configuration) pair under the same
 // rule as the effort split. It also labels the buckets as the model-only
-// rollup.
-func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []ghpkg.PullRequest, runs []TaskRunRecord, sample effectiveModelsSample, now time.Time) {
+// rollup. The failure attribution mode (#22323) matches the request's.
+func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []ghpkg.PullRequest, runs []TaskRunRecord, sample effectiveModelsSample, now time.Time, attribution string) {
 	if resp == nil {
 		return
 	}
@@ -405,6 +409,7 @@ func applyGovernorPRModelConfigurations(resp *governorPRModelsResponse, prs []gh
 				AvgReviewRounds: c.AvgReviewRounds, AvgFixAttempts: c.AvgFixAttempts,
 				Unattributed: b.Model == modelfamily.Unknown,
 			}
+			row.failureAttribution = normalizeEffectiveModelsFailureAttribution(attribution)
 			row.setRunStats(runStats[c.ConfigID])
 			row.Score = effectiveModelScore(row)
 			pairs = append(pairs, pair{bucket: bi, config: ci, row: row})
