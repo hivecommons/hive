@@ -34,6 +34,10 @@ const (
 	// the API — this bound is purely about the slice we keep for the
 	// classifier downstream.
 	maxFilesPerItem = 300
+	// maxReleaseCommits bounds how many commits of one release the watch
+	// reads and checks for fork origin: the 250 an unpaginated compare
+	// returns. Each checked commit costs one commit-to-PR lookup.
+	maxReleaseCommits = 250
 
 	// prStateClosed, prSortUpdated and prDirectionDesc list recently
 	// closed PRs newest first so the allOlder early-exit (which compares
@@ -324,6 +328,10 @@ func (s *GitHubSource) prFiles(ctx context.Context, up repoRef, number int) ([]s
 func (s *GitHubSource) releases(ctx context.Context, up repoRef, since time.Time) ([]Item, error) {
 	opts := &gh.ListOptions{PerPage: githubPerPage}
 	var out []Item
+	// published holds the tag of every non-draft published release seen,
+	// newest first, so each new release can find the one before it.
+	var published []string
+	prevIndex := map[int]int{} // index in out -> index of its own tag in published
 	for page := 0; ; page++ {
 		rels, resp, err := s.client.Repositories.ListReleases(ctx, up.owner, up.repo, opts)
 		if err != nil {
@@ -340,10 +348,12 @@ func (s *GitHubSource) releases(ctx context.Context, up repoRef, since time.Time
 			if rel.GetDraft() || rel.PublishedAt == nil {
 				continue
 			}
-			published := rel.GetPublishedAt().Time
-			if !published.After(since) {
+			published = append(published, rel.GetTagName())
+			publishedAt := rel.GetPublishedAt().Time
+			if !publishedAt.After(since) {
 				continue
 			}
+			prevIndex[len(out)] = len(published) - 1
 			title := rel.GetName()
 			if title == "" {
 				title = rel.GetTagName()
@@ -354,7 +364,7 @@ func (s *GitHubSource) releases(ctx context.Context, up repoRef, since time.Time
 				Title:     title,
 				Body:      rel.GetBody(),
 				HTMLURL:   rel.GetHTMLURL(),
-				Timestamp: published,
+				Timestamp: publishedAt,
 			})
 		}
 		if resp == nil || resp.NextPage == 0 || allOlder {
@@ -365,7 +375,71 @@ func (s *GitHubSource) releases(ctx context.Context, up repoRef, since time.Time
 		}
 		opts.Page = resp.NextPage
 	}
+	for i := range out {
+		at := prevIndex[i]
+		if at+1 >= len(published) {
+			continue // the oldest release seen: nothing to compare against
+		}
+		s.releaseCommits(ctx, up, published[at+1], published[at], &out[i])
+	}
 	return out, nil
+}
+
+// releaseCommits fills item's commit list with the upstream commits between
+// prevTag and tag, leaving out those whose upstream pull request came from
+// the watching fork, which already has them (hivecommons/hive#22490, the
+// release counterpart of the fromFork PR check). Any lookup failure leaves
+// the list nil, so the release is filed as before rather than with a list
+// that may still name the fork's own changes.
+func (s *GitHubSource) releaseCommits(ctx context.Context, up repoRef, prevTag, tag string, item *Item) {
+	if prevTag == "" || tag == "" {
+		return
+	}
+	cmp, _, err := s.client.Repositories.CompareCommits(ctx, up.owner, up.repo, prevTag, tag, nil)
+	if err != nil || cmp == nil {
+		return
+	}
+	commits := cmp.Commits
+	truncated := cmp.GetTotalCommits() > len(commits)
+	if len(commits) > maxReleaseCommits {
+		commits, truncated = commits[:maxReleaseCommits], true
+	}
+	kept := []ReleaseCommit{}
+	dropped := 0
+	for _, c := range commits {
+		sha := c.GetSHA()
+		if sha == "" {
+			continue
+		}
+		fork, err := s.commitFromFork(ctx, up, sha)
+		if err != nil {
+			return
+		}
+		if fork {
+			dropped++
+			continue
+		}
+		subject, _, _ := strings.Cut(c.GetCommit().GetMessage(), "\n")
+		kept = append(kept, ReleaseCommit{SHA: sha, Subject: strings.TrimSpace(subject)})
+	}
+	item.Commits = kept
+	item.ForkOriginCommits = dropped
+	item.CommitsTruncated = truncated
+}
+
+// commitFromFork reports whether sha reached the upstream through a merged
+// upstream pull request opened from the watching fork.
+func (s *GitHubSource) commitFromFork(ctx context.Context, up repoRef, sha string) (bool, error) {
+	prs, _, err := s.client.PullRequests.ListPullRequestsWithCommit(ctx, up.owner, up.repo, sha, &gh.ListOptions{PerPage: githubPerPage})
+	if err != nil {
+		return false, fmt.Errorf("list pull requests for %s/%s@%s: %w", up.owner, up.repo, sha, err)
+	}
+	for _, pr := range prs {
+		if pr != nil && pr.MergedAt != nil && s.fromFork(pr) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func formatPRRef(number int) string { return fmt.Sprintf("upstream#%d", number) }

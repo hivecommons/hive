@@ -19,6 +19,8 @@ const (
 	maxRenderedFiles = 30
 	// maxSummaryRunes bounds the upstream summary copied into the body.
 	maxSummaryRunes = 1500
+	// maxRenderedCommits bounds a release's commit list; the rest are counted.
+	maxRenderedCommits = 100
 )
 
 // Issue is one fork issue the watch files.
@@ -84,6 +86,7 @@ func RenderIssue(upstream string, item Item, j Judgement, label string) Issue {
 			fmt.Fprintf(&b, "- `%s`\n", f)
 		}
 	}
+	renderReleaseCommits(&b, item)
 	b.WriteString("\nPort the change if it still applies, or close this issue as not planned to dismiss it; a dismissed upstream change is never filed again.\n")
 	b.WriteString("\n")
 	b.WriteString(Marker(upstream, item))
@@ -106,4 +109,44 @@ func summarize(body string) string {
 		return body
 	}
 	return strings.TrimSpace(string(r[:maxSummaryRunes])) + "\n\n_(truncated)_"
+}
+
+// renderReleaseCommits lists a release's commits still to port and says how
+// many were left out because the fork itself sent them upstream
+// (hivecommons/hive#22490). It writes nothing when the commit list is
+// unknown.
+func renderReleaseCommits(b *strings.Builder, item Item) {
+	if item.Kind != KindRelease || (item.Commits == nil && item.ForkOriginCommits == 0) {
+		return
+	}
+	fmt.Fprintf(b, "\n### Commits to port (%d)\n\n", len(item.Commits))
+	b.WriteString("Break this release down from this list only: it is every upstream commit since the previous release, less the ones this fork already has.\n\n")
+	for i, c := range item.Commits {
+		if i >= maxRenderedCommits {
+			fmt.Fprintf(b, "- ... and %d more\n", len(item.Commits)-i)
+			break
+		}
+		sha := shortSHA(c.SHA)
+		if c.Subject != "" {
+			fmt.Fprintf(b, "- `%s` %s\n", sha, c.Subject)
+		} else {
+			fmt.Fprintf(b, "- `%s`\n", sha)
+		}
+	}
+	if item.ForkOriginCommits > 0 {
+		fmt.Fprintf(b, "\n%d %s left out as fork-origin: %s upstream pull request came from this fork, which already has the change.\n",
+			item.ForkOriginCommits, plural(item.ForkOriginCommits, "commit was", "commits were"), plural(item.ForkOriginCommits, "its", "their"))
+	} else {
+		b.WriteString("\nNo commits were left out as fork-origin.\n")
+	}
+	if item.CommitsTruncated {
+		fmt.Fprintf(b, "\nThe release has more than %d commits; only the first %d were read and checked.\n", maxReleaseCommits, maxReleaseCommits)
+	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }

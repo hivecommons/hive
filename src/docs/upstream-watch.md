@@ -75,6 +75,12 @@ repo under `upstream_watch.repos`, in key order, one pass:
    (`published_at`) strictly after the repo's watermark, filtered by
    `sources` and `pr_labels`, oldest first. PRs whose head repository is the
    watching fork itself are skipped, since the fork already has the change.
+   For each release the watch also reads the commits since the previous
+   release (up to 250) and leaves out every commit that reached the upstream
+   through a merged pull request opened from the watching fork. When every
+   commit is fork-origin the release is recorded as `skipped` and no issue is
+   filed. If the commit list cannot be read the release is filed without one,
+   as before.
 3. Classifies each item as `security`, `bugfix`, `feature` or `chore` from
    its labels and conventional-commit title prefix, and estimates the port
    difficulty (`easy`, `moderate`, `hard`) from files and lines changed.
@@ -90,7 +96,10 @@ repo under `upstream_watch.repos`, in key order, one pass:
    upstream link, a summary of the upstream body, the class, the affected
    files, the difficulty estimate and a hidden marker such as
    `<!-- upstream-ref: owner/repo#123 -->` (`owner/repo@<tag>` for a
-   release). The configured `label` (default `upstream/port`) is applied.
+   release). A release issue also lists the commits still to port under
+   **Commits to port** and says how many were left out as fork-origin; the
+   breakdown into child issues works from that list. The configured `label`
+   (default `upstream/port`) is applied.
    Mentions copied from upstream are neutralised so nobody upstream is pinged.
 7. Advances the watermark past every item that was filed, skipped or
    deduplicated.
