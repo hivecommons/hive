@@ -1,1 +1,0 @@
-- An automerge or forge-sweep issue comment left `Unknown` by an ambiguous GitHub response is no longer refused forever and reported as `effect_ledger_op_stuck` after 30 minutes: like issue creates, it now expires after 1h so the next attempt can post. It is reported only if that expiry fails ([#22440](https://github.com/hivecommons/hive/issues/22440)).
