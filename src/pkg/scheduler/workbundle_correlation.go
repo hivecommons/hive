@@ -201,8 +201,11 @@ func kickPRView(actionable *github.ActionableResult) []github.PullRequest {
 }
 
 // openBundlePR names the open PR in prs that is the family's bundle PR, or
-// "": one that links or references the root itself, or that carries a
-// closing keyword or reference for two or more of its correlated children.
+// "": one that closes the root itself, or that closes two or more of its
+// correlated children. Only closing links count (closingIssueLinks): a soft
+// mention - `Part of #root`, `Refs #root`, a title `(#N)` or a bare `#N` - is
+// the line an agent writes in a PR that fixes a single child, and must not
+// hold the rest of the family away from every other lane.
 func openBundlePR(prs []github.PullRequest, repo string, root int, children []github.Issue) string {
 	family := make(map[int]bool, len(children))
 	for _, child := range children {
@@ -215,17 +218,15 @@ func openBundlePR(prs []github.PullRequest, repo string, root int, children []gi
 			continue
 		}
 		seen := make(map[int]bool)
-		for _, list := range [][]github.PRLinkedIssue{pr.LinkedIssues, pr.ReferencedIssues} {
-			for _, linked := range list {
-				if linked.Repo != "" && linked.Repo != repo {
-					continue
-				}
-				if linked.Number == root {
-					return fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
-				}
-				if family[linked.Number] {
-					seen[linked.Number] = true
-				}
+		for _, linked := range closingIssueLinks(pr) {
+			if linked.Repo != "" && linked.Repo != repo {
+				continue
+			}
+			if linked.Number == root {
+				return fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
+			}
+			if family[linked.Number] {
+				seen[linked.Number] = true
 			}
 		}
 		if len(seen) >= 2 {
@@ -233,6 +234,25 @@ func openBundlePR(prs []github.PullRequest, repo string, root int, children []gi
 		}
 	}
 	return ""
+}
+
+// closingIssueLinks is the issues pr closes: GitHub's closing references
+// (LinkedIssues with an empty or fixes Via) and the closing keywords GitHub
+// did not derive (ReferencedIssues with Via fixes). Soft references - refs,
+// title and mention Vias - are left out.
+func closingIssueLinks(pr github.PullRequest) []github.PRLinkedIssue {
+	var out []github.PRLinkedIssue
+	for _, li := range pr.LinkedIssues {
+		if li.Via == "" || li.Via == github.PRLinkViaFixes {
+			out = append(out, li)
+		}
+	}
+	for _, li := range pr.ReferencedIssues {
+		if li.Via == github.PRLinkViaFixes {
+			out = append(out, li)
+		}
+	}
+	return out
 }
 
 // ClaimWorkPackage is the claim-time correlation gate (hivecommons/hive#22416):

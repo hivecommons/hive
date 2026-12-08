@@ -160,6 +160,25 @@ func TestBundleHeldChildren_OpenBundlePRHoldsTheFamily(t *testing.T) {
 	if _, held := s.splitBundleHeld("architect", offer, offer, []github.PullRequest{single}); len(held) != 0 {
 		t.Fatalf("single-child PR must not hold the family: %+v", held)
 	}
+	// A soft mention of the root or of the children is a PR working towards
+	// the family, not its bundle PR (hivecommons/hive#22429 review).
+	soft := bundlePR
+	soft.LinkedIssues = []github.PRLinkedIssue{{Number: 101}}
+	soft.ReferencedIssues = []github.PRLinkedIssue{
+		{Number: 100, Via: github.PRLinkViaRefs},
+		{Number: 102, Via: github.PRLinkViaMention},
+		{Number: 100, Via: github.PRLinkViaTitle},
+	}
+	if _, held := s.splitBundleHeld("architect", offer, offer, []github.PullRequest{soft}); len(held) != 0 {
+		t.Fatalf("a soft root mention must not hold the family: %+v", held)
+	}
+	// A closing keyword for the root GitHub did not derive still marks the bundle PR.
+	closesRoot := bundlePR
+	closesRoot.LinkedIssues = nil
+	closesRoot.ReferencedIssues = []github.PRLinkedIssue{{Number: 100, Via: github.PRLinkViaFixes}}
+	if _, held := s.splitBundleHeld("architect", offer, offer, []github.PullRequest{closesRoot}); len(held) != 2 {
+		t.Fatalf("a PR closing the root holds the family: %+v", held)
+	}
 	merged := bundlePR
 	merged.State = "merged"
 	if _, held := s.splitBundleHeld("architect", offer, offer, []github.PullRequest{merged}); len(held) != 0 {
