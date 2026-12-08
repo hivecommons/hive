@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.478.0)
+
+### Added
+
+- A nightly, path-filtered Gitea smoke workflow now runs the adapter-level governor loop (read, comment and label, hold gate, merge through `forge.Merger`) against a throwaway Gitea container pinned by digest, giving the Gitea adapter the same real-instance coverage the Forgejo and GitLab smokes give their lanes (#22080, part of #22066).
+
+### Fixed
+
+- The Gitea adapter's `RemoveLabel` (and so `SetHold(false)`, the hold-gate clear) now resolves the label name to its numeric id and deletes by id, as Gitea's API requires: the name-based DELETE that Forgejo also accepts silently removed nothing on Gitea, leaving a held pull request permanently gated. A decimal id passed as the label argument (the stage-engine labeler's spelling) still deletes by that id directly. Found by the new Gitea smoke against a real instance (#22080, part of #22066).
+
 ## 2026-12-08 (v5.477.2)
 
 ### Fixed
