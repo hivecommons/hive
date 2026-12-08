@@ -339,6 +339,22 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   // #12200: a run inside a krun contributor inherits the launcher's isolation
   // class; pin it empty so only a test's own `env` declares one.
   process.env.HIVE_ISOLATION_CLASS = '';
+  // #22390: the model/effort detectors read the CLI's real session dirs
+  // under HOME. Pin them to an empty scratch so a developer running this
+  // suite on a machine with real CLI sessions gets the same hermetic run CI
+  // does; a test that wants a transcript passes its fixture dir via `env`
+  // (which the Object.assign below applies on top of these pins).
+  const detectScratch = path.join(__dirname, '..', '.relay-test-tmp', 'detect-home');
+  for (const [dirVar, sub] of [
+    ['HIVE_CLAUDE_PROJECTS_DIR', 'claude-projects'],
+    ['HIVE_COPILOT_SESSIONS_DIR', 'copilot-sessions'],
+    ['CODEX_HOME', 'codex-home'],
+    ['HIVE_OMP_AGENT_DIR', 'omp-agent'],
+    ['HIVE_BOB_DIR', 'bob-home'],
+  ]) {
+    fs.mkdirSync(path.join(detectScratch, sub), { recursive: true });
+    process.env[dirVar] = path.join(detectScratch, sub);
+  }
   Object.assign(process.env, env);
 
   // Keep the relay's task-file/token writes out of the real prod paths.
@@ -947,7 +963,7 @@ test('#16222 a launch line without --model/--effort does not report them to the 
   try {
     assert.strictEqual(relay.effectiveModel(), '');
     assert.strictEqual(relay.effectiveReasoningEffort(), '');
-    assert.deepStrictEqual(relay.progressModelFields(), { reasoning_effort: 'default' });
+    assert.deepStrictEqual(relay.progressModelFields(), { reasoning_effort: 'default', reasoning_effort_source: 'unknown' });
     assert.deepStrictEqual(relay.effectiveSelectionFields(), { cli_backend: 'claude' });
     relay.__setDetectedModel('claude-sonnet-5');
     assert.strictEqual(relay.effectiveModel(), 'claude-sonnet-5',
@@ -3192,6 +3208,226 @@ test('#21723 the env var still wins on a backend with no recorded effort', () =>
   const relay = loadRelay({ backend: 'copilot', reasoningEffort: 'medium' });
   try {
     assert.strictEqual(authEffort(relay), 'medium');
+  } finally { teardown(relay); }
+});
+
+// ---------------------------------------------------------------------------
+// #22390 (relay child #22396) - the observed CLI effort and its provenance.
+// reasoning_effort keeps its value semantics for older hubs; the new
+// reasoning_effort_source field says which source won: explicit_override,
+// observed, inferred_default or unknown. Precedence under test: explicit Hive
+// override, observed CLI effort, reliable inferred default, unknown.
+// ---------------------------------------------------------------------------
+
+function authEffortSource(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return auth.reasoning_effort_source;
+}
+
+// A copilot session-state fixture: <root>/<id>/events.jsonl with the given
+// events, newest mtime so the relay reads this session.
+function makeCopilotFixture(events) {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(scratchRoot, 'copilot-effort-'));
+  const sessDir = path.join(root, 'sess-1');
+  fs.mkdirSync(sessDir, { recursive: true });
+  fs.writeFileSync(path.join(sessDir, 'events.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
+  return { root, eventsFile: path.join(sessDir, 'events.jsonl') };
+}
+
+const COPILOT_USAGE_RECORD = (effort) => ({ type: 'session.usage_record', data: { usage: { reasoningEffort: effort } } });
+
+test('#22390 copilot reports the observed effort from session.usage_record, with observed provenance', () => {
+  const fx = makeCopilotFixture([
+    { type: 'session.start', data: { sessionId: 's1', selectedModel: 'gpt-6.1-terra' } },
+    COPILOT_USAGE_RECORD('medium'),
+  ]);
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_COPILOT_SESSIONS_DIR: fx.root } });
+  try {
+    assert.strictEqual(relay.observedCopilotEffort(), 'medium');
+    assert.strictEqual(authEffort(relay), 'medium');
+    assert.strictEqual(authEffortSource(relay), 'observed');
+    assert.strictEqual(relay.progressModelFields().reasoning_effort_source, 'observed',
+      'progress reports carry the same provenance');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 copilot observed effort: a value outside the vocabulary is never reported', () => {
+  const fx = makeCopilotFixture([COPILOT_USAGE_RECORD('turbo')]);
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_COPILOT_SESSIONS_DIR: fx.root } });
+  try {
+    assert.strictEqual(relay.observedCopilotEffort(), '', 'an unrecognized effort is unknown, never a confident default');
+    assert.strictEqual(authEffort(relay), 'default');
+    assert.strictEqual(authEffortSource(relay), 'unknown');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 claude reports the observed effort from assistant transcript entries', () => {
+  const fx = makeClaudeFixture([
+    { type: 'assistant', message: { model: 'claude-opus-5-20260101', effort: 'high', usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.strictEqual(relay.observedClaudeEffort(), 'high');
+    assert.strictEqual(authEffort(relay), 'high');
+    assert.strictEqual(authEffortSource(relay), 'observed');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 claude observed effort accepts perTurnEffort and skips invalid values', () => {
+  const fx = makeClaudeFixture([
+    { type: 'assistant', message: { model: 'claude-opus-5-20260101', perTurnEffort: 'max', usage: { input_tokens: 1, output_tokens: 1 } } },
+    { type: 'assistant', message: { model: 'claude-opus-5-20260101', perTurnEffort: 'mega', usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    // Newest first: the invalid mega is skipped, the earlier max wins.
+    assert.strictEqual(relay.observedClaudeEffort(), 'max');
+    assert.strictEqual(authEffortSource(relay), 'observed');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+const CODEX_SETTINGS_APPLIED = (effort) => ({ timestamp: '2026-11-17T00:00:00Z', type: 'event_msg', event_msg: { thread_settings_applied: { reasoning_effort: effort } } });
+const codexTurnWithEffort = (model, effort) => ({ timestamp: '2026-11-17T00:00:00Z', type: 'turn_context', payload: { model, effort } });
+
+test('#22390 codex observed effort: turn_context wins, thread_settings_applied is the fallback, config.toml is inferred', () => {
+  const root = makeCodexHome({
+    '2026/11/17/rollout-2026-11-17T10-00-00-bbb.jsonl': [
+      CODEX_SETTINGS_APPLIED('high'),
+      codexTurnWithEffort('gpt-6.1-terra', 'medium'),
+    ],
+  }, 'model = "gpt-6.1-terra"\nmodel_reasoning_effort = "low"\n');
+  const relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: root } });
+  try {
+    assert.strictEqual(relay.observedCodexEffort(), 'medium', 'the newest turn_context effort wins');
+    assert.strictEqual(authEffort(relay), 'medium');
+    assert.strictEqual(authEffortSource(relay), 'observed', 'a rollout-recorded effort is observed, not the config default');
+  } finally {
+    teardown(relay);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 codex observed effort falls back to thread_settings_applied, then to the config.toml inference', () => {
+  const settingsOnly = makeCodexHome({
+    '2026/11/17/rollout-2026-11-17T10-00-00-bbb.jsonl': [CODEX_SETTINGS_APPLIED('xhigh')],
+  }, 'model_reasoning_effort = "low"\n');
+  const noRollout = makeCodexHome({}, 'model_reasoning_effort = "low"\n');
+  try {
+    let relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: settingsOnly } });
+    try {
+      assert.strictEqual(relay.observedCodexEffort(), 'xhigh');
+      assert.strictEqual(authEffort(relay), 'xhigh');
+      assert.strictEqual(authEffortSource(relay), 'observed');
+    } finally { teardown(relay); }
+    relay = loadRelay({ backend: 'codex', env: { CODEX_HOME: noRollout } });
+    try {
+      assert.strictEqual(authEffort(relay), 'low', 'config.toml still answers when no rollout records an effort');
+      assert.strictEqual(authEffortSource(relay), 'inferred_default', 'a config default is labelled inferred, never observed');
+    } finally { teardown(relay); }
+  } finally {
+    fs.rmSync(settingsOnly, { recursive: true, force: true });
+    fs.rmSync(noRollout, { recursive: true, force: true });
+  }
+});
+
+const OMP_THINKING_CHANGE = (level) => ({ type: 'thinking_level_change', thinkingLevel: level, timestamp: '2026-09-19T14:00:00Z' });
+
+test('#22390 omp reports the observed thinking level from thinking_level_change', () => {
+  const fx = makeOmpFixture({
+    config: OMP_CONFIG_WITH_ADVISOR,
+    session: [OMP_MODEL_CHANGE, OMP_THINKING_CHANGE('high')],
+  });
+  const relay = loadRelay({ backend: 'omp', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(relay.observedOmpEffort(), 'high');
+    assert.strictEqual(authEffort(relay), 'high');
+    assert.strictEqual(authEffortSource(relay), 'observed', 'the session record outranks the configured :medium suffix');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 omp observed effort: a mid-session change reaches task_progress on the next refresh', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_WITH_ADVISOR, session: [OMP_MODEL_CHANGE, OMP_THINKING_CHANGE('low')] });
+  const relay = loadRelay({ backend: 'omp', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.strictEqual(relay.refreshObservedEffort(), 'low');
+    // The session switches its thinking level mid-run.
+    fs.appendFileSync(fx.sessionFile, JSON.stringify(OMP_THINKING_CHANGE('xhigh')) + '\n');
+    assert.strictEqual(relay.refreshObservedEffort(), 'xhigh');
+    const fields = relay.progressModelFields();
+    assert.strictEqual(fields.reasoning_effort, 'xhigh');
+    assert.strictEqual(fields.reasoning_effort_source, 'observed');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 a missing transcript means unknown, not a default', () => {
+  const empty = makeOmpFixture({ config: OMP_CONFIG_WITH_ADVISOR, session: null });
+  const relay = loadRelay({ backend: 'omp', env: { HIVE_OMP_AGENT_DIR: empty.agentDir } });
+  try {
+    assert.strictEqual(relay.observedOmpEffort(), '');
+    // config.yml still names an effort, so it is reported - as inferred.
+    assert.strictEqual(authEffort(relay), 'medium');
+    assert.strictEqual(authEffortSource(relay), 'inferred_default');
+  } finally {
+    teardown(relay);
+    fs.rmSync(empty.root, { recursive: true, force: true });
+  }
+});
+
+test('#22390 precedence: explicit override beats observed, observed beats inferred, else unknown', () => {
+  // Explicit wins over an observed transcript value.
+  const claudeFx = makeClaudeFixture([
+    { type: 'assistant', message: { model: 'claude-opus-5-20260101', effort: 'high', usage: { input_tokens: 1, output_tokens: 1 } } },
+  ]);
+  let relay = loadRelay({ backend: 'claude', model: '', reasoningEffort: 'low', env: { HIVE_CLAUDE_PROJECTS_DIR: claudeFx.projectsDir } });
+  try {
+    assert.strictEqual(relay.observedClaudeEffort(), 'high');
+    assert.strictEqual(authEffort(relay), 'low', 'the operator override is the value in effect');
+    assert.strictEqual(authEffortSource(relay), 'explicit_override');
+  } finally {
+    teardown(relay);
+    fs.rmSync(claudeFx.root, { recursive: true, force: true });
+  }
+  // Observed wins over an inferred config default.
+  const ompFx = makeOmpFixture({
+    config: OMP_CONFIG_WITH_ADVISOR,
+    session: [OMP_MODEL_CHANGE, OMP_THINKING_CHANGE('minimal')],
+  });
+  relay = loadRelay({ backend: 'omp', env: { HIVE_OMP_AGENT_DIR: ompFx.agentDir } });
+  try {
+    assert.strictEqual(relay.detectOmpSelection().effort, 'medium', 'the configured selection still carries its :medium suffix');
+    assert.strictEqual(authEffort(relay), 'minimal', 'the session record outranks the config default');
+    assert.strictEqual(authEffortSource(relay), 'observed');
+  } finally {
+    teardown(relay);
+    fs.rmSync(ompFx.root, { recursive: true, force: true });
+  }
+  // Nothing known: unknown, with the legacy default value for older hubs.
+  relay = loadRelay({ backend: 'bob' });
+  try {
+    assert.strictEqual(authEffort(relay), 'default');
+    assert.strictEqual(authEffortSource(relay), 'unknown');
   } finally { teardown(relay); }
 });
 

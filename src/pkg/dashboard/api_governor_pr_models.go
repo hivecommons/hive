@@ -55,6 +55,11 @@ type governorPRModelsResponse struct {
 	// effectiveness scores (#22323, part of #22313): "model" (default) or
 	// "all". Same field and values as /api/contribute/effective-models.
 	FailureAttribution string `json:"failure_attribution,omitempty"`
+	// EffortSource echoes the resolved ?effort_source= filter behind the
+	// per-effort effectiveness ranking (#22398): "measured" (default),
+	// "all", or one stored provenance (observed, explicit_override,
+	// inferred_default, unknown).
+	EffortSource string `json:"effort_source,omitempty"`
 }
 
 // governorPRModelBucket is one canonical model (modelfamily.Canonical folds
@@ -187,6 +192,12 @@ type governorPRModelEffort struct {
 	governorPRModelSliceStats
 	Rework        governorPRModelRework         `json:"rework"`
 	Effectiveness *governorPRModelEffectiveness `json:"effectiveness,omitempty"`
+	// InferredRuns / UnknownRuns (#22398) count this row's run records
+	// whose effort provenance is inferred_default or unknown. Filled only
+	// in the combined view (?effort_source=all), where such runs are shown
+	// alongside measured ones; a measured ranking counts neither.
+	InferredRuns int `json:"inferred_runs,omitempty"`
+	UnknownRuns  int `json:"unknown_runs,omitempty"`
 }
 
 // governorPRModelSliceStats are the outcome and rework figures shared by a
@@ -347,7 +358,9 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	resp.Sort, resp.ConcentrationThreshold = effective.Sort, effective.ConcentrationThreshold
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
 	resp.effectiveModelsSampleReport = effective.effectiveModelsSampleReport
-	applyGovernorPRModelEffortEffectiveness(&resp, aggregateEffectiveRunStatsByEffort(runs), sample, attribution)
+	effortSource := normalizeEffortSourceFilter(r.URL.Query().Get("effort_source"))
+	resp.EffortSource = effortSource
+	applyGovernorPRModelEffortEffectiveness(&resp, runs, sample, attribution, effortSource)
 	applyGovernorPRModelConfigurations(&resp, attributed, runs, sample, now, attribution)
 	launchCost, launchCostReady := s.launchCostSnapshotForPRModels()
 	applyGovernorPRModelHiveCost(&resp, attributed, launchCost, launchCostReady, now)

@@ -175,7 +175,7 @@ function reworkHarness(stored = {}) {
     columns[0],
     ...['governorPRModelEffortRows', 'governorPRModelUnattributed'].map(extractFunction),
     `let govPRModelsSplitEffort = ${stored.splitEffort ? 'true' : 'false'};`,
-    ...['loadGovernorPRModelReworkSort', 'setGovernorPRModelReworkSort', 'governorPRModelReworkValues', 'governorPRModelReworkRows', 'governorPRModelReworkHeadHtml', 'governorPRModelReworkTableHtml'].map(extractFunction),
+    ...['governorPRModelEffortChipHtml', 'loadGovernorPRModelReworkSort', 'setGovernorPRModelReworkSort', 'governorPRModelReworkValues', 'governorPRModelReworkRows', 'governorPRModelReworkHeadHtml', 'governorPRModelReworkTableHtml'].map(extractFunction),
     'let govPRModelReworkSort = loadGovernorPRModelReworkSort();',
     'this.api = { sort: setGovernorPRModelReworkSort, rows: governorPRModelReworkRows, table: governorPRModelReworkTableHtml };',
   ].join('\n'), sandbox);
@@ -260,7 +260,7 @@ test('Split by effort gives each (model, effort) pair its own row, rank and numb
     "let govPRModelsSort = 'effectiveness'; let govPRModelsColumnSort = { key: '', dir: 'desc' };",
     'function renderGovernorFromLastStatus() { renders++; }',
     'let govPRModelsSplitEffort = loadGovernorPRModelsSplitEffort();',
-    ...['loadGovernorPRModelsSplitEffort', 'setGovernorPRModelsSplitEffort', 'governorPRModelEffortRows', 'governorPRModelUnattributed', 'governorPRModelRows'].map(extractFunction),
+    ...['loadGovernorPRModelsSplitEffort', 'setGovernorPRModelsSplitEffort', 'governorPRModelEffortChipHtml', 'governorPRModelEffortRows', 'governorPRModelUnattributed', 'governorPRModelRows'].map(extractFunction),
     'this.api = { toggle: setGovernorPRModelsSplitEffort, rows: governorPRModelRows, on: () => govPRModelsSplitEffort };',
   ].join('\n'), ctx);
   const api = ctx.api;

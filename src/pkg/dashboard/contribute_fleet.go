@@ -141,8 +141,12 @@ type FleetClanker struct {
 	CLIBackend      string `json:"cli_backend,omitempty"`
 	Model           string `json:"model,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	KnowledgeLoaded *bool  `json:"knowledge_loaded,omitempty"`
-	KnowledgeError  string `json:"knowledge_error,omitempty"`
+	// ReasoningEffortSource is the provenance of ReasoningEffort
+	// (hivecommons/hive#22397): explicit_override, observed,
+	// inferred_default or unknown.
+	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
+	KnowledgeLoaded       *bool  `json:"knowledge_loaded,omitempty"`
+	KnowledgeError        string `json:"knowledge_error,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model reviewing this
 	// contributor's work and its effort (hivecommons/hive#7760); omitted for a
 	// single-model backend.
@@ -301,19 +305,20 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	for _, c := range h.connections {
 		c.mu.Lock()
 		fc := FleetClanker{
-			CLIBackend:      c.cliBackend,
-			Model:           c.model,
-			ReasoningEffort: c.reasoningEffort,
-			KnowledgeLoaded: c.knowledgeLoaded,
-			KnowledgeError:  c.knowledgeError,
-			AdvisorModel:    c.advisorModel,
-			AdvisorEffort:   c.advisorEffort,
-			Role:            c.role,
-			ClientRole:      c.clientRole,
-			AssignedRole:    c.assignedRole,
-			ConnectedAt:     c.connectedAt.UTC().Format(time.RFC3339),
-			LastActivity:    c.lastPong.UTC().Format(time.RFC3339),
-			Stale:           time.Since(c.lastPong) > wsHeartbeatTimeout,
+			CLIBackend:            c.cliBackend,
+			Model:                 c.model,
+			ReasoningEffort:       c.reasoningEffort,
+			ReasoningEffortSource: c.reasoningEffortSource,
+			KnowledgeLoaded:       c.knowledgeLoaded,
+			KnowledgeError:        c.knowledgeError,
+			AdvisorModel:          c.advisorModel,
+			AdvisorEffort:         c.advisorEffort,
+			Role:                  c.role,
+			ClientRole:            c.clientRole,
+			AssignedRole:          c.assignedRole,
+			ConnectedAt:           c.connectedAt.UTC().Format(time.RFC3339),
+			LastActivity:          c.lastPong.UTC().Format(time.RFC3339),
+			Stale:                 time.Since(c.lastPong) > wsHeartbeatTimeout,
 		}
 		fc.PrewalkPlannerModel, fc.PrewalkPlannerEffort = c.prewalk.PlannerModel, c.prewalk.PlannerEffort
 		fc.PrewalkExecutorModel, fc.PrewalkExecutorEffort = c.prewalk.ExecutorModel, c.prewalk.ExecutorEffort

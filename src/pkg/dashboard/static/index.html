@@ -36663,6 +36663,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           backend: b.backend,
           backends: b.backends,
           effort: e.effort || 'unknown',
+          // #22390: the combined view's marker counts, so an effort row
+          // that folds in inferred or unknown-provenance runs says so.
+          inferred_runs: e.inferred_runs || 0,
+          unknown_runs: e.unknown_runs || 0,
           prs: e.prs || 0,
           merged: e.merged || 0,
           open: e.open || 0,
@@ -37241,6 +37245,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const p = new URLSearchParams(window.location.search).get('failures');
       if (p === 'all' || p === 'model') govPRModelsFailures = p;
     } catch (_) { /* keep the default */ }
+    // Effort-provenance filter behind the per-effort ranking (#22390): the
+    // default 'measured' counts only observed and operator-set efforts, so an
+    // inferred or legacy record never contaminates a measured ranking; 'all'
+    // adds every record back with the affected rows marked. Kept in the page
+    // URL (?effort_source=) so a shared link shows the same ranking.
+    let govPRModelsEffortSource = (() => { try { return new URLSearchParams(window.location.search).get('effort_source') === 'all' ? 'all' : 'measured'; } catch (_) { return 'measured'; } })();
     let govPRModelsSort = 'effectiveness';
     // Rank order the server ranks and tiers by (?sort=raw|adjusted, #22314),
     // kept in the page URL as gov_sort so a shared link keeps it.
@@ -37297,6 +37307,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return loadGovernorPRModels(true, govPRModelsWindow);
     }
     window.setGovernorPRModelsFailureAttribution = setGovernorPRModelsFailureAttribution;
+    // Effort-provenance toggle (#22390): re-query the same window with
+    // effort_source=measured|all and keep the choice in the page URL.
+    function setGovernorPRModelsEffortSource(mode) {
+      govPRModelsEffortSource = mode === 'all' ? 'all' : 'measured';
+      expandGovernorPRModelsSection();
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.set('effort_source', govPRModelsEffortSource);
+        window.history.replaceState(null, '', u);
+      } catch (_) { /* URL not writable; the toggle still re-queries */ }
+      renderGovernorFromLastStatus();
+      return loadGovernorPRModels(true, govPRModelsWindow);
+    }
+    window.setGovernorPRModelsEffortSource = setGovernorPRModelsEffortSource;
     function setGovernorPRModelsSort(sortName) {
       govPRModelsSort = sortName === 'count' ? 'count' : 'effectiveness';
       govPRModelsColumnSort = { key: '', dir: 'desc' };
@@ -37568,11 +37592,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // (#22314) and the failure attribution mode (#22313) are all part of
       // the request.
       const sampleQuery = governorPRModelsSampleQuery();
-      if (!force && govPRModelsData && govPRModelsData.window === requestedWindow && govPRModelsData._sampleQuery === sampleQuery && (govPRModelsData.sort || 'raw') === govPRModelsRankOrder && (govPRModelsData.failure_attribution || 'model') === govPRModelsFailures) return;
+      if (!force && govPRModelsData && govPRModelsData.window === requestedWindow && govPRModelsData._sampleQuery === sampleQuery && (govPRModelsData.sort || 'raw') === govPRModelsRankOrder && (govPRModelsData.failure_attribution || 'model') === govPRModelsFailures && (govPRModelsData.effort_source || 'measured') === govPRModelsEffortSource) return;
       govPRModelsWindow = requestedWindow;
       govPRModelsLoading = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${sampleQuery}&sort=${encodeURIComponent(govPRModelsRankOrder)}&failures=${encodeURIComponent(govPRModelsFailures)}`);
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${sampleQuery}&sort=${encodeURIComponent(govPRModelsRankOrder)}&failures=${encodeURIComponent(govPRModelsFailures)}&effort_source=${encodeURIComponent(govPRModelsEffortSource)}`);
         if (res.ok) {
           const data = await res.json();
           govPRModelsData = { ...data, window: data?.window || requestedWindow, sort: data?.sort || govPRModelsRankOrder, _sampleQuery: sampleQuery };
@@ -37732,6 +37756,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<th><button type="button" class="gov-pr-model-sort${active ? ' active' : ''}" data-action="setGovernorPRModelReworkSort" data-arg0="${key}" aria-label="${escapeHtml(ariaLabel)}">${label}${arrow}</button></th>`;
     }
 
+    // governorPRModelEffortChipHtml renders a row's effort chip (#21605),
+    // marked when the combined effort-provenance view (#22390) folded
+    // inferred or unknown-provenance runs into the row's ranking: a marked
+    // chip is never read as a fully measured one.
+    function governorPRModelEffortChipHtml(b) {
+      if (!b.effort) return '';
+      const inferred = (b.inferred_runs || 0) + (b.unknown_runs || 0);
+      const mark = inferred ? ` <span class="gov-pr-model-effort-src" title="${inferred} of this row's runs have inferred or unknown effort provenance (shown because the 'all effort' view is on)">~${inferred}</span>` : '';
+      return `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded${inferred ? `; ${inferred} runs of inferred or unknown provenance are folded in` : ''}">${escapeHtml(b.effort)}</span>${mark}`;
+    }
+
     function governorPRModelReworkTableHtml(data) {
       return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Rework by model${govPRModelsSplitEffort ? ' and effort' : ''}. Click a column to sort. This table keeps its own sort: the controls for the model rows above do not change it. Rows with sample 0 stay last. Unranked rows do not meet the card's minimum sample requirements.</div>
       <table class="gov-pr-model-table" aria-label="PR rework by model">
@@ -37741,7 +37776,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // Sample 0 means nothing was measured: show a dash, not a zero.
           const measured = value => rw.sample_prs ? value() : '—';
           const unranked = b.effectiveness && !b.effectiveness.rank && !governorPRModelUnattributed(b);
-          const effort = b.effort ? `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded">${escapeHtml(b.effort)}</span>` : '';
+          const effort = governorPRModelEffortChipHtml(b);
           return `<tr>
             <td>${escapeHtml(b.model || 'unknown')}${effort}${unranked ? ' <span class="gov-pr-model-sub">unranked</span>' : ''}<div class="gov-pr-model-sub">${escapeHtml(b.backend || 'unknown')}</div></td>
             <td>${measured(() => `${((rw.first_pass_merge_rate || 0) * 100).toFixed(0)}%`)}</td>
@@ -37845,6 +37880,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const colSortLabel = colSort.key ? governorPRModelSortLabel(colSort.key) : '';
       const colSortButton = colSortLabel ? `<button type="button" class="active gov-pr-models-colsort" data-action="setGovernorPRModelsColumnSort" data-arg0="${colSort.key}" title="Sorted by ${escapeHtml(colSortLabel)}. Click to reverse; choose rank or PR count to go back.">${escapeHtml(colSortLabel)} ${colSort.dir === 'asc' ? '▴' : '▾'}</button>` : '';
       const sortButtons = [['effectiveness', 'rank'], ['count', 'PR count']].map(([v, label]) => `<button type="button" class="${!colSort.key && govPRModelsSort === v ? 'active' : ''}" data-action="setGovernorPRModelsSort" data-arg0="${v}" title="Sort PRs by model by ${label}">${label}</button>`).join('') + colSortButton + governorPRModelsSplitEffortButton() +
+        [['measured', 'measured effort'], ['all', 'all effort']].map(([v, label]) => `<button type="button" class="${govPRModelsEffortSource === v ? 'active' : ''}" data-action="setGovernorPRModelsEffortSource" data-arg0="${v}" title="${v === 'measured' ? 'Rank each effort only on runs the CLI or operator actually set (observed or explicit); inferred and legacy records are excluded' : 'Add inferred and unknown-provenance runs back into the effort ranking, with the affected rows marked'}">${label}</button>`).join('') +
         [['raw', 'raw score'], ['adjusted', 'difficulty-adjusted']].map(([v, label]) => `<button type="button" class="${govPRModelsRankOrder === v ? 'active' : ''}" data-action="setGovernorPRModelsRankOrder" data-arg0="${v}" title="Rank and tier models by the ${label} score">${label}</button>`).join('');
       const modelRows = data ? governorPRModelRows(data) : [];
       const modelCount = data && Array.isArray(data.buckets) ? data.buckets.length : 0;
@@ -37941,7 +37977,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 ? `\nAdjusted score ${(Number(eff.adjusted_score) || 0).toFixed(3)}${eff.adjusted_fallback ? ' (no merged PR of known difficulty: equals the raw score)' : ` = score × difficulty factor ${(Number(eff.difficulty_factor) || 1).toFixed(2)}`}` : '';
               const tierLine = eff.tier ? `\nTier ${eff.tier}${Array.isArray(eff.score_interval) && eff.score_interval.length === 2 ? ` · score interval ${(Number(eff.score_interval[0]) || 0).toFixed(3)}–${(Number(eff.score_interval[1]) || 0).toFixed(3)}` : ''}` : '';
               const evidenceLine = evidence ? `\nEvidence: ${evidence}${eff.concentrated ? ' · single setup' : ''}` : '';
-              const effortChip = b.effort ? `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded">${escapeHtml(b.effort)}</span>` : '';
+              const effortChip = governorPRModelEffortChipHtml(b);
               const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
               return `${tierHead}<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
                 <div><div class="gov-pr-model-name">${rank}${escapeHtml(b.model || 'unknown')}${effortChip}${singleSetup}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>

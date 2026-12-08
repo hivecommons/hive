@@ -1166,7 +1166,7 @@ func TestContributeActivityHonorsLimit(t *testing.T) {
 	s := NewServer(0, slog.Default())
 	s.registerContributeRoutes()
 	for i := 0; i < 7; i++ {
-		s.contributeHub.addActivity(fmt.Sprintf("user-%d", i), "task_complete", "scanner", "copilot", "gpt", "", fmt.Sprintf("repo#%d", i))
+		s.contributeHub.addActivity(fmt.Sprintf("user-%d", i), "task_complete", "scanner", "copilot", "gpt", "", "", fmt.Sprintf("repo#%d", i))
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/contribute/activity?limit=3", nil)

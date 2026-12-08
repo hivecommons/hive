@@ -104,6 +104,12 @@ type TaskRunRecord struct {
 	Provider         string `json:"provider,omitempty"`
 	Model            string `json:"model,omitempty"`
 	Effort           string `json:"effort,omitempty"`
+	// EffortSource is the provenance of Effort (hivecommons/hive#22390,
+	// hub child #22397): explicit_override, observed, inferred_default or
+	// unknown. Empty on records written before the field existed; readers
+	// treat that (and any unrecognized value) as unknown, and a "default"
+	// effort with no source as legacy - never an observed value (#22398).
+	EffortSource string `json:"effort_source,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// and its effort (hivecommons/hive#7760), when the relay reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
