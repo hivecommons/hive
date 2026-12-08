@@ -138,6 +138,7 @@ func (f *giteaForge) repoLabelIDs(ctx context.Context, owner, name string, label
 	if err != nil {
 		return nil, err
 	}
+	endpoint := fmt.Sprintf("/repos/%s/%s/labels", url.PathEscape(owner), url.PathEscape(name))
 	ids := make([]int64, 0, len(labels))
 	for _, want := range labels {
 		id, found := int64(0), false
