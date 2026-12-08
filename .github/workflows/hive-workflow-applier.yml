@@ -46,6 +46,80 @@ jobs:
           echo "Dispatched by: $APPLY_SENDER"
           echo "Diff sha256: $APPLY_DIFF_SHA256"
 
+      # The payload is only the caller's claim. Check it against GitHub before
+      # anything is applied (hivecommons/hive#22272): comment_url is where the
+      # hive found the diff, so its last fenced diff block must hash to
+      # diff_sha256, and the issue must carry an approval command by the named
+      # approver, a person with maintain or admin here, posted after the diff.
+      # A dashboard approval leaves no such comment and is refused.
+      - name: Verify the approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$APPLY_ISSUE_REPO" =~ ^hivecommons/[A-Za-z0-9_.-]+$ ]] || { echo "::error::issue_repo must be in the hivecommons org"; exit 1; }
+          re="^https://github\.com/${APPLY_ISSUE_REPO//./\\.}/(issues|pull)/${APPLY_ISSUE}(#issuecomment-([0-9]+))?$"
+          [[ "$APPLY_COMMENT_URL" =~ $re ]] || { echo "::error::comment_url must be ${APPLY_ISSUE_REPO}#${APPLY_ISSUE} or a comment on it"; exit 1; }
+          cid="${BASH_REMATCH[3]}"
+          v="$RUNNER_TEMP/verify"; mkdir -p "$v"
+          if [ -n "$cid" ]; then
+            gh api "repos/${APPLY_ISSUE_REPO}/issues/comments/${cid}" > "$v/source.json"
+          else
+            gh api "repos/${APPLY_ISSUE_REPO}/issues/${APPLY_ISSUE}" > "$v/source.json"
+          fi
+          gh api --paginate --slurp "repos/${APPLY_ISSUE_REPO}/issues/${APPLY_ISSUE}/comments?per_page=100" > "$v/comments.json"
+          python3 -I - "$v/source.json" "$v/comments.json" > "$v/approval.txt" <<'PY'
+          import hashlib, json, os, re, sys
+          src = json.load(open(sys.argv[1]))
+          comments = [c for page in json.load(open(sys.argv[2])) for c in page]
+          if src.get("html_url") != os.environ["APPLY_COMMENT_URL"]:
+              sys.exit("::error::comment_url is not a comment on the source issue")
+          # Same normalisation and block choice as the hive sender
+          # (lastWorkflowDiffBlock in src/pkg/github/workflow_apply_dispatch.go).
+          lines = (src.get("body") or "").replace("\r\n", "\n").split("\n")
+          last, i = "", 0
+          while i < len(lines):
+              m = re.match(r"^(`{3,}|~{3,})(.*)$", lines[i].strip())
+              if not m or m.group(2).strip().lower() != "diff":
+                  i += 1
+                  continue
+              fence, block, closed = m.group(1), [], False
+              for j in range(i + 1, len(lines)):
+                  t = lines[j].strip()
+                  if t.startswith(fence) and t.strip(fence[0]) == "":
+                      closed, i = True, j
+                      break
+                  block.append(lines[j])
+              if not closed:
+                  break
+              d = "\n".join(block).replace("\r\n", "\n").rstrip("\n")
+              if d:
+                  last = d + "\n"
+              i += 1
+          if hashlib.sha256(last.encode()).hexdigest() != os.environ["APPLY_DIFF_SHA256"]:
+              sys.exit("::error::diff_sha256 does not match the last diff block in comment_url")
+          # First non-empty line only, never quoted, as the hive parses it.
+          cmd = re.compile(r"^/hive\s+(approve(\s|$)|decision\s+(approve|approved|lgtm)\b|decision\s+yes\s*$)", re.I)
+          who = os.environ["APPLY_APPROVER"].lower()
+          for c in comments:
+              user = c.get("user") or {}
+              if (user.get("login") or "").lower() != who or user.get("type") != "User":
+                  continue
+              if c["created_at"] < src["created_at"]:
+                  continue
+              first = next((l.strip() for l in (c.get("body") or "").splitlines() if l.strip()), "")
+              if cmd.match(first):
+                  print(c["html_url"])
+                  sys.exit(0)
+          sys.exit("::error::no /hive approve by %s on the issue after the diff was posted" % os.environ["APPLY_APPROVER"])
+          PY
+          perm=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${APPLY_APPROVER}/permission" --jq '.permission')
+          case "$perm" in
+            admin|maintain) ;;
+            *) echo "::error::${APPLY_APPROVER} has '${perm}' on ${GITHUB_REPOSITORY}; approval needs maintain or admin"; exit 1 ;;
+          esac
+          echo "Verified approval: $(cat "$v/approval.txt")"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pinned v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
