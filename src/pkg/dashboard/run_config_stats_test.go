@@ -168,7 +168,7 @@ func TestRunConfigStats_EffectiveModelsRankConfigurationsOnce(t *testing.T) {
 	now := time.Now().UTC()
 	runs := rcRuns(t, now, 3, 1)
 	prs := rcPRs(now, 5, 1)
-	got := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", effectiveModelsSample{MinMergedPRs: 1}, now)
+	got := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", effectiveModelsSample{MinMergedPRs: 1}, now, effectiveModelsFailureAttributionAll)
 	if got.ModelRollup != runStatsModelRollup {
 		t.Errorf("model_rollup = %q", got.ModelRollup)
 	}
@@ -206,7 +206,7 @@ func TestRunConfigStats_PRModelsSplitBucketsByConfiguration(t *testing.T) {
 	runs := rcRuns(t, now, 2, 1)
 	prs := rcPRs(now, 5, 1)
 	resp := aggregateGovernorPRModels(prs, "7d", now)
-	applyGovernorPRModelConfigurations(&resp, prs, runs, effectiveModelsSample{MinMergedPRs: 1}, now)
+	applyGovernorPRModelConfigurations(&resp, prs, runs, effectiveModelsSample{MinMergedPRs: 1}, now, effectiveModelsFailureAttributionAll)
 	if resp.ModelRollup != runStatsModelRollup {
 		t.Errorf("model_rollup = %q", resp.ModelRollup)
 	}

@@ -1413,6 +1413,104 @@ function classifyPane(text, backend, deps = {}) {
   return PANE_STATE_WORKING;
 }
 
+// ── Failure-reason classification (hivecommons/hive#22321, part of #22313) ───
+//
+// A task_failed the relay already declares failure_kind "environment" can say
+// WHICH environment failed through a closed failure_reason code, so the hub's
+// model rankings can stop charging harness, credential and provider failures
+// to the model without echoing client free text. environmentFailureReason
+// reads the failure's pane tail (the same capture failCurrentTask sends as
+// tmux_output) and returns one of the seven codes, or null when the tail shows
+// none of them — the caller then reports only what it knows from the exit
+// condition.
+//
+// Precision over recall, exactly like the detectors above: an agent WORKING ON
+// this very repository can print every string in these lists inside its task
+// output, so worded patterns are gated on the CLI's own error chrome ("API
+// Error:", a leading ● / ■ / ⚠ bullet, or an "ERROR:" / "Error:" prefix) and
+// status codes additionally require the "API Error:" chrome with whole-token
+// matching. Ordering matters and runs cheapest-signal-first: a login wall
+// beats credentials beats quota beats a provider 5xx, so a line carrying both
+// a 401 and an "API Error:" prefix lands on auth_required, not provider_5xx.
+const FAILURE_REASON_TAIL_LINES = 15;
+// The CLI's own error rendering. Two independent signals — chrome plus a
+// known pattern — are what keep task output that merely QUOTES a refusal from
+// being classified as the run's own failure.
+const FAILURE_REASON_LINE_CHROME_RE = /^\s*(?:[●■⚠✖]|ERROR:|Error:)/;
+const FAILURE_REASON_API_CHROME = 'api error:';
+const FAILURE_REASON_AUTH_PATTERNS = [
+  'please run /login',
+  'use /login',
+  'not logged in',
+  'login expired',
+  'oauth session expired',
+  'oauth token has expired',
+  'failed to authenticate',
+];
+const FAILURE_REASON_CREDENTIAL_PATTERNS = [
+  'no api key found for',
+  'invalid api key',
+  'missing api key',
+  'missing credential',
+  'api key not set',
+  'api key is required',
+];
+const FAILURE_REASON_QUOTA_PATTERNS = [
+  'usage limit',
+  'spend limit',
+  'spending limit',
+  'budget_exceeded',
+  'budget has been exceeded',
+  'out of usage credits',
+  'quota reached',
+  'quota exhausted',
+  'quota exceeded',
+  'rate limit',
+  'rate limited',
+];
+// Whole tokens only, so a request id or token count under the same chrome
+// cannot trip it (same rule as TRANSIENT_API_ERROR_STATUS_RE).
+const FAILURE_REASON_QUOTA_STATUS_RE = /\b429\b/;
+// 401 under the API-error chrome is authentication: /login fixes it (#4400).
+const FAILURE_REASON_AUTH_STATUS_RE = /\b401\b/;
+const FAILURE_REASON_5XX_PATTERNS = [
+  'overloaded_error',
+  'bad gateway',
+  'service unavailable',
+  'internal server error',
+];
+const FAILURE_REASON_5XX_STATUS_RE = /\b(?:500|502|503|504|529)\b/;
+const FAILURE_REASON_TOOLCHAIN_PATTERNS = [
+  'no space left on device',
+  'cannot connect to the docker daemon',
+  'is the docker daemon running',
+  'oci runtime',
+  'no such file or directory',
+];
+
+function environmentFailureReason(text) {
+  const lines = paneTail(String(text || ''), FAILURE_REASON_TAIL_LINES).split('\n');
+  for (const line of lines) {
+    const lower = line.toLowerCase();
+    const chromed = FAILURE_REASON_LINE_CHROME_RE.test(line);
+    const apiChrome = lower.includes(FAILURE_REASON_API_CHROME);
+    if (!chromed && !apiChrome) continue;
+    if (FAILURE_REASON_AUTH_PATTERNS.some((pat) => lower.includes(pat))) return 'auth_required';
+    if (apiChrome && FAILURE_REASON_AUTH_STATUS_RE.test(line)) return 'auth_required';
+    if (FAILURE_REASON_CREDENTIAL_PATTERNS.some((pat) => lower.includes(pat))) return 'missing_credentials';
+    if (FAILURE_REASON_QUOTA_PATTERNS.some((pat) => lower.includes(pat))) return 'quota_or_rate_limit';
+    if (apiChrome && FAILURE_REASON_QUOTA_STATUS_RE.test(line)) return 'quota_or_rate_limit';
+    if (FAILURE_REASON_5XX_PATTERNS.some((pat) => lower.includes(pat))) return 'provider_5xx';
+    if (apiChrome && FAILURE_REASON_5XX_STATUS_RE.test(line)) return 'provider_5xx';
+    if (FAILURE_REASON_TOOLCHAIN_PATTERNS.some((pat) => lower.includes(pat))) return 'container_or_toolchain';
+  }
+  // omp's "Error: No API key found for <provider>. Use /login, ..." is two
+  // signals on one line and lands above; codex's ■ banner and agy's ⚠ banner
+  // carry their own chrome. A quota banner with NO chrome at all is not
+  // classified from text: better an unspecified failure than a guess.
+  return null;
+}
+
 module.exports = {
   PANE_STATE_WORKING,
   PANE_STATE_BLOCKED_ON_HUMAN,
@@ -1447,5 +1545,7 @@ module.exports = {
   CLAUDE_LIMIT_RESET_MAX_MS,
   paneShowsLoginRequiredError,
   paneUnknownAPIErrorLine,
+  // Failure-reason classification for task_failed (#22321, part of #22313).
+  environmentFailureReason,
   classifyPane,
 };

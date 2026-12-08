@@ -13,7 +13,9 @@ import (
 // the failure factor alone (same first-pass record, no nothing-to-ship).
 func TestEffectiveModelScoreRunFactorsArePessimistic(t *testing.T) {
 	a := contributeEffectiveModelRow{MergedPRs: 10, FirstPassMerged: 8, RunCount: 3}
-	b := contributeEffectiveModelRow{MergedPRs: 10, FirstPassMerged: 8, RunCount: 100, FailedRuns: 2}
+	// The failures are the model's own (task kind), so the failure factor
+	// charges them in the model-attributable default too (#22323).
+	b := contributeEffectiveModelRow{MergedPRs: 10, FirstPassMerged: 8, RunCount: 100, FailedRuns: 2, TaskFailedRuns: 2}
 	if sa, sb := effectiveModelScore(a), effectiveModelScore(b); sa >= sb {
 		t.Fatalf("0/3 failures scored %.3f, not below 2/100 failures %.3f", sa, sb)
 	}
@@ -48,7 +50,7 @@ func TestEffectiveModelsMinRunsMovesRowsToInsufficient(t *testing.T) {
 		runs = append(runs, TaskRunRecord{TS: now.Format(time.RFC3339), Backend: "pi", Model: model, Outcome: outcomeCompleted, PRVerified: true})
 	}
 
-	got := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", effectiveModelsSample{MinMergedPRs: 5, MinRuns: 3}, now)
+	got := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", effectiveModelsSample{MinMergedPRs: 5, MinRuns: 3}, now, effectiveModelsFailureAttributionAll)
 	if got.MinRuns != 3 || got.MinMergedPRs != 5 {
 		t.Fatalf("response minimums = %d merged / %d runs, want 5 / 3", got.MinMergedPRs, got.MinRuns)
 	}

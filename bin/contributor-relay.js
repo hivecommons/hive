@@ -87,6 +87,7 @@ const {
   CLAUDE_LIMIT_RESET_MAX_MS,
   paneShowsLoginRequiredError,
   paneUnknownAPIErrorLine,
+  environmentFailureReason,
   classifyPane,
 } = require('./lib/pane-classifier.js');
 
@@ -6168,7 +6169,7 @@ function spawnParallelFix(msg, hub) {
   try {
     built = buildHeadlessArgv(resolveTaskPrompt(msg));
   } catch (e) {
-    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: e.message, failure_kind: 'environment' });
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: e.message, failure_kind: 'environment', failure_reason: 'container_or_toolchain' });
     return;
   }
   const dir = fixPRWorkspaceDir(msg);
@@ -6181,7 +6182,7 @@ function spawnParallelFix(msg, hub) {
   parallelFixes.set(msg.task_id, entry);
   let settled = false;
   let timeout = null;
-  const finish = (ok, reason) => {
+  const finish = (ok, reason, failOpts) => {
     if (settled) return;
     settled = true;
     if (timeout) clearTimeout(timeout);
@@ -6190,27 +6191,34 @@ function spawnParallelFix(msg, hub) {
     if (ok) {
       sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(msg)}: parallel fix session exited 0`, tmux_output: outTail });
     } else {
-      sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason, tmux_output: outTail });
+      // #22321: classify the failure from the exit condition the caller knows
+      // (timeout, spawn) or, for a non-zero exit, from the session's own
+      // output tail — a plain agent failure stays unclassified, exactly as
+      // the primary task path.
+      const attribution = failOpts
+        ? classifyFailureAttribution(failOpts.kind, failOpts.failureReason, outTail)
+        : classifyFailureAttribution(undefined, undefined, outTail);
+      sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason, failure_kind: attribution.kind, failure_reason: attribution.failureReason, tmux_output: outTail });
     }
     console.log(`fix-pr ${fixPRLabel(msg)}: parallel fix session ${ok ? 'completed' : 'failed: ' + reason}`);
     if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
   };
   timeout = setTimeout(() => {
     if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
-    finish(false, `fix session exceeded ${formatDuration(FIX_PR_CHILD_TIMEOUT_MS)}`);
+    finish(false, `fix session exceeded ${formatDuration(FIX_PR_CHILD_TIMEOUT_MS)}`, { kind: 'environment', failureReason: 'idle_timeout' });
   }, FIX_PR_CHILD_TIMEOUT_MS);
   if (timeout.unref) timeout.unref();
   let child;
   try {
     child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: fs.existsSync(dir) ? dir : TASK_WORKSPACE_DIR, env: headlessChildEnv(msg) });
   } catch (e) {
-    finish(false, `spawn failed: ${e.message}`);
+    finish(false, `spawn failed: ${e.message}`, { kind: 'environment', failureReason: 'container_or_toolchain' });
     return;
   }
   entry.child = child;
   if (child.stdout) child.stdout.on('data', chunk => output.append(chunk));
   if (child.stderr) child.stderr.on('data', chunk => output.append(chunk));
-  child.on('error', err => finish(false, `spawn error: ${err.message}`));
+  child.on('error', err => finish(false, `spawn error: ${err.message}`, { kind: 'environment', failureReason: 'container_or_toolchain' }));
   if (child.stdin) {
     child.stdin.on('error', err => finish(false, `stdin error: ${err.code || 'write failed'}`));
     child.stdin.end(built.input);
@@ -6226,8 +6234,8 @@ function spawnParallelFix(msg, hub) {
 // of the fix is read back from the pane markers.
 function preemptInteractiveSession(msg, hub) {
   if (!writeTaskFooter(msg)) {
-    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Cannot update contributor footer setting', failure_kind: 'environment' });
-    if (currentTask) failCurrentTask('Cannot restore contributor footer setting', { kind: 'environment' });
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Cannot update contributor footer setting', failure_kind: 'environment', failure_reason: 'container_or_toolchain' });
+    if (currentTask) failCurrentTask('Cannot restore contributor footer setting', { kind: 'environment', failureReason: 'container_or_toolchain' });
     return;
   }
   preemptingFix = msg;
@@ -6274,7 +6282,7 @@ function settlePreemptingFix(ok, reason) {
   if (!fix) return;
   preemptingFix = null;
   if (currentTask && !writeTaskFooter(currentTask)) {
-    failCurrentTask('Cannot restore contributor footer setting', { kind: 'environment' });
+    failCurrentTask('Cannot restore contributor footer setting', { kind: 'environment', failureReason: 'container_or_toolchain' });
   } else if (!currentTask) {
     clearTaskFooter();
   }
@@ -6282,7 +6290,9 @@ function settlePreemptingFix(ok, reason) {
   if (ok) {
     sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(fix)}: agent reported the fix pushed (preempt mode)` });
   } else {
-    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, reason });
+    // The agent ran, was told to fix the PR, and reported it could not: work
+    // attempted and failed on its merits (#22321).
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, reason, failure_kind: 'task' });
   }
   console.log(`fix-pr ${fixPRLabel(fix)}: preempting fix ${ok ? 'completed' : 'failed: ' + reason}`);
   if (deferredFixes.length && currentTask && CONTRIBUTOR_MODE !== MODE_HEADLESS) {
@@ -6332,7 +6342,7 @@ function runHeadlessTask(task) {
     writeHeadlessStatus(HEADLESS_STATE_FAILED, { task_id: task.task_id, reason });
     // environment: this relay's configured backend has no headless entry point;
     // the work item itself is unjudged.
-    failCurrentTask(reason, { permanent: true, kind: 'environment' });
+    failCurrentTask(reason, { permanent: true, kind: 'environment', failureReason: 'container_or_toolchain' });
     return;
   }
 
@@ -6342,7 +6352,7 @@ function runHeadlessTask(task) {
   } catch (e) {
     const reason = e.message;
     writeHeadlessStatus(HEADLESS_STATE_FAILED, { task_id: task.task_id, task_gen: task.task_gen, result: 'failed', reason });
-    failCurrentTask(reason, { permanent: true, kind: 'environment' });
+    failCurrentTask(reason, { permanent: true, kind: 'environment', failureReason: 'container_or_toolchain' });
     return;
   }
   const { bin, args } = built;
@@ -6439,13 +6449,20 @@ function runHeadlessTask(task) {
         }
         if (quota) {
           enterQuotaHold(quota);
-          failCurrentTask(reason, { permanent: false, kind: 'environment', skipReady: true, outputTail: outTail });
+          failCurrentTask(reason, { permanent: false, kind: 'environment', failureReason: 'quota_or_rate_limit', skipReady: true, outputTail: outTail });
           return;
         }
         failCurrentTask(reason, {
           outputTail: outTail,
           permanent: false,
           kind: (BACKEND === 'pi' || CLI_USAGE_ERROR_RE.test(diagnostic || '')) ? 'environment' : undefined,
+          // A CLI too old for the flags the backend table assumes repeats on
+          // every task until it is upgraded: a toolchain failure (#22321). A
+          // timeout kill with no completion is the idle timeout, and a spawn
+          // error means the binary itself could not start.
+          failureReason: wasTimedOut ? 'idle_timeout'
+            : spawnError ? 'container_or_toolchain'
+            : (CLI_USAGE_ERROR_RE.test(diagnostic || '') ? 'container_or_toolchain' : undefined),
         });
       });
       return;
@@ -7003,7 +7020,7 @@ function waitForCLI() {
           // that the next poll manages to create — is picked up.
           discardPendingTask('the tmux session is gone and could not be recreated');
           failCurrentTask(`tmux session '${TMUX_SESSION}' is gone and could not be recreated`,
-            { skipReady: true, skipCLI: true, kind: 'environment' });
+            { skipReady: true, skipCLI: true, kind: 'environment', failureReason: 'container_or_toolchain' });
         }
         setTimeout(check, CLI_READY_POLL_MS);
         return;
@@ -7222,7 +7239,7 @@ function armCLIReadyWait() {
       // below and the pane already has a launch in flight. Quitting and
       // relaunching from here would nest a second launch inside the first
       // (#5353). The credential is still dropped by failCurrentTask.
-      failCurrentTask(`CLI never became ready: ${e.message}`, { skipReady: true, skipCLI: true, kind: 'environment' });
+      failCurrentTask(`CLI never became ready: ${e.message}`, { skipReady: true, skipCLI: true, kind: 'environment', failureReason: 'container_or_toolchain' });
     }
     // Keep waiting. The CLI may still come up (a slow login, an operator
     // attaching to clear a prompt we don't recognize), and when it does the
@@ -7580,7 +7597,7 @@ function tmuxSendKeys(text) {
     if (!sent) {
       console.error('All tmux prompt paste attempts failed — task prompt lost');
       // #16423: tell the hub, or the item sits as an accepted task that never started.
-      failCurrentTask('All tmux prompt paste attempts failed — task prompt lost', { kind: 'environment' });
+      failCurrentTask('All tmux prompt paste attempts failed — task prompt lost', { kind: 'environment', failureReason: 'cli_exit_before_first_turn' });
       return;
     }
     // #6717/#9078: settle before submitting. sleepMs() is a no-op under
@@ -9866,10 +9883,28 @@ function restartBackoffMs(attempt) {
 const FAILURE_TAIL_LOCAL_LINES = 8;
 const CLI_USAGE_ERROR_RE = /\b(unrecognized|unknown|invalid) (flag|option|argument)s?\b/i;
 
+// classifyFailureAttribution (#22321, part of hivecommons/hive#22313) resolves
+// the failure_kind and failure_reason a task_failed reports. The caller may
+// know the cause outright (kind and failureReason); when it does not, the pane
+// tail is matched against the classifier's bounded, chrome-gated patterns. A
+// caller that judged the work failed on its merits (kind 'task') is never
+// overridden: the agent ran, and provider text quoted in its output is not
+// evidence the RUN failed for that reason. A reason code without a kind means
+// environment by definition — every code names a non-model cause.
+function classifyFailureAttribution(kind, failureReason, lines) {
+  if (kind === 'task') return { kind, failureReason: failureReason || undefined };
+  if (!failureReason && Array.isArray(lines) && lines.length) {
+    let detected = null;
+    try { detected = environmentFailureReason(lines.join('\n')); } catch (_) { detected = null; }
+    if (detected) return { kind: 'environment', failureReason: detected };
+  }
+  if (failureReason && !kind) return { kind: 'environment', failureReason };
+  return { kind: kind || undefined, failureReason: failureReason || undefined };
+}
+
 function failCurrentTask(reason, opts) {
   if (!currentTask) return;
   const permanent = !!(opts && opts.permanent);
-  const kind = (opts && opts.kind) || undefined;
   const taskId = currentTask.task_id;
   const taskGen = currentTask.task_gen;
   // Captured BEFORE the agent is stopped: the pane text is the evidence the
@@ -9878,11 +9913,16 @@ function failCurrentTask(reason, opts) {
   const tmuxLines = (opts && Array.isArray(opts.outputTail))
     ? opts.outputTail
     : captureTmuxLines(TMUX_TAIL_LINES);
+  // #22321: the kind and the closed reason code, classified from the pane tail
+  // when the caller does not know them outright.
+  const attribution = classifyFailureAttribution(opts && opts.kind, opts && opts.failureReason, tmuxLines);
+  const kind = attribution.kind;
+  const failureReason = attribution.failureReason;
   // Cause B (#5353): the hub is about to release this issue and offer it to
   // someone else. Stop the agent and drop its token FIRST, so the report and
   // the reality agree at the instant the hub acts on it.
   stopAgentForTaskExit({ skipCLI: !!(opts && opts.skipCLI) });
-  console.error(`Task ${taskId} failed${permanent ? ' permanently' : ''}${kind ? ` [${kind}]` : ''}: ${reason}`);
+  console.error(`Task ${taskId} failed${permanent ? ' permanently' : ''}${kind ? ` [${kind}${failureReason ? '/' + failureReason : ''}]` : ''}: ${reason}`);
   // The tail goes to the hub in task_failed below; print it here too so the
   // contributor sees the CLI's own error, not only the one-line reason.
   const shownTail = tmuxLines.map(l => String(l).trim()).filter(Boolean).slice(-FAILURE_TAIL_LOCAL_LINES);
@@ -9896,6 +9936,7 @@ function failCurrentTask(reason, opts) {
     reason,
     permanent,
     failure_kind: kind,
+    failure_reason: failureReason,
     tmux_output: tmuxLines,
     ...effectiveSelectionFields(),
   });
@@ -10439,7 +10480,7 @@ function onTaskProgressLeaseExpired() {
   if (elapsed >= ABSOLUTE_TASK_DEADLINE_MS) {
     failCurrentTask(
       `task exceeded the absolute deadline (${Math.round(ABSOLUTE_TASK_DEADLINE_MS / 60000)}min) without completing`,
-      { kind: 'environment' }
+      { kind: 'environment', failureReason: 'idle_timeout' }
     );
     return;
   }
@@ -10528,7 +10569,7 @@ function onTaskProgressLeaseExpired() {
   failCurrentTask(
     `no observed progress for ${MAX_TASK_DURATION_MS / 60000}min — the agent CLI is not visibly working` +
       (prFinding.url ? ` (a PR is visible in the pane but could not be attributed to this task: ${prFinding.url})` : ''),
-    { kind: 'environment' }
+    { kind: 'environment', failureReason: 'idle_timeout' }
   );
 }
 
@@ -10940,7 +10981,7 @@ function progressTick() {
         // relaunch below. The token is dropped regardless (#5353).
         failCurrentTask(
           `CLI process exited ${MAX_TASK_CLI_RESTARTS} times for ${key} — giving up on this task (relay still accepting other work)`,
-          { permanent: true, skipCLI: true }
+          { permanent: true, skipCLI: true, kind: 'environment', failureReason: 'cli_exit_before_first_turn' }
         );
         // Bring the CLI back so the next, different task can run.
         try { console.log(`CLI restarted: ${relaunchCLI()}`); } catch (e) { console.error('Failed to restart CLI:', e.message); }
@@ -10958,7 +10999,7 @@ function progressTick() {
       // environment: the agent CLI process died; nothing was judged about the work.
       // skipCLI for the same reason as the give-up branch above — the process
       // is gone and the relaunch just above is this path's own (#5353).
-      failCurrentTask('CLI process exited — restarted', { kind: 'environment', skipCLI: true });
+      failCurrentTask('CLI process exited — restarted', { kind: 'environment', failureReason: 'cli_exit_before_first_turn', skipCLI: true });
       return;
     }
     // A pane sitting at a shell is never evidence that the AGENT finished: the
@@ -11145,7 +11186,7 @@ function progressTick() {
     resetChromeIdleGrace();
     // 'environment': this client's own runtime failed to hand the work over.
     // The agent never saw the task, so nothing about the task itself failed.
-    failCurrentTask(`task prompt was never submitted/confirmed to the ${BACKEND} CLI — no turn-start evidence appeared and the agent produced no output`, { kind: 'environment' });
+    failCurrentTask(`task prompt was never submitted/confirmed to the ${BACKEND} CLI — no turn-start evidence appeared and the agent produced no output`, { kind: 'environment', failureReason: 'cli_exit_before_first_turn' });
     return;
   }
 
@@ -11186,7 +11227,7 @@ function progressTick() {
 
   if (paneState === PANE_STATE_IDLE_COMPLETE && chromeIdleGraceElapsed && !verdictCompletes && !hasTaskAgentActivity) {
     resetChromeIdleGrace();
-    failCurrentTask(`pane went idle before ${BACKEND} produced any task output; prompt may not have been submitted`, { kind: 'environment' });
+    failCurrentTask(`pane went idle before ${BACKEND} produced any task output; prompt may not have been submitted`, { kind: 'environment', failureReason: 'idle_timeout' });
     return;
   }
 
@@ -11327,7 +11368,7 @@ function progressTick() {
         failCurrentTask(
           `${BACKEND} CLI login expired — the CLI refuses every prompt until someone attaches and runs /login (${line}); ` +
             'not a fault of the task; this contributor is standing down until the pane shows a signed-in CLI',
-          { skipReady: true, skipCLI: true, kind: 'environment' });
+          { skipReady: true, skipCLI: true, kind: 'environment', failureReason: 'auth_required' });
         return;
       }
       console.warn(`Task ${currentTask.task_id} is blocked on an expired ${BACKEND} login (${loginWallTicks}/${LOGIN_WALL_GRACE_TICKS} ticks before standing down${paneHasPresentHuman() ? '; a human is attached' : ''})`);
@@ -11379,7 +11420,7 @@ function progressTick() {
         `provider quota exhausted for ${BACKEND} — not a fault of this host; ` +
           `the relay is standing down for ${formatQuotaHoldRemaining(quotaHoldUntil - Date.now())} ` +
           `${quota.requiresRecovery ? 'and will resume only after recovery' : 'and will ask for work again after that'} (${quota.line})`,
-        { kind: 'environment', skipReady: true }
+        { kind: 'environment', failureReason: 'quota_or_rate_limit', skipReady: true }
       );
     } else {
       failCurrentTask(
@@ -11420,7 +11461,7 @@ function progressTick() {
       // previously reported the launch chrome as the failure's tmux_output.
       failCurrentTask(
         `no pane activity for ${Math.round(PANE_STALL_TIMEOUT_MS / 60000)}+ minutes, confirmed over ${PANE_STALL_CONFIRM_TICKS} checks — the agent CLI is not visibly working`,
-        { kind: 'environment' }
+        { kind: 'environment', failureReason: 'idle_timeout' }
       );
       return;
     }
@@ -11739,7 +11780,7 @@ function handleMessage(data, hub) {
       // and stay available for other work.
       if (isGivenUp(taskKey(msg))) {
         console.log(`Rejecting ${taskKey(msg)} — previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`);
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: `previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`, permanent: true });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: `previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`, permanent: true, failure_kind: 'environment', failure_reason: 'cli_exit_before_first_turn' });
         requestWork(hub, 'given_up_reject');
         break;
       }
@@ -11760,6 +11801,7 @@ function handleMessage(data, hub) {
           task_gen: msg.task_gen,
           reason: `provider quota exhausted for ${BACKEND} — not a fault of this host; declining work for ${remaining} (${quotaHoldReason})`,
           failure_kind: 'environment',
+          failure_reason: 'quota_or_rate_limit',
         });
         break;
       }
@@ -11775,6 +11817,7 @@ function handleMessage(data, hub) {
           task_gen: msg.task_gen,
           reason: `${BACKEND} CLI login expired on this contributor — declining work until someone runs /login in the pane (${loginHoldReason})`,
           failure_kind: 'environment',
+          failure_reason: 'auth_required',
         });
         break;
       }
@@ -11808,7 +11851,7 @@ function handleMessage(data, hub) {
       }
       currentTask = msg;
       if (CONTRIBUTOR_MODE !== MODE_HEADLESS && !writeTaskFooter(msg)) {
-        failCurrentTask('Cannot update contributor footer setting', { kind: 'environment' });
+        failCurrentTask('Cannot update contributor footer setting', { kind: 'environment', failureReason: 'container_or_toolchain' });
         break;
       }
       currentTaskStartedAt = new Date().toISOString();
@@ -11839,7 +11882,7 @@ function handleMessage(data, hub) {
       if (msg.github_token) {
         if (msg.forge === 'forgejo') {
           if (!injectForgejoToken(msg.github_token)) {
-            failCurrentTask('Cannot store Forgejo task credential', { kind: 'environment' });
+            failCurrentTask('Cannot store Forgejo task credential', { kind: 'environment', failureReason: 'missing_credentials' });
             break;
           }
         } else {
@@ -11905,7 +11948,7 @@ function handleMessage(data, hub) {
       if (msg.github_token) {
         if (currentTask.forge === 'forgejo') {
           if (!injectForgejoToken(msg.github_token)) {
-            failCurrentTask('Cannot store Forgejo task credential', { kind: 'environment' });
+            failCurrentTask('Cannot store Forgejo task credential', { kind: 'environment', failureReason: 'missing_credentials' });
             break;
           }
         } else {
@@ -12349,6 +12392,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     tmuxSessionMissing,
     recreateTmuxSession,
     failCurrentTask,
+    classifyFailureAttribution,
     finishCurrentTask,
     sendReadyForNextTask,
     requestWork,

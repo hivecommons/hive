@@ -37017,6 +37017,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     let govPRModelsWindow = '7d';
+    // Failure attribution behind the effectiveness scores (#22313): 'model'
+    // charges only task failures to the score, 'all' restores the old
+    // count-everything view. Kept in the page URL (?failures=) so a shared
+    // link shows the same ranking.
+    let govPRModelsFailures = 'model';
+    try {
+      const p = new URLSearchParams(window.location.search).get('failures');
+      if (p === 'all' || p === 'model') govPRModelsFailures = p;
+    } catch (_) { /* keep the default */ }
     let govPRModelsSort = 'effectiveness';
     // Rank order the server ranks and tiers by (?sort=raw|adjusted, #22314),
     // kept in the page URL as gov_sort so a shared link keeps it.
@@ -37059,6 +37068,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return loadGovernorPRModels(true, govPRModelsWindow);
     }
     window.setGovernorPRModelsWindow = setGovernorPRModelsWindow;
+    // Failure-attribution toggle (#22313): re-query the same window with
+    // failures=model|all and keep the choice in the page URL.
+    function setGovernorPRModelsFailureAttribution(mode) {
+      govPRModelsFailures = mode === 'all' ? 'all' : 'model';
+      expandGovernorPRModelsSection();
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.set('failures', govPRModelsFailures);
+        window.history.replaceState(null, '', u);
+      } catch (_) { /* URL not writable; the toggle still re-queries */ }
+      renderGovernorFromLastStatus();
+      return loadGovernorPRModels(true, govPRModelsWindow);
+    }
+    window.setGovernorPRModelsFailureAttribution = setGovernorPRModelsFailureAttribution;
     function setGovernorPRModelsSort(sortName) {
       govPRModelsSort = sortName === 'count' ? 'count' : 'effectiveness';
       govPRModelsColumnSort = { key: '', dir: 'desc' };
@@ -37196,7 +37219,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['merged', 'Merged', 'Merged PRs in the window. Rank requires at least the minimum shown in the subtitle.'],
       ['first_pass', '1st pass', 'Share of merged PRs that merged without any review-requested fix round. Rank uses the Wilson 95% lower bound of this rate, so a perfect score on a handful of PRs scores below a near-perfect score on many.'],
       ['pr_runs', 'PR runs', 'Share of recorded task runs (from the contributor run log) that ended with a verified pull request.'],
-      ['fail', 'Fail', 'Share of recorded task runs that failed (crashed, timed out, or exited non-zero). Multiplies the rank score by (1 − the upper 95% bound of fail), so a clean record over a few runs counts for less than over many.'],
+      ['fail', 'Fail', 'Share of recorded task runs that failed. With the default model-attributable view this counts only task failures the model earned; the toggle restores counting every failure. Multiplies the rank score by (1 − the upper 95% bound of fail), so a clean record over a few runs counts for less than over many.'],
+      ['task_fail', 'Task fails', 'Failed runs the model earned on its merits (the relay declared the work was attempted and failed). These are the failures charged to the model in the default view.'],
+      ['setup', 'Setup', 'Setup reliability: the share of attempted runs that did not fail for setup reasons (environment or unclassified failures — quota, login, crashes before the agent started). Shown with the setup-failure count beside it.'],
+      ['unspec', 'Unspec.', 'Failed runs no relay classified. Always shown as their own count so gaps in classification stay visible; not charged to the model in the default view.'],
       ['no_ship', 'No ship', 'Share of recorded task runs that completed but produced no pull request. Multiplies the rank score by (1 − the upper 95% bound of no ship).'],
       ['runs', 'Runs', 'Recorded task runs the PR runs, fail and no ship rates rest on. A dash means none were recorded.'],
     ];
@@ -37226,6 +37252,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'first_pass': return pct(eff.first_pass_merge_rate ?? rw.first_pass_merge_rate);
         case 'pr_runs': return measured ? pct(eff.verified_pr_run_rate) : null;
         case 'fail': return measured ? pct(eff.failure_rate) : null;
+        case 'task_fail': return num(eff.task_failed_runs);
+        case 'setup': {
+          const attempted = num(eff.runs) + num(eff.setup_failed_runs);
+          return attempted > 0 ? pct(eff.setup_reliability) : null;
+        }
+        case 'unspec': return num(eff.unspecified_failed_runs);
         case 'no_ship': return measured ? pct(eff.nothing_to_ship_rate) : null;
         case 'prs': return num(b?.prs);
         default: return null;
@@ -37294,14 +37326,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     async function loadGovernorPRModels(force, windowName = govPRModelsWindow) {
       const requestedWindow = normalizeGovernorPRModelsWindowName(windowName);
       if (govPRModelsLoading) return;
-      // The minimum-sample / grouping selection (#22320) and the rank order
-      // (#22314) are part of the request.
+      // The minimum-sample / grouping selection (#22320), the rank order
+      // (#22314) and the failure attribution mode (#22313) are all part of
+      // the request.
       const sampleQuery = governorPRModelsSampleQuery();
-      if (!force && govPRModelsData && govPRModelsData.window === requestedWindow && govPRModelsData._sampleQuery === sampleQuery && (govPRModelsData.sort || 'raw') === govPRModelsRankOrder) return;
+      if (!force && govPRModelsData && govPRModelsData.window === requestedWindow && govPRModelsData._sampleQuery === sampleQuery && (govPRModelsData.sort || 'raw') === govPRModelsRankOrder && (govPRModelsData.failure_attribution || 'model') === govPRModelsFailures) return;
       govPRModelsWindow = requestedWindow;
       govPRModelsLoading = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${sampleQuery}&sort=${encodeURIComponent(govPRModelsRankOrder)}`);
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${sampleQuery}&sort=${encodeURIComponent(govPRModelsRankOrder)}&failures=${encodeURIComponent(govPRModelsFailures)}`);
         if (res.ok) {
           const data = await res.json();
           govPRModelsData = { ...data, window: data?.window || requestedWindow, sort: data?.sort || govPRModelsRankOrder, _sampleQuery: sampleQuery };
@@ -37565,6 +37598,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const data = governorPRModelsDataCurrent(govPRModelsData) ? govPRModelsData : null;
       const total = data?.total || 0;
       const buttons = ['7d', '30d', 'all'].map(w => `<button type="button" class="${govPRModelsWindow === w ? 'active' : ''}" data-action="setGovernorPRModelsWindow" data-arg0="${w}" title="Show PRs authored in ${w === 'all' ? 'all time' : 'the last ' + w}">${w}</button>`).join('');
+      // Failure-attribution toggle (#22313): model-attributable by default,
+      // "all failures" restores the previous behavior.
+      const failureButtons = [['model', 'Model fails'], ['all', 'All fails']].map(([v, label]) => `<button type="button" class="${govPRModelsFailures === v ? 'active' : ''}" data-action="setGovernorPRModelsFailureAttribution" data-arg0="${v}" title="${v === 'model' ? 'Charge the score only with failures the model caused; setup failures move to the setup reliability column' : 'Charge every recorded failure to the model, as this card did before failure attribution'}">${label}</button>`).join('');
       const colSort = govPRModelsColumnSort;
       // An active column sort also shows as a pill, so it stays visible (and
       // reversible) on narrow screens, where the header row is hidden.
@@ -37583,7 +37619,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const minRuns = data?.min_runs || 0;
       const applied = governorPRModelsAppliedSample(data);
       const rankRule = data?.sample_basis === 'runs' ? `${applied.min} runs` : `${data?.min_sample || minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
-      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}`;
+      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}${govPRModelsFailures === 'all' ? ' · charging all failures' : ' · model-attributable failures'}`;
       // Emit the saved collapse state in the markup itself. renderGovernor
       // replays sparklines (a layout read) before applySectionCollapse runs on
       // this subsection, so a body emitted expanded and collapsed afterwards
@@ -37620,6 +37656,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 first_pass: pct(eff.first_pass_merge_rate ?? rw.first_pass_merge_rate),
                 pr_runs: runPct(eff.verified_pr_run_rate),
                 fail: runPct(eff.failure_rate),
+                task_fail: String(eff.task_failed_runs ?? 0),
+                setup: (() => {
+                  const attempted = Number(eff.runs || 0) + Number(eff.setup_failed_runs || 0);
+                  if (attempted <= 0) return '—';
+                  const env = Number(eff.environment_failed_runs || 0);
+                  const unspec = Number(eff.unspecified_failed_runs || 0);
+                  return `<span title="${env} environment and ${unspec} unclassified of the ${Number(eff.setup_failed_runs || 0)} setup failures">${pct(eff.setup_reliability)} · ${Number(eff.setup_failed_runs || 0)} setup fails</span>`;
+                })(),
+                unspec: String(eff.unspecified_failed_runs ?? 0),
                 no_ship: runPct(eff.nothing_to_ship_rate),
                 runs: measured ? String(eff.runs) : runPct(0),
               };
@@ -37680,6 +37725,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const covParts = [];
       if (cov && cov.closed_prs_partial) covParts.push(`closed PRs: last ${cov.closed_pr_lookback_days || 0} days scanned${data.earliest_pr_created_at ? ` (earliest counted ${escapeHtml(String(data.earliest_pr_created_at).slice(0, 10))})` : ''}`);
       if (cov && cov.runs_partial) covParts.push(`runs: ${cov.runs_since ? 'since ' + escapeHtml(String(cov.runs_since).slice(0, 10)) : 'none retained'} (older runs rotated out)`);
+      // Runs older than the closed-PR history are never scored (#22313):
+      // say so, with the count and the date scoring starts from.
+      if (cov && Number(cov.runs_excluded_before_pr_history || 0) > 0 && cov.scored_runs_since) covParts.push(`scoring starts ${escapeHtml(String(cov.scored_runs_since).slice(0, 10))}: ${Number(cov.runs_excluded_before_pr_history || 0)} older run${Number(cov.runs_excluded_before_pr_history || 0) === 1 ? '' : 's'} excluded (closed-PR history does not reach back that far)`);
       const coverageNote = covParts.length ? `<div class="gov-pr-model-sub gov-pr-model-sub-spaced gov-pr-models-coverage">Partial history: ${covParts.join(' · ')}. Run columns come from the task-run log; — means no runs recorded, not a measured 0%.</div>` : '';
       const hiveCostNote = governorPRModelsHiveCostNote(data);
       const header = data && total > 0 ? `<div class="gov-pr-model-row gov-pr-model-head" aria-hidden="false">
@@ -37693,7 +37741,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <span class="section-chevron${collapsedCls}" aria-hidden="true">▼</span>
           <span>PRS BY MODEL${dashboardSectionHelpMark('governor-pr-models-section')}<span class="gov-pr-models-subtitle">${escapeHtml(subtitle)}</span></span>
           <span class="gov-pr-models-summary">${collapsedSummary}</span>
-          <span class="gov-pr-models-toggle" data-stop="1">${buttons}${sortButtons}</span>
+          <span class="gov-pr-models-toggle" data-stop="1">${buttons}${failureButtons}${sortButtons}</span>
         </div>
         <div class="section-body${collapsedCls}" id="governor-pr-models-section-body"><div class="gov-pr-models">
           ${governorPRModelsSampleControlsHtml(data)}

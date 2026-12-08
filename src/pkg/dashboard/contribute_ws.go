@@ -630,7 +630,13 @@ type WSMessage struct {
 	// Self-reported and advisory, like Capabilities below. It is recorded and
 	// shown to operators; it does NOT affect selection, admission, or the
 	// failure cooldown. See NormalizeTaskFailureKind.
-	FailureKind       string `json:"failure_kind,omitempty"`
+	FailureKind string `json:"failure_kind,omitempty"`
+	// FailureReason is the OPTIONAL closed reason code that refines
+	// FailureKind "environment" (#22321, part of #22313): which environment
+	// failed (auth wall, quota, provider 5xx, toolchain, ...). Allowlisted by
+	// NormalizeTaskFailureReason; anything unknown or absent normalizes to ""
+	// and is dropped, never echoed verbatim. Advisory exactly like the kind.
+	FailureReason     string `json:"failure_reason,omitempty"`
 	Message           string `json:"message,omitempty"`
 	RegistrationToken string `json:"registration_token,omitempty"`
 	CLIBackend        string `json:"cli_backend,omitempty"`
@@ -5937,6 +5943,12 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			// as quota or as a push hold takes the sender out of the queue or
 			// the repository, and the issue still waits its ten minutes.
 			failureKind := recordedTaskFailureKind(msg)
+			// #22321: the optional closed reason code, allowlisted the same
+			// way the kind is. Unknown or hostile values collapse to "" — the
+			// field is rendered to operators, so no client free text lands in
+			// it. Older relays that send no reason keep "" and behave exactly
+			// as before.
+			failureReason := NormalizeTaskFailureReason(msg.FailureReason)
 			s.contributor.mu.Lock()
 			s.contributor.lastFailure = &ContributorFailure{
 				TaskID:    msg.TaskID,
@@ -5970,6 +5982,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				"result", "failed",
 				"reason", msg.Reason,
 				"failure_kind", failureKind,
+				"failure_reason", failureReason,
 				"permanent", msg.Permanent,
 			)
 			// Durable per-run record (task_run_log.go). The reason is
@@ -5989,6 +6002,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				Role:          s.contributor.role,
 				Outcome:       "failed",
 				FailureKind:   failureKind,
+				FailureReason: failureReason,
 				Reason:        msg.Reason,
 				Permanent:     msg.Permanent,
 				// #7317 item 3: the pane at the moment of failure. The relay

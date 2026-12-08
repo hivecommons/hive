@@ -25,8 +25,9 @@ func aggregateEffectiveRunStatsByEffort(runs []TaskRunRecord) map[string]*effect
 // effort) pair in resp on its own, under the same sample rule and score as
 // whole-model rows, and stores the result on each bucket's Efforts entry
 // (#21605). Runs at an effort with no PRs for that model are not shown: like
-// the whole-model card, a row needs PRs to appear.
-func applyGovernorPRModelEffortEffectiveness(resp *governorPRModelsResponse, runStats map[string]*effectiveRunStats, sample effectiveModelsSample) {
+// the whole-model card, a row needs PRs to appear. The failure attribution
+// mode (#22323) matches the request's.
+func applyGovernorPRModelEffortEffectiveness(resp *governorPRModelsResponse, runStats map[string]*effectiveRunStats, sample effectiveModelsSample, attribution string) {
 	if resp == nil {
 		return
 	}
@@ -51,6 +52,7 @@ func applyGovernorPRModelEffortEffectiveness(resp *governorPRModelsResponse, run
 				AvgFixAttempts:     e.AvgFixAttempts,
 				Unattributed:       b.Model == modelfamily.Unknown,
 			}
+			row.failureAttribution = normalizeEffectiveModelsFailureAttribution(attribution)
 			row.setRunStats(runStats[governorPRModelEffortRunKey(b.Model, e.Effort)])
 			row.Score = effectiveModelScore(row)
 			pairs = append(pairs, pair{bucket: bi, effort: ei, row: row})

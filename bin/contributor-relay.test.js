@@ -20606,3 +20606,167 @@ test('#19932 a windowed reading keeps its window reserve despite auth_mode', () 
     assert.strictEqual(relay.evaluateContributorQuota({ complexity: 'medium' }).admit, false);
   } finally { teardown(relay); }
 });
+
+// ── Failure-reason classification (#22321, part of hivecommons/hive#22313) ──
+//
+// A task_failed the relay declares failure_kind "environment" also carries a
+// closed failure_reason code naming WHICH environment failed, so the hub's
+// model rankings can stop charging harness, credential and provider failures
+// to the model. One case per mapping (pane tail or exit condition in, kind
+// and reason out), plus the negative: a plain agent failure stays "task" and
+// never picks up a reason from provider text it merely quoted.
+
+test('#22321 environmentFailureReason classifies each text-detectable cause from the pane tail', () => {
+  const cls = paneClassifier.environmentFailureReason;
+  const cases = [
+    // auth_required: the CLI asking for a sign-in.
+    [['some earlier output', '● Please run /login to continue'], 'auth_required'],
+    [['Error: No API key found for openai. Use /login, set an API key environment variable, or create ~/.omp/agent/agent.db'], 'auth_required'],
+    [['● API Error: 401 {"type":"authentication_error"}'], 'auth_required'],
+    // missing_credentials: no usable credential for the contributor's account.
+    [['ERROR: invalid api key provided'], 'missing_credentials'],
+    [['Error: missing credentials for provider openai'], 'missing_credentials'],
+    // quota_or_rate_limit: the account's allowance or the provider's throttle.
+    [['● API Error: 429 {"type":"rate_limit_error"}'], 'quota_or_rate_limit'],
+    [['■ You\'ve hit your usage limit. Plan upgrades available at https://chatgpt.com'], 'quota_or_rate_limit'],
+    [['⚠ quota reached — upgrade or wait for the reset'], 'quota_or_rate_limit'],
+    // provider_5xx: a retryable upstream server error.
+    [['● API Error: 503 Service Unavailable'], 'provider_5xx'],
+    [['● API Error: overloaded_error (the response above may be incomplete)'], 'provider_5xx'],
+    [['Error: 502 Bad Gateway from provider'], 'provider_5xx'],
+    // container_or_toolchain: the runtime itself could not run the work.
+    [['ERROR: failed to create container: cannot connect to the docker daemon at unix:///var/run/docker.sock'], 'container_or_toolchain'],
+    [['Error: write failed: no space left on device'], 'container_or_toolchain'],
+  ];
+  for (const [lines, want] of cases) {
+    const got = cls(lines.join('\n'));
+    assert.strictEqual(got, want, `pane tail ${JSON.stringify(lines)} classified as ${got}, want ${want}`);
+  }
+  // A 401 beats the API-error chrome's other readings, and a login wall beats
+  // a quota mention on the same line.
+  assert.strictEqual(cls('● API Error: 401 after 3 retries'), 'auth_required');
+  // Negatives: a pane with no CLI error chrome is the agent's own output.
+  assert.strictEqual(cls('✻ Cogitated for 9m 24s\n❯ '), null, 'an idle prompt is not a failure reason');
+  assert.strictEqual(cls('the test output says: exceeded your monthly quota in the config file'), null,
+    'quoted refusal text without the CLI\'s error chrome must not classify');
+  assert.strictEqual(cls('error 503 in the flaky upstream fixture the agent was fixing'), null,
+    'a plain lower-case mention of a status is not the CLI\'s rendering');
+  assert.strictEqual(cls(''), null);
+});
+
+test('#22321 a caller-declared task failure is never reclassified from the pane', () => {
+  const relay = loadRelay();
+  try {
+    // The agent ran, was judged on its merits, and its output happens to
+    // quote the provider's quota refusal: the work is still a task failure.
+    const got = relay.classifyFailureAttribution('task', undefined, ['● API Error: 429 rate limited']);
+    assert.strictEqual(got.kind, 'task');
+    assert.strictEqual(got.failureReason, undefined);
+    // A reason code without a kind is by definition a non-model cause.
+    const implied = relay.classifyFailureAttribution(undefined, 'idle_timeout', []);
+    assert.strictEqual(implied.kind, 'environment');
+    assert.strictEqual(implied.failureReason, 'idle_timeout');
+    // An unknown pane and no caller knowledge stays unspecified.
+    const plain = relay.classifyFailureAttribution(undefined, undefined, ['✻ done thinking']);
+    assert.strictEqual(plain.kind, undefined);
+    assert.strictEqual(plain.failureReason, undefined);
+  } finally { teardown(relay); }
+});
+
+test('#22321 failCurrentTask classifies kind and reason from the pane tail it sends', () => {
+  const relay = loadRelay({ backend: 'claude', paneText: '✻ Working…\n● API Error: 503 Service Unavailable\n' });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    relay.setCliReady(true);
+    assignTask(relay, 't-503');
+    relay.failCurrentTask('agent stopped on a retryable API error and did not recover after 3 retries');
+    const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === 't-503');
+    assert.ok(failed, 'the task must be handed back');
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.strictEqual(failed.failure_reason, 'provider_5xx');
+    // The pane tail the classification read is the same evidence the hub gets.
+    assert.ok(failed.tmux_output.some(l => String(l).includes('503')));
+  } finally { console.log = log; console.error = err; teardown(relay); }
+});
+
+test('#22321 a plain agent failure stays task-kind and carries no reason', () => {
+  const relay = loadRelay({ backend: 'claude', paneText: '✻ Cogitated for 9m 24s\n❯ ' });
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    relay.setCliReady(true);
+    assignTask(relay, 't-plain');
+    relay.failCurrentTask('headless CLI exited with error: code 1: tests still failing');
+    const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === 't-plain');
+    assert.ok(failed, 'the task must be handed back');
+    assert.strictEqual(failed.failure_kind, undefined, 'an unclassified cause is honest: unspecified');
+    assert.strictEqual(failed.failure_reason, undefined, 'no reason may be invented for an unreadable pane');
+  } finally { console.log = log; console.error = err; teardown(relay); }
+});
+
+test('#22321 caller-known exit conditions reach the wire as their reason code', () => {
+  const relay = loadRelay();
+  const log = console.log; console.log = () => {};
+  const err = console.error; console.error = () => {};
+  try {
+    relay.setCliReady(true);
+    const cases = [
+      ['headless task exceeded 120min and was killed', { kind: 'environment', failureReason: 'idle_timeout' }, 'idle_timeout'],
+      ['CLI process exited — restarted', { kind: 'environment', failureReason: 'cli_exit_before_first_turn' }, 'cli_exit_before_first_turn'],
+      [`backend 'cline' has no headless (non-interactive) mode`, { kind: 'environment', failureReason: 'container_or_toolchain' }, 'container_or_toolchain'],
+      ['Cannot store Forgejo task credential', { kind: 'environment', failureReason: 'missing_credentials' }, 'missing_credentials'],
+    ];
+    let n = 0;
+    for (const [reason, opts, wantReason] of cases) {
+      n++;
+      assignTask(relay, `t-exit-${n}`);
+      relay.failCurrentTask(reason, opts);
+      const failed = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === `t-exit-${n}`);
+      assert.ok(failed, `case ${wantReason}: the task must be handed back`);
+      assert.strictEqual(failed.failure_kind, 'environment', `case ${wantReason}`);
+      assert.strictEqual(failed.failure_reason, wantReason);
+    }
+  } finally { console.log = log; console.error = err; teardown(relay); }
+});
+
+test('#22321 a headless Claude limit refusal and its decline both name quota_or_rate_limit', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const dated = claudeLimitLineFor(2 * DAY);
+  const err = new Error('claude failed'); err.code = 1;
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', execFileResult: { err, stdout: `${dated.line}\n` } });
+  const warn = console.warn; console.warn = () => {};
+  const error = console.error; console.error = () => {};
+  const log = console.log; console.log = () => {};
+  try {
+    assignHeadlessTask(relay);
+    const failures = relay.__sent.filter(m => m.type === 'task_failed');
+    assert.strictEqual(failures.length, 1);
+    assert.strictEqual(failures[0].failure_kind, 'environment');
+    assert.strictEqual(failures[0].failure_reason, 'quota_or_rate_limit');
+    // A pushed assignment during the hold is declined with the same reason.
+    assignHeadlessTask(relay, { task_id: 'ct-h-2', number: 8 });
+    const declined = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === 'ct-h-2');
+    assert.ok(declined, 'the pushed task must be declined');
+    assert.strictEqual(declined.failure_kind, 'environment');
+    assert.strictEqual(declined.failure_reason, 'quota_or_rate_limit');
+  } finally { console.warn = warn; console.error = error; console.log = log; teardown(relay); }
+});
+
+test('#22321 a login-hold decline names auth_required', () => {
+  const relay = loadRelay({ backend: 'claude', paneText: CLAUDE_LOGIN_EXPIRED_PANE });
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  try {
+    relay.enterLoginHold('● Login expired · Please run /login');
+    const before = relay.__sent.length;
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }));
+    relay.handleMessage(JSON.stringify({
+      type: 'task_assign', task_id: 't-pushed-login-22321', kind: 'issue', repo: 'foo/bar', number: 10, title: 'pushed',
+    }));
+    const declined = relay.__sent.slice(before).find(m => m.type === 'task_failed' && m.task_id === 't-pushed-login-22321');
+    assert.ok(declined, 'the offer must be declined');
+    assert.strictEqual(declined.failure_kind, 'environment');
+    assert.strictEqual(declined.failure_reason, 'auth_required');
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
