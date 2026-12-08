@@ -230,6 +230,7 @@ The desktop companion ([hivecommons/quorum-companion](https://github.com/hivecom
 | `POST /api/companion/meetings/{id}/audio?channel=call\|mic&seq=N` | One PCM chunk; per channel in order from 0; 409 with `expected_seq` on a gap; a resend answers `duplicate: true`. |
 | `GET /api/companion/meetings/{id}/replies?after=N` | Betty's lines after the cursor, `next_seq`, the meeting `state`, and `tone` (true once when the window should play the listening chime now; Quorum's `say.tone`); after the meeting ended, its last unfetched lines once. |
 | `POST /api/companion/meetings/{id}/end` | Ends the meeting after transcribing buffered speech. |
+| `POST /api/companion/meetings/{id}/turn?channel=call\|mic&seq=N&probability=P` | Additive smart-turn hint from the companion ([quorum-companion#100](https://github.com/hivecommons/quorum-companion/pull/100)): the probability (0 to 1) that the speaker on `channel` finished their turn at chunk `seq`; 204, 404 for an unknown meeting. It is only logged: it never ends a turn or changes the meeting until the real-fixture scorecard of [#21472](https://github.com/hivecommons/hive/issues/21472) decides whether to use it. |
 
 The dashboard's ● Record ([Recording into the Inbox](inbox-recording.md)) stays the no-install option: it records a Chromium tab's audio and is transcribed after the recording ends, so Betty cannot answer during the call, and it cannot hear a desktop meeting app.
 

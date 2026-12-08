@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,7 @@ type fakeCompanionService struct {
 	audio     []string
 	owner     bool
 	after     int64
+	turns     []string
 }
 
 func (f *fakeCompanionService) CompanionInfo() any {
@@ -65,6 +67,16 @@ func (f *fakeCompanionService) EndCompanion(_ context.Context, id, _ string, _ b
 	return map[string]any{"id": id, "state": "ended"}, nil
 }
 
+func (f *fakeCompanionService) CompanionTurn(_ context.Context, id, user string, asOwner bool, channel string, seq int, probability float64) error {
+	f.cmu.Lock()
+	defer f.cmu.Unlock()
+	if f.cerr != nil {
+		return f.cerr
+	}
+	f.turns = append(f.turns, fmt.Sprintf("%s/%s/%v/%s/%d/%g", id, user, asOwner, channel, seq, probability))
+	return nil
+}
+
 func companionRequest(s *Server, method, path, body, role string, verified bool) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -95,6 +107,7 @@ func TestCompanionRoutesNeedOwnerOrReadWriteAndTheFeature(t *testing.T) {
 		{http.MethodPost, "/api/companion/meetings/mtg-c1/audio?channel=mic&seq=0"},
 		{http.MethodGet, "/api/companion/meetings/mtg-c1/replies"},
 		{http.MethodPost, "/api/companion/meetings/mtg-c1/end"},
+		{http.MethodPost, "/api/companion/meetings/mtg-c1/turn?channel=mic&seq=0&probability=0.5"},
 	} {
 		if rec := companionRequest(s, tc.method, tc.path, "{}", "read", false); rec.Code != http.StatusForbidden {
 			t.Errorf("%s %s as read = %d", tc.method, tc.path, rec.Code)
@@ -189,5 +202,52 @@ func TestCompanionErrorsMapToStatuses(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.ExpectedSeq != 4 {
 		t.Fatalf("gap body = %s (%v)", rec.Body.String(), err)
+	}
+}
+
+func TestCompanionTurnSignal(t *testing.T) {
+	s, _ := apiServer(t)
+	f := &fakeCompanionService{}
+	s.SetMeetingsService(f)
+
+	rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/turn?channel=call&seq=4&probability=0.83", "", "read-write", false)
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("turn = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(f.turns) != 1 || f.turns[0] != "mtg-c1/ana/false/call/4/0.83" {
+		t.Fatalf("turn call = %v", f.turns)
+	}
+	for _, q := range []string{"probability=0&seq=0&channel=mic", "probability=1&seq=0&channel=call"} {
+		if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/turn?"+q, "", "owner", true); rec.Code != http.StatusNoContent {
+			t.Errorf("turn %q = %d", q, rec.Code)
+		}
+	}
+
+	for _, q := range []string{
+		"seq=0&probability=0.5",
+		"channel=speaker&seq=0&probability=0.5",
+		"channel=mic&probability=0.5",
+		"channel=mic&seq=-1&probability=0.5",
+		"channel=mic&seq=0",
+		"channel=mic&seq=0&probability=x",
+		"channel=mic&seq=0&probability=-0.1",
+		"channel=mic&seq=0&probability=1.5",
+		"channel=mic&seq=0&probability=NaN",
+	} {
+		if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/turn?"+q, "", "read-write", false); rec.Code != http.StatusBadRequest {
+			t.Errorf("turn %q = %d", q, rec.Code)
+		}
+	}
+	if len(f.turns) != 3 {
+		t.Fatalf("bad hints reached the service: %v", f.turns)
+	}
+
+	f.cerr = ErrMeetingNotFound
+	if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/nope/turn?channel=mic&seq=0&probability=0.5", "", "read-write", false); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown meeting = %d", rec.Code)
+	}
+	f.cerr = ErrMeetingForbidden
+	if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/turn?channel=mic&seq=0&probability=0.5", "", "read-write", false); rec.Code != http.StatusForbidden {
+		t.Fatalf("someone else's meeting = %d", rec.Code)
 	}
 }

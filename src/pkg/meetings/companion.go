@@ -310,6 +310,17 @@ func (m *Manager) CompanionReplies(ctx context.Context, id, user string, asOwner
 	return out, nil
 }
 
+// CompanionTurn checks the companion's additive smart-turn hint
+// (hivecommons/hive#22308) against companion meeting id. The hint is
+// advisory: it is not stored and never ends a turn or changes the meeting.
+func (m *Manager) CompanionTurn(id, user string, asOwner bool, channel string, seq int, probability float64) error {
+	if !IsCompanionChannel(channel) || seq < 0 || !(probability >= 0 && probability <= 1) {
+		return fmt.Errorf("%w: channel must be call or mic, seq non-negative and probability from 0 to 1", ErrInvalidRequest)
+	}
+	_, err := m.companionMeeting(id, user, asOwner)
+	return err
+}
+
 // EndCompanion ends a companion meeting (the person stopped capturing).
 func (m *Manager) EndCompanion(ctx context.Context, id, user string, asOwner bool) (Meeting, error) {
 	if _, err := m.companionMeeting(id, user, asOwner); err != nil {
