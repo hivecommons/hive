@@ -558,6 +558,15 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// and the sentinel findings held internally, written or not.
 	s.mux.HandleFunc("GET /api/writeback/suppressed", s.handleWritebackSuppressed)
 	s.mux.HandleFunc("GET /api/sentinel", s.handleSentinel)
+	// Sentinel release feedback (api_sentinel_refinements.go): the Security
+	// tab's proposed rule refinements from recorded maintainer releases
+	// (#22246, #22247). The confirm and revert mutations write
+	// `sentinel.refinements` in hive.yaml; dismiss remembers the decision
+	// next to the recorded releases.
+	s.mux.HandleFunc("GET /api/sentinel/refinements", s.handleSentinelRefinementsGet)
+	s.mux.HandleFunc("POST /api/sentinel/refinements/confirm", s.handleSentinelRefinementsConfirm)
+	s.mux.HandleFunc("POST /api/sentinel/refinements/revert", s.handleSentinelRefinementsRevert)
+	s.mux.HandleFunc("POST /api/sentinel/refinements/dismiss", s.handleSentinelRefinementsDismiss)
 	// Merge-hotspot advisor (api_hotspots.go): files repeatedly touched by
 	// concurrent PRs and the modularize issues filed for them.
 	s.mux.HandleFunc("GET /api/hotspots", s.handleHotspots)

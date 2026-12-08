@@ -244,10 +244,34 @@ type SentinelSweepEvent struct {
 	// earlier head, whose finding stays recorded for audit.
 	Cleared     bool
 	ClearedHead string
+	// Released is set when a maintainer release of a sentinel hold was
+	// observed this pass (hivecommons/hive#22246): the label was removed
+	// after review (directly, or through a dashboard approval bound to the
+	// head) and the sweep honoured it. ReleasedBy names the releasing
+	// maintainer when the sweep could read it, and ReleaseRecords carries
+	// one (path, shape) entry per refinable flagged path for the Security
+	// tab's refinement proposals. Findings is empty and nothing was written
+	// to GitHub for the release itself.
+	Released       bool
+	ReleasedBy     string
+	ReleaseRecords []SentinelReleaseRecord
 }
 
 // Rules lists the triggered rule names.
 func (e SentinelSweepEvent) Rules() []string { return sentinel.Rules(e.Findings) }
+
+// ReleaseRecordSummary renders the recorded (path, shape) pairs on one
+// line, "path (shape), …", or "none" for a release with no refinable path.
+func (e SentinelSweepEvent) ReleaseRecordSummary() string {
+	if len(e.ReleaseRecords) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(e.ReleaseRecords))
+	for _, r := range e.ReleaseRecords {
+		parts = append(parts, r.Path+" ("+r.Shape+")")
+	}
+	return strings.Join(parts, ", ")
+}
 
 // SentinelSweepResult summarizes one pass.
 type SentinelSweepResult struct {
@@ -258,6 +282,11 @@ type SentinelSweepResult struct {
 	// Cleared lists PRs whose hive-added alert label was removed because
 	// the current head is clean (SentinelSweepEvent.Cleared).
 	Cleared []SentinelSweepEvent
+	// Released lists maintainer releases of sentinel holds the sweep
+	// observed and honoured this pass (SentinelSweepEvent.Released,
+	// hivecommons/hive#22246): the (path, shape) pairs they recorded feed
+	// the Security tab's refinement proposals.
+	Released []SentinelSweepEvent
 	// Suppressed lists findings the write-back gate kept off GitHub
 	// (dashboard/API only).
 	Suppressed []SentinelSweepEvent
@@ -274,7 +303,7 @@ type SentinelSweepResult struct {
 }
 
 func (r *SentinelSweepResult) actions() int {
-	return len(r.Flagged) + len(r.Notified) + len(r.Remediated) + len(r.Cleared)
+	return len(r.Flagged) + len(r.Notified) + len(r.Remediated) + len(r.Cleared) + len(r.Released)
 }
 
 // sentinelHeadsSeen remembers the head SHA each PR was last evaluated at so
@@ -660,6 +689,14 @@ func (c *Client) sentinelEvaluatePR(ctx context.Context, result *SentinelSweepRe
 		}
 		return
 	}
+	if event.Released {
+		result.Released = append(result.Released, event)
+		result.ReposHit[repo]++
+		if opts.Audit != nil {
+			opts.Audit(event)
+		}
+		return
+	}
 	c.recordReviewEvidenceSentinel(repo, pr, event.Findings, event.Blocked, time.Now())
 	if event.Suppressed {
 		result.Suppressed = append(result.Suppressed, event)
@@ -793,7 +830,18 @@ func (c *Client) trySentinelPR(ctx context.Context, displayRepo, owner, repo str
 		// which the first pass re-evaluated the unchanged head and
 		// re-labelled the cleared PR (#11686, seen on #11614). The clearance is remembered
 		// where it is durable: the marker comment itself.
-		return SentinelSweepEvent{}, false, nil
+		//
+		// The release is also what the feedback loop learns from
+		// (#22246): the (path, shape) pairs of this head's findings are
+		// recorded, observe-only, for the Security tab's refinement
+		// proposals. Naming the releaser costs a timeline read, made once
+		// per head per process; a failure records without the login.
+		releaser := c.resolveSentinelReleaser(ctx, owner, repo, number, head, label)
+		records := c.noteSentinelRelease(displayRepo, pr, findings, files, head, releaser, time.Now())
+		return SentinelSweepEvent{
+			Number: number, Author: author, Title: pr.GetTitle(), HeadSHA: head,
+			Released: true, ReleasedBy: releaser, ReleaseRecords: records,
+		}, true, nil
 	}
 	if decision.Block && !hasAlertLabel && !posted {
 		// No marker for this head: either it is new and owes an alert, or
@@ -809,18 +857,27 @@ func (c *Client) trySentinelPR(ctx context.Context, displayRepo, owner, repo str
 			return SentinelSweepEvent{}, false, err
 		}
 		note := fmt.Sprintf(sentinelClearedNote, clearedBy, label)
+		releaser := clearedBy
 		if !cleared {
 			releasedBy, err := c.sentinelReleasedByDashboardApproval(ctx, owner, repo, number, head)
 			if err != nil {
 				return SentinelSweepEvent{}, false, err
 			}
 			cleared, note = releasedBy != "", fmt.Sprintf(sentinelReleasedNote, releasedBy, label)
+			releaser = releasedBy
 		}
 		if cleared {
 			if err := c.recordSentinelClearance(ctx, owner, repo, number, note, SentinelComment(decision, head, author, findings)); err != nil {
 				return SentinelSweepEvent{}, false, err
 			}
-			return SentinelSweepEvent{}, false, nil
+			// The release feeds the feedback loop (#22246): observe-only,
+			// after the durable clearance record, so a recording failure
+			// can never cost the head its clearance.
+			records := c.noteSentinelRelease(displayRepo, pr, findings, files, head, releaser, time.Now())
+			return SentinelSweepEvent{
+				Number: number, Author: author, Title: pr.GetTitle(), HeadSHA: head,
+				Released: true, ReleasedBy: releaser, ReleaseRecords: records,
+			}, true, nil
 		}
 	}
 	if !decision.Block {

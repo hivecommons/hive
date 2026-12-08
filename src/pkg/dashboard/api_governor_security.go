@@ -494,7 +494,21 @@ func sentinelSectionResponse(sc config.SentinelConfig) map[string]interface{} {
 		"trustedAuthorsBlock":   sc.TrustedAuthorsBlock,
 		"repos":                 nonNilStrings(sc.Repos),
 		"maxActions":            sc.MaxActionsOrDefault(),
+		// sentinel.refinements: maintainer-confirmed (path, shape) pairs
+		// from the release-feedback loop (#22247), editable here only
+		// through the proposals panel's Confirm and Revert (the leaves are
+		// also valid by hand in hive.yaml).
+		"refinements": nonNilSentinelRefinements(sc.Refinements),
 	}
+}
+
+// nonNilSentinelRefinements renders the confirmed refinements as a
+// non-nil slice so the JSON field is [] rather than null.
+func nonNilSentinelRefinements(in []config.SentinelRefinement) []config.SentinelRefinement {
+	if in == nil {
+		return []config.SentinelRefinement{}
+	}
+	return in
 }
 
 // intentDefaultsResponse lists the built-in intent patterns an empty

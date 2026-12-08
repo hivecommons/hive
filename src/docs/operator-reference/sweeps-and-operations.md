@@ -776,12 +776,32 @@ push re-arms it.
 | `sentinel.exempt_logins` | empty | GitHub logins never flagged (e.g. a release bot). Use sparingly. |
 | `sentinel.repos` | empty = all watched repos | Optional `owner/repo` allow-list. |
 | `sentinel.max_actions` | `20` | Caps label/comment/remediation actions per pass. |
+| `sentinel.refinements` | empty | Maintainer-confirmed rule refinements from the release-feedback loop ([#22246](https://github.com/hivecommons/hive/issues/22246), [#22247](https://github.com/hivecommons/hive/issues/22247)): `{path, shape}` pairs, written by the Security tab's Confirm button and revertable there or here. A confirmed refinement stops `sensitive_path` firing on that exact path when the change's normalized shape matches (today: `package.json scripts-only`, `workflow non-permission hunks`); behavior rules are never refined. |
 
 Owners edit all of this from **Settings → Security → Suspicious Activity**;
 the dashboard writes the owner-only `/api/config/governor/security` overlay.
 Every alert is also written to the dashboard audit log as `sentinel-alert`,
 and, when `evidence.enabled` is on, recorded under `sentinel` in the flagged
 head's [review evidence bundle](../review-evidence.md).
+
+**Release feedback** ([#22233](https://github.com/hivecommons/hive/issues/22233),
+[#22246](https://github.com/hivecommons/hive/issues/22246),
+[#22247](https://github.com/hivecommons/hive/issues/22247)). When a
+maintainer releases a hold as reviewed-benign (removes the label after
+review, or approves the head from the dashboard), the sweep records the
+flagged path together with the normalized shape of its change (for example
+`package.json scripts-only` or `workflow non-permission hunks`), the head
+SHA and the releasing maintainer, next to the sentinel audit trail; the
+corpus opens with the two releases cited in #22233 and persists across
+restarts. Recording changes no alert decision. The Security tab groups the
+records into proposed refinements ("do not alert on `<shape>` under
+`<path>`") with their supporting releases; **Confirm** writes the pair to
+`sentinel.refinements` (the alert stops for exactly that path and shape;
+**Revert** removes the refinement, while the hunk-aware rule above still
+applies on its own), **Dismiss** remembers the decision for those
+releases. Behavior-class detections (credential paths, privilege
+escalation, secret exposure, remote code execution) are never recorded and
+never offered; nothing is refined without a maintainer's confirmation.
 
 The sentinel judges the PR's **current head** (hivecommons/hive#19262,
 `pkg/github/sentinel_head_scope.go`). Each new head is evaluated on its own

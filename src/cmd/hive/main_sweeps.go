@@ -1593,6 +1593,16 @@ func sentinelSweepOptions(cfg *config.Config, ghClient *github.Client, dashSrv *
 				dashSrv.AuditLogRecord("system", github.SentinelAlertClearedAuditAction, detail, "", event.Repo, event.Number)
 				return
 			}
+			if event.Released {
+				// A maintainer released a sentinel hold as reviewed-benign;
+				// the sweep honoured it and recorded the (path, shape)
+				// pairs for the Security tab's refinement proposals
+				// (#22246). Nothing was written to GitHub for the release.
+				detail := fmt.Sprintf("repo=%s, pr=%d, author=%s, head=%s, released_by=%s, paths=%s",
+					event.Repo, event.Number, event.Author, event.HeadSHA, event.ReleasedBy, event.ReleaseRecordSummary())
+				dashSrv.AuditLogRecord("system", "sentinel-release", detail, "", event.Repo, event.Number)
+				return
+			}
 			// Findings the write-back gate refused still reach the Security
 			// tab and /api/sentinel: the scan happened, only the GitHub
 			// write did not (#writeback containment).
@@ -1648,8 +1658,8 @@ func runSentinelSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *co
 	if dashSrv != nil && cfg.Dashboard.Matrix.Active() {
 		dashSrv.RecordMatrixIngest(time.Now(), matrixIngestInterval)
 	}
-	if len(result.Flagged) > 0 || len(result.Notified) > 0 || len(result.Remediated) > 0 || len(result.Cleared) > 0 || result.Seen > 0 {
-		logger.Info("sentinel sweep complete", "seen", result.Seen, "flagged", len(result.Flagged), "notified", len(result.Notified), "suppressed", len(result.Suppressed), "remediated", len(result.Remediated), "cleared", len(result.Cleared), "skipped", result.Skipped, "errors", len(result.Errors), "cached_repos", result.CachedRepos, "listed_repos", result.ListedRepos)
+	if len(result.Flagged) > 0 || len(result.Notified) > 0 || len(result.Remediated) > 0 || len(result.Cleared) > 0 || len(result.Released) > 0 || result.Seen > 0 {
+		logger.Info("sentinel sweep complete", "seen", result.Seen, "flagged", len(result.Flagged), "notified", len(result.Notified), "suppressed", len(result.Suppressed), "remediated", len(result.Remediated), "cleared", len(result.Cleared), "released", len(result.Released), "skipped", result.Skipped, "errors", len(result.Errors), "cached_repos", result.CachedRepos, "listed_repos", result.ListedRepos)
 	}
 	hookDispatcher().Fire(context.Background(), hooks.Payload{
 		Transition: hooks.TransitionSweepCompleted,
@@ -1679,6 +1689,9 @@ func logSentinelResult(result *github.SentinelSweepResult, logger *slog.Logger) 
 	}
 	for _, ev := range result.Cleared {
 		logger.Info("sentinel cleared alert on clean head", "repo", ev.Repo, "pr", ev.Number, "author", ev.Author, "head", ev.HeadSHA, "cleared_head", ev.ClearedHead)
+	}
+	for _, ev := range result.Released {
+		logger.Info("sentinel release observed", "repo", ev.Repo, "pr", ev.Number, "author", ev.Author, "head", ev.HeadSHA, "released_by", ev.ReleasedBy, "recorded", ev.ReleaseRecordSummary())
 	}
 }
 
