@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.479.0)
+
+### Added
+
+- The sentinel can now refine a rule on its own, strictly opt-in and off by default: with `sentinel.auto_refine.enabled` on (Settings, Security tab), a (path, shape) pair maintainers released as reviewed-benign at N distinct heads (`sentinel.auto_refine.min_releases`, default 3; re-releases of one head count once) stops `sensitive_path` alerting on that exact pair, up to a hard cap of `sentinel.auto_refine.max_shapes` pairs (default 5, never above 20). Behavior-class detections are never eligible, and every automatic refinement is audited and journaled with its supporting releases on the Security tab, where Revert restores the alert ([#22248](https://github.com/hivecommons/hive/issues/22248)).
+
 ## 2026-12-08 (v5.478.2)
 
 ### Fixed
