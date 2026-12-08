@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -132,7 +133,7 @@ func TestIssueCreateLabels_SummaryParkLiftedRecordsDecisionTaken(t *testing.T) {
 	c := &Client{}
 	c.SetAgentIssueDecisionPolicy("resolve")
 	body := "**Summary:** Ship the recipes.\n\n**What I need from you:** A maintainer should confirm the direction before work starts.\n\n---\n\n### Evidence\nsee the plan"
-	labels, createBody, d := c.issueCreateLabels(IssueRequest{
+	labels, createBody, d := c.issueCreateLabels(context.Background(), IssueRequest{
 		Repo: "o/r", Title: "[architect] Ship recipes", Body: body,
 		Labels: []string{"agent/architect"}, Agent: "architect",
 	}, body)

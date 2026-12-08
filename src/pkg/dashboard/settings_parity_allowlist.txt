@@ -991,7 +991,6 @@ meetings.persona.design_thread_idle_s # config/env-only: how long after a design
 decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot owner writes (#21368)
 evidence.complexity.refactor_beads # TODO #11854
 evidence.complexity.refactor_beads_weekly_cap # TODO #11854
-governor.labels.priority_order[] # tier-0 issue priority order; yaml-only, Settings control pending (#21461)
 agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)
 agent_sandbox.failed_workspace_retention_s # TODO #21499 (failed-kick workspace TTL; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.enabled # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)

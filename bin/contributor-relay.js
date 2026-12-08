@@ -6129,11 +6129,11 @@ function fixPRRunningWhere(taskId) {
 // handleFixPRInterrupt decides spawn / preempt / defer for a fix-pr task that
 // arrived while currentTask is running.
 function handleFixPRInterrupt(msg, hub) {
-  const where = fixPRRunningWhere(msg.task_id);
-  if (where) {
-    console.log(`Ignoring duplicate fix-pr ${sanitizeHubText(msg.task_id)} — already running it ${where}`);
-    return;
-  }
+  // Identity check FIRST (#22175): a hub restart can reuse a task ID for a
+  // different PR. That must be rejected (so the hub requeues it), while a
+  // true reconnect replay of the same logical dispatch is ignored. Only after
+  // that do we fall back to the location-only duplicate check, which also
+  // covers a duplicate of the primary task.
   const held = fixPRHeldTask(msg.task_id);
   if (held) {
     if (fixPRIdentity(held) === fixPRIdentity(msg)) {
@@ -6148,6 +6148,11 @@ function handleFixPRInterrupt(msg, hub) {
     const reason = `task ID ${sanitizeHubText(msg.task_id)} already names a running fix for ${fixPRLabel(held)}; refusing to treat ${fixPRLabel(msg)} as a duplicate`;
     console.warn(`Rejecting fix-pr ${fixPRLabel(msg)}: ${reason}`);
     sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason, failure_kind: 'environment' });
+    return;
+  }
+  const where = fixPRRunningWhere(msg.task_id);
+  if (where) {
+    console.log(`Ignoring duplicate fix-pr ${sanitizeHubText(msg.task_id)} — already running it ${where}`);
     return;
   }
   // One fix worker per PR (hivecommons/hive#22146): a fresh task ID for a PR

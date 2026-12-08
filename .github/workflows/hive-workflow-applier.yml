@@ -187,6 +187,9 @@ jobs:
           # If the scratch-repo check shows GITHUB_TOKEN cannot push workflow
           # files, replace this with secrets.HIVE_WORKFLOW_APPLIER_TOKEN.
           GH_TOKEN: ${{ github.token }}
+          # Read through env, never expanded into the run script (zizmor:
+          # template expansion in `run:` can inject attacker-controlled code).
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           branch="hive/workflow-apply/issue-${APPLY_ISSUE}-${GITHUB_RUN_ID}"
@@ -203,7 +206,7 @@ jobs:
           Applier-run: ${RUN_URL}
           MSG
           git push origin "$branch"
-          gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" \
+          gh pr create --base "$DEFAULT_BRANCH" --head "$branch" \
             --title "ci: apply approved workflow change from ${APPLY_ISSUE_REPO}#${APPLY_ISSUE}" \
             --body "Applied by the hive workflow applier.
 

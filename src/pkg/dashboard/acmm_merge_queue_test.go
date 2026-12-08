@@ -311,24 +311,54 @@ func TestACMMMergeQueueCredit_NilGuards(t *testing.T) {
 	}
 }
 
-// acmmOrgMergeQueueGolden is the merge-queue gap ticket body as filed before
-// #10891. Organization repositories must keep it byte for byte (AC32).
-const acmmOrgMergeQueueGolden = "## ACMM Gap: Merge queue\n\n" +
+// acmmOrgMergeQueueGolden is the merge-queue gap ticket body the merged
+// acmmIssueContent produces (v5 added the Summary, Do-not-change and Check
+// sections, #22275/#22276). Organization repositories must keep it byte for
+// byte (AC32), and the catalogue function must not drift from it.
+const acmmOrgMergeQueueGolden = "**Summary:** Add one of the paths listed below so this repository meets the ACMM \"Merge queue\" criterion. Change nothing else.\n" +
+	"\n" +
+	"## ACMM Gap: Merge queue\n" +
+	"\n" +
 	"**Level:** L6 Autonomous\n" +
 	"**Category:** autonomy\n" +
 	"**Criterion ID:** `acmm:merge-queue`\n" +
-	"**For another tool:** Merge-queue configuration for GitHub Actions or Prow Tide; the hive does not read it.\n\n" +
-	"### What's needed\n\n" +
-	"This repository is missing one of the following files or directories:\n\n" +
+	"**For another tool:** Merge-queue configuration for GitHub Actions or Prow Tide; the hive does not read it.\n" +
+	"\n" +
+	"### What's needed\n" +
+	"\n" +
+	"This repository is missing one of the following files or directories:\n" +
+	"\n" +
 	"- `.github/workflows/merge-queue.yml`\n" +
 	"- `.github/merge-queue.yml`\n" +
 	"- `.prow.yaml`\n" +
-	"- `tide.yaml`\n\n" +
-	"Adding any one of these will satisfy this criterion and help the repository advance to ACMM Level 6 (Autonomous).\n\n" +
-	"### Why it matters\n\n" +
-	"Autonomy criteria enable agents to operate independently — generating issues, orchestrating multi-agent workflows, and managing merge queues.\n\n" +
-	"### How to fix\n\n" +
-	"Create one of the files listed above. The ACMM evaluation checks for file existence — the content can follow your project's conventions.\n\n" +
+	"- `tide.yaml`\n" +
+	"\n" +
+	"Adding any one of these will satisfy this criterion and help the repository advance to ACMM Level 6 (Autonomous).\n" +
+	"\n" +
+	"### Why it matters\n" +
+	"\n" +
+	"Autonomy criteria enable agents to operate independently — generating issues, orchestrating multi-agent workflows, and managing merge queues.\n" +
+	"\n" +
+	"### How to fix\n" +
+	"\n" +
+	"Create one of the files listed above. The ACMM evaluation checks for file existence — the content can follow your project's conventions.\n" +
+	"\n" +
+	"### Do not change\n" +
+	"\n" +
+	"- **Existing files.** This issue adds new files only: do not edit, rename or delete any file already in the repository.\n" +
+	"- **Anything under `.github/workflows/`.** Agents cannot push workflow changes, and a workflow change alters what CI runs.\n" +
+	"- **Other files from the ACMM pattern list.** Add only one of them.\n" +
+	"\n" +
+	"### Check\n" +
+	"\n" +
+	"Before you commit, run:\n" +
+	"\n" +
+	"```sh\n" +
+	"git status --short\n" +
+	"```\n" +
+	"\n" +
+	"It must list only the new file or directory you added. If it lists any other path, undo that change before you commit.\n" +
+	"\n" +
 	"---\n" +
 	"*Opened by Hive ACMM Evaluation*"
 

@@ -87,6 +87,7 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_NPS_ENABLED` | No | `hub.nps_enabled`; when both are unset, on for hosted spokes (`hub.hive_type: hosted`) and off otherwise | Turns the dashboard NPS feedback prompt on or off. Accepts `1/true/yes/on` and `0/false/no/off`; other values are ignored. Responses are forwarded over the spoke's hub link or, for a standalone hive with a relay configured, to the NPS relay, never to anyone else. See [NPS feedback prompt](nps.md). |
 | `HIVE_NPS_RELAY_URL` | No | `hub.nps_relay_url`; empty (relay disabled) | Base URL of the NPS relay for standalone hives (the hivecommons relay is `https://docs.hivecommons.dev/api/nps`). A spoke with NPS enabled and no hub link self-registers a generated Ed25519 key at `<url>/register` and POSTs signed responses here, with no token to configure; a hub pulls from `<url>/pending` and acks at `<url>/ack`. Must be `https` (plain `http` only to a loopback host). See [NPS feedback prompt](nps.md#standalone-hives-the-nps-relay). |
 | `HIVE_NPS_RELAY_PULL_SECRET` | No | `hub.nps_relay_pull_secret`; empty | Secret, hub only. Authenticates the hub's periodic pull from the NPS relay. Without it (or without a relay URL) the hub does not pull. Never logged. |
+| `HIVE_NPS_GA4_MEASUREMENT_ID` | No | empty (no GA4 tag) | GA4 measurement ID (`G-…`) for the hosted dashboard's NPS prompt. When set, the Go server and the proxy widen the CSP to allow `gtag.js` from the same source, so the two never disagree ([nps.md](nps.md)). |
 | `HIVE_HUB_TASK_STATUS_PUSH` | No | `hub.task_status_push`, default `true` | Enable the separate spoke task-status push loop. Accepts `1/true/yes/on` or `0/false/no/off` (case-insensitive); empty/invalid values fall back to config. Read at startup; restart after changing. Core heartbeat and hub-managed upgrade/config delivery remain enabled. |
 | `HIVE_HUB_PUBLIC_URL` | No | compiled fallback `https://hive.hivecommons.dev` (`defaultHubPublicURL`, `src/pkg/hub/saas_auth.go`) | Hub canonical public origin used to derive OAuth/OIDC callback URLs, hub Open Graph/notification links, same-origin checks, and the registrable-domain scope for hub SSO cookies (`HIVE_HUB_SESSION_COOKIE_DOMAIN` can narrow it). Public hub operators should set this to `https://hive.hivecommons.dev` for the cutover; leave the legacy value only while deliberately serving the redirect hostname. **Changing the registrable domain here signs users out of every first-party sibling product left on the old one** — the `hive_hub_user` cookie is scoped to this URL's registrable domain and a browser will not send it anywhere else. See [Moving a public hostname](hivecommons-migration.md#moving-a-public-hostname). |
 | `HIVE_HUB_SPOKE_DOMAIN` | No | compiled fallback `hive.hivecommons.dev` (`defaultHubSpokeDomain`, `src/pkg/hub/saas_auth.go`) | Parent domain used for hub-provisioned spoke ingress hostnames (for example `<hive-id>.<domain>`). Kept separate from `HIVE_HUB_PUBLIC_URL` because the wildcard spoke domain may differ from the hub's own hostname. |
@@ -242,6 +243,10 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_WHISPER_ENGINE_DIR` | No | `/opt/hive-whisper/bin` | Directory holding the bundled `whisper-cli` and LGPL `ffmpeg`. |
 | `HIVE_WHISPER_RUN_AS` | No | `hive-transcribe` | User the sandbox runs as (through su-exec). `self` runs it as the hive's own uid: weaker isolation, for development hosts without su-exec or the sandbox user. |
 | `HIVE_WHISPER_MEMORY_MB` | No | `3072` | Address-space limit (RLIMIT_AS) for each sandboxed engine process, in MiB. |
+| `HIVE_ADMIN_MCP_ENABLE_WRITES` | No | off | Turns on the admin MCP endpoint's write tools when `admin_mcp.writes_enabled` is unset. An owner-set config value overrides it in both directions once set; the stdio `hive-admin-mcp` binary keeps its own variable. Never a secret. |
+| `HIVE_ADMIN_MCP_PENDING_FILE` | No | `/data/admin-mcp-pending-confirmations.json` | Where pending admin MCP write confirmations are stored, so a restart keeps an unexpired confirmation. |
+| `HIVE_MUTATION_STATE_DIR` | No | `/data/convergence/mutation` | Directory the mutation-wire keeps its per-key state under. |
+| `HIVE_AGENT_CACHE_DIR` | No | `<nous root>/cache/deps` | Agent cache root that Nous dependency setup reuses, so a prepared dependency tree survives a relaunch. |
 
 ## Crux durable lanes
 
@@ -261,6 +266,8 @@ project capabilities, deployment requirements and recovery.
 | `HIVE_LANES_GROUP` | Yes when `HIVE_LANES_ADDRESS` is set | none | Registered delivery-group ID for Hive's claim loop; the configured project must have that group's work capability. |
 | `HIVE_LANES_TOKEN` | Yes when `HIVE_LANES_ADDRESS` is set | none | Secret bearer token bound to Hive's ordinary project principal in the Crux registry. Supply it through Hive's launch environment/secret configuration; never print it or use the agent-control/admin token as an implicit lane grant. |
 | `HIVE_LANES_SNAPSHOT_PROJECTS` | No | none (no snapshot handler registered) | Comma-separated explicit publisher-project allowlist for read-only `hive-governor-snapshot-request-v1` work. Use subject-safe IDs without surrounding whitespace. Requests must contain `{}`; this does not mirror events, execute prompts/tools or grant forge writes. |
+
+| `HIVE_ADVISOR_ENDPOINT` | No | `http://127.0.0.1:18447` | Advise endpoint base URL carried to advised agents, the way `HIVE_JEV_ENDPOINT` carries the Jev endpoint. |
 
 ## Generating and rotating `HIVE_DASHBOARD_TOKEN`
 
@@ -788,6 +795,7 @@ section requires for lookups.
 | `HIVE_VANITY_MINT_BUDGET` | No | `20` | Fleet-wide cap (positive integer) on vanity-host certificate **mints** from the repair path per window — sized well under Let's Encrypt's 50 certificates / registered domain / 168h limit so the remainder stays reserved for claim-time provisioning. |
 | `HIVE_VANITY_MINT_WINDOW` | No | `168h` | Go duration of the rolling window `HIVE_VANITY_MINT_BUDGET` is counted over. |
 | `HIVE_IMAGE_BUILD_STALE_AFTER` | No | `90m` | Go duration a branch HEAD may stay non-ready (docker workflow queued/building, image not yet on GHCR) before the hub reports its `latest_sha_image_status` as `stale` on the dashboard (`pkg/hub/saas.go`). |
+| `HIVE_FLEET_RUN_WAIT_AMBER_SECONDS` | No | `3600` | Seconds a run must wait on a human before its fleet-health verdict ambers. `fleet.run_wait_amber_seconds` overrides it; in both sources `0` (or anything unparseable/negative) means "unset, use the default" (`pkg/hub/health_verdict.go`). |
 | `HIVE_ADVISORY_POST_RETRY_BACKOFF_S` | No | `3600` | Seconds the spoke pauses advisory digest writes after a `403 Resource not accessible by integration`, when `governor.advisory.post_retry_backoff_s` is unset. Negative disables the pause. |
 | `HIVE_ADVISORY_PER_REPO` | No | `false` | When `governor.advisory.per_repo` is absent from `hive.yaml`, `true` gives every monitored repo its own Hive Advisory Report in addition to the one in the primary repo. An explicit `per_repo` (or the Settings toggle) wins. See [advisory.md](advisory.md#one-report-or-one-per-repo). |
 | `HIVE_ADVISORY_ISSUE_AGING_AFTER` | No | `45m` | Age (Go duration) after which a hive's advisory digest is bucketed `aging` in hub fleet-row freshness reporting (`pkg/hub/advisory_issue_activity.go`). Must be set **below** `HIVE_ADVISORY_ISSUE_STALE_AFTER`: if stale ≤ aging, **both** thresholds silently revert to their defaults. |
@@ -1001,6 +1009,9 @@ The same client id and secret also serve GitHub sign-in to the hub, if that is e
 | `NTFY_SERVER` | No | `https://ntfy.sh` | ntfy server for top-level script notifications. |
 | `SLACK_WEBHOOK` | No | none | Slack incoming webhook for top-level script notifications. |
 | `DISCORD_WEBHOOK` | No | none | Discord webhook for top-level script notifications. |
+
+| `HIVE_CONTRIBUTOR_CONFIG_DIR` | No | `$HOME/.config/hive` | Isolated instance directory for relay management commands (`hivectl` profiles). Deliberately does not honour `XDG_CONFIG_HOME`. |
+| `HIVE_RELAY_ACTIVITY_FILE` | No | `<profile dir>/relay-activity.jsonl` | Where the relay records terminal task attempts, so `hivectl` can report activity without the live process. |
 
 ## Issue triage
 
