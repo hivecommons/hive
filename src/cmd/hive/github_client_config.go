@@ -118,6 +118,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Tier-0 issue order by priority label (governor.labels.priority_order,
 	// hivecommons/hive#21461): process-wide, nil keeps the default.
 	github.SetActionablePriorityOrder(b.cfg.Governor.Labels.PriorityOrder)
+	// Label-to-priority mapping (governor.labels.priority,
+	// hivecommons/hive#22215): process-wide, nil keeps the legacy seeding
+	// from HIVE_ACTIONABLE_PRIORITY_LABELS and priority_order; an explicit
+	// empty list turns the ranking off.
+	github.SetLabelPriorityMapping(b.cfg.Governor.Labels.NormalizedLabelPriorities())
 	// Umbrella issues no automated claim may take and no claim stages
 	// (governor.claims.never_claim_labels, default `epic`).
 	client.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())

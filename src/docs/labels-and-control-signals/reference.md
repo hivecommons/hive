@@ -1003,7 +1003,7 @@ A child the issue-request relay itself linked as a GitHub sub-issue inherits ack
 
 **Applies to:** Human-filed issues. **Kind:** Soft ordering.
 
-Human-filed issues with these labels go to tier 0 in kick lists. Inside tier 0, issues are ordered by `governor.labels.priority_order` (default `priority/critical-urgent`, then `priority/important-soon`; an explicit `[]` turns it off), then oldest first. The kick line names the label that ranked an issue, for example `[human, priority/critical-urgent]` (#21461).
+Human-filed issues with these labels go to tier 0 in kick lists. The label-to-priority mapping is `governor.labels.priority`, an ordered list of `{label, priority}` entries on the normalised scale (`urgent`/`high`/`medium`/`low`/`none`) shared with the Jira and Projects work sources: the mapped labels are the tier-0 membership, and inside tier 0 issues are ordered by mapped priority (urgent first, then high, medium, low; equal priorities keep table order), then oldest first. `none` keeps a label in tier 0 unranked. The default mapping reproduces the legacy behaviour exactly: membership is the default `HIVE_ACTIONABLE_PRIORITY_LABELS` list, the ranking is `priority/critical-urgent` (urgent) then `priority/important-soon` (high), and every other tier-0 label is unranked. An explicit empty list turns the ranking off while membership keeps its legacy source. The kick line names the ranking label and the resolved priority, for example `[human, priority/critical-urgent, urgent]` (#21461, #22215); the dashboard issue pill shows the resolved priority, and the scanner passes the mapped priority to `bd create --priority` deterministically (urgent=0 through low=3) instead of choosing a number.
 
 **Who applies it:** Human/Hive.
 
@@ -1011,7 +1011,7 @@ Human-filed issues with these labels go to tier 0 in kick lists. Inside tier 0, 
 
 **Release or override.** Remove label
 
-**Configuration and implementation.** `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0) (`src/pkg/github/client.go:4665-4698`)
+**Configuration and implementation.** `governor.labels.priority` (Settings, Labels tab), seeded when absent from `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0); when both the mapping and a legacy surface are set the legacy one is ignored with a boot warning (`src/pkg/github/client.go:4665-4698`)
 
 ### Retired names and compatibility signals
 
