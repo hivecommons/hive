@@ -85,7 +85,7 @@ var withheldReasonLabels = map[string]string{
 	contributorAdmissionReasonIssueClaim:        "Someone has claimed this issue; the claim expires on its own",
 	contributorAdmissionReasonMergedClaimStale:  "Fixed by a merged pull request; the issue is still open — close it or say what remains",
 	contributorAdmissionReasonMergedPRClaim:     "Fixed by a merged pull request; waiting for the issue to be closed",
-	contributorAdmissionReasonClosesOnNextRun:   "Fixed by a merged pull request; the repository's workflow closes it after its next passing run",
+	contributorAdmissionReasonClosesOnNextRun:   "Waiting for the repository's workflow, which closes it after its next passing run",
 	contributorAdmissionReasonIssueChurn:        "Too many pull requests on one issue — needs maintainer triage",
 	contributorAdmissionReasonWorkflowBlocked:   "Workflow label: blocked",
 	contributorAdmissionReasonLabelSkipped:      "Contribute skip label",
@@ -512,6 +512,10 @@ func withheldFromAdmissionDecision(c withheldCandidate, d contributorAdmissionDe
 		item.ClaimURL = d.claim.PRURL
 		item.ClaimAuthor = d.claim.PRAuthor
 		item.Detail = "Fixed by " + mergedClaimBy(d.claim) + "; its workflow closes it after the next run passes"
+		if d.claim.PRURL == "" && !d.claim.MergedPR {
+			// A maintainer's `/hive wait-for-run`, no merged fix (#22381).
+			item.Detail = "A maintainer decided to leave it for its workflow, which closes it after the next run passes"
+		}
 		return item
 	case contributorAdmissionReasonCoveringPRStalled:
 		// The covering PR came from the ledger (claim) or the live link

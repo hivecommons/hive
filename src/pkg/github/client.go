@@ -1205,13 +1205,21 @@ type Issue struct {
 	// issue and its body carries gfi.ClosesOnNextRunMarker: the repository's
 	// own workflow closes it after its next passing run
 	// (hivecommons/hive#21670). Once a merged fix claims it, the issue waits
-	// on that run (ClosesOnNextRunWaits).
+	// on that run (ClosesOnNextRunWaits); so it does once a maintainer
+	// decided to leave it for that run (WaitForRunDecidedAt).
 	ClosesOnNextRun bool `json:"closes_on_next_run,omitempty"`
 	// AuthorCommentedAt is when the issue's own author last commented,
 	// read only for a ClosesOnNextRun issue. A comment after the fix merged
 	// is the workflow saying the run failed again, so the issue is work
 	// again. Zero when there is none or it could not be read.
 	AuthorCommentedAt time.Time `json:"author_commented_at,omitzero"`
+	// WaitForRunDecidedAt is when the hive recorded a maintainer's
+	// `/hive wait-for-run` on a ClosesOnNextRun issue
+	// (ClosesOnNextRunWaitMarker, hivecommons/hive#22381): the issue waits on
+	// its workflow's next run with no merged fix (ClosesOnNextRunWaitDecided).
+	// Zero when there is no such decision, it could not be read, or a
+	// maintainer commented after it.
+	WaitForRunDecidedAt time.Time `json:"wait_for_run_decided_at,omitzero"`
 }
 
 // IssueDependency is the transport form of a source-aware work dependency.
@@ -2496,9 +2504,9 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 		}
 
 		closesOnNextRun := gfi.ClosesOnNextRun(safeGetLogin(issue.GetUser()), issue.GetBody())
-		var authorCommentedAt time.Time
+		var authorCommentedAt, waitForRunDecidedAt time.Time
 		if closesOnNextRun {
-			authorCommentedAt = c.latestAuthorCommentAt(ctx, owner, repoName, issue, personCommentBudget)
+			authorCommentedAt, waitForRunDecidedAt = c.closesOnNextRunComments(ctx, owner, repoName, issue, personCommentBudget)
 		}
 
 		breakdown.Actionable++
@@ -2527,6 +2535,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			ReporterConfirmationGate: c.reporterConfirmationGateApplies(issue),
 			ClosesOnNextRun:          closesOnNextRun,
 			AuthorCommentedAt:        authorCommentedAt,
+			WaitForRunDecidedAt:      waitForRunDecidedAt,
 		})
 	}
 	dropMutualBlocks(actionable, c.logger)

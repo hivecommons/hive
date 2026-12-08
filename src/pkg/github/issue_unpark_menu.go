@@ -8,6 +8,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/gfi"
 )
 
 // unparkOwnerStepMarker tags a body the hive posted with `hive-open-issue
@@ -66,6 +67,10 @@ type unparkMenu struct {
 	// did not do the step, so the menu recommends `/hive done` and offers
 	// no `/hive approve` (Danathar/goodreads-mcp#443).
 	approveAnswered bool
+	// closesOnNextRun is true on a self-closing workflow issue
+	// (gfi.ClosesOnNextRun): `/hive wait-for-run` is offered, leaving it for
+	// its workflow's next run (hivecommons/hive#22381).
+	closesOnNextRun bool
 }
 
 // doneRecommended reports whether `/hive done` is the recommended reply:
@@ -122,6 +127,7 @@ func isUnparkOwnerStepText(text string) bool {
 // not do it, and the menu says so (approveAnswered).
 func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments []*gh.IssueComment) unparkMenu {
 	m := unparkMenuFromBody(issueBody)
+	m.closesOnNextRun = gfi.ClosesOnNextRun(safeGetLogin(issueAuthor), issueBody)
 	if !c.isHiveAccount(issueAuthor) {
 		// Only a hive-authored body can park the issue on an owner step; the
 		// author of any other issue could otherwise edit the marker in.
@@ -315,6 +321,9 @@ func (m unparkMenu) replies(releaseOnApprove bool) []unparkReply {
 		add("/hive decision <your instructions>", "go ahead, following your instructions", false)
 	default:
 		add("/hive decision <your instructions>", "go ahead, following your instructions", false)
+	}
+	if m.closesOnNextRun {
+		add("/hive wait-for-run", "leave it for its workflow, which closes it after the next run passes; agents stay off it until a maintainer comments again", false)
 	}
 	add("/hive help", "show these again", false)
 	return out

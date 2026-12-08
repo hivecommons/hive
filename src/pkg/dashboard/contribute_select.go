@@ -1108,7 +1108,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			// relay managed to report.
 			issueClaim, claimed := h.claimFromIssueMap(issue, time.Now())
 			reporter, reporterHuman, reporterAssociation := reporterFieldsFromIssueMap(issue)
-			closesOnNextRun, authorCommentedAt := closesOnNextRunFromIssueMap(issue)
+			closesOnNextRun, authorCommentedAt, waitForRunDecidedAt := closesOnNextRunFromIssueMap(issue)
 			decision := h.evaluateContributorNeutralAdmission(admissionSweep, contributorAdmissionCandidate{
 				repoFull:   repo.Full,
 				repoName:   repo.Name,
@@ -1123,11 +1123,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				// (github.Issue.AuthorTrusted); absent reads as untrusted.
 				authorTrusted: issueAuthorTrustedFromMap(issue),
 
-				author:            reporter,
-				authorIsHuman:     reporterHuman,
-				authorAssociation: reporterAssociation,
-				closesOnNextRun:   closesOnNextRun,
-				authorCommentedAt: authorCommentedAt,
+				author:              reporter,
+				authorIsHuman:       reporterHuman,
+				authorAssociation:   reporterAssociation,
+				closesOnNextRun:     closesOnNextRun,
+				authorCommentedAt:   authorCommentedAt,
+				waitForRunDecidedAt: waitForRunDecidedAt,
 			})
 			// An unchanged refusal was already logged on an earlier pass.
 			if !decision.admitted && !h.admissionSkipChanged(itemKey, decision) {
@@ -1183,8 +1184,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 						"source", decision.claim.Source, "source_reporter", decision.claim.SourceReporter)
 				case contributorAdmissionReasonClosesOnNextRun:
 					// #21670: the repository's workflow closes it after its
-					// next passing run.
-					h.logger.Info("[contribute-ws] skip: merged fix landed; its workflow closes the issue after the next run passes",
+					// next passing run, once a fix merged or (#22381) a
+					// maintainer decided to wait for that run.
+					h.logger.Info("[contribute-ws] skip: its workflow closes the issue after the next run passes",
 						"repo", repo.Full, "number", number,
 						"pr_url", decision.claim.PRURL, "merged_at", decision.claim.MergedAt)
 				case contributorAdmissionReasonIssueChurn:
