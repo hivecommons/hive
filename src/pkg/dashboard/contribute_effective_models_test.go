@@ -489,6 +489,10 @@ func TestContributeOperationsEffectiveModelsRendersAttributionValues(t *testing.
 		"function effectiveScoreCell(x){",
 		"function effectiveCoverageText(c){",
 		"function effectiveFixed(v){",
+		"function effectiveSampledPct(v,n){",
+		"function effectiveSampledMinutes(m,n){",
+		"function effectiveSampledValue(v,n){",
+		"function effectiveCloseReasons(x){",
 		"function effectiveConfigRows(list){",
 		"function renderEffectiveModels(data){",
 	} {
