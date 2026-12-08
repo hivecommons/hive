@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.109.0)
+
+### Added
+
+- Most effective models and the governor's PRs-by-model view show first-push CI pass rate, maintainer edit rate, closed-unmerged rate with its close reasons, and median claim-to-PR and PR-to-merge times, each with the sample it rests on; unknown measurements are left out of the rate rather than counted as 0 or a pass (#22347).
+- The data janitor gains an `agent_node_modules` rule: it prunes `/data/agents/<name>/node_modules`, a one-level project's `node_modules`, `web/.next` and `.cache` once the agent has no live tmux session and no kick running and the tree has been untouched for `data.janitor.agent_node_modules_retention_h` (default 24). Dependency trees are the largest re-creatable file population on a hive, so a live agent's home no longer pushes `/data` past the file-count guard with no rule able to reclaim it; an install rebuilds the tree on the next kick (#22446).
+
+### Changed
+
+- docs: add validate-and-hand-off applier section to workflow-applier.md (two versions, how to identify, maintainer push steps, repo table)
+
+### Fixed
+
+- The dashboard auth token from `DASHBOARD_AUTH_TOKEN`, `HIVE_DASHBOARD_TOKEN` or hive.yaml is now trimmed like the token file, so a trailing newline no longer makes the chat service's dashboard SSE stream and commands fail with `invalid header field value for "X-Hive-Internal"` (#22450).
+
 ## 2026-12-08 (v6.108.1)
 
 ### Changed
