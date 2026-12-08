@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.480.0)
+
+### Added
+
+- Hosted `pi` agents on a `kiro-api-key/*` model now get `KIRO_API_KEY` from a mounted secret file, so the `pi` wrapper script is no longer needed. The default file is `/secrets/kiro_api_key`, and `HIVE_KIRO_API_KEY_FILE` can point to another file under `/secrets` or `/data/secrets`. Hive reads the file at launch only for those agents. The key goes to that agent's tmux session as a secret, so it never appears in argv, logs, `hive.yaml`, the container-wide environment, or any other agent. If the file is missing or empty, the agent does not launch, and its pane names the path to fix ([#22037](https://github.com/hivecommons/hive/issues/22037)).
+- The GitLab adapter now implements the create seams (`forge.IssueSeam`: `CreateIssue` with labels added by name and `FindIssueByMarker` bounded to recent issues; `forge.ChangeRequestCreator`: opens a merge request, reuses an open one from the same head, resolves an empty base to the default branch, and labels the merge request itself, not the same-numbered issue). On a GitLab-only hive the forge request relay therefore serves `hive-open-pr` and the issue, comment and label requests with its existing admission checks, where before its writer assert refused every one of them (#22081, part of #22066).
+
+### Fixed
+
+- `hive-open-issue`: an explicitly set `project.agent_issue_decision_policy: resolve` now lifts a needs-decision park that came only from the "What I need from you" wording (no `--needs-decision`, no risk category); explicit `--needs-decision`, `escalate` and an unset policy park as before ([#22304](https://github.com/hivecommons/hive/issues/22304)).
+
 ## 2026-12-08 (v5.479.0)
 
 ### Added
