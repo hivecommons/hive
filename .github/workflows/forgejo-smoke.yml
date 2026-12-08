@@ -82,6 +82,21 @@ jobs:
       - name: Guard shared Go cache (fall back when the runner volume is full)
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
 
+      - name: Pull Forgejo image (retries transient registry errors, hivecommons/hive#22161)
+        run: |
+          set -euo pipefail
+          attempt=1 max=6 delay=5
+          until docker pull "$FORGEJO_IMAGE"; do
+            if [ "$attempt" -ge "$max" ]; then
+              echo "::error::docker pull $FORGEJO_IMAGE failed after $max attempts"
+              exit 1
+            fi
+            echo "docker pull $FORGEJO_IMAGE failed (attempt $attempt/$max); retrying in ${delay}s"
+            sleep "$delay"
+            attempt=$((attempt + 1))
+            delay=$((delay * 2))
+          done
+
       - name: Start Forgejo
         run: |
           set -euo pipefail
