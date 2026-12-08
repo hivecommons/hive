@@ -316,15 +316,6 @@ func (q *evalQueue) RecordResult(evalID, configuration string, now time.Time) (E
 	return EvalQueueEntry{}, errEvalEntryNotFound
 }
 
-func containsFold(list []string, s string) bool {
-	for _, v := range list {
-		if strings.EqualFold(v, s) {
-			return true
-		}
-	}
-	return false
-}
-
 // evalConfigurationKey names a relay's run configuration: backend, model and
 // reasoning effort. Two relays with the same key are the same configuration
 // for head-to-head purposes. Empty when the relay did not report a model.
