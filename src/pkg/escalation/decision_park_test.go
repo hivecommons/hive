@@ -1,0 +1,47 @@
+package escalation
+
+import "testing"
+
+func TestNoteBlocksOnDecision(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		note string
+		want bool
+	}{
+		{"offers the unblocking reply", "I pushed nothing. Reply `/hive decision allow the test edit` to unblock it.", true},
+		{"unblock before the command", "To unblock this, a maintainer can answer with /hive decision proceed.", true},
+		{"blocked on the owner's decision", "This head is blocked on the owner's decision about the test file.", true},
+		{"waiting for a maintainer decision", "Waiting for a maintainer decision before touching CI config.", true},
+		{"needs a decision", "The fix needs a product decision: keep the old endpoint or drop it?", true},
+		{"a person must decide", "A maintainer must decide whether the docs table may grow.", true},
+		{"quotes a decision already given", "Per the owner's /hive decision I pushed the two docs edits.", false},
+		{"plain CI triage", "The `test` failure is a flaky shard; retriggered CI.", false},
+		{"marker only", "Rebased.\n<!-- hive:note blocked on a decision -->", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NoteBlocksOnDecision(tc.note); got != tc.want {
+				t.Errorf("NoteBlocksOnDecision(%q) = %v, want %v", tc.note, got, tc.want)
+			}
+		})
+	}
+}
+
+// A note on a PR the ledger does not track red, or on a head that has since
+// moved, is not quoted.
+func TestAgentNoteOnTracksTheRedHead(t *testing.T) {
+	s := Load("")
+	s.RecordAgentNote("o/r", 1, "scanner", "Reply `/hive decision x` to unblock it.")
+	if _, ok := s.AgentNoteOn("o/r", 1, ""); ok {
+		t.Fatal("note recorded for a PR the ledger never saw red")
+	}
+	s.ObserveRed([]Observation{{Repo: "o/r", Number: 1, HeadSHA: "aaa", Red: true}})
+	s.RecordAgentNote("o/r", 1, "scanner", "Reply `/hive decision x` to unblock it.")
+	n, ok := s.AgentNoteOn("o/r", 1, "aaa")
+	if !ok || !n.DecisionBlocked || n.Agent != "scanner" {
+		t.Fatalf("AgentNoteOn(aaa) = %+v, %v; want the scanner's decision-blocked note", n, ok)
+	}
+	s.ObserveRed([]Observation{{Repo: "o/r", Number: 1, HeadSHA: "bbb", Red: true}})
+	if _, ok := s.AgentNoteOn("o/r", 1, "bbb"); ok {
+		t.Error("a note on the old head is quoted for the new one")
+	}
+}
