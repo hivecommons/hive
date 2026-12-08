@@ -155,3 +155,58 @@ func TestBoundaryUnresolvedTTLOnlyForConfiguredKinds(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#22440: an automerge issue comment (plain Execute, marker
+// check before posting) left Unknown by an ambiguous response was refused and
+// reported stuck at 40 minutes, and would have stayed refused forever. It now
+// shares the issue-create TTL: not reported inside it, expired past it, and
+// the caller's next attempt posts.
+func TestBoundaryExpiresRefusedUnknownIssueCommentPastTTL(t *testing.T) {
+	b := testBoundary(t, "enforce")
+	now := time.Unix(100, 0)
+	b.Executor.Now = func() time.Time { return now }
+	stuck := 0
+	b.OnStuck = func(Operation, time.Duration) { stuck++ }
+	claim := effects.Claim{Repo: "acme/widget", Kind: effects.KindIssueComment, Target: "1840", Actor: "automerge",
+		Inputs: map[string]string{"head_sha": "abc123", "body": effects.StableDigest("<!-- marker -->")}}
+	id := boundaryEffect(claim).LogicalID()
+	mustNotRun := func(context.Context) (effects.Result, error) {
+		t.Fatal("effect must not run on a refused attempt")
+		return effects.Result{}, nil
+	}
+
+	ambiguous := errors.New("502 Bad Gateway")
+	if _, err := b.Execute(context.Background(), claim, func(context.Context) (effects.Result, error) {
+		return effects.Result{}, ambiguous
+	}); !errors.Is(err, ambiguous) {
+		t.Fatalf("first execute err = %v", err)
+	}
+
+	now = now.Add(40 * time.Minute)
+	if _, err := b.Execute(context.Background(), claim, mustNotRun); !errors.Is(err, effects.ErrNeedsReconciliation) ||
+		errors.Is(err, effects.ErrUnresolvedExpired) {
+		t.Fatalf("inside TTL err = %v, want a plain refusal", err)
+	}
+	if stuck != 0 {
+		t.Fatalf("stuck = %d inside the TTL, want 0", stuck)
+	}
+
+	now = now.Add(effects.DefaultUnresolvedTTL)
+	if _, err := b.Execute(context.Background(), claim, mustNotRun); !errors.Is(err, effects.ErrUnresolvedExpired) {
+		t.Fatalf("past TTL err = %v, want ErrUnresolvedExpired", err)
+	}
+	if op, _ := b.Executor.Journal.Get(id); op.Status != StatusNotApplied {
+		t.Fatalf("past TTL status = %s, want NotApplied", op.Status)
+	}
+
+	ran := false
+	if _, err := b.Execute(context.Background(), claim, func(context.Context) (effects.Result, error) {
+		ran = true
+		return effects.Result{Provenance: "https://github.example/acme/widget/pull/1840#issuecomment-1"}, nil
+	}); err != nil || !ran {
+		t.Fatalf("retry err=%v ran=%v, want the comment to post", err, ran)
+	}
+	if stuck != 0 {
+		t.Fatalf("stuck = %d, want no report", stuck)
+	}
+}
