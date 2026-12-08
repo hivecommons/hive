@@ -1360,6 +1360,10 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		c.notifyAgentStart(req.Agent, req.Repo, req.Number, startSignal)
 	}
 
+	// Notify agent activity hook for all successful relay writes.
+	// This drives the dashboard's responsive agent-list indicators (hivecommons/hive#22386).
+	c.notifyAgentActivity(req, kind, resp, nowFn())
+
 	// Session taint (#18987), observe only. Recorded once per relay write
 	// that completed, after every refusal, retry and dedupe gate, so the
 	// would-act data never describes an action the hive then refused or
