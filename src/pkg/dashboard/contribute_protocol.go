@@ -386,6 +386,10 @@ type ContributorCapabilities struct {
 	// clamps it to contribute.max_parallel_fixes. 0/unset reads as capacity 1
 	// (preempt mode).
 	MaxParallelFixes int `json:"max_parallel_fixes,omitempty"`
+	// Eval is the relay's opt-in to head-to-head eval tasks and its daily cap
+	// (hivecommons/hive#22339). Nil, or opt_in false, means the hub never
+	// offers it an eval task.
+	Eval *ContributorEvalDeclaration `json:"eval,omitempty"`
 }
 
 // IsZero reports whether the client declared no capabilities at all, so the hub
@@ -395,7 +399,8 @@ func (c ContributorCapabilities) IsZero() bool {
 	return c.ContainerRuntime == "" && c.OS == "" && c.Arch == "" &&
 		c.AgentCLIVersion == "" && c.RelayProtocolVersion == "" && c.CredentialType == "" &&
 		c.IsolationClass == "" && len(c.RelayCapabilities) == 0 && c.MaxParallelFixes == 0 &&
-		c.PiBinary == "" && c.PiConfiguration == "" && c.PiAuthentication == "" && c.PiInvocation == ""
+		c.PiBinary == "" && c.PiConfiguration == "" && c.PiAuthentication == "" && c.PiInvocation == "" &&
+		c.Eval == nil
 }
 
 // capabilityFieldMaxLen bounds each declared capability field the hub is willing
@@ -444,6 +449,7 @@ func (c ContributorCapabilities) Sanitized() ContributorCapabilities {
 		PiAuthentication:     sanitizeCapabilityField(c.PiAuthentication),
 		PiInvocation:         sanitizeCapabilityField(c.PiInvocation),
 		MaxParallelFixes:     clampMaxParallelFixes(c.MaxParallelFixes),
+		Eval:                 sanitizedEvalDeclaration(c.Eval),
 	}
 }
 
