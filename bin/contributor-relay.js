@@ -4674,6 +4674,18 @@ function effectiveProvider() {
   return BACKEND === 'pi' && PI_SELECTION.valid ? PI_SELECTION.provider : '';
 }
 
+// modelVersionOf extracts the provider version a transcript model id carries
+// (hivecommons/hive#22346): claude's transcript records e.g.
+// claude-sonnet-4-5-20250929, whose trailing 20250929 is the provider's
+// version of that model. The same date-suffix shape src/pkg/tokens/pricing.go
+// strips for pricing is reported here verbatim; '' when the id carries none
+// (most backends), and then the field is omitted rather than guessed.
+const MODEL_VERSION_SUFFIX_RE = /-(\d{8}(?:-v\d+)?)$/;
+function modelVersionOf(model) {
+  const m = MODEL_VERSION_SUFFIX_RE.exec(String(model || ''));
+  return m ? m[1] : '';
+}
+
 // Receipt fields are bounded selections, never credentials. Provider is
 // transported canonically inside model; the separate field is evidence for
 // local status/receipts, not another input or authority source.
@@ -4683,6 +4695,11 @@ function effectiveSelectionFields() {
   const provider = effectiveProvider();
   if (provider) out.provider = provider;
   if (model) out.model = model;
+  // #22346: the provider-reported model version, when the CLI's own
+  // transcript exposed one in the model id. Additive and optional; an older
+  // hub ignores it.
+  const version = modelVersionOf(model);
+  if (version) out.model_version = version;
   return out;
 }
 
@@ -12992,6 +13009,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getDetectedAdvisor: () => ({ model: detectedAdvisorModel, effort: detectedAdvisorEffort }),
     effectiveProvider,
     effectiveSelectionFields,
+    modelVersionOf,
     PI_SELECTION,
     __setDetectedModel: (v) => { detectedModel = v; },
     MAX_TASK_CLI_RESTARTS,

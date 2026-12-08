@@ -64,6 +64,9 @@ func (s *HubServer) StartBackgroundPollers(ctx context.Context) <-chan struct{} 
 	// no accepted heartbeat are revoked and dropped from the registry (#18146).
 	start(s.startSelfServiceExpirySweep)
 	start(s.startCustomerConsentSweep)
+	// Desired-permissions manifest (#22483): load now, then re-read so an
+	// edited file or ConfigMap applies without a restart.
+	start(s.startPermissionsManifestReload)
 	s.githubActivityMu.Lock()
 	s.githubActivityCtx = ctx
 	feed := s.githubActivityFeed

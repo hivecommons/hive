@@ -380,7 +380,10 @@ effective models** panel: merged PRs, first-pass merge rate, verified-PR run
 rate, failure rate, and completed-without-PR ("nothing to ship") rate. Models
 that meet the minimum sample (`dashboard.effective_models.min_merged_prs`,
 else `HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_PRS`, default `5` merged PRs, plus an
-optional `dashboard.effective_models.min_runs`) get rank badges; **split by
+optional `dashboard.effective_models.min_runs`) get rank badges;
+`dashboard.effective_models.half_life_days` (default 0, off) sets the default
+recency half-life behind the score (see
+[Model rankings](model-rankings.md#recency-weighting-half_life)); **split by
 effort** ranks each model and reasoning effort as its own row. On `/contribute`, Operations-style column headers in Most
 effective models, Rankings, and Fleet controls tier limits are keyboard-clickable
 sort controls; the selected column and direction are saved in browser

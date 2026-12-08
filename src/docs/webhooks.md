@@ -85,6 +85,13 @@ uses a secret only you hold.
    (regenerate to rotate). If you prefer to manage it yourself, set
    `GITHUB_WEBHOOK_SECRET` in the hive's environment instead — the button then
    reports that the environment variable is in charge.
+
+   The secret is per hive, never fleet-shared: it lives only in this hive's
+   `/data/github-webhook-secret.key`, and `hive.yaml` has no key for it (a
+   `github.webhook_secret` key is ignored). If you set
+   `GITHUB_WEBHOOK_SECRET`, give every hive its own value — never mount one
+   Secret into several hives, because anyone holding one hive's secret could
+   then sign deliveries for all of them.
 2. **Create the webhook.** If the section offers **Create webhook for me**,
    click it: the hive's GitHub App installation holds `organization_hooks` or
    `repository_hooks` write permission and the hive creates the hook with the

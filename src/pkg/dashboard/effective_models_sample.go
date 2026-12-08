@@ -171,15 +171,18 @@ func (sample effectiveModelsSample) ranks(row contributeEffectiveModelRow) bool 
 type dashboardEffectiveModelsPayload struct {
 	MinMergedPRs *int `json:"min_merged_prs"`
 	MinRuns      *int `json:"min_runs"`
+	// HalfLifeDays is the default recency half-life behind the score
+	// (#22346): 0 keeps weighting off.
+	HalfLifeDays *int `json:"half_life_days"`
 }
 
 func dashboardEffectiveModelsResponse(cfg *config.Config) dashboardEffectiveModelsPayload {
-	minMerged, minRuns := cfg.Dashboard.EffectiveModels.MinMergedPRs, cfg.Dashboard.EffectiveModels.MinRuns
-	return dashboardEffectiveModelsPayload{MinMergedPRs: &minMerged, MinRuns: &minRuns}
+	minMerged, minRuns, halfLife := cfg.Dashboard.EffectiveModels.MinMergedPRs, cfg.Dashboard.EffectiveModels.MinRuns, cfg.Dashboard.EffectiveModels.HalfLifeDays
+	return dashboardEffectiveModelsPayload{MinMergedPRs: &minMerged, MinRuns: &minRuns, HalfLifeDays: &halfLife}
 }
 
 // applyDashboardEffectiveModelsSettings copies the fields present in body onto
-// next, refusing values outside 0..1000.
+// next, refusing values outside 0..1000 (half_life_days outside 0..365).
 func applyDashboardEffectiveModelsSettings(next *config.DashboardConfig, body *dashboardEffectiveModelsPayload) error {
 	if body == nil {
 		return nil
@@ -189,11 +192,17 @@ func applyDashboardEffectiveModelsSettings(next *config.DashboardConfig, body *d
 			return fmt.Errorf("dashboard.effective_models.%s must be between 0 and %d (0 uses the default)", name, effectiveModelsMaxSample)
 		}
 	}
+	if body.HalfLifeDays != nil && (*body.HalfLifeDays < 0 || *body.HalfLifeDays > effectiveModelsHalfLifeMaxDays) {
+		return fmt.Errorf("dashboard.effective_models.half_life_days must be between 0 and %d (0 keeps recency weighting off)", effectiveModelsHalfLifeMaxDays)
+	}
 	if body.MinMergedPRs != nil {
 		next.EffectiveModels.MinMergedPRs = *body.MinMergedPRs
 	}
 	if body.MinRuns != nil {
 		next.EffectiveModels.MinRuns = *body.MinRuns
+	}
+	if body.HalfLifeDays != nil {
+		next.EffectiveModels.HalfLifeDays = *body.HalfLifeDays
 	}
 	return nil
 }

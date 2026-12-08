@@ -64,6 +64,9 @@ var heartbeatResponseFieldFence = map[string]heartbeatFieldClass{
 	"ActivityETag":      heartbeatFieldAllowed,
 	"ActivityEventsAck": heartbeatFieldAllowed,
 	"Protocol":          heartbeatFieldAllowed, // feature negotiation answer (#19237)
+	// Version number of the hub's desired-permissions manifest (#22483);
+	// carries no secret and no instruction.
+	"PermissionsManifestVersion": heartbeatFieldAllowed,
 	// Response signature binding.
 	"SigHiveID":   heartbeatFieldAllowed,
 	"SigSeq":      heartbeatFieldAllowed,
@@ -94,6 +97,9 @@ var heartbeatResponseFieldFence = map[string]heartbeatFieldClass{
 	"ClusterID": heartbeatFieldFenced,
 	// Hub-held cluster network policy: patches the hive's own Deployment.
 	"HostAliases": heartbeatFieldFenced,
+	// Resolved from the spoke-reported App installation (#22483) and tells
+	// the spoke to act on the hub's view of its grant.
+	"PermissionRecheck": heartbeatFieldFenced,
 }
 
 // fenceSelfServiceHeartbeatResponse zeroes every fenced field of resp when

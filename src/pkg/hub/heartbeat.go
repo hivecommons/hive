@@ -548,6 +548,14 @@ type HeartbeatResponse struct {
 	// ignored features (#19237). Nil (absent) when the spoke made no offer
 	// or HIVE_HUB_HEARTBEAT_PROTOCOL is off.
 	Protocol *HeartbeatProtocolAck `json:"protocol,omitempty"`
+	// PermissionsManifestVersion is the version of the hub's
+	// desired-permissions manifest (#22483); the full manifest is at GET
+	// /api/hub/permissions-manifest. 0/absent = no manifest configured.
+	PermissionsManifestVersion int `json:"permissions_manifest_version,omitempty"`
+	// PermissionRecheck is set when the hub's recorded grant for this hive's
+	// installation is below the manifest: the hive should re-run its App
+	// permission preflight now instead of waiting for its poll.
+	PermissionRecheck *PermissionRecheck `json:"permission_recheck,omitempty"`
 }
 
 // HubBanner is a message from the hub admin displayed on spoke dashboards.

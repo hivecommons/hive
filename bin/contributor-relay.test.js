@@ -971,6 +971,28 @@ test('#16222 a launch line without --model/--effort does not report them to the 
   } finally { teardown(relay); }
 });
 
+test('#22346 model_version is reported when the detected model id carries a provider version suffix', () => {
+  const relay = loadRelay({
+    backend: 'claude', model: 'claude-sonnet-5-5', reasoningEffort: 'medium',
+    env: { AGENT_LAUNCH_CMD: LOCAL_SANDBOXED_CLAUDE_CMD },
+  });
+  try {
+    assert.strictEqual(relay.modelVersionOf('claude-sonnet-4-5-20250929'), '20250929');
+    assert.strictEqual(relay.modelVersionOf('claude-sonnet-4-5-20250929-v2'), '20250929-v2');
+    assert.strictEqual(relay.modelVersionOf('gpt-5.1'), '');
+    assert.strictEqual(relay.modelVersionOf(''), '');
+    assert.deepStrictEqual(relay.effectiveSelectionFields(), { cli_backend: 'claude' },
+      'no model in effect yet, so no version either');
+    relay.__setDetectedModel('claude-sonnet-4-5-20250929');
+    assert.deepStrictEqual(relay.effectiveSelectionFields(),
+      { cli_backend: 'claude', model: 'claude-sonnet-4-5-20250929', model_version: '20250929' },
+      'the version the transcript exposed rides along with the model');
+    relay.__setDetectedModel('claude-sonnet-4-5');
+    assert.deepStrictEqual(relay.effectiveSelectionFields(), { cli_backend: 'claude', model: 'claude-sonnet-4-5' },
+      'an id without a version suffix omits the field rather than guessing');
+  } finally { teardown(relay); }
+});
+
 test('#16222 agy effort is not reported when the launch line drops its --model', () => {
   const relay = loadRelay({
     backend: 'agy', model: 'gemini-3.6-flash-high', reasoningEffort: 'high',

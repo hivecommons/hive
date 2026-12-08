@@ -14,4 +14,10 @@ type DashboardEffectiveModelsConfig struct {
 	// Hive-agent PRs never have contributor runs, so a non-zero value leaves
 	// their rows unranked.
 	MinRuns int `yaml:"min_runs,omitempty" json:"min_runs,omitempty"`
+	// HalfLifeDays is the default recency half-life behind the
+	// effectiveness score (hivecommons/hive#22346): each merged PR and run
+	// contributes 0.5^(age/half_life) to the counts the score reads. 0
+	// (unset, the default) keeps weighting off and every score unchanged;
+	// ?half_life= overrides it per request.
+	HalfLifeDays int `yaml:"half_life_days,omitempty" json:"half_life_days,omitempty"`
 }

@@ -58,6 +58,38 @@ func TestGovernorPRModelsUIRendersReworkStats(t *testing.T) {
 // runs excluded before the PR history. The governor view reads the same
 // response fields as the contributor Operations card, so one fixture drives
 // both pages.
+// The quality and efficiency bundle (#22315): the rank_by composite
+// selector, the recency half-life selector, the 14-day revert column, the
+// split view and the per-executor configuration comparison.
+func TestGovernorPRModelsUIRendersQualityEfficiencyBundle(t *testing.T) {
+	body, err := staticFS.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatalf("reading embedded static/index.html: %v", err)
+	}
+	s := string(body)
+	for _, want := range []string{
+		// rank_by (#22335) and the recency half-life (#22346) ride the
+		// request and the URL like the sample selection does.
+		"setGovernorPRModelsRankBy",
+		"setGovernorPRModelsHalfLife",
+		"rank_by=${s.rankBy}",
+		"half_life=${s.halfLife}",
+		"eff.revert_rate_14d",
+		"eff.revert_eligible_14d",
+		"Revert 14d",
+		// The per-executor comparison (#22356) and the split view (#22318).
+		"governorPRModelComparisonHtml",
+		"config_comparison",
+		"not enough data",
+		"governorPRModelSplitRowsHtml",
+		"split_rows",
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("static/index.html missing %q", want)
+		}
+	}
+}
+
 func TestGovernorPRModelsUIRendersFailureAttribution(t *testing.T) {
 	body, err := staticFS.ReadFile("static/index.html")
 	if err != nil {

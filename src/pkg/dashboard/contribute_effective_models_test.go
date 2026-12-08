@@ -227,6 +227,9 @@ func TestContributeOperationsEffectiveModelsDefaultCollapsedBehaviour(t *testing
 	script := `
 var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
 var effectiveModelsWindow='7d',effectiveModelsFilter='all',effectiveModelsSort='raw',effectiveModelsFailures='model',effectiveModelsRequested=false,effectiveModelsLoadSeq=0;
+var effectiveModelsRankBy='success',effectiveModelsHalfLife='';
+function effectiveModelsViewSync(){}
+function effectiveModelsViewQuery(){return '';}
 function effSampleQuery(){return '';}
 var fetches=0;function fetch(){fetches++;return new Promise(function(){});}
 var store={},lsThrows=false;
@@ -493,7 +496,11 @@ func TestContributeOperationsEffectiveModelsRendersAttributionValues(t *testing.
 		"function effectiveSampledMinutes(m,n){",
 		"function effectiveSampledValue(v,n){",
 		"function effectiveCloseReasons(x){",
+		"function effectiveTokensCell(x){",
 		"function effectiveConfigRows(list){",
+		"function effectiveComparisonSections(list){",
+		"function effectiveComparisonTable(g){",
+		"function effectiveModelsViewQuery(){",
 		"function renderEffectiveModels(data){",
 	} {
 		src.WriteString(extractJSFunc(t, page, decl))

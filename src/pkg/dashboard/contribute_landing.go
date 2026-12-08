@@ -2406,6 +2406,11 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-window="30d">30d</button>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-window="all">All</button>
   <span class="ops-filters__sep" aria-hidden="true"></span>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-halflife="off" title="No recency weighting: every PR and run counts equally">Half-life off</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-halflife="7d" title="Each PR and run contributes 0.5^(age/7d) to the counts behind the score, so old records weigh less">7d half-life</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-halflife="14d" title="Each PR and run contributes 0.5^(age/14d) to the counts behind the score, so old records weigh less">14d half-life</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-halflife="30d" title="Each PR and run contributes 0.5^(age/30d) to the counts behind the score, so old records weigh less">30d half-life</button>
+  <span class="ops-filters__sep" aria-hidden="true"></span>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-filter="all">All work</button>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="contributor">Contributor relays</button>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="hive">Hive agents</button>
@@ -2415,6 +2420,10 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
   <span class="ops-filters__sep" aria-hidden="true"></span>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-failures="model" title="Charge the score only with failures the model caused (task failures); setup failures move to the setup reliability column">Model-attributable only</button>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-failures="all" title="Charge every recorded failure to the model, as this card did before failure attribution">Count all failures</button>
+  <span class="ops-filters__sep" aria-hidden="true"></span>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-rank="success" title="Rank by today's composite: the Wilson lower bound of first-pass merges times one minus the upper bounds of the failure and nothing-to-ship rates">Rank: success</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-rank="quality" title="Success times one minus the Wilson upper bounds of the maintainer-edit and 14-day revert rates">Rank: quality</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-rank="cost" title="Success divided by tokens per merged PR; rows with unknown usage stay under Not enough data">Rank: cost</button>
 </div>
 <div class="effective-controls" role="group" aria-label="Minimum sample and grouping">
   <label class="effective-sample-label">Min sample <select class="hv-btn btn-secondary btn-sm" id="effective-min-sample" aria-label="Minimum sample"><option value="5">5</option><option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="custom">custom&hellip;</option></select></label>
@@ -3249,7 +3258,37 @@ function effectiveScoreCell(x){
 // table.
 var effectiveModelsFailures='model';
 try{(function(){var p=new URLSearchParams(location.search).get('failures');if(p==='all'||p==='model')effectiveModelsFailures=p;})();}catch(e){}
-try{(function(){var on=document.querySelector('[data-eff-failures="'+effectiveModelsFailures+'"]');if(on){document.querySelectorAll('[data-eff-failures]').forEach(function(b){b.classList.toggle('active',b===on);});}})();}catch(e){}var effectiveModelsLastData=null;
+try{(function(){var on=document.querySelector('[data-eff-failures="'+effectiveModelsFailures+'"]');if(on){document.querySelectorAll('[data-eff-failures]').forEach(function(b){b.classList.toggle('active',b===on);});}})();}catch(e){}
+// Composite formula (#22335) and recency half-life (#22346): both kept in the
+// page URL under the API's own names (?rank_by=, ?half_life=), so a shared
+// link opens the same view. An empty half-life sends nothing and follows the
+// hive's saved default; 'off' asks for no weighting explicitly.
+var effectiveModelsRankBy='success';
+try{(function(){var p=new URLSearchParams(location.search).get('rank_by');if(p==='quality'||p==='cost')effectiveModelsRankBy=p;})();}catch(e){}
+var effectiveModelsHalfLife='';
+try{(function(){var p=new URLSearchParams(location.search).get('half_life');if(p==='7d'||p==='14d'||p==='30d')effectiveModelsHalfLife=p;else if(p==='0'||p==='0d'||p==='off')effectiveModelsHalfLife='off';})();}catch(e){}
+function effectiveModelsViewQuery(){
+  var q='';
+  if(effectiveModelsRankBy!=='success')q+='&rank_by='+encodeURIComponent(effectiveModelsRankBy);
+  if(effectiveModelsHalfLife==='off')q+='&half_life=0';
+  else if(effectiveModelsHalfLife)q+='&half_life='+encodeURIComponent(effectiveModelsHalfLife);
+  return q;
+}
+function effectiveModelsViewSave(){
+  try{
+    var u=new URL(location.href);
+    if(effectiveModelsRankBy!=='success')u.searchParams.set('rank_by',effectiveModelsRankBy);else u.searchParams.delete('rank_by');
+    if(effectiveModelsHalfLife==='off')u.searchParams.set('half_life','0');
+    else if(effectiveModelsHalfLife)u.searchParams.set('half_life',effectiveModelsHalfLife);
+    else u.searchParams.delete('half_life');
+    history.replaceState(null,'',u);
+  }catch(e){}
+}
+function effectiveModelsViewSync(){
+  document.querySelectorAll('[data-eff-rank]').forEach(function(b){var on=b.getAttribute('data-eff-rank')===effectiveModelsRankBy;b.classList.toggle('active',on);b.setAttribute('aria-pressed',on?'true':'false');});
+  document.querySelectorAll('[data-eff-halflife]').forEach(function(b){var on=b.getAttribute('data-eff-halflife')===effectiveModelsHalfLife;b.classList.toggle('active',on);b.setAttribute('aria-pressed',on?'true':'false');});
+}
+var effectiveModelsLastData=null;
 var effectiveModelsLoadSeq=0;
 var effectiveModelsRequested=false;
 // Minimum sample and grouping (#22320): the same controls, with the same
@@ -3377,7 +3416,8 @@ function loadEffectiveModels(){
   var mount=document.getElementById('effective-models-ranked');if(!mount)return;
   mount.innerHTML='<div class="ops-empty">Loading effective models&hellip;</div>';
   document.querySelectorAll('[data-eff-sort]').forEach(function(b){b.classList.toggle('active',b.getAttribute('data-eff-sort')===effectiveModelsSort);});
-  var url='/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&filter='+encodeURIComponent(effectiveModelsFilter)+'&failures='+encodeURIComponent(effectiveModelsFailures)+effSampleQuery()+'&sort='+encodeURIComponent(effectiveModelsSort);
+  effectiveModelsViewSync();
+  var url='/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&filter='+encodeURIComponent(effectiveModelsFilter)+'&failures='+encodeURIComponent(effectiveModelsFailures)+effSampleQuery()+'&sort='+encodeURIComponent(effectiveModelsSort)+effectiveModelsViewQuery();
   effectiveModelsLoadSeq=(effectiveModelsLoadSeq||0)+1;var seq=effectiveModelsLoadSeq;
   fetch(url).then(function(r){return r.json();}).then(function(d){if(seq!==effectiveModelsLoadSeq)return;renderEffectiveModels(d||{});}).catch(function(){
     if(seq!==effectiveModelsLoadSeq)return;
@@ -3412,9 +3452,11 @@ function renderEffectiveModels(data){
     {key:'nothing_to_ship_rate',type:'percent',value:function(x){return x.nothing_to_ship_rate;}},
     {key:'first_push_ci_pass_rate',type:'percent',value:function(x){return effectiveSampledValue(x.first_push_ci_pass_rate,x.first_push_ci_samples);}},
     {key:'maintainer_edit_rate',type:'percent',value:function(x){return effectiveSampledValue(x.maintainer_edit_rate,x.maintainer_edit_samples);}},
+    {key:'revert_rate_14d',type:'percent',value:function(x){return effectiveSampledValue(x.revert_rate_14d,x.revert_eligible_14d);}},
     {key:'closed_unmerged_rate',type:'percent',value:function(x){return effectiveSampledValue(x.closed_unmerged_rate,Number(x.merged_prs||0)+Number(x.closed_unmerged||0));}},
     {key:'median_claim_to_pr_minutes',type:'number',value:function(x){return effectiveSampledValue(x.median_claim_to_pr_minutes,x.claim_to_pr_samples);}},
     {key:'median_pr_to_merge_minutes',type:'number',value:function(x){return effectiveSampledValue(x.median_pr_to_merge_minutes,x.pr_to_merge_samples);}},
+    {key:'tokens_per_merged_pr',type:'number',value:function(x){return x.tokens_per_merged_pr!=null?Number(x.tokens_per_merged_pr):null;}},
     {key:'worst_prs',type:'text',value:function(x){return (x.most_reworked||[]).map(function(pr){return (pr.repo||'')+'#'+(pr.number||'');}).join(' ');}}
   ];
   function rows(list, empty, tiered){
@@ -3441,9 +3483,11 @@ function renderEffectiveModels(data){
       '<th aria-sort="'+sortable.ariaSort('nothing_to_ship_rate')+'">'+sortable.header('nothing_to_ship_rate','Nothing to ship')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('first_push_ci_pass_rate')+'">'+sortable.header('first_push_ci_pass_rate','CI 1st push')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('maintainer_edit_rate')+'">'+sortable.header('maintainer_edit_rate','Maintainer edit')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('revert_rate_14d')+'">'+sortable.header('revert_rate_14d','Reverted 14d')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('closed_unmerged_rate')+'">'+sortable.header('closed_unmerged_rate','Closed unmerged')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('median_claim_to_pr_minutes')+'">'+sortable.header('median_claim_to_pr_minutes','Claim→PR')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('median_pr_to_merge_minutes')+'">'+sortable.header('median_pr_to_merge_minutes','PR→merge')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('tokens_per_merged_pr')+'">'+sortable.header('tokens_per_merged_pr','Tokens / merged PR')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('worst_prs')+'">'+sortable.header('worst_prs','Worst PRs')+'</th></tr></thead><tbody>'+
       sortable.rows.map(function(x){
         var worst=(x.most_reworked||[]).slice(0,3).map(function(pr){
@@ -3451,9 +3495,10 @@ function renderEffectiveModels(data){
           return pr.url?'<a class="effective-link" href="'+esc(pr.url)+'" target="_blank" rel="noopener">'+esc(label)+'</a>':esc(label);
         }).join('<br>');
         var splitLabel=x.configuration?(' · '+esc(x.configuration)):(x.effort?(' · effort '+esc(x.effort)):'');
+        var versionLabel=(x.model_versions&&x.model_versions.length)?(' · v '+esc(x.model_versions.join(', '))):'';
         var tierRow='';
         if(showTiers&&x.tier&&x.tier!==lastTier){lastTier=x.tier;tierRow='<tr class="effective-tier-row"><td colspan="13">Tier '+Number(x.tier)+' · differences within a tier are not significant</td></tr>';}
-        return tierRow+'<tr><td><div class="effective-model">'+(x.effectiveness_rank?'#'+Number(x.effectiveness_rank)+' ':'')+esc(x.model||'unknown')+'</div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+(x.tier?' · tier '+Number(x.tier):'')+'</div></td>'+
+        return tierRow+'<tr><td><div class="effective-model">'+(x.effectiveness_rank?'#'+Number(x.effectiveness_rank)+' ':'')+esc(x.model||'unknown')+'</div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+versionLabel+(x.tier?' · tier '+Number(x.tier):'')+'</div></td>'+
           '<td>'+effectiveScoreCell(x)+'</td>'+
           '<td>'+effectiveBreadthCell(x)+'</td>'+
           '<td>'+effectiveDifficultyCell(x)+'</td>'+
@@ -3470,17 +3515,62 @@ function renderEffectiveModels(data){
           '<td>'+effectiveRateCI(x,'nothing_to_ship_rate',effectiveRunPct(x,x.nothing_to_ship_rate))+'</td>'+
           '<td>'+effectiveSampledPct(x.first_push_ci_pass_rate,x.first_push_ci_samples)+'<div class="effective-sub">'+Number(x.first_push_ci_samples||0)+' measured</div></td>'+
           '<td>'+effectiveSampledPct(x.maintainer_edit_rate,x.maintainer_edit_samples)+'<div class="effective-sub">'+Number(x.maintainer_edit_samples||0)+' measured</div></td>'+
+          '<td>'+effectiveSampledPct(x.revert_rate_14d,x.revert_eligible_14d)+'<div class="effective-sub">'+Number(x.reverted_14d||0)+' of '+Number(x.revert_eligible_14d||0)+' old enough</div></td>'+
           '<td title="'+esc(effectiveCloseReasons(x))+'">'+effectiveSampledPct(x.closed_unmerged_rate,Number(x.merged_prs||0)+Number(x.closed_unmerged||0))+'<div class="effective-sub">'+Number(x.closed_unmerged||0)+' closed</div></td>'+
           '<td>'+effectiveSampledMinutes(x.median_claim_to_pr_minutes,x.claim_to_pr_samples)+'<div class="effective-sub">'+Number(x.claim_to_pr_samples||0)+' runs</div></td>'+
           '<td>'+effectiveSampledMinutes(x.median_pr_to_merge_minutes,x.pr_to_merge_samples)+'<div class="effective-sub">'+Number(x.pr_to_merge_samples||0)+' PRs</div></td>'+
+          '<td>'+effectiveTokensCell(x)+'</td>'+
           '<td class="effective-muted">'+(worst||'—')+'</td></tr>';
       }).join('')+'</tbody></table>';
   }
   var cfg=data.configurations||{};
   var split=effectiveModelsSample.group==='model_effort_config';
   mount.innerHTML='<div class="effective-section-title">By run configuration</div>'+effectiveConfigRows((cfg.ranked||[]).concat(cfg.insufficient||[]))+
+    effectiveComparisonSections(data.executor_comparison||data.config_comparison)+
     (split?'<div class="effective-section-title">Ranked (split by model, effort and run configuration)</div>':'<div class="effective-section-title">Ranked (model-only rollup: mixes solo, prewalk and advisor runs)</div>')+rows(ranked,'No models meet the sample threshold yet.',true)+
     '<div class="effective-section-title" id="effective-models-insufficient" tabindex="-1">Not enough data yet ('+(split?'split by model, effort and run configuration':'model-only rollup')+')</div>'+rows(insufficient,'Every model in this view meets the sample threshold.');
+}
+// effectiveTokensCell renders tokens per merged PR (#22335): 'unknown' when
+// no relay reported usage, never 0, with the per-role split underneath.
+function effectiveTokensCell(x){
+  if(x.tokens_per_merged_pr==null)return 'unknown';
+  var u=x.token_usage||{},parts=[];
+  if(Number(u.executor||0)>0)parts.push('exec '+Number(u.executor).toLocaleString());
+  if(Number(u.prewalk||0)>0)parts.push('prewalk '+Number(u.prewalk).toLocaleString());
+  if(Number(u.advisor||0)>0)parts.push('advisor '+Number(u.advisor).toLocaleString());
+  return Number(x.tokens_per_merged_pr).toLocaleString()+'<div class="effective-sub">'+(parts.length?parts.join(' · '):'no role split')+'</div>';
+}
+// effectiveComparisonSections renders the per-executor configuration
+// comparison (#22356): each executor's configurations side by side, solo /
+// +prewalk / +advisor / both, with the delta against its solo configuration.
+// 'not enough data' marks a delta whose sides do not both meet the sample
+// threshold; a legacy row is never the baseline.
+function effectiveComparisonSections(list){
+  if(!list||!list.length)return '';
+  return '<div class="effective-section-title">Prewalk and advisor by executor</div>'+
+    list.map(function(g){
+      return '<details class="effective-compare"><summary>'+esc(g.model)+(g.effort?(' · effort '+esc(g.effort)):'')+'</summary>'+effectiveComparisonTable(g)+'</details>';
+    }).join('');
+}
+function effectiveComparisonTable(g){
+  var list=g.rows||[];
+  if(!list.length)return '<div class="ops-empty">No run configurations recorded for this executor.</div>';
+  return '<table class="effective-table"><thead><tr><th>Configuration</th><th>PRs</th><th>Merged</th><th>Merge rate</th><th>Review rounds</th><th>Runs</th><th>Tokens / merged PR</th><th>vs solo</th></tr></thead><tbody>'+
+    list.map(function(r){
+      var vsSolo;
+      if(g.solo&&r.config_id===g.solo.config_id)vsSolo='baseline';
+      else if(!g.solo)vsSolo='no solo baseline';
+      else if(!r.delta)vsSolo='not enough data';
+      else vsSolo=effectivePct(r.delta.merge_rate)+' merge · '+effectiveFixed(r.delta.avg_review_rounds)+' rounds'+(Number(r.delta.tokens_per_merged_pr_ratio||0)>0?(' · x'+Number(r.delta.tokens_per_merged_pr_ratio).toFixed(1)+' tokens'):'');
+      return '<tr><td><div class="effective-model">'+esc(r.configuration)+'</div><div class="effective-sub">'+esc(r.mode||'unknown')+'</div></td>'+
+        '<td>'+Number(r.prs||0)+'</td>'+
+        '<td>'+Number(r.merged_prs||0)+'</td>'+
+        '<td>'+effectivePct(r.merge_rate)+(Array.isArray(r.merge_rate_ci)&&r.merge_rate_ci.length===2?'<div class="effective-sub">'+Number(r.merge_rate_ci[0]).toFixed(2)+'-'+Number(r.merge_rate_ci[1]).toFixed(2)+'</div>':'')+'</td>'+
+        '<td>'+effectiveFixed(r.avg_review_rounds)+'</td>'+
+        '<td>'+Number(r.runs||0)+'</td>'+
+        '<td>'+(r.tokens_per_merged_pr!=null?Number(r.tokens_per_merged_pr).toLocaleString():'unknown')+'</td>'+
+        '<td>'+esc(vsSolo)+'</td></tr>';
+    }).join('')+'</tbody></table>';
 }
 // effectiveConfigRows lists run configurations (#21933): one row per
 // executor + prewalk + advisor configuration, read from its configuration
@@ -3526,6 +3616,22 @@ document.addEventListener('click',function(e){
     document.querySelectorAll('[data-eff-failures]').forEach(function(b){b.classList.toggle('active',b===fail);});
     try{var u=new URL(location.href);u.searchParams.set('failures',effectiveModelsFailures);history.replaceState(null,'',u);}catch(err){}
     loadEffectiveModels();
+    return;
+  }
+  // Composite formula (#22335): re-query with rank_by=success|quality|cost.
+  var rank=e.target&&e.target.closest&&e.target.closest('[data-eff-rank]');
+  if(rank){
+    var rv=rank.getAttribute('data-eff-rank');
+    effectiveModelsRankBy=(rv==='quality'||rv==='cost')?rv:'success';
+    effectiveModelsViewSave();loadEffectiveModels();
+    return;
+  }
+  // Recency half-life (#22346): re-query with half_life= and keep the choice
+  // in the page URL.
+  var hl=e.target&&e.target.closest&&e.target.closest('[data-eff-halflife]');
+  if(hl){
+    effectiveModelsHalfLife=hl.getAttribute('data-eff-halflife')||'';
+    effectiveModelsViewSave();loadEffectiveModels();
   }
 });
 // tierBadge renders a small tier medallion / rank badge from a REAL trust tier.
