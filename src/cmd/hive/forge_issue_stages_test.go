@@ -29,6 +29,8 @@ func TestMixedForgeIssueStages(t *testing.T) {
 		switch call {
 		case "GET /api/v1/repos/acme/widgets/issues/7":
 			fmt.Fprint(w, `{"number":7,"state":"open","created_at":"2026-01-02T03:04:05Z","labels":[{"id":42,"name":"stage/020-claimed"},{"id":19,"name":"keep"}]}`)
+		case "GET /api/v1/repos/acme/widgets/issues/7/labels":
+			fmt.Fprint(w, `[{"id":42,"name":"stage/020-claimed"},{"id":19,"name":"keep"}]`)
 		case "DELETE /api/v1/repos/acme/widgets/issues/7/labels/42":
 			w.WriteHeader(http.StatusNoContent)
 		case "POST /api/v1/repos/acme/widgets/issues/7/labels":
