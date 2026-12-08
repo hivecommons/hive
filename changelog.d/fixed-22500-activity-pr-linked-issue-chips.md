@@ -1,0 +1,1 @@
+- Activity monitor: a PR row with many open linked issues no longer squeezes its issue title to one character per line. The issue slot keeps a readable minimum width, and the `Issue #N ⋯` chips wrap onto following lines, each staying on one line with its menu beside the number (#22500).

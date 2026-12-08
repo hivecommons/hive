@@ -107,6 +107,15 @@ const (
 	// that advertises this token.
 	capBusyElsewhereV1 = "busy_elsewhere_v1"
 
+	// capEvalTaskV1: the hub can assign `eval` tasks (hivecommons/hive#22316,
+	// protocol child #22336): sandboxed same-issue runs used for head-to-head
+	// model comparison, never production work. An eval task is offered ONLY to
+	// a relay that declares the eval capability (opt-in) with remaining daily
+	// budget and ONLY when no real work is assignable to it, so eval never
+	// takes priority over production. Purely additive: a relay that never
+	// declares the capability is offered exactly what it is offered today.
+	capEvalTaskV1 = "eval_task_v1"
+
 	// capRunStage: the relay can receive stage-scoped run assignments. Unlike
 	// plain task metadata, a stage is load-bearing for per-stage generations, so
 	// opted-in run-stage work is offered only to relays that declare this token.
@@ -161,6 +170,7 @@ func serverCapabilities() []string {
 		capRepoScope,
 		capQuotaHoldV1,
 		capBusyElsewhereV1,
+		capEvalTaskV1,
 	}
 }
 
@@ -391,6 +401,21 @@ type ContributorCapabilities struct {
 	// offers it an eval task.
 	Eval *ContributorEvalDeclaration `json:"eval,omitempty"`
 }
+
+// Task kinds the protocol carries. "issue" and "fix-pr" predate this
+// vocabulary; TaskKindEval (hivecommons/hive#22336) is the sandboxed
+// head-to-head evaluation task: same issue, pinned base commit, no push, no
+// PR, results returned as an eval_result frame instead of task_complete.
+const (
+	// TaskKindIssue is an ordinary production issue assignment.
+	TaskKindIssue = "issue"
+	// TaskKindFixPR is rework on the contributor's own red PR (#12436).
+	TaskKindFixPR = "fix-pr"
+	// TaskKindEval is a sandboxed evaluation assignment (#22316/#22336). A
+	// relay running one never opens a PR and reports eval_result, not
+	// task_complete.
+	TaskKindEval = "eval"
+)
 
 // IsZero reports whether the client declared no capabilities at all, so the hub
 // can store nil (indistinguishable from an unversioned client) rather than an

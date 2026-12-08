@@ -1,1 +1,0 @@
-- A person's PR the hive parks at stage 085 while the write-back gate holds the stage label off GitHub now lands in the Overview card's Decide band, with the same question the Activity monitor asks, instead of "No rule matched". The held-back stage is also re-read when a webhook patches the snapshot, and the stamp looks up the stage record the same way the card does (#22488).

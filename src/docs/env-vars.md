@@ -734,6 +734,10 @@ section requires for lookups.
 |---|---:|---|---|
 | `HIVE_HUB_OAUTH_CLIENT_ID` | Required to enable hub OAuth | none | Enables hub `/login` and OAuth callback routes. An OAuth App's or a GitHub App's client id; see [Linking a GitHub login to an OIDC sign-in](#linking-a-github-login-to-an-oidc-sign-in) for the GitHub App settings. |
 | `HIVE_CONTRIBUTE_DISCONNECT_GRACE` | No | `5s` | Go duration the contribute hub waits after a contributor socket dies before booking the task as `abandoned_disconnect` (activity row + run-log row). A relay that reconnects and resumes the task — or finishes it — inside the window withdraws the booking; the short #2356 release cooldown is still booked immediately. `0` restores the pre-[#7838](https://github.com/hivecommons/hive/issues/7838) synchronous booking. |
+| `HIVE_EVAL_JUDGE_MODEL` | No | none | Model the hub's blinded pairwise LLM-judge comparison runs on for head-to-head evals (#22359). Empty (the default) keeps the judge fully disabled. Same setting as `hub.eval_judge_model`; resolve via the settings UI, never the raw field. |
+| `HIVE_EVAL_JUDGE_ENDPOINT` | No | none | OpenAI-compatible endpoint the judge calls. Read in `src/pkg/dashboard/eval_judge.go`; empty keeps the judge disabled even when a model is set. |
+| `HIVE_EVAL_JUDGE_API_KEY` | No | none | API key for the judge endpoint. Read in `src/pkg/dashboard/eval_judge.go`; empty keeps the judge disabled even when a model is set. |
+| `HIVE_EVAL_JUDGE_MAX_PER_DAY` | No | `0` | Caps how many judge comparisons the hub runs per UTC day when the judge is enabled (#22359); `0` disables judging even when a model is set, so enabling the judge always takes an explicit positive cap. Same setting as `hub.eval_judge_max_per_day`. |
 | `HIVE_HUB_OAUTH_CLIENT_SECRET` | Required when hub OAuth is enabled | none | OAuth client secret used during callback token exchange. |
 | `HIVE_HUB_SLACK_BOT_TOKEN` | No | none | Slack bot token for hub Slack notifications. |
 | `HIVE_HOSTED_POD_NO_READY_THRESHOLD` | No | `15m` | Go duration (e.g. `30m`) a hosted hive may have no ready pod before the hub reports it red and sends an alert. See `fleet-health.md`. |

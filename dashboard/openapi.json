@@ -26232,6 +26232,62 @@
         }
       }
     },
+    "/api/contribute/eval-results": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Head-to-head eval run records",
+        "description": "Lists sandboxed eval run records from the separate eval-runs.jsonl log (source: eval). Eval traffic never feeds a production score.",
+        "responses": {
+          "200": {
+            "description": "Eval run records"
+          }
+        }
+      }
+    },
+    "/api/contribute/eval/ratings": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Bradley-Terry eval ratings",
+        "description": "Per model + effort + run configuration ratings over pairwise eval outcomes, with bootstrap intervals. Same rows as eval-head-to-head, from the same aggregation path.",
+        "responses": {
+          "200": {
+            "description": "Eval ratings"
+          }
+        }
+      }
+    },
+    "/api/contribute/eval-head-to-head": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Head-to-head eval rows",
+        "description": "Head-to-head evaluation rows for a window, served from the eval aggregation path alongside eval/ratings.",
+        "responses": {
+          "200": {
+            "description": "Head-to-head rows"
+          }
+        }
+      }
+    },
+    "/api/contribute/eval-judge": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Run blinded judge comparison",
+        "description": "Triggers the optional blinded LLM-judge comparison over eval pairs when the judge is configured and under its daily cap. Off by default.",
+        "responses": {
+          "200": {
+            "description": "Judge run accepted"
+          }
+        }
+      }
+    },
     "/api/contribute/eval/tasks": {
       "get": {
         "tags": [

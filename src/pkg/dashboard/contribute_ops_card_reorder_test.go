@@ -9,7 +9,7 @@ import (
 func TestOpsCardReorderStaticWiring(t *testing.T) {
 	body := renderContributePage(t)
 
-	wantIDs := []string{"clankers", "pipeline", "mine", "assignments", "wall", "models", "work", "runs", "decisions", "queue", "opp", "triage"}
+	wantIDs := []string{"clankers", "pipeline", "mine", "assignments", "wall", "models", "eval-h2h", "work", "runs", "decisions", "queue", "opp", "triage"}
 	seen := map[string]int{}
 	for _, match := range regexp.MustCompile(`<div[^>\n]+data-ops-card="([^"]+)"`).FindAllStringSubmatch(body, -1) {
 		seen[match[1]]++

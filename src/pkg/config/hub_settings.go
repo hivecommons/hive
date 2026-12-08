@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,7 +29,38 @@ const (
 	MaxUpgradeDrainTimeoutS = 24 * 60 * 60
 	// MaxContributeAlreadyDoneLabelLen is GitHub's label name limit.
 	MaxContributeAlreadyDoneLabelLen = 50
+	// MaxEvalJudgeModelLen bounds hub.eval_judge_model: it is rendered on the
+	// settings surface, and a model id is a compact token.
+	MaxEvalJudgeModelLen = 128
+	// MaxEvalJudgePerDay caps hub.eval_judge_max_per_day. Judge comparisons
+	// spend hub-side tokens, so the editor ceiling stays small.
+	MaxEvalJudgePerDay = 1000
 )
+
+// EffectiveEvalJudgeModel resolves the judge model with the
+// HIVE_EVAL_JUDGE_MODEL override (#22316 / #22359). Empty means the judge is
+// disabled - the default, and the standing "everything off unless opted in"
+// posture of the whole eval family.
+func (h HubConfig) EffectiveEvalJudgeModel() string {
+	if v := strings.TrimSpace(os.Getenv("HIVE_EVAL_JUDGE_MODEL")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(h.EvalJudgeModel)
+}
+
+// EffectiveEvalJudgeMaxPerDay resolves the judge daily cap with the
+// HIVE_EVAL_JUDGE_MAX_PER_DAY override (#22359). 0 disables judging.
+func (h HubConfig) EffectiveEvalJudgeMaxPerDay() int {
+	if v := strings.TrimSpace(os.Getenv("HIVE_EVAL_JUDGE_MAX_PER_DAY")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			return n
+		}
+	}
+	if h.EvalJudgeMaxPerDay < 0 {
+		return 0
+	}
+	return h.EvalJudgeMaxPerDay
+}
 
 // ValidateHubSettings checks the scalar hub keys the dashboard edits:
 // contribute_wall_retention_days in [0, 3650], contribute_already_done_hold_days
@@ -56,6 +89,12 @@ func ValidateHubSettings(h HubConfig) error {
 		if _, err := time.Parse(time.RFC3339, e); err != nil {
 			return fmt.Errorf("hub.contribute_announcement.expires_at must be RFC3339")
 		}
+	}
+	if m := strings.TrimSpace(h.EvalJudgeModel); len([]rune(m)) > MaxEvalJudgeModelLen {
+		return fmt.Errorf("hub.eval_judge_model must be at most %d characters", MaxEvalJudgeModelLen)
+	}
+	if h.EvalJudgeMaxPerDay < 0 || h.EvalJudgeMaxPerDay > MaxEvalJudgePerDay {
+		return fmt.Errorf("hub.eval_judge_max_per_day must be between 0 and %d (0 disables the judge)", MaxEvalJudgePerDay)
 	}
 	return nil
 }

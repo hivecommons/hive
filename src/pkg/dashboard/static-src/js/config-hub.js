@@ -299,6 +299,15 @@
           ${roRow('Close already-done issues', 'hub.contribute_close_already_done', shown(st.contribute_close_already_done ? 'true' : 'false'), 'deprecated compatibility key, no longer read; set in hive.yaml')}
         </div>
         <div class="card-inset mt-5">
+          <div class="settings-subsection-title">Head-to-head evaluation</div>
+          <div class="config-help">Opt-in evaluation mode (hivecommons/hive#22316): opted-in relays run sandboxed same-issue tasks when no real work is assignable; results are compared head-to-head and never mixed into production stats. Contributors opt in per relay with HIVE_EVAL_OPT_IN=1. See docs/contribute-eval.md.</div>
+          ${toggle('contribute_eval_enabled', 'Enable eval task dispatch', 'hub.contribute_eval_enabled', st.contribute_eval_enabled, 'off by default; nothing is dispatched until this is on AND a relay opts in.' + live, 'Lets the hub hand opted-in contributor relays sandboxed evaluation tasks (same issue, pinned base commit, no push/PR/comment) when no real work is assignable. Eval results go to a separate log and never enter the production effective-models score.')}
+          <div class="config-field-row">
+            ${text('eval_judge_model', 'Judge model', 'hub.eval_judge_model', st.eval_judge_model, 'empty = judge disabled', 'The hub-side model for the optional blinded pairwise judge. Empty keeps the judge fully off. HIVE_EVAL_JUDGE_MODEL overrides it; HIVE_EVAL_JUDGE_ENDPOINT must also be set for calls to run.' + live, 'The blinded LLM-judge compares eval diffs pairwise and is displayed as a separate judge score, never merged into the automated rating. Runs on the hub\'s own configured model, never a contributor account.')}
+            ${num('eval_judge_max_per_day', 'Judge daily pair cap', 'hub.eval_judge_max_per_day', st.eval_judge_max_per_day, 0, 0, 1000, 'Judge comparisons per UTC day, 0-1000. 0 disables the judge even when a model is set.' + live, 'Caps hub-side judge spend per day. Enabling the judge always takes an explicit positive cap here.')}
+          </div>
+        </div>
+        <div class="card-inset mt-5">
           <div class="settings-subsection-title">Contributor announcement</div>
           <div class="config-field">
             <label for="hub-set-ann-text">Text ${yamlHint('hub.contribute_announcement.text')} ${mark('Announcement text', 'Operator notice for contributors, shown on /contribute Operations/Profile, above the Onboarding command block, and in connected relay terminals. Server-sanitised plain text capped at 500 characters; empty clears the announcement.')}</label>

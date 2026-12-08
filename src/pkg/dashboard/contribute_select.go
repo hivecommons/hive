@@ -599,6 +599,13 @@ func (h *ContributeWSHub) offerEvalTask(c *ContributorConnection, now time.Time)
 	if h == nil || c == nil {
 		return nil
 	}
+	// #22316: opt-in twice over. The OPERATOR switch (hub.contribute_eval_enabled,
+	// default false) gates the whole mode, on top of the contributor's own relay
+	// opt-in checked below: a hive that never asked for eval never offers it.
+	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil ||
+		!h.server.deps.Config.Hub.ContributeEvalEnabled {
+		return nil
+	}
 	c.mu.Lock()
 	var decl *ContributorEvalDeclaration
 	if c.capabilities != nil {

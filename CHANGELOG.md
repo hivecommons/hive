@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.111.0)
+
+### Added
+
+- The contributor relay reports the observed CLI reasoning effort (claude assistant `effort`/`perTurnEffort`, copilot `session.usage_record`, codex rollout `turn_context`/`thread_settings_applied`, omp `thinking_level_change`) with an explicit provenance, `reasoning_effort_source` on `auth_response` and `task_progress`: `explicit_override`, `observed`, `inferred_default` or `unknown`, in that precedence. The hub stores it on the connection, profile, activity feed, fleet snapshot and per-run records; model statistics keep observed and inferred effort apart, with `?effort_source=measured|all|<provenance>` on `/api/governor/pr-models`, inferred rows marked in the combined view, and legacy `default`-effort records displayed as `default-legacy`, never as observed (#22390).
+- The hub now records each GitHub App installation's granted permissions (installation ID, account, App ID, permission levels, last update) from its signed `installation` webhooks: `created`, `unsuspend` and `new_permissions_accepted` store the current grant, `suspend` marks it suspended and `deleted` drops it ([#22482](https://github.com/hivecommons/hive/issues/22482)). This is step 1 of [#22480](https://github.com/hivecommons/hive/issues/22480), so later steps can compare what each installation actually granted against the permissions the App asks for. Unsigned deliveries are still rejected and the existing install-to-spoke config hand-off is unchanged.
+
+### Fixed
+
+- A person's PR the hive parks at stage 085 while the write-back gate holds the stage label off GitHub now lands in the Overview card's Decide band, with the same question the Activity monitor asks, instead of "No rule matched". The held-back stage is also re-read when a webhook patches the snapshot, and the stamp looks up the stage record the same way the card does (#22488).
+- The upstream watch now lists a release's commits in its fork issue and leaves out the ones that reached the upstream through the watching fork's own pull requests, saying how many it dropped; a release made only of such commits is skipped instead of filed, so a fork is no longer asked to port its own upstream fixes back (#22490).
+
 ## 2026-12-08 (v6.110.0)
 
 ### Added
