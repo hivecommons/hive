@@ -215,7 +215,7 @@ func TestEffectiveModelsAdjustedScoreRewardsHarderTasks(t *testing.T) {
 		t.Fatalf("default sort = %q, want raw", raw.Sort)
 	}
 
-	adj := aggregateContributeEffectiveModelsSorted(prs, nil, "7d", "all", effectiveModelsSample{MinMergedPRs: 1}, effectiveModelsSortAdjusted, now)
+	adj := aggregateContributeEffectiveModelsSorted(prs, nil, "7d", "all", effectiveModelsSample{MinMergedPRs: 1}, effectiveModelsSortAdjusted, now, effectiveModelsFailureAttributionAll)
 	if adj.Sort != effectiveModelsSortAdjusted {
 		t.Fatalf("sort = %q, want adjusted", adj.Sort)
 	}
