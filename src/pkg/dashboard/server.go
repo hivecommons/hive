@@ -209,9 +209,9 @@ type Server struct {
 	// agentActivityDebounce guards the sub-second debounce for activity-driven
 	// agent-status broadcasts (hivecommons/hive#22386).
 	agentActivityDebounce *time.Timer
-	logger       *slog.Logger
-	mux          *http.ServeMux
-	deps         *Dependencies
+	logger                *slog.Logger
+	mux                   *http.ServeMux
+	deps                  *Dependencies
 
 	// benchmarksPub is the hourly hivecommons/benchmarks publisher state
 	// (api_benchmarks.go), built lazily by benchmarks().
