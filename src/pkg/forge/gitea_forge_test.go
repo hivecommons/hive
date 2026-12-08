@@ -628,6 +628,10 @@ func TestGiteaAddLabelsReportsDroppedNames(t *testing.T) {
 func TestGiteaRemoveLabel(t *testing.T) {
 	var gotMethod, gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/hivecommons/hive/labels") {
+			_, _ = w.Write([]byte(`[{"id": 42, "name": "hold"}]`))
+			return
+		}
 		gotMethod, gotPath = r.Method, r.URL.Path
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -640,34 +644,80 @@ func TestGiteaRemoveLabel(t *testing.T) {
 	if gotMethod != http.MethodDelete {
 		t.Errorf("method = %q, want DELETE", gotMethod)
 	}
-	if !strings.HasSuffix(gotPath, "/repos/hivecommons/hive/issues/7/labels/hold") {
-		t.Errorf("path = %q", gotPath)
+	if !strings.HasSuffix(gotPath, "/repos/hivecommons/hive/issues/7/labels/42") {
+		t.Errorf("path = %q, want the label id, not its name", gotPath)
 	}
 }
 
-// TestGiteaRemoveLabelNotFoundIsOK verifies a 404 on remove is treated as
-// success (idempotent-remove contract).
+// TestGiteaRemoveLabelNotFoundIsOK verifies that removing a label the repo
+// does not define is treated as success (idempotent-remove contract): the
+// DELETE endpoint takes an id, so the name is resolved first and an unknown
+// name never reaches it.
 func TestGiteaRemoveLabelNotFoundIsOK(t *testing.T) {
+	var deleted bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"message":"label not found"}`))
+		if r.Method == http.MethodDelete {
+			deleted = true
+		}
+		_, _ = w.Write([]byte(`[]`))
 	}))
 	defer srv.Close()
 
 	f := newTestGitea(t, srv.URL, "hivecommons")
 	if err := f.RemoveLabel(context.Background(), "hive", 7, "absent"); err != nil {
-		t.Errorf("RemoveLabel on 404 should be nil, got %v", err)
+		t.Errorf("RemoveLabel of an undefined label should be nil, got %v", err)
+	}
+	if deleted {
+		t.Error("RemoveLabel of an undefined label should not reach the DELETE")
+	}
+}
+
+// TestGiteaRemoveLabelByIDString verifies that a decimal id passed as the
+// label argument (the stage-engine labeler's spelling, taken from its fresh
+// issue read) deletes by that id directly, without the repo-labels lookup a
+// name needs.
+func TestGiteaRemoveLabelByIDString(t *testing.T) {
+	var gotMethod, gotPath string
+	var listedLabels bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/hivecommons/hive/labels"):
+			listedLabels = true
+			_, _ = w.Write([]byte(`[{"id": 42, "name": "hold"}]`))
+		default:
+			gotMethod, gotPath = r.Method, r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+
+	f := newTestGitea(t, srv.URL, "hivecommons")
+	if err := f.RemoveLabel(context.Background(), "hive", 7, "42"); err != nil {
+		t.Fatalf("RemoveLabel by id string: %v", err)
+	}
+	if gotMethod != http.MethodDelete || !strings.HasSuffix(gotPath, "/repos/hivecommons/hive/issues/7/labels/42") {
+		t.Errorf("RemoveLabel sent %s %s, want DELETE .../issues/7/labels/42", gotMethod, gotPath)
+	}
+	if listedLabels {
+		t.Error("RemoveLabel by id string should not list the repo labels")
 	}
 }
 
 func TestGiteaSetHold(t *testing.T) {
-	var lastMethod, lastBody string
+	var lastMethod, lastPath, lastBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lastMethod = r.Method
+		lastMethod, lastPath = r.Method, r.URL.Path
 		b, _ := io.ReadAll(r.Body)
 		lastBody = string(b)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(echoAppliedLabels(b))
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/hivecommons/hive/labels"):
+			_, _ = w.Write([]byte(`[{"id": 5, "name": "hold"}]`))
+		case r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(echoAppliedLabels(b))
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
 	}))
 	defer srv.Close()
 
@@ -685,6 +735,9 @@ func TestGiteaSetHold(t *testing.T) {
 	}
 	if lastMethod != http.MethodDelete {
 		t.Errorf("SetHold(false) method = %q, want DELETE", lastMethod)
+	}
+	if !strings.HasSuffix(lastPath, "/repos/hivecommons/hive/issues/7/labels/5") {
+		t.Errorf("SetHold(false) path = %q, want the hold label's id", lastPath)
 	}
 }
 

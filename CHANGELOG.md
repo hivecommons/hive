@@ -11,6 +11,168 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.478.1)
+
+### Fixed
+
+- **proxy: a plain HTTP forward to a host that does not resolve no longer self-reports `proxy_plain_forward_failed`** ([#22296](https://github.com/hivecommons/hive/issues/22296)). An agent probing an in-cluster URL for a service the cluster does not run (for example a kagenti controller health endpoint) got NXDOMAIN on every attempt, and each one logged `proxy: plain HTTP forward failed` at WARN, so the fleet self-reporter filed an environment condition as a proxy defect. NXDOMAIN failures now log at Debug, matching the CONNECT dial path; the agent still gets the 502, and every other failure still logs at WARN, now with an `error_class` field.
+
+## 2026-12-08 (v5.478.0)
+
+### Added
+
+- A nightly, path-filtered Gitea smoke workflow now runs the adapter-level governor loop (read, comment and label, hold gate, merge through `forge.Merger`) against a throwaway Gitea container pinned by digest, giving the Gitea adapter the same real-instance coverage the Forgejo and GitLab smokes give their lanes (#22080, part of #22066).
+
+### Fixed
+
+- The Gitea adapter's `RemoveLabel` (and so `SetHold(false)`, the hold-gate clear) now resolves the label name to its numeric id and deletes by id, as Gitea's API requires: the name-based DELETE that Forgejo also accepts silently removed nothing on Gitea, leaving a held pull request permanently gated. A decimal id passed as the label argument (the stage-engine labeler's spelling) still deletes by that id directly. Found by the new Gitea smoke against a real instance (#22080, part of #22066).
+
+## 2026-12-08 (v5.477.2)
+
+### Fixed
+
+- The ACMM "Open Issue" action can file the Correction capture, Session summary and Session continuity gap issues again: their example notes path used a `<branch-name>` placeholder that the hive's own issue-template guard refused, so it now uses a concrete branch name, and the dashboard logs a failed gap-issue create (#22269)
+- The ACMM dashboard no longer marks "Cross-session knowledge" as used by the hive on repositories whose `docs/knowledge/` the hive never reads ([#22276](https://github.com/hivecommons/hive/issues/22276)). The hive indexes that folder only in its primary repository (seeded while `knowledge.git_sources` is empty) or in a repository a `knowledge.git_sources` entry points at; every other repository now shows the criterion as informational, its recommendation no longer says the hive reads the file, and its gap issue says plainly that the folder is not read until an operator adds the repository to `knowledge.git_sources`.
+
+## 2026-12-08 (v5.477.1)
+
+### Changed
+
+- ACMM gap issues now give the contributor agent that picks them up something to work from: a one-line summary at the top, one recommended file for criteria whose pattern list offers a choice (for example `.editorconfig` for code style, with a warning not to add linter or formatter configs or whitespace rules that corrupt patches and Markdown), the full pattern list folded into a `<details>` block, a "Do not change" section on every issue (no edits to existing files, nothing under `.github/workflows/`, no other files from the pattern list), a `git status --short` check step, and, for files the hive reads, a note that their content steers the hive's agents so it must stay short and accurate (#22275).
+
+## 2026-12-08 (v5.477.0)
+
+### Added
+
+- A hive whose repositories are on GitLab or Gitea now gets the platform pieces a GitHub hive has: webhook receivers at `/api/webhook/gitlab` and `/api/webhook/gitea` (verified per forge, constant-time token for GitLab, HMAC signature for Gitea, both failing closed without a secret) that wake the governor cycle for a managed repo; a dashboard login provider, so a `project.forge: gitlab` or `gitea` hive with an OAuth client id configured offers "Sign in with GitLab"/"Sign in with Gitea" instead of the GitHub device flow, with the same per-user sessions and authorized-users allowlist; and egress-proxy registration for every configured GitLab, Gitea and Forgejo host, so an agent's direct API calls to the forge are mode-enforced and its direct MR/PR create and merge attempts are hard-denied instead of passing through an opaque tunnel (#22087).
+
+### Fixed
+
+- The red-CI fix loop no longer re-dispatches a fixer to a PR parked at `stage/085-needs-decision` once the fixer has said, in a note on the current head, that it cannot fix it without that decision. It resumes when a person answers (the park lifts) or a new head is pushed. A parked red PR with no such note is still repaired as before. When the loop does escalate, the `needs-human` comment now quotes the fixer's latest note on the head, not only the check exit codes, and the fix kick tells the fixer how to report a decision blocker ([#22265](https://github.com/hivecommons/hive/issues/22265)).
+
+## 2026-12-08 (v5.476.0)
+
+### Added
+
+- The Forgejo close-on-merge sweep now says why it refuses a pull request author it can only find on the repo's assignee list ([#22075](https://github.com/hivecommons/hive/issues/22075)). A hive whose Forgejo user has write but not admin access cannot read another user's permission ([#19914](https://github.com/hivecommons/hive/issues/19914)), and the sweep honours closing keywords only from the hive's own user or an author whose permission reads as write, admin or owner; it now logs one WARN per refused author naming that requirement and the fix, a repository-admin hive user. The refusal itself is a recorded decision, documented in the Forgejo integration and forge setup pages: the assignee list also holds members of a team with write on any one unit or read on pull requests, and a merged pull request only proves its author could open one, so it is not enough evidence to close someone's issue. The automerge sweep still accepts the list, because the label add it acts on takes write on pull requests.
+
+## 2026-12-08 (v5.475.0)
+
+### Added
+
+- Gitea repos can now be read: `forge.ReadAPI` (one pull request or issue, reviews with their inline comments, issue comments, combined commit status and Actions job logs) moved onto the REST client the `gitea` and `forgejo` kinds share, so both kinds get the same reads. The hive's read relay answers `hive-gh pr view`, `issue view`, `pr checks`, `pr reviews`, `pr comments` / `issue comments` and `run view --log` on a Gitea repo, work discovery fills a Gitea pull request's CI status and conflict state so the merge classifier gives it a real verdict instead of "CI unknown", and the claim and close gates of the forge request relay run on a Gitea issue read as they do on Forgejo. On a Gitea instance older than its Actions REST API, a job log read is refused with the API's own 404 rather than retried (#22079).
+- The sentinel now learns from the holds maintainers release: a release reviewed as benign records the flagged path with the normalized shape of its change (seeded with the two 2026-12-07 releases that motivated the loop), and the dashboard Security tab proposes each (path, shape) pair as a rule refinement a maintainer confirms or dismisses; a confirmed refinement stops `sensitive_path` alerting on that exact path and shape and can be reverted from the same tab, while behavior-class detections are never recorded or refined ([#22246](https://github.com/hivecommons/hive/issues/22246), [#22247](https://github.com/hivecommons/hive/issues/22247), refs [#22233](https://github.com/hivecommons/hive/issues/22233)).
+
+### Fixed
+
+- Fix-PR task IDs now carry a per-hub-process epoch, so a hub restart can no longer hand a different PR the task ID a contributor's surviving fix session still holds; the relay rejects a reused ID for a different PR instead of silently ignoring it, and still treats a true replay as a no-op (#22175)
+
+## 2026-12-08 (v5.474.0)
+
+### Added
+
+- `review.final_review`: opt-in `final_review` perspective (Settings toggle) that runs only after every other perspective approves a head, is required for merge eligibility, and can pin its own backend/model/effort; review model pins now accept `effort` (#21582)
+
+### Changed
+
+- mobile: enlarge decision popover buttons to 44x44 touch target (#22021)
+- Label-to-priority mapping is now a first-class, configurable setting: governor.labels.priority maps GitHub labels onto the normalized scale (urgent/high/medium/low/none) shared with Jira and Projects, decides tier-0 membership and the ranking inside it, is edited from Settings (Labels tab: table with defaults, restore defaults and validation), shows the resolved priority on the kick line and the dashboard issue pill, and is passed to bd create --priority deterministically for scanner beads and issue epics; the default mapping reproduces today's behaviour exactly, HIVE_ACTIONABLE_PRIORITY_LABELS and governor.labels.priority_order stay honoured when the new key is absent (a conflict logs a boot warning), and an explicit empty list turns the ranking off (#22215).
+- The sentinel's `sensitive_path` rule now reads `package.json` and `.github/workflows/*` changes hunk by hunk: a scripts-only `package.json` edit (no lifecycle hook, no remote fetch) or a workflow edit confined to job logic no longer raises a hold, while dependency, permission, secret, trigger, action, runner and egress changes, and anything ambiguous, still do.
+
+### Fixed
+
+- The Forgejo e2e, smoke, hive e2e and JWT live checks now pull the pinned Forgejo image from `data.forgejo.org`, Forgejo's own registry, instead of `codeberg.org`. The digests are unchanged; codeberg.org's registry returned `503 Service Unavailable` for hours and failed these checks on every open PR before any PR code ran ([#22161](https://github.com/hivecommons/hive/issues/22161)).
+- "Your contribution" now rebuilds its "Issues worked (24h)" and "PRs produced (24h)" counts from the hub run log when hourly buckets were lost, so counts undercounted by earlier hub restarts match the verified completions in /api/contribute/runs right away.
+- Forgejo e2e, smoke, hive e2e and JWT live lanes now pull the pinned Forgejo image with retry and exponential backoff (6 attempts, 5s/10s/20s/... delays) so transient codeberg.org registry 503s do not fail the whole CI run (#22192)
+- The `agent CLI crashed or stuck on consent screen, restarting before kick` warning now logs the agent's backend and the tail of its pane, so the `agent_cli_restart_loop` self-report shows why the CLI keeps crashing (#22238)
+- A sandbox kick whose pod is placed but never starts (a hung container-runtime sandbox, a hung NFS/RWX volume mount) now fails after `job.start_grace_s` (default 300 s) as `job_never_started` instead of burning the whole `activeDeadlineSeconds` and reporting an ordinary timeout, and the failed Job is deleted so the agent's slot is free for the next governor pass. The failure names the pod phase, last waiting reason and node, and self-reports under the new `sandbox_job_never_started` class once per (agent, node, pod-start detail), so a bad node or storage backend becomes a filed issue rather than "timeouts in the deps and reviewer agents" ([#22253](https://github.com/hivecommons/hive/issues/22253)).
+- The fork-PR automation sweep now skips a repository whose open-PR listing fails (for example a GitHub timeout) and keeps going, so one slow repository no longer stops ok-to-test and re-home for every repository after it; the error is still reported (#22228).
+
+## 2026-12-08 (v5.473.2)
+
+### Fixed
+
+- The `startup kick dropped: CLI never became ready` warning now logs the agent's backend and the tail of its pane, so the `agent_pane_timeout` self-report shows why the CLI never started (#22178)
+- Contribute: a `ready` that crosses a completion refill no longer hands the busy relay an issue it must refuse, the relay's early refusals now carry the refused assignment's `task_gen` so the hub releases that issue, and a primary fix-pr's progress is checked against its own generation instead of being revoked as stale (or, when genuinely revoked, settled back into the fix queue) (#22181)
+- A contributor relay that reconnects while the hub is still tearing down its dropped socket no longer leaves the issue it is working stamped with a release cooldown ([#22208](https://github.com/hivecommons/hive/issues/22208)). When the resume adopted the task between the disconnect path's re-adoption check and its #2356 hedge booking, neither side saw the other and the in-flight issue showed as recently released in the failure ledger; the disconnect path now checks again after booking and withdraws the hedge, skipping the release, when a live connection already holds the task.
+- On a Forgejo-only hive the kick now tells agents to merge with `hive-merge --repo <owner/repo> --number <N> --expect-sha <sha>`, the form `bin/hive-merge.sh` parses; the positional `hive-merge <N>` form it named before exited with "--number <N> are required" and never queued the merge ([#22216](https://github.com/hivecommons/hive/issues/22216)).
+- Copilot model discovery failures now report the helper's real error: the two benign `ld-linux … unrecognized option '--binary-version'` lines Copilot CLI 1.0.118+ prints under the ld.so exec shim are dropped and the helper's own `copilot-models:` line leads, instead of the cause being cut off by the 300-byte stderr cap (#22223).
+- "Your contribution" 24h counters no longer drop completions and verified PRs made across a hub restart, and missed hourly ticks no longer stretch the 24h window past a day.
+- `hive-merge` accepts the pull request number as a bare argument (`hive-merge <N> --repo <owner/repo> --expect-sha <sha>`), as the Forgejo kick tells agents to run it; it was dropped and the merge request refused.
+
+## 2026-12-07 (v5.473.1)
+
+### Fixed
+
+- supersession sweep: a trusted merger's `/hive decision approve` on a supersession-pending PR's current head now clears the park, same as the `hive/keep-open` label — the sweep used to keep re-escalating (and could eventually auto-close) a PR a maintainer had just told to merge (#22165)
+- The review-evidence warning "PR metadata unavailable, bundle not started" now logs once per PR head and drops repeats from the merge-eligibility poll to debug, so a PR whose fetch keeps failing no longer trips the `unclassified_error_repeated` self-report (#22207).
+
+### Security
+
+- Bump golang.org/x/crypto from v0.58.0 to v0.60.0 to clear GO-2026-5932 ([#22164](https://github.com/hivecommons/hive/issues/22164)). The vulnerability covers the unmaintained openpgp package; hive does not reach it but the Scorecard alert remains open until the version moves.
+
+## 2026-12-07 (v5.473.0)
+
+### Added
+
+- The nightly Forgejo smoke now runs the full governor loop a forge-only hive serves, on top of the adapter loop it already ran: work discovery through the forge enumeration, the agent's claim, push-branch and pull request writes through the forge request relay, the reviewer's record_verdict, the automerge sweep released by a second seeded maintainer, and the report and close-on-merge sweeps, each step asserted on the Forgejo API with no GitHub credential anywhere (#22078, part of #22066).
+- Gitea repositories can be cloned and pushed: sandbox Job kicks, dashboard Sessions and a forge-only hive's push relay use the repository's Gitea host with the `gitea` block's access token, sent only to that host. Configured Gitea hosts are registered with the egress proxy, so its mode rules and hard denies apply to them as they do to Forgejo hosts. Gitea has no per-tier short-lived credential, so every tier shares that token, and boot logs a warning while any repository is on Gitea (#22079).
+- Open issues on Forgejo, Gitea and GitLab now receive stage labels on their own forge when write-back policy allows, including in hives that also manage GitHub repositories.
+
+### Fixed
+
+- An owner or maintainer `/claim` comment is now recorded in the claim ledger as a person's claim dated by the comment when it refuses an agent, and every later agent claim on that issue is refused with a reason naming the person until they post `/unclaim`, which releases the ledger claim on the next agent claim (#22182).
+
+## 2026-12-07 (v5.472.1)
+
+### Fixed
+
+- An owner or maintainer claim made outside the ledger (`/claim` comment, assignee, hand-applied `hive/claimed-by-human`) now refuses a hive agent's new claim, and the PR claim-target gate refuses a `Refs #N` or `Part of #N` reference to an owner-claimed issue as it does a closing keyword (#22153).
+- A pr-gate canary warning for a gate status write that timed out is no longer reported as an unclassified repeated error; the write is retried on the next gate pass (#22160).
+- The contributor relay keeps at most one fix worker per PR: a new fix-pr task for a PR whose fix is still running now waits for that worker instead of starting a second session or preempting unrelated primary work (#22146).
+
+## 2026-12-07 (v5.472.0)
+
+### Added
+
+- the forge request relay on a forge-only hive now serves the claim, close and edit-pr issue requests, the review requests that post to the forge (approve, request changes, comment and thread replies) and merge requests, each with the GitHub relays' admission checks (file-owner authorizers, lane write allowlist, repo gates, review.require_labels, the verdict admission's dispatch binding and author rule, the reporter-confirmation close gate, and the merge-eligible binding at a pinned head SHA); only `hive-review --resolve-thread` is still refused, with a policy reason (#22074).
+- The hub's get-started flow accepts a Forgejo repository URL ([#22076](https://github.com/hivecommons/hive/issues/22076)): pick Forgejo in the wizard and paste the repository URL on your instance (Codeberg or self-hosted), and the request records the instance host beside the org, as a GitHub Enterprise request already does. An approved request assigns a hosted spoke and delivers `project.forge: forgejo` with `forgejo.forgejo_url` to it over the heartbeat claim, so the spoke runs the Forgejo adapter with the same agent roster a GitHub hive gets; the flow does not collect the Forgejo access token, which is supplied to the spoke afterwards. GitHub requests are unchanged, and the remaining Forgejo gaps stay tracked by the forge-parity epic ([#22066](https://github.com/hivecommons/hive/issues/22066)).
+- Ask Hive can answer questions in a community Discord channel: set `ask.discord.enabled` and `ask.discord.channel_ids`, and people who mention the bot get cited, AI-labelled answers through the same Ask path as the panel, with credential-shaped questions refused, per-person and per-channel limits, and unanswered questions flagged for maintainers (#22099).
+- The forge layer gains an optional `forge.CommitStatusReader` seam (combined commit status state and count at a SHA) that both the Gitea and Forgejo adapters now implement, so callers such as the merge relay can read CI state on Gitea as well as Forgejo; the Forgejo sweeps are unchanged (#22129, part of #22086).
+- policy: opt-in `decisions.delegate.requires_human_default_approve` lets the owner-delegate default-approve a verified, zero-findings `requires_human` verdict from a role/trusted author with green checks and DCO after a soak (4h on sensitive paths); sentinel alerts, open questions and provenance or licence calls stay human (#22003)
+
+### Changed
+
+- The stage engine's single `StageWriter` (ADR-0025) now resolves its label I/O per item: an installable selector maps a write's ref to the `stagelabels.Labeler` it is enforced through, so a hive with non-GitHub repos can route those repos' stage labels to their forge instead of the GitHub client. Nothing is installed by default and a selector that answers nil keeps the GitHub path, so a GitHub hive's writes are byte-for-byte unchanged; the per-ref lock still serialises writes whichever labeler serves them (hivecommons/hive#22086, phase 4 of the forge-parity epic).
+
+### Fixed
+
+- The open-PR guard's fail-open warning (`open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone`) is now reported under its own low-severity `open_pr_guard_listing_failed` fleet-report class instead of the generic `unclassified_error_repeated` catch-all, so a single repo's egress timeout to the GitHub API no longer files a generic agent-runtime defect; the guard still fails open and the claim still proceeds on the ledger-backed guards (#22044).
+- Fleet self-reports no longer file an unclassified runtime error when the connection to GitHub drops while the sentinel sweep lists one repository's open PRs; it is grouped as a transient GitHub fetch instead.
+- Session pruning keeps transcripts intact when the janitor lacks permission to unlink their session directories, and reports the count once per tree instead of raising a fleet warning for each session.
+
+## 2026-12-07 (v5.471.0)
+
+### Added
+
+- GitLab repos now get the per-change reads Forgejo has: work discovery fills a GitLab merge request's CI status (from its pipeline job statuses) and conflict state so the merge classifier gives it a real verdict instead of "CI unknown", and the hive's read relay answers `hive-gh pr view`, `issue view`, `pr checks`, `pr reviews` (approvals and inline notes), `pr comments`, `issue comments` and `run view --log` (pipeline jobs) on a GitLab repo. `hive-gh pr comments` now asks the relay for a `pr-comments` read, since GitLab numbers merge requests and issues apart.
+- GitLab repos now get the automerge and close-on-merge sweeps: the GitLab adapter implements the forge sweep API (merge requests, commit statuses, label events, membership levels), so a GitLab merge request carrying the automerge label from a Developer or higher, with green CI and no push since, is merged, and issues a merged merge request closes outside the default branch are closed (#22114).
+- A nightly, path-filtered GitLab smoke workflow now runs the adapter-level governor loop (read, comment and label, hold gate, merge through `forge.Merger`) against a throwaway self-managed GitLab CE container, and the GitLab adapter's `SetHold` now labels the merge request itself instead of the independently numbered issue with the same iid, so a held MR is actually gated (#22083, part of #22066).
+
+### Changed
+
+- dashboard: add close button to code activity reader for mobile (#22010)
+
+### Fixed
+
+- Fix feedback widget issues (Fixes #21997) (#21999)
+- lanes: a PR the hive parked with `needs-human` returns to the automated lane on its own once the head moves past the park and the swarm approves the new head; a `needs-human` a person applied, or sent from the dashboard's send-to-human action, is never removed (#22012)
+- fix: enlarge popup close button touch targets to 4444px on touch devices (#22019)
+- fix: isolate the blocked-on-PR watcher test from cached 404s (#22061)
+- fix: annotate pricetable snapshot writes for gosec G703 (#22101)
+- A fork-pr automation sweep whose GitHub open-PR listing times out is now reported as a transient GitHub fetch instead of an unclassified repeated error (#22068).
+- Fleet self-report no longer files pr-gate commit status posts that time out as unclassified_error_repeated; the gate retries them on its next pass, and other post failures still report.
+
 ## 2026-12-07 (v5.470.0)
 
 ### Added

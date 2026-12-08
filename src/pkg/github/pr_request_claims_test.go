@@ -579,6 +579,91 @@ func TestValidatePRRequestTargets_IssueClaimsEnabledReadsForgeAssignee(t *testin
 	}
 }
 
+// humanClaimTargetServer serves issue #7 open, with comments as its
+// comment list ([login, association, body]); every other path 404s.
+func humanClaimTargetServer(t *testing.T, comments [][3]string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/7/comments":
+			out := make([]map[string]any, 0, len(comments))
+			for _, c := range comments {
+				out = append(out, map[string]any{"user": map[string]any{"login": c[0]}, "author_association": c[1], "body": c[2]})
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/7":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "state": "open"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+}
+
+// hivecommons/hive#22153: #22094 said "Refs #22079" on an issue the owner
+// had claimed, so the gate, which read closing keywords only, never fired.
+// A non-closing reference to an owner-claimed issue is refused like a
+// closing one, and an owner's `/claim` comment the ledger never recorded
+// refuses a closing reference too.
+func TestValidatePRRequestTargets_RefusesOwnerClaimedTargetForRefsAndFixes(t *testing.T) {
+	for _, body := range []string{"Refs #7", "Part of #7", "Fixes #7"} {
+		t.Run(body, func(t *testing.T) {
+			srv := humanClaimTargetServer(t, [][3]string{{"andy", "OWNER", "/claim"}})
+			defer srv.Close()
+			c := claimValidationClient(t, srv)
+			req := claimTargetRequest
+			req.Body = body
+
+			refused, err := c.validatePRRequestTargets(context.Background(), req, time.Now())
+			reason, ok := prRequestPolicyReason(err)
+			if !ok || !strings.Contains(reason, "already claimed by andy") {
+				t.Fatalf("error = %v (%q, policy=%v), want an owner-claim refusal", err, reason, ok)
+			}
+			if len(refused) != 1 || refused[0].Issue != 7 || !refused[0].HumanClaim {
+				t.Fatalf("refused = %+v, want #7 held by the owner", refused)
+			}
+			if wantRef := body != "Fixes #7"; refused[0].Reference != wantRef {
+				t.Fatalf("refused[0].Reference = %v, want %v", refused[0].Reference, wantRef)
+			}
+			if refused[0].Reference && !strings.Contains(noticePRRequestTargetRefusalBody(prRequestTargetActionOpenPR, refused[0]), "references this issue") {
+				t.Fatal("notice for a Refs target must say the PR references the issue, not that it would close it")
+			}
+		})
+	}
+}
+
+// A Refs reference to an issue nobody claimed, or whose person withdrew the
+// claim with /unclaim, or that only a contributor holds, still passes: only
+// a person's claim holds a mere reference.
+func TestValidatePRRequestTargets_AllowsRefsWithoutOwnerClaim(t *testing.T) {
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		comments [][3]string
+		ledger   func(string, int) (issueclaim.Claim, bool)
+	}{
+		"unclaimed":          {},
+		"withdrawn claim":    {comments: [][3]string{{"andy", "OWNER", "/claim"}, {"andy", "OWNER", "/unclaim"}}},
+		"contributor claim":  {ledger: liveLedgerClaim("Karibhou", now)},
+		"non-member comment": {comments: [][3]string{{"drive-by", "NONE", "/claim"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := humanClaimTargetServer(t, tc.comments)
+			defer srv.Close()
+			c := claimValidationClient(t, srv)
+			if tc.ledger != nil {
+				c.SetIssueClaimLedger(tc.ledger)
+			}
+			req := claimTargetRequest
+			req.Body = "Refs #7"
+
+			refused, err := c.validatePRRequestTargets(context.Background(), req, now)
+			if err != nil || len(refused) != 0 {
+				t.Fatalf("validatePRRequestTargets = %+v, %v; want the reference allowed", refused, err)
+			}
+		})
+	}
+}
+
 // With issue claims on, a closing reference to an issue that does not exist
 // is permanent: it is rejected (the cross-repo hint validatePRRequestClaims
 // gives) rather than failed and retried until the horizon quarantines it.

@@ -4,7 +4,8 @@
   "description": "Discord bot for Hive pipeline agent interaction",
   "main": "bot.js",
   "scripts": {
-    "start": "node bot.js"
+    "start": "node bot.js",
+    "test": "node --test"
   },
   "dependencies": {
     "discord.js": "^14.28.1",

@@ -317,6 +317,11 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Owner-facing webhook setup for the same tab: payload URL, events,
 	// secret generation and App-side hook creation (hivecommons/hive#18017).
 	s.registerGitHubWebhookSetupRoutes()
+	// GitLab and Gitea webhook receivers and sign-in (hivecommons/hive#22087):
+	// the receivers are public but secret-verified (api_forge_webhook.go),
+	// the sign-in legs are public but state-verified (api_forge_oauth.go).
+	s.registerForgeWebhookRoutes()
+	s.registerForgeOAuthRoutes()
 
 	s.mux.HandleFunc("GET /api/agents", s.handleAgentsList)
 	s.mux.HandleFunc("POST /api/agents", s.handleAgentCreate)
@@ -558,6 +563,15 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// and the sentinel findings held internally, written or not.
 	s.mux.HandleFunc("GET /api/writeback/suppressed", s.handleWritebackSuppressed)
 	s.mux.HandleFunc("GET /api/sentinel", s.handleSentinel)
+	// Sentinel release feedback (api_sentinel_refinements.go): the Security
+	// tab's proposed rule refinements from recorded maintainer releases
+	// (#22246, #22247). The confirm and revert mutations write
+	// `sentinel.refinements` in hive.yaml; dismiss remembers the decision
+	// next to the recorded releases.
+	s.mux.HandleFunc("GET /api/sentinel/refinements", s.handleSentinelRefinementsGet)
+	s.mux.HandleFunc("POST /api/sentinel/refinements/confirm", s.handleSentinelRefinementsConfirm)
+	s.mux.HandleFunc("POST /api/sentinel/refinements/revert", s.handleSentinelRefinementsRevert)
+	s.mux.HandleFunc("POST /api/sentinel/refinements/dismiss", s.handleSentinelRefinementsDismiss)
 	// Merge-hotspot advisor (api_hotspots.go): files repeatedly touched by
 	// concurrent PRs and the modularize issues filed for them.
 	s.mux.HandleFunc("GET /api/hotspots", s.handleHotspots)

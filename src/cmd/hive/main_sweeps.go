@@ -126,6 +126,7 @@ func escalationObservation(cfg *config.Config, pr github.PullRequest, owners map
 		SharedCIIncident:   pr.SharedCIIncident,
 		Agent:              owners[escalation.Key(repo, pr.Number)],
 		IndependentControl: isIndependentCIControl(cfg, pr),
+		AwaitingDecision:   needsDecisionParkLabel(pr.Labels) != "",
 	}
 }
 
@@ -461,6 +462,7 @@ func redPRFixKickFor(o escalation.Observation, rerouted, ownerCannotPush, held b
 		b.WriteString("The automerge sweep merges the PR once it is green; if the failure is infrastructure\n")
 	}
 	b.WriteString("(runner lost, no space left, checks still queued) leave one comment and end the turn.\n")
+	b.WriteString("If the fix needs something only a person can decide (an instruction on the PR rules it out), push nothing: leave one comment that names the decision and ends with \"Reply `/hive decision …` to unblock it.\" (the exact reply), then end the turn. While the PR is parked for that decision, this head is not re-dispatched.\n")
 	if o.HeadSHA != "" {
 		fmt.Fprintf(&b, "\nhead: %s\n", o.HeadSHA)
 	}
@@ -518,6 +520,32 @@ func mergeReEngageHook(cfg *config.Config, kicker fixKicker, available func(stri
 		// allows the first MaxReEngagements nudges.
 		return deliverReEngagement(cfg, getEscalationStore(), o, "", kicker, available, logger)
 	}
+}
+
+// agentNoteHook records every agent note the issue-request relay posts in the
+// escalation store, against the PR's tracked red head: a note saying that
+// head is blocked on a person's decision holds re-dispatch while the PR is
+// parked for it, and the escalation comment quotes the latest note
+// (hivecommons/hive#22265). A disabled escalation subsystem yields nil.
+func agentNoteHook(cfg *config.Config) github.AgentNoteFunc {
+	if cfg.Escalation.Disabled {
+		return nil
+	}
+	return func(repo string, number int, agent, body string) {
+		if !strings.Contains(repo, "/") && cfg.Project.Org != "" {
+			repo = cfg.Project.Org + "/" + repo
+		}
+		getEscalationStore().RecordAgentNote(repo, number, agent, body)
+	}
+}
+
+// agentNoteOn is the latest agent note recorded on the observed head, nil
+// when there is none.
+func agentNoteOn(o escalation.Observation) *escalation.AgentNote {
+	if n, ok := getEscalationStore().AgentNoteOn(o.Repo, o.Number, o.HeadSHA); ok {
+		return &n
+	}
+	return nil
 }
 
 // deliverReEngagement is the one place a fix re-dispatch is both SENT and
@@ -745,6 +773,7 @@ func runEscalationSweep(
 			Exhausted:     r.Exhausted,
 			ReEngagements: r.ReEngagements,
 			NoPusher:      r.NoPusher,
+			AgentNote:     agentNoteOn(o),
 		}
 		body := escalation.CommentBody(ev)
 		afterReviewerPass := false
@@ -1302,6 +1331,7 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 		MaxActions:          github.DefaultSupersessionSweepMaxActions,
 		CloseContributorPRs: supersessionCfg.CloseContributorPRs,
 		GracePeriod:         supersessionCfg.GracePeriod,
+		HumanChangeRequests: review.DefaultHumanChangeRequests(),
 		AutoCloseSuperseded: func() bool { return cfg == nil || cfg.Governor.AutoCloseSupersededEnabled() },
 		ACMMLevelForRepo: func(repo string) int {
 			if cfg == nil {
@@ -1592,6 +1622,16 @@ func sentinelSweepOptions(cfg *config.Config, ghClient *github.Client, dashSrv *
 				dashSrv.AuditLogRecord("system", github.SentinelAlertClearedAuditAction, detail, "", event.Repo, event.Number)
 				return
 			}
+			if event.Released {
+				// A maintainer released a sentinel hold as reviewed-benign;
+				// the sweep honoured it and recorded the (path, shape)
+				// pairs for the Security tab's refinement proposals
+				// (#22246). Nothing was written to GitHub for the release.
+				detail := fmt.Sprintf("repo=%s, pr=%d, author=%s, head=%s, released_by=%s, paths=%s",
+					event.Repo, event.Number, event.Author, event.HeadSHA, event.ReleasedBy, event.ReleaseRecordSummary())
+				dashSrv.AuditLogRecord("system", "sentinel-release", detail, "", event.Repo, event.Number)
+				return
+			}
 			// Findings the write-back gate refused still reach the Security
 			// tab and /api/sentinel: the scan happened, only the GitHub
 			// write did not (#writeback containment).
@@ -1647,8 +1687,8 @@ func runSentinelSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *co
 	if dashSrv != nil && cfg.Dashboard.Matrix.Active() {
 		dashSrv.RecordMatrixIngest(time.Now(), matrixIngestInterval)
 	}
-	if len(result.Flagged) > 0 || len(result.Notified) > 0 || len(result.Remediated) > 0 || len(result.Cleared) > 0 || result.Seen > 0 {
-		logger.Info("sentinel sweep complete", "seen", result.Seen, "flagged", len(result.Flagged), "notified", len(result.Notified), "suppressed", len(result.Suppressed), "remediated", len(result.Remediated), "cleared", len(result.Cleared), "skipped", result.Skipped, "errors", len(result.Errors), "cached_repos", result.CachedRepos, "listed_repos", result.ListedRepos)
+	if len(result.Flagged) > 0 || len(result.Notified) > 0 || len(result.Remediated) > 0 || len(result.Cleared) > 0 || len(result.Released) > 0 || result.Seen > 0 {
+		logger.Info("sentinel sweep complete", "seen", result.Seen, "flagged", len(result.Flagged), "notified", len(result.Notified), "suppressed", len(result.Suppressed), "remediated", len(result.Remediated), "cleared", len(result.Cleared), "released", len(result.Released), "skipped", result.Skipped, "errors", len(result.Errors), "cached_repos", result.CachedRepos, "listed_repos", result.ListedRepos)
 	}
 	hookDispatcher().Fire(context.Background(), hooks.Payload{
 		Transition: hooks.TransitionSweepCompleted,
@@ -1678,6 +1718,9 @@ func logSentinelResult(result *github.SentinelSweepResult, logger *slog.Logger) 
 	}
 	for _, ev := range result.Cleared {
 		logger.Info("sentinel cleared alert on clean head", "repo", ev.Repo, "pr", ev.Number, "author", ev.Author, "head", ev.HeadSHA, "cleared_head", ev.ClearedHead)
+	}
+	for _, ev := range result.Released {
+		logger.Info("sentinel release observed", "repo", ev.Repo, "pr", ev.Number, "author", ev.Author, "head", ev.HeadSHA, "released_by", ev.ReleasedBy, "recorded", ev.ReleaseRecordSummary())
 	}
 }
 
@@ -2591,6 +2634,11 @@ func reviewPerspectiveSet(cfg *config.Config, logger *slog.Logger) review.Perspe
 	if cfg.Review.PlanMatch.Enabled {
 		set = set.WithPlanMatch()
 	}
+	// final_review (#21582) is applied last, on the fallback path too: it is
+	// a merge gate, and a typo elsewhere must not quietly lift it.
+	if cfg.Review.FinalReview.Enabled {
+		set = set.WithFinalReview()
+	}
 	return set
 }
 
@@ -2918,7 +2966,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		Agents:                agents,
 		ReviewBotLogins:       reviewBotLogins,
 		ReviewBotMinPriority:  reviewBots.MinPriority,
-		PerspectiveModels:     cfg.Review.PerspectiveModels,
+		PerspectiveModels:     cfg.Review.EffectivePerspectiveModels(),
 		BotAuthorRoute:        botRoute,
 		DeltaRereview:         cfg.Review.DeltaRereviewEnabled(),
 		DeltaTrivialLines:     cfg.Review.EffectiveDeltaTrivialLines(),

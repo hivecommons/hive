@@ -63,6 +63,21 @@ type SentinelConfig struct {
 	// MaxActions caps PRs labelled per pass. Zero means
 	// DefaultSentinelMaxActions.
 	MaxActions int `yaml:"max_actions,omitempty" json:"max_actions,omitempty"`
+	// Refinements are (path, shape) pairs a maintainer confirmed on the
+	// dashboard Security tab from releases of sentinel holds
+	// (hivecommons/hive#22246, #22247). A confirmed refinement stops the
+	// sensitive_path behavior firing on that exact path when the change's
+	// normalized shape matches; behavior-class detections are never
+	// refined. Reverting an entry (Security tab or hive.yaml) restores the
+	// alert on the next sweep.
+	Refinements []SentinelRefinement `yaml:"refinements,omitempty" json:"refinements,omitempty"`
+}
+
+// SentinelRefinement is one maintainer-confirmed rule refinement from the
+// sentinel release-feedback loop: "do not alert on Shape changes to Path".
+type SentinelRefinement struct {
+	Path  string `yaml:"path" json:"path"`
+	Shape string `yaml:"shape" json:"shape"`
 }
 
 // IsEnabled reports whether the sweep runs (default on).
@@ -111,10 +126,15 @@ func (s SentinelConfig) RepoAllowed(repo string) bool {
 // EvaluatorConfig converts the operator block into the pure evaluator's
 // config.
 func (s SentinelConfig) EvaluatorConfig() sentinel.Config {
+	var refinements []sentinel.Refinement
+	for _, r := range s.Refinements {
+		refinements = append(refinements, sentinel.Refinement{Path: r.Path, Shape: r.Shape})
+	}
 	return sentinel.Config{
 		SensitivePaths: s.SensitivePaths,
 		Disabled:       s.DisabledBehaviors,
 		ExemptLogins:   s.ExemptLogins,
+		Refinements:    refinements,
 	}
 }
 
@@ -138,7 +158,34 @@ func ValidateSentinel(s SentinelConfig) error {
 	if s.MaxActions < 0 {
 		return fmt.Errorf("sentinel: max_actions must not be negative")
 	}
+	shapes := map[string]bool{}
+	for _, shape := range sentinel.RefinableShapes {
+		shapes[shape] = true
+	}
+	seen := map[string]bool{}
+	for _, r := range s.Refinements {
+		path := strings.TrimSpace(r.Path)
+		shape := strings.TrimSpace(r.Shape)
+		if path == "" || shape == "" {
+			return fmt.Errorf("sentinel: refinements must name both a path and a shape")
+		}
+		if !shapes[shape] {
+			return fmt.Errorf("sentinel: unknown refinement shape %q (known: %s)", r.Shape, strings.Join(sentinel.RefinableShapes, ", "))
+		}
+		key := path + "\x00" + shape
+		if seen[key] {
+			return fmt.Errorf("sentinel: duplicate refinement for %s (%s)", path, shape)
+		}
+		seen[key] = true
+	}
 	return nil
+}
+
+// SentinelRefinableShapes lists the change shapes a refinement may name, so
+// the dashboard can validate a confirmed or dismissed proposal without
+// importing pkg/sentinel.
+func SentinelRefinableShapes() []string {
+	return append([]string(nil), sentinel.RefinableShapes...)
 }
 
 // SentinelBehavior is one detection rule as the dashboard presents it.

@@ -213,6 +213,69 @@ func AgentBranchPushedAuditRecord(agent, repo, branch, sha string, forceWithLeas
 		"force_with_lease", strconv.FormatBool(forceWithLease))
 }
 
+// The audit entries the forge request relay records for the request kinds it
+// serves on a forge-only hive (hivecommons/hive#22074). They go through the
+// same builder as the GitHub relays' entries, so a forge write is audited
+// exactly as the GitHub write it stands in for, and the verdict relay's
+// authorship lookup (auditAuthorAgentForPR) can find the agent_pr_created
+// entry of a pull request opened through the forge relay.
+
+// AgentPRCreatedAuditRecord builds the agent_pr_created entry the forge
+// request relay records for a pull request it opened (hivecommons/hive#22074),
+// with the agent attribution the review author rule reads.
+func AgentPRCreatedAuditRecord(agent, repo string, number int, url string, alreadyExisted bool) AuditRecord {
+	return writeAuditRecord(AuditActionAgentPRCreated, InvocationMeta{Agent: agent},
+		WriteTarget{Repo: repo, Number: number},
+		"url", url,
+		"reused", strconv.FormatBool(alreadyExisted))
+}
+
+// IssueClaimedAuditRecord builds the agent_issue_claimed entry the forge
+// request relay records for a claim it applied (hivecommons/hive#22074).
+func IssueClaimedAuditRecord(agent, repo string, number int) AuditRecord {
+	return writeAuditRecord(AuditActionIssueClaimed, InvocationMeta{Agent: agent},
+		WriteTarget{Repo: repo, Number: number})
+}
+
+// IssueClosedAuditRecord builds the agent_issue_closed (or pr_closed) entry
+// the forge request relay records for a close it performed
+// (hivecommons/hive#22074). wasPR tells the two apart, as the GitHub issue
+// relay does.
+func IssueClosedAuditRecord(agent, repo string, number int, wasPR bool) AuditRecord {
+	if wasPR {
+		return writeAuditRecord(AuditActionPRClosed, InvocationMeta{Agent: agent},
+			WriteTarget{Repo: repo, Number: number}, "path", PRAuditPathRelay)
+	}
+	return writeAuditRecord(AuditActionIssueClosed, InvocationMeta{Agent: agent},
+		WriteTarget{Repo: repo, Number: number})
+}
+
+// AgentPREditedAuditRecord builds the agent_pr_edited entry the forge request
+// relay records for an edit_pr it applied (hivecommons/hive#22074).
+func AgentPREditedAuditRecord(agent, repo string, number int, edited []string, bodySHA string) AuditRecord {
+	extra := []string{"edited", strings.Join(edited, " ")}
+	if bodySHA != "" {
+		extra = append(extra, "body_sha256", bodySHA)
+	}
+	return writeAuditRecord(AuditActionAgentPREdited, InvocationMeta{Agent: agent},
+		WriteTarget{Repo: repo, Number: number}, extra...)
+}
+
+// AgentPRReviewedAuditRecord builds the agent_pr_reviewed entry the forge
+// request relay records for a review it posted (hivecommons/hive#22074).
+func AgentPRReviewedAuditRecord(agent, repo string, number int, state string) AuditRecord {
+	return writeAuditRecord(AuditActionPRReviewed, InvocationMeta{Agent: agent},
+		WriteTarget{Repo: repo, Number: number}, "state", state)
+}
+
+// PRMergedByRelayAuditRecord builds the pr_merged entry the forge request
+// relay records for a merge it landed (hivecommons/hive#22074).
+func PRMergedByRelayAuditRecord(agent, repo string, number int, method, sha string) AuditRecord {
+	return writeAuditRecord(AuditActionPRMerged, InvocationMeta{Agent: agent},
+		WriteTarget{Repo: repo, Number: number},
+		"method", method, "sha", sha, "path", PRAuditPathRelay)
+}
+
 // WriteTarget names what one hive-mediated GitHub write touched. Write sites
 // pass it explicitly (#9587 phase 2) so the audit entry's typed repo and target
 // come from the value the write actually used, never from re-parsing a string.
@@ -336,4 +399,15 @@ func auditRecordFor(action string, m InvocationMeta, extra ...string) AuditRecor
 		}
 	}
 	return rec
+}
+
+// ReviewLabelGateRefusedAuditRecord builds the review_label_gate_refused
+// entry a relay records when review.require_labels refuses a review
+// (hivecommons/hive#22074), with the event and the configured label list the
+// GitHub review watcher's entry carries.
+func ReviewLabelGateRefusedAuditRecord(agent, repo string, number int, event string, requireLabels []string) AuditRecord {
+	return writeAuditRecord(AuditActionReviewLabelGateRefused, InvocationMeta{Agent: agent},
+		WriteTarget{Repo: repo, Number: number},
+		"event", event,
+		"require_labels", strings.Join(requireLabels, ","))
 }

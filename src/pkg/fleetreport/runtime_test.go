@@ -526,6 +526,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassSHAPollCommitMsgUnavail, message: "SHA poll: commit message fetch non-200"},
 		{class: ClassKickFreshnessWithheld, message: "kick withheld: every ref failed the freshness check"},
 		{class: ClassOpenPRGuardLabelFailed, message: "open-PR guard: could not label issue"},
+		{class: ClassOpenPRGuardListingFailed, message: "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"},
 		{class: ClassModelsEndpointEmpty, message: "no models found from any endpoint"},
 		{class: ClassAgentLoginRequired, message: "login required detected"},
 		{class: ClassPRRequestHeadUnpushed, message: "pr-request watcher: head branch is not on the remote"},
@@ -542,6 +543,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassCopilotCLIHung, message: "copilot hung with no CLI prompt, running diagnostic"},
 		{class: ClassEffectLedgerOpStuck, message: "effect ledger op stuck: issue_create has been Unknown for 31m; retries refused pending reconciliation"},
 		{class: ClassCruxRuntimeUnavailable, message: "crux runtime unavailable: crux server unreachable at /run/hive/crux.sock"},
+		{class: ClassSandboxJobNeverStarted, message: "the kick pod on node p1-worker-93 did not start its sandbox within 5m0s: phase=Pending;ready_to_start_containers=false;waiting=ContainerCreating"},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {
@@ -1400,6 +1402,7 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"kick withheld: every ref failed the freshness check":                                            ClassKickFreshnessWithheld,
 		"open-PR guard: could not label issue":                                                           ClassOpenPRGuardLabelFailed,
 		"open-PR guard: could not ensure label":                                                          ClassOpenPRGuardLabelFailed,
+		"open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone":           ClassOpenPRGuardListingFailed,
 		"no models found from any endpoint":                                                              ClassModelsEndpointEmpty,
 		"login required detected":                                                                        ClassAgentLoginRequired,
 		"pr-request watcher: head branch is not on the remote":                                           ClassPRRequestHeadUnpushed,

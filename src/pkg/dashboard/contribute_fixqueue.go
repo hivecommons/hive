@@ -412,7 +412,7 @@ func (h *ContributeWSHub) dispatchFixes(user string, conns []*ContributorConnect
 		if d == nil {
 			break
 		}
-		msg := h.sendFixTask(target, user, d)
+		msg := h.sendFixTask(target, user, d, boundary)
 		if first == nil {
 			first = &msg
 		}
@@ -424,8 +424,9 @@ func (h *ContributeWSHub) dispatchFixes(user string, conns []*ContributorConnect
 	return first
 }
 
-// sendFixTask builds and pushes the fix-pr task_assign for d.
-func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *fixqueue.Dispatch) WSMessage {
+// sendFixTask builds and pushes the fix-pr task_assign for d. boundary is
+// true when d answers the relay's own `ready`.
+func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *fixqueue.Dispatch, boundary bool) WSMessage {
 	prs := make([]WSFixPR, 0, len(d.Items))
 	for _, it := range d.Items {
 		pr := WSFixPR{Repo: it.Repo, Number: it.Number, URL: it.URL, HeadSHA: it.HeadSHA, Title: it.Title, Reason: it.Cause.Signature,
@@ -447,7 +448,18 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 		TaskID: d.ID, Kind: taskKindFixPR, Priority: priority, Mode: string(d.Mode),
 		Repo: prs[0].Repo, Number: prs[0].Number, Title: prs[0].Title, URL: prs[0].URL, FixPRs: prs,
 	}
+	gen := h.nextTaskGen()
 	c.mu.Lock()
+	// hivecommons/hive#22181: a refill (not a `ready` answer) reaching a
+	// relay that holds no task at all becomes its primary task, unknown to
+	// the `ready` the relay may already have in flight. On a parallel-capable
+	// relay a multi-fix refill runs the first fix as the primary and the later
+	// ones beside it, so only the first may be marked. Key that on the marker
+	// itself, not on whether any fix is held: a set marker names a fix the
+	// relay has not reported on yet, so a fix arriving after it runs beside
+	// it, while a refill onto a primary slot freed beside a still-running
+	// parallel fix must still be marked.
+	primary := !boundary && c.currentTask == nil && c.unseenPrimaryFix == ""
 	if c.fixTasks == nil {
 		c.fixTasks = map[string]*WSTaskAssign{}
 	}
@@ -456,9 +468,16 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 		c.fixTasksAt = map[string]time.Time{}
 	}
 	c.fixTasksAt[d.ID] = time.Now()
+	if c.fixTaskGens == nil {
+		c.fixTaskGens = map[string]uint64{}
+	}
+	c.fixTaskGens[d.ID] = gen
+	if primary {
+		c.unseenPrimaryFix = d.ID
+	}
 	c.mu.Unlock()
 	msg := WSMessage{
-		Type: "task_assign", Seq: h.nextSeq(), TaskID: d.ID, TaskGen: h.nextTaskGen(),
+		Type: "task_assign", Seq: h.nextSeq(), TaskID: d.ID, TaskGen: gen,
 		Kind: taskKindFixPR, Priority: priority, Mode: string(d.Mode),
 		Repo: assign.Repo, Number: assign.Number, Title: assign.Title, URL: assign.URL,
 		Forge: repoScopeDefaultForge, Host: h.assignmentHost(),
@@ -485,6 +504,19 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	}
 	user := c.profile.GitHubUsername
 	sched := h.fixQueue()
+	// hivecommons/hive#22181: a completion refill handed this relay a fix as
+	// its primary task while the `ready` it sent after that completion was
+	// still in flight. This is that `ready`: the relay is busy with the fix,
+	// and an issue assigned now is refused ("Already has active task").
+	c.mu.Lock()
+	unseen := c.unseenPrimaryFix
+	c.unseenPrimaryFix = ""
+	_, held := c.fixTasks[unseen]
+	c.mu.Unlock()
+	if unseen != "" && held {
+		h.logger.Info("[contribute-ws] ready crossed a refilled primary fix; not assigning an issue", "username", user, "task", unseen)
+		return h.taskUnavailable(taskUnavailableFixInFlight)
+	}
 	// A `ready` says nothing is running on this relay. A fix dispatch the
 	// scheduler still books for this contributor that no live connection
 	// holds (its socket dropped before the relay reported on it) would
@@ -507,8 +539,7 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 	c.mu.Lock()
 	assign, ok := c.fixTasks[taskID]
 	if ok {
-		delete(c.fixTasks, taskID)
-		delete(c.fixTasksAt, taskID)
+		c.dropFixTaskLocked(taskID)
 	}
 	c.mu.Unlock()
 	if c.profile == nil {
@@ -578,11 +609,58 @@ func (h *ContributeWSHub) adoptInFlightFixTask(c *ContributorConnection, taskID 
 		}
 		c.fixTasks[d.ID] = assign
 		c.fixTasksAt[d.ID] = d.At
+		// The generation it was first sent under went with the old socket.
+		delete(c.fixTaskGens, d.ID)
 		c.mu.Unlock()
 		h.logger.Info("[contribute-ws] fix-pr task resumed on a new connection", "username", c.profile.GitHubUsername, "task", d.ID)
 		return true
 	}
 	return false
+}
+
+// dropFixTaskLocked forgets fix-pr task taskID on c. c.mu must be held.
+func (c *ContributorConnection) dropFixTaskLocked(taskID string) {
+	delete(c.fixTasks, taskID)
+	delete(c.fixTasksAt, taskID)
+	delete(c.fixTaskGens, taskID)
+	c.noteFixReportedLocked(taskID)
+}
+
+// noteFixReportedLocked records that the relay has reported on fix-pr task
+// taskID, so any later `ready` was sent knowing about it (hivecommons/hive
+// #22181). c.mu must be held.
+func (c *ContributorConnection) noteFixReportedLocked(taskID string) {
+	if c.unseenPrimaryFix == taskID {
+		c.unseenPrimaryFix = ""
+	}
+}
+
+// fixGenerationAccepted reports whether a fix-pr report echoing clientGen
+// belongs to the fix dispatched under fixGen. fixGen is zero for a fix
+// adopted on a new socket and clientGen is zero from an unversioned relay;
+// either way the fix's own id, already matched, identifies it.
+func fixGenerationAccepted(clientGen, fixGen uint64) bool {
+	return clientGen == 0 || fixGen == 0 || clientGen == fixGen
+}
+
+// revokeFixTask settles fix-pr task taskID that the hub is revoking on c:
+// it leaves the connection and goes back to the head of the contributor's
+// fix queue, so the fleet view keeps no phantom in-flight slot
+// (hivecommons/hive#22181).
+func (h *ContributeWSHub) revokeFixTask(c *ContributorConnection, taskID string) {
+	c.mu.Lock()
+	_, ok := c.fixTasks[taskID]
+	if ok {
+		c.dropFixTaskLocked(taskID)
+	}
+	c.mu.Unlock()
+	if !ok || c.profile == nil {
+		return
+	}
+	user := c.profile.GitHubUsername
+	if items := h.fixQueue().Release(user, taskID); len(items) > 0 {
+		h.logger.Warn("[contribute-ws] fix-pr task revoked; requeued", "username", user, "task", taskID, "prs", len(items))
+	}
 }
 
 // heldFixTaskIDs returns the fix-pr task IDs every live connection of user
@@ -631,8 +709,7 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	c.mu.Lock()
 	_, ok := c.fixTasks[msg.TaskID]
 	if ok {
-		delete(c.fixTasks, msg.TaskID)
-		delete(c.fixTasksAt, msg.TaskID)
+		c.dropFixTaskLocked(msg.TaskID)
 	}
 	c.mu.Unlock()
 	if !ok {

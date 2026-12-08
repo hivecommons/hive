@@ -237,7 +237,8 @@
       },
       "ReadyForReview": "",
       "DecisionNeeded": "",
-      "PriorityOrder": null
+      "PriorityOrder": null,
+      "Priority": null
     },
     "Sensing": {
       "GHRatePatterns": [
@@ -459,12 +460,18 @@
   "GitLab": {
     "URL": "",
     "TokenEnv": "",
-    "TokenFile": ""
+    "TokenFile": "",
+    "OAuthClientID": "",
+    "OAuthClientSecretEnv": "",
+    "WebhookSecretEnv": ""
   },
   "Gitea": {
     "URL": "",
     "TokenEnv": "",
-    "TokenFile": ""
+    "TokenFile": "",
+    "OAuthClientID": "",
+    "OAuthClientSecretEnv": "",
+    "WebhookSecretEnv": ""
   },
   "Forgejo": {
     "URL": "",
@@ -830,7 +837,8 @@
   },
   "ask": {
     "kapa": {},
-    "limits": {}
+    "limits": {},
+    "discord": {}
   },
   "duplicate_sweep": {},
   "good_first_issue": {},

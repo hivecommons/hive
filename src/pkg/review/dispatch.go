@@ -949,13 +949,13 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		// review.spare_ci_pending (#21829) can withhold those slots above the
 		// floor too; the head waits for its CI and returns in a normal band.
 		if spareGuard != "" && pr.Priority == ReviewPriorityCIPendingSpare {
-			if len(pendingMissingPerspectives(plan.State, pr, opts.Perspectives.List(), delivered)) > 0 {
+			if len(dispatchableMissingPerspectives(plan.State, pr, opts.Perspectives, delivered)) > 0 {
 				plan.SpareCIPendingHeld = append(plan.SpareCIPendingHeld, ReviewWait{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: spareGuard})
 			}
 			continue
 		}
 		if availableSlots <= 0 {
-			if len(pendingMissingPerspectives(plan.State, pr, opts.Perspectives.List(), delivered)) > 0 {
+			if len(dispatchableMissingPerspectives(plan.State, pr, opts.Perspectives, delivered)) > 0 {
 				plan.recordWait(pr, ReviewWaitNoParallelSlot)
 			}
 			continue
@@ -976,7 +976,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		if len(prReviewers) == 0 {
 			continue
 		}
-		missing := pendingMissingPerspectives(plan.State, pr, opts.Perspectives.List(), delivered)
+		missing := dispatchableMissingPerspectives(plan.State, pr, opts.Perspectives, delivered)
 		if len(missing) == 0 {
 			continue
 		}
@@ -1025,6 +1025,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				ReviewBotMinPriority:  opts.ReviewBotMinPriority,
 				ReviewBackend:         choice.Backend,
 				ReviewModel:           choice.Model,
+				ReviewEffort:          choice.Effort,
 				Delta:                 delta,
 			})
 			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: missing[0], Perspectives: missing, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(delta), Priority: pr.Priority})
@@ -1095,6 +1096,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				ReviewBotMinPriority:  opts.ReviewBotMinPriority,
 				ReviewBackend:         choice.Backend,
 				ReviewModel:           choice.Model,
+				ReviewEffort:          choice.Effort,
 				Delta:                 delta,
 			})
 			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(delta), Priority: pr.Priority})
@@ -2104,6 +2106,14 @@ func hasReviewCapability(a AgentCapability) bool {
 		}
 	}
 	return false
+}
+
+// dispatchableMissingPerspectives is pendingMissingPerspectives with
+// final_review held back until the rest of the set approved this head
+// (holdFinalReview), so a head waiting only on the final pass's turn is not
+// recorded as waiting for a reviewer.
+func dispatchableMissingPerspectives(state DispatchState, pr PullRequest, set PerspectiveSet, delivered map[Perspective]Verdict) []Perspective {
+	return holdFinalReview(pendingMissingPerspectives(state, pr, set.List(), delivered), set, delivered)
 }
 
 // pendingMissingPerspectives lists the perspectives this head still needs

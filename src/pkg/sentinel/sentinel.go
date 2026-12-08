@@ -49,7 +49,7 @@ var AllRules = []string{
 // RuleDescriptions explains each rule in one line for the dashboard and the
 // alert comment.
 var RuleDescriptions = map[string]string{
-	RuleSensitivePath:        "Touches a sensitive path (OWNERS, workflows, policies, hive config, security docs, …)",
+	RuleSensitivePath:        "Touches a sensitive path (OWNERS, workflows, policies, hive config, security docs, …); package.json and workflow changes only on risky hunks",
 	RuleOwnerSelfNomination:  "Adds the PR author's own login to OWNERS / CODEOWNERS / MAINTAINERS",
 	RulePermissionEscalation: "Widens GitHub Actions permissions or switches to pull_request_target",
 	RuleSecretExposure:       "Workflow change that prints, encodes or ships secrets off-host",
@@ -170,6 +170,24 @@ type Config struct {
 	Disabled []string
 	// ExemptLogins are authors never flagged (case-insensitive).
 	ExemptLogins []string
+	// Refinements are (path, shape) pairs a maintainer confirmed on the
+	// dashboard Security tab from releases of sentinel holds
+	// (hivecommons/hive#22246, #22247). A confirmed refinement stops
+	// sensitive_path firing on that exact path when the change's normalized
+	// shape matches; every behavior rule still fires, and any other path or
+	// shape still alerts. Empty (the default) changes nothing.
+	Refinements []Refinement
+}
+
+// Refinement is one maintainer-confirmed rule refinement from the
+// release-feedback loop: sensitive_path does not alert on Shape changes to
+// Path. The hunk-aware rule (hunks.go, hivecommons/hive#22243) already
+// keeps the refinable shapes quiet on every path of their kind, so a
+// confirmed refinement is the maintainer-signed record of the same fact
+// for this exact path.
+type Refinement struct {
+	Path  string
+	Shape string
 }
 
 // Finding is one triggered rule with the evidence that tripped it.
@@ -246,17 +264,46 @@ func Rules(findings []Finding) []string {
 	return out
 }
 
+// checkSensitivePath flags every changed file matching a sensitive-path
+// glob, except a package.json or workflow change whose hunks provably leave
+// the risky parts of the file alone (sensitiveChangeIsBenign), or one a
+// maintainer confirmed a refinement for (cfg.refined,
+// hivecommons/hive#22247).
 func checkSensitivePath(pr PR, cfg Config) *Finding {
 	var hit []string
 	for _, f := range pr.Files {
-		if intent.PathMatchesAny(f.Path, cfg.sensitivePaths()) {
-			hit = append(hit, f.Path)
+		if !intent.PathMatchesAny(f.Path, cfg.sensitivePaths()) {
+			continue
 		}
+		if sensitiveChangeIsBenign(f) || cfg.refined(f) {
+			continue
+		}
+		hit = append(hit, f.Path)
 	}
 	if len(hit) == 0 {
 		return nil
 	}
 	return &Finding{Rule: RuleSensitivePath, Summary: fmt.Sprintf("changes %d sensitive path(s)", len(hit)), Paths: hit}
+}
+
+// refined reports whether a maintainer-confirmed refinement covers this
+// change: an exact (path, shape) match, with the shape recomputed from the
+// file's own patch. Anything else, including every change the classifier
+// cannot read, still alerts; a refinement never widens past its pair.
+func (c Config) refined(f File) bool {
+	if len(c.Refinements) == 0 {
+		return false
+	}
+	shape := ReleaseShape(f)
+	if shape == "" {
+		return false
+	}
+	for _, r := range c.Refinements {
+		if strings.TrimSpace(r.Path) == f.Path && strings.TrimSpace(r.Shape) == shape {
+			return true
+		}
+	}
+	return false
 }
 
 func checkOwnerSelfNomination(pr PR, _ Config) *Finding {

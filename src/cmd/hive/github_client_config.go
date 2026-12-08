@@ -118,6 +118,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Tier-0 issue order by priority label (governor.labels.priority_order,
 	// hivecommons/hive#21461): process-wide, nil keeps the default.
 	github.SetActionablePriorityOrder(b.cfg.Governor.Labels.PriorityOrder)
+	// Label-to-priority mapping (governor.labels.priority,
+	// hivecommons/hive#22215): process-wide, nil keeps the legacy seeding
+	// from HIVE_ACTIONABLE_PRIORITY_LABELS and priority_order; an explicit
+	// empty list turns the ranking off.
+	github.SetLabelPriorityMapping(b.cfg.Governor.Labels.NormalizedLabelPriorities())
 	// Umbrella issues no automated claim may take and no claim stages
 	// (governor.claims.never_claim_labels, default `epic`).
 	client.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
@@ -148,6 +153,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Evaluated heads persist so a restart or rebuild neither re-diffs every
 	// open PR nor blanks the Matrix feed until the next sweep (#16276).
 	client.SetSentinelHeadsPath(sentinelHeadsStatePath)
+	// The maintainer-release corpus behind the Security tab's sentinel
+	// refinement proposals persists the same way (#22246): without it a
+	// restart would forget every recorded (path, shape) pair.
+	client.SetSentinelReleasesPath(sentinelReleasesStatePath)
 	client.SetAPIBudgetThresholds(b.cfg.GitHub.APIReserve, b.cfg.GitHub.APICritical)
 	// The conditional-request cache is process-wide, not per client; size it
 	// from github.etag_cache_max_mb / _max_entries so a hive that evicts
@@ -406,6 +415,10 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 	// is the loop-safety authority that decides when to STOP nudging.
 	client.SetMergeReEngageHook(mergeReEngageHook(b.cfg, agentKicker{mgr: b.agentMgr},
 		agentAvailability(b.cfg, b.agentMgr), b.logger))
+	// #22265: agent notes the relay posts are recorded against the PR's red
+	// head, so the fix loop stops re-dispatching a head the fixer said is
+	// blocked on a person's decision and the escalation quotes the note.
+	client.SetAgentNoteHook(agentNoteHook(b.cfg))
 	// Merge-request CIWaits/attempts, poll backoff and "exhausted on this
 	// SHA" records live on the PVC so a restart cannot reset them (#11894).
 	client.SetMergeRequestStatePath(github.MergeRequestStatePath)
@@ -603,6 +616,7 @@ func (b *boot) writebackGate() *writeback.Gate {
 		deps := b.cfg.WritebackGateDeps()
 		deps.Logger = b.logger
 		b.writeback = writeback.New(b.cfg.WritebackPolicy(), deps, writebackStatePath())
+		bindForgeStageGate(b.cfg, b.writeback)
 		for _, repo := range b.cfg.Project.Repos {
 			b.writeback.ObserveRepo(repo)
 		}

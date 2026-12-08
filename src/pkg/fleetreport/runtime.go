@@ -50,6 +50,11 @@ const (
 	ClassAgentStall     = crux.ClassAgentStall
 	ClassAgentCrashLoop = crux.ClassAgentCrashLoop
 	ClassCIPollNudge    = crux.ClassCIPollNudge
+	// ClassSandboxJobNeverStarted: a Job-runtime kick pod was placed but its
+	// sandbox never started (hivecommons/hive#22253); the manager reports it
+	// once per (agent, node, pod-start detail) instead of the kick failing as
+	// an ordinary timeout.
+	ClassSandboxJobNeverStarted = crux.ClassSandboxJobNeverStarted
 	// ClassIssueRequestStuck and ClassEffectLedgerOpStuck are queue-health
 	// classes: a relay request that keeps failing or a journaled external
 	// effect that stays Unknown is work the hive is silently not doing. Both
@@ -99,6 +104,7 @@ const (
 	ClassSHAPollCommitMsgUnavail     = "sha_poll_commit_message_unavailable"
 	ClassKickFreshnessWithheld       = "kick_freshness_withheld"
 	ClassOpenPRGuardLabelFailed      = "open_pr_guard_label_failed"
+	ClassOpenPRGuardListingFailed    = "open_pr_guard_listing_failed"
 	ClassModelsEndpointEmpty         = "models_endpoint_empty"
 	ClassAgentLoginRequired          = "agent_login_required"
 	ClassPRRequestHeadUnpushed       = "pr_request_head_unpushed"
@@ -289,6 +295,7 @@ var Classes = map[string]ClassSpec{
 	ClassSHAPollCommitMsgUnavail:     {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"sha poll: commit message fetch non-200"}},
 	ClassKickFreshnessWithheld:       {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"kick withheld: every ref failed the freshness check"}},
 	ClassOpenPRGuardLabelFailed:      {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"open-pr guard: could not label issue", "open-pr guard: could not ensure label"}},
+	ClassOpenPRGuardListingFailed:    {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"open-pr guard: could not list open prs"}},
 	ClassModelsEndpointEmpty:         {Component: "dashboard", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"no models found from any endpoint"}},
 	ClassAgentLoginRequired:          {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"login required detected", "watchdog: agent credential failure"}},
 	ClassPRRequestHeadUnpushed:       {Component: "github-relay", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"head branch is not on the remote"}},
@@ -305,6 +312,10 @@ var Classes = map[string]ClassSpec{
 	ClassIssueClaimEffectFailed:      {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"issue-claims: github side effect failed"}},
 	ClassSpekStreamUnavailable:       {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"[spektacular] stream child exited; restarting", "[spektacular] stream child keeps exiting; giving up", "[spektacular] stream child did not restart"}},
 	ClassTranscriptScanSlow:          {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"transcript activity scan outlived its interval"}},
+	// A kick pod that never started is reported on the first observation: the
+	// grace already waited, and the manager keys it per (agent, node, pod-start
+	// detail), so one issue covers a bad node or storage backend (#22253).
+	ClassSandboxJobNeverStarted: {Component: "agent-runtime", Severity: "medium", MinCount: 1, Keywords: []string{"did not start its sandbox", "job_never_started", "sandbox job never started"}},
 }
 
 // LogFedClass returns the LogFed class whose Keyword msg contains, or "".

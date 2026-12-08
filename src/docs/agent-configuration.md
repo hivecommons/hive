@@ -252,8 +252,20 @@ review:
   fan_out: true
   perspective_models:
     security: {backend: copilot, model: gpt-6-astra}
-    correctness: {backend: copilot, model: gemini-4-argon}
+    correctness: {backend: copilot, model: gemini-4-argon, effort: high}
 ```
+
+A pool or `perspective_models` entry may also name an `effort`
+([#21582](https://github.com/hivecommons/hive/issues/21582)). The swarm kick's
+independent-review section then tells the reviewer to run the sub-agent at that
+reasoning effort as well as on that model. For a backend with a CLI effort
+control (`ReasoningEffortsByBackend`: `claude`, `codex`, `agy`, `cline`) the
+value must be one that backend accepts; for any other backend it must be a level
+on the shared ladder (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`,
+`max`). The cadence queue kick's `review_with=` annotation does not carry it. A
+`review.bot_author_model` route that replaces the model also drops the effort.
+`review.final_review` uses the same pin for its one pre-merge pass; see
+[Final review before merge](review-swarm.md#final-review-before-merge).
 
 The dashboard's Evidence → Accuracy card and `/api/evidence/summary` add a
 per-author-family breakdown (`outcomes_by_author_family`, `by_author_family`,
@@ -456,6 +468,8 @@ Hive skips other schemes. For an HTTP server with `auth.type: env`, the entry ge
 Other backends (copilot, codex, gemini, …) ignore `type: mcp` connections for now.
 
 ### Replicated agents
+
+**Dashboard:** open **Settings → Agents**, click the agent's name, and set **Replicas** on its **General** tab. The file-level equivalent is `replicas: N` on the declared agent in `hive.yaml`.
 
 Set `replicas: N` on a declared agent to run a small pool with the same prompt, backend, model, mode, channel, tool, and metadata settings. `N` defaults to `1` and is capped at `5`; config load fails if it is outside `1..5`. Hive materializes derived names as `<base>-2`, `<base>-3`, ... (`scanner`, `scanner-2`, `scanner-3`). Do not declare those derived names yourself: a real `scanner-2` entry collides with `scanner: { replicas: 2 }` and is rejected. Derived replicas get their own IDs and bead directories (`/data/beads/scanner-2`) but inherit the base agent's kick template/prompt selection. Runtime-derived replicas are stripped before saving and recreated on the next load. Two lanes can scale at runtime and use the declared `replicas` only as the seed of their initial size, clamped into `[min, max]`: the reviewer lane via `review.reviewers.autoscale`, and the scanner lane via `scanner.autoscale` (see [review-swarm.md](review-swarm.md#reviewer-autoscale-reviewreviewersautoscale) and [review-swarm.md](review-swarm.md#scanner-autoscale-scannerautoscale)). Both are off by default; with either off the lane runs exactly its declared pool. The scanner lane's demand signal excludes issues already claimed, held or hard-suppressed, trackers, other-lane issues, and issues an open PR already covers ([#21427](https://github.com/hivecommons/hive/issues/21427)); see [review-swarm.md](review-swarm.md#scanner-autoscale-scannerautoscale). A replica added at runtime is an ordinary derived replica, so it needs no per-agent configuration beyond what the base declares. A model or effort change on the base agent applies to every replica and restarts them (paused and stopped replicas are not woken, and a replica with a model pin keeps its pinned model and is not restarted by a model change alone); the same change aimed at a replica through `POST /api/model` or `POST /api/effort` is refused. The two lanes must scale different agents; pointing both at one agent fails config load.
 
@@ -780,6 +794,8 @@ Every hive-side write to a shared login or CLI config (`.claude/.credentials.jso
 
 ### CLI auto-memory (`agents.cli_memory`)
 
+The `agents.cli_memory` keys have no dashboard control yet; set them in `hive.yaml`.
+
 Subscription CLIs keep their own long-lived "memory" next to the transcripts: Claude Code's auto-memory (`~/.claude/projects/-data-agents-<name>/memory/MEMORY.md`), Codex memories (`$CODEX_HOME/memories/`), Copilot CLI's `memory` setting, and Gemini's `~/.gemini/GEMINI.md`. Hive agents already get their durable context from beads, the knowledge store, and the kick prompt, so a hidden per-CLI notebook mostly accumulates stale one-off inferences ([#17032](https://github.com/hivecommons/hive/issues/17032)). The `agents.cli_memory` block controls it fleet-wide, and each agent may override it with its own `cli_memory:` block:
 
 ```yaml
@@ -1069,7 +1085,7 @@ governor:
 - **Governor-mode semantics.** Time-of-day schedules fire at their exact wall-clock times. Governor mode only selects whether that mode's schedule is active; quiet/busy/surge multipliers do not scale exact times. `pause`/`off`, paused agents, on-demand agents, non-kick channels, and budget gates still suppress kicks.
 - **Downtime catch-up.** If Hive was down at a scheduled time, restart/eval grants at most one catch-up kick when the missed occurrence is within the last 10 minutes. Older missed occurrences are skipped and the next future occurrence is used.
 - **Per-agent, per-mode intervals.** Anything Go's duration parser accepts works (`5m`, `2h`) for interval mode.
-- **Pausing.** The value `pause` (or `paused`) suspends an agent for that mode without disabling it.
+- **Pausing.** To stop one agent entirely, use **⏸ pause** on its card on the **Agents** page (**▶ resume** brings it back). To pause it in one governor mode only, open **Settings → Agents**, click the agent's name, and choose **Off** for that mode on its **Cadences** tab. The file-level equivalent is the cadence value `pause` (or `paused`), which suspends an agent for that mode without disabling it.
 - **On-demand agents** (`on_demand: true`) are skipped by the governor timer entirely — they run only when explicitly triggered (`brainstorm` works this way).
 - **Continuous agents** take another work prompt after their current turn finishes and a cooldown expires. Configure this per mode in the dashboard's **Cadences** form; see the settings and diagnostics below.
 - **Budget.** When the weekly token budget is exhausted, kicks are suppressed hive-wide (exempt agents excepted) until the period rolls over.
@@ -1127,7 +1143,7 @@ picks idle/quiet/busy/surge, and every agent gets one timer. On a many-repo
 hive that aggregate can mislead in both directions — one hot repo drags every
 repo's agents into surge cadences, or a hot repo's backlog is diluted below
 the (repo-count-scaled) thresholds by dozens of quiet repos. `cadence_scope`
-(#6932) lets the governor resolve a mode **per repo** instead:
+(#6932) lets the governor resolve a mode **per repo** instead. The hive-wide switch is **Settings → Thresholds → Cadence mode scope** (`governor.cadence_scope`); the per-agent `agents.<name>.cadence_scope` opt-in has no dashboard control yet and is set in `hive.yaml`. File-level equivalent:
 
 ```yaml
 governor:
@@ -1205,7 +1221,8 @@ Hive's own OpenTelemetry export. Selecting platforms persists them under
 `governor.project_observability` — and nothing else. The tab does not enable
 either agent (#7261 removed its enable toggles): it shows a read-only status
 line per agent (the agent card's `Enabled` flag plus its real per-mode
-cadences), and actually un-pausing an agent is done from **Agents → Cadences**
+cadences), and actually un-pausing an agent is done from **Settings → Agents** → the agent's
+**Cadences** tab
 (a conservative `24h` per mode is a good starting point).
 
 ```yaml
@@ -1231,7 +1248,7 @@ preselected as suggestions in the tab. They remain unsaved until an operator
 reviews them and clicks **Save**; after that, the persisted declaration governs
 future telemetry and operations work.
 
-Redteam is also L5/L6-only and paused until an operator opts in from **Agents → Cadences**. Unlike any other agent it also needs a `repos:` scope: without one it is refused every repository. See [Red-team agent](redteam.md#turning-it-on).
+Redteam is also L5/L6-only and paused until an operator opts in from **Settings → Agents** → the agent's **Cadences** tab. Unlike any other agent it also needs a `repos:` scope: without one it is refused every repository. See [Red-team agent](redteam.md#turning-it-on).
 
 ## Live-linked agent definitions (`definition_source`)
 
@@ -1409,9 +1426,9 @@ Portable agents bundle everything — config plus a `promptTemplate` — in a si
 
 ### Writing guide: how issues and PRs should read (`project.writing_guide`)
 
-Every default template that files an issue or PR carries the variable `${WRITING_GUIDE}` immediately before the body template it tells the agent to fill in (`--body "## Finding …"`, `--body "## Test Improvement …"`). It expands to the text of `project.writing_guide`, wrapped in a short header that says who set it and that it governs how the body or review comment *reads* — wording, plainness, length, tone — not what the policy requires it to contain. The body template stays authoritative: every section, field and piece of evidence appears in the template's order, and the guide never drops, renames or reorders a section. If the guide asks for a high-level summary, the agent writes it at the top, before the template's first section, as an addition ([#9747](https://github.com/hivecommons/hive/issues/9747)). That opening paragraph and the title are written for a newcomer who does not know the codebase — what the thing is, what the problem or change is, why it matters to a user, in plain words and with no unexplained internal names, paths or jargon; the technical detail follows unchanged in the template's sections below ([#9926](https://github.com/hivecommons/hive/issues/9926)). It is **empty by default**, and an empty guide renders nothing — a hive that never sets it gets byte-identical prompts.
+**Dashboard:** owners edit the guide at **Settings → Labels → Writing guide → Project writing guide**. The editor writes `project.writing_guide` through the same config-save path as the required-labels policy, so the change takes effect on the next kick, survives restart, and appears in the downloaded `hive.yaml`. The `project.writing_guide` key in the snippet below is the file-level equivalent.
 
-Owners can edit the same value from the dashboard at **Settings → Labels → Writing guide**. The editor writes `project.writing_guide` through the same config-save path as the required-labels policy, so the change takes effect on the next kick, survives restart, and appears in the downloaded `hive.yaml`.
+Every default template that files an issue or PR carries the variable `${WRITING_GUIDE}` immediately before the body template it tells the agent to fill in (`--body "## Finding …"`, `--body "## Test Improvement …"`). It expands to the text of `project.writing_guide`, wrapped in a short header that says who set it and that it governs how the body or review comment *reads* — wording, plainness, length, tone — not what the policy requires it to contain. The body template stays authoritative: every section, field and piece of evidence appears in the template's order, and the guide never drops, renames or reorders a section. If the guide asks for a high-level summary, the agent writes it at the top, before the template's first section, as an addition ([#9747](https://github.com/hivecommons/hive/issues/9747)). That opening paragraph and the title are written for a newcomer who does not know the codebase — what the thing is, what the problem or change is, why it matters to a user, in plain words and with no unexplained internal names, paths or jargon; the technical detail follows unchanged in the template's sections below ([#9926](https://github.com/hivecommons/hive/issues/9926)). It is **empty by default**, and an empty guide renders nothing — a hive that never sets it gets byte-identical prompts.
 
 ```yaml
 project:
@@ -1434,6 +1451,8 @@ Where you will see it: the agent's Prompt Template tab renders the guide where t
 
 Parking remains for risk categories: security posture, data loss, irreversible or public-facing behaviour, governance/policy/licensing, spend, credentials/secrets/infra the hive cannot access (owner-only), or a question about a human's intent that cannot be inferred. Parked issue bodies should include `Risk: <category>` so the maintainer can see why a person is needed. Human-origin issue filings are unaffected.
 
+`project.agent_issue_decision_policy` has no dashboard control yet; set it in `hive.yaml`.
+
 One exception applies under either policy: a Hive-filed create whose Summary `What I need from you` line asks a maintainer or owner to decide, confirm or accept always parks, with no `--needs-decision` or `Risk:` line, and is never downgraded. See [the Summary-line trigger](hive-open-issue.md#a-summary-line-that-asks-a-maintainer-parks-without-the-flag).
 
 Before parking, the default policies have the agent check the target repository's own AGENTS.md / CLAUDE.md for an owner ruling that covers the case (for example an "Owner's standing decisions" section). Only the copy injected into the prompt or read from the repository's default branch counts: a checked-out copy on a contributor branch or fork is not a source, and where it differs from the default branch the difference is not a ruling. A ruling can only settle a governance/policy/licensing park: where one covers the case, the agent takes the option it allows, records `Decision taken by hive: per <file> "<section>" (<case>)`, and does not park. A ruling cannot waive a security-posture, data-loss, irreversible or public-facing, spend, or credentials park; those park regardless of any repository file. A park whose recommended option is to take no action is not a decision either; the agent takes it and says so in one comment. Anything the ruling leaves to the owner (secrets, new permissions or token scopes, repository settings, loosening a check, releases, licensing) still parks, and no repository file overrides hive's safety and authorization rules ([#21008](https://github.com/hivecommons/hive/issues/21008)).
@@ -1444,6 +1463,8 @@ project:
 ```
 
 ### Reference repos: what agents may study (`project.reference_repos`)
+
+**Dashboard:** **Settings → Repos → Reference repos** adds, edits and removes reference repos and their write opt-in. The `project.reference_repos` list below is the file-level equivalent.
 
 Some hives produce a deliverable *about* another project — a CNCF TechDocs hive whose authorized repo is `cncf/techdocs` assesses `hivecommons/docs`, for example. Without configuration, the scanner reads such an item as out-of-scope or critical, and the proxy has no way to say "read this repo but do not work it". `project.reference_repos` names those repos ([#18015](https://github.com/hivecommons/hive/issues/18015)). A reference repo is never an authorized repo: it gets no queue, no ACMM evaluation and no work items, and it cannot also be in `project.repos`.
 
@@ -1528,12 +1549,12 @@ What agents see: the `📚 REFERENCE REPOS` block appends `(from owner/repo#N)` 
 
 ## Label policy: which issues agents may work
 
-There is exactly **one** label-policy surface for the hive's own agents — the **Governor Configuration → Labels** tab — and it has two polarities:
+There is exactly **one** label-policy surface for the hive's own agents — **Settings → Labels** — and it has two polarities, each with its own control on that tab:
 
-| Polarity | Config | Meaning |
-|---|---|---|
-| **Exempt (deny-list)** | `governor.labels.exempt` (+ permanent `hold`/`on-hold`/`hold/review`, `do-not-merge`) | "**Never** touch issues labeled with these." Everything else is eligible. This has always existed. |
-| **Required (allow-list)** | `project.issue_filter.require_labels` | "**Only** touch issues labeled with these." Empty = every issue is eligible. **This is what "only work approved issues" means.** |
+| Polarity | Dashboard control | Config (file-level equivalent) | Meaning |
+|---|---|---|---|
+| **Exempt (deny-list)** | Settings → Labels → **Exempt labels (deny-list)** | `governor.labels.exempt` (+ permanent `hold`/`on-hold`/`hold/review`, `do-not-merge`) | "**Never** touch issues labeled with these." Everything else is eligible. This has always existed. |
+| **Required (allow-list)** | Settings → Labels → **Required labels (allow-list)** | `project.issue_filter.require_labels` | "**Only** touch issues labeled with these." Empty = every issue is eligible. **This is what "only work approved issues" means.** |
 
 By default a hive treats open issues in its repos as candidate work, subject to the agent-proposal gate described below and other admission rules. Projects that gate automation on a maintainer's explicit approval label want the require polarity: a maintainer reviews an issue, applies the approval/queue label, and only then may agents touch it.
 
@@ -1553,7 +1574,7 @@ Semantics:
 - PRs and the Hold list are unaffected: open PRs are in-flight work, and held issues still appear under On Hold.
 - PRs have their own, separate allow-list for **reviews**: `review.require_labels` (Settings → Features → Review Gate → "Only review labelled PRs") keeps the hive from reviewing a PR until it carries an approval label; see [review-swarm.md](review-swarm.md#only-review-labelled-prs-reviewrequire_labels). Use a distinct label from the issue gate if the two approvals mean different things to your maintainers.
 
-Both polarities are enforced at **enumeration** — the point where GitHub issues become the hive's actionable set — not in the prompt. A filtered issue never enters the queue, never appears in a kick, never triggers plan-from-label, and cannot be re-selected by a confused (or prompt-injected) agent re-listing the repo. Kick prompts additionally state the active require policy so agents know the list is intentionally short. Both lists are edited on the Labels tab; an active require gate is also noted read-only under **Projects**, and hub-managed hives can receive `issue_filter` with their project config over the heartbeat.
+Both polarities are enforced at **enumeration** — the point where GitHub issues become the hive's actionable set — not in the prompt. A filtered issue never enters the queue, never appears in a kick, never triggers plan-from-label, and cannot be re-selected by a confused (or prompt-injected) agent re-listing the repo. Kick prompts additionally state the active require policy so agents know the list is intentionally short. Both lists are edited on **Settings → Labels** (the **Exempt labels (deny-list)** and **Required labels (allow-list)** panels); an active require gate is also noted read-only under **Projects**, and hub-managed hives can receive `issue_filter` with their project config over the heartbeat.
 
 ### Agent-filed direction proposals
 
@@ -1571,9 +1592,13 @@ project:
 
 Both lists are independent and replace their defaults, so omitting one leaves it empty. To disable this gate entirely, set `agent_proposal: {}` under `project.issue_filter`. Omitting the block instead enables the defaults.
 
+`project.issue_filter.agent_proposal` has no dashboard control yet; set it in `hive.yaml`.
+
 ### Reporter trust: who filed it, not only what it is labelled
 
 The two polarities above look only at labels, so a maintainer's issue and a first-time stranger's issue are admitted by the same rule — and at ACMM L6 a stranger's request can be worked and merged on green CI with nobody looking. The require polarity fixes that only by making *everyone*, maintainers included, hand-label their own issues first. **Reporter trust** ([#9665](https://github.com/hivecommons/hive/issues/9665)) splits the two:
+
+**Dashboard:** **Settings → Labels → Reporter trust** sets the switch, the trusted associations, extra logins and the triage labels; the matching PR hold is on **Settings → Repos**. **File:** the `project.issue_filter.reporter_trust` and `github.reporter_trust_hold` keys below.
 
 ```yaml
 project:
@@ -1614,6 +1639,8 @@ bundle and the stage labels carry the same facts. See
 [operator-reference.md → Notification mode](operator-reference.md#notification-mode-githubnotificationsmode)
 for the full list. `normal` restores the one-comment-per-event behaviour.
 
+`github.notifications.mode` has no dashboard control yet; set it in `hive.yaml`.
+
 ### Tracking and archive issues
 
 Some issues are never meant to be worked or closed: a standing report archive that a workflow appends to every week, a long-lived checklist, a "Keep this issue open" status thread. Mark them with **any one** of the label `hive/tracking`, the body marker `<!-- hive:tracking -->`, or the literal sentence "Keep this issue open" in the body, and the hive treats the issue as a tracking issue.
@@ -1629,7 +1656,7 @@ The `hive/tracking` label also satisfies the tracker-issue check used by `/contr
 
 ### Umbrella and owner-only issues
 
-Umbrella, epic, tracker and decomposed-parent issues, and issues that wait on a person, are the opposite of a tracking archive: they stay actionable for the owner and the hive and **can be closed**. They are never handed to a contributor relay. Mark one with a label (`umbrella`, `tracker`, `epic`, `meta-tracker`), the body marker `<!-- hive:umbrella -->`, a `[Tracking]` / `[Epic]` / `[Umbrella]` / `[Tracker]` title prefix, a task list of two or more issue or PR references, or sub-issues; owner-only by `needs-human`, `human-only`, `human-only:*` or `<!-- hive:human-only -->`. The rules, defaults and per-repo overrides live under `hub.contribute_umbrella` (see the [label reference](labels-and-control-signals/reference.md) and [Contributor relay](contributor-relay.md#umbrella-and-owner-only-issues-are-never-handed-to-a-relay)).
+Umbrella, epic, tracker and decomposed-parent issues, and issues that wait on a person, are the opposite of a tracking archive: they stay actionable for the owner and the hive and **can be closed**. They are never handed to a contributor relay. Mark one with a label (`umbrella`, `tracker`, `epic`, `meta-tracker`), the body marker `<!-- hive:umbrella -->`, a `[Tracking]` / `[Epic]` / `[Umbrella]` / `[Tracker]` title prefix, a task list of two or more issue or PR references, or sub-issues; owner-only by `needs-human`, `human-only`, `human-only:*` or `<!-- hive:human-only -->`. The rules, defaults and per-repo overrides live under `hub.contribute_umbrella` (see the [label reference](labels-and-control-signals/reference.md) and [Contributor relay](contributor-relay.md#umbrella-and-owner-only-issues-are-never-handed-to-a-relay)). `hub.contribute_umbrella` has no dashboard control yet; set it in `hive.yaml`.
 
 - **Not offered.** `/contribute` selection and the ready-work queue refuse them (withheld reasons `umbrella` and `human_only`); `/api/contribute/status` counts them as `umbrella_items` and `human_only_items` and leaves them out of `actionable_items` and `candidate_items`.
 - **Not advertised.** The good-first-issue sweep scores them `umbrella:<rule>` / `human-only:<rule>` and withdraws `help wanted` and `good first issue` on the next sweep (logged and audited as `gfi-withdraw`; `withdraw_advertisement: false` opts out).

@@ -2463,15 +2463,18 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// way hands the queues to the right relays. It stops with b.ctx, which
 	// is all shutdown needs, so its done channel is not joined. It also
 	// serves push-branch requests with the manager's push authorizer,
-	// record_verdict review requests with the manager's review authorizer
-	// (#20292), and answers the other review events and merge requests with a
-	// reason (#19916). Clone
+	// record_verdict and the review events that post to the forge with the
+	// manager's review authorizer (#20292, #22074), claim, close and edit_pr
+	// issue requests (#22074), and merge requests through the repo's
+	// forge.Merger with the same merge-eligible binding the GitHub merge
+	// relay applies (#22074). Clone
 	// requests are served with the manager's clone authorizer when the
 	// runtime has one, and denied otherwise (#19997).
 	if deps.startForgeRequestRelay != nil {
 		relay := newForgeRequestRelay(func() *config.Config { return b.cfg },
 			b.agentMgr.AuthorizePROpen, b.agentMgr.AuthorizeIssueOpen, b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
-			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict)
+			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict).
+			withMergeRelay(bindMergeAuthz(b.agentMgr.AuthorizeMerge), forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger))
 		relay.pushAppBotIdentity = func() (int64, string) {
 			return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), b.appBotUserIDResolver(), b.cfg.GitHub.BotLogin())
 		}
@@ -4249,6 +4252,12 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		}
 		syncAutoMergePolicyToGitHubClient(b.cfg, b.ghClient)
 		syncStageEngineMode(b.cfg, b.ghClient, b.logger)
+		// governor.labels.priority (and the legacy priority_order it
+		// replaces) are process-wide ranking state, so a config file edit
+		// applies on the next reload without a restart
+		// (hivecommons/hive#22215).
+		github.SetActionablePriorityOrder(b.cfg.Governor.Labels.PriorityOrder)
+		github.SetLabelPriorityMapping(b.cfg.Governor.Labels.NormalizedLabelPriorities())
 		b.gov.UpdateConfig(b.cfg.Governor)
 		if coinCfg, ok := b.cfg.Governor.Budget.CoinConfig(tokens.BackendBob); ok {
 			b.gov.SetCoinBudget(coinCfg.Budget, coinCfg.LabelOrDefault())
@@ -4952,6 +4961,7 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		}
 	}
 
+	b.startAskDiscord()
 	b.onDemandFromPack = deps.onDemandFromPack()
 	if len(b.onDemandFromPack) > 0 {
 		b.logger.Info("on-demand agents from pack definitions", "agents", b.onDemandFromPack)
@@ -6194,6 +6204,13 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// (mirrors AIAuthor's empty-means-keep), so the hub's every-beat
 				// echo can never blank a locally configured filter.
 				issueFilterMatched := pc.IssueFilter == nil || b.cfg.Project.IssueFilter.Equal(*pc.IssueFilter)
+				// Forge: same empty-means-keep rule. An empty pc.Forge is a
+				// GitHub claim (or a hub not speaking to the field) and never
+				// counts as a mismatch, so a GitHub hive reconciles exactly as
+				// before #22076.
+				forgeMatched := pc.Forge == "" ||
+					(b.cfg.Project.ForgeKind() == pc.Forge &&
+						(pc.ForgejoURL == "" || b.cfg.Forgejo.URL == pc.ForgejoURL))
 				if b.cfg.Project.Org == pc.Org &&
 					sameStringSlice(b.cfg.Project.Repos, pc.Repos) &&
 					b.cfg.Project.PrimaryRepo == pc.PrimaryRepo &&
@@ -6201,6 +6218,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					authorMatched &&
 					apiURLMatched &&
 					issueFilterMatched &&
+					forgeMatched &&
 					vanityMatched {
 					return // already reconciled
 				}
@@ -6232,6 +6250,24 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					b.logger.Info("adopting issue filter from hub heartbeat",
 						"require_labels", pc.IssueFilter.RequireLabels)
 					b.cfg.Project.IssueFilter = *pc.IssueFilter
+				}
+				// Adopt a Forgejo forge delivered with the claim (#22076): a
+				// hub-provisioned Forgejo hive gets its project.forge and
+				// forgejo.forgejo_url here, over the same heartbeat channel that
+				// delivered the org/repos. The two fields move TOGETHER on
+				// purpose: config validation requires forgejo.forgejo_url the
+				// moment project.forge is forgejo, so adopting one without the
+				// other would leave a config that cannot load. An empty pc.Forge
+				// is the hub saying nothing - a GitHub claim never touches these
+				// fields, and a locally configured forge is never overwritten.
+				if pc.Forge == config.ForgeForgejo && pc.ForgejoURL != "" {
+					if b.cfg.Project.Forge != config.ForgeForgejo || b.cfg.Forgejo.URL != pc.ForgejoURL {
+						b.logger.Info("adopting forgejo forge from hub heartbeat",
+							"was_forge", b.cfg.Project.ForgeKind(),
+							"forgejo_url", pc.ForgejoURL)
+						b.cfg.Project.Forge = config.ForgeForgejo
+						b.cfg.Forgejo.URL = pc.ForgejoURL
+					}
 				}
 				// Adopt a GitHub Enterprise API URL when the hub sends one. Empty
 				// means "leave mine alone" — the spoke's own default is already

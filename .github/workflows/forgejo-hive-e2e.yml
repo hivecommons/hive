@@ -20,6 +20,8 @@
 #     agent tools from bin/ (hive-clone, hive-gh, hive-open-issue,
 #     hive-review, hive-push-branch).
 # Scenarios:
+#   issue-stage      the governor reconciles an opted-in issue to exactly one
+#                    actionable stage label through the Forgejo adapter.
 #   clone-private    hive-clone returns a bundle and the clone checks out the
 #                    default branch; an anonymous clone of the repo fails.
 #   read-relay       hive-gh pr view / pr checks / pr reviews / pr comments
@@ -79,6 +81,9 @@ on:
       - 'src/cmd/hive/forge_*relay*.go'
       - 'src/cmd/hive/forge_remote*.go'
       - 'src/cmd/hive/forge_enumerate*.go'
+      - 'src/cmd/hive/forge_issue_stages*.go'
+      - 'src/cmd/hive/stage_engine.go'
+      - 'src/pkg/github/stage_writer.go'
       - 'src/cmd/hive/forgejo_sweeps*.go'
       - 'src/cmd/hive/forge_contributor_identity*.go'
       - 'src/pkg/config/forgejo_*.go'
@@ -144,7 +149,8 @@ jobs:
 
       - name: Forgejo-only hive scenarios (clone-private, read-relay, kick-tools-live, push-relay, request-relay, record-verdict, ci-state, dashboard-hold, catalog-contract, contributor-identities)
         env:
-          FORGEJO_IMAGE: codeberg.org/forgejo/forgejo:17.0.2@sha256:879f4f10a98e3e167b32cde5f7ae3af0163d50bfacf567559a27a0e95a95670c
+          # Forgejo's own registry, same digest as codeberg.org (hivecommons/hive#22161).
+          FORGEJO_IMAGE: data.forgejo.org/forgejo/forgejo:17.0.2@sha256:879f4f10a98e3e167b32cde5f7ae3af0163d50bfacf567559a27a0e95a95670c
           NGINX_IMAGE: docker.io/library/nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
         run: bash .github/scripts/forgejo-hive-e2e.sh
 

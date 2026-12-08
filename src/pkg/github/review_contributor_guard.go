@@ -125,3 +125,10 @@ func (c *Client) sentinelReviewBlockReason(ctx context.Context, repo string, num
 	}
 	return "", nil
 }
+
+// ContributorCommentBody is contributorCommentBody for the relays outside
+// this package (the forge request relay, hivecommons/hive#22074): a verdict
+// downgraded to a comment still needs a body, and the fallback names why.
+func ContributorCommentBody(body string) string {
+	return contributorCommentBody(body)
+}

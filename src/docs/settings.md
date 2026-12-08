@@ -6,6 +6,8 @@ Every setting on a Settings tab has a small **?** mark next to its name. Rest th
 
 For the dashboard's other sections, see [Dashboard sections explained](dashboard-sections.md); to find a section or a tab by its on-screen name, see the [Dashboard UI map](dashboard-ui-map.md). If a key has no editable control, see [Editing `hive.yaml`](editing-hive-yaml.md) for file locations and reload behavior.
 
+Each entry below names the dashboard path first. Where a setting also has a `hive.yaml` key, the key is the file-level equivalent for operators who manage hives by file. A setting with no dashboard control says so explicitly.
+
 ## Linking to a setting
 
 `<dashboard>/#config/governor/<tab>` opens Settings on a tab. Add a search term as a third part, `<dashboard>/#config/governor/<tab>/<query>`, and Settings opens with the search box already holding `<query>`. A full YAML key narrows the results to that exact setting when it is indexed. For example, `#config/governor/Features/issues.close_on_merge` searches for that key.
@@ -14,7 +16,7 @@ For the dashboard's other sections, see [Dashboard sections explained](dashboard
 
 ### Triage: does this RFC already exist?
 
-Many RFCs ask for something a setting already does. With `issues.rfc_existing_check.enabled: true` (default off), Hive checks each new open issue labelled `rfc`, `enhancement` or `kind/feature` against the Settings search index. It compares the issue title and body with each indexed setting's key, label, section and search text by keyword overlap. There is no model call. Hive then posts one comment carrying `<!-- hive:rfc-existing-coverage -->`. The comment lists the best matches. Each match links to Settings with the search set to its key (the link above, built from `dashboard.public_url`) and to a docs search for the key. Hive finds the marker before posting, so it never comments twice, including after a restart. The check only comments: it never adds labels, closes issues, or decides anything.
+This check has no dashboard control yet; it is set in `hive.yaml` only. Many RFCs ask for something a setting already does. With `issues.rfc_existing_check.enabled: true` (default off), Hive checks each new open issue labelled `rfc`, `enhancement` or `kind/feature` against the Settings search index. It compares the issue title and body with each indexed setting's key, label, section and search text by keyword overlap. There is no model call. Hive then posts one comment carrying `<!-- hive:rfc-existing-coverage -->`. The comment lists the best matches. Each match links to Settings with the search set to its key (the link above, built from `dashboard.public_url`) and to a docs search for the key. Hive finds the marker before posting, so it never comments twice, including after a restart. The check only comments: it never adds labels, closes issues, or decides anything.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -24,11 +26,9 @@ Many RFCs ask for something a setting already does. With `issues.rfc_existing_ch
 | `issues.rfc_existing_check.max_matches` | `5` | Most settings listed in one comment. |
 | `issues.rfc_existing_check.max_age` | `168h` | Skip issues opened longer ago than this, so turning the check on does not comment on the backlog. |
 
-These keys are set in `hive.yaml` only; they have no Settings control yet.
-
 ## General
 
-Hive-wide basics: the hive ID, the ACMM maturity level, how often the governor evaluates the hive, the fleet-wide default for explain mode, whether agent-created PRs and issues carry an attribution trailer, and whether agent footers are written as plain text without the emoji (`project.plain_text_agent_footer`; new agent sessions pick it up at launch, no restart). The **Eval loop pacing** block sets the eval-interval cap, the webhook-healthy interval, the conserve-mode multiplier, how often optional sweeps run and the provider spend-limit probe interval; a saved change applies from the next eval cycle. It also shows, read-only, whether the mode thresholds are pack-seeded or operator-owned.
+**Settings → General** holds the hive-wide basics: the hive ID, the ACMM maturity level, how often the governor evaluates the hive, the fleet-wide default for explain mode, whether agent-created PRs and issues carry an attribution trailer, and whether agent footers are written as plain text without the emoji (`project.plain_text_agent_footer`; new agent sessions pick it up at launch, no restart). The **Eval loop pacing** block sets the eval-interval cap, the webhook-healthy interval, the conserve-mode multiplier, how often optional sweeps run and the provider spend-limit probe interval; a saved change applies from the next eval cycle. It also shows, read-only, whether the mode thresholds are pack-seeded or operator-owned.
 
 - ACMM levels and the agents each level runs: [ACMM levels](agent-configuration.md#acmm-levels-agent-rosters-as-packs).
 - Explain mode: [Explain mode](agent-configuration.md#explain-mode-debugging-agent-behaviour).
@@ -36,15 +36,24 @@ Hive-wide basics: the hive ID, the ACMM maturity level, how often the governor e
 
 ## Thresholds
 
-The issue and PR counts that move the governor between modes, and how those thresholds scale as the hive manages more repos. See [Governor mode thresholds](governor-thresholds.md).
+**Settings → Thresholds** sets the issue and PR counts that move the governor between modes, and how those thresholds scale as the hive manages more repos (`governor.modes.*.threshold`). See [Governor mode thresholds](governor-thresholds.md).
 
 ## Labels
 
-Which labels hold, require, or route work, the label the merger queue applies to queue a PR for auto-merge (applies after a restart), and the reporter-trust rules for outside PRs. See [Labels and control signals](labels-and-control-signals.md) and [Label policy](agent-configuration.md#label-policy-which-issues-agents-may-work).
+**Settings → Labels** controls which labels hold, require, or route work:
+
+- **Exempt labels (deny-list)** (`governor.labels.exempt`): an issue or PR carrying one of these is never agent work. To make issues human-only, add `human-only` (or `needs-human`) here, then apply that label to the issues. Permanent `do-not-merge` and hold labels also apply and cannot be removed from the list.
+- **Required labels (allow-list)** (`project.issue_filter.require_labels`): when this list is non-empty, agents may only work issues carrying at least one of these labels. Empty means every issue is eligible.
+- **Auto-merge queue label** (`governor.labels.automerge`): the label a merger or owner applies to queue a PR for auto-merge. A change applies after a restart.
+- **Reporter trust** (`project.issue_filter.reporter_trust`): whether issues from reporters the hive does not trust wait for a maintainer triage label, plus the related PR hold set per repo on **Settings → Repos**.
+
+The keys named in parentheses are the file-level equivalents in `hive.yaml`. See [Labels and control signals](labels-and-control-signals.md) and [Label policy](agent-configuration.md#label-policy-which-issues-agents-may-work).
 
 ## Repos
 
-The repos the hive manages and the caps on how many issues and PRs are listed in one kick (`governor.kick_limits`). See the `governor.kick_limits` row of the [notable fields](operator-reference.md#notable-fields).
+**Settings → Repos** lists the repos the hive manages. **Kick prompt list caps** on the same tab sets how many issues and PRs are listed in one kick (`governor.kick_limits`); see the `governor.kick_limits` row of the [notable fields](operator-reference.md#notable-fields).
+
+To quiet one repository without stopping the hive, open **Projects** and use the repository card's **⏸ pause** button (owner role only); **▶ resume** on the same card brings it back. A pause writes `project.paused_repos` and records who paused the repo, when and why. The file-level equivalent is the `project.paused_repos` list in `hive.yaml`; see [Per-repo agent pause](repo-pause.md).
 
 To add a repository to an existing hive, open its dashboard and choose
 **Settings → Repos**, or use the gear on **Projects**. Enter `org/repo` or the
@@ -89,33 +98,33 @@ project:
 
 ## Budget
 
-The token budget and its rolling period, optional dollar and coin caps, the percentage at which the governor enters budget-critical mode, per-agent exemptions, and the model lock that stops automatic model downgrades. See [Governor cadence and budget](operator-reference.md#governor-cadence-and-budget) and [Token collection and usage tracking](token-tracking.md).
+**Settings → Budget** sets the token budget and its rolling period, optional dollar and coin caps, the percentage at which the governor enters budget-critical mode, per-agent exemptions, and the model lock that stops automatic model downgrades. See [Governor cadence and budget](operator-reference.md#governor-cadence-and-budget) and [Token collection and usage tracking](token-tracking.md).
 
 ## Notifications
 
-The ntfy, Discord, and Slack destinations and which hive events are sent to them. See [Notifications](notifications.md#configuration).
+**Settings → Notifications** sets the ntfy, Discord, and Slack destinations and which hive events are sent to them. See [Notifications](notifications.md#configuration).
 
 ## Health
 
-The escalation breaker, which hands an agent's work to a human after a set number of consecutive red attempts, and the agent self-healing watchdog. See [Agent Self-Healing Watchdog](agent-watchdog.md#configuration).
+**Settings → Health** holds the escalation breaker, which hands an agent's work to a human after a set number of consecutive red attempts, and the agent self-healing watchdog. See [Agent Self-Healing Watchdog](agent-watchdog.md#configuration).
 
 ## Sensing
 
-How long a rate-limit alert stays active and how long an agent is paused after a rate limit is detected.
+**Settings → Sensing** sets how long a rate-limit alert stays active and how long an agent is paused after a rate limit is detected. The rate-limit graph patterns (`governor.sensing.login_patterns`, `gh_rate_patterns` and `cli_exclude_patterns`) have no dashboard control; set them in `hive.yaml`.
 
 ## Logging
 
-Where rolling log files are written, when they rotate, how long rotated files are kept, the log level, and whether rotated files are compressed. The log directory is read-only at runtime; change it in `hive.yaml`.
+**Settings → Logging** controls when rolling log files rotate, how long rotated files are kept, the log level and whether rotated files are compressed. The log directory is read-only at runtime and has no dashboard control: change `governor.logging.dir` in `hive.yaml`.
 
 ## Security and Access
 
-Input/output scanning, the agent sandbox runner, and suspicious-activity alerts. See [ioscan](ioscan.md), [Credential-free sandbox isolation](sandbox-isolation.md), [Suspicious-activity alerts](operator-reference.md#suspicious-activity-alerts-sentinel), and the [Security Model](security-model.md).
+**Settings → Security** holds input/output scanning, the agent sandbox runner, and suspicious-activity alerts. See [ioscan](ioscan.md), [Credential-free sandbox isolation](sandbox-isolation.md), [Suspicious-activity alerts](operator-reference.md#suspicious-activity-alerts-sentinel), and the [Security Model](security-model.md).
 
-"Advanced sandbox: default image and Job settings", then "Job scheduling, resources, preflight, setup and GitHub read relay", holds the hive-wide Kubernetes Job defaults: node selector, resource limits and requests (including device resources such as `ibm.com/spyre_pf`), tolerations, image pull secret names, schedule timeout, the node preflight commands and timeouts (`agent_sandbox.preflight`), the workspace setup step (`agent_sandbox.setup`: setup commands and health checks run in the checked-out workspace after the preflight and before the agent, and their two timeouts), and the opt-in GitHub read relay (`agent_sandbox.job.github_read_proxy`, applied when hive restarts). Maps take one `key=value` per line and tolerations one taint per line. See [Setting up a sandbox from the dashboard](sandbox-isolation.md#setting-up-a-sandbox-from-the-dashboard).
+On the same tab, "Advanced sandbox: default image and Job settings", then "Job scheduling, resources, preflight, setup and GitHub read relay", holds the hive-wide Kubernetes Job defaults: node selector, resource limits and requests (including device resources such as `ibm.com/spyre_pf`), tolerations, image pull secret names, schedule timeout, the node preflight commands and timeouts (`agent_sandbox.preflight`), the workspace setup step (`agent_sandbox.setup`: setup commands and health checks run in the checked-out workspace after the preflight and before the agent, and their two timeouts), and the opt-in GitHub read relay (`agent_sandbox.job.github_read_proxy`, applied when hive restarts). Maps take one `key=value` per line and tolerations one taint per line. See [Setting up a sandbox from the dashboard](sandbox-isolation.md#setting-up-a-sandbox-from-the-dashboard).
 
 ## Features
 
-Optional capabilities, each off or inert until you turn it on. Where a feature has its own guide, its **?** mark opens that guide:
+**Settings → Features** holds optional capabilities, each off or inert until you turn it on. Where a feature has its own guide, its **?** mark opens that guide:
 
 - Retro loop: [Retro lane](retro-lane.md).
 - Formal verification: [Formal verification](formal-verification.md).
@@ -135,23 +144,23 @@ The other features on this tab (OpenTelemetry export, external execution, auto-p
 
 ## Knowledge
 
-Whether the public read-only knowledge MCP endpoint is on, the knowledge pipeline, and the external knowledge connectors. The **Knowledge pipeline** block opens with the **Mid-task advisor for sidecar runtimes** switch (`knowledge.sidecar_advise`, off by default, applies at once, needs `knowledge.advisor` set in `hive.yaml`; see [Sidecar runtimes](agent-knowledge-and-memory.md#sidecar-runtimes-knowledgesidecar_advise)), then sets the bead synthesizer (schedule, target layer, minimum confidence, per-cycle fact and GitHub API caps, bead retention), scheduled curator promotion (schedule, threshold, source and target layers), repository code maps (schedule, layer, size cap) and the kick primer's fact and byte caps. Turning the bead synthesizer on or off applies at once; the other pipeline settings apply after a restart, and 0 or empty restores the default. The engine, the vault paths and the primer merge strategy are shown read-only because they are set in `hive.yaml`. The repositories to map and the primer priority list stay yaml-only. See [Knowledge curator](knowledge-curator.md) and [Knowledge connectors](knowledge-connectors.md).
+**Settings → Knowledge** sets whether the public read-only knowledge MCP endpoint is on, the knowledge pipeline, and the external knowledge connectors. The **Knowledge pipeline** block opens with the **Mid-task advisor for sidecar runtimes** switch (`knowledge.sidecar_advise`, off by default, applies at once, needs `knowledge.advisor` set in `hive.yaml`; see [Sidecar runtimes](agent-knowledge-and-memory.md#sidecar-runtimes-knowledgesidecar_advise)), then sets the bead synthesizer (schedule, target layer, minimum confidence, per-cycle fact and GitHub API caps, bead retention), scheduled curator promotion (schedule, threshold, source and target layers), repository code maps (schedule, layer, size cap) and the kick primer's fact and byte caps. Turning the bead synthesizer on or off applies at once; the other pipeline settings apply after a restart, and 0 or empty restores the default. The engine, the vault paths and the primer merge strategy are shown read-only because they are set in `hive.yaml`. The repositories to map (`knowledge.code_maps.repos`) and the primer priority list (`knowledge.primer.priority`) have no dashboard control; set them in `hive.yaml`. See [Knowledge curator](knowledge-curator.md) and [Knowledge connectors](knowledge-connectors.md).
 
 ## Meeting attendee
 
-The persona hive attends meetings as (Betty by default): pick a preset or edit its name, display name, aliases, pronouns, voice type, language, accent, Kokoro voice, humor and intro (with a live preview and a **Play sample** button; clicking a preset card also plays that persona's introduction in its own voice, see [Hearing a preset](meetings.md#hearing-a-preset)), set how often she answers room questions unprompted, and see the address people invite her with. Owner or read-write. Changes apply after a restart. See [Meeting attendee settings](meetings.md#meeting-attendee-settings).
+**Settings → Meeting attendee** sets the persona hive attends meetings as (Betty by default): pick a preset or edit its name, display name, aliases, pronouns, voice type, language, accent, Kokoro voice, humor and intro (with a live preview and a **Play sample** button; clicking a preset card also plays that persona's introduction in its own voice, see [Hearing a preset](meetings.md#hearing-a-preset)), set how often she answers room questions unprompted, and see the address people invite her with. Owner or read-write. Changes apply after a restart. See [Meeting attendee settings](meetings.md#meeting-attendee-settings).
 
 ## Advisory
 
-How many advisory findings are shown, how often they refresh, and when a finding counts as stale. See [Advisory](advisory.md) and [Advisory staleness](advisory-staleness.md).
+**Settings → Advisory** sets how many advisory findings are shown, how often they refresh, and when a finding counts as stale. See [Advisory](advisory.md) and [Advisory staleness](advisory-staleness.md).
 
 ## Work Source
 
-Where Hive reads its work from (GitHub Issues, GitHub Projects, Linear, or Jira) and each source's credentials and filters. See [Work sources](work-sources.md).
+**Settings → Work Source** sets where Hive reads its work from (GitHub Issues, GitHub Projects, Linear, or Jira) and each source's credentials and filters. See [Work sources](work-sources.md).
 
 ## Hub
 
-The link between this hive and its hub: hub registration, public listing, heartbeat identifiers, automatic updates, public snapshots, and the contributor queue that relays draw work from.
+**Settings → Hub** holds the link between this hive and its hub: hub registration, public listing, heartbeat identifiers, automatic updates, public snapshots, and the contributor queue that relays draw work from.
 
 - Hub registration: [Registering spokes to your hub](hub-deployment.md#registering-spokes-to-your-hub).
 - Heartbeat identifiers: [Withholding heartbeat identifiers](telemetry.md#withholding-heartbeat-identifiers).
@@ -162,47 +171,47 @@ The **Hub settings** block at the bottom of the tab sets explicit task acceptanc
 
 ## Model Gateways
 
-The OpenAI-compatible gateways (LiteLLM, OpenRouter, vLLM, and others) agents send inference through, and their keys. See [Configure model gateways and keys](hosted-hub.md#configure-model-gateways-and-keys).
+**Settings → Model Gateways** lists the OpenAI-compatible gateways (LiteLLM, OpenRouter, vLLM, and others) agents send inference through, and their keys. See [Configure model gateways and keys](hosted-hub.md#configure-model-gateways-and-keys).
 
 ## Appearance
 
-The dashboard's look, stored under `dashboard.theme_overrides`: a background image (URL, opacity, position, size, attachment), the UI and monospace fonts, CSS token overrides, light-mode token overrides and custom CSS. See [Appearance themes](dashboard.md#appearance-themes).
+**Settings → Appearance** sets the dashboard's look, stored under `dashboard.theme_overrides`: a background image (URL, opacity, position, size, attachment), the UI and monospace fonts, CSS token overrides, light-mode token overrides and custom CSS. See [Appearance themes](dashboard.md#appearance-themes).
 
 ## Agents
 
-The managed agents (click a name to open that agent's settings tabs, described under [Agent: General](#agent-general) and below) and the **Backend placement policy**, which restricts the CLI or inference backends agents may use. Deny wins over allow, and an empty allow list permits every supported backend. See [Agent Configuration](agent-configuration.md).
+**Settings → Agents** lists the managed agents (click a name to open that agent's settings tabs, described under [Agent: General](#agent-general) and below) and the **Backend placement policy**, which restricts the CLI or inference backends agents may use. Deny wins over allow, and an empty allow list permits every supported backend. To pause or resume an agent, use the **⏸ pause** / **▶ resume** button on its card on the **Agents** page; that is the dashboard control for `agents.<name>.paused`. See [Agent Configuration](agent-configuration.md).
 
 ## Workflows
 
-The workflow library: the workflows this hive can run for its repos. Each control's **?** tooltip explains it.
+**Settings → Workflows** holds the workflow library: the workflows this hive can run for its repos. Each control's **?** tooltip explains it.
 
 ## Inbox
 
-Settings for the [Inbox](dashboard-sections.md#inbox) section. See [Input methods and the Inbox](inbox-input-methods.md) and [Inbox and voice sources](inbox-voice-sources.md).
+**Settings → Inbox** holds the settings for the [Inbox](dashboard-sections.md#inbox) section. See [Input methods and the Inbox](inbox-input-methods.md) and [Inbox and voice sources](inbox-voice-sources.md).
 
 ## Project Observability
 
-Targets for the managed project's telemetry and operations agents. Platforms are referenced by name only (an endpoint environment variable and a credential secret reference); literal URLs, tokens and API keys are refused. Hive's own OpenTelemetry export is set elsewhere. See [How to opt in](telemetry.md#how-to-opt-in-governorproject_observability).
+**Settings → Project Observability** sets targets for the managed project's telemetry and operations agents. Platforms are referenced by name only (an endpoint environment variable and a credential secret reference); literal URLs, tokens and API keys are refused. Hive's own OpenTelemetry export is set elsewhere. See [How to opt in](telemetry.md#how-to-opt-in-governorproject_observability).
 
 ## Meetings
 
-The connections Hive uses to join meetings: the Vexa tenant key and, for Discord, the bot token and the transcription and speech tokens. The tab shows only whether each secret is set. See [Meetings](meetings.md).
+**Settings → Meetings** holds the connections Hive uses to join meetings: the Vexa tenant key and, for Discord, the bot token and the transcription and speech tokens. The tab shows only whether each secret is set. See [Meetings](meetings.md).
 
 ## Forge App
 
-The GitHub App (or other forge app) this hive authenticates as, the per-app key files it holds, and the GitHub API budget. See [GitHub App setup](github-app-setup.md) and [GitHub API budget governor](operator-reference/sweeps-and-operations.md#github-api-budget-governor).
+**Settings → Forge App** shows the GitHub App (or other forge app) this hive authenticates as, the per-app key files it holds, and the GitHub API budget. See [GitHub App setup](github-app-setup.md) and [GitHub API budget governor](operator-reference/sweeps-and-operations.md#github-api-budget-governor).
 
 ## Bob
 
-The hive-wide API key for the IBM Bob CLI backend (agents that use bob cannot start without it) and the Bob session prefix. See [Tagging Bob sessions for Bobalytics](backend-support-tiers.md#tagging-bob-sessions-for-bobalytics).
+**Settings → Bob** holds the hive-wide API key for the IBM Bob CLI backend (agents that use bob cannot start without it) and the Bob session prefix. See [Tagging Bob sessions for Bobalytics](backend-support-tiers.md#tagging-bob-sessions-for-bobalytics).
 
 ## Variables
 
-Named variables that agents' prompt templates can use: each has a name, a type, a scope, and a value or an environment variable, with an optional default.
+**Settings → Variables** holds named variables that agents' prompt templates can use: each has a name, a type, a scope, and a value or an environment variable, with an optional default.
 
 ## Dashboard
 
-Settings for the dashboard itself (`dashboard.*`): its port and agent poll interval, the Experiment Lab, whether the header also shows the usage gauge, hub-proxied auth, GitHub sign-in, Sessions, the dashboard auth token, the access allowlist, and the issue bands.
+**Settings → Dashboard** holds the settings for the dashboard itself (`dashboard.*`): its port and agent poll interval, the Experiment Lab, whether the header also shows the usage gauge, hub-proxied auth, GitHub sign-in, Sessions, the dashboard auth token, the access allowlist, and the issue bands.
 
 **GitHub sign-in** (`dashboard.github_sign_in`, on by default) offers the "Sign in with GitHub" device flow on the login page. Turn it off on a hive whose people all sign in through the hub: the login page then shows a "Sign in through the hub" link instead, `/api/gh-user-auth/start` and `/api/gh-user-auth/poll` refuse, and `hivectl login` to this hive stops working. The change applies without a restart. The link points at `dashboard.hub_sign_in_url`, else the `HIVE_HUB_URL` environment variable, else `hub.url`, and needs `hive_id`; the toggle shows the link it will use. When the hive cannot build one, the toggle is disabled and the server refuses to save it off, because the login page would then offer no way to sign in and lock everyone out, the owner included.
 
@@ -214,18 +223,18 @@ Settings for the dashboard itself (`dashboard.*`): its port and agent poll inter
 
 ## Compliance
 
-How your configuration maps to SOC 2, FedRAMP, and ISO 27001 controls. See [The Settings → Compliance tab](compliance.md#the-settings--compliance-tab).
+**Settings → Compliance** shows how your configuration maps to SOC 2, FedRAMP, and ISO 27001 controls. See [The Settings → Compliance tab](compliance.md#the-settings--compliance-tab).
 
 ## Agent: General
 
-One agent's identity, engine, model, and behaviour: name, role, kick template, operating mode, sandbox, CLI pin, caveman, Jev, and explain modes, and the repos and keywords it works on. See [Agent Configuration](agent-configuration.md#anatomy-of-an-agent).
+Open **Settings → Agents**, click the agent's name, then choose **General** to set one agent's identity, engine, model, and behaviour: name, role, kick template, operating mode, sandbox, CLI pin, caveman, Jev, and explain modes, and the repos and keywords it works on. See [Agent Configuration](agent-configuration.md#anatomy-of-an-agent).
 
 "Sandbox settings: image, runtime and Job" also has the agent's own Job scheduling (node selector, resource limits and requests, tolerations, image pull secrets, schedule timeout) and "Node preflight" with an override switch: off inherits `agent_sandbox.preflight`, on uses this agent's list, and an empty list turns preflight off for it. "Workspace setup" works the same way with "Use this agent's own setup" (`sandbox.setup`; empty lists turn it off). "In effect for this agent" shows each resolved value, including the preflight and the setup step, and whether it comes from this agent or from `agent_sandbox` defaults, and warns when the agent's own Job block hides hive-wide scheduling fields. See [Setting up a sandbox from the dashboard](sandbox-isolation.md#setting-up-a-sandbox-from-the-dashboard).
 
 ## Agent: Pipeline
 
-The deterministic pre-kick pipeline stages that run for this agent before the model is invoked. Turn a stage off to skip it for this agent. Each stage's **?** tooltip explains the stage. See [Agent Configuration](agent-configuration.md).
+Open **Settings → Agents**, click the agent's name, then choose **Pipeline** to see the deterministic pre-kick pipeline stages that run for this agent before the model is invoked. Turn a stage off to skip it for this agent. Each stage's **?** tooltip explains the stage. See [Agent Configuration](agent-configuration.md).
 
 ## Agent: Hooks
 
-Shell scripts the agent runs before each governor kick (pre-kick) and after it finishes and returns to idle (post-idle). Pre-kick scripts run in order. These per-agent scripts are separate from the hive-wide [state-triggered hooks](hooks.md).
+Open **Settings → Agents**, click the agent's name, then choose **Hooks** to set the shell scripts the agent runs before each governor kick (pre-kick) and after it finishes and returns to idle (post-idle). Pre-kick scripts run in order. These per-agent scripts are separate from the hive-wide [state-triggered hooks](hooks.md).

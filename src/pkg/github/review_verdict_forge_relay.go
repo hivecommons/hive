@@ -3,6 +3,8 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -148,4 +150,118 @@ func (c *Client) ServeRecordVerdict(ctx context.Context, req ReviewRequest, file
 	c.logger.Info("review verdict relay: verdict request served",
 		slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("agent", req.Agent))
 	return RecordVerdictOutcome{Response: ReviewResponse{OK: true, Number: req.Number, State: ReviewEventRecordVerdict, At: stamp}}
+}
+
+// AuthorizeReviewPosting admits a review event that posts to the forge
+// (approve, request changes, comment, thread reply) for a relay with no
+// GitHub REST client (hivecommons/hive#22074). The checks are the verdict
+// writer's admission (ServeRecordVerdict) applied to a request whose output
+// is a posted review, in the same spirit: a carried report's repo and number
+// must match the reviewed pull request, the request must bind to a review
+// dispatch row for that pull request (the requesting lane, or any lane when
+// the requester is a reviewer lane), and with no row the advisory rule holds
+// - a reviewer lane that is not the pull request's author, and a head SHA
+// the PR reader reports. The author rule is enforced on every path: the lane
+// that authored the pull request never reviews it, bound or not.
+//
+// refusal is a policy verdict the caller denies the request with; err is a
+// transient failure the caller retries. Keep in step with ServeRecordVerdict.
+func (c *Client) AuthorizeReviewPosting(ctx context.Context, req ReviewRequest) (refusal string, err error) {
+	if raw := strings.TrimSpace(req.Report); raw != "" {
+		reports, verr := review.ValidateReportsFor([]byte(raw), c.perspectives)
+		if verr != nil {
+			return "the verdict report does not validate: " + verr.Error(), nil
+		}
+		for _, report := range reports {
+			if !strings.EqualFold(strings.TrimSpace(report.Repo), strings.TrimSpace(req.Repo)) || report.Number != req.Number {
+				return fmt.Sprintf("the verdict target %s#%d does not match the reviewed pull request %s#%d", strings.TrimSpace(report.Repo), report.Number, strings.TrimSpace(req.Repo), req.Number), nil
+			}
+		}
+	}
+	state, serr := review.LoadDispatchState("")
+	if serr != nil && !errors.Is(serr, os.ErrNotExist) {
+		return "", serr
+	}
+	reviewerRole := c.isReviewerAgent(req.Agent)
+	authorAgent := func(rowAuthor string) string {
+		if strings.TrimSpace(rowAuthor) != "" {
+			return strings.TrimSpace(rowAuthor)
+		}
+		return auditAuthorAgentForPR(req.Repo, req.Number, reviewVerdictAuditPath, time.Now().UTC().Add(-reviewVerdictAuditLookback))
+	}
+	bound, refused := false, ""
+	considerRow := func(rowAgent, rowAuthor string) {
+		if bound {
+			return
+		}
+		if strings.TrimSpace(rowAgent) != strings.TrimSpace(req.Agent) && !reviewerRole {
+			return
+		}
+		bound = true
+		if c.sameVerdictAuthor(authorAgent(rowAuthor), req.Agent) {
+			refused = "the requesting lane authored this pull request; a reviewer may not approve, request changes or comment on its own work. Leave the review to another lane"
+		}
+	}
+	for _, p := range state.Pending {
+		if strings.EqualFold(strings.TrimSpace(p.Repo), strings.TrimSpace(req.Repo)) && p.Number == req.Number {
+			considerRow(p.Agent, p.AuthorAgent)
+		}
+	}
+	if !bound {
+		cutoff := time.Now().UTC().Add(-review.RecentDispatchTTL)
+		for _, r := range state.Recent {
+			if !r.Confirmed.IsZero() && r.Confirmed.Before(cutoff) {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(r.Repo), strings.TrimSpace(req.Repo)) && r.Number == req.Number {
+				considerRow(r.Agent, r.AuthorAgent)
+			}
+		}
+	}
+	if refused != "" {
+		return refused, nil
+	}
+	if bound {
+		return "", nil
+	}
+	if !reviewerRole {
+		return "no review dispatch covers this pull request for this lane, and only a reviewer lane may review without one", nil
+	}
+	reader := c.verdictPRReader()
+	if reader == nil {
+		return "", ErrNoGitHubClient
+	}
+	pr, rerr := reader.ReviewedPR(ctx, strings.TrimSpace(req.Repo), req.Number)
+	if rerr != nil {
+		return "", rerr
+	}
+	if strings.TrimSpace(pr.HeadSHA) == "" {
+		return "the pull request reports no head SHA, so the review cannot be bound to a revision", nil
+	}
+	if author := auditAuthorAgentForPR(req.Repo, req.Number, reviewVerdictAuditPath, time.Now().UTC().Add(-reviewVerdictAuditLookback)); c.sameVerdictAuthor(author, req.Agent) {
+		return "the requesting lane authored this pull request; a reviewer may not approve, request changes or comment on its own work. Leave the review to another lane", nil
+	}
+	return "", nil
+}
+
+// RecordAdmittedReviewVerdict records the verdict a review event that posted
+// to the forge carried, after the relay admitted and posted it, so the two
+// artifacts land together as on GitHub. Failures are logged and swallowed
+// inside the writer: the review is already posted, and losing the verdict
+// must never turn a successful post into a retry that posts it twice.
+func (c *Client) RecordAdmittedReviewVerdict(ctx context.Context, req ReviewRequest, now time.Time) {
+	if strings.TrimSpace(req.Report) == "" {
+		return
+	}
+	c.recordReviewEvidence(ctx, req, c.recordReviewVerdict(ctx, req, ""), nil, now)
+}
+
+// ValidateReviewReports validates a verdict report against the perspectives
+// this client is configured with, for the relays outside this package (the
+// forge request relay, hivecommons/hive#22074): a report that will not
+// validate is refused before anything is posted, exactly as record_verdict
+// demands.
+func (c *Client) ValidateReviewReports(raw string) error {
+	_, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
+	return err
 }

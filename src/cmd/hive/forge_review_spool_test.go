@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -162,18 +163,24 @@ func TestForgeRelayIgnoresUntrustedSpoolManifest(t *testing.T) {
 	}
 }
 
-// The write events and the other spool kinds are still refused with a
-// reason, so the sandbox does not wait on them.
+// A spooled review event that posts to the forge is served like one in the
+// review dir (#22074), attributed to the manifest's agent; the other spool
+// kinds are still refused with a reason, so the sandbox does not wait on
+// them.
 func TestForgeRelayRefusesSpooledWriteEventsAndKinds(t *testing.T) {
 	h := newSpoolHarness(t)
-	approve := h.writeSpooled(t, "a.json", "", h.key, github.ReviewRequest{Repo: "acme/widgets", Number: 7, Event: "approve", Agent: spoolReviewer})
+	h.openedPR(t)
+	approve := h.writeSpooled(t, "a.json", "", h.key, github.ReviewRequest{Repo: "acme/widgets", Number: 7, Event: "approve", Body: "clean", Agent: spoolReviewer})
 	issue := h.writeSpooled(t, "i.json", crux.SandboxSpoolKindIssue, h.key, github.IssueRequest{Repo: "acme/widgets", Title: "t", Body: "b", Agent: spoolReviewer})
 	h.relay.scanOnce(context.Background())
 
 	var rr github.ReviewResponse
 	readRelayResult(t, approve, &rr)
-	if rr.OK || rr.Error != forgeRelayReviewUnsupported {
-		t.Errorf("approve result = %+v, want %q", rr, forgeRelayReviewUnsupported)
+	if !rr.OK || rr.State != "approved" {
+		t.Errorf("approve result = %+v, want a posted approval", rr)
+	}
+	if len(h.writer.reviews) != 1 || h.writer.reviews[0].event != forge.ReviewEventApprove {
+		t.Errorf("posted reviews = %+v, want one approval", h.writer.reviews)
 	}
 	var ir github.IssueResponse
 	readRelayResult(t, issue, &ir)
@@ -181,6 +188,6 @@ func TestForgeRelayRefusesSpooledWriteEventsAndKinds(t *testing.T) {
 		t.Errorf("issue result = %+v, want %q", ir, github.SandboxSpoolKindUnsupported)
 	}
 	if len(h.writer.comments)+len(h.writer.specs)+len(h.writer.labels) != 0 {
-		t.Errorf("a refused spool request wrote to the forge: %+v", h.writer)
+		t.Errorf("an unserved spool kind wrote to the forge: %+v", h.writer)
 	}
 }

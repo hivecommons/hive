@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -604,11 +605,7 @@ func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 				"the hive proxy refused this plain HTTP forward: %s\n", policyDenied)
 			return
 		}
-		if netutil.IsLoopbackHost(r.URL.Host) {
-			p.logger.Debug("proxy: plain HTTP forward to loopback failed", "agent", agentName, "url", r.URL.String(), "error", err, "hint", "client should bypass the proxy for loopback; NO_PROXY")
-		} else {
-			p.logger.Warn("proxy: plain HTTP forward failed", "agent", agentName, "url", r.URL.String(), "error", err)
-		}
+		p.logPlainForwardFailed(agentName, r.URL, err)
 		_, _ = fmt.Fprintf(conn, "HTTP/1.1 502 Bad Gateway\r\n\r\nupstream request failed\n")
 		return
 	}
@@ -618,6 +615,26 @@ func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 	stripRelayResponseHeaders(resp)
 	_ = resp.Write(conn)
 	p.recordPlainEgress(agentName, r.URL.Host, resolved, bytesUp.Load(), bytesDown.Load(), start, TunnelEgressOutcomeAllowed)
+}
+
+// logPlainForwardFailed logs a failed plain HTTP forward. A loopback target
+// is a client that ignored NO_PROXY, and a name that does not resolve
+// (NXDOMAIN) is the agent probing a service absent from this environment, for
+// example an in-cluster health URL on a cluster that does not run it. Neither
+// is a proxy defect, so both log at Debug rather than tripping WARN consumers
+// such as the fleet self-reporter on every attempt, matching
+// logConnectDialFailed.
+func (p *GitHubProxy) logPlainForwardFailed(agentName string, u *url.URL, err error) {
+	if netutil.IsLoopbackHost(u.Host) {
+		p.logger.Debug("proxy: plain HTTP forward to loopback failed", "agent", agentName, "url", u.String(), "error", err, "hint", "client should bypass the proxy for loopback; NO_PROXY")
+		return
+	}
+	level := slog.LevelWarn
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		level = slog.LevelDebug
+	}
+	p.logger.Log(context.Background(), level, "proxy: plain HTTP forward failed", "agent", agentName, "url", u.String(), "error_class", classifyDialError(err), "error", err)
 }
 
 // refusePlainForward answers a destination the guard barred.

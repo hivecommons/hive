@@ -136,6 +136,11 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_ASK_RELAY_HIVES` | No | `hosted` | Hub only: which hives may use the Ask relay: `none`, `hosted`, or `registered` (also self-hosted hives registered with this hub; they opt in with `ask.enabled: true`, `ask.mode: hub`). |
 | `HIVE_ASK_LIMIT_REGISTERED_HIVE_PER_HOUR` | No | `20` | Hub only: hourly relayed-question cap per registered self-hosted hive; never above `HIVE_ASK_LIMIT_HIVE_PER_HOUR`. |
 | `HIVE_ASK_RELAY_DISABLED_HIVES` | No | none | Hub only: comma-separated hive ids the Ask relay refuses. |
+| `HIVE_ASK_DISCORD_ENABLED` | No | off | Switches the Discord front-end for Ask on ([#22099](https://github.com/hivecommons/hive/issues/22099)); Ask itself must be on. Same values as `HIVE_ASK_ENABLED`; wins over `ask.discord.enabled`. See [Ask on Discord](ask-ai-help.md#ask-on-discord). |
+| `HIVE_ASK_DISCORD_CHANNEL_IDS` | With the Discord front-end on | none | Comma-separated ids of the watched text or forum channels. |
+| `HIVE_ASK_DISCORD_BOT_TOKEN_FILE` | No | `/data/secrets/ask_discord_bot_token` | Path of the bot token file, under `/secrets` or `/data/secrets`; read through the keystore, never logged. Secret. |
+| `HIVE_ASK_DISCORD_ESCALATION_CHANNEL_ID` | No | none | Channel that gets a link to each question the docs did not answer. |
+| `HIVE_ASK_DISCORD_CHANNEL_PER_HOUR` | No | `30` | Questions per watched channel per hour, its threads included. |
 | `HIVE_HUB_MAIL_TOKEN` | Only on a hub that routes mail from `hive-mx` | none | Bearer token `hive-mx` presents on `GET /api/mail/hosts` and `POST /api/mail/inbound` ([#18395](https://github.com/hivecommons/hive/issues/18395)); the same value as the `hive-mx` Secret. Unset: both endpoints answer `404`. Read per request. Secret. |
 | `HIVE_HUB_MAIL_MAX_BODY_BYTES` | No | `50331648` | Largest delivery `POST /api/mail/inbound` accepts from a `hive-mx` that sends routing headers (48 MiB, this route only; [#18564](https://github.com/hivecommons/hive/issues/18564)). Without routing headers the cap stays 8 MiB. |
 | `HIVE_HUB_MAIL_CHUNK_BYTES` | No | `786432` | Piece size when the hub relays a large mail-in delivery to the spoke (768 KiB, under the 1 MiB ingress default); clamped to 64 KiB to 8 MiB. |
@@ -185,6 +190,7 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_CONVERGENCE_MODE` | No | `convergence.mode` in `hive.yaml`, else `shadow` | Process-level override of the convergence mode (`off`, `shadow`, `enforce`) so an operator can flip the mode without editing `hive.yaml`. An **unset** mode takes the default, `shadow`, which computes and records admission decisions without withholding any work. A **non-empty but unrecognised** value — a typo, or a mode this build does not know — still resolves to `off`. |
 | `HIVE_RELEASE_LINE_LAG_MAX` | No | `5` | Alarm threshold for the release-line drift surface ([#6960](https://github.com/hivecommons/hive/issues/6960)): how many commits the hosted edge line (`v5`) may sit behind the stable default branch (`v4`) before the dashboard status flags the line as drifting (`releaseLineLag.exceeded`). An unset, empty, non-numeric, or negative value falls back to the default — it can never silently disable the alarm. An unknown lag (tips unresolved or the compare failed) is reported as `unknown`, never a healthy zero. |
 | `HIVE_WATCHDOG_PAUSE` | No | unset (not paused) | Fleet-wide watchdog kill switch (`1`, `true`, `yes`, `on`). Read at every config resolve, so it takes effect without a restart. It can only ever REDUCE authority: it never turns a watchdog on and never promotes observe to heal. |
+| `HIVE_FORK_PR_AUTOMATION` | No | unset (both actions follow `auto_merge.fork_prs.*`, default on) | Process-wide kill switch for [fork PR automation](fork-pr-automation.md): `0`, `false`, `off`, `no` or `disabled` (case-insensitive) turns off both the automatic `ok-to-test` label and the fork-head re-home. Any other value leaves the config in charge. |
 | `HIVE_DELEGATION_CHAIN_ENABLED` | No | disabled | Enables delegation chain minting (`1`, `true`, `yes`, `on` — same spelling as `HIVE_METRICS_ENABLED`). Read on each call rather than cached, so disabling it on a misbehaving spoke does not require a pod roll. |
 | `HIVE_ALLOW_PRIVATE_GIT_SOURCE` | No | `false` | Exact `true` opt-in read by `pkg/knowledge/gitsource.go` to allow knowledge Git sources whose host resolves to a private/internal address (self-hosted GitLab and similar). Off by default as SSRF protection. |
 | `HIVE_SHARED_AGENT_HOME` | No | per-agent HOME | Escape hatch (`1`) restoring the legacy shared-HOME layout for agents. |
@@ -420,8 +426,8 @@ that holds a commit object over 1 MiB is refused as well. Every refusal carries
 the reason code `push_signoff` (see
 [github-cli-compact.md](github-cli-compact.md)). This is a best-effort guard,
 not the enforcement point: commits made through the REST or GraphQL APIs are
-not inspected, Forgejo hosts are not checked, and GitHub-side DCO stays the
-hard gate. Without injection, in-pod pushes are tunnelled unread.
+not inspected, Gitea and Forgejo hosts are not checked, and GitHub-side DCO
+stays the hard gate. Without injection, in-pod pushes are tunnelled unread.
 
 <details>
 <summary>Token handling, verification and provisioning history</summary>

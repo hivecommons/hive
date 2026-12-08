@@ -24,6 +24,16 @@ func forgejoTestConfig() *config.Config {
 	return cfg
 }
 
+func giteaTestConfig() *config.Config {
+	cfg := &config.Config{}
+	cfg.Project.Org = "team"
+	cfg.Project.Repos = []string{"app"}
+	cfg.Project.Forge = config.ForgeGitea
+	cfg.Gitea.URL = "https://gitea.example.com/"
+	cfg.Gitea.TokenEnv = "HIVE_TEST_GITEA_REMOTE_TOKEN"
+	return cfg
+}
+
 func TestForgeRemoteResolverGitHubKeepsTheDefault(t *testing.T) {
 	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
 	for name, cfg := range map[string]*config.Config{"nil": nil, "github": {}} {
@@ -107,18 +117,88 @@ func TestForgeRemoteResolverRefusesForgejoWithoutURL(t *testing.T) {
 	}
 }
 
-// Clone and push are not implemented for GitLab and Gitea: the repo is
-// refused, not cloned from github.com.
+// Clone and push are not implemented for GitLab: the repo is refused, not
+// cloned from github.com.
 func TestForgeRemoteResolverRefusesUnimplementedForges(t *testing.T) {
-	for _, kind := range []string{config.ForgeGitLab, config.ForgeGitea} {
-		cfg := &config.Config{}
-		cfg.Project.Org = "team"
-		cfg.Project.Forge = kind
-		cfg.Gitea.URL = "https://gitea.example.com"
-		_, ok, err := forgeRemoteResolver(func() *config.Config { return cfg })("team/app")
-		if err == nil || ok || !strings.Contains(err.Error(), "not implemented") {
-			t.Fatalf("%s: ok=%v err=%v, want not implemented", kind, ok, err)
+	cfg := &config.Config{}
+	cfg.Project.Org = "team"
+	cfg.Project.Forge = config.ForgeGitLab
+	_, ok, err := forgeRemoteResolver(func() *config.Config { return cfg })("team/app")
+	if err == nil || ok || !strings.Contains(err.Error(), "not implemented") {
+		t.Fatalf("gitlab: ok=%v err=%v, want not implemented", ok, err)
+	}
+}
+
+// A Gitea repo is cloned from and pushed to its own instance with the gitea
+// block's token, never the forgejo block's, and its host is registered with
+// the proxy (hivecommons/hive#22079).
+func TestForgeRemoteResolverGitea(t *testing.T) {
+	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
+	t.Setenv("HIVE_TEST_GITEA_REMOTE_TOKEN", "gt_remote")
+	t.Setenv("HIVE_TEST_FORGEJO_REMOTE_TOKEN", "fj_remote")
+	cfg := giteaTestConfig()
+	cfg.Forgejo.URL = "https://forgejo.example.com"
+	cfg.Forgejo.TokenEnv = "HIVE_TEST_FORGEJO_REMOTE_TOKEN"
+	remote, ok, err := forgeRemoteResolver(func() *config.Config { return cfg })("team/app")
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if remote.BaseURL != "https://gitea.example.com" {
+		t.Fatalf("BaseURL = %q", remote.BaseURL)
+	}
+	if got := pushbroker.ForgeRepoURL(remote.BaseURL, "team/app"); got != "https://gitea.example.com/team/app.git" {
+		t.Fatalf("repo URL = %q", got)
+	}
+	for _, tier := range agentmode.KnownTokenTiers {
+		tok, err := pushbroker.WithTier(remote.Minter, tier).MintPushToken(context.Background(), "team/app")
+		if err != nil || tok != "gt_remote" {
+			t.Fatalf("tier %s: token = %q, %v; want the gitea block's token", tier, tok, err)
 		}
+	}
+	if !proxy.IsForgeHost("gitea.example.com") {
+		t.Fatal("resolving a gitea repo did not register its host with the proxy")
+	}
+	if proxy.IsForgeHost("forgejo.example.com") {
+		t.Fatal("resolving a gitea repo registered the forgejo block's host")
+	}
+}
+
+// The forgejo host rules hold for Gitea too: the gitea token never goes to a
+// policy forge_url on another host, to a policy URL with no gitea block URL
+// to compare it with, or over plain http.
+func TestForgeRemoteResolverGiteaRefusals(t *testing.T) {
+	cases := map[string]struct {
+		mutate func(*config.Config)
+		host   string
+		want   string
+	}{
+		"foreign forge_url": {func(cfg *config.Config) {
+			cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "app", Forge: config.ForgeGitea, ForgeURL: "https://evil.example"}}
+		}, "evil.example", "differs from gitea.gitea_url"},
+		"policy URL without a block URL": {func(cfg *config.Config) {
+			cfg.Gitea.URL = ""
+			cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "app", Forge: config.ForgeGitea, ForgeURL: "https://other.example"}}
+		}, "other.example", "gitea.gitea_url is not set"},
+		"plain http": {func(cfg *config.Config) {
+			cfg.Gitea.URL = "http://gitea.example.com"
+		}, "gitea.example.com", "must use https"},
+		"no URL": {func(cfg *config.Config) {
+			cfg.Gitea.URL = ""
+		}, "", "gitea.gitea_url is not set"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(func() { proxy.SetForgeHosts(nil) })
+			cfg := giteaTestConfig()
+			tc.mutate(cfg)
+			_, ok, err := forgeRemoteResolver(func() *config.Config { return cfg })("team/app")
+			if err == nil || ok || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ok=%v err=%v, want a refusal containing %q", ok, err, tc.want)
+			}
+			if tc.host != "" && proxy.IsForgeHost(tc.host) {
+				t.Fatalf("a refused host %s was registered with the proxy", tc.host)
+			}
+		})
 	}
 }
 
@@ -151,11 +231,11 @@ func TestForgejoMinterUsesTheIntegration(t *testing.T) {
 	}
 }
 
-func TestForgejoHosts(t *testing.T) {
-	if got := forgejoHosts(nil); got != nil {
+func TestForgeRemoteHosts(t *testing.T) {
+	if got := forgeRemoteHosts(nil); got != nil {
 		t.Fatalf("nil config hosts = %v", got)
 	}
-	if got := forgejoHosts(&config.Config{}); len(got) != 0 {
+	if got := forgeRemoteHosts(&config.Config{}); len(got) != 0 {
 		t.Fatalf("a GitHub-only config registers hosts %v", got)
 	}
 	cfg := forgejoTestConfig()
@@ -163,9 +243,25 @@ func TestForgejoHosts(t *testing.T) {
 		{Repo: "other", Forge: config.ForgeForgejo, ForgeURL: "https://Forgejo.Example.com"},
 		{Repo: "gh", Forge: config.ForgeGitHub},
 	}
-	got := forgejoHosts(cfg)
+	got := forgeRemoteHosts(cfg)
 	if len(got) != 1 || got[0] != "forgejo.example.com" {
 		t.Fatalf("hosts = %v, want only the forgejo host", got)
+	}
+
+	// Gitea repos are registered too (#22079); a GitLab repo is not, because
+	// the resolver does not serve it.
+	cfg.Gitea.URL = "https://Gitea.Example.com"
+	cfg.GitLab.URL = "https://gitlab.example.com"
+	cfg.Project.RepoPolicies = append(cfg.Project.RepoPolicies,
+		config.RepoPolicy{Repo: "mirror", Forge: config.ForgeGitea},
+		config.RepoPolicy{Repo: "lab", Forge: config.ForgeGitLab},
+	)
+	got = forgeRemoteHosts(cfg)
+	if strings.Join(got, ",") != "forgejo.example.com,gitea.example.com" {
+		t.Fatalf("hosts = %v, want the forgejo and gitea hosts only", got)
+	}
+	if got := forgeRemoteHosts(giteaTestConfig()); len(got) != 1 || got[0] != "gitea.example.com" {
+		t.Fatalf("gitea-only hosts = %v, want the gitea host", got)
 	}
 }
 
@@ -183,6 +279,38 @@ func TestWireForgeRemotesRegistersOnlyConfiguredHosts(t *testing.T) {
 	}
 	if _, ok, err := b.bootForgeRemoteResolver()("team/app"); err != nil || !ok {
 		t.Fatalf("boot resolver ok=%v err=%v", ok, err)
+	}
+	b.cfg = giteaTestConfig()
+	b.wireForgeRemotes()
+	if !proxy.IsForgeHost("gitea.example.com") || proxy.IsForgeHost("forgejo.example.com") {
+		t.Fatal("a gitea-only hive does not inspect exactly its gitea host")
+	}
+	if _, ok, err := b.bootForgeRemoteResolver()("team/app"); err != nil || !ok {
+		t.Fatalf("gitea boot resolver ok=%v err=%v", ok, err)
+	}
+}
+
+// A hive with a Gitea repo is told at boot that every token tier pushes with
+// the gitea token (#22079); a hive with none is not.
+func TestWireForgeRemotesWarnsOnGiteaSharedToken(t *testing.T) {
+	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
+	var logs bytes.Buffer
+	b := &boot{cfg: giteaTestConfig(), logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	b.wireForgeRemotes()
+	out := logs.String()
+	if strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, "Gitea repo") || !strings.Contains(out, "HIVE_TEST_GITEA_REMOTE_TOKEN") {
+		t.Fatalf("boot log = %q, want one warning naming the gitea token env", out)
+	}
+	if strings.Contains(out, "forgejo.integration") {
+		t.Fatalf("a gitea-only hive got the forgejo warning: %q", out)
+	}
+
+	logs.Reset()
+	b.cfg = forgejoTestConfig()
+	b.cfg.Forgejo.Integration = &config.ForgejoIntegrationConfig{Audiences: map[string]string{"contributor": "aud"}}
+	b.wireForgeRemotes()
+	if strings.Contains(logs.String(), "Gitea") {
+		t.Fatalf("a forgejo-only hive got the gitea warning: %q", logs.String())
 	}
 }
 
@@ -237,5 +365,71 @@ func TestForgejoServedKeyListBootstrap(t *testing.T) {
 	b.wireForgeRemotes()
 	if strings.Contains(logs.String(), "level=WARN") {
 		t.Fatalf("unexpected partial configuration warning: %s", logs.String())
+	}
+}
+
+// A GitLab or Gitea host in config is registered with the proxy at boot, so
+// its traffic is MITM'd and mode-enforced instead of tunneled opaquely
+// (hivecommons/hive#22087). Clone and push stay unimplemented for those
+// forges; only the host registration changes.
+func TestWireForgeRemotesRegistersGitLabGiteaHosts(t *testing.T) {
+	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
+	b := &boot{cfg: &config.Config{}}
+	b.cfg.Project.Org = "team"
+	b.cfg.Project.Repos = []string{"app"}
+	b.cfg.Project.RepoPolicies = []config.RepoPolicy{
+		{Repo: "gl", Forge: config.ForgeGitLab, ForgeURL: "https://gitlab.example.com"},
+		{Repo: "gt", Forge: config.ForgeGitea, ForgeURL: "https://gitea.example.com"},
+	}
+	b.wireForgeRemotes()
+	for _, h := range []string{"gitlab.example.com", "gitea.example.com"} {
+		if !proxy.IsForgeHost(h) || !proxy.NeedsInspection(h) {
+			t.Fatalf("%s is not proxy-enforced after boot", h)
+		}
+	}
+	if proxy.IsForgeHost("github.com") || proxy.IsForgeHost("example.com") {
+		t.Fatal("an unconfigured host was registered as a forge host")
+	}
+}
+
+// A project.forge: gitlab hive with no gitlab.gitlab_url still registers
+// gitlab.com, because the GitLab block defaults there and the hive's repos
+// resolve to it.
+func TestWireForgeRemotesRegistersGitLabDefaultHost(t *testing.T) {
+	t.Cleanup(func() { proxy.SetForgeHosts(nil) })
+	b := &boot{cfg: &config.Config{}}
+	b.cfg.Project.Org = "team"
+	b.cfg.Project.Repos = []string{"app"}
+	b.cfg.Project.Forge = config.ForgeGitLab
+	b.wireForgeRemotes()
+	if !proxy.IsForgeHost("gitlab.com") {
+		t.Fatal("a gitlab hive without gitlab.gitlab_url did not register gitlab.com")
+	}
+}
+
+func TestNonGitHubForgeHosts(t *testing.T) {
+	if got := nonGitHubForgeHosts(nil); got != nil {
+		t.Fatalf("nil config hosts = %v, want none", got)
+	}
+	cfg := &config.Config{}
+	cfg.Project.Org = "team"
+	cfg.Project.Repos = []string{"app"}
+	cfg.Project.Forge = config.ForgeForgejo
+	cfg.Forgejo.URL = "https://forgejo.example.com"
+	cfg.Project.RepoPolicies = []config.RepoPolicy{
+		{Repo: "gl", Forge: config.ForgeGitLab, ForgeURL: "https://gitlab.example.com"},
+		{Repo: "gt", Forge: config.ForgeGitea, ForgeURL: "https://gitea.example.com"},
+		{Repo: "gt2", Forge: config.ForgeGitea, ForgeURL: "https://Gitea.Example.com/"},
+		{Repo: "gh", Forge: config.ForgeGitHub},
+	}
+	got := nonGitHubForgeHosts(cfg)
+	want := []string{"forgejo.example.com", "gitea.example.com", "gitlab.example.com"}
+	if len(got) != len(want) {
+		t.Fatalf("hosts = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("hosts = %v, want %v", got, want)
+		}
 	}
 }

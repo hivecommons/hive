@@ -1,17 +1,27 @@
-# Forgejo smoke — the minimal governor loop against a real Forgejo instance.
+# Forgejo smoke: the governor loop against a real Forgejo instance.
 #
 # Every Gitea/Forgejo adapter test in src/pkg/forge runs against httptest fakes
 # that encode our reading of the API. This workflow starts a throwaway Forgejo
 # container, seeds a repo, an issue and a pull request through its REST API,
-# and runs src/pkg/forge/forgejo_smoke_test.go (build tag forgejo_smoke): read
-# the issue → kick it (comment + label) → merge the PR through forge.Merger,
-# including the hold gate (#14116, part of #14096).
+# and runs two tests, each with the forgejo_smoke build tag:
+#
+#   - src/pkg/forge/forgejo_smoke_test.go, the adapter loop: read the issue →
+#     kick it (comment + label) → merge the PR through forge.Merger, including
+#     the hold gate (#14116, part of #14096).
+#   - src/cmd/hive/forgejo_governor_smoke_test.go, the full governor loop a
+#     forge-only hive runs with no GitHub credential anywhere (#22078, part of
+#     #22066): discover (enumerateForgeActionable) → claim (the relay's claim
+#     request kind, #22074) → code (push-branch and PR requests through
+#     forgeRequestRelay) → review (record_verdict) → merge (the automerge
+#     sweep in pkg/forgesweep, released by a second user with write) →
+#     report (comment and label requests, then the close-on-merge sweep). A
+#     seeded maintainer plays the person who releases the merge.
 #
 # Cadence (maintainer ruling on #14116): nightly, plus push/PR runs
-# path-filtered to the forge adapter, the API proxy write-gate and this file.
-# NOT a required check yet — promote it once it has run green for two weeks.
-# One job, one runner, 30-minute cap; the image is pinned by digest. Bump the
-# tag and digest together.
+# path-filtered to the forge adapter, the API proxy write-gate, the governor
+# smoke test and this file. NOT a required check yet: promote it once it has
+# run green for two weeks. One job, one runner, 30-minute cap; the image is
+# pinned by digest. Bump the tag and digest together.
 name: Forgejo smoke
 
 on:
@@ -25,6 +35,7 @@ on:
     paths:
       - 'src/pkg/forge/**'
       - 'src/pkg/apiproxy/**'
+      - 'src/cmd/hive/forgejo_governor_smoke_test.go'
       - '.github/workflows/forgejo-smoke.yml'
   pull_request:
     branches:
@@ -32,6 +43,7 @@ on:
     paths:
       - 'src/pkg/forge/**'
       - 'src/pkg/apiproxy/**'
+      - 'src/cmd/hive/forgejo_governor_smoke_test.go'
       - '.github/workflows/forgejo-smoke.yml'
   workflow_dispatch:
 
@@ -46,7 +58,10 @@ concurrency:
 # .github/scripts/go-cache-guard.sh).
 env:
   GO_CACHE_GUARD_BUILD_CACHE: ${{ vars.HIVE_GO_BUILD_CACHE || 'job' }}
-  FORGEJO_IMAGE: codeberg.org/forgejo/forgejo:16.0.6@sha256:e2c34a699543ca8a00217ee9ab2bea5feedc98bd6d0ea95ec287d3b7ae1355c6
+  # data.forgejo.org is Forgejo's own registry and serves the same manifest
+  # digest as codeberg.org/forgejo/forgejo; codeberg.org's registry 503s took
+  # every PR's smoke down at the pull (hivecommons/hive#22161).
+  FORGEJO_IMAGE: data.forgejo.org/forgejo/forgejo:16.0.6@sha256:e2c34a699543ca8a00217ee9ab2bea5feedc98bd6d0ea95ec287d3b7ae1355c6
   FORGEJO_URL: http://127.0.0.1:3000
   FORGEJO_ADMIN: hive-smoke
 
@@ -69,6 +84,21 @@ jobs:
           go-version-file: src/go.mod
       - name: Guard shared Go cache (fall back when the runner volume is full)
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+
+      - name: Pull Forgejo image (retries transient registry errors, hivecommons/hive#22161)
+        run: |
+          set -euo pipefail
+          attempt=1 max=6 delay=5
+          until docker pull "$FORGEJO_IMAGE"; do
+            if [ "$attempt" -ge "$max" ]; then
+              echo "::error::docker pull $FORGEJO_IMAGE failed after $max attempts"
+              exit 1
+            fi
+            echo "docker pull $FORGEJO_IMAGE failed (attempt $attempt/$max); retrying in ${delay}s"
+            sleep "$delay"
+            attempt=$((attempt + 1))
+            delay=$((delay * 2))
+          done
 
       - name: Start Forgejo
         run: |
@@ -111,10 +141,16 @@ jobs:
           repo="$FORGEJO_ADMIN/smoke"
           api "${auth[@]}" -X POST "$FORGEJO_URL/api/v1/user/repos" \
             -d '{"name":"smoke","auto_init":true,"default_branch":"main","readme":"Default"}' >/dev/null
-          for l in 'hold:#e11d21' 'hive/kicked:#0e8a16'; do
+          for l in 'hold:#e11d21' 'hive/kicked:#0e8a16' 'automerge:#0e8a16' 'ready-for-review:#fbca04' 'smoke/governed:#c5def5'; do
             api "${auth[@]}" -X POST "$FORGEJO_URL/api/v1/repos/$repo/labels" \
               -d "$(jq -nc --arg n "${l%%:*}" --arg c "${l#*:}" '{name:$n,color:$c}')" >/dev/null
           done
+          # A non-default branch the governor loop's pull request targets, so
+          # the merged change's closing keyword is left for the close-on-merge
+          # sweep to honour.
+          api "${auth[@]}" -X POST "$FORGEJO_URL/api/v1/repos/$repo/contents/RELEASE.md" \
+            -d "$(jq -nc --arg c "$(printf 'release base\n' | base64 -w0)" \
+              '{content:$c,message:"smoke: seed the release branch",branch:"main",new_branch:"release"}')" >/dev/null
           # One commit on a new branch, via the contents API.
           api "${auth[@]}" -X POST "$FORGEJO_URL/api/v1/repos/$repo/contents/SMOKE.md" \
             -d "$(jq -nc --arg c "$(printf 'forgejo smoke %s\n' "$GITHUB_RUN_ID" | base64 -w0)" \
@@ -123,16 +159,36 @@ jobs:
             -d '{"title":"Smoke issue","body":"Seeded by the Forgejo smoke workflow."}' | jq -r .number)"
           pr="$(api "${auth[@]}" -X POST "$FORGEJO_URL/api/v1/repos/$repo/pulls" \
             -d '{"title":"Smoke change","head":"smoke-change","base":"main","body":"Seeded by the Forgejo smoke workflow."}' | jq -r .number)"
+          # The maintainer the governor loop's merge release plays: a second
+          # user with write on the repo, because the automerge sweep merges
+          # only a pull request whose label a writer other than the author
+          # added.
+          maintainer="hive-smoker"
+          mpass="Sm0ke-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          docker exec -u git "$FORGEJO_CONTAINER" forgejo admin user create \
+            --username "$maintainer" --password "$mpass" \
+            --email "$maintainer@example.invalid" --must-change-password=false
+          mtoken="$(api -u "$maintainer:$mpass" -X POST "$FORGEJO_URL/api/v1/users/$maintainer/tokens" \
+            -d '{"name":"smoke","scopes":["write:repository","write:issue"]}' | jq -r .sha1)"
+          echo "::add-mask::$mtoken"
+          api "${auth[@]}" -X PUT "$FORGEJO_URL/api/v1/repos/$repo/collaborators/$maintainer" \
+            -d '{"permission":"write"}' >/dev/null
           {
             echo "FORGEJO_REPO=$repo"
             echo "FORGEJO_ISSUE=$issue"
             echo "FORGEJO_PR=$pr"
+            echo "FORGEJO_MAINTAINER=$maintainer"
+            echo "FORGEJO_MAINTAINER_TOKEN=$mtoken"
           } >> "$GITHUB_ENV"
-          echo "Seeded $repo issue #$issue, PR #$pr"
+          echo "Seeded $repo issue #$issue, PR #$pr, maintainer $maintainer"
 
-      - name: Minimal governor loop (read issue → kick → merge via forge.Merger)
+      - name: Adapter loop (read issue → kick → merge via forge.Merger)
         working-directory: src
         run: go test -tags forgejo_smoke -run '^TestForgejoSmoke$' -count=1 -v ./pkg/forge/
+
+      - name: Governor loop (discover → claim → code → review → merge → report)
+        working-directory: src
+        run: go test -tags forgejo_smoke -run '^TestForgejoGovernorSmoke$' -count=1 -timeout 15m -v ./cmd/hive/
 
       - name: Forgejo logs
         if: failure()

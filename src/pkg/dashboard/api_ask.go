@@ -260,8 +260,15 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The person comes from the authenticated request, never the body.
-	req.Person, req.HiveID = person, ""
+	req.Person, req.HiveID, req.TriggerConsent = person, "", false
 	jsonResponse(w, asker.Ask(r.Context(), req))
+}
+
+// AskAsker is the live asker for server-side front-ends in this process (the
+// Discord front-end, #22099), or nil while Ask is off. It shares the panel's
+// limits, breaker and hub relay.
+func (s *Server) AskAsker() askai.Asker {
+	return s.askAsker()
 }
 
 // decodeAskRequest reads exactly one JSON object with no unknown fields.

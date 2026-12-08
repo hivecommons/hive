@@ -164,6 +164,13 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		// default); automergeLabelDefault is the label used when it is empty.
 		"automergeLabel":        cfg.Governor.Labels.AutoMerge,
 		"automergeLabelDefault": config.DefaultAutoMergeLabel,
+		// governor.labels.priority (hivecommons/hive#22215):
+		// labelPriority is the configured label-to-priority mapping (null =
+		// absent, the legacy seeding from HIVE_ACTIONABLE_PRIORITY_LABELS
+		// and priority_order); labelPriorityDefaults is the default mapping
+		// the Settings table offers as "Restore defaults".
+		"labelPriority":         cfg.Governor.Labels.Priority,
+		"labelPriorityDefaults": github.DefaultLabelPriority,
 		// stageLabelsEnabled/Dwell are governor.labels.stage (#12429).
 		"stageLabelsEnabled": cfg.Governor.Labels.Stage.IsEnabled(),
 		"stageLabelsDwell":   formatStageDwell(cfg.Governor.Labels.Stage.Dwell),
@@ -828,6 +835,11 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		// action applies. Empty restores the default. The GitHub client reads it
 		// at boot, so a change applies after a restart.
 		Automerge *string `json:"automerge"`
+		// LabelPriority is governor.labels.priority, the label-to-priority
+		// mapping (hivecommons/hive#22215). Pointer-typed so an absent key
+		// means "unchanged"; an explicit empty list turns the tier-0 ranking
+		// off. Applied process-wide at once, no restart.
+		LabelPriority *[]config.LabelPriorityConfig `json:"label_priority"`
 		// StageEnabled/StageDwell are governor.labels.stage.enabled and
 		// governor.labels.stage.dwell ("slug=duration, ..."), read live by the
 		// automerge sweep so no restart is needed.
@@ -988,6 +1000,17 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// governor.labels.priority (hivecommons/hive#22215): validate the whole
+	// staged mapping before anything is applied, same rule the boot-time
+	// config validation enforces.
+	var nextLabelPriority []config.LabelPriorityConfig
+	if body.LabelPriority != nil {
+		nextLabelPriority = *body.LabelPriority
+		if err := (config.LabelsConfig{Priority: nextLabelPriority}).ValidatePriority(); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 
 	// Kept so a failed save can put memory back: without this the change
 	// stays live but is lost on restart while the caller is told it was saved
@@ -1061,6 +1084,12 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	if body.Automerge != nil {
 		s.deps.Config.Governor.Labels.AutoMerge = automerge
 	}
+	if body.LabelPriority != nil {
+		s.deps.Config.Governor.Labels.Priority = nextLabelPriority
+		// Process-wide ranking state: the new mapping applies to the next
+		// kick without a restart (hivecommons/hive#22215).
+		github.SetLabelPriorityMapping(s.deps.Config.Governor.Labels.NormalizedLabelPriorities())
+	}
 	if body.StageEnabled != nil {
 		v := *body.StageEnabled
 		s.deps.Config.Governor.Labels.Stage.Enabled = &v
@@ -1112,6 +1141,9 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		s.deps.Config.Project.IssueFilter = prevIssueFilter
 		s.deps.Config.Project.WritingGuide = prevWritingGuide
 		s.deps.Config.AutoMerge.NudgeRepeatAfter = prevNudgeRepeatAfter
+		if body.LabelPriority != nil {
+			github.SetLabelPriorityMapping(prevLabels.NormalizedLabelPriorities())
+		}
 		if s.deps.GHClient != nil {
 			if body.Labels != nil {
 				s.deps.GHClient.SetExemptLabels(prevLabels.Exempt)

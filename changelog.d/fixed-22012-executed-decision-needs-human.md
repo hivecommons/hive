@@ -1,1 +1,0 @@
-- lanes: a PR the hive parked with `needs-human` returns to the automated lane on its own once the head moves past the park and the swarm approves the new head; a `needs-human` a person applied, or sent from the dashboard's send-to-human action, is never removed (#22012)

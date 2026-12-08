@@ -8569,6 +8569,92 @@
         }
       }
     },
+    "/api/forge-auth/gitea/callback": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Gitea OAuth sign-in callback",
+        "description": "Public OAuth return for Gitea dashboard sign-in. Consumes the single-use state minted by /api/forge-auth/gitea/start, exchanges the code at the Gitea instance, resolves the contributor's identity, enforces the hive's authorized-users allowlist on direct-route hives, and mints the same per-user session the GitHub device flow does. Any failure terminates with an explanatory HTML page; the access token proves identity only and is never stored.",
+        "responses": {
+          "302": {
+            "description": "Session established; redirect to the dashboard root (or the deep link the sign-in started from)"
+          },
+          "400": {
+            "description": "Missing code/state, or Gitea sign-in not configured"
+          },
+          "401": {
+            "description": "Unknown, expired, replayed or wrong-forge state, or the identity could not be verified"
+          },
+          "403": {
+            "description": "The resolved Gitea account is not on the hive's authorized-users allowlist"
+          },
+          "500": {
+            "description": "Session could not be created"
+          }
+        }
+      }
+    },
+    "/api/forge-auth/gitea/start": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Start Gitea sign-in",
+        "description": "Begins the Gitea OAuth authorization-code flow: mints a single-use state and redirects (302) to the Gitea instance's authorize endpoint. Offered when project.forge is gitea and gitea.oauth_client_id plus the client secret env var are configured.",
+        "responses": {
+          "302": {
+            "description": "Redirect to the Gitea authorize endpoint"
+          },
+          "503": {
+            "description": "Gitea sign-in is not configured (no OAuth client id or secret)"
+          }
+        }
+      }
+    },
+    "/api/forge-auth/gitlab/callback": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "GitLab OAuth sign-in callback",
+        "description": "Public OAuth return for GitLab dashboard sign-in. Consumes the single-use state minted by /api/forge-auth/gitlab/start, exchanges the code at the GitLab instance, resolves the contributor's identity, enforces the hive's authorized-users allowlist on direct-route hives, and mints the same per-user session the GitHub device flow does. Any failure terminates with an explanatory HTML page; the access token proves identity only and is never stored.",
+        "responses": {
+          "302": {
+            "description": "Session established; redirect to the dashboard root (or the deep link the sign-in started from)"
+          },
+          "400": {
+            "description": "Missing code/state, or GitLab sign-in not configured"
+          },
+          "401": {
+            "description": "Unknown, expired, replayed or wrong-forge state, or the identity could not be verified"
+          },
+          "403": {
+            "description": "The resolved GitLab account is not on the hive's authorized-users allowlist"
+          },
+          "500": {
+            "description": "Session could not be created"
+          }
+        }
+      }
+    },
+    "/api/forge-auth/gitlab/start": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Start GitLab sign-in",
+        "description": "Begins the GitLab OAuth authorization-code flow: mints a single-use state and redirects (302) to the GitLab instance's authorize endpoint. Offered when project.forge is gitlab and gitlab.oauth_client_id plus the client secret env var are configured.",
+        "responses": {
+          "302": {
+            "description": "Redirect to the GitLab authorize endpoint"
+          },
+          "503": {
+            "description": "GitLab sign-in is not configured (no OAuth client id or secret)"
+          }
+        }
+      }
+    },
     "/api/gh-auth": {
       "get": {
         "tags": [
@@ -30149,6 +30235,100 @@
         }
       }
     },
+    "/api/webhook/gitea": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Gitea webhook receiver",
+        "description": "Public webhook endpoint for Gitea deliveries. Fails closed without gitea.webhook_secret_env's env var and verifies the X-Gitea-Signature HMAC-SHA256 over the raw body. A verified delivery for a managed repository that changes work state (issues, pull_request, issue_comment, push) wakes the governor cycle through the debounced webhook wake; deliveries for unmanaged repositories are ignored.",
+        "responses": {
+          "200": {
+            "description": "Processed or ignored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "repo": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "wake": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed payload or unreadable body"
+          },
+          "401": {
+            "description": "Invalid signature"
+          },
+          "503": {
+            "description": "No webhook secret configured"
+          }
+        }
+      }
+    },
+    "/api/webhook/gitlab": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "GitLab webhook receiver",
+        "description": "Public webhook endpoint for GitLab deliveries. Fails closed without gitlab.webhook_secret_env's env var and verifies the X-Gitlab-Token header against it (constant-time). A verified delivery for a managed repository that changes work state (issue, merge_request, note, push) wakes the governor cycle through the debounced webhook wake; deliveries for unmanaged repositories are ignored.",
+        "responses": {
+          "200": {
+            "description": "Processed or ignored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "repo": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "wake": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed payload or unreadable body"
+          },
+          "401": {
+            "description": "Invalid token"
+          },
+          "503": {
+            "description": "No webhook secret configured"
+          }
+        }
+      }
+    },
     "/api/linear/webhook": {
       "post": {
         "tags": [
@@ -43501,6 +43681,191 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/sentinel/refinements": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Sentinel rule refinements proposed from recorded maintainer releases",
+        "description": "The Security tab's release-feedback view (hivecommons/hive#22246, #22247). When a maintainer releases a sentinel hold as reviewed-benign, the sweep records the flagged path with the normalized shape of its change; this groups those records by (path, shape) into proposed refinements, each with the releases that support it, newest first. Pairs a maintainer dismissed are not proposed again for the same releases; confirmed pairs appear under confirmed instead. Behavior-class detections (credential paths, privilege escalation, secret exposure, remote code execution) are never recorded and never offered.",
+        "responses": {
+          "200": {
+            "description": "Proposed and confirmed refinements",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "proposals": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "shape": {
+                            "type": "string",
+                            "description": "The normalized change shape, one of the shapes a refinement may name (today: package.json scripts-only, workflow non-permission hunks)"
+                          },
+                          "releases": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "head": {
+                                  "type": "string"
+                                },
+                                "released_by": {
+                                  "type": "string",
+                                  "description": "The maintainer who released the hold, when the sweep could read it"
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "confirmed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "shape": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sentinel/refinements/confirm": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Confirm a proposed sentinel rule refinement",
+        "description": "Owner only; audited as sentinel_refinement_confirm. Writes the (path, shape) pair into sentinel.refinements in hive.yaml, so the next sweep stops firing sensitive_path on that exact path and shape while every behavior rule still fires. Idempotent: confirming an already confirmed pair succeeds without duplicating the entry. 400 when the shape is not one a refinement may name. The response is the refreshed proposals state.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "shape": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "shape"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The refinement is confirmed; the response carries the refreshed proposals and confirmed lists (same shape as GET /api/sentinel/refinements)"
+          }
+        }
+      }
+    },
+    "/api/sentinel/refinements/revert": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Revert a confirmed sentinel rule refinement",
+        "description": "Owner only; audited as sentinel_refinement_revert. Removes the (path, shape) pair from sentinel.refinements, so the refinement no longer covers that path and shape; the hunk-aware rule (hivecommons/hive#22243) still applies on its own. The response is the refreshed proposals state.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "shape": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "shape"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The refinement is reverted; the response carries the refreshed proposals and confirmed lists (same shape as GET /api/sentinel/refinements)"
+          }
+        }
+      }
+    },
+    "/api/sentinel/refinements/dismiss": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Dismiss a proposed sentinel rule refinement",
+        "description": "Owner only; audited as sentinel_refinement_dismiss. Remembers the dismissed (path, shape) next to the recorded releases, so those releases are not proposed again; a later release of the same pair is a new proposal. 400 when the shape is not one a refinement may name. The response is the refreshed proposals state.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "shape": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "shape"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The dismissal is remembered; the response carries the refreshed proposals and confirmed lists (same shape as GET /api/sentinel/refinements)"
           }
         }
       }

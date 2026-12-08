@@ -404,6 +404,7 @@ between. Two mechanisms close that gap
 | `governor.max_open_hive_prs` | `0` (unset, off) | Backpressure on filing ([#21371](https://github.com/hivecommons/hive/issues/21371)). While the open hive-authored PR count is at or above this value, the governor withholds the cadence kicks of non-reviewer agents; reviewer-lane, fix and workflow hand-off kicks still go out, and withheld kicks resume once merges bring the count under the limit. |
 | `governor.auto_close_superseded` | `true` (unset) | At ACMM L6, a **hive-authored** PR whose closing targets are all closed, one of them by a different merged PR, and whose head conflicts with the base (or whose files are a subset of that PR's) is closed by the hive itself as superseded — `hive/superseded`, one notice naming the superseding PR — in the self-authored auto-merge lane (before any review cycle), the supersession sweep, and close-on-merge of the superseding PR. Human-authored PRs are never auto-closed. Set `false` to report the refusal once and leave the PR for a person, as before ([#14965](https://github.com/hivecommons/hive/pull/14965)). See [labels-and-control-signals.md § Supersession](../labels-and-control-signals/stage-labels.md#supersession-closed-issue-another-merged-pr). |
 | `governor.review.auto_decide_questions` | `true` (unset) | A review perspective that ends with a **question** rather than a finding used to park the PR at 085 "Needs human decision" on its wording alone. The dashboard now classifies the ask. **Policy sign-off** stays a person's: the PR edits `.github/workflows/*` or `.github/actions/*`, regardless of PR origin; touches OWNERS / CODEOWNERS / SECURITY / rulesets / secrets / key material; adds or removes `auto_merge`, `human_merge_paths` or `self_authored_decision_policy` config; or the ask names an owner-only guard (sentinel, GitHub/App permissions, unauthorized, tokens / secrets / credentials, branch protection). **Scope / follow-up question** — "should we also…", "merge ahead of…", "apply X from the PR body", "confirm Y is acceptable" — on a hive-authored (or hive-adopted) PR with CI green and no unresolved finding on the head runs the existing *Let hive decide* pipeline with the hive as requester: an approve verdict admits the PR to the merge queue and files the question as a `follow-up: …` issue linked to the PR; a direction verdict routes the fixer (070); an owner-only or recommend-only verdict keeps the 085 park with the hive's recommendation on the row ("needs your sign-off"). At most one auto-decide per head (a new push asks again), one INFO line `reviewer question auto-decided` per run, and `review_questions_autodecided_1h` on `/api/status`. Set `false` to park every reviewer question for a person, as before. |
+| `decisions.delegate.requires_human_default_approve` | `enabled: false` (unset, off) | Opt-in ([#22003](https://github.com/hivecommons/hive/issues/22003)). Extends the owner-delegate default-approve to a PR parked at 085 on the review swarm's `requires_human` verdict when nothing is left for a person to answer. The same sweep as `governor.review.auto_decide_questions` runs *Let hive decide* with the hive as requester only when ALL hold: the review on the current head has no findings, no backed decision finding, no `changes_requested`/`reject` perspective and no open question (no decision question, no note phrased as a question); the author is `role/trusted`; checks are green; DCO passes (`dco`); the head has no live sentinel alert; the security review did not route it to a person; no review note is a provenance or licence call; and the verdict has stood for `soak` (default `1h`), or `sensitive_soak` (default `4h`, never shorter than `soak`) when the head changes a sentinel or `security.sensitive_paths` path. A re-review restarts the soak and a new push asks again. Each run is recorded like other delegated decisions: a *Let hive decide* operator action with note `auto: verified requires_human ...`, the once-per-head marker (class `requires-human-verified`) and one INFO line `requires_human default-approved by delegate`; heads kept for a person log the reason at DEBUG. `decisions.delegate.enabled` / `repos.<owner/repo>.enabled` still gate it. Unset or `false` keeps every `requires_human` verdict waiting for a person, as before. |
 
 ## Overlap-label sweep (`overlap_label`)
 
@@ -756,7 +757,7 @@ push re-arms it.
 
 | Behavior | Fires when |
 |---|---|
-| `sensitive_path` | Any changed file matches a sensitive-path glob. |
+| `sensitive_path` | Any changed file matches a sensitive-path glob. Two path kinds are read hunk by hunk ([#22233](https://github.com/hivecommons/hive/issues/22233)): a modified `package.json` whose changed lines are all plain entries in the top-level `scripts` block, none a lifecycle hook (`preinstall`, `install`, `postinstall`, `prepare`, `prepublish`, ...) and none fetching, installing or running remote content (`curl`, `wget`, `\| sh`, a URL or git spec, `npm install`, ...), does not fire; a dependencies, devDependencies, peerDependencies, optionalDependencies, overrides, resolutions or any other field change does. A modified `.github/workflows/*.yml` whose changed lines all sit under `jobs` (steps, `run` scripts, `if`, `needs`, timeouts) does not fire; a hunk touching `permissions`, `secrets`, `on:` triggers, `uses`/`with`, `runs-on`, `container`, `services`, `environment`, `env`, `GITHUB_ENV`/`GITHUB_PATH` or network egress does. Anything the classifier cannot read confidently stays path-granular: an added, removed or renamed file, a binary or missing patch, a truncated hunk, a hunk whose enclosing block is not visible, or any other file kind. The behavior rules below still read the same lines. |
 | `owner_self_nomination` | The PR author adds their own login to an OWNERS/CODEOWNERS/MAINTAINERS file. |
 | `permission_escalation` | A workflow/CI file widens `permissions:` (`write-all`, `contents: write`, `id-token: write`, …), or a role/RBAC manifest grants `*`/cluster-admin. |
 | `secret_exposure` | Added lines look like credentials (PEM blocks, AWS/GitHub/Slack tokens, `password=`), or a workflow echoes/uploads `secrets.*`. |
@@ -775,12 +776,32 @@ push re-arms it.
 | `sentinel.exempt_logins` | empty | GitHub logins never flagged (e.g. a release bot). Use sparingly. |
 | `sentinel.repos` | empty = all watched repos | Optional `owner/repo` allow-list. |
 | `sentinel.max_actions` | `20` | Caps label/comment/remediation actions per pass. |
+| `sentinel.refinements` | empty | Maintainer-confirmed rule refinements from the release-feedback loop ([#22246](https://github.com/hivecommons/hive/issues/22246), [#22247](https://github.com/hivecommons/hive/issues/22247)): `{path, shape}` pairs, written by the Security tab's Confirm button and revertable there or here. A confirmed refinement stops `sensitive_path` firing on that exact path when the change's normalized shape matches (today: `package.json scripts-only`, `workflow non-permission hunks`); behavior rules are never refined. |
 
 Owners edit all of this from **Settings → Security → Suspicious Activity**;
 the dashboard writes the owner-only `/api/config/governor/security` overlay.
 Every alert is also written to the dashboard audit log as `sentinel-alert`,
 and, when `evidence.enabled` is on, recorded under `sentinel` in the flagged
 head's [review evidence bundle](../review-evidence.md).
+
+**Release feedback** ([#22233](https://github.com/hivecommons/hive/issues/22233),
+[#22246](https://github.com/hivecommons/hive/issues/22246),
+[#22247](https://github.com/hivecommons/hive/issues/22247)). When a
+maintainer releases a hold as reviewed-benign (removes the label after
+review, or approves the head from the dashboard), the sweep records the
+flagged path together with the normalized shape of its change (for example
+`package.json scripts-only` or `workflow non-permission hunks`), the head
+SHA and the releasing maintainer, next to the sentinel audit trail; the
+corpus opens with the two releases cited in #22233 and persists across
+restarts. Recording changes no alert decision. The Security tab groups the
+records into proposed refinements ("do not alert on `<shape>` under
+`<path>`") with their supporting releases; **Confirm** writes the pair to
+`sentinel.refinements` (the alert stops for exactly that path and shape;
+**Revert** removes the refinement, while the hunk-aware rule above still
+applies on its own), **Dismiss** remembers the decision for those
+releases. Behavior-class detections (credential paths, privilege
+escalation, secret exposure, remote code execution) are never recorded and
+never offered; nothing is refined without a maintainer's confirmation.
 
 The sentinel judges the PR's **current head** (hivecommons/hive#19262,
 `pkg/github/sentinel_head_scope.go`). Each new head is evaluated on its own

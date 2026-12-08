@@ -24,7 +24,7 @@ import (
 // event for label on the item, marking `[bot]` identities (which includes
 // the hive's own App login) as automation.
 func (c *Client) stickyRemovalActor(ctx context.Context, ref stageengine.Ref, label string) (stageengine.RemovalActor, error) {
-	if c == nil || c.client == nil {
+	if c == nil || c.client == nil || !ref.IsDefaultSource() {
 		return stageengine.RemovalActor{}, nil
 	}
 	opts := &gh.ListOptions{PerPage: 100}

@@ -39,6 +39,11 @@ const (
 	acmmCorrectionCaptureID = "acmm:correction-capture"
 )
 
+// acmmPerPRNotesExampleBranch is the branch name the per-PR notes example
+// path uses. It must stay a literal name: a <branch-name> placeholder trips
+// the issue-template guard in CreateIssue (#22269).
+const acmmPerPRNotesExampleBranch = "fix-login-timeout"
+
 // acmmPerPRNotesHowToFix is the how-to-fix text of the session and
 // correction criteria (hivecommons/hive#20678). Notes appended to one shared
 // file make every concurrent PR conflict on it, so the gap issue asks for one
@@ -351,7 +356,7 @@ func (s *Server) handleACMMCreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	title, body := acmmIssueContent(criterion)
+	title, body := acmmIssueContentFor(criterion, s.deps.Config, owner+"/"+req.Repo)
 
 	// Invocation-attribution trail: this issue is created by the hive on an
 	// operator's dashboard action — stamp the (config-gated) visible trailer
@@ -399,6 +404,10 @@ func (s *Server) handleACMMCreateIssue(w http.ResponseWriter, r *http.Request) {
 		Origin: config.OriginSourceDashboard, ConsolidateOpen: true,
 	})
 	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("ACMM gap issue create failed",
+				"repo", owner+"/"+req.Repo, "criterion", criterion.ID, "error", err)
+		}
 		http.Error(w, fmt.Sprintf("failed to create issue: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -506,17 +515,20 @@ func (s *Server) createACMMLinearIssue(ctx context.Context, w http.ResponseWrite
 // text (before the attribution trailer), so an operator switching trackers
 // sees the same issue either way.
 func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
+	return acmmIssueContentFor(criterion, nil, "")
+}
+
+// acmmIssueContentFor is acmmIssueContent for one repository of the hive
+// described by cfg: its hive-use line and "How to fix" say whether this hive
+// reads what the issue asks for in that repository (#22276). A nil cfg gives
+// the catalogue's static text.
+func acmmIssueContentFor(criterion *ACMMCriterion, cfg *config.Config, fullRepo string) (title, body string) {
 	levelName := acmmLevelNames[criterion.Level]
 	if levelName == "" {
 		levelName = "Unknown"
 	}
 
 	title = fmt.Sprintf("[ACMM L%d] Add %s", criterion.Level, criterion.Name)
-
-	var patternsStr strings.Builder
-	for _, p := range criterion.Patterns {
-		patternsStr.WriteString(fmt.Sprintf("- `%s`\n", p))
-	}
 
 	advance := fmt.Sprintf("Adding any one of these will satisfy this criterion and help the repository "+
 		"advance to ACMM Level %d (%s).", criterion.Level, levelName)
@@ -526,30 +538,48 @@ func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
 			"without them can still pass every level."
 	}
 
-	body = fmt.Sprintf("## ACMM Gap: %s\n\n"+
+	howToFix := acmmIssueHowToFix(criterion)
+	if criterion.ID == acmmCrossSessionKnowledgeID && !acmmKnowledgeIndexed(cfg, fullRepo) {
+		howToFix = "This hive will not read this repository's `docs/knowledge/`: it indexes that folder with no " +
+			"configuration only in its primary repository, and only while `knowledge.git_sources` is empty. " +
+			"For the hive to read it, an operator must add this repository as a `knowledge.git_sources` entry. " +
+			"Without that, the folder is notes for people and other tools only.\n\n" + howToFix
+	}
+	hiveUse, hiveUseNote := criterion.HiveUseFor(cfg, fullRepo)
+
+	// The summary, recommended file, "Do not change" list and check step
+	// give the contributor agent that picks the issue up something to
+	// choose by and a way to verify its change (#22275).
+	body = fmt.Sprintf("%s\n\n"+
+		"## ACMM Gap: %s\n\n"+
 		"**Level:** L%d %s\n"+
 		"**Category:** %s\n"+
 		"**Criterion ID:** `%s`\n"+
 		"%s\n\n"+
 		"### What's needed\n\n"+
-		"This repository is missing one of the following files or directories:\n\n"+
-		"%s\n"+
 		"%s\n\n"+
 		"### Why it matters\n\n"+
 		"%s\n\n"+
 		"### How to fix\n\n"+
+		"%s%s\n\n"+
+		"### Do not change\n\n"+
+		"%s\n\n"+
+		"### Check\n\n"+
 		"%s\n\n"+
 		"---\n"+
 		"*Opened by Hive ACMM Evaluation*",
+		acmmIssueSummaryLine(criterion),
 		criterion.Name,
 		criterion.Level, levelName,
 		criterion.Category,
 		criterion.ID,
-		acmmHiveUseIssueLine(criterion),
-		patternsStr.String(),
-		advance,
+		acmmHiveUseLine(hiveUse, hiveUseNote),
+		acmmIssueWhatsNeeded(criterion, advance),
 		acmmCriterionWhyItMatters(criterion.Level, criterion.Category),
-		acmmCriterionHowToFix(criterion),
+		howToFix,
+		acmmIssueHiveReadsNote(hiveUse),
+		acmmIssueDoNotChange(criterion),
+		acmmIssueCheckStep(criterion),
 	)
 	return title, body
 }
@@ -582,11 +612,15 @@ func acmmCriterionHowToFix(criterion *ACMMCriterion) string {
 			", and a `.acmm.yml` waiver at the repository root can declare that the work happens elsewhere " +
 			"(see Hive's `acmm-waivers.md` documentation; a waiver marks the row but does not advance a level)."
 	}
+	// The example file name is a concrete branch name, not a <branch-name>
+	// placeholder: CreateIssue refuses a body that still carries an
+	// angle-bracket template placeholder, so a placeholder here made these
+	// gap issues impossible to file (#22269).
 	switch criterion.ID {
 	case acmmSessionSummaryID, acmmSessionContinuityID:
-		return acmmPerPRNotesHowToFix(".claude/sessions/<branch-name>.md")
+		return acmmPerPRNotesHowToFix(".claude/sessions/" + acmmPerPRNotesExampleBranch + ".md")
 	case acmmCorrectionCaptureID:
-		return acmmPerPRNotesHowToFix(".claude/memory/corrections/<branch-name>.md")
+		return acmmPerPRNotesHowToFix(".claude/memory/corrections/" + acmmPerPRNotesExampleBranch + ".md")
 	}
 	return "Create one of the files listed above. The ACMM evaluation checks for file existence — " +
 		"the content can follow your project's conventions."
@@ -695,7 +729,7 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 				Repo:     repo,
 				Unscored: c.Unscored,
 			}
-			res.HiveUse, res.HiveUseNote = c.HiveUse()
+			res.HiveUse, res.HiveUseNote = c.HiveUseFor(s.deps.Config, owner+"/"+repo)
 			// A waiver is only consulted when detection failed, so a repo
 			// that later adds the real file stops depending on it silently
 			// and the declaration becomes a no-op rather than a lie.
@@ -789,7 +823,7 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 			Passed:   aggPassed[c.ID],
 			Unscored: c.Unscored,
 		}
-		row.HiveUse, row.HiveUseNote = c.HiveUse()
+		row.HiveUse, row.HiveUseNote = acmmAggregateHiveUse(c, s.deps.Config, owner, repos)
 		// Mark the aggregate waived only when no repo detected the real
 		// thing. One repo holding the file makes the fleet-wide claim true
 		// on its own, and a waiver elsewhere should not dilute that.
@@ -812,6 +846,21 @@ func (s *Server) evaluateAllRepos() ACMMEvaluation {
 	eval := s.scoreResults(aggResults)
 	eval.RepoResults = repoEvals
 	return eval
+}
+
+// acmmAggregateHiveUse is the fleet-wide hive-use marker: "used" when the
+// hive reads the criterion's files in any evaluated repository, otherwise
+// the first repository's marker (#22276).
+func acmmAggregateHiveUse(c ACMMCriterion, cfg *config.Config, owner string, repos []string) (ACMMHiveUse, string) {
+	if len(repos) == 0 {
+		return c.HiveUse()
+	}
+	for _, repo := range repos {
+		if use, note := c.HiveUseFor(cfg, owner+"/"+repo); use == ACMMHiveUseUsed {
+			return use, note
+		}
+	}
+	return c.HiveUseFor(cfg, owner+"/"+repos[0])
 }
 
 // prefetchDirectories fetches directory listings for parent dirs that

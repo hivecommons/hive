@@ -31,7 +31,8 @@ PR goes green, and marks escalation once the threshold is crossed. The default
 threshold is three distinct red SHAs. When escalation fires, Hive posts a comment
 headed "Fix loop escalated — human attention needed", includes failing checks
 and raw failure evidence when available, and applies the `needs-human` label so
-future fix dispatch skips the PR.
+future fix dispatch skips the PR. When an agent left a note on the escalated
+head, the comment quotes the latest one above the check annotations.
 
 ### Bound retries on an unchanged head
 
@@ -49,6 +50,15 @@ least the owner's slowest cadence, so six attempts cannot be spent inside one
 cadence window. The staleness clock starts when CI SETTLES — a head red on one
 check while others are still running is not yet stuck. The escalation comment
 quotes the number of kicks actually delivered.
+
+A head is also not re-engaged while the PR is parked at
+`stage/085-needs-decision` **and** an agent's own note on that head said it
+cannot be fixed without that decision (`Entry.DecisionBlockedSHA`,
+[#22265]). A person's reply that lifts the park clears the mark, and a new
+head never matches it, so dispatch resumes either way. A parked red PR with
+no such note is still repaired.
+
+[#22265]: https://github.com/hivecommons/hive/issues/22265
 
 ### Exclude independently confirmed shared failures
 
@@ -97,7 +107,9 @@ not agent authors: their red PRs are not fix loops to break.
 
 The fleet stops spending cycles on fix loops that are not converging and gives a
 human the evidence needed to unblock the PR. The ledger is deterministic and
-language-agnostic: it keys on CI state, head SHAs, and elapsed time rather than
-agent judgment. The trade-off is that some recoverable failures will require
+language-agnostic: it keys on CI state, head SHAs, and elapsed time; the one
+agent input is a fixer's note reporting a decision blocker on a 085-parked
+head, which only pauses re-dispatch on that head. The trade-off is that some
+recoverable failures will require
 manual label removal after the cap, and stale/failure detection depends on the
 quality of CI observations and excerpts available during enumeration.

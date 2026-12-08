@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -54,6 +55,12 @@ type SandboxJobConfig struct {
 	// ScheduleTimeoutS fails a kick whose pod stays Unschedulable this long
 	// (reason waiting_for_node, #18811). Zero uses DefaultSandboxScheduleTimeoutS.
 	ScheduleTimeoutS int `yaml:"schedule_timeout_s,omitempty" json:"schedule_timeout_s,omitempty"`
+	// StartGraceS fails a kick whose pod is SCHEDULED but has not started its
+	// sandbox or any container this long (reason job_never_started, #22253):
+	// a hung container-runtime sandbox or a hung volume mount used to burn the
+	// whole activeDeadlineSeconds. Zero uses DefaultSandboxJobStartGraceS;
+	// SandboxJobStartGraceEnv overrides an unset value.
+	StartGraceS int `yaml:"start_grace_s,omitempty" json:"start_grace_s,omitempty"`
 	// RelayImage is the image of the init container that copies hive's
 	// sandbox relays (hive-review) into the Job (#18512). Empty resolves the
 	// running hive image by digest from hive's own pod; "none" skips the
@@ -89,6 +96,27 @@ type SandboxJobConfig struct {
 // SandboxJobRuntimeClassEnv, when set to a non-empty value, overrides
 // job.runtime_class_name for every sandbox Job.
 const SandboxJobRuntimeClassEnv = "HIVE_SANDBOX_JOB_RUNTIME_CLASS_NAME"
+
+// SandboxJobStartGraceEnv overrides an unset job.start_grace_s (whole seconds)
+// for every sandbox Job (hivecommons/hive#22253). An explicit config value,
+// global or per agent, always wins.
+const SandboxJobStartGraceEnv = "HIVE_SANDBOX_JOB_START_GRACE_S"
+
+// EffectiveStartGraceS is StartGraceS when positive, else
+// SandboxJobStartGraceEnv when getenv returns a positive integer, else
+// DefaultSandboxJobStartGraceS. A malformed or non-positive override is
+// ignored rather than failing every kick.
+func (j SandboxJobConfig) EffectiveStartGraceS(getenv func(string) string) int {
+	if j.StartGraceS > 0 {
+		return j.StartGraceS
+	}
+	if getenv != nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(getenv(SandboxJobStartGraceEnv))); err == nil && v > 0 {
+			return v
+		}
+	}
+	return DefaultSandboxJobStartGraceS
+}
 
 // runtimeClassName is a Kubernetes object name (a DNS-1123 subdomain).
 var runtimeClassName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
@@ -208,6 +236,9 @@ func (a *AgentConfig) SandboxJob(global AgentSandboxConfig) SandboxJobConfig {
 	}
 	if out.ScheduleTimeoutS == 0 {
 		out.ScheduleTimeoutS = g.ScheduleTimeoutS
+	}
+	if out.StartGraceS == 0 {
+		out.StartGraceS = g.StartGraceS
 	}
 	return inheritPullSecrets(out, g)
 }

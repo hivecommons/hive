@@ -192,6 +192,7 @@ type Client struct {
 	humanMergePaths           map[string][]string    // auto_merge.human_merge_paths; see SetHumanMergePaths
 	humanMergePinOnly         map[string]PinOnlySpec // guarded by mergePolicyMu
 	sentinelHeads             sentinelHeadsSeen      // head SHAs the sentinel sweep already evaluated
+	sentinelReleases          sentinelReleaseStore   // maintainer releases recorded for the Security tab's refinement proposals
 	autoMergeMinHeadAge       time.Duration
 	mergeAlertMu              sync.Mutex
 	mergeAlertSink            MergeFailureAlertSink
@@ -553,6 +554,9 @@ type Client struct {
 	// falls back to the original quarantine behavior. Set by
 	// SetMergeReEngageHook.
 	mergeReEngage MergeReEngageFunc
+	// agentNote receives every agent comment the issue-request relay posted
+	// (see SetAgentNoteHook). nil is a no-op.
+	agentNote AgentNoteFunc
 	// mergePolicyGate is the merge-request relay's lane-policy gate (see
 	// MergeRequestPolicyGate). nil installs no gate: the relay then applies
 	// only its own authz, label and CI checks, as before the gate existed.
@@ -5695,14 +5699,16 @@ func ActionablePriorityOrder() []string {
 	return append([]string(nil), actionablePriorityOrder.labels...)
 }
 
-// ActionableIssuePriorityLabel returns the priority_order label that ranks
-// issue inside tier 0, or "" when the issue is not in tier 0 or carries none
-// of them. Kick lines show it so operators can see why an issue came first.
+// ActionableIssuePriorityLabel returns the label that ranks issue inside
+// tier 0, or "" when the issue is not in tier 0 or carries none of them.
+// Kick lines show it so operators can see why an issue came first. With
+// governor.labels.priority set (#22215) the label comes from the mapping;
+// otherwise it is the legacy priority_order label.
 func ActionableIssuePriorityLabel(issue Issue) string {
-	if actionableIssueRankTier(issue, makeLabelSet(ActionablePriorityLabels())) != 0 {
+	if actionableIssueRankTier(issue, effectivePriorityLabels()) != 0 {
 		return ""
 	}
-	order := ActionablePriorityOrder()
+	order := effectivePriorityOrder()
 	if rank := actionableIssuePriorityRank(issue, order); rank < len(order) {
 		return order[rank]
 	}
@@ -5724,11 +5730,12 @@ func actionableIssuePriorityRank(issue Issue, order []string) int {
 // RankActionableIssues orders the actionable issue snapshot for kick
 // presentation only: human-filed work first, hive-filed work with cheap human
 // acknowledgement next, and the remaining hive-filed backlog last. Inside
-// tier 0 issues are ordered by governor.labels.priority_order (#21461).
+// tier 0 issues are ordered by governor.labels.priority_order (#21461) or,
+// when governor.labels.priority is set, by mapped priority (#22215).
 // Counts are unchanged; oldest-first order is preserved otherwise.
 func RankActionableIssues(issues []Issue) {
-	priorityLabels := makeLabelSet(ActionablePriorityLabels())
-	order := ActionablePriorityOrder()
+	priorityLabels := effectivePriorityLabels()
+	order := effectivePriorityOrder()
 	sort.SliceStable(issues, func(i, j int) bool {
 		leftTier := actionableIssueRankTier(issues[i], priorityLabels)
 		rightTier := actionableIssueRankTier(issues[j], priorityLabels)

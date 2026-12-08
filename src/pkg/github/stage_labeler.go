@@ -76,6 +76,14 @@ func (s *stageLabeler) observedAt(number int) string {
 	return s.observed[number]
 }
 
+// Suppressed implements suppressedLabeler (stage_writer.go): the write-back
+// gate refused a write during the Enforce this labeler just served.
+func (s *stageLabeler) Suppressed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.suppressed
+}
+
 func (s *stageLabeler) AddLabels(ctx context.Context, owner, repo string, number int, labels []string) error {
 	if !s.writeAllowed(owner, repo, number, "add "+strings.Join(labels, ", ")) {
 		return nil

@@ -147,6 +147,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+forkSweepFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if sentinelListingTransportDrop(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"sentinel listing transport drop", r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	class := fleetreport.ClassUnclassifiedRepeated
 	key := Key(r.Message)
 	if key == "" {
@@ -536,13 +540,22 @@ func trajectoryReviewTimeout(r slog.Record) bool {
 // Keep the two strings in sync.
 const prGateStatusPostFailedMessage = "pr-gate: status post failed"
 
-// prGateStatusPostTimeout reports whether r is that WARN caused by the GitHub
-// status write timing out. A failed post is not recorded as sent, so the next
-// gate pass writes the same verdict again; a slow GitHub API is transient, not
-// a hive defect (hivecommons/hive#22098). The WARN stays in local logs; other
-// post failures (422 on a stale head, 5xx bodies, auth) stay reportable.
+// prGateCanaryWriteFailedMessage is the WARN the fork-head canary logs for the
+// same failed write (src/pkg/github/pr_gate_canary.go). Keep the two strings
+// in sync.
+const prGateCanaryWriteFailedMessage = "pr-gate: canary: a gate status write failed"
+
+// prGateStatusPostTimeout reports whether r is one of those WARNs caused by
+// the GitHub status write timing out. A failed post is not recorded as sent,
+// so the next gate pass writes the same verdict again; a slow GitHub API is
+// transient, not a hive defect (hivecommons/hive#22098, #22160). The WARN
+// stays in local logs; other post failures (422 on a stale head, 5xx bodies,
+// auth) stay reportable.
 func prGateStatusPostTimeout(r slog.Record) bool {
-	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != prGateStatusPostFailedMessage {
+	if r.Level != slog.LevelWarn {
+		return false
+	}
+	if msg := strings.TrimSpace(r.Message); msg != prGateStatusPostFailedMessage && msg != prGateCanaryWriteFailedMessage {
 		return false
 	}
 	timedOut := false
@@ -860,6 +873,30 @@ func checkRunsTransportDrop(r slog.Record) bool {
 			e := a.Value.String()
 			match = strings.Contains(e, "/check-runs") &&
 				(strings.HasSuffix(e, ": unexpected EOF") || strings.HasSuffix(e, ": EOF") || strings.HasSuffix(e, ": connection reset by peer"))
+			return false
+		}
+		return true
+	})
+	return match
+}
+
+// sentinelListingTransportDrop reports whether r is a sentinel "PR skipped"
+// record whose detail is the per-repo open-PR listing failing because the
+// connection to GitHub dropped mid-response (unexpected EOF, connection
+// reset). The sweep moves on to the next repository and lists this one again
+// next pass, so the blip is a transient GitHub fetch, not an unclassified
+// runtime error (hivecommons/hive#22125). Other skips stay reportable.
+func sentinelListingTransportDrop(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "sentinel sweep: PR skipped" {
+		return false
+	}
+	match := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "detail" {
+			d := a.Value.String()
+			match = strings.Contains(d, "listing open PRs for supersession sweep in ") &&
+				strings.Contains(d, `"https://api.github.com/repos/`) &&
+				(strings.HasSuffix(d, ": unexpected EOF") || strings.HasSuffix(d, ": EOF") || strings.HasSuffix(d, ": connection reset by peer"))
 			return false
 		}
 		return true

@@ -40,6 +40,27 @@ func ReporterConfirmationCloseGateReason(issue *gh.Issue) string {
 	return humanFiledBugReason(issue, false)
 }
 
+// ReporterConfirmationCloseGateReasonFor is the reporter-confirmation close
+// gate for an issue read from another forge (the forge request relay,
+// hivecommons/hive#22074): the same human-filed-bug detection and the same
+// opt-in markers as ReporterConfirmationCloseGateReason, over the neutral
+// fields a forge adapter reports. authorIsHive stands in for GitHub's "the
+// author is a Bot" signal: an issue the hive's own account filed is not a
+// human report, whatever the forge calls the account. reporterConfirmationOn
+// is the operator switch (issues.reporter_confirmation).
+func ReporterConfirmationCloseGateReasonFor(labels []string, body, author string, authorIsHive, reporterConfirmationOn bool) string {
+	issue := &gh.Issue{Body: gh.Ptr(body), Labels: make([]*gh.Label, 0, len(labels)), User: &gh.User{Login: gh.Ptr(strings.TrimSpace(author))}}
+	if authorIsHive {
+		// The GitHub detector reads User.Type == "Bot"; a forge reports no
+		// account type, so the hive-identity answer is mapped onto it.
+		issue.User.Type = gh.Ptr("Bot")
+	}
+	for _, l := range labels {
+		issue.Labels = append(issue.Labels, &gh.Label{Name: gh.Ptr(l)})
+	}
+	return humanFiledBugReason(issue, reporterConfirmationOn)
+}
+
 func (c *Client) reporterConfirmationCloseGateReason(issue *gh.Issue) string {
 	return humanFiledBugReason(issue, c.reporterConfirmationGateDefaultEnabled())
 }
@@ -153,6 +174,27 @@ func (c *Client) closeIssue(ctx context.Context, repo string, number int, opts I
 // has already posted. It is the literal opening of the request body, so the
 // two cannot drift apart without this file changing.
 const reporterConfirmationRequestMarker = "Reporter-confirmation gate:"
+
+// ReporterConfirmationRequestMarker is the marker that identifies a
+// confirmation request the hive already posted, for the relays outside this
+// package (the forge request relay, hivecommons/hive#22074) that check the
+// item's comments before asking again.
+func ReporterConfirmationRequestMarker() string {
+	return reporterConfirmationRequestMarker
+}
+
+// ReporterConfirmationRequestCommentFor renders the ask-once confirmation
+// request for an issue read from another forge, with the same text the
+// GitHub close path posts.
+func ReporterConfirmationRequestCommentFor(reporter string) string {
+	return reporterConfirmationRequestComment(&gh.Issue{User: &gh.User{Login: gh.Ptr(strings.TrimSpace(reporter))}})
+}
+
+// NeedsReporterConfirmationLabel is the label the close path parks a gated
+// issue on while the reporter's confirmation is outstanding.
+func NeedsReporterConfirmationLabel() string {
+	return issueNeedsReporterConfirmationLabel
+}
 
 func (c *Client) applyReporterConfirmationLabels(ctx context.Context, owner, repo string, number int, issue *gh.Issue) error {
 	if err := c.EnsureIssueLabel(ctx, owner+"/"+repo, issueNeedsReporterConfirmationLabel, "", ""); err != nil {

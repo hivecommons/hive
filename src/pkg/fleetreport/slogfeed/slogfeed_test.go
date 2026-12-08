@@ -699,6 +699,13 @@ func TestFeedLogFedPath(t *testing.T) {
 			wantKey:   fleetreport.NormalizeMessage("tmux has-session failed for session 42"),
 		},
 		{
+			name:      "open-PR guard listing failure observes under its class",
+			level:     slog.LevelWarn,
+			message:   "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone",
+			wantClass: fleetreport.ClassOpenPRGuardListingFailed,
+			wantKey:   fleetreport.NormalizeMessage("open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"),
+		},
+		{
 			name:      "feedback issue refresh failure observes under its class",
 			level:     slog.LevelWarn,
 			message:   "feedback: issue refresh failed",
@@ -1483,6 +1490,34 @@ func TestSentinelAlertLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #22125: the connection to GitHub dropping while the sentinel lists one
+// repository's open PRs is a transient GitHub fetch; other skips still report.
+func TestSentinelListingTransportDropFeedClass(t *testing.T) {
+	const msg = "sentinel sweep: PR skipped"
+	const eof = `runner-images: list PRs: listing open PRs for supersession sweep in example-org/runner-images: Get "https://api.github.com/repos/example-org/runner-images/pulls?per_page=100&state=open": unexpected EOF`
+	for _, tc := range []struct {
+		name, msg, detail, class string
+	}{
+		{"unexpected eof", msg, eof, fleetreport.ClassGitHubFetchTransient},
+		{"connection reset", msg, strings.Replace(eof, "unexpected EOF", "read tcp 10.0.0.2:5555->140.82.112.6:443: read: connection reset by peer", 1), fleetreport.ClassGitHubFetchTransient},
+		{"other message", "other failure", eof, fleetreport.ClassUnclassifiedRepeated},
+		{"other host", msg, strings.ReplaceAll(eof, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated},
+		{"other error", msg, strings.Replace(eof, "unexpected EOF", "permission denied", 1), fleetreport.ClassUnclassifiedRepeated},
+		{"other skip", msg, "o/r#1: unexpected EOF", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			logger.Warn(tc.msg, "detail", tc.detail)
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), tc.msg) || !strings.Contains((*seen)[0].diagnostics, tc.detail) {
+				t.Fatalf("lost detail: log=%s observation=%+v", out.String(), (*seen)[0])
+			}
+		})
+	}
+}
+
 func TestSentinelPacingSkipLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const detail = `website: list PRs: listing open PRs for supersession sweep in projectbluefin/website: Get "https://api.github.com/repos/projectbluefin/website/pulls?per_page=100&state=open": github pacing: slot would miss request deadline: context deadline exceeded`
@@ -1996,6 +2031,28 @@ func TestPRGateStatusPostTimeoutStaysInLog(t *testing.T) {
 		"error", "POST https://api.github.com/repos/o/r/statuses/abc: 422 No commit found for SHA: abc []")
 	if len(*seen) != 1 {
 		t.Fatalf("non-timeout pr-gate status post failure must stay reportable, observed %+v", *seen)
+	}
+}
+
+// #22160: the fork-head canary logs the same timed-out gate write; it is
+// retried on the next gate pass like the gate's own WARN.
+func TestPRGateCanaryWriteTimeoutStaysInLog(t *testing.T) {
+	const msg = "pr-gate: canary: a gate status write failed"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "origin", "same-repo", "repo", "o/r", "number", 1, "head", "d7bb00216941e510765914e924f2979f07db38a1",
+			"context", "verify PR contents", "error", errors.New("context deadline exceeded"))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("pr-gate canary write timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "origin", "fork", "repo", "o/r", "number", 1, "head", "abc", "context", "verify PR contents",
+		"error", "POST https://api.github.com/repos/o/r/statuses/abc: 422 No commit found for SHA: abc []")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout pr-gate canary write failure must stay reportable, observed %+v", *seen)
 	}
 }
 

@@ -2746,7 +2746,7 @@
       /* The decision popover's "More ⋯" (and its sibling verbs) is a sheet
          on a phone, hosted outside the section: tap-sized and 8px apart. */
       .ham-decision-acts { gap: var(--sp-4); }
-      .ham-decision-act { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); padding-inline: var(--sp-4); font-size: var(--fs-sm); }
+      .ham-decision-act { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-touch); white-space: normal; overflow-wrap: anywhere; }
       #activity-monitor-section .ham-sel, #activity-monitor-section .ham-kebab { width: var(--tap-target); height: var(--tap-target); min-width: var(--tap-target); min-height: var(--tap-target); font-size: var(--tap-glyph); opacity: 1; }
       .ham-menu.ham-menu-sheet { position: static; min-width: 0; max-width: none; padding: 0; border: 0; box-shadow: none; background: transparent; font-size: var(--fs-touch); }
       .ham-menu-sheet .ham-menu-head { display: none; }
@@ -3588,6 +3588,9 @@
     .repo-issue-pill:hover { background: color-mix(in srgb, var(--pill-c) 24%, transparent); text-decoration: none; }
     .repo-issue-pill .pill-num { flex: 0 0 auto; font-weight: 700; white-space: nowrap; }
     .repo-issue-pill .pill-title { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    /* Resolved label priority (hivecommons/hive#22215): urgent through low,
+       computed from governor.labels.priority on the issue band. */
+    .pill-priority { flex: 0 0 auto; margin-left: var(--sp-1); padding: 0 var(--sp-2); border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--amber); font-size: var(--fs-2xs); font-weight: 800; text-transform: uppercase; white-space: nowrap; line-height: 1.4; }
     /* Plan/design/link and Hold/Release remain in the shared action cluster. */
     .repo-issue-pill-wrap .repo-issue-pill:not(.repo-pill-status) { min-width: 0; overflow: hidden; }
     .repo-issue-plan { --pill-c: var(--purple); flex: 0 0 auto; border: 1px solid color-mix(in srgb, var(--pill-c) 40%, transparent); background: color-mix(in srgb, var(--pill-c) 12%, transparent); color: var(--pill-c); font-size: 0.7rem; font-weight: 600; line-height: 1; padding: 3px 6px; border-radius: var(--r-pill); cursor: pointer; white-space: nowrap; opacity: 0.75; transition: opacity 0.15s, background 0.15s; }
@@ -8201,6 +8204,81 @@
       #feedback-bug-btn,
       #oc-settings-btn {
         display: none;
+      }
+    }
+
+    /* Touch devices: ensure all popup/modal close controls meet the 44×44 CSS px
+       minimum touch target (WCAG 2.5.5 / Apple HIG). The visual glyph stays
+       small; the tappable area is enlarged via a pseudo-element for absolutely
+       positioned close buttons, and via min-size for flex-contained ones.
+       This applies only on coarse-pointer (touch) devices so desktop is unchanged. */
+    @media (pointer: coarse) {
+      /* .config-close — dialog header ✕ in config, ACMM, welcome, overview, stage tracker */
+      .config-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+
+      /* .hive-chat-close — chat panel ✕ */
+      .hive-chat-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+
+      /* .modal-sheet-close — mobile sheet dialog ✕ (added by hiveModalSheetDecorate).
+         Already sized to --modal-sheet-close-size (44px) but ensure hit area. */
+      .modal-sheet-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+      }
+
+      /* .toast-close — error toast dismiss ✕ (added by makeToastSticky).
+         Absolutely positioned; expand hit area with ::before without moving glyph. */
+      .toast-close {
+        position: relative;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .toast-close::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--sp-2));
+        border-radius: var(--radius);
+      }
+
+      /* .merge-banner-close — merge notification banner dismiss ✕ (added by tracker-merged.js).
+         Absolutely positioned in the banner grid; expand hit area with ::before. */
+      .merge-banner-close {
+        position: relative;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+      }
+      .merge-banner-close::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--sp-2));
+        border-radius: var(--r);
       }
     }
 
@@ -38957,6 +39035,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (issue && issue.title) parts.push(issue.title);
       if (issue && issue.author) parts.push('@' + issue.author);
       parts.push('band: ' + issueBandLabel(info.band));
+      if (info.label_priority) parts.push('priority: ' + info.label_priority);
       if (labels) parts.push('labels: ' + labels);
       if (assignees) parts.push('assignees: ' + assignees);
       if (issue && issue.created_at) parts.push('created: ' + issue.created_at);
@@ -39825,7 +39904,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const issueUrl = i.url || (repoUrl + cardForge.issuesPath + '/' + i.number);
           const rowKinds = repoIssueFilterKinds(i, info, isHeldIssue);
           const statusKind = isHeldIssue ? 'issue:held' : ('issue:' + info.band);
-          return `<span class="repo-issue-pill-wrap repo-pill-row${repoPillFilterHiddenClass(rowKinds, pillFilter)}"${repoPillKindAttr(rowKinds)}><button type="button" class="repo-pill-status repo-issue-pill${bandClass}${heldClass}${staleClass} repo-pill-filter-toggle" title="${esc(statusTip)}"${repoPillFilterAttrs(statusKind)}>${esc(isHeldIssue ? 'held' : issueBandShortLabel(info.band))}</button><a class="repo-issue-pill repo-pill-main${bandClass}${heldClass}${staleClass}" href="${esc(issueUrl)}" target="_blank" rel="noopener" title="${esc(issueTip(i, info) + (isHeldIssue ? ' — ' + heldTip : ''))}"><span class="pill-num">#${i.number}</span><span class="pill-title">${esc(title)}</span>${issueSignalHTML(info)}</a>${repoPillActionCluster([prBadge, planBtn, designBtn, holdBtn])}</span>`;
+          // Resolved label priority (#22215): shown on the pill and in the
+          // tooltip so "what gets picked first" is visible without the kick.
+          const priorityChip = info.label_priority ? `<span class="pill-priority" title="priority: ${esc(info.label_priority)} (label mapping)">${esc(info.label_priority)}</span>` : '';
+          return `<span class="repo-issue-pill-wrap repo-pill-row${repoPillFilterHiddenClass(rowKinds, pillFilter)}"${repoPillKindAttr(rowKinds)}><button type="button" class="repo-pill-status repo-issue-pill${bandClass}${heldClass}${staleClass} repo-pill-filter-toggle" title="${esc(statusTip)}"${repoPillFilterAttrs(statusKind)}>${esc(isHeldIssue ? 'held' : issueBandShortLabel(info.band))}</button><a class="repo-issue-pill repo-pill-main${bandClass}${heldClass}${staleClass}" href="${esc(issueUrl)}" target="_blank" rel="noopener" title="${esc(issueTip(i, info) + (isHeldIssue ? ' — ' + heldTip : ''))}"><span class="pill-num">#${i.number}</span><span class="pill-title">${esc(title)}</span>${priorityChip}${issueSignalHTML(info)}</a>${repoPillActionCluster([prBadge, planBtn, designBtn, holdBtn])}</span>`;
         };
         const issuePills = repoIssueGroups.issueGroups.map(g => {
           const items = g.issues.map(entry => renderIssuePill(entry.issue, entry.info)).join('');
@@ -75293,6 +75375,100 @@ function burnAreaChart() {
         </div>`;
     }
 
+    // Label-to-priority mapping (hivecommons/hive#22215):
+    // governor.labels.priority decides which labels admit a human-filed
+    // issue to tier 0 and how they rank inside it. State lives in
+    // _configState.data.labelPriority (null = absent: the legacy seeding
+    // from HIVE_ACTIONABLE_PRIORITY_LABELS and priority_order) and every
+    // edit re-stages the WHOLE array under dirty.labels.label_priority,
+    // because the server replaces the list when the key is present.
+    const LABEL_PRIORITY_SCALE = ['urgent', 'high', 'medium', 'low', 'none'];
+
+    function labelPriorityDefaults() {
+      return ((_configState.data || {}).labelPriorityDefaults || []).map(e => ({ label: e.label || '', priority: e.priority || 'none' }));
+    }
+
+    function labelPriorityConfigured() {
+      return Array.isArray((_configState.data || {}).labelPriority);
+    }
+
+    function labelPriorityState() {
+      const dirty = ((_configState.dirty.labels || {}).label_priority);
+      if (dirty !== undefined) return Array.isArray(dirty) ? dirty : [];
+      if (labelPriorityConfigured()) {
+        return _configState.data.labelPriority.map(e => ({ label: e.label || '', priority: e.priority || 'none' }));
+      }
+      // Absent: show the default mapping the effective ranking is seeded
+      // with, so the operator sees the real rows without saving anything.
+      return labelPriorityDefaults();
+    }
+
+    function stageLabelPriority(entries) {
+      if (!_configState.data) _configState.data = {};
+      _configState.data.labelPriority = entries;
+      markDirty('labels', 'label_priority', entries);
+    }
+
+    function labelPriorityEdit(idx, field, value) {
+      const entries = labelPriorityState().map(e => Object.assign({}, e));
+      if (!entries[idx]) return;
+      entries[idx][field] = field === 'priority' ? String(value || 'none').toLowerCase() : String(value || '').trim();
+      stageLabelPriority(entries);
+    }
+
+    function labelPriorityAdd() {
+      stageLabelPriority(labelPriorityState().concat([{ label: '', priority: 'none' }]));
+      renderConfigTab(_configState.tab);
+    }
+
+    function labelPriorityRemove(idx) {
+      stageLabelPriority(labelPriorityState().filter((_, i) => i !== idx));
+      renderConfigTab(_configState.tab);
+    }
+
+    function labelPriorityRestoreDefaults() {
+      stageLabelPriority(labelPriorityDefaults());
+      renderConfigTab(_configState.tab);
+    }
+
+    // govLabelPriorityErrors validates the staged table before save, the
+    // same rules the server enforces: non-empty unique labels, the five
+    // scale names, and never `hold` (a hold is hands-off, not a ranking).
+    function govLabelPriorityErrors() {
+      const seen = new Set();
+      for (const e of labelPriorityState()) {
+        const label = String(e.label || '').trim();
+        if (!label) return 'Every label priority row needs a label name.';
+        if (label.toLowerCase() === 'hold') return '"hold" is never a priority label: a hold is hands-off.';
+        if (seen.has(label.toLowerCase())) return `Label "${label}" appears more than once in the label priorities.`;
+        seen.add(label.toLowerCase());
+        if (!LABEL_PRIORITY_SCALE.includes(String(e.priority || '').toLowerCase())) {
+          return `Priority for "${label}" must be one of ${LABEL_PRIORITY_SCALE.join(', ')}.`;
+        }
+      }
+      return null;
+    }
+
+    function renderLabelPriorityTable() {
+      const entries = labelPriorityState();
+      const staged = ((_configState.dirty.labels || {}).label_priority) !== undefined;
+      const options = (selected) => LABEL_PRIORITY_SCALE.map(p =>
+        `<option value="${p}" ${String(selected || 'none') === p ? 'selected' : ''}>${p === 'none' ? 'none (tier 0, unranked)' : p}</option>`).join('');
+      const rows = entries.map((e, i) => `<tr>
+          <td><input type="text" value="${esc(e.label || '')}" placeholder="label name" title="GitHub label name" data-change-action="labelPriorityEdit" data-arg0="${i}" data-arg1="label" data-arg-types="j,s,w"></td>
+          <td><select title="Resolved priority" data-change-action="labelPriorityEdit" data-arg0="${i}" data-arg1="priority" data-arg-types="j,s,v">${options(e.priority)}</select></td>
+          <td><button class="remove-item" data-action="labelPriorityRemove" data-arg0="${i}" data-arg-types="j" title="Remove this mapping row">✕</button></td>
+        </tr>`).join('');
+      return `<div class="config-table-wrap mb-2">
+          <table class="config-table"><thead><tr><th>Label ${yamlHint('governor.labels.priority[].label')}</th><th>Priority ${yamlHint('governor.labels.priority[].priority')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+        </div>
+        <div class="config-list-add mb-2">
+          <button class="hv-btn btn-primary" data-action="labelPriorityAdd" title="Add a mapping row">+ Add label</button>
+          <button class="hv-btn" data-action="labelPriorityRestoreDefaults" title="Replace the table with the default mapping">Restore defaults</button>
+        </div>
+        ${staged || labelPriorityConfigured() ? '<div class="fs-xs text-muted mb-4">An empty list turns the tier-0 ranking off (membership keeps its legacy source). Applies without restart.</div>' : '<div class="fs-xs text-muted mb-4">Not set in hive.yaml: the table shows the default mapping (seeded from the legacy surfaces below); the first edit writes it explicitly. Applies without restart.</div>'}`;
+    }
+
     function renderGovLabels(labels, holdLabels, requireLabels) {
       const permanentLabels = (holdLabels || []).concat(['do-not-merge']);
       const staticList = permanentLabels.map(l =>
@@ -75383,6 +75559,9 @@ function burnAreaChart() {
             <button class="hv-btn btn-primary" data-action="addListItem" data-arg0="labels" data-arg1="require" data-arg2="cfg-require-label-input" title="Add this label to the required (allow) list">+ Add</button>
           </div>
         </div>
+        <h4 class="mt-6 mb-3">Label priorities</h4>
+        <p class="fs-sm text-muted mb-2">Maps GitHub labels to the normalised priority scale shared with Jira and Projects ${yamlHint('governor.labels.priority')} ${settingHelpMark('settings', 'labels', 'Label priorities', `Which labels admit a human-filed issue to the front of the kick list (tier 0) and how they rank inside it. urgent ranks first, then high, medium, low; rows with the same priority keep their table order; everything else inside tier 0 is oldest first. none keeps a label in tier 0 without ranking it. Replaces the legacy governor.labels.priority_order[] key and the HIVE_ACTIONABLE_PRIORITY_LABELS env var (both still honoured when this key is absent; a conflict logs a boot warning). Beads filed for issues with a mapped label get the mapped priority deterministically.`)}</p>
+        ${renderLabelPriorityTable()}
         <h4 class="mt-6 mb-3">Auto-merge queue label</h4>
         <div class="config-field">
           <label for="cfg-automerge-label">Queue label ${yamlHint('governor.labels.automerge')} ${settingHelpMark('settings', 'labels', 'Auto-merge queue label', `The label a merger or owner queue action applies to a PR to queue it for auto-merge. Configurable because the label lives in the managed repository, where a convention may already exist (Prow-style projects use lgtm). Empty uses the default.`)}</label>
@@ -83031,6 +83210,19 @@ function burnAreaChart() {
           <div id="sentinel-findings-host"><div class="qa-note">Loading…</div></div>
         </div>`;
 
+      /* Release feedback (#22246, #22247): when a maintainer releases a
+         sentinel hold as reviewed-benign, Hive records the flagged path and
+         the normalized shape of its change; the panel below proposes "do
+         not alert on <shape> under <path>" for a maintainer to confirm
+         (written to sentinel.refinements and revertable here) or dismiss.
+         Loaded asynchronously, like the findings table above. */
+      setTimeout(loadSentinelRefinements, 0);
+      const releaseFeedback = `
+        <div class="qa-schedule" id="sentinel-refinements">
+          <div class="qa-schedule-label">Rule refinements from released holds ${settingHelpMark('settings', 'features', 'Rule refinements from released holds', `When a maintainer releases a sentinel hold as reviewed-benign, Hive records the flagged path and the shape of its change. Pairs with at least one supporting release are proposed here; Confirm writes the refinement to <code>sentinel.refinements</code> so sensitive_path stops alerting on that exact path and shape (behavior rules are never refined), Revert removes the refinement (the hunk-aware rule still applies on its own), and Dismiss remembers the decision for those releases. Nothing is refined without a confirmation.`)}</div>
+          <div id="sentinel-refinements-host"><div class="qa-note">Loading…</div></div>
+        </div>`;
+
       return `
         ${securityModelDatalistHtml()}${agentList}
         <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px">Security posture and access controls saved through the dashboard overlay.</p>
@@ -83039,7 +83231,7 @@ function burnAreaChart() {
         ${renderSecuritySection('Access', renderGovAccess())}
         ${renderSecuritySection('Input Defense', inputDefense)}
         ${renderSecuritySection('Merge Gates', mergeGates)}
-        ${renderSecuritySection('Suspicious Activity', suspicious + suspiciousFindings)}
+        ${renderSecuritySection('Suspicious Activity', suspicious + suspiciousFindings + releaseFeedback)}
         ${renderSecuritySection('Isolation', isolation)}
         ${renderSecuritySection('Write Surface', writeSurface)}
         ${renderSecuritySection('Prompt sources', promptSources)}
@@ -83954,6 +84146,10 @@ function burnAreaChart() {
           <div class="config-toggle" style="margin-top:10px">
             <div class="config-toggle-switch ${f.planMatchEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="planMatchEnabled"></div>
             <span class="config-toggle-label">Match PRs against their approved plan (plan_match) ${settingHelpMark('review-swarm', 'configuration', 'Match PRs against their approved plan (plan_match)', `OFF by default. Adds the built-in plan_match perspective, which reads the approved plan wave named by a PR&apos;s Hive-Run / Hive-Plan trailers and reports scope creep (changes no planned item covers) and planned items the diff leaves out. A high-severity scope finding holds the PR for a human like any other blocking finding. PRs without a run trailer get a not-applicable verdict that neither raises nor lowers their confidence score. Needs run trailers on implementation PRs and plans in this hive&apos;s bead stores; otherwise it costs a perspective for nothing.`)}</span>
+          </div>
+          <div class="config-toggle mt-4">
+            <div class="config-toggle-switch ${f.finalReviewEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="finalReviewEnabled"></div>
+            <span class="config-toggle-label">Final review before merge (final_review) ${yamlHint('review.final_review.enabled')} ${settingHelpMark('review-swarm', 'final-review-before-merge', 'Final review before merge (final_review)', `OFF by default. Adds the built-in final_review perspective. It is not dispatched until every other perspective has approved the PR&apos;s current head, so it runs at most once per head and never on its own schedule. With review.require_approval on, a PR is not merge-eligible until final_review approves too. Changes it requests go to the fixer; the fixed head is reviewed by the regular perspectives first, then by final_review again. Pin its model and reasoning effort with review.final_review.backend, model and effort in hive.yaml. Cannot be combined with max_perspectives_per_pr or review_heads.`)}</span>
           </div>
           <div id="rv-perspectives" style="margin-top:10px">
             <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-0) var(--sp-0) var(--sp-2)">Which questions the reviewer asks of every PR, and what each one looks for. Edit the text to tell this hive&apos;s reviewer what matters in <em>your</em> repos &mdash; e.g. name the conventions doc for <code>style</code>. Blank means the built-in. Unchecking a perspective stops it running and stops its verdicts being accepted.</p>
@@ -86009,6 +86205,84 @@ function burnAreaChart() {
         host.innerHTML = `<div class="qa-note">${esc(String(data.total || 0))} finding(s), ${esc(String(data.suppressed || 0))} kept off GitHub by write-back containment.</div><table class="qa-table"><thead><tr><th>When</th><th>PR</th><th>Author</th><th>Rules</th><th>Outcome</th></tr></thead><tbody>${rows}</tbody></table>`;
       } catch (e) {
         host.innerHTML = '<div class="qa-note warn">Sentinel findings unavailable: ' + esc(e.message) + '</div>';
+      }
+    }
+
+    // renderSentinelRefinementsPanel renders the Security tab's proposed
+    // sentinel rule refinements from recorded maintainer releases
+    // (hivecommons/hive#22246, #22247): each (path, shape) pair with the
+    // releases that support it, Confirm and Dismiss actions, and the
+    // confirmed refinements with Revert. Every API value (paths, shapes,
+    // logins, repo names, dates) goes through esc(); button arguments ride
+    // in data-* attributes, so nothing user-controlled reaches inline
+    // script.
+    function renderSentinelRefinementsPanel(data) {
+      data = data || {};
+      const proposals = data.proposals || [];
+      const confirmed = data.confirmed || [];
+      const releaseLine = (rel) =>
+        esc(rel.repo || '') + '#' + esc(String(rel.number || '')) +
+        (rel.released_by ? ' by @' + esc(rel.released_by) : '') +
+        (rel.at ? ' (' + esc(formatDashboardDateTime(rel.at)) + ')' : '');
+      const proposalRows = proposals.map(p => `
+          <tr>
+            <td>Do not alert on <code>${esc(p.shape)}</code> under <code>${esc(p.path)}</code></td>
+            <td>${(p.releases || []).map(releaseLine).join('<br>')}</td>
+            <td>
+              <button type="button" class="hv-btn btn-secondary btn-sm" data-action="sentinelRefinementAction" data-arg0="confirm" data-arg1="${esc(p.path)}" data-arg2="${esc(p.shape)}" data-arg-types="s,s,s">Confirm</button>
+              <button type="button" class="hv-btn btn-secondary btn-sm" data-action="sentinelRefinementAction" data-arg0="dismiss" data-arg1="${esc(p.path)}" data-arg2="${esc(p.shape)}" data-arg-types="s,s,s">Dismiss</button>
+            </td>
+          </tr>`).join('');
+      const confirmedRows = confirmed.map(c => `
+          <tr>
+            <td>Not alerting on <code>${esc(c.shape)}</code> under <code>${esc(c.path)}</code></td>
+            <td>Confirmed; reverting removes the refinement (the hunk-aware rule still applies on its own).</td>
+            <td>
+              <button type="button" class="hv-btn btn-secondary btn-sm" data-action="sentinelRefinementAction" data-arg0="revert" data-arg1="${esc(c.path)}" data-arg2="${esc(c.shape)}" data-arg-types="s,s,s">Revert</button>
+            </td>
+          </tr>`).join('');
+      const proposalTable = proposals.length === 0
+        ? '<div class="qa-note">No unconfirmed proposals. Releases a maintainer dismisses are not proposed again for the same releases.</div>'
+        : `<table class="qa-table"><thead><tr><th>Proposed refinement</th><th>Supporting releases</th><th>Actions</th></tr></thead><tbody>${proposalRows}</tbody></table>`;
+      const confirmedTable = confirmed.length === 0
+        ? ''
+        : `<div class="qa-schedule-label">Confirmed refinements ${yamlHint('sentinel.refinements[]')}</div><table class="qa-table"><thead><tr><th>Refinement</th><th>State</th><th>Actions</th></tr></thead><tbody>${confirmedRows}</tbody></table>`;
+      return proposalTable + confirmedTable;
+    }
+
+    // loadSentinelRefinements fetches the proposals and confirmed
+    // refinements and paints them into the Security tab host, the same
+    // shape as loadSentinelFindings above.
+    async function loadSentinelRefinements() {
+      const host = document.getElementById('sentinel-refinements-host');
+      if (!host) return;
+      try {
+        const resp = await fetch('/api/sentinel/refinements');
+        const data = await resp.json();
+        if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+        host.innerHTML = renderSentinelRefinementsPanel(data);
+      } catch (e) {
+        host.innerHTML = '<div class="qa-note warn">Sentinel release feedback unavailable: ' + esc(e.message) + '</div>';
+      }
+    }
+
+    // sentinelRefinementAction runs one Confirm, Dismiss or Revert from the
+    // proposals panel and repaints it from the response. The server audits
+    // every action; only a maintainer's confirmation ever refines a rule.
+    async function sentinelRefinementAction(action, path, shape) {
+      try {
+        const resp = await fetch('/api/sentinel/refinements/' + encodeURIComponent(action), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: path, shape: shape })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error((data && data.error) || ('HTTP ' + resp.status));
+        const host = document.getElementById('sentinel-refinements-host');
+        if (host) host.innerHTML = renderSentinelRefinementsPanel(data);
+      } catch (e) {
+        const host = document.getElementById('sentinel-refinements-host');
+        if (host) host.insertAdjacentHTML('afterbegin', '<div class="qa-note warn">' + esc(e.message) + '</div>');
       }
     }
 
@@ -88756,6 +89030,14 @@ function burnAreaChart() {
         if (wfErrors.length) {
           showToast(wfErrors[0], 'error');
           renderConfigTab('Work Source');
+          return;
+        }
+        // governor.labels.priority (#22215): the staged table must be valid
+        // before anything is saved; the server re-validates either way.
+        const lpError = dirty.labels ? govLabelPriorityErrors() : null;
+        if (lpError) {
+          showToast(lpError, 'error');
+          renderConfigTab('Labels');
           return;
         }
       }

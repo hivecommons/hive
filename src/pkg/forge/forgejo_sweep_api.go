@@ -18,14 +18,11 @@ import (
 type SweepAPI interface {
 	Forge
 	Merger
+	CommitStatusReader
 
 	// PullFacts reads one pull request with the fields the automerge gate
 	// judges.
 	PullFacts(ctx context.Context, repo string, number int) (PullFacts, error)
-	// CombinedStatus returns the combined commit status state at sha
-	// ("success", "pending", "failure", "error" or "") and how many statuses
-	// it combines.
-	CombinedStatus(ctx context.Context, repo, sha string) (state string, total int, err error)
 	// LabelLastAdded returns the timeline event that last added label to the
 	// issue or pull request. ok is false when the latest event for that label
 	// removed it, or no event names it.
@@ -98,8 +95,9 @@ func NewForgejoSweepAPI(token string, opts Options) (SweepAPI, error) {
 	return newForgejoForge(token, opts)
 }
 
-// fjPull is the subset of a Forgejo pull request the sweeps decode. It adds
-// mergeable, body and merged_at to gtPull's fields.
+// fjPull is the subset of a Gitea-family pull request the sweeps and the
+// read views decode. It adds mergeable, body and merged_at to gtPull's
+// fields.
 type fjPull struct {
 	Number    int        `json:"number"`
 	Title     string     `json:"title"`
@@ -113,11 +111,6 @@ type fjPull struct {
 	Labels    []gtLabel  `json:"labels"`
 	Head      gtBranch   `json:"head"`
 	Base      gtBranch   `json:"base"`
-}
-
-func (f *forgejoForge) repoPath(repo string) string {
-	owner, name := f.ownerRepo(repo)
-	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)
 }
 
 func (f *forgejoForge) PullFacts(ctx context.Context, repo string, number int) (PullFacts, error) {
@@ -136,20 +129,6 @@ func (f *forgejoForge) PullFacts(ctx context.Context, repo string, number int) (
 		HeadSHA:   pr.Head.SHA,
 		Base:      pr.Base.Ref,
 	}, nil
-}
-
-func (f *forgejoForge) CombinedStatus(ctx context.Context, repo, sha string) (string, int, error) {
-	if strings.TrimSpace(sha) == "" {
-		return "", 0, fmt.Errorf("%s: combined status: sha is required", f.label)
-	}
-	var out struct {
-		State      string `json:"state"`
-		TotalCount int    `json:"total_count"`
-	}
-	if err := f.getJSON(ctx, fmt.Sprintf("%s/commits/%s/status", f.repoPath(repo), url.PathEscape(sha)), nil, &out); err != nil {
-		return "", 0, fmt.Errorf("%s: combined status %s@%s: %w", f.label, repo, sha, err)
-	}
-	return out.State, out.TotalCount, nil
 }
 
 // fjTimelineEvent is one issue timeline entry. A "label" event's body is "1"
@@ -322,13 +301,6 @@ func (f *forgejoForge) IssueCommentBodies(ctx context.Context, repo string, numb
 		return nil, fmt.Errorf("%s: comments %s#%d: %w", f.label, repo, number, err)
 	}
 	return bodies, nil
-}
-
-func (f *forgejoForge) CloseIssue(ctx context.Context, repo string, number int) error {
-	if err := f.doWrite(ctx, http.MethodPatch, fmt.Sprintf("%s/issues/%d", f.repoPath(repo), number), map[string]string{"state": "closed"}, nil); err != nil {
-		return fmt.Errorf("%s: close issue %s#%d: %w", f.label, repo, number, err)
-	}
-	return nil
 }
 
 func (f *forgejoForge) Self(ctx context.Context) (string, error) {

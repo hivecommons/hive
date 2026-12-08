@@ -1501,6 +1501,38 @@ WS_OUTPUT="$(env \
 _ws_expect 0 "relayed: close" "write_surface.enforce" \
   "an enforced lane still closes an issue through the relay"
 
+# GHE token handoff: gh reads GH_TOKEN only for github.com and authenticates
+# any other GH_HOST from GH_ENTERPRISE_TOKEN, so the wrapper must export the
+# scoped token under both names. Agents are non-interactive, so it must also
+# set GH_PROMPT_DISABLED. A mock that prints what it inherited proves both
+# reach the real gh.
+ENV_MOCK="${WORK_DIR}/mock-gh-env"
+cat >"$ENV_MOCK" <<'MOCK'
+#!/usr/bin/env bash
+printf 'ent=%s prompt=%s\n' "${GH_ENTERPRISE_TOKEN:-}" "${GH_PROMPT_DISABLED:-}"
+MOCK
+chmod +x "$ENV_MOCK"
+GHE_CACHE="${WORK_DIR}/scoped-token-ghe"
+printf '%s' "scoped-ghe-token" >"$GHE_CACHE"
+GHE_RC=0
+GHE_OUTPUT="$(env -u GH_ENTERPRISE_TOKEN -u GH_PROMPT_DISABLED \
+  HIVE_GH_WRAPPER_REAL_GH="$ENV_MOCK" \
+  HIVE_AGENT_TOKEN_CACHE="$GHE_CACHE" \
+  HIVE_AGENT="scanner" \
+  HIVE_AGENT_DISPLAY_NAME="scanner" \
+  HIVE_AGENT_ID="scanner" \
+  GH_HOST="ghe.example.test" \
+  GH_TOKEN="ambient-token" \
+  bash "$TEST_WRAPPER" pr view 1 --repo test/repo 2>&1)" || GHE_RC=$?
+if [[ "$GHE_RC" = 0 && "$GHE_OUTPUT" == *"ent=scoped-ghe-token prompt=1"* ]]; then
+  echo "PASS: scoped token is exported as GH_ENTERPRISE_TOKEN and prompts are disabled"
+  PASSED=$((PASSED + 1))
+else
+  echo "FAIL: scoped token is exported as GH_ENTERPRISE_TOKEN and prompts are disabled"
+  echo "  rc=$GHE_RC output: $GHE_OUTPUT"
+  FAILED=$((FAILED + 1))
+fi
+
 echo ""
 echo "Results: ${PASSED} passed, ${FAILED} failed"
 if [[ "$FAILED" -gt 0 ]]; then

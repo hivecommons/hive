@@ -2901,6 +2901,18 @@ type HeartbeatProjectConfig struct {
 	// blank it (the AIAuthor lesson). A non-nil but empty filter is an
 	// explicit clear.
 	IssueFilter *config.IssueFilterConfig `json:"issue_filter,omitempty"`
+	// Forge names the forge family of the claimed project when it is not
+	// GitHub: "forgejo" today (#22076, phase 1 of the forge-parity epic
+	// #22066). Empty means GitHub or "the hub is not speaking to this field",
+	// so a GitHub claim never touches the spoke's project.forge. Keep the
+	// JSON tags in step with the hub-side hub.HeartbeatProjectConfig, which
+	// builds the wire body.
+	Forge string `json:"forge,omitempty"`
+	// ForgejoURL is the Forgejo instance root ("https://codeberg.org") a
+	// Forgejo claim adopts as forgejo.forgejo_url. It travels with Forge and
+	// is only meaningful when Forge is "forgejo"; empty = leave the spoke's
+	// forgejo.forgejo_url unchanged.
+	ForgejoURL string `json:"forgejo_url,omitempty"`
 }
 
 // HeartbeatGatewayConfig carries an OpenRouter model gateway (funded via the
