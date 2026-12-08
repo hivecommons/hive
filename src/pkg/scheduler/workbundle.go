@@ -412,3 +412,29 @@ func (s *Scheduler) renderWorkBundle(w WorkBundle) (string, bool) {
 	fmt.Fprintf(&b, "    ↳ sequence: %s\n", bundleSequenceNote(w))
 	return b.String(), failClosed
 }
+
+// BundleWorkPackages is the dispatch-time grouping for callers outside the
+// scheduler's own kicks: the contributor relay hands a clanker claiming a
+// decomposed root the same work package the hive's implementing lanes get
+// (hivecommons/hive#22408). Same rule, same input shape; decisions are not
+// logged here because the caller logs the one it acts on.
+func BundleWorkPackages(issues []github.Issue) (singles []github.Issue, bundles []WorkBundle) {
+	var s *Scheduler
+	return s.bundleWorkPackages(issues)
+}
+
+// ChildKeys are the canonical keys ("owner/repo#N") of the bundled children,
+// in implementation order.
+func (w WorkBundle) ChildKeys() []string {
+	keys := make([]string, 0, len(w.Children))
+	for _, child := range w.Children {
+		keys = append(keys, issueKey(child))
+	}
+	return keys
+}
+
+// FixesKeywords is the closing-keyword list the bundle's one PR must carry:
+// "Fixes #101, Fixes #102".
+func (w WorkBundle) FixesKeywords() string {
+	return bundleFixesKeywords(w)
+}

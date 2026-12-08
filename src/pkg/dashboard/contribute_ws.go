@@ -743,6 +743,10 @@ type WSMessage struct {
 	TaskKey    string `json:"task_key,omitempty"`
 	SourceType string `json:"source_type,omitempty"`
 	ExternalID string `json:"external_id,omitempty"`
+	// BundleIssues lists the bundled children a task_assign's work package
+	// covers when the assigned issue is a decomposed root claimed as a bundle
+	// (hivecommons/hive#22408). Absent on every single-issue assignment.
+	BundleIssues []int `json:"bundle_issues,omitempty"`
 	// GitHubToken carries the scoped, expiring credential. As of #2537 it is
 	// NEVER populated on task_assign — the credential is split OUT of the
 	// assignment message and delivered only AFTER the task's acceptance decision,
@@ -993,6 +997,11 @@ type WSTaskAssign struct {
 	Priority string    `json:"priority,omitempty"`
 	Mode     string    `json:"mode,omitempty"`
 	FixPRs   []WSFixPR `json:"fix_prs,omitempty"`
+	// BundleKeys are the canonical keys of the bundled children a bundle
+	// claim covers (hivecommons/hive#22408): the assignment is on the root,
+	// and these children are held by it exactly as the root is, so no other
+	// selection offers them while the package is in flight.
+	BundleKeys []string `json:"bundle_keys,omitempty"`
 }
 
 type WSTaskMCP struct {
@@ -1013,6 +1022,16 @@ func (t *WSTaskAssign) identityKey() string {
 		return t.Key
 	}
 	return worksource.Ref{Repo: t.Repo, Number: t.Number}.Key()
+}
+
+// heldKeys is every work item this assignment holds: the assigned item and,
+// for a bundle claim, each bundled child.
+func (t *WSTaskAssign) heldKeys() []string {
+	key := t.identityKey()
+	if key == "" {
+		return nil
+	}
+	return append([]string{key}, t.BundleKeys...)
 }
 
 // assignDesc renders one assigned work item for the activity feed:
@@ -4911,6 +4930,8 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				Number:     lease.number,
 				Key:        lease.key,
 				Title:      msg.Title,
+				// A resumed bundle claim keeps holding its children (#22408).
+				BundleKeys: append([]string(nil), lease.bundleKeys...),
 			}
 			if lease.number == 0 {
 				if ref, ok := worksource.ParseKey(lease.key); ok {

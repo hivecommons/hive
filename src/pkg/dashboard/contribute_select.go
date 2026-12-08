@@ -14,6 +14,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -732,7 +733,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	for _, conn := range h.connections {
 		conn.mu.Lock()
 		if conn.currentTask != nil {
-			if key := conn.currentTask.identityKey(); key != "" {
+			// heldKeys includes a bundle claim's children (#22408).
+			for _, key := range conn.currentTask.heldKeys() {
 				activeIssues[key] = true
 			}
 			identityHolds[identityOf(conn)]++
@@ -969,6 +971,16 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		extMode            string
 		extCapability      string
 		extWorkflowVersion string
+		// family is the candidate as the dispatch-time bundling reads it
+		// (number, title, body, dependencies) - hivecommons/hive#22408.
+		family ghpkg.Issue
+		// openSubIssues > 0 marks a decomposed root the tracker rule would
+		// hold for its open children: it is offered only as the anchor of a
+		// work bundle, never as a single task.
+		openSubIssues int
+		// bundle is the work package this candidate anchors: claiming the
+		// root hands over the root plus these children (#22408).
+		bundle *scheduler.WorkBundle
 	}
 	var candidates []candidate
 	capabilityMismatchSeen := false
@@ -1359,9 +1371,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				filtered[filterExcluded]++
 				return
 			}
-			if hold := contributeTrackerHoldFor(issue); hold.held {
+			// A parent held only for its open sub-issues stays a candidate
+			// for now: if its children bundle into a work package below, the
+			// root is offered as that package (#22408); otherwise it is
+			// skipped there exactly as here.
+			trackerHold := contributeTrackerHoldFor(issue)
+			if trackerHold.held && trackerHold.openSubIssues == 0 {
 				h.logger.Info("[contribute-ws] skipping tracker/umbrella issue",
-					"repo", repo.Full, "number", number, "title", title, "open_sub_issues", hold.openSubIssues)
+					"repo", repo.Full, "number", number, "title", title, "open_sub_issues", trackerHold.openSubIssues)
 				filtered[filterExcluded]++
 				return
 			}
@@ -1427,8 +1444,65 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				extMode:            extMode,
 				extCapability:      extCapability,
 				extWorkflowVersion: extWorkflowVersion,
+				family: ghpkg.Issue{
+					Repo: repo.Full, Number: number, Title: title, Body: body,
+					Labels: labels, DependsOn: dependenciesFromIssueMap(issue),
+				},
+				openSubIssues: trackerHold.openSubIssues,
 			})
 		})
+	}
+
+	// Contributor bundle claims (hivecommons/hive#22408): group the admissible
+	// candidates with the same dispatch-time rule the hive's implementing
+	// lanes use (scheduler.BundleWorkPackages), so a clanker that claims a
+	// decomposed root receives the root plus its same-file children as one
+	// work package instead of the root alone. A bundled child is reachable
+	// only through its package; a root held for open sub-issues that anchors
+	// no package is skipped as the tracker rule always skipped it. A root
+	// with children in two file groups anchors its first package; the other
+	// group's children come back as singles once the root is held. External
+	// execution items take no part: they have their own dispatch contract.
+	{
+		familyInput := make([]ghpkg.Issue, 0, len(candidates))
+		for _, cand := range candidates {
+			if cand.extEngine == "" && cand.ref.IsGitHubIssue() {
+				familyInput = append(familyInput, cand.family)
+			}
+		}
+		_, bundles := scheduler.BundleWorkPackages(familyInput)
+		byRoot := make(map[string]*scheduler.WorkBundle, len(bundles))
+		consumed := make(map[string]bool)
+		for i := range bundles {
+			rootKey := worksource.Ref{Repo: bundles[i].Root.Repo, Number: bundles[i].Root.Number}.Key()
+			if _, taken := byRoot[rootKey]; taken {
+				continue
+			}
+			byRoot[rootKey] = &bundles[i]
+			for _, key := range bundles[i].ChildKeys() {
+				consumed[key] = true
+			}
+		}
+		kept := candidates[:0]
+		for _, cand := range candidates {
+			key := cand.ref.Key()
+			if consumed[key] {
+				continue
+			}
+			if b := byRoot[key]; b != nil {
+				cand.bundle = b
+				h.logger.Debug("[contribute-ws] work bundle: decomposed root offered with its bundled children",
+					"repo", cand.repoFull, "number", cand.number,
+					"children", strings.Join(b.ChildKeys(), ","), "reason", b.Reason)
+			} else if cand.openSubIssues > 0 {
+				h.logger.Info("[contribute-ws] skipping tracker/umbrella issue",
+					"repo", cand.repoFull, "number", cand.number, "title", cand.title, "open_sub_issues", cand.openSubIssues)
+				filtered[filterExcluded]++
+				continue
+			}
+			kept = append(kept, cand)
+		}
+		candidates = kept
 	}
 
 	if len(candidates) == 0 {
@@ -1616,6 +1690,15 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			return &req
 		}(),
 	}
+	var bundleKeys []string
+	var bundleNumbers []int
+	if chosen.bundle != nil {
+		bundleKeys = chosen.bundle.ChildKeys()
+		for _, child := range chosen.bundle.Children {
+			bundleNumbers = append(bundleNumbers, child.Number)
+		}
+		assignment.BundleKeys = bundleKeys
+	}
 	c.mu.Lock()
 	c.currentTask = assignment
 	c.currentTaskGen = gen
@@ -1661,6 +1744,21 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		h.recordDecision(decisionUsername(c), decisionRefused, taskID, chosen.repoFull, chosen.number,
 			"reason="+taskUnavailableLeasePersistFailed+": "+err.Error())
 		return h.taskUnavailable(taskUnavailableLeasePersistFailed)
+	}
+	// #22408: the one lease on the root covers the bundled children too.
+	if err := h.attachLeaseBundle(identityOf(c), taskID, bundleKeys); err != nil {
+		h.rollbackAssignment(c, taskID)
+		h.logger.Warn("[contribute-ws] refusing task: bundle lease could not be persisted",
+			"username", identityOf(c), "task", taskID, "repo", chosen.repoFull,
+			"number", chosen.number, "reason", taskUnavailableLeasePersistFailed, "error", err)
+		h.recordDecision(decisionUsername(c), decisionRefused, taskID, chosen.repoFull, chosen.number,
+			"reason="+taskUnavailableLeasePersistFailed+": "+err.Error())
+		return h.taskUnavailable(taskUnavailableLeasePersistFailed)
+	}
+	if chosen.bundle != nil {
+		h.logger.Info("[contribute-ws] bundle claim: root assigned with its work package",
+			"username", identityOf(c), "task", taskID, "repo", chosen.repoFull,
+			"root", chosen.number, "children", strings.Join(bundleKeys, ","))
 	}
 
 	// #2566: record this assignment against the identity's rolling hourly/daily
@@ -1866,6 +1964,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	hints := h.taskPromptRepoHints(chosen.repoFull)
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, canPush, guide, hints)
+	if chosen.bundle != nil {
+		prompt += bundleTaskPromptSection(chosen.repoFull, chosen.number, *chosen.bundle)
+	}
 	if requestedRole != "" {
 		task := ghpkg.Issue{Repo: chosen.repoFull, Number: chosen.number, Title: chosen.title, Body: chosen.body, Labels: chosen.labels}
 		prompt = wrapRoleTaskPrompt(prompt, requestedRole, h.roleKickPrompt(requestedRole, task))
@@ -1937,9 +2038,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		// assignment carries exactly the fields it always did, and these tell a
 		// relay working a Linear or Jira item what the item actually IS instead
 		// of leaving it to infer one from `number: 0`.
-		TaskKey:    chosen.ref.Key(),
-		SourceType: chosen.ref.SourceType,
-		ExternalID: chosen.ref.ExternalID,
+		TaskKey:      chosen.ref.Key(),
+		SourceType:   chosen.ref.SourceType,
+		ExternalID:   chosen.ref.ExternalID,
+		BundleIssues: bundleNumbers,
 		Requirements: func() *ContributorTaskRequirements {
 			if chosen.requirements.IsZero() {
 				return nil
