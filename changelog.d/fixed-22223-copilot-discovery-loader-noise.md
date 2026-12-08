@@ -1,1 +1,0 @@
-- Copilot model discovery failures now report the helper's real error: the two benign `ld-linux … unrecognized option '--binary-version'` lines Copilot CLI 1.0.118+ prints under the ld.so exec shim are dropped and the helper's own `copilot-models:` line leads, instead of the cause being cut off by the 300-byte stderr cap (#22223).

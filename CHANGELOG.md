@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.473.2)
+
+### Fixed
+
+- The `startup kick dropped: CLI never became ready` warning now logs the agent's backend and the tail of its pane, so the `agent_pane_timeout` self-report shows why the CLI never started (#22178)
+- Contribute: a `ready` that crosses a completion refill no longer hands the busy relay an issue it must refuse, the relay's early refusals now carry the refused assignment's `task_gen` so the hub releases that issue, and a primary fix-pr's progress is checked against its own generation instead of being revoked as stale (or, when genuinely revoked, settled back into the fix queue) (#22181)
+- A contributor relay that reconnects while the hub is still tearing down its dropped socket no longer leaves the issue it is working stamped with a release cooldown ([#22208](https://github.com/hivecommons/hive/issues/22208)). When the resume adopted the task between the disconnect path's re-adoption check and its #2356 hedge booking, neither side saw the other and the in-flight issue showed as recently released in the failure ledger; the disconnect path now checks again after booking and withdraws the hedge, skipping the release, when a live connection already holds the task.
+- On a Forgejo-only hive the kick now tells agents to merge with `hive-merge --repo <owner/repo> --number <N> --expect-sha <sha>`, the form `bin/hive-merge.sh` parses; the positional `hive-merge <N>` form it named before exited with "--number <N> are required" and never queued the merge ([#22216](https://github.com/hivecommons/hive/issues/22216)).
+- Copilot model discovery failures now report the helper's real error: the two benign `ld-linux … unrecognized option '--binary-version'` lines Copilot CLI 1.0.118+ prints under the ld.so exec shim are dropped and the helper's own `copilot-models:` line leads, instead of the cause being cut off by the 300-byte stderr cap (#22223).
+- "Your contribution" 24h counters no longer drop completions and verified PRs made across a hub restart, and missed hourly ticks no longer stretch the 24h window past a day.
+- `hive-merge` accepts the pull request number as a bare argument (`hive-merge <N> --repo <owner/repo> --expect-sha <sha>`), as the Forgejo kick tells agents to run it; it was dropped and the merge request refused.
+
 ## 2026-12-07 (v5.473.1)
 
 ### Fixed
