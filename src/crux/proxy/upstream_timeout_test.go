@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -234,6 +235,32 @@ func TestLogTimeoutWarnWindowReArmsPerMessage(t *testing.T) {
 	p.logTimeout(readMsg, err, "agent", "a")
 	if strings.Contains(buf.String(), "level=WARN") {
 		t.Fatalf("repeat right after re-arm must be DEBUG:\n%s", buf.String())
+	}
+}
+
+// TestLogPlainForwardFailedLevels pins #22296: an agent probing an in-cluster
+// URL that does not resolve on this cluster must not WARN (and so feed the
+// proxy_plain_forward_failed self-report) on every attempt.
+func TestLogPlainForwardFailedLevels(t *testing.T) {
+	u := &url.URL{Scheme: "http", Host: "kagenti-controller.kagenti-system.svc.cluster.local:8083", Path: "/api/health"}
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"no such host", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: u.Hostname(), Server: "172.30.0.10:53", IsNotFound: true}}, "level=DEBUG"},
+		{"dns timeout", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "i/o timeout", Name: u.Hostname(), IsTimeout: true}}, "level=WARN"},
+		{"refused", errors.New("connection refused"), "level=WARN"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			p := &GitHubProxy{logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+			p.logPlainForwardFailed("architect", u, tc.err)
+			if !strings.Contains(buf.String(), tc.want) || !strings.Contains(buf.String(), "proxy: plain HTTP forward failed") {
+				t.Errorf("want %s, got %q", tc.want, buf.String())
+			}
+		})
 	}
 }
 

@@ -139,6 +139,13 @@ func (s *Scheduler) formatIssueListWithPolicy(issues []github.Issue) (string, bo
 // of one root into a single work package. An empty agentName (the legacy
 // wrapper and direct tests) bundles.
 func (s *Scheduler) formatIssueListForAgent(agentName string, issues []github.Issue, refsOnly bool) (string, bool) {
+	return s.formatIssueListLeased(agentName, issues, refsOnly, nil)
+}
+
+// formatIssueListLeased is formatIssueListForAgent for a kick that renews
+// its lane's held work bundles (#22411): lease names the holder and the PR
+// view, and a nil lease is the stateless dispatch-time bundling.
+func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issue, refsOnly bool, lease *bundleLease) (string, bool) {
 	notice := s.issueFilterNotice()
 	if len(issues) == 0 {
 		return notice + "(none)", false
@@ -153,7 +160,7 @@ func (s *Scheduler) formatIssueListForAgent(agentName string, issues []github.Is
 	offered := issues
 	var bundles []WorkBundle
 	if s.cfg == nil || s.cfg.BaseAgentName(agentName) != "scanner" {
-		offered, bundles = s.bundleWorkPackages(issues)
+		offered, bundles = s.bundleWorkPackagesLeased(issues, lease)
 	}
 	// #9839: an issue with an open GitHub "blocked by" dependency is not
 	// ready work. It is kept out of the list an agent picks from, and named
@@ -178,6 +185,7 @@ func (s *Scheduler) formatIssueListForAgent(agentName string, issues []github.Is
 			failClosed = failClosed || labelsFailClosed
 			if e.bundle != nil {
 				b.WriteString(fmt.Sprintf("  %s (+bundle %s)\n", issueDisplayRef(issue), bundleChildRefs(*e.bundle)))
+				b.WriteString(bundleDeltaLines(*e.bundle))
 				continue
 			}
 			b.WriteString(fmt.Sprintf("  %s\n", issueDisplayRef(issue)))
@@ -906,10 +914,11 @@ const issuePriorityNote = "Issue priority: human-filed and priority-labelled iss
 func issuePriorityMarker(issue github.Issue) string {
 	if issue.AuthorIsHuman {
 		if label := github.ActionableIssuePriorityLabel(issue); label != "" {
-			// "[human, priority/critical-urgent]": the priority_order label
-			// that ranked it inside tier 0 (#21461), so the order is
-			// auditable from the kick line alone.
-			return "[human, " + label + "]"
+			// "[human, priority/critical-urgent, urgent]": the label that
+			// ranked it inside tier 0 (#21461) and the priority it resolves
+			// to via governor.labels.priority (#22215), so the order and the
+			// bead priority are auditable from the kick line alone.
+			return "[human, " + label + ", " + github.ActionableIssuePriority(issue) + "]"
 		}
 		return "[human]"
 	}

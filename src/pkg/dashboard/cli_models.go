@@ -1773,10 +1773,50 @@ func copilotSDKHelperExecErr(ctx context.Context, err error, stderr string) erro
 	if isBinaryStderr(msg) {
 		return fmt.Errorf("sdk helper: %w (stderr was binary: the kernel refused to exec the Copilot CLI ELF and sh tried to run it as a script — ENOEXEC, see the copilot exec shim; not a model-catalog fault)", err)
 	}
+	msg = summarizeCopilotSDKStderr(msg)
 	if len(msg) > copilotSDKStderrLogLimit {
 		msg = msg[:copilotSDKStderrLogLimit]
 	}
 	return fmt.Errorf("sdk helper: %w (stderr: %s)", err, msg)
+}
+
+// copilotSDKHelperErrPrefix starts the one line bin/copilot-models.mjs writes
+// on failure (its fail()); everything else on stderr is forwarded CLI output.
+const copilotSDKHelperErrPrefix = "copilot-models: "
+
+// summarizeCopilotSDKStderr drops known-benign CLI stderr lines and moves the
+// helper's own failure line to the front, so the capped error names the cause.
+//
+// #22223: Copilot CLI 1.0.118+ (a Node SEA) extracts its package cache by
+// spawning process.execPath --binary-version. Under the ld.so exec shim
+// (#17729) process.execPath is the loader, which rejects the flag with two
+// lines of stderr; the CLI then extracts in-process and runs fine. Those two
+// lines alone took ~200 of the 300-byte budget, and the real failure was cut
+// off at "co…".
+func summarizeCopilotSDKStderr(msg string) string {
+	var own, rest []string
+	for _, line := range strings.Split(msg, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || isBenignCopilotLoaderLine(line) {
+			continue
+		}
+		if strings.HasPrefix(line, copilotSDKHelperErrPrefix) {
+			own = append(own, line)
+			continue
+		}
+		rest = append(rest, line)
+	}
+	return strings.Join(append(own, rest...), "\n")
+}
+
+// isBenignCopilotLoaderLine matches the dynamic loader's rejection of the
+// CLI's --binary-version extraction self-spawn (see summarizeCopilotSDKStderr).
+func isBenignCopilotLoaderLine(line string) bool {
+	if !strings.Contains(line, "ld-linux") {
+		return false
+	}
+	return strings.Contains(line, "unrecognized option '--binary-version'") ||
+		strings.Contains(line, "--help' for more information")
 }
 
 // isBinaryStderr reports stderr that is not text: invalid UTF-8 or control

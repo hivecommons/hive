@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"encoding/json"
-	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -52,6 +51,10 @@ type governorPRModelsResponse struct {
 	// above which a row is flagged as one setup (#22314).
 	Sort                   string  `json:"sort,omitempty"`
 	ConcentrationThreshold float64 `json:"concentration_threshold,omitempty"`
+	// FailureAttribution echoes the resolved ?failures= mode behind the
+	// effectiveness scores (#22323, part of #22313): "model" (default) or
+	// "all". Same field and values as /api/contribute/effective-models.
+	FailureAttribution string `json:"failure_attribution,omitempty"`
 }
 
 // governorPRModelBucket is one canonical model (modelfamily.Canonical folds
@@ -250,6 +253,14 @@ type governorPRModelEffectiveness struct {
 	VerifiedPRRunRate  float64 `json:"verified_pr_run_rate"`
 	FailureRate        float64 `json:"failure_rate"`
 	NothingToShipRate  float64 `json:"nothing_to_ship_rate"`
+	// Failure attribution (#22323, part of #22313): the failed-run split and
+	// setup reliability behind the rates, so the governor view shows the
+	// same columns as the contributor Operations card (#22325).
+	TaskFailedRuns        int     `json:"task_failed_runs"`
+	UnspecifiedFailedRuns int     `json:"unspecified_failed_runs"`
+	EnvironmentFailedRuns int     `json:"environment_failed_runs"`
+	SetupFailedRuns       int     `json:"setup_failed_runs"`
+	SetupReliability      float64 `json:"setup_reliability"`
 	// Wilson 95% intervals [low, high]; omitted when the denominator is 0
 	// (merged PRs for the first-pass rate, runs for the three run rates).
 	FirstPassMergeRateCI []float64 `json:"first_pass_merge_rate_ci,omitempty"`
@@ -303,6 +314,7 @@ type governorPRModelAgentBucket struct {
 
 func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) {
 	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
+	attribution := normalizeEffectiveModelsFailureAttribution(r.URL.Query().Get("failures"))
 	sample := s.effectiveModelsSample().withQuery(r.URL.Query())
 	actionable := s.lastActionableForPRModels()
 	// Live attributed PRs plus the persisted history's closed ones, so the
@@ -311,19 +323,24 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	resp := aggregateGovernorPRModels(attributed, window, time.Now())
 	applyGovernorPRModelCloseReasons(&resp, attributed, governorPRModelsSupersededKeys(attributed, actionable.PRs.Items), time.Now())
 	resp.FixerQueue = s.governorFixerQueue()
+	resp.FailureAttribution = attribution
 	now := time.Now()
 	windowDur := governorPRModelsWindowDuration(window)
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&resp.Coverage, history, attributed, windowDur, now)
-	effective, sample := rankEffectiveModels(resp, runs, effectiveModelsFilterAll, sample)
+	// #22324: the same PR-history window clamp as
+	// /api/contribute/effective-models, so both endpoints score the same
+	// runs and never rank a row on runs older than its PR history.
+	runs = clampRunsToPRHistory(runs, &resp.Coverage, now)
+	effective, sample := rankEffectiveModels(resp, runs, effectiveModelsFilterAll, sample, attribution)
 	order := normalizeEffectiveModelsSort(r.URL.Query().Get("sort"))
 	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, effectiveModelsFilterAll, now), order)
 	resp.Sort, resp.ConcentrationThreshold = effective.Sort, effective.ConcentrationThreshold
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
 	resp.effectiveModelsSampleReport = effective.effectiveModelsSampleReport
-	applyGovernorPRModelEffortEffectiveness(&resp, aggregateEffectiveRunStatsByEffort(runs), sample)
-	applyGovernorPRModelConfigurations(&resp, attributed, runs, sample, now)
+	applyGovernorPRModelEffortEffectiveness(&resp, aggregateEffectiveRunStatsByEffort(runs), sample, attribution)
+	applyGovernorPRModelConfigurations(&resp, attributed, runs, sample, now, attribution)
 	launchCost, launchCostReady := s.launchCostSnapshotForPRModels()
 	applyGovernorPRModelHiveCost(&resp, attributed, launchCost, launchCostReady, now)
 	w.Header().Set("Content-Type", "application/json")
@@ -596,6 +613,15 @@ func applyGovernorPRModelEffectiveness(resp *governorPRModelsResponse, effective
 
 // governorPRModelEffectivenessFor renders one ranked or unranked row.
 func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPRModelEffectiveness {
+	// The run-rate intervals follow the row's failure attribution (#22323):
+	// in model mode the denominators leave the unspecified failures out, the
+	// same way setRateIntervals computes them, so the interval brackets the
+	// rate the row displays.
+	runs, failed := row.RunCount, row.FailedRuns
+	if normalizeEffectiveModelsFailureAttribution(row.failureAttribution) == effectiveModelsFailureAttributionModel {
+		runs -= row.UnspecifiedFailedRuns
+		failed = row.TaskFailedRuns
+	}
 	return governorPRModelEffectiveness{
 		Rank:               row.EffectivenessRank,
 		Eligible:           row.EffectivenessRank > 0,
@@ -609,15 +635,21 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		FailureRate:        row.FailureRate,
 		NothingToShipRate:  row.NothingToShipRate,
 
+		TaskFailedRuns:        row.TaskFailedRuns,
+		UnspecifiedFailedRuns: row.UnspecifiedFailedRuns,
+		EnvironmentFailedRuns: row.EnvironmentFailedRuns,
+		SetupFailedRuns:       row.SetupFailedRuns,
+		SetupReliability:      row.SetupReliability,
+
 		FirstPassMergeRateCI: wilsonCI(row.FirstPassMerged, row.MergedPRs),
-		VerifiedPRRunRateCI:  wilsonCI(rateCount(row.VerifiedPRRunRate, row.RunCount), row.RunCount),
-		FailureRateCI:        wilsonCI(rateCount(row.FailureRate, row.RunCount), row.RunCount),
-		NothingToShipRateCI:  wilsonCI(rateCount(row.NothingToShipRate, row.RunCount), row.RunCount),
+		VerifiedPRRunRateCI:  wilsonCI(row.VerifiedPRRuns, runs),
+		FailureRateCI:        wilsonCI(failed, runs),
+		NothingToShipRateCI:  wilsonCI(row.NothingToShipRuns, runs),
 
 		FirstPassMergeRateN:    row.MergedPRs,
-		VerifiedPRRunRateN:     row.RunCount,
-		FailureRateN:           row.RunCount,
-		NothingToShipRateN:     row.RunCount,
+		VerifiedPRRunRateN:     runs,
+		FailureRateN:           runs,
+		NothingToShipRateN:     runs,
 		DistinctContributors:   row.DistinctContributors,
 		DistinctRepos:          row.DistinctRepos,
 		DistinctConfigurations: row.DistinctConfigurations,
@@ -631,11 +663,6 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		Tier:                   row.Tier,
 		ScoreInterval:          row.ScoreInterval,
 	}
-}
-
-// rateCount recovers the integer numerator behind rate = k/n.
-func rateCount(rate float64, n int) int {
-	return int(math.Round(rate * float64(n)))
 }
 
 type reworkAccumulator struct {

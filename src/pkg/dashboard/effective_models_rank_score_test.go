@@ -52,6 +52,9 @@ func liveModelFixture(now time.Time) ([]ghpkg.PullRequest, []TaskRunRecord) {
 			case i < r.failed:
 				rec.Outcome = outcomeFailed
 				rec.PRVerified = false
+				// The fixture's failures are the model's own (#22323 keeps
+				// them charged in the default model-attributable mode).
+				rec.FailureKind = TaskFailureKindTask
 			case i < r.failed+r.noShip:
 				rec.PRVerified = false
 			}

@@ -174,11 +174,13 @@ rather than proposing new ones:
    caller type-asserts, an adapter that cannot do it is simply absent) is the
    house style this design extends.
 2. **Read and sweep surfaces.** `ReadAPI`
-   (`src/pkg/forge/forgejo_read.go:15-35`: PullView, IssueView,
+   (`src/pkg/forge/gitea_read.go`: PullView, IssueView,
    CommitStatuses, PullReviews, IssueComments, RunJobs, JobLog) and `SweepAPI`
    (`src/pkg/forge/forgejo_sweep_api.go:19`). These are exactly the read
-   surface an agent needs; they are Forgejo-only today by dispatch, not by
-   design. The dispatch is even capability-shaped in places:
+   surface an agent needs; ReadAPI is shared by the Gitea family (Gitea and
+   Forgejo) and implemented separately by GitLab, while SweepAPI serves
+   Forgejo and GitLab only, by dispatch, not by design. The dispatch is even
+   capability-shaped in places:
    `forgeReadAPIForRepo` type-asserts `ReadAPI` off the adapter
    (`src/cmd/hive/forge_read_relay.go:107-118`) and `forgeRelayWriterForRepo`
    type-asserts the write seam set (`src/cmd/hive/forge_request_relay.go:88-97`),

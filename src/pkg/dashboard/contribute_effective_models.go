@@ -26,16 +26,39 @@ const (
 	effectiveModelsFilterAll         = "all"
 	effectiveModelsFilterContributor = "contributor"
 	effectiveModelsFilterHive        = "hive"
+
+	// Failure attribution modes (#22323, part of #22313): "model" charges a
+	// row only with failures the model caused (task failures, plus
+	// nothing-to-ship where the agent ran); environment and unspecified
+	// failures move to the setup-reliability column. "all" restores the old
+	// behavior for anyone who wants every failure charged to the model.
+	effectiveModelsFailureAttributionModel = "model"
+	effectiveModelsFailureAttributionAll   = "all"
 )
 
+// normalizeEffectiveModelsFailureAttribution maps the ?failures= query value
+// onto the two attribution modes; absent or unknown values mean "model", the
+// default the parent issue asked for.
+func normalizeEffectiveModelsFailureAttribution(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case effectiveModelsFailureAttributionAll:
+		return effectiveModelsFailureAttributionAll
+	default:
+		return effectiveModelsFailureAttributionModel
+	}
+}
+
 type contributeEffectiveModelsResponse struct {
-	Window       string                            `json:"window"`
-	Filter       string                            `json:"filter"`
-	MinMergedPRs int                               `json:"min_merged_prs"`
-	MinRuns      int                               `json:"min_runs"`
-	Ranked       []contributeEffectiveModelRow     `json:"ranked"`
-	Insufficient []contributeEffectiveModelRow     `json:"insufficient"`
-	Coverage     contributeEffectiveModelsCoverage `json:"coverage"`
+	Window       string `json:"window"`
+	Filter       string `json:"filter"`
+	MinMergedPRs int    `json:"min_merged_prs"`
+	MinRuns      int    `json:"min_runs"`
+	// FailureAttribution echoes the resolved ?failures= mode (#22323):
+	// "model" (default) or "all". See normalizeEffectiveModelsFailureAttribution.
+	FailureAttribution string                            `json:"failure_attribution"`
+	Ranked             []contributeEffectiveModelRow     `json:"ranked"`
+	Insufficient       []contributeEffectiveModelRow     `json:"insufficient"`
+	Coverage           contributeEffectiveModelsCoverage `json:"coverage"`
 	// ModelRollup labels Ranked and Insufficient as the model-only rollup
 	// ("model_only"): each row mixes every run configuration of its model.
 	// Configurations ranks run configurations on their own (#21933).
@@ -58,12 +81,26 @@ type contributeEffectiveModelsResponse struct {
 // is retained; the *_partial flags say so explicitly. ClosedPRsSince is the
 // history's coverage start (applyAttributedPRHistoryCoverage), omitted
 // without a history.
+//
+// ScoredRunsSince, RunsExcludedBeforePRHistory and Note report the PR-history
+// window clamp (#22324, part of #22313): a run older than the later of
+// runs_since and closed_prs_since (or, without a history, the live scan's
+// lookback) is never scored, because no PR outcome can exist for it.
 type contributeEffectiveModelsCoverage struct {
 	ClosedPRLookbackDays int    `json:"closed_pr_lookback_days"`
 	ClosedPRsPartial     bool   `json:"closed_prs_partial"`
 	ClosedPRsSince       string `json:"closed_prs_since,omitempty"`
 	RunsSince            string `json:"runs_since,omitempty"`
 	RunsPartial          bool   `json:"runs_partial"`
+	// ScoredRunsSince is the timestamp scoring actually starts from: the
+	// later of RunsSince and the closed-PR coverage start (see
+	// effectiveModelsScoredRunsSince).
+	ScoredRunsSince string `json:"scored_runs_since,omitempty"`
+	// RunsExcludedBeforePRHistory counts the runs the clamp dropped, and is
+	// omitted when nothing was excluded.
+	RunsExcludedBeforePRHistory int `json:"runs_excluded_before_pr_history,omitempty"`
+	// Note explains the exclusion in one short sentence when it happened.
+	Note string `json:"note,omitempty"`
 }
 
 // contributeEffectiveModelRow is one canonical model. Score is the rank key:
@@ -98,6 +135,25 @@ type contributeEffectiveModelRow struct {
 	// account refused (quota, login). They are kept out of RunCount, the
 	// rates and Score: the model never got to work (#21751).
 	EnvironmentFailedRuns int `json:"environment_failed_runs"`
+	// Failure attribution (#22323, part of #22313): the failed runs split by
+	// what caused them, so a broken setup can no longer sink a model that
+	// does well elsewhere. TaskFailedRuns are failures the work earned on
+	// its merits (failure_kind "task"); UnspecifiedFailedRuns are failures
+	// no relay classified — shown as their own count so gaps in
+	// classification stay visible; SetupFailedRuns is the sum of environment
+	// and unspecified failures, the setup-reliability numerator.
+	TaskFailedRuns        int `json:"task_failed_runs"`
+	UnspecifiedFailedRuns int `json:"unspecified_failed_runs"`
+	SetupFailedRuns       int `json:"setup_failed_runs"`
+	// SetupReliability is the share of all attempted runs (every terminal
+	// run record: Runs plus environment and unspecified failures) that did
+	// not fail for setup reasons. 0 when nothing was attempted.
+	SetupReliability float64 `json:"setup_reliability"`
+	// failureAttribution is the resolved scoring mode (see
+	// normalizeEffectiveModelsFailureAttribution); it picks which failed-run
+	// count and denominator effectiveModelScore reads. Unexported: it is a
+	// scoring knob, not row data.
+	failureAttribution string
 	// Sample size (n) and Wilson 95% interval [low, high] behind each
 	// primary rate (#22319): merged PRs for first pass, runs for the three
 	// run rates. A *_ci field is omitted when its n is 0. Filled by
@@ -142,6 +198,8 @@ type effectiveRunStats struct {
 	Runs                  int
 	VerifiedPRRuns        int
 	FailedRuns            int
+	TaskFailedRuns        int
+	UnspecifiedFailedRuns int
 	NothingToShipRuns     int
 	EnvironmentFailedRuns int
 	backends              map[string]bool
@@ -151,6 +209,7 @@ type effectiveRunStats struct {
 func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.Request) {
 	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
 	filter := normalizeEffectiveModelsFilter(r.URL.Query().Get("filter"))
+	attribution := normalizeEffectiveModelsFailureAttribution(r.URL.Query().Get("failures"))
 	sample := s.effectiveModelsSample().withQuery(r.URL.Query())
 	order := normalizeEffectiveModelsSort(r.URL.Query().Get("sort"))
 
@@ -158,9 +217,14 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	windowDur := governorPRModelsWindowDuration(window)
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
 	now := time.Now()
-	resp := aggregateContributeEffectiveModelsSorted(prs, runs, window, filter, sample, order, now)
-	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
-	applyAttributedPRHistoryCoverage(&resp.Coverage, history, prs, windowDur, now)
+	// #22324: the PR-history window clamp must run BEFORE aggregation, so no
+	// row is scored on runs older than its PR history. Coverage is therefore
+	// computed first and carried into the response below.
+	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
+	applyAttributedPRHistoryCoverage(&cov, history, prs, windowDur, now)
+	runs = clampRunsToPRHistory(runs, &cov, now)
+	resp := aggregateContributeEffectiveModelsSorted(prs, runs, window, filter, sample, order, now, attribution)
+	resp.Coverage = cov
 	annotateEffectiveModelRateIntervals(&resp)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -183,16 +247,24 @@ func annotateEffectiveModelRateIntervals(resp *contributeEffectiveModelsResponse
 }
 
 // setRateIntervals sets each primary rate's n and Wilson interval from the
-// row's counts: merged PRs for first pass, runs for the run rates.
+// row's counts: merged PRs for first pass, the attribution mode's run
+// denominator for the run rates (#22323 — in model mode the unspecified
+// failures leave the denominator, so the interval brackets the rate the row
+// actually displays).
 func (row *contributeEffectiveModelRow) setRateIntervals() {
 	row.FirstPassMergeRateN = row.MergedPRs
 	row.FirstPassMergeRateCI = wilsonCI(row.FirstPassMerged, row.MergedPRs)
-	row.VerifiedPRRunRateN = row.RunCount
-	row.VerifiedPRRunRateCI = wilsonCI(row.VerifiedPRRuns, row.RunCount)
-	row.FailureRateN = row.RunCount
-	row.FailureRateCI = wilsonCI(row.FailedRuns, row.RunCount)
-	row.NothingToShipRateN = row.RunCount
-	row.NothingToShipRateCI = wilsonCI(row.NothingToShipRuns, row.RunCount)
+	runs, failed := row.RunCount, row.FailedRuns
+	if normalizeEffectiveModelsFailureAttribution(row.failureAttribution) == effectiveModelsFailureAttributionModel {
+		runs -= row.UnspecifiedFailedRuns
+		failed = row.TaskFailedRuns
+	}
+	row.VerifiedPRRunRateN = runs
+	row.VerifiedPRRunRateCI = wilsonCI(row.VerifiedPRRuns, runs)
+	row.FailureRateN = runs
+	row.FailureRateCI = wilsonCI(failed, runs)
+	row.NothingToShipRateN = runs
+	row.NothingToShipRateCI = wilsonCI(row.NothingToShipRuns, runs)
 }
 
 func effectiveModelsMinMergedPRs() int {
@@ -296,16 +368,17 @@ func effectiveModelsCoverage(window, closedPRLookback time.Duration, runs []Task
 }
 
 func aggregateContributeEffectiveModels(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, minMergedPRs int, now time.Time) contributeEffectiveModelsResponse {
-	return aggregateContributeEffectiveModelsSample(prs, runs, window, filter, effectiveModelsSample{MinMergedPRs: minMergedPRs}, now)
+	return aggregateContributeEffectiveModelsSample(prs, runs, window, filter, effectiveModelsSample{MinMergedPRs: minMergedPRs}, now, effectiveModelsFailureAttributionModel)
 }
 
-func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, now time.Time) contributeEffectiveModelsResponse {
-	return aggregateContributeEffectiveModelsSorted(prs, runs, window, filter, sample, effectiveModelsSortRaw, now)
+func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, now time.Time, attribution string) contributeEffectiveModelsResponse {
+	return aggregateContributeEffectiveModelsSorted(prs, runs, window, filter, sample, effectiveModelsSortRaw, now, attribution)
 }
 
-func aggregateContributeEffectiveModelsSorted(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, order string, now time.Time) contributeEffectiveModelsResponse {
+func aggregateContributeEffectiveModelsSorted(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, order string, now time.Time, attribution string) contributeEffectiveModelsResponse {
 	window = normalizeGovernorPRModelsWindow(window)
 	filter = normalizeEffectiveModelsFilter(filter)
+	attribution = normalizeEffectiveModelsFailureAttribution(attribution)
 	contributorPRs := contributorPRKeysFromRuns(runs)
 	filtered := make([]ghpkg.PullRequest, 0, len(prs))
 	for _, pr := range prs {
@@ -320,10 +393,10 @@ func aggregateContributeEffectiveModelsSorted(prs []ghpkg.PullRequest, runs []Ta
 		filtered = append(filtered, pr)
 	}
 	prAgg := aggregateGovernorPRModels(filtered, window, now)
-	resp, sample := rankEffectiveModels(prAgg, runs, filter, sample)
+	resp, sample := rankEffectiveModels(prAgg, runs, filter, sample, attribution)
 	applyEffectiveModelsEvidence(&resp, collectEffectiveModelEvidence(filtered, runs, window, filter, now), order)
 	resp.ModelRollup = runStatsModelRollup
-	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now)
+	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now, attribution)
 	return resp
 }
 
@@ -333,10 +406,10 @@ func aggregateContributeEffectiveModelsSorted(prs []ghpkg.PullRequest, runs []Ta
 // runs basis falls back to merged PRs when there is no run data) and ranks
 // the rows. The resolved sample is returned so the per-effort and
 // per-configuration splits apply the same rule.
-func rankEffectiveModels(prAgg governorPRModelsResponse, runs []TaskRunRecord, filter string, sample effectiveModelsSample) (contributeEffectiveModelsResponse, effectiveModelsSample) {
+func rankEffectiveModels(prAgg governorPRModelsResponse, runs []TaskRunRecord, filter string, sample effectiveModelsSample, attribution string) (contributeEffectiveModelsResponse, effectiveModelsSample) {
 	runStats := aggregateEffectiveRunStats(runs, filter)
 	sample = sample.resolved(runStats)
-	return aggregateEffectiveModelsFromPRAggregationSample(prAgg, runStats, filter, sample), sample
+	return aggregateEffectiveModelsFromPRAggregationSample(prAgg, runStats, filter, sample, attribution), sample
 }
 
 // aggregateEffectiveRunStats is the model-only rollup of the run log, keyed
@@ -378,6 +451,17 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 		}
 		if rec.Outcome == outcomeFailed {
 			st.FailedRuns++
+			// #22323: the failed runs split by what caused them. FailedRuns
+			// keeps its old meaning (every non-environment failure) so the
+			// "all" attribution mode is exactly today's numbers; the split
+			// feeds the model-attributable score and the setup-reliability
+			// column.
+			switch NormalizeTaskFailureKind(rec.FailureKind) {
+			case TaskFailureKindTask:
+				st.TaskFailedRuns++
+			case TaskFailureKindUnspecified:
+				st.UnspecifiedFailedRuns++
+			}
 		}
 		if rec.Outcome == outcomeCompleted && !rec.PRVerified {
 			st.NothingToShipRuns++
@@ -386,9 +470,10 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 	return runStats
 }
 
-func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsResponse, runStats map[string]*effectiveRunStats, filter string, sample effectiveModelsSample) contributeEffectiveModelsResponse {
+func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsResponse, runStats map[string]*effectiveRunStats, filter string, sample effectiveModelsSample, attribution string) contributeEffectiveModelsResponse {
 	filter = normalizeEffectiveModelsFilter(filter)
 	sample = sample.resolved(runStats)
+	attribution = normalizeEffectiveModelsFailureAttribution(attribution)
 	rows := map[string]*contributeEffectiveModelRow{}
 	for _, b := range prAgg.Buckets {
 		row := effectiveRowForModel(rows, b.Model)
@@ -404,6 +489,7 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 	}
 	for model, st := range runStats {
 		row := effectiveRowForModel(rows, model)
+		row.failureAttribution = attribution
 		if row.Backend == "" {
 			row.Backends, row.Backend = joinedBackends(st.backends)
 			for _, src := range st.sources {
@@ -423,11 +509,12 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 		row.MostReworked = append(row.MostReworked, item)
 	}
 
-	resp := contributeEffectiveModelsResponse{Window: prAgg.Window, Filter: filter, MinMergedPRs: sample.MinMergedPRs, MinRuns: sample.MinRuns}
+	resp := contributeEffectiveModelsResponse{Window: prAgg.Window, Filter: filter, MinMergedPRs: sample.MinMergedPRs, MinRuns: sample.MinRuns, FailureAttribution: attribution}
 	hidden := 0
 	for _, row := range rows {
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)
 		row.Unattributed = row.Model == modelfamily.Unknown
+		row.failureAttribution = attribution
 		row.Score = effectiveModelScore(*row)
 		if sample.ranks(*row) {
 			resp.Ranked = append(resp.Ranked, *row)
@@ -457,6 +544,10 @@ func effectiveRowForModel(rows map[string]*contributeEffectiveModelRow, model st
 }
 
 // setRunStats copies a run-log aggregate onto the row; nil leaves it unmeasured.
+// The rates follow the row's failure attribution (#22323): in the default
+// "model" mode they are computed over the model-attributable runs (unspecified
+// failures leave the denominator, the same way environment failures already
+// do), in "all" mode over every non-environment run, exactly today's values.
 func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 	if st == nil {
 		return
@@ -464,12 +555,34 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 	row.RunCount = st.Runs
 	row.VerifiedPRRuns = st.VerifiedPRRuns
 	row.FailedRuns = st.FailedRuns
-	row.NothingToShipRuns = st.NothingToShipRuns
+	row.TaskFailedRuns = st.TaskFailedRuns
+	row.UnspecifiedFailedRuns = st.UnspecifiedFailedRuns
 	row.EnvironmentFailedRuns = st.EnvironmentFailedRuns
+	row.SetupFailedRuns = st.EnvironmentFailedRuns + st.UnspecifiedFailedRuns
+	row.NothingToShipRuns = st.NothingToShipRuns
+	// Attempted runs: every terminal run record. Runs already holds the
+	// completed runs and the task and unspecified failures; only the
+	// environment failures were skipped, so they are added back. Setup
+	// reliability is the share of attempted runs that did not fail for
+	// setup reasons (#22313).
+	attempted := st.Runs + st.EnvironmentFailedRuns
+	if attempted > 0 {
+		row.SetupReliability = float64(attempted-row.SetupFailedRuns) / float64(attempted)
+	}
 	if st.Runs > 0 {
-		row.VerifiedPRRunRate = float64(st.VerifiedPRRuns) / float64(st.Runs)
-		row.FailureRate = float64(st.FailedRuns) / float64(st.Runs)
-		row.NothingToShipRate = float64(st.NothingToShipRuns) / float64(st.Runs)
+		denom := st.Runs
+		failed := st.FailedRuns
+		if normalizeEffectiveModelsFailureAttribution(row.failureAttribution) == effectiveModelsFailureAttributionModel {
+			// Unspecified failures are neither charged nor counted: the
+			// relay could not prove whose fault they were (#22323 decision).
+			denom -= st.UnspecifiedFailedRuns
+			failed = st.TaskFailedRuns
+		}
+		if denom > 0 {
+			row.VerifiedPRRunRate = float64(st.VerifiedPRRuns) / float64(denom)
+			row.FailureRate = float64(failed) / float64(denom)
+			row.NothingToShipRate = float64(st.NothingToShipRuns) / float64(denom)
+		}
 	}
 }
 
@@ -525,11 +638,29 @@ func wilsonCI(successes, n int) []float64 {
 // factors are scored pessimistically like first pass, so 0 failures in 3 runs
 // is not worth a full 1.0 (#21606). A row with no runs keeps the first-pass
 // bound alone: hive-agent PRs never have contributor runs.
+//
+// Failure attribution (#22323, part of #22313): in the default "model" mode
+// the failure factor charges only TaskFailedRuns, over the
+// model-attributable runs (RunCount minus the unspecified failures), so a
+// setup that crashes before the agent starts cannot sink the model's rank;
+// environment failures were already excluded (#21751) and unspecified ones
+// are left out the same way rather than charged, because the relay cannot
+// prove they are the model's fault. Nothing-to-ship stays charged: the agent
+// ran and shipped nothing. "all" restores the previous behavior.
 func effectiveModelScore(row contributeEffectiveModelRow) float64 {
 	score := wilsonLowerBound(row.FirstPassMerged, row.MergedPRs)
 	if row.RunCount > 0 {
-		score *= math.Max(0, 1-wilsonUpperBound(row.FailedRuns, row.RunCount))
-		score *= math.Max(0, 1-wilsonUpperBound(row.NothingToShipRuns, row.RunCount))
+		runs := row.RunCount
+		failed := row.FailedRuns
+		nothingToShip := row.NothingToShipRuns
+		if normalizeEffectiveModelsFailureAttribution(row.failureAttribution) == effectiveModelsFailureAttributionModel {
+			runs -= row.UnspecifiedFailedRuns
+			failed = row.TaskFailedRuns
+		}
+		if runs > 0 {
+			score *= math.Max(0, 1-wilsonUpperBound(failed, runs))
+			score *= math.Max(0, 1-wilsonUpperBound(nothingToShip, runs))
+		}
 	}
 	return score
 }

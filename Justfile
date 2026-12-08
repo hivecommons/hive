@@ -2036,10 +2036,13 @@ contribute-hive backend="" mode="docker": check-version
       # empty, writable ~/.claude and the #5088 credential gate says so. The
       # staged list is printed so the exposure is visible rather than silent.
       CLAUDE_STAGE_ALLOWLIST=".credentials.json settings.json"
-      # claude_refreshless_login <host-credentials> <staged-credentials> : write
+      # claude_refreshless_login <host-credentials> <staged-credentials> writes
       # the container's copy of the Claude login: the claudeAiOauth block with
       # the access token, WITHOUT refreshToken and refreshTokenExpiresAt, and
-      # nothing else from the file (#22403).
+      # nothing else from the file (#22403). It lives in
+      # bin/claude-login-restage.sh, beside the watcher that re-stages a newer
+      # host access token into the running container (#22412), so the launch
+      # and every re-stage write the same refresh-less form.
       #
       # Claude's OAuth refresh token rotates: each refresh spends it and mints a
       # new one. A full copy made the host and the container two holders of one
@@ -2052,19 +2055,16 @@ contribute-hive backend="" mode="docker": check-version
       # host's login (or another container's). This is the same rule hive-server
       # user sessions follow (sessionClaudeLogin, #18728).
       #
-      # Fails closed: without jq, or for a file that is not a login with an
-      # access token, nothing is staged (and the #5088 gate says so) rather
-      # than a copy that still carries the refresh token. jq's output and
-      # errors never reach the terminal, so no token material is printed.
-      claude_refreshless_login() {
-        local src="$1" dst="$2"
-        command -v jq >/dev/null 2>&1 || return 1
-        if ( umask 077; jq -ce '.claudeAiOauth as $o | select(($o | type) == "object" and (($o.accessToken // "") | type) == "string" and ($o.accessToken // "") != "") | {claudeAiOauth: ($o | del(.refreshToken, .refreshTokenExpiresAt))}' "$src" > "$dst" 2>/dev/null ) && chmod 600 "$dst" 2>/dev/null; then
-          return 0
-        fi
-        rm -f "$dst"
-        return 1
-      }
+      # Fails closed: without jq, without the helper, or for a file that is not
+      # a login with an access token, nothing is staged (and the #5088 gate
+      # says so) rather than a copy that still carries the refresh token. jq's
+      # output and errors never reach the terminal, so no token material is
+      # printed.
+      if ! source "{{justfile_directory()}}/bin/claude-login-restage.sh" 2>/dev/null; then
+        claude_refreshless_login() { return 1; }
+        claude_host_login_refreshable() { return 1; }
+        claude_restage_watch() { return 0; }
+      fi
       stage_claude_home() {
         local src="$1" dst="$2" f staged="" note=""
         mkdir -p "$dst"
@@ -2108,15 +2108,10 @@ contribute-hive backend="" mode="docker": check-version
         command -v jq >/dev/null 2>&1 || return 0
         jq -e --argjson now "$(( $(date +%s) * 1000 ))" '.claudeAiOauth as $o | (($o.accessToken // "") != "") and ((($o.expiresAt // 0) == 0) or (($o.expiresAt // 0) >= $now))' "$path" >/dev/null 2>&1
       }
-      # claude_host_login_refreshable <host-credentials> : the host holds a
-      # login whose access token has expired but which Claude Code on the host
-      # can refresh by itself (it carries a refresh token). Only decides which
-      # remedy the #5088 gate names: no token value is read out of jq.
-      claude_host_login_refreshable() {
-        local path="$1"
-        [ -f "$path" ] && command -v jq >/dev/null 2>&1 || return 1
-        jq -e '.claudeAiOauth as $o | (($o.refreshToken // "") != "")' "$path" >/dev/null 2>&1
-      }
+      # claude_host_login_refreshable <host-credentials> (in
+      # bin/claude-login-restage.sh): the host holds a login whose access token
+      # Claude Code on the host can refresh by itself (it carries a refresh
+      # token). Only decides which remedy the #5088 gate names.
       CLI_MOUNTS=""
       CLI_ENV_ARGS=()
       case "${BACKEND}" in
@@ -2531,8 +2526,14 @@ contribute-hive backend="" mode="docker": check-version
       # (the user just sees "no such container"). We remove it ourselves
       # in the cleanup trap below, after the logs have been read.
       OMP_SYNC_PID=""
+      CLAUDE_RESTAGE_PID=""
       cleanup_container() {
         "$RUNTIME" rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+        # #22412: stop re-staging the Claude login before the staging dir goes.
+        if [ -n "${CLAUDE_RESTAGE_PID}" ]; then
+          kill "${CLAUDE_RESTAGE_PID}" 2>/dev/null || true
+          wait "${CLAUDE_RESTAGE_PID}" 2>/dev/null || true
+        fi
         # #7922: omp's OAuth refresh tokens are single-use. When the container
         # refreshed the staged copy, the host's row became a revoked token and
         # the host's own omp (and every later launch, which stages that dead
@@ -2781,6 +2782,38 @@ contribute-hive backend="" mode="docker": check-version
             done
           ) &
           OMP_SYNC_PID=$!
+        fi
+      fi
+
+      # #22412: the container holds the host's Claude access token only, never
+      # its refresh token (#22403), so a task that outlives that token would
+      # stop at "Login expired". While the container runs, poll the host's
+      # ~/.claude/.credentials.json and, when it holds a newer access token
+      # (the host's Claude Code refreshed it), rewrite the staged copy in the
+      # same refresh-less form, atomically and 0600. The staged ~/.claude is a
+      # directory bind mount, so the rename is visible in the container, and
+      # Claude Code there rereads .credentials.json when its mtime changes.
+      # Each re-stage prints one audit line with the new expiry and no token.
+      # The launcher never refreshes the host's login itself: when the staged
+      # token nears expiry and the host has nothing newer, it says so ahead of
+      # time and names the fix. HIVE_CLAUDE_RESTAGE_SECONDS sets the cadence
+      # (default 60; 0 turns re-staging off), HIVE_CLAUDE_RESTAGE_WARN_SECONDS
+      # how early to warn (default 600).
+      if [[ "${BACKEND}" == "claude" && -f "${CLI_STAGE}/.claude/.credentials.json" ]]; then
+        CLAUDE_RESTAGE_SECONDS="${HIVE_CLAUDE_RESTAGE_SECONDS:-60}"
+        CLAUDE_RESTAGE_WARN_SECONDS="${HIVE_CLAUDE_RESTAGE_WARN_SECONDS:-600}"
+        [[ "${CLAUDE_RESTAGE_WARN_SECONDS}" =~ ^[0-9]+$ ]] || CLAUDE_RESTAGE_WARN_SECONDS=600
+        if [[ -n "${DOCKER_ROOTLESS}" ]]; then
+          # The staged tree is owned by the daemon's user namespace here, so
+          # the host user cannot write into it.
+          echo "Re-stage: off under rootless Docker; restart the instance to re-stage the host's Claude login (#22412)"
+        elif [[ "${CLAUDE_RESTAGE_SECONDS}" =~ ^[0-9]+$ && "${CLAUDE_RESTAGE_SECONDS}" -gt 0 ]]; then
+          claude_restage_watch "${HOME}/.claude/.credentials.json" "${CLI_STAGE}/.claude/.credentials.json" \
+            "${CLAUDE_RESTAGE_SECONDS}" "${CLAUDE_RESTAGE_WARN_SECONDS}" &
+          CLAUDE_RESTAGE_PID=$!
+          echo "Re-stage: the host's Claude login is checked every ${CLAUDE_RESTAGE_SECONDS}s and a newer access token is re-staged into the container (#22412)"
+        else
+          echo "Re-stage: off (HIVE_CLAUDE_RESTAGE_SECONDS=${CLAUDE_RESTAGE_SECONDS}); restart the instance to re-stage the host's Claude login"
         fi
       fi
 

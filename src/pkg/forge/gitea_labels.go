@@ -98,9 +98,8 @@ func (f *giteaForge) postIssueLabels(ctx context.Context, endpoint string, label
 	return labelNames(out), nil
 }
 
-// repoLabelIDs returns the id of each named repo label, creating the ones the
-// repo lacks.
-func (f *giteaForge) repoLabelIDs(ctx context.Context, owner, name string, labels []string) ([]int64, error) {
+// listRepoLabels returns every label the repo defines, paged.
+func (f *giteaForge) listRepoLabels(ctx context.Context, owner, name string) ([]gtLabelRef, error) {
 	endpoint := fmt.Sprintf("/repos/%s/%s/labels", url.PathEscape(owner), url.PathEscape(name))
 	var existing []gtLabelRef
 	err := f.paginate(ctx, endpoint, nil, func(body []byte) (int, error) {
@@ -114,6 +113,17 @@ func (f *giteaForge) repoLabelIDs(ctx context.Context, owner, name string, label
 	if err != nil {
 		return nil, fmt.Errorf("listing labels: %w", err)
 	}
+	return existing, nil
+}
+
+// repoLabelIDs returns the id of each named repo label, creating the ones the
+// repo lacks.
+func (f *giteaForge) repoLabelIDs(ctx context.Context, owner, name string, labels []string) ([]int64, error) {
+	existing, err := f.listRepoLabels(ctx, owner, name)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := fmt.Sprintf("/repos/%s/%s/labels", url.PathEscape(owner), url.PathEscape(name))
 	ids := make([]int64, 0, len(labels))
 	for _, want := range labels {
 		id, found := int64(0), false

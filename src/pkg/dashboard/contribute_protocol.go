@@ -555,6 +555,54 @@ func NormalizeTaskFailureKind(v string) string {
 	}
 }
 
+// Task failure reason codes (#22321, part of the #22313 family): a relay
+// that declares failure_kind "environment" MAY also send one of these closed
+// codes as failure_reason, saying WHICH environment failed without echoing
+// client free text. failure_kind keeps its three values; this enum refines
+// "environment" only. Self-reported and advisory like the kind: recorded and
+// surfaced read-only, never an input to selection or the failure cooldown.
+const (
+	// TaskFailureReasonCLIExitBeforeFirstTurn: the agent CLI exited before the first turn produced output.
+	TaskFailureReasonCLIExitBeforeFirstTurn = "cli_exit_before_first_turn"
+	// TaskFailureReasonAuthRequired: the CLI asked for a sign-in (expired login, /login prompt, 401).
+	TaskFailureReasonAuthRequired = "auth_required"
+	// TaskFailureReasonMissingCredentials: no usable credential for the contributor's own AI account.
+	TaskFailureReasonMissingCredentials = "missing_credentials"
+	// TaskFailureReasonQuotaOrRateLimit: the contributor's AI account is out of quota or rate-limited.
+	TaskFailureReasonQuotaOrRateLimit = "quota_or_rate_limit"
+	// TaskFailureReasonProvider5xx: the provider answered a retryable server error (500/502/503/504/529).
+	TaskFailureReasonProvider5xx = "provider_5xx"
+	// TaskFailureReasonIdleTimeout: the run timed out with no agent activity.
+	TaskFailureReasonIdleTimeout = "idle_timeout"
+	// TaskFailureReasonContainerOrToolchain: the container, CLI version or toolchain could not run the work.
+	TaskFailureReasonContainerOrToolchain = "container_or_toolchain"
+)
+
+// NormalizeTaskFailureReason maps a client-supplied reason code onto the
+// known set; absent, unknown or hostile values collapse to "" (never echoed
+// verbatim into an operator surface). Case-insensitive and space-trimmed,
+// mirroring NormalizeTaskFailureKind.
+func NormalizeTaskFailureReason(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case TaskFailureReasonCLIExitBeforeFirstTurn:
+		return TaskFailureReasonCLIExitBeforeFirstTurn
+	case TaskFailureReasonAuthRequired:
+		return TaskFailureReasonAuthRequired
+	case TaskFailureReasonMissingCredentials:
+		return TaskFailureReasonMissingCredentials
+	case TaskFailureReasonQuotaOrRateLimit:
+		return TaskFailureReasonQuotaOrRateLimit
+	case TaskFailureReasonProvider5xx:
+		return TaskFailureReasonProvider5xx
+	case TaskFailureReasonIdleTimeout:
+		return TaskFailureReasonIdleTimeout
+	case TaskFailureReasonContainerOrToolchain:
+		return TaskFailureReasonContainerOrToolchain
+	default:
+		return ""
+	}
+}
+
 // ContributorFailure is a read-only record of the most recent task failure a
 // connection reported (#2547). It is stored on the connection and surfaced on
 // FleetClanker, mirroring how lastIdleReason/IdleReason (#2546) made "why is

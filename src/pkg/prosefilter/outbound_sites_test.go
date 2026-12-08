@@ -140,6 +140,7 @@ var outboundSites = map[string]outboundSite{
 	"dashboard.(*Server).hubRequest":                     machine(reasonSpokeToHub),
 	"dashboard.(*Server).pollCopilotToken":               machine(reasonAuth),
 	"dashboard.(*Server).postBenchmarksBatch":            machine(reasonSpokeToHub),
+	"dashboard.forgeOAuthExchange":                       machine(reasonAuth),
 	"dashboard.kubernetesSelfUpgradeRequest":             machine(reasonPlatform),
 	"dashboard.meetingsSpeak":                            machine("persona voice sample, played back to the operator in the dashboard only"),
 	"dashboard.npsRelayPost":                             machine(reasonSpokeToHub),

@@ -426,7 +426,7 @@ func TestWorkSourceSeamNamesForgeToolsOnForgejoOnlyHive(t *testing.T) {
 		"hive-open-issue claim <N> --repo <owner/repo>", "hive-open-issue close <N> --repo <owner/repo>", "hive-open-issue edit-pr <N> --repo <owner/repo>",
 		"`hive-review <N> --repo <owner/repo> --record-verdict --verdict-file <path>`, which writes nothing to the forge",
 		"`hive-review <N> --repo <owner/repo> --approve`", "`--resolve-thread` is not served on a forge-only hive",
-		"hive-merge <N> --repo <owner/repo> --expect-sha <sha>",
+		"hive-merge --repo <owner/repo> --number <N> --expect-sha <sha>",
 		"`gh`, `gh api`, `hive-review --resolve-thread` or any `hive-gh` verb"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("Forgejo-only kick lacks %q:\n%s", want, msg)

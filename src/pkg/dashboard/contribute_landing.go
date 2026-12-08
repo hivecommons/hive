@@ -2412,6 +2412,9 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
   <span class="ops-filters__sep" aria-hidden="true"></span>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-sort="raw" title="Rank by the raw score">Raw</button>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-sort="adjusted" title="Rank by the score adjusted for how hard each model's tasks were">Difficulty-adjusted</button>
+  <span class="ops-filters__sep" aria-hidden="true"></span>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-eff-failures="model" title="Charge the score only with failures the model caused (task failures); setup failures move to the setup reliability column">Model-attributable only</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-failures="all" title="Charge every recorded failure to the model, as this card did before failure attribution">Count all failures</button>
 </div>
 <div class="effective-controls" role="group" aria-label="Minimum sample and grouping">
   <label class="effective-sample-label">Min sample <select class="hv-btn btn-secondary btn-sm" id="effective-min-sample" aria-label="Minimum sample"><option value="5">5</option><option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="custom">custom&hellip;</option></select></label>
@@ -2424,7 +2427,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 </div>
 <div class="ops-note effective-sample-note" id="effective-models-sample-note" role="status" hidden></div>
 <div id="effective-models-ranked"><div class="ops-empty">Loading effective models&hellip;</div></div>
-<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, not solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
+<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, not solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
 </div>
 </div>
 <!-- Fleet work (#6945): this panel was titled "My work" while rendering the work
@@ -3240,7 +3243,13 @@ function effectiveScoreCell(x){
   var sub=adj?('raw '+Number(x.score||0).toFixed(3)+(x.adjusted_fallback?' · no known difficulty':' · ×'+Number(x.difficulty_factor||1).toFixed(2))):(x.adjusted_score!=null?'adjusted '+Number(x.adjusted_score||0).toFixed(3):'');
   return v+(iv?'<div class="effective-sub">'+iv+'</div>':'')+(sub?'<div class="effective-sub">'+sub+'</div>':'');
 }
-var effectiveModelsLastData=null;
+// Failure attribution (#22313): 'model' charges only task failures to the
+// score, 'all' restores the old count-everything view. The choice is kept in
+// the page URL's query string (?failures=), so a shared link shows the same
+// table.
+var effectiveModelsFailures='model';
+try{(function(){var p=new URLSearchParams(location.search).get('failures');if(p==='all'||p==='model')effectiveModelsFailures=p;})();}catch(e){}
+try{(function(){var on=document.querySelector('[data-eff-failures="'+effectiveModelsFailures+'"]');if(on){document.querySelectorAll('[data-eff-failures]').forEach(function(b){b.classList.toggle('active',b===on);});}})();}catch(e){}var effectiveModelsLastData=null;
 var effectiveModelsLoadSeq=0;
 var effectiveModelsRequested=false;
 // Minimum sample and grouping (#22320): the same controls, with the same
@@ -3323,12 +3332,25 @@ function effectiveRateCI(x,key,cell){
   var n=Number(x[key+'_n']||0),lo=Math.round((Number(r[0])||0)*100),hi=Math.round((Number(r[1])||0)*100);
   return '<div class="effective-rate" title="95%% Wilson interval '+lo+'%% to '+hi+'%% over n='+n+'">'+cell+'<div class="effective-sub effective-ci">n='+n+' · '+lo+'-'+hi+'%%</div></div>';
 }
+// Setup reliability (#22313): the share of attempted runs (runs plus
+// environment and unspecified failures) that did not fail for setup reasons,
+// with the failed count beside it. '—' when nothing was attempted.
+function effectiveSetupPct(x){
+  var runs=Number(x&&x.runs||0),setup=Number(x&&x.setup_failed_runs||0);
+  var attempted=runs+setup;
+  if(attempted<=0)return '—';
+  return effectivePct((attempted-setup)/attempted)+' ('+setup+' setup)';
+}
 function effectiveCoverageText(c){
   if(!c)return '';
   var days=Number(c.closed_pr_lookback_days||0);
   var prs='Closed PRs: last '+days+' days scanned'+(c.closed_prs_partial?' (partial for this window)':'');
   var runs='Runs: '+(c.runs_since?'since '+String(c.runs_since).slice(0,10):'none retained')+(c.runs_partial?' (older runs rotated out)':'');
-  return 'Coverage — '+prs+' · '+runs+'.';
+  var clamp='';
+  if(Number(c.runs_excluded_before_pr_history||0)>0&&c.scored_runs_since){
+    clamp=' Scoring starts '+String(c.scored_runs_since).slice(0,10)+': '+Number(c.runs_excluded_before_pr_history||0)+' older run(s) are excluded because the closed-PR history does not reach back that far.';
+  }
+  return 'Coverage — '+prs+' · '+runs+'.'+clamp;
 }
 function effectiveFixed(v){return (Number(v)||0).toFixed(1);}
 function loadEffectiveModelsIfOpen(){
@@ -3340,7 +3362,7 @@ function loadEffectiveModels(){
   var mount=document.getElementById('effective-models-ranked');if(!mount)return;
   mount.innerHTML='<div class="ops-empty">Loading effective models&hellip;</div>';
   document.querySelectorAll('[data-eff-sort]').forEach(function(b){b.classList.toggle('active',b.getAttribute('data-eff-sort')===effectiveModelsSort);});
-  var url='/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&filter='+encodeURIComponent(effectiveModelsFilter)+effSampleQuery()+'&sort='+encodeURIComponent(effectiveModelsSort);
+  var url='/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&filter='+encodeURIComponent(effectiveModelsFilter)+'&failures='+encodeURIComponent(effectiveModelsFailures)+effSampleQuery()+'&sort='+encodeURIComponent(effectiveModelsSort);
   effectiveModelsLoadSeq=(effectiveModelsLoadSeq||0)+1;var seq=effectiveModelsLoadSeq;
   fetch(url).then(function(r){return r.json();}).then(function(d){if(seq!==effectiveModelsLoadSeq)return;renderEffectiveModels(d||{});}).catch(function(){
     if(seq!==effectiveModelsLoadSeq)return;
@@ -3369,6 +3391,9 @@ function renderEffectiveModels(data){
     {key:'runs',type:'number',value:function(x){return x.runs;}},
     {key:'verified_pr_run_rate',type:'percent',value:function(x){return x.verified_pr_run_rate;}},
     {key:'failure_rate',type:'percent',value:function(x){return x.failure_rate;}},
+    {key:'task_failed_runs',type:'number',value:function(x){return x.task_failed_runs;}},
+    {key:'setup_reliability',type:'percent',value:function(x){return Number(x&&x.runs||0)+Number(x&&x.setup_failed_runs||0)>0?Number(x.setup_reliability||0):0;}},
+    {key:'unspecified_failed_runs',type:'number',value:function(x){return x.unspecified_failed_runs;}},
     {key:'nothing_to_ship_rate',type:'percent',value:function(x){return x.nothing_to_ship_rate;}},
     {key:'worst_prs',type:'text',value:function(x){return (x.most_reworked||[]).map(function(pr){return (pr.repo||'')+'#'+(pr.number||'');}).join(' ');}}
   ];
@@ -3390,6 +3415,9 @@ function renderEffectiveModels(data){
       '<th aria-sort="'+sortable.ariaSort('runs')+'">'+sortable.header('runs','Runs')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('verified_pr_run_rate')+'">'+sortable.header('verified_pr_run_rate','PR run rate')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('failure_rate')+'">'+sortable.header('failure_rate','Failure')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('task_failed_runs')+'">'+sortable.header('task_failed_runs','Task fails')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('setup_reliability')+'">'+sortable.header('setup_reliability','Setup reliability')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('unspecified_failed_runs')+'">'+sortable.header('unspecified_failed_runs','Unspecified')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('nothing_to_ship_rate')+'">'+sortable.header('nothing_to_ship_rate','Nothing to ship')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('worst_prs')+'">'+sortable.header('worst_prs','Worst PRs')+'</th></tr></thead><tbody>'+
       sortable.rows.map(function(x){
@@ -3411,6 +3439,9 @@ function renderEffectiveModels(data){
           '<td>'+Number(x.runs||0)+'</td>'+
           '<td>'+effectiveRateCI(x,'verified_pr_run_rate',effectiveRunPct(x,x.verified_pr_run_rate))+'<div class="effective-sub">'+Number(x.verified_pr_runs||0)+' PR runs</div></td>'+
           '<td>'+effectiveRateCI(x,'failure_rate',effectiveRunPct(x,x.failure_rate))+'</td>'+
+          '<td>'+Number(x.task_failed_runs||0)+'</td>'+
+          '<td>'+effectiveSetupPct(x)+'</td>'+
+          '<td>'+Number(x.unspecified_failed_runs||0)+'</td>'+
           '<td>'+effectiveRateCI(x,'nothing_to_ship_rate',effectiveRunPct(x,x.nothing_to_ship_rate))+'</td>'+
           '<td class="effective-muted">'+(worst||'—')+'</td></tr>';
       }).join('')+'</tbody></table>';
@@ -3423,10 +3454,12 @@ function renderEffectiveModels(data){
 }
 // effectiveConfigRows lists run configurations (#21933): one row per
 // executor + prewalk + advisor configuration, read from its configuration
-// line, so an assisted run never reads as the bare model.
+// line, so an assisted run never reads as the bare model. The failure
+// attribution columns match the model rows (#22313), so the two tables
+// reconcile.
 function effectiveConfigRows(list){
   if(!list.length)return '<div class="ops-empty">No run configurations recorded in this view.</div>';
-  return '<table class="effective-table"><thead><tr><th>Rank</th><th>Configuration</th><th>Merged PRs</th><th>First-pass</th><th>Runs</th><th>PR run rate</th><th>Failure</th><th>Nothing to ship</th></tr></thead><tbody>'+
+  return '<table class="effective-table"><thead><tr><th>Rank</th><th>Configuration</th><th>Merged PRs</th><th>First-pass</th><th>Runs</th><th>PR run rate</th><th>Failure</th><th>Task fails</th><th>Setup reliability</th><th>Unspecified</th><th>Nothing to ship</th></tr></thead><tbody>'+
     list.map(function(x){
       var mode=x.legacy?'legacy / unknown':(x.mode||'unknown');
       return '<tr><td>'+(x.effectiveness_rank?('#'+Number(x.effectiveness_rank)):'-')+'</td>'+
@@ -3436,6 +3469,9 @@ function effectiveConfigRows(list){
         '<td>'+Number(x.runs||0)+'</td>'+
         '<td>'+effectiveRateCI(x,'verified_pr_run_rate',effectiveRunPct(x,x.verified_pr_run_rate))+'</td>'+
         '<td>'+effectiveRateCI(x,'failure_rate',effectiveRunPct(x,x.failure_rate))+'</td>'+
+        '<td>'+Number(x.task_failed_runs||0)+'</td>'+
+        '<td>'+effectiveSetupPct(x)+'</td>'+
+        '<td>'+Number(x.unspecified_failed_runs||0)+'</td>'+
         '<td>'+effectiveRateCI(x,'nothing_to_ship_rate',effectiveRunPct(x,x.nothing_to_ship_rate))+'</td></tr>';
     }).join('')+'</tbody></table>';
 }
@@ -3451,7 +3487,16 @@ document.addEventListener('click',function(e){
   var sortBtn=e.target&&e.target.closest&&e.target.closest('[data-eff-sort]');
   if(sortBtn){effectiveModelsSort=sortBtn.getAttribute('data-eff-sort')==='adjusted'?'adjusted':'raw';effectiveModelsSortSave();document.querySelectorAll('[data-eff-sort]').forEach(function(b){b.classList.toggle('active',b===sortBtn);});loadEffectiveModels();return;}
   var filter=e.target&&e.target.closest&&e.target.closest('[data-eff-filter]');
-  if(filter){effectiveModelsFilter=filter.getAttribute('data-eff-filter')||'all';document.querySelectorAll('[data-eff-filter]').forEach(function(b){b.classList.toggle('active',b===filter);});loadEffectiveModels();}
+  if(filter){effectiveModelsFilter=filter.getAttribute('data-eff-filter')||'all';document.querySelectorAll('[data-eff-filter]').forEach(function(b){b.classList.toggle('active',b===filter);});loadEffectiveModels();return;}
+  // Failure attribution toggle (#22313): re-query with failures=model|all and
+  // keep the choice in the page URL, so the link shares the view.
+  var fail=e.target&&e.target.closest&&e.target.closest('[data-eff-failures]');
+  if(fail){
+    effectiveModelsFailures=fail.getAttribute('data-eff-failures')==='all'?'all':'model';
+    document.querySelectorAll('[data-eff-failures]').forEach(function(b){b.classList.toggle('active',b===fail);});
+    try{var u=new URL(location.href);u.searchParams.set('failures',effectiveModelsFailures);history.replaceState(null,'',u);}catch(err){}
+    loadEffectiveModels();
+  }
 });
 // tierBadge renders a small tier medallion / rank badge from a REAL trust tier.
 // The five known tiers each get a muted metal-ish accent class; an unknown/blank

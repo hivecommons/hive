@@ -292,6 +292,41 @@ func TestForgeReadRelayServesGitLab(t *testing.T) {
 	}
 }
 
+// fakeGiteaReadAPI is a Gitea read adapter: the shared Gitea-family read
+// code behind a kind that says gitea.
+type fakeGiteaReadAPI struct {
+	*fakeReadAPI
+}
+
+func (f *fakeGiteaReadAPI) Kind() forge.Kind { return forge.KindGitea }
+
+// A Gitea repo is served (#22079), its views say so, and a pull request's
+// comments come from the issue side, as on Forgejo: the Gitea family numbers
+// them together.
+func TestForgeReadRelayServesGitea(t *testing.T) {
+	h := newReadHarness(t)
+	h.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "widgets", Forge: config.ForgeGitea}}
+	h.api.comments = []forge.IssueComment{{ID: 4, Author: "gt-author"}}
+	gt := &fakeGiteaReadAPI{fakeReadAPI: h.api}
+	forgeReadAPIForRepo = func(*config.Config, string) (forge.ReadAPI, error) { return gt, nil }
+
+	var pr map[string]any
+	h.readView(t, forgeReadRequest{Agent: "worker", Repo: "widgets", Kind: "pr", Number: 50}, &pr)
+	if pr["forge"] != "gitea" || pr["title"] != "Add x" || pr["mergeable"] != "MERGEABLE" {
+		t.Errorf("Gitea pr view = %v", pr)
+	}
+
+	var view struct {
+		Comments []map[string]any `json:"comments"`
+		Forge    string           `json:"forge"`
+	}
+	h.chowned = nil // readView asserts exactly one delivery per read
+	h.readView(t, forgeReadRequest{Agent: "worker", Repo: "widgets", Kind: "pr-comments", Number: 50}, &view)
+	if view.Forge != "gitea" || len(view.Comments) != 1 || view.Comments[0]["author"] != "gt-author" {
+		t.Errorf("Gitea pr-comments view = %+v", view)
+	}
+}
+
 func TestForgeReadRelayRefusals(t *testing.T) {
 	cases := map[string]struct {
 		mutate func(*readHarness, *forgeReadRequest)
@@ -307,9 +342,6 @@ func TestForgeReadRelayRefusals(t *testing.T) {
 			h.cfg.Project.Repos = []string{"widgets", "gadgets"}
 			h.cfg.Agents = map[string]config.AgentConfig{"worker": {Repos: []string{"gadgets"}}}
 		}, ".rejected", "read rejected"},
-		"gitea repo": {func(h *readHarness, _ *forgeReadRequest) {
-			h.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "widgets", Forge: config.ForgeGitea}}
-		}, ".rejected", "forgejo and gitlab repos only"},
 		"forge 404": {func(h *readHarness, _ *forgeReadRequest) {
 			h.api.err = errors.New("forgejo: read pull request acme/widgets#50: GET /pulls/50 returned status 404")
 		}, ".rejected", "404"},

@@ -122,6 +122,10 @@ type Scheduler struct {
 	sourceMemory     *ioscan.SourceMemory
 	sourceMemoryOnce sync.Once
 	mu               sync.RWMutex
+
+	// bundleLedger holds the living work bundles renewed at each kick
+	// (workbundle_lease.go, #22411); it guards itself, never with mu.
+	bundleLedger bundleLedger
 }
 
 // SetRunTriageDeps attaches the narrow surfaces the scheduler needs for the

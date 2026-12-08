@@ -3,6 +3,8 @@ package github
 import (
 	"regexp"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/decisionpolicy"
 )
 
 // summaryNeedLabel is the Summary block line a hive agent uses to say what
@@ -45,4 +47,19 @@ func summaryAsksMaintainerDecision(body string) bool {
 		return summaryDecisionAsk.MatchString(rest)
 	}
 	return false
+}
+
+// summaryDecisionAskResolvedByPolicy reports whether a park that comes only
+// from summaryAsksMaintainerDecision (no --needs-decision) is lifted by the
+// decision policy (hivecommons/hive#22304). That is the case only when
+// project.agent_issue_decision_policy is set to "resolve" explicitly (an
+// unset policy and "escalate" keep the #21747 park) and the issue text
+// names no risk category, so a risk question still parks. The Summary
+// wording is then a hint, not a label decision, and the issue is filed in
+// its ordinary queue.
+func (c *Client) summaryDecisionAskResolvedByPolicy(title, body string) bool {
+	if !strings.EqualFold(strings.TrimSpace(c.getAgentIssueDecisionPolicy()), decisionpolicy.PolicyResolve) {
+		return false
+	}
+	return !decisionpolicy.Classify(strings.TrimSpace(title + "\n" + body)).Escalate
 }

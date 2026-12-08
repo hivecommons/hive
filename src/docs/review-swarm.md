@@ -12,9 +12,10 @@ The `pkg/review` package ships five built-in review perspectives:
 - `style` — maintainability, conventions, readability, repository idioms
 - `docs-currency` — documentation, examples, generated docs, operator-facing text that must change with behavior
 
-One more is built in but off by default:
+Two more are built in but off by default:
 
 - `plan_match` — whether the diff implements the approved plan wave named by the PR's `Hive-Run:` / `Hive-Plan:` trailers (hivecommons/hive#8317). See [Plan match](#plan-match) below.
+- `final_review` — one last whole-PR check, asked only after every other perspective approved the head, and required for merge (hivecommons/hive#21582). See [Final review before merge](#final-review-before-merge) below.
 
 Which perspectives run, and what each is told to look for, are per-hive settings under `review:` (Governor → Features → Review Gate → Perspectives in the dashboard):
 
@@ -98,6 +99,31 @@ review:
 ```
 
 The toggle is separate from `review.perspectives` so enabling it never requires spelling out the whole selection; `plan_match` may also be listed there explicitly. It is omitted from the settings UI's built-in list for the same reason. Off by default because the perspective only earns its cost on a hive whose PRs carry run trailers and whose plans live in its bead stores.
+
+### Final review before merge
+
+`final_review` is for a hive that runs its everyday reviewers cheaply and wants one expensive check right before merge (hivecommons/hive#21582). It is a perspective, so it reuses the swarm's dispatch, verdict, fix loop and merge gate, but the swarm treats it differently in two ways:
+
+- **It waits its turn.** The dispatcher holds `final_review` back until every other perspective in the set has reported `approve` for the PR's current head (and body). While any of them is missing, still pending, or asked for changes, it is not dispatched and the head is not recorded as waiting for a reviewer. It has no schedule or cadence of its own: it is asked when a head's regular review completes as approved, once per head, and costs nothing otherwise.
+- **The merge gate waits for it.** With `final_review` in the set, an aggregate is `approve` (and `merge_eligible`) only once `final_review` has approved too. Until then the head stays `incomplete`, so with `review.require_approval` on the PR is not merge-eligible. Without `require_approval` the verdict is recorded but, like every other review verdict, gates nothing.
+
+A `final_review` that requests changes routes to the fixer like any other perspective. The fixed head is reviewed by the regular perspectives first; `final_review` runs again only once they approve it. Its kick is the ordinary perspective kick (the same instructions the regular reviewer gets), with its own focus line; override that with `review.perspective_prompts.final_review`.
+
+Turn it on from Governor -> Features -> Review Gate -> "Final review before merge", or in config, optionally pinning the model and reasoning effort it runs with:
+
+```yaml
+review:
+  require_approval: true
+  final_review:
+    enabled: true        # default false; appends final_review to the perspective set
+    backend: copilot     # optional pin, as a review.perspective_models entry;
+    model: gpt-6.2-astra # it takes precedence over perspective_models.final_review
+    effort: high         # optional; needs model
+```
+
+The pin works like a `review.perspective_models` entry: the kick's independent-review section tells the reviewer to run the pass in a sub-agent on that model at that effort, the reviewer agent's `exclude_author_model` / `exclude_author_family` / `fallback` still apply, and `review.bot_author_model` still replaces it on bot-authored PRs. Without a model the pass runs on the reviewer's own pool or model. The reviewer lanes are the ordinary `review.reviewer_agents`; nothing routes other perspectives onto the pinned model.
+
+Config load refuses `final_review` together with `review.max_perspectives_per_pr` (the cap would stop the final pass from ever being asked) or with `review_heads` (head dispatch asks every perspective at once). The dashboard refuses to switch it on in either case. A delta re-review that re-stamps an earlier verdict onto a trivially changed head carries that verdict's `final_review` approval with it, as it does every other perspective's.
 
 Each reviewer returns a JSON object that extends the `pkg/outputschema.AgentReport` contract — or, for a combined review, a JSON array of one such object per perspective, all for the same PR and head SHA. Required AgentReport fields remain `lane`, `kind`, `findings`, `prs_opened`, `beads_filed`, and `summary`; review reports add `perspective`, `verdict`, `repo`, `number`, and optional `head_sha`. `kind` must be `review`. `head_sha` should be the full 40-character head; an abbreviated one (7+ hex digits, as `git rev-parse --short` or the PR page prints) is accepted and widened by the relay to the dispatch head or the PR's current head it prefixes, so the verdict is stored under the spelling every lane looks it up by.
 
@@ -669,8 +695,7 @@ A pause is not counted, so pausing the lane's agent does not move the lane. If n
 
 **What a dynamic replica is.** Nothing new: the controller raises or lowers the lane's materialised replica count and the ordinary `ExpandAgentReplicas` path creates `reviewer-3`, `reviewer-4` … with the same role, prompt, beads directory, scoped token, tmux pane and cadence key as a configured `reviewer-2`. The planner, kick governor, dashboard agent list and token cache cannot tell them apart. The entrypoint pre-creates the per-agent user and token cache for every name up to the replica cap, so a replica added at 03:00, or after `max` was raised at runtime, can read its token. The declared `replicas:` only seeds the initial count (clamped into `[min, max]`) and is what is persisted; the live count survives a config reload and is never written to `hive.yaml`.
 
-**Observability.** One log line per decision — `reviewer autoscale: 2→3 reason=backlog=7 oldest=41m0s`, `reviewer autoscale: 3→2 drain reviewer-3 reason=idle for 5 cycles`, `reviewer autoscale: 3→2 retire reviewer-3 reason=idle`, `reviewer autoscale: 2→3 blocked by cpu`. `/api/status.reviewerAutoscale` carries `enabled`, `agent`, `min`, `max`, `current`, `target`, `draining`, `backlog`, `oldestWait`, the streaks and `lastDecision`; the Agents section shows the lane's reviewer count with an *auto* badge (replicas show *auto* / *draining*) whose tooltip carries the last decision. The knobs live in Settings → Review Gate → Reviewers → *Scale reviewers with the backlog* (owner only; `PUT /api/config/review` sub-object `reviewer_autoscale`). An owner can set the same knobs, and the other Review Gate settings, through the admin MCP write operation `review.settings`, for example `{"reviewer_autoscale": {"enabled": true, "max": 2}}`; it sends only the fields named, with a before/after preview ([admin-mcp.md](admin-mcp.md#registered-operations)).
-**Observability.** One log line per decision — `reviewer autoscale: 2→3 reason=backlog=7 oldest=41m0s`, `reviewer autoscale: 3→2 drain reviewer-3 reason=idle for 5 cycles`, `reviewer autoscale: 4→3 drain reviewer-4 reason=above max 3`, `reviewer autoscale: 3→2 retire reviewer-3 reason=idle`, `reviewer autoscale: 2→3 blocked by cpu`. `/api/status.reviewerAutoscale` carries `enabled`, `agent`, `min`, `max`, `current`, `target`, `draining`, `backlog`, `oldestWait`, the streaks and `lastDecision`; the Agents section shows the lane's reviewer count with an *auto* badge (replicas show *auto* / *draining*) whose tooltip carries the last decision. The knobs live in Settings → Review Gate → Reviewers → *Scale reviewers with the backlog* (owner only; `PUT /api/config/review` sub-object `reviewer_autoscale`).
+**Observability.** One log line per decision — `reviewer autoscale: 2→3 reason=backlog=7 oldest=41m0s`, `reviewer autoscale: 3→2 drain reviewer-3 reason=idle for 5 cycles`, `reviewer autoscale: 4→3 drain reviewer-4 reason=above max 3`, `reviewer autoscale: 3→2 retire reviewer-3 reason=idle`, `reviewer autoscale: 2→3 blocked by cpu`. `/api/status.reviewerAutoscale` carries `enabled`, `agent`, `min`, `max`, `current`, `target`, `draining`, `backlog`, `oldestWait`, the streaks and `lastDecision`; the Agents section shows the lane's reviewer count with an *auto* badge (replicas show *auto* / *draining*) whose tooltip carries the last decision. The knobs live in Settings → Review Gate → Reviewers → *Scale reviewers with the backlog* (owner only; `PUT /api/config/review` sub-object `reviewer_autoscale`). An owner can set the same knobs, and the other Review Gate settings, through the admin MCP write operation `review.settings`, for example `{"reviewer_autoscale": {"enabled": true, "max": 2}}`; it sends only the fields named, with a before/after preview ([admin-mcp.md](admin-mcp.md#registered-operations)).
 
 **Replica identities.** The container entrypoint provisions the lane agent's `hive-<name>-N` users, private groups and token caches up to the replica cap (5) whether or not autoscale is on at boot, so turning it on later or raising `max` needs no restart ([#21682](https://github.com/hivecommons/hive/issues/21682)). If a replica's identity is missing anyway, the hive does not launch it: it writes one `replica_identity_unprovisioned agent=<name>` audit row per replica and lists it in `/api/status.reviewerAutoscale.unprovisioned` with a `restartReason`; restart the hive container to provision it.
 

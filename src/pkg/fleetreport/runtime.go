@@ -50,6 +50,11 @@ const (
 	ClassAgentStall     = crux.ClassAgentStall
 	ClassAgentCrashLoop = crux.ClassAgentCrashLoop
 	ClassCIPollNudge    = crux.ClassCIPollNudge
+	// ClassSandboxJobNeverStarted: a Job-runtime kick pod was placed but its
+	// sandbox never started (hivecommons/hive#22253); the manager reports it
+	// once per (agent, node, pod-start detail) instead of the kick failing as
+	// an ordinary timeout.
+	ClassSandboxJobNeverStarted = crux.ClassSandboxJobNeverStarted
 	// ClassIssueRequestStuck and ClassEffectLedgerOpStuck are queue-health
 	// classes: a relay request that keeps failing or a journaled external
 	// effect that stays Unknown is work the hive is silently not doing. Both
@@ -309,6 +314,10 @@ var Classes = map[string]ClassSpec{
 	ClassGitHubAppStatusesPermission: {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"could not set the prow/lgtm commit status: the github app lacks the statuses: write permission", "pr-gate: verify pr contents is missing on recent heads: the github app lacks the statuses: write permission"}},
 	ClassProxyPlainForwardFailed:     {Component: "github-proxy", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"proxy: plain http forward failed"}},
 	ClassAgentLifecycleRepeated:      {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"failed to send kick", "agent cli crashed (bare shell detected)", "tmux kill-session before restart failed", "agent tmux session missing", "would restart dead agent"}},
+	// A kick pod that never started is reported on the first observation: the
+	// grace already waited, and the manager keys it per (agent, node, pod-start
+	// detail), so one issue covers a bad node or storage backend (#22253).
+	ClassSandboxJobNeverStarted: {Component: "agent-runtime", Severity: "medium", MinCount: 1, Keywords: []string{"did not start its sandbox", "job_never_started", "sandbox job never started"}},
 }
 
 // LogFedClass returns the LogFed class whose Keyword msg contains, or "".

@@ -1,8 +1,7 @@
 package automerge
 
-// Fork-PR automation (operator plan P0-2): Part A eligibility/idempotency and
-// Part B's classifier/guardrails, plus fake-client assertions for the label,
-// branch, PR, comment and close actions.
+// Fork-PR automation (operator plan P0-2): Part A eligibility/idempotency,
+// plus fake-client assertions for the label action.
 
 import (
 	"context"

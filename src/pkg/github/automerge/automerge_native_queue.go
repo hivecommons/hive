@@ -736,13 +736,23 @@ func (c *Engine) tryNativeQueueAfterRouting(ctx context.Context, pr *gh.PullRequ
 }
 
 // reconcileNativeQueueGate runs for the owning lane's rejected candidates,
-// including cheap prefilter holds. Never withdraw another actor's entry.
+// including cheap prefilter holds. Never withdraw another actor's entry, and
+// never withdraw for the queued lane's own authority an entry another lane
+// vouches for (hivecommons/hive#22294).
 func (c *Engine) reconcileNativeQueueGate(ctx context.Context, lane, owner, repo string, pr *gh.PullRequest, reason string) {
 	if c == nil || c.observeOnly {
 		return
 	}
 	t := c.nativeQueue(owner + "/" + repo)
-	if t == nil || pr == nil || pr.GetNodeID() == "" || !nativeQueueWithdrawReason(reason) {
+	if t == nil || pr == nil {
+		return
+	}
+	// A forge-state snapshot PR carries no node ID, yet the lane's outcome
+	// still vouches for (or stops vouching for) the head it evaluated.
+	vouches := c.nativeQueueVouchesOrShared()
+	key, head := stageKey(owner, repo, pr.GetNumber()), pr.GetHead().GetSHA()
+	vouches.note(key, lane, head, reason, c.clock())
+	if pr.GetNodeID() == "" || !nativeQueueWithdrawReason(reason) {
 		return
 	}
 	// A base without a queue holds no entry to withdraw; reuse the probe
@@ -756,6 +766,17 @@ func (c *Engine) reconcileNativeQueueGate(ctx context.Context, lane, owner, repo
 	}
 	if lane == stageLaneContributor && c.trustedAuthorDecision(author, c.currentTrustedAuthorPolicy().RequireRole).Allowed {
 		return
+	}
+	// A missing or stale Hive queue approval says only that the queued lane
+	// cannot merge the PR. When the contributor or trusted-author lane let
+	// this head through every gate into the queue, the entry is that lane's:
+	// withdrawing it cancelled the merge group, and that lane enqueued it
+	// again on its next pass.
+	if lane == nativeQueueLaneQueued && queuedLaneAuthorityReason(reason) {
+		if other := vouches.otherLane(key, lane, head, c.clock()); other != "" {
+			c.debug("native merge queue entry kept", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "lane", lane, "reason", reason, "vouched_by", other)
+			return
+		}
 	}
 	login := botSlug(c.transport.AppBotLogin())
 	if login == "" {

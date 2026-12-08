@@ -22,15 +22,15 @@ import (
 // On a forge-only hive an agent has no tool that reads a pull request or an
 // issue: hive-gh fronts the GitHub gh wrapper, and the agent holds no forge
 // credential. This relay serves `hive-gh pr view` / `issue view` / `pr
-// checks` for a Forgejo or GitLab repo (GitLab: #22110), with the clone
-// relay's pattern
+// checks` for a Gitea, Forgejo or GitLab repo (Gitea: #22079; GitLab:
+// #22110), with the clone relay's pattern
 // (forge_clone_relay.go):
 //
 //   - hive-gh drops {agent, repo, kind, number} in the read-requests queue.
 //     The request file's owner UID must be the agent named
 //     (AuthorizeForgeClone, the same gate a clone passes: reading the change
 //     is no more than cloning it), and the repo must be managed, off GitHub,
-//     not paused, in the agent's scope and on Forgejo or GitLab.
+//     not paused, in the agent's scope and on Gitea, Forgejo or GitLab.
 //   - The hive reads through the forge adapter (forge.ReadAPI) with the
 //     token work discovery already uses; the token never leaves the hive.
 //   - The answer is the compact JSON projection hive-gh prints for GitHub,
@@ -104,10 +104,9 @@ type forgeReadResponse struct {
 	At       string `json:"at"`
 }
 
-// forgeReadAPIForRepo builds the read adapter for a Forgejo or GitLab repo,
-// with the
-// URL, token and token-host rules of forgeListerForRepo. It is a variable so
-// tests can substitute a fake.
+// forgeReadAPIForRepo builds the read adapter for a Gitea, Forgejo or GitLab
+// repo, with the URL, token and token-host rules of forgeListerForRepo. It
+// is a variable so tests can substitute a fake.
 var forgeReadAPIForRepo = func(cfg *config.Config, repo string) (forge.ReadAPI, error) {
 	l, err := forgeListerForRepo(cfg, repo)
 	if err != nil {
@@ -206,8 +205,8 @@ func (r *forgeRequestRelay) handleRead(ctx context.Context, path string) (read b
 		reject(fmt.Sprintf("repo %q is not managed by this hive", req.Repo))
 		return false
 	}
-	if k := cfg.ForgeKindForRepo(repo); k != config.ForgeForgejo && k != config.ForgeGitLab {
-		reject(fmt.Sprintf("repo %s is on %s; the read relay serves forgejo and gitlab repos only", repo, k))
+	if k := cfg.ForgeKindForRepo(repo); k != config.ForgeForgejo && k != config.ForgeGitLab && k != config.ForgeGitea {
+		reject(fmt.Sprintf("repo %s is on %s; the read relay serves gitea, forgejo and gitlab repos only", repo, k))
 		return false
 	}
 	attempt := r.attempts[path] + 1
@@ -241,8 +240,9 @@ func (r *forgeRequestRelay) handleRead(ctx context.Context, path string) (read b
 // forgeReadView reads one pull request, issue or check list and returns it
 // as the compact projection hive-gh prints on GitHub (bin/hive-gh.sh), with
 // the same key names, so a policy or agent reading those keys works on either
-// forge. It is a subset of that projection: Forgejo's API has no
-// counterpart this adapter reads for mergeStateStatus, reviewDecision,
+// forge. It is a subset of that projection: the Gitea-family API (Gitea and
+// Forgejo) has no counterpart this adapter reads for mergeStateStatus,
+// reviewDecision,
 // additions, deletions, changedFiles (pull request) or stateReason and
 // milestone (issue), so those keys are absent and a gate reading them gets
 // null.
@@ -292,11 +292,13 @@ func forgeReadView(ctx context.Context, api forge.ReadAPI, repo, kind string, nu
 		if pr.Merged {
 			state = "MERGED"
 		}
-		// Forgejo's mergeable is a bare bool. It is false on a merged or
-		// closed pull request and on a draft (WIP) one, so those report
-		// GitHub's UNKNOWN. GitLab's PullView sets it from has_conflicts. Only a false on an open, non-draft pull request
-		// is reported as CONFLICTING. A false while Forgejo is still running
-		// its own conflict check cannot be told apart from a real conflict.
+		// The Gitea family's mergeable (Gitea and Forgejo) is a bare bool. It
+		// is false on a merged or closed pull request and on a draft (WIP)
+		// one, so those report GitHub's UNKNOWN. GitLab's PullView sets it
+		// from has_conflicts. Only a false on an open, non-draft pull request
+		// is reported as CONFLICTING. A false while the forge is still
+		// running its own conflict check cannot be told apart from a real
+		// conflict.
 		mergeable := "UNKNOWN"
 		switch {
 		case pr.Mergeable:

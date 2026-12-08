@@ -220,12 +220,12 @@ func (m *Manager) SendKickWithSource(name string, message string, source string)
 	pane := m.captureVisiblePaneForAgent(agent)
 	if (!paneHasCLIMarker(pane) || paneShowsConsentScreen(pane)) && !paneShowsClaudePermissionDialog(pane) {
 		consentScreen := paneShowsConsentScreen(pane)
+		backend := effectiveBackend(agent) // read under m.mu; see logCLIRestartBeforeKick
 		m.mu.Unlock()
 		// Answer the bypass consent screen in place: a restart relaunches
 		// into the same screen and the kick never lands (#14307).
 		if !consentScreen || !m.acceptBypassConsentForKick(agent, pane) {
-			m.logger.Warn("agent CLI crashed or stuck on consent screen, restarting before kick",
-				"name", name, "consent_screen", consentScreen)
+			m.logCLIRestartBeforeKick(name, backend, pane, consentScreen)
 			if err := m.restartForKick(context.Background(), name); err != nil {
 				m.mu.Lock()
 				return fmt.Errorf("failed to restart crashed agent %s: %w", name, err)

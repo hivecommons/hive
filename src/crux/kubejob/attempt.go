@@ -208,6 +208,25 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		msg := fmt.Sprintf("no node took the pod within %s: %s", l.Options.scheduleTimeout(), done.reason)
 		return res, &sandbox.FailError{Reason: done.failReason, Message: msg}
 	}
+	if waitErr == nil && done.failReason == sandbox.FailReasonJobNeverStarted {
+		// The pod was placed but its sandbox never started: a hung container
+		// runtime or volume mount, not anything the agent did (#22253). Delete
+		// the Job now, as a kick timeout would, so the agent's slot is free for
+		// the next governor pass; there is no container log to read.
+		_ = l.delete(live(), jobPath)
+		cleanup(live())
+		res.ExitCode = exitCodeUnknown
+		res.FailReason = done.failReason
+		res.FailDetail = done.reason
+		res.Stderr = done.reason
+		where := ""
+		if done.node != "" {
+			res.Node = done.node
+			where = " on node " + done.node
+		}
+		msg := fmt.Sprintf("the kick pod%s did not start its sandbox within %s: %s", where, l.Options.startGrace(), done.reason)
+		return res, &sandbox.FailError{Reason: done.failReason, Node: done.node, Message: msg}
+	}
 	pod, podErr := l.findPod(live(), ns, name)
 	if podErr == nil && pod != "" {
 		res.Stdout = l.podLog(live(), ns, pod)
