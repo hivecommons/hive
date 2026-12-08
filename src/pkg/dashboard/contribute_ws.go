@@ -944,6 +944,55 @@ type WSMessage struct {
 	// up to the level the contributor consented to share. Additive: old hubs
 	// ignore it and relays without consent never send it.
 	AuditShare *RelayAuditShare `json:"audit_share,omitempty"`
+	// ---- eval task fields (hivecommons/hive#22336, family #22316) ----------
+	// ConfigurationHint mirrors WSTaskAssign for eval assignments. The eval
+	// id and pinned base travel in this envelope's shared EvalID/BaseSHA
+	// fields (declared in the assign region above) and are echoed back on
+	// the eval_result frame. Additive and omitempty: a non-eval frame is
+	// unchanged.
+	ConfigurationHint string `json:"configuration_hint,omitempty"`
+	// Diff is the bounded, token-redacted patch of the sandboxed eval run,
+	// carried on eval_result only. Never on any other frame: an eval diff is
+	// comparison data, not work product, and the hub bounds and redacts it
+	// again before storage regardless of what the relay sends.
+	Diff string `json:"diff,omitempty"`
+	// EvalTests is the relay's report of the repo test command it ran on the
+	// patched eval tree, on eval_result only. Nil when the relay could not run
+	// tests (missing toolchain); the scoring rules treat a missing report as a
+	// tie on this criterion, never a loss (#22357).
+	EvalTests *EvalTestReport `json:"tests,omitempty"`
+	// EvalDurationS is the eval run's wall-clock duration in seconds, on
+	// eval_result only.
+	EvalDurationS float64 `json:"duration_s,omitempty"`
+	// EvalUsage is the per-role token usage of the eval run (executor, prewalk
+	// planner, advisor), on eval_result only and optional: a relay that cannot
+	// measure usage omits it. The same shape #22315's relay usage child
+	// specifies, so a relay reporting usage for production runs reports it for
+	// eval runs the same way.
+	EvalUsage map[string]*EvalRoleUsage `json:"usage,omitempty"`
+	// EvalViolation marks an eval_result whose run broke the eval sandbox
+	// contract (the relay caught the agent attempting or achieving an outward
+	// write). The result is stored with the flag for the operator; it is
+	// excluded from ratings (a configuration that cannot hold the sandbox is
+	// not a comparable data point).
+	EvalViolation bool `json:"eval_violation,omitempty"`
+}
+
+// EvalTestReport is the test-command outcome an eval relay reports for the
+// patched tree (#22336/#22357): what ran and how it ended, nothing more.
+type EvalTestReport struct {
+	Command  string `json:"command,omitempty"`
+	Passed   int    `json:"passed,omitempty"`
+	Failed   int    `json:"failed,omitempty"`
+	ExitCode int    `json:"exit_code,omitempty"`
+}
+
+// EvalRoleUsage is one role's token usage for an eval run (#22336, shaped
+// after #22315's relay usage child): input and output tokens, as the relay
+// measured them.
+type EvalRoleUsage struct {
+	InputTokens  int64 `json:"input_tokens,omitempty"`
+	OutputTokens int64 `json:"output_tokens,omitempty"`
 }
 
 type VerdictEvidence struct {
@@ -1008,6 +1057,18 @@ type WSTaskAssign struct {
 	// and these children are held by it exactly as the root is, so no other
 	// selection offers them while the package is in flight.
 	BundleKeys []string `json:"bundle_keys,omitempty"`
+	// EvalID, BaseSHA and ConfigurationHint are set on Kind "eval" tasks
+	// (hivecommons/hive#22336, part of the #22316 family). EvalID identifies
+	// the evaluation entry (one issue sample shared by every configuration
+	// being compared); BaseSHA is the PINNED commit the sandboxed run must
+	// start from, so every configuration solves the same tree; Configuration
+	// Hint is reserved for a future hint of which configuration this run is
+	// (none for now - the relay's own reported model/effort/config keys the
+	// result). Additive and omitempty: a non-eval assignment is byte-for-byte
+	// unchanged.
+	EvalID            string `json:"eval_id,omitempty"`
+	BaseSHA           string `json:"base_sha,omitempty"`
+	ConfigurationHint string `json:"configuration_hint,omitempty"`
 }
 
 type WSTaskMCP struct {
@@ -1763,9 +1824,16 @@ type ContributeWSHub struct {
 	retiredRuns map[string]string // guarded by leaseMu; persisted with leases
 	leases      map[string]*taskLease
 	leaseMu     sync.Mutex
-	stopCh      chan struct{}
-	doneCh      chan struct{}
-	stopOnce    sync.Once
+	// evalRunLogFile is the eval result log (contribute_eval_store.go,
+	// #22316 family): a store SEPARATE from taskRunLogFile so eval rows can
+	// never enter a production score. The operator-enqueued eval queue itself
+	// is v6's evalQueue (contribute_eval.go, #22369).
+	evalRunLogFile string
+	// evalJudgeLogFile is the blinded judge's pair log (eval_judge.go).
+	evalJudgeLogFile string
+	stopCh           chan struct{}
+	doneCh           chan struct{}
+	stopOnce         sync.Once
 }
 
 // leaseExpiredReason is the reason pushed to a relay whose task lease expired without
@@ -1825,6 +1893,8 @@ func NewContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
 		taskLeasesFile:            contributorStatePath(contributorsDir, taskLeasesFile, "task-leases.json"),
 		turnEnvelopeDir:           contributorStatePath(contributorsDir, turnEnvelopeDirPath, "turn-envelopes"),
 		taskRunLogFile:            contributorStatePath(contributorsDir, taskRunLogPath, taskRunLogFileName),
+		evalRunLogFile:            contributorStatePath(contributorsDir, evalRunLogPath, evalRunLogFileName),
+		evalJudgeLogFile:          contributorStatePath(contributorsDir, evalJudgeLogPath, evalJudgeLogFileName),
 		startedAt:                 time.Now(),
 		noWorkVerdictsFile:        filepath.Join(contributorsDir, noWorkVerdictsFileName),
 		evalQueueFile:             filepath.Join(contributorsDir, evalQueueFileName),
@@ -3152,6 +3222,10 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			s.handleTaskComplete(msg)
 		case "task_failed":
 			s.handleTaskFailed(msg)
+		case "eval_result":
+			// #22316/#22336: an eval run's terminal report. Stored in the
+			// separate eval log only - never the task-run log.
+			s.handleEvalResult(msg)
 		case "standby_declare":
 			s.handleStandbyDeclare(msg)
 		case "standby_release":
@@ -5251,6 +5325,12 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 		h.logger.Info("[contribute-ws] fix-pr task done", "username", identityOf(s.contributor), "task", msg.TaskID)
 		return
 	}
+	// #22316/#22336: an eval task NEVER completes through task_complete. A
+	// completion carrying a PR URL for an eval task is a sandbox policy
+	// violation - refused, recorded, and never booked as production work.
+	if s.rejectEvalTaskComplete(msg) {
+		return
+	}
 	if s.contributor != nil {
 		s.contributor.mu.Lock()
 		// #2568 (the Gate, critical guarantee): a worker whose task was revoked
@@ -5829,6 +5909,11 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 	// hivecommons/hive#14668: a failed fix is requeued with backoff (retried,
 	// then dropped back to the stage engine), not settled as done.
 	if s.contributor != nil && msg.TaskID != "" && h.failFixTask(s.contributor, msg) {
+		return
+	}
+	// #22316: an eval task's failure is eval data, not a production run; it
+	// never writes the task-run log or books a failure cooldown.
+	if s.handleEvalTaskFailed(msg) {
 		return
 	}
 	if s.contributor != nil {

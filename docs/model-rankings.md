@@ -89,3 +89,40 @@ The window selector (7d, 30d, All) is how recent results count for more for now.
 - **Self-reported fields.** Model, effort and configuration come from attribution trailers and relay reports, and contributors' run logs are only as complete as the relay that wrote them.
 - **Small samples.** Wilson bounds and tiers make the uncertainty visible but do not remove it. A row just over the minimum sample usually shares a tier with most others.
 - **Coverage.** Closed PRs and runs reach back only as far as the stored history and the rotated run log. The `coverage` block on both responses says when a window asks for more than is kept.
+## Evaluation: head-to-head ratings
+
+The eval family (hivecommons/hive#22316) answers "which configuration does
+better ON THE SAME TASK". An operator enqueues issues as eval entries
+(`POST /api/contribute/eval/tasks`); opted-in relays run them sandboxed (no
+push, no PR, no comment - see docs/contribute-eval.md) and return an
+`eval_result`. Results live in a separate `eval-runs.jsonl` and are scored:
+
+- Pairwise, per eval entry, for each pair of configurations that ran it:
+  the result whose tests pass beats the one whose tests fail; a missing
+  test report is a tie on that criterion; then similarity to the merged fix
+  (mean of changed-file Jaccard and changed-line overlap), where a
+  difference below 0.05 is a tie.
+- Bradley-Terry ratings over those pairwise outcomes: MM iteration, ties as
+  half a win each, strengths normalized to a mean of 100. Bradley-Terry,
+  not Elo, because it is order-independent.
+- 95% intervals from 200 bootstrap resamples over EVAL ENTRIES (cluster
+  bootstrap - within-entry dependence stays intact), with a fixed seed so
+  served numbers are reproducible.
+- Configurations with fewer than 5 compared pairs are listed but unrated.
+
+`GET /api/contribute/eval/ratings` and
+`GET /api/contribute/eval-head-to-head?window=` serve the same rows from
+the same aggregation path: per model x effort x run configuration (the same
+`RunConfig` identity production stats use), the rating, interval, wins,
+ties, losses, eval count and pair count, plus a `source: "eval"` marker.
+
+The optional blinded LLM-judge comparison (#22359) adds a separate "judge
+score" column; see docs/contribute-eval.md. It never enters the rating.
+
+## Reading the two together
+
+Production stats measure shipping under real conditions - task mix,
+harness, timing and all. Eval ratings measure raw problem-solving on pinned
+trees with the sandbox removing everything else. A model can lead one and
+trail the other; that difference is the signal the eval mode exists to
+surface (#22313/#22314).

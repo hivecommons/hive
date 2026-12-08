@@ -31,6 +31,12 @@ func evalTestHub(t *testing.T) (*ContributeWSHub, *Server) {
 		t.Fatal("RegisterAPI left no contribute hub")
 	}
 	hub.evalQueue = newEvalQueue(filepath.Join(t.TempDir(), evalQueueFileName))
+	// The operator switch gates eval dispatch (hub.contribute_eval_enabled);
+	// every test here is a hive that explicitly turned the mode on.
+	if s.deps == nil || s.deps.Config == nil {
+		t.Fatal("test server has no config")
+	}
+	s.deps.Config.Hub.ContributeEvalEnabled = true
 	s.statusMu.Lock()
 	s.status = &StatusPayload{Repos: []FrontendRepo{{Name: "repo1", Full: "myorg/repo1"}}}
 	s.statusMu.Unlock()

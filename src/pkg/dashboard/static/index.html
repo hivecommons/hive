@@ -37128,6 +37128,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     let govPRModelsData = null;
     let reviewerAccuracyLoading = false;
     let reviewerAccuracyData = null;
+    // Head-to-head (eval) panel (hivecommons/hive#22316/#22358): sandboxed
+    // same-issue evaluation runs with Bradley-Terry ratings, from the SAME
+    // endpoint the contributor Operations page reads, so the two surfaces
+    // cannot drift. Clearly labelled evaluation data, separate from the
+    // production PRs-by-model tile above it.
+    let govEvalH2HLoading = false;
+    let govEvalH2HData = null;
     // Per-model PR list (#18722): the open row's model and a cache keyed by
     // window + model, filled on demand from /api/governor/pr-models?model=….
     let govPRModelPRsOpen = '';
@@ -37477,9 +37484,46 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
     }
 
+    // Head-to-head (eval) tile (#22316/#22358): Bradley-Terry ratings per
+    // model × effort × run configuration over sandboxed eval runs. The judge
+    // column is shown only when the judge is enabled, and is always labelled
+    // as a separate judge score.
+    async function loadGovernorEvalHeadToHead(force) {
+      if (govEvalH2HLoading) return;
+      if (!force && govEvalH2HData) return;
+      govEvalH2HLoading = true;
+      try {
+        const res = await fetch('/api/contribute/eval-head-to-head?window=30d');
+        govEvalH2HData = res.ok ? await res.json() : { rows: [] };
+      } catch (_) {
+        govEvalH2HData = { rows: [] };
+      } finally {
+        govEvalH2HLoading = false;
+        renderGovernorFromLastStatus();
+      }
+    }
+
+    function renderGovernorEvalHeadToHeadTile() {
+      const data = govEvalH2HData;
+      if (!data) {
+        return '<div class="gov-pr-models"><div class="gov-pr-models-head"><div><div class="gov-pr-models-title">Head-to-head (eval)</div><div class="gov-pr-model-sub">Loading evaluation results…</div></div></div></div>';
+      }
+      const rows = data.rows || [];
+      const judge = !!data.judge_enabled;
+      const sub = `${rows.length} configuration${rows.length === 1 ? '' : 's'} · eval runs only · last ${data.window_days || 30}d · separate from production`;
+      const table = rows.length ? `<table class="gov-pr-model-table" aria-label="Head-to-head evaluation results by configuration"><thead><tr><th>Configuration</th><th>Rating</th><th>W/T/L</th><th>Pairs</th>${judge ? '<th>Judge score</th>' : ''}</tr></thead><tbody>${rows.map(r => {
+        const rating = r.rating == null ? '<span class="gov-pr-model-sub">unrated</span>' : `${Math.round(r.rating)}${r.interval_lo != null && r.interval_hi != null ? ` <span class="gov-pr-model-sub">(95% CI ${Math.round(r.interval_lo)}-${Math.round(r.interval_hi)})</span>` : ''}`;
+        return `<tr><td>${escapeHtml(r.label || 'unknown')}<div class="gov-pr-model-sub">${escapeHtml(r.model || 'unknown')}${r.effort ? ' · ' + escapeHtml(r.effort) : ''}</div></td><td>${rating}</td><td>${r.wins || 0}/${r.ties || 0}/${r.losses || 0}</td><td>${r.pairs || 0}</td>${judge ? `<td>${r.judge_wins || 0}/${r.judge_ties || 0}/${r.judge_losses || 0}</td>` : ''}</tr>`;
+      }).join('')}</tbody></table>` : '<div class="gov-pr-models-empty">No evaluation results recorded yet.</div>';
+      return `<div class="gov-pr-models">
+        <div class="gov-pr-models-head"><div><div class="gov-pr-models-title">Head-to-head (eval)</div><div class="gov-pr-model-sub">${sub}</div></div></div>
+        ${table}
+        <div class="gov-pr-model-sub gov-pr-model-sub-spaced">EVALUATION results from sandboxed same-issue runs (source: eval). Bradley-Terry, ties as half wins; configurations with fewer than 5 compared pairs are listed but unrated. Never mixed into the production effectiveness ranking above.</div>
+      </div>`;
+    }
+
     function renderReviewerAccuracyTile() {
-      const data = reviewerAccuracyData;
-      const pct = v => `${((Number(v) || 0) * 100).toFixed(0)}%`;
+      const data = reviewerAccuracyData;      const pct = v => `${((Number(v) || 0) * 100).toFixed(0)}%`;
       if (!data) {
         return '<div class="gov-pr-models"><div class="gov-pr-models-head"><div><div class="gov-pr-models-title">Reviewer accuracy</div><div class="gov-pr-model-sub">Loading verdict calibration…</div></div></div></div>';
       }
@@ -37963,6 +38007,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const holdSpark = sparkline('govHold');
       loadGovernorPRModels(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
+      loadGovernorEvalHeadToHead(false);
       if (governorBoostNeedsRefresh()) {
         if (govBoost === null) govBoost = { unavailable: true };
         loadGovernorBoost();
@@ -38038,6 +38083,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         </div>
         ${renderBudgetBar(data.budget || {})}
         ${renderGovernorPRModelsTile()}
+        ${renderGovernorEvalHeadToHeadTile()}
         ${renderReviewerAccuracyTile()}
         ${renderCadenceMatrix(cadenceMatrix, currentMode, modes)}`;
       el.innerHTML = sectionCardShell({ id: 'governor', title: '🚦 Governor', gripLabel: 'Governor', panelClass: 'governor-card', settingsHtml: DASHBOARD_SECTION_CARD_CONFIG.governor.settingsHtml, summaryHtml: `${esc(currentMode)} · ${govPressure} pressure`, summaryTitle: 'Governor mode and queue pressure' }, governorBody.replace(/<div class="gov-title"[\s\S]*?<\/div>\n?/, ''));
@@ -78011,6 +78057,15 @@ function burnAreaChart() {
           </div>
           ${roRow('Already-done unverified hold (days)', 'hub.contribute_already_done_unverified_hold_days', shown(st.contribute_already_done_unverified_hold_days || ''), 'deprecated alias of contribute_already_done_hold_days; set in hive.yaml')}
           ${roRow('Close already-done issues', 'hub.contribute_close_already_done', shown(st.contribute_close_already_done ? 'true' : 'false'), 'deprecated compatibility key, no longer read; set in hive.yaml')}
+        </div>
+        <div class="card-inset mt-5">
+          <div class="settings-subsection-title">Head-to-head evaluation</div>
+          <div class="config-help">Opt-in evaluation mode (hivecommons/hive#22316): opted-in relays run sandboxed same-issue tasks when no real work is assignable; results are compared head-to-head and never mixed into production stats. Contributors opt in per relay with HIVE_EVAL_OPT_IN=1. See docs/contribute-eval.md.</div>
+          ${toggle('contribute_eval_enabled', 'Enable eval task dispatch', 'hub.contribute_eval_enabled', st.contribute_eval_enabled, 'off by default; nothing is dispatched until this is on AND a relay opts in.' + live, 'Lets the hub hand opted-in contributor relays sandboxed evaluation tasks (same issue, pinned base commit, no push/PR/comment) when no real work is assignable. Eval results go to a separate log and never enter the production effective-models score.')}
+          <div class="config-field-row">
+            ${text('eval_judge_model', 'Judge model', 'hub.eval_judge_model', st.eval_judge_model, 'empty = judge disabled', 'The hub-side model for the optional blinded pairwise judge. Empty keeps the judge fully off. HIVE_EVAL_JUDGE_MODEL overrides it; HIVE_EVAL_JUDGE_ENDPOINT must also be set for calls to run.' + live, 'The blinded LLM-judge compares eval diffs pairwise and is displayed as a separate judge score, never merged into the automated rating. Runs on the hub\'s own configured model, never a contributor account.')}
+            ${num('eval_judge_max_per_day', 'Judge daily pair cap', 'hub.eval_judge_max_per_day', st.eval_judge_max_per_day, 0, 0, 1000, 'Judge comparisons per UTC day, 0-1000. 0 disables the judge even when a model is set.' + live, 'Caps hub-side judge spend per day. Enabling the judge always takes an explicit positive cap here.')}
+          </div>
         </div>
         <div class="card-inset mt-5">
           <div class="settings-subsection-title">Contributor announcement</div>

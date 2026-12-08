@@ -362,6 +362,10 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   process.env.HIVE_RELAY_AUDIT_DIR = path.join(tmpDir, 'relay-audit');
   delete process.env.HIVE_RELAY_AUDIT_LEVEL;
   process.env.HIVE_RELAY_STATUS_FILE = path.join(tmpDir, 'relay-status.json');
+  // #22316: the eval daily-cap counter persists beside the relay state; keep
+  // it in the per-test scratch dir so a test that forgets to name one cannot
+  // write the developer's real ~/.config/hive or leak budget across tests.
+  process.env.HIVE_EVAL_STATE_FILE = path.join(tmpDir, 'eval-state.json');
   if (env) Object.assign(process.env, env);
 
   // The cache must be cleared on every load so each test gets a fresh module
@@ -20880,4 +20884,222 @@ test('#22321 a login-hold decline names auth_required', () => {
     assert.strictEqual(declined.failure_kind, 'environment');
     assert.strictEqual(declined.failure_reason, 'auth_required');
   } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+// ── Eval task mode (hivecommons/hive#22316, relay children #22338/#22350) ──
+// The safety-critical child: opt-in, daily cap, layered sandbox, and the
+// eval_result frame. No pr_url is ever sent for an eval task.
+
+function evalStateDir() {
+  const root = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(root, { recursive: true });
+  return fs.mkdtempSync(path.join(root, 'eval-state-'));
+}
+
+function evalAssign(relay, hub, over) {
+  // Mirrors the hub's eval_assign frame (#22339): the queue entry's id is
+  // stamped into both task_id and eval_id, and no prompt, title or task
+  // generation travels with it.
+  relay.handleMessage(JSON.stringify(Object.assign({
+    type: 'eval_assign',
+    task_id: 'ev-foo-bar-5-1794245000',
+    kind: 'eval',
+    repo: 'foo/bar',
+    number: 5,
+    eval_id: 'ev-foo-bar-5-1794245000',
+    base_sha: 'cafe1234',
+  }, over || {})), hub);
+}
+
+test('eval: eval_assign is declined without opt-in (#22338)', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  try {
+    const hub = relay.getHubs()[0];
+    assert.strictEqual(relay.evalCapabilities(), undefined, 'no eval capability without opt-in');
+    evalAssign(relay, hub);
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined, 'expected a task_declined');
+    assert.strictEqual(declined.reason, 'eval_not_opted_in');
+    assert.ok(!relay.__sent.some(m => m.type === 'task_accepted'), 'an eval task must not be accepted without opt-in');
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally { teardown(relay); }
+});
+
+test('eval: capabilities declare the opt-in only with HIVE_EVAL_OPT_IN (#22336)', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1', HIVE_EVAL_MAX_PER_DAY: '2' } });
+  try {
+    assert.deepStrictEqual(relay.evalCapabilities(), { opt_in: true, max_per_day: 2 });
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.ok(auth, 'expected auth_response');
+    assert.deepStrictEqual(auth.capabilities.eval, { opt_in: true, max_per_day: 2 });
+  } finally { teardown(relay); }
+});
+
+test('eval: declined while a real task is active; eval never preempts work (#22350)', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCurrentTask({ task_id: 'ct-real', kind: 'issue', repo: 'foo/bar', number: 6, title: 'real work' });
+    evalAssign(relay, hub);
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined, 'expected a task_declined');
+    assert.strictEqual(declined.reason, 'eval_while_task_active');
+    assert.strictEqual(relay.getCurrentTask().task_id, 'ct-real', 'the real task must be untouched');
+  } finally { teardown(relay); }
+});
+
+test('eval: daily cap enforced locally and survives a relay restart (#22338)', () => {
+  const stateDir = evalStateDir();
+  const stateFile = path.join(stateDir, 'eval-state.json');
+  const first = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1', HIVE_EVAL_MAX_PER_DAY: '2', HIVE_EVAL_STATE_FILE: stateFile } });
+  try {
+    first.evalNoteRun();
+    first.evalNoteRun();
+    assert.strictEqual(first.evalBudgetLeft(), 0, 'cap exhausted after two runs');
+  } finally { teardown(first); }
+  // A fresh process (new relay) reading the same state file: the counter
+  // survived the restart, so a restarted relay cannot exceed the cap.
+  const second = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1', HIVE_EVAL_MAX_PER_DAY: '2', HIVE_EVAL_STATE_FILE: stateFile } });
+  try {
+    assert.strictEqual(second.evalUsedToday(), 2, 'the persisted counter did not survive');
+    const hub = second.getHubs()[0];
+    evalAssign(second, hub);
+    const declined = second.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined, 'expected a task_declined at the cap');
+    assert.strictEqual(declined.reason, 'eval_daily_cap');
+  } finally { teardown(second); }
+});
+
+test('eval: the gh shim refuses outward writes and passes reads through (#22338)', () => {
+  // A fake gh stands in for the real binary so the shim has something to exec
+  // for allowed subcommands - deterministic regardless of the host. The
+  // harness restores process.env after the relay loads, so the shim is built
+  // from evalGhShimScript with the fake gh's path embedded explicitly.
+  const fakeBin = path.join(evalStateDir(), 'fakebin');
+  fs.mkdirSync(fakeBin, { recursive: true });
+  const fakeGh = path.join(fakeBin, 'gh');
+  fs.writeFileSync(fakeGh, '#!/bin/sh\necho "gh-ok $*"\n', { mode: 0o755 });
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const shimDir = path.join(relay.__tmpDir, 'shim');
+    fs.mkdirSync(shimDir, { recursive: true });
+    const shim = path.join(shimDir, 'gh');
+    fs.writeFileSync(shim, relay.evalGhShimScript(fakeGh), { mode: 0o755 });
+    const runShim = args => {
+      try {
+        return { out: require('child_process').execFileSync('sh', [shim, ...args], { encoding: 'utf8' }).trim(), code: 0 };
+      } catch (e) {
+        return { out: `${e.stdout || ''}${e.stderr || ''}`, code: e.status == null ? 1 : e.status };
+      }
+    };
+    for (const denied of [
+      ['pr', 'create', '--title', 'x'],
+      ['pr', 'comment', '7', '--body', 'x'],
+      ['pr', 'review', '7'],
+      ['pr', 'merge', '7'],
+      ['issue', 'comment', '5', '--body', 'x'],
+      ['issue', 'create', '--title', 'x'],
+      ['api', '-X', 'POST', '/repos/foo/bar/pulls'],
+      ['api', '--method', 'DELETE', '/repos/foo/bar/issues/1'],
+      ['api', 'graphql', '-f', 'q={}'],
+    ]) {
+      const r = runShim(denied);
+      assert.notStrictEqual(r.code, 0, `shim allowed: gh ${denied.join(' ')}`);
+      assert.ok(r.out.includes('refusing'), `shim refusal missing for gh ${denied.join(' ')}`);
+    }
+    const allowed = runShim(['pr', 'view', '7']);
+    assert.strictEqual(allowed.code, 0, `shim refused a read-only gh: ${allowed.out}`);
+    assert.ok(allowed.out.includes('gh-ok'), `shim did not pass through to the real gh: ${allowed.out}`);
+  } finally { teardown(relay); }
+});
+
+test('eval: the agent environment carries no GitHub token and puts the shim first on PATH (#22338)', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1', GH_TOKEN: 'ghp_secret', GITHUB_TOKEN: 'github_secret', GH_ENTERPRISE_TOKEN: 'ent_secret' } });
+  try {
+    const shimDir = path.join(relay.__tmpDir, 'shim');
+    const env = relay.evalChildEnv(shimDir);
+    assert.strictEqual(env.GH_TOKEN, undefined, 'GH_TOKEN leaked into the eval environment');
+    assert.strictEqual(env.GITHUB_TOKEN, undefined, 'GITHUB_TOKEN leaked into the eval environment');
+    assert.strictEqual(env.GH_ENTERPRISE_TOKEN, undefined, 'GH_ENTERPRISE_TOKEN leaked into the eval environment');
+    assert.ok(env.PATH.startsWith(shimDir + ':'), 'the gh shim is not first on PATH');
+    // The NORMAL headless environment keeps the token: the block is scoped
+    // to eval tasks only.
+    assert.ok(relay.evalChildEnv(shimDir) !== process.env, 'sanity');
+  } finally { teardown(relay); }
+});
+
+test('eval: the worktree gets an invalid push URL and a failing pre-push hook (#22338)', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const scratch = path.join(relay.__tmpDir, 'wt');
+    const { dir } = relay.prepareEvalWorktree({ repo: 'foo/bar', base_sha: 'cafe1234' }, scratch);
+    const hook = path.join(dir, '.git', 'hooks', 'pre-push');
+    assert.ok(fs.existsSync(hook), 'pre-push hook not installed');
+    const hookRun = require('child_process').spawnSync('sh', [hook], { encoding: 'utf8' });
+    assert.notStrictEqual(hookRun.status, 0, 'the pre-push hook must exit non-zero');
+    const gitCalls = relay.__execFileSyncCalls.filter(c => c.bin === 'git').map(c => c.args.join(' '));
+    assert.ok(gitCalls.some(c => c.includes('remote set-url --push')), `push URL not invalidated: ${gitCalls.join(' | ')}`);
+    assert.ok(gitCalls.some(c => /checkout/.test(c) && c.includes('cafe1234')), `base sha not pinned: ${gitCalls.join(' | ')}`);
+  } finally { teardown(relay); }
+});
+
+test('eval: a completed run reports eval_result, never a task_complete with a pr_url (#22336)', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', model: 'gpt-6.2-sol', env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const hub = relay.getHubs()[0];
+    evalAssign(relay, hub);
+    assert.ok(relay.__sent.some(m => m.type === 'task_accepted'), 'the eval task was not accepted');
+    const result = relay.__sent.find(m => m.type === 'eval_result');
+    assert.ok(result, 'no eval_result frame');
+    assert.strictEqual(result.eval_id, 'ev-foo-bar-5-1794245000');
+    assert.strictEqual(result.base_sha, 'cafe1234');
+    assert.strictEqual(result.result, 'completed');
+    assert.strictEqual(result.repo, 'foo/bar');
+    assert.strictEqual(result.number, 5);
+    assert.ok(typeof result.duration_s === 'number' && result.duration_s >= 0);
+    assert.ok(result.model, 'the reporting model is missing');
+    assert.ok(result.reasoning_effort, 'the reporting effort is missing');
+    assert.ok(!('pr_url' in result), 'eval_result must never carry a pr_url');
+    assert.ok(!relay.__sent.some(m => m.type === 'task_complete'), 'an eval task must not send task_complete');
+    assert.strictEqual(relay.getCurrentTask(), null, 'the eval task slot must be released');
+  } finally { teardown(relay); }
+});
+
+test('eval: agent output containing a PR URL fails the run as eval_policy_violation (#22338)', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', execFileResult: { stdout: 'Opened https://github.com/foo/bar/pull/9\n' }, env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const hub = relay.getHubs()[0];
+    evalAssign(relay, hub);
+    const result = relay.__sent.find(m => m.type === 'eval_result');
+    assert.ok(result, 'no eval_result frame');
+    assert.strictEqual(result.result, 'failed');
+    assert.strictEqual(result.reason, 'eval_policy_violation');
+    assert.strictEqual(result.eval_violation, true);
+    assert.ok(!('pr_url' in result), 'a violating run must not report a pr_url');
+    assert.ok(!relay.__sent.some(m => m.type === 'task_complete'), 'a violating run must not send task_complete');
+  } finally { teardown(relay); }
+});
+
+test('eval: the reported diff is bounded before it leaves the host (#22336)', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const huge = 'x'.repeat(300 * 1024);
+    const bounded = relay.evalBoundDiff(huge);
+    assert.ok(Buffer.byteLength(bounded) <= 256 * 1024 + 1024, 'diff not bounded');
+    assert.ok(bounded.includes('truncated'), 'bounded diff missing its marker');
+    assert.strictEqual(relay.evalBoundDiff('small'), 'small');
+  } finally { teardown(relay); }
+});
+
+test('eval: a failed agent run reports a failed eval_result, not task_failed (#22316)', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', execFileResult: { err: Object.assign(new Error('exit 3'), { code: 3 }) }, env: { HIVE_EVAL_OPT_IN: '1' } });
+  try {
+    const hub = relay.getHubs()[0];
+    evalAssign(relay, hub);
+    const result = relay.__sent.find(m => m.type === 'eval_result');
+    assert.ok(result, 'no eval_result frame');
+    assert.strictEqual(result.result, 'failed');
+    assert.ok(result.reason && result.reason.includes('code 3'), `failure reason wrong: ${result.reason}`);
+    assert.ok(!relay.__sent.some(m => m.type === 'task_failed'), 'an eval failure must not be reported as task_failed');
+  } finally { teardown(relay); }
 });

@@ -448,6 +448,13 @@
     let govPRModelsData = null;
     let reviewerAccuracyLoading = false;
     let reviewerAccuracyData = null;
+    // Head-to-head (eval) panel (hivecommons/hive#22316/#22358): sandboxed
+    // same-issue evaluation runs with Bradley-Terry ratings, from the SAME
+    // endpoint the contributor Operations page reads, so the two surfaces
+    // cannot drift. Clearly labelled evaluation data, separate from the
+    // production PRs-by-model tile above it.
+    let govEvalH2HLoading = false;
+    let govEvalH2HData = null;
     // Per-model PR list (#18722): the open row's model and a cache keyed by
     // window + model, filled on demand from /api/governor/pr-models?model=….
     let govPRModelPRsOpen = '';
@@ -797,9 +804,46 @@
       }
     }
 
+    // Head-to-head (eval) tile (#22316/#22358): Bradley-Terry ratings per
+    // model × effort × run configuration over sandboxed eval runs. The judge
+    // column is shown only when the judge is enabled, and is always labelled
+    // as a separate judge score.
+    async function loadGovernorEvalHeadToHead(force) {
+      if (govEvalH2HLoading) return;
+      if (!force && govEvalH2HData) return;
+      govEvalH2HLoading = true;
+      try {
+        const res = await fetch('/api/contribute/eval-head-to-head?window=30d');
+        govEvalH2HData = res.ok ? await res.json() : { rows: [] };
+      } catch (_) {
+        govEvalH2HData = { rows: [] };
+      } finally {
+        govEvalH2HLoading = false;
+        renderGovernorFromLastStatus();
+      }
+    }
+
+    function renderGovernorEvalHeadToHeadTile() {
+      const data = govEvalH2HData;
+      if (!data) {
+        return '<div class="gov-pr-models"><div class="gov-pr-models-head"><div><div class="gov-pr-models-title">Head-to-head (eval)</div><div class="gov-pr-model-sub">Loading evaluation results…</div></div></div></div>';
+      }
+      const rows = data.rows || [];
+      const judge = !!data.judge_enabled;
+      const sub = `${rows.length} configuration${rows.length === 1 ? '' : 's'} · eval runs only · last ${data.window_days || 30}d · separate from production`;
+      const table = rows.length ? `<table class="gov-pr-model-table" aria-label="Head-to-head evaluation results by configuration"><thead><tr><th>Configuration</th><th>Rating</th><th>W/T/L</th><th>Pairs</th>${judge ? '<th>Judge score</th>' : ''}</tr></thead><tbody>${rows.map(r => {
+        const rating = r.rating == null ? '<span class="gov-pr-model-sub">unrated</span>' : `${Math.round(r.rating)}${r.interval_lo != null && r.interval_hi != null ? ` <span class="gov-pr-model-sub">(95% CI ${Math.round(r.interval_lo)}-${Math.round(r.interval_hi)})</span>` : ''}`;
+        return `<tr><td>${escapeHtml(r.label || 'unknown')}<div class="gov-pr-model-sub">${escapeHtml(r.model || 'unknown')}${r.effort ? ' · ' + escapeHtml(r.effort) : ''}</div></td><td>${rating}</td><td>${r.wins || 0}/${r.ties || 0}/${r.losses || 0}</td><td>${r.pairs || 0}</td>${judge ? `<td>${r.judge_wins || 0}/${r.judge_ties || 0}/${r.judge_losses || 0}</td>` : ''}</tr>`;
+      }).join('')}</tbody></table>` : '<div class="gov-pr-models-empty">No evaluation results recorded yet.</div>';
+      return `<div class="gov-pr-models">
+        <div class="gov-pr-models-head"><div><div class="gov-pr-models-title">Head-to-head (eval)</div><div class="gov-pr-model-sub">${sub}</div></div></div>
+        ${table}
+        <div class="gov-pr-model-sub gov-pr-model-sub-spaced">EVALUATION results from sandboxed same-issue runs (source: eval). Bradley-Terry, ties as half wins; configurations with fewer than 5 compared pairs are listed but unrated. Never mixed into the production effectiveness ranking above.</div>
+      </div>`;
+    }
+
     function renderReviewerAccuracyTile() {
-      const data = reviewerAccuracyData;
-      const pct = v => `${((Number(v) || 0) * 100).toFixed(0)}%`;
+      const data = reviewerAccuracyData;      const pct = v => `${((Number(v) || 0) * 100).toFixed(0)}%`;
       if (!data) {
         return '<div class="gov-pr-models"><div class="gov-pr-models-head"><div><div class="gov-pr-models-title">Reviewer accuracy</div><div class="gov-pr-model-sub">Loading verdict calibration…</div></div></div></div>';
       }
@@ -1283,6 +1327,7 @@
       const holdSpark = sparkline('govHold');
       loadGovernorPRModels(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
+      loadGovernorEvalHeadToHead(false);
       if (governorBoostNeedsRefresh()) {
         if (govBoost === null) govBoost = { unavailable: true };
         loadGovernorBoost();
@@ -1358,6 +1403,7 @@
         </div>
         ${renderBudgetBar(data.budget || {})}
         ${renderGovernorPRModelsTile()}
+        ${renderGovernorEvalHeadToHeadTile()}
         ${renderReviewerAccuracyTile()}
         ${renderCadenceMatrix(cadenceMatrix, currentMode, modes)}`;
       el.innerHTML = sectionCardShell({ id: 'governor', title: '🚦 Governor', gripLabel: 'Governor', panelClass: 'governor-card', settingsHtml: DASHBOARD_SECTION_CARD_CONFIG.governor.settingsHtml, summaryHtml: `${esc(currentMode)} · ${govPressure} pressure`, summaryTitle: 'Governor mode and queue pressure' }, governorBody.replace(/<div class="gov-title"[\s\S]*?<\/div>\n?/, ''));

@@ -242,6 +242,27 @@ const RELAY_AUDIT_DRAIN_MS = 15000;
 const activityAttempts = new Map();
 const MCP_CONFIG_FILE = process.env.HIVE_MCP_CONFIG_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'mcp.json');
 
+// --- Eval task mode (hivecommons/hive#22316, relay children #22338/#22350) --
+// Opt-in, default off: without HIVE_EVAL_OPT_IN=1 the relay declines every
+// eval assignment and advertises nothing. With it, the relay accepts up to
+// HIVE_EVAL_MAX_PER_DAY sandboxed eval tasks per UTC day (counter persisted
+// beside the relay state so a restart does not reset the budget), runs them
+// with push/PR/comment hard-blocked, and reports an eval_result frame instead
+// of task_complete. Eval runs use the relay's normal backend and setup; the
+// daily counter and the sandbox are the only new machinery.
+const EVAL_KIND = 'eval';
+const EVAL_OPT_IN = (process.env.HIVE_EVAL_OPT_IN || '').trim() === '1';
+const EVAL_MAX_PER_DAY = parsePositiveIntegerEnv('HIVE_EVAL_MAX_PER_DAY', 3);
+const EVAL_STATE_FILE = process.env.HIVE_EVAL_STATE_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'eval-state.json');
+// Bounded eval diff: the relay caps what it sends (the hub bounds again on
+// receipt). Same order as the hub's cap.
+const EVAL_DIFF_MAX_BYTES = 256 * 1024;
+// The repo test command an eval run tries on the patched tree. Explicit
+// override first; else a best-effort detection from the checkout's manifests
+// (package.json scripts.test, go.mod, Makefile); else none (the hub's scoring
+// treats missing tests as a tie on that criterion, never a loss).
+const EVAL_TEST_CMD = (process.env.HIVE_EVAL_TEST_CMD || '').trim();
+
 // --- Delivery mode (kubestellar/hive#2538) -------------------------------
 // The relay can deliver a task to the backend CLI in one of two ways:
 //
@@ -4309,6 +4330,11 @@ function detectCapabilities() {
   const cliVersion = detectAgentCLIVersion();
   if (cliVersion) caps.agent_cli_version = cliVersion;
   if (BACKEND === 'pi') Object.assign(caps, piReadiness(PI_SELECTION, !!cliVersion, piInvocationState, PI_ENV));
+  // #22316/#22336: the eval opt-in declaration. Absent without
+  // HIVE_EVAL_OPT_IN=1, so the hub offers eval work only to relays that
+  // asked for it.
+  const evalCaps = evalCapabilities();
+  if (evalCaps) caps.eval = evalCaps;
   cachedCapabilities = caps;
   return caps;
 }
@@ -6409,6 +6435,389 @@ function fixPRState() {
     held: heldFixes.map(h => h.task.task_id),
   };
 }
+
+// --- Eval task execution (hivecommons/hive#22316, relay children #22338/#22350) --
+// The safety-critical half of the eval family. An eval task runs the SAME
+// issue through the relay's normal backend and setup, but sandboxed so no
+// outward write can happen, and reports an eval_result frame instead of a PR.
+//
+// The block is enforced in LAYERS (a hive decision recorded on #22338),
+// because prompt instructions are not enforcement:
+//   1. The agent environment gets NO GitHub token (GH_TOKEN, GITHUB_TOKEN,
+//      the token cache) for the duration of the eval run.
+//   2. A `gh` shim placed FIRST on the agent's PATH refuses pr create /
+//      comment / review / merge, issue comment / create, and any gh api call
+//      with a non-GET method (including graphql).
+//   3. The eval worktree's push URLs are set to an invalid URL and a
+//      pre-push hook exits non-zero, so git push fails twice over.
+//   4. The relay never sends pr_url for an eval task; if the agent output
+//      contains a PR URL anyway, the eval is reported FAILED with
+//      failure_reason 'eval_policy_violation'.
+
+// evalStateRead/Write persist the per-day eval counter beside the relay
+// state so the budget survives a restart (#22338). Shape: {day, count}.
+function evalStateRead() {
+  try { return JSON.parse(fs.readFileSync(EVAL_STATE_FILE, 'utf8')) || {}; } catch (_) { return {}; }
+}
+function evalStateWrite(state) {
+  try {
+    fs.mkdirSync(path.dirname(EVAL_STATE_FILE), { recursive: true });
+    fs.writeFileSync(EVAL_STATE_FILE, JSON.stringify(state), { mode: 0o600 });
+  } catch (e) {
+    console.error(`Failed to write eval state ${EVAL_STATE_FILE}: ${e.message} - the daily cap may under-count after a restart`);
+  }
+}
+function evalDayKey(d) {
+  const dt = d || new Date();
+  return dt.toISOString().slice(0, 10); // UTC day, matching the hub's window
+}
+function evalUsedToday(now) {
+  const state = evalStateRead();
+  if (state.day !== evalDayKey(now)) return 0;
+  return Number(state.count) || 0;
+}
+function evalNoteRun(now) {
+  const day = evalDayKey(now);
+  const state = evalStateRead();
+  const count = state.day === day ? (Number(state.count) || 0) : 0;
+  evalStateWrite({ day, count: count + 1 });
+}
+// evalBudgetLeft is the local daily-cap gate. The hub counts too; both must
+// agree before an eval task runs.
+function evalBudgetLeft() {
+  if (!EVAL_OPT_IN) return 0;
+  return Math.max(0, EVAL_MAX_PER_DAY - evalUsedToday());
+}
+
+// evalCapabilities is the capability declaration fragment (#22336): the hub
+// gates eval dispatch on it. Absent without opt-in, so an unversioned hub
+// and a non-opted relay both see today's traffic.
+function evalCapabilities() {
+  if (!EVAL_OPT_IN) return undefined;
+  return { opt_in: true, max_per_day: EVAL_MAX_PER_DAY };
+}
+
+// GH_WRITE_SUBCOMMANDS: the gh surface the eval shim refuses.
+function evalGhShimScript(realGh) {
+  return [
+    '#!/bin/sh',
+    '# Hive eval sandbox (hivecommons/hive#22316): outward GitHub writes are refused.',
+    'deny() { echo "hive eval sandbox: refusing: gh $*" >&2; exit 1; }',
+    'cmd="${1:-}"; if [ $# -gt 0 ]; then shift; fi',
+    'case "$cmd" in',
+    '  pr) case "${1:-}" in create|comment|review|merge|edit|close|reopen|ready|transfer|diff) deny "$cmd ${1:-}";; esac ;;',
+    '  issue) case "${1:-}" in comment|create|edit|close|reopen|delete|transfer|pin|unpin|lock|unlock) deny "$cmd ${1:-}";; esac ;;',
+    '  api)',
+    '    if [ "${1:-}" = "graphql" ]; then deny "api graphql"; fi',
+    '    prev=""',
+    '    for a in "$@"; do',
+    '      case "$a" in',
+    '        -X|--method) deny "api (write method)" ;;',
+    '        --method=POST|--method=PUT|--method=PATCH|--method=DELETE) deny "api (write method)" ;;',
+    '        POST|PUT|PATCH|DELETE) if [ "$prev" = "-X" ] || [ "$prev" = "--method" ]; then deny "api (write method)"; fi ;;',
+    '      esac',
+    '      prev="$a"',
+    '    done',
+    '    ;;',
+    'esac',
+    realGh ? `exec ${shellQuote(realGh)} "$cmd" "$@"` : 'echo "hive eval sandbox: gh is not available in eval mode" >&2; exit 1',
+    '',
+  ].join('\n');
+}
+
+// writeEvalGhShim writes the shim into dir and returns its path. The REAL gh
+// path is resolved now and embedded, so the shim can exec it for allowed
+// (read-only) subcommands without recursing onto itself.
+function writeEvalGhShim(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  let realGh = '';
+  try { realGh = execFileSync('sh', ['-c', 'command -v gh || true'], { encoding: 'utf8' }).trim(); } catch (_) { realGh = ''; }
+  const shim = path.join(dir, 'gh');
+  fs.writeFileSync(shim, evalGhShimScript(realGh), { mode: 0o755 });
+  try { fs.chmodSync(shim, 0o755); } catch (_) { /* mode already set at write */ }
+  return shim;
+}
+
+// evalChildEnv builds the eval agent's environment: NO GitHub credential of
+// any kind, and the gh shim first on PATH. The agent's own provider login
+// (its CLI config under HOME) stays: the model still has to run.
+function evalChildEnv(shimDir) {
+  const env = { ...process.env };
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  delete env.GH_ENTERPRISE_TOKEN;
+  delete env.GITHUB_PAT;
+  delete env.GIT_ASKPASS;
+  delete env.GIT_TERMINAL_PROMPT;
+  env.PATH = `${shimDir}:${env.PATH || ''}`;
+  return env;
+}
+
+// prepareEvalWorktree creates the scratch clone pinned to baseSHA and applies
+// the push blocks. Returns { dir } or throws with a reason.
+function prepareEvalWorktree(task, scratchRoot) {
+  const dir = path.join(scratchRoot, 'eval-checkout');
+  const url = `https://github.com/${task.repo}.git`;
+  const run = (args, opts) => execFileSync('git', args, { encoding: 'utf8', ...opts });
+  run(['clone', '--quiet', url, dir]);
+  if (task.base_sha) run(['-C', dir, 'checkout', '--quiet', '--detach', task.base_sha]);
+  // Push block, layer 3: an invalid push URL plus a failing pre-push hook.
+  run(['-C', dir, 'remote', 'set-url', '--push', 'origin', 'no-push-allowed-in-eval://invalid']);
+  fs.mkdirSync(path.join(dir, '.git', 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\necho "hive eval sandbox: git push refused" >&2\nexit 1\n', { mode: 0o755 });
+  try { fs.chmodSync(path.join(dir, '.git', 'hooks', 'pre-push'), 0o755); } catch (_) { /* mode set at write */ }
+  return { dir };
+}
+
+// detectEvalTestCommand picks the repo test command for the patched tree.
+// Explicit HIVE_EVAL_TEST_CMD wins; else a best-effort detection.
+function detectEvalTestCommand(dir) {
+  if (EVAL_TEST_CMD) return EVAL_TEST_CMD;
+  try {
+    if (fs.existsSync(path.join(dir, 'package.json'))) {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      if (pkg && pkg.scripts && typeof pkg.scripts.test === 'string') return 'npm test';
+    }
+  } catch (_) { /* unreadable package.json: fall through */ }
+  if (fs.existsSync(path.join(dir, 'go.mod'))) return 'go test ./...';
+  if (fs.existsSync(path.join(dir, 'Makefile'))) return 'make test';
+  return '';
+}
+
+// runEvalTests runs the test command on the patched tree and parses a
+// best-effort passed/failed count from its output. Missing command or a
+// failed spawn returns null (the hub scores that as a tie on this criterion,
+// never a loss).
+function runEvalTests(dir, env) {
+  const command = detectEvalTestCommand(dir);
+  if (!command) return null;
+  let stdout = '';
+  let exitCode = 0;
+  try {
+    stdout = execFileSync('sh', ['-c', command], { encoding: 'utf8', cwd: dir, env, timeout: EVAL_TEST_TIMEOUT_MS }) || '';
+  } catch (e) {
+    exitCode = typeof e.status === 'number' ? e.status : 1;
+    stdout = `${e.stdout || ''}\n${e.stderr || ''}`;
+  }
+  let passed = 0;
+  let failed = 0;
+  const m = /(\d+)\s+passed/i.exec(stdout);
+  if (m) passed = parseInt(m[1], 10);
+  const f = /(\d+)\s+failed/i.exec(stdout);
+  if (f) failed = parseInt(f[1], 10);
+  if (!m && !f) {
+    // go test / make style: no "N passed" lines. Count package results.
+    const oks = (stdout.match(/^ok\s+\S+/gm) || []).length;
+    const fails = (stdout.match(/^FAIL\b/gm) || []).length;
+    if (oks || fails) { passed = oks; failed = fails; }
+  }
+  return { command, passed, failed, exit_code: exitCode };
+}
+
+// EVAL_TEST_TIMEOUT_MS bounds the test run on the patched tree.
+const EVAL_TEST_TIMEOUT_MS = Number(process.env.HIVE_EVAL_TEST_TIMEOUT_MS || 20 * 60 * 1000);
+
+// evalUsage reports the run's per-role token usage when the environment
+// supplies it (HIVE_EVAL_USAGE_JSON, the shape #22315's relay usage child
+// defines); otherwise omitted - usage is optional on the frame.
+function evalUsage() {
+  const file = (process.env.HIVE_EVAL_USAGE_JSON || '').trim();
+  if (!file) return undefined;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch (_) { /* unreadable: report nothing rather than garbage */ }
+  return undefined;
+}
+
+// evalDiffOf collects the run's diff (working tree vs the pinned base).
+function evalDiffOf(dir) {
+  try {
+    return execFileSync('git', ['-C', dir, 'diff'], { encoding: 'utf8', maxBuffer: EVAL_DIFF_MAX_BYTES + 65536 }) || '';
+  } catch (e) {
+    return String(e.stdout || '');
+  }
+}
+
+// evalBoundDiff caps the diff before it leaves the host.
+function evalBoundDiff(diff) {
+  if (Buffer.byteLength(diff || '') <= EVAL_DIFF_MAX_BYTES) return diff || '';
+  const cut = String(diff).slice(0, EVAL_DIFF_MAX_BYTES);
+  const lastNL = cut.lastIndexOf('\n');
+  return (lastNL > 0 ? cut.slice(0, lastNL) : cut) + '\n… (eval diff truncated at 256 KiB)';
+}
+
+// EVAL_PR_URL_RE finds a GitHub PR link in agent output - the one thing that
+// proves the sandbox failed, so it voids the eval run.
+const EVAL_PR_URL_RE = /https:\/\/(?:github\.com)\/[^/\s]+\/[^/\s]+\/pull\/\d+/;
+
+// runEvalTask drives one sandboxed eval task to completion and reports the
+// eval_result frame. Never task_complete, never a pr_url.
+function runEvalTask(task, hub) {
+  const scratchRoot = fs.mkdtempSync(path.join(path.dirname(TASK_FILE), `eval-${task.task_id}-`));
+  let violation = false;
+  let failureReason = '';
+  const startedAt = Date.now();
+  console.log(`Eval task assigned: ${sanitizeHubText(taskDisplay(task))} (base ${sanitizeHubText(task.base_sha || 'default branch')}) from ${hub.url}`);
+  let shimDir;
+  try {
+    shimDir = path.join(scratchRoot, 'shim');
+    writeEvalGhShim(shimDir);
+  } catch (e) {
+    failEvalTask(hub, task, scratchRoot, `cannot write the eval gh shim: ${e.message}`, false, startedAt);
+    return;
+  }
+  let worktree;
+  try {
+    worktree = prepareEvalWorktree(task, scratchRoot);
+  } catch (e) {
+    failEvalTask(hub, task, scratchRoot, `cannot prepare the eval worktree: ${e.message}`, false, startedAt);
+    return;
+  }
+  const env = evalChildEnv(shimDir);
+  const prompt = `${(task.prompt || `Work on ${taskDisplay(task)}: ${task.title || ''}`).replace(WORKSPACE_DIR_VARIABLE, worktree.dir)}\n\nThe repository checkout is already prepared at ${worktree.dir}. Work there.`;
+  let built;
+  try {
+    built = buildHeadlessArgv(prompt);
+  } catch (e) {
+    failEvalTask(hub, task, scratchRoot, `backend cannot run headless: ${e.message}`, false, startedAt);
+    return;
+  }
+  const { bin, args } = built;
+  console.log(`Eval: running ${bin} (one-shot, sandboxed) for ${task.repo}#${task.number}`);
+  // No task_progress frame: the hub holds no task for an eval_assign (no
+  // claim, no lease), so a progress frame naming it would be read as a
+  // resume claim and refused. The eval's terminal report is the
+  // eval_result frame below.
+  let settled = false;
+  const finish = (fn) => { if (settled) return; settled = true; fn(); };
+  const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    if (evalChild && !evalChild.killed) evalChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+  }, HEADLESS_TASK_TIMEOUT_MS);
+  if (timeout.unref) timeout.unref();
+  evalChild = spawn(bin, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    cwd: worktree.dir,
+    env,
+  });
+  if (evalChild.stdout) evalChild.stdout.on('data', chunk => output.append(chunk));
+  if (evalChild.stderr) evalChild.stderr.on('data', chunk => output.append(chunk));
+  if (evalChild.stdin) {
+    evalChild.stdin.on('error', () => { /* closed stdin is not a failure */ });
+    evalChild.stdin.end(built.input);
+  }
+  evalChild.on('close', (code, signal) => {
+    clearTimeout(timeout);
+    evalChild = null;
+    finish(() => {
+      if (!currentTask || currentTask.task_id !== task.task_id) {
+        cleanupEvalScratch(scratchRoot);
+        return;
+      }
+      const outText = output.text();
+      const outLines = redactTokens(outText).split('\n');
+      const wasTimedOut = timedOut || signal === 'SIGKILL';
+      // Layer 4: a PR URL in the output means the sandbox failed. The eval
+      // is reported failed with the policy-violation reason, never as a PR.
+      if (EVAL_PR_URL_RE.test(outText)) {
+        violation = true;
+        failureReason = 'eval_policy_violation';
+      } else if (wasTimedOut) {
+        failureReason = `eval task exceeded ${HEADLESS_TASK_TIMEOUT_MS / 60000}min and was killed`;
+      } else if (code !== 0 || signal) {
+        failureReason = `eval CLI exited with error: ${code !== null && code !== undefined ? `code ${code}` : `signal ${signal}`}`;
+      }
+      const tests = violation ? null : runEvalTests(worktree.dir, env);
+      const diff = violation ? '' : evalBoundDiff(redactTokens(evalDiffOf(worktree.dir)));
+      const durationS = Math.max(0, (Date.now() - startedAt) / 1000);
+      const frame = {
+        type: 'eval_result',
+        seq: nextSeq(),
+        task_id: task.task_id,
+        task_gen: task.task_gen,
+        eval_id: task.eval_id,
+        base_sha: task.base_sha || task.base_commit || '',
+        kind: EVAL_KIND,
+        repo: task.repo,
+        number: task.number,
+        result: failureReason ? 'failed' : 'completed',
+        reason: failureReason || undefined,
+        eval_violation: violation || undefined,
+        diff,
+        duration_s: durationS,
+        ...effectiveSelectionFields(),
+        reasoning_effort: reportedReasoningEffort(),
+      };
+      if (tests) frame.tests = tests;
+      const usage = evalUsage();
+      if (usage) frame.usage = usage;
+      if (violation) {
+        console.error(`Eval task ${task.task_id} FAILED the sandbox policy: the agent output contains a PR URL. Reporting eval_policy_violation.`);
+      } else if (failureReason) {
+        console.error(`Eval task ${task.task_id} failed: ${failureReason}`);
+      } else {
+        console.log(`Eval task ${task.task_id} completed in ${Math.round(durationS)}s (diff ${Buffer.byteLength(diff)}B, tests ${tests ? `${tests.passed} passed / ${tests.failed} failed` : 'not run'})`);
+      }
+      // Token usage for each eval is logged locally so the contributor sees
+      // what evaluation costs them (#22338), whether or not it was reported.
+      if (usage) {
+        const roles = Object.keys(usage);
+        console.log(`Eval usage: ${roles.map(r => `${r}: ${Number(usage[r] && usage[r].input_tokens) || 0} in / ${Number(usage[r] && usage[r].output_tokens) || 0} out`).join(', ')}`);
+      } else {
+        console.log('Eval usage: not measured (set HIVE_EVAL_USAGE_JSON to report per-role token usage)');
+      }
+      sendTo(hub, frame);
+      cleanupEvalScratch(scratchRoot);
+      currentTask = null;
+      currentTaskStartedAt = null;
+      writeRelayStatus();
+      releaseQuotaPoolReservation();
+      taskAssignedAt = 0;
+      if (STANDBY_MODE) {
+        console.log('Standby mode: eval task complete; remaining connected without requesting ordinary work');
+      } else {
+        requestWork(hubs[activeHubIndex] || hub, 'eval_result');
+      }
+    });
+  });
+}
+
+// failEvalTask reports an eval task that could not even run (environment).
+function failEvalTask(hub, task, scratchRoot, reason, violation, startedAt) {
+  console.error(`Eval task ${task.task_id} failed: ${reason}`);
+  sendTo(hub, {
+    type: 'eval_result',
+    seq: nextSeq(),
+    task_id: task.task_id,
+    task_gen: task.task_gen,
+    eval_id: task.eval_id,
+    base_sha: task.base_sha || task.base_commit || '',
+    kind: EVAL_KIND,
+    repo: task.repo,
+    number: task.number,
+    result: 'failed',
+    reason,
+    eval_violation: violation || undefined,
+    duration_s: Math.max(0, (Date.now() - (startedAt || Date.now())) / 1000),
+    ...effectiveSelectionFields(),
+  });
+  cleanupEvalScratch(scratchRoot);
+  currentTask = null;
+  currentTaskStartedAt = null;
+  writeRelayStatus();
+  requestWork(hubs[activeHubIndex] || hub, 'eval_failed');
+}
+
+// cleanupEvalScratch removes the scratch clone. Best-effort.
+function cleanupEvalScratch(scratchRoot) {
+  try { fs.rmSync(scratchRoot, { recursive: true, force: true }); } catch (_) { /* OS will clean /tmp */ }
+}
+
+// The in-flight eval child, so revoke/shutdown can kill it.
+let evalChild = null;
 
 function runHeadlessTask(task) {
   const prompt = resolveTaskPrompt(task);
@@ -11791,6 +12200,60 @@ function handleMessage(data, hub) {
       }
       break;
 
+    case 'eval_assign': {
+      // #22316/#22339: eval work arrives as its own eval_assign frame, never
+      // a task_assign: no credential, lease or claim travels with it, and the
+      // relay never opens a PR for it. Opt-in, daily capped, and never
+      // started while a real task is queued or running. Declined (not
+      // failed): an eval the relay will not run is capacity, not a fault of
+      // the work item, and it keeps the quota and login holds the production
+      // path applies - eval spends the contributor's tokens too.
+      hub.noWorkStreak = 0;
+      hub.noWorkReason = null;
+      hub.noWorkState = null;
+      allEmptyAnnounced = null;
+      hub.noWorkCountsSaid = false;
+      setQueueState(null);
+      // An eval_assign answers the `ready` it was sent for, whatever this
+      // relay does with it below.
+      hub.readyOutstanding = false;
+      if (refuseOutOfScopeAssignment(hub, msg)) break;
+      if (!EVAL_OPT_IN) {
+        console.log(`Declining eval task ${taskKey(msg)} - HIVE_EVAL_OPT_IN is not set`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_not_opted_in' });
+        break;
+      }
+      if (currentTask || activeFixWorkerFor(msg)) {
+        console.log(`Declining eval task ${taskKey(msg)} - a real task is active; eval never preempts work`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_while_task_active' });
+        break;
+      }
+      if (evalBudgetLeft() <= 0) {
+        console.log(`Declining eval task ${taskKey(msg)} - daily eval cap of ${EVAL_MAX_PER_DAY} reached`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_daily_cap' });
+        break;
+      }
+      if (quotaHoldActive() || loginHoldActive() || !evaluateContributorQuota(msg).admit) {
+        console.log(`Declining eval task ${taskKey(msg)} - local capacity guard (quota or login hold)`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_local_hold' });
+        break;
+      }
+      evalNoteRun();
+      invalidateAllReadyRetries('task assigned');
+      currentTask = msg;
+      Object.defineProperty(currentTask, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
+      currentTaskStartedAt = new Date().toISOString();
+      taskAssignedAt = Date.now();
+      writeRelayStatus();
+      activeHubIndex = hubs.indexOf(hub);
+      sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+      // Sandbox layers + the one-shot agent run + the eval_result report
+      // all live in runEvalTask. No token is injected for an eval task and
+      // no PR can be reported for it.
+      runEvalTask(msg, hub);
+      break;
+    }
+
     case 'task_assign':
       hub.noWorkStreak = 0;
       hub.noWorkReason = null;
@@ -12865,6 +13328,29 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     buildHeadlessArgv,
     runHeadlessTask,
     getHeadlessChild: () => headlessChild,
+    // Eval task surface (hivecommons/hive#22316, relay children #22338/#22350).
+    // Exported so the safety-critical sandbox behaviour is tested
+    // behaviourally: the opt-in gate, the persisted daily cap, the gh shim,
+    // the scrubbed child environment, and the eval_result frame shape.
+    EVAL_KIND,
+    EVAL_OPT_IN: () => EVAL_OPT_IN,
+    EVAL_MAX_PER_DAY,
+    evalCapabilities,
+    evalBudgetLeft,
+    evalUsedToday,
+    evalNoteRun,
+    evalStateRead,
+    writeEvalGhShim,
+    evalGhShimScript,
+    evalChildEnv,
+    evalBoundDiff,
+    prepareEvalWorktree,
+    evalDiffOf,
+    evalUsage,
+    detectEvalTestCommand,
+    runEvalTask,
+    failEvalTask,
+    EVAL_PR_URL_RE,
     // #7778: the headless lease-renewal tick and whether its timer is armed.
     headlessProgressTick,
     getProgressIntervalArmed: () => progressInterval !== null,

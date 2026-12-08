@@ -836,6 +836,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 @media(prefers-reduced-motion:reduce){.me-card *{transition:none!important;animation:none!important}}
 .ops-note{color:var(--text-faint);font-size:.78rem;margin-top:var(--sp-5);line-height:1.5}
 .ops-note code{background:var(--surface-0);padding:1px 6px;border-radius:var(--r-sm)}
+.ops-note-inset{padding:var(--sp-6) var(--sp-7) var(--sp-6);margin:var(--sp-0)}
 .prompt-preview{margin-top:10px;border-top:1px solid var(--line-subtle);padding-top:var(--sp-4)}
 .prompt-preview summary{cursor:pointer;color:var(--cc-accent);font-size:.78rem;list-style:none}
 .prompt-preview summary::-webkit-details-marker{display:none}
@@ -2430,6 +2431,19 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, not solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
 </div>
 </div>
+<!-- Head-to-head (eval) (#22316): sandboxed same-issue evaluation runs,
+     compared pairwise per model × effort × run configuration with
+     Bradley-Terry ratings. Deliberately beside the production
+     effective-models card but clearly labelled as EVALUATION results: the
+     numbers come from a separate eval log and never feed the production
+     score. Collapsed by default; fetched only when expanded. -->
+<div class="ops-card mb-7" id="eval-head-to-head-card" data-ops-card="eval-h2h">
+<div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Head-to-head (eval) card" aria-pressed="false">⠿</button><span class="feed-dot"></span><button type="button" class="ops-card-collapse-toggle section-header-toggle" id="eval-head-to-head-toggle" aria-expanded="false" aria-controls="eval-head-to-head-body" data-ops-section="eval-head-to-head-card" data-ops-default-collapsed title="Expand panel"><span class="section-chevron collapsed" aria-hidden="true">▼</span><span class="ops-card-title">Head-to-head (eval)</span></button><span class="ops-card-count" id="eval-head-to-head-count"></span></div>
+<div class="section-body collapsed" id="eval-head-to-head-body">
+<div id="eval-head-to-head-rows"><div class="ops-empty">Loading head-to-head evaluation results&hellip;</div></div>
+<p class="ops-note ops-note-inset">EVALUATION results, kept separate from production: sandboxed runs of the same issue by different configurations, compared pairwise (tests first, then similarity to the known fix) and rated with Bradley-Terry, ties as half wins, 95%% bootstrap intervals over 200 resamples. Rows with fewer than 5 compared pairs are listed but unrated. The <b>judge score</b> column is a separate, optional blinded LLM comparison and never enters the rating.</p>
+</div>
+</div>
 <!-- Fleet work (#6945): this panel was titled "My work" while rendering the work
      of EVERY connected clanker to every visitor, anonymous ones included — the
      data comes from the public /api/contribute/fleet snapshot and renderWork
@@ -2968,6 +2982,7 @@ function activateTab(t,push){
     // Collapsed by default (#10919): fetch only once the panel is open, so a
     // viewer who never expands it does not pay for the request on every load.
     try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
+    try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
   }
   // Leaderboard hydrates client-side on first open — read-only, no role gate.
   // The standings and the standing strip are independent: a throw in one must
@@ -3528,6 +3543,46 @@ document.addEventListener('click',function(e){
     loadEffectiveModels();
   }
 });
+// Head-to-head (eval) card (#22316): loads the Bradley-Terry table from the
+// eval-only endpoint. Same aggregation path as the dashboard governor panel
+// (one endpoint, both surfaces), so the two cannot drift. Judge columns are
+// displayed separately and never folded into the rating.
+var evalHeadToHeadRequested=false;
+function loadEvalHeadToHeadIfOpen(){
+  if(evalHeadToHeadRequested||ccOpsSectionRead('eval-head-to-head-card'))return;
+  loadEvalHeadToHead();
+}
+function loadEvalHeadToHead(){
+  evalHeadToHeadRequested=true;
+  var mount=document.getElementById('eval-head-to-head-rows');if(!mount)return;
+  mount.innerHTML='<div class="ops-empty">Loading head-to-head evaluation results&hellip;</div>';
+  fetch('/api/contribute/eval-head-to-head?window=30d').then(function(r){return r.json();}).then(function(d){renderEvalHeadToHead(d||{});}).catch(function(){
+    mount.innerHTML='<div class="ops-empty">Could not load head-to-head evaluation results.</div>';
+  });
+}
+function evalH2HRating(x){
+  if(x.rating==null)return '<span class="effective-muted">unrated</span>';
+  var ci=(x.interval_lo!=null&&x.interval_hi!=null)?' <span class="effective-sub">95%% CI '+Math.round(x.interval_lo)+'-'+Math.round(x.interval_hi)+'</span>':'';
+  return '<div class="effective-model">'+Math.round(x.rating)+'</div>'+ci;
+}
+function renderEvalHeadToHead(data){
+  var mount=document.getElementById('eval-head-to-head-rows');if(!mount)return;
+  var rows=data.rows||[];
+  var count=document.getElementById('eval-head-to-head-count');
+  if(count)count.textContent=rows.length+' configuration'+(rows.length===1?'':'s')+' · eval';
+  if(!rows.length){mount.innerHTML='<div class="ops-empty">No evaluation results recorded yet.</div>';return;}
+  var judge=data.judge_enabled;
+  mount.innerHTML='<table class="effective-table"><thead><tr><th>Configuration</th><th>Rating</th><th>W / T / L</th><th>Evals</th><th>Pairs</th>'+(judge?'<th>Judge score (W / T / L)</th>':'')+'</tr></thead><tbody>'+
+    rows.map(function(x){
+      return '<tr><td><div class="effective-model">'+esc(x.label||'unknown')+'</div><div class="effective-sub">'+esc(x.model||'unknown')+(x.effort?' · '+esc(x.effort):'')+'</div></td>'+
+        '<td>'+evalH2HRating(x)+'</td>'+
+        '<td>'+Number(x.wins||0)+' / '+Number(x.ties||0)+' / '+Number(x.losses||0)+'</td>'+
+        '<td>'+Number(x.evals||0)+'</td>'+
+        '<td>'+Number(x.pairs||0)+'</td>'+
+        (judge?'<td>'+Number(x.judge_wins||0)+' / '+Number(x.judge_ties||0)+' / '+Number(x.judge_losses||0)+'</td>':'')+
+        '</tr>';
+    }).join('')+'</tbody></table>';
+}
 // tierBadge renders a small tier medallion / rank badge from a REAL trust tier.
 // The five known tiers each get a muted metal-ish accent class; an unknown/blank
 // tier is treated as newcomer (neutral). extraCls lets callers request the compact
@@ -7420,6 +7475,7 @@ function ccToggleOpsSection(sectionId){
   ccOpsSectionWrite(sectionId,collapsed);
   ccApplySectionCollapse(sectionId);
   if(!collapsed&&sectionId==='effective-models-card')loadEffectiveModelsIfOpen();
+  if(!collapsed&&sectionId==='eval-head-to-head-card')loadEvalHeadToHeadIfOpen();
 }
 function initOpsCollapsiblePanels(){
   if(opsCollapsiblePanelsInit)return;

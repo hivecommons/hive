@@ -284,6 +284,15 @@ func (s *Server) registerContributeRoutes() {
 	// aggregate model/CLI counts only, no contributor usernames, tokens, reasons,
 	// or per-contributor rows.
 	s.mux.HandleFunc("GET /api/contribute/effective-models", s.handleContributeEffectiveModels)
+	// Eval family (hivecommons/hive#22316, children #22336/#22351/#22354/
+	// #22357/#22358/#22359): the scored results, the Bradley-Terry
+	// head-to-head, and the (off-by-default) blinded judge. The operator's
+	// eval queue itself is registered below at /api/contribute/eval/tasks
+	// (#22369). All clearly source:"eval"; none feed a production score.
+	s.mux.HandleFunc("GET /api/contribute/eval-results", s.handleContributeEvalResults)
+	s.mux.HandleFunc("GET /api/contribute/eval/ratings", s.handleContributeEvalRatings)
+	s.mux.HandleFunc("GET /api/contribute/eval-head-to-head", s.handleContributeEvalHeadToHead)
+	s.mux.HandleFunc("POST /api/contribute/eval-judge", s.handleContributeEvalJudgeRun)
 	// Read-only SELF stats (#6543): the signed-in contributor's own issues-worked
 	// (24h + all-time), PRs produced, and failures. Self-service like interests /
 	// dossier above — the identity is resolved SERVER-SIDE and there is no
