@@ -26146,6 +26146,195 @@
         }
       }
     },
+    "/api/contribute/eval/tasks": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "List the operator eval queue",
+        "description": "Lists every eval queue entry (hivecommons/hive#22339), oldest first, including retired ones. Owner/read-write only, enforced in-handler via requireContributorWrite.",
+        "responses": {
+          "200": {
+            "description": "The eval queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "eval_id": {
+                            "type": "string"
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "base_sha": {
+                            "type": "string"
+                          },
+                          "wanted_configurations": {
+                            "type": "integer"
+                          },
+                          "assigned": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "results": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "created_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "created_by": {
+                            "type": "string"
+                          },
+                          "retired_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not owner or read-write"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Queue issues as eval tasks",
+        "description": "Queues issues as head-to-head eval tasks (hivecommons/hive#22339). The hub offers an entry only to opted-in relays (capabilities.eval.opt_in) under their daily cap that have no production task to take, and to each run configuration (backend/model/effort) at most once; the entry retires after wanted_configurations results. When base_sha is absent the hub resolves it read-only: the first parent of the commit that closed the issue, or the default branch head for an open issue. Queuing and dispatch never write to GitHub. Owner/read-write only, enforced in-handler via requireContributorWrite.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tasks": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "issue"
+                      ],
+                      "properties": {
+                        "issue": {
+                          "type": "string",
+                          "description": "owner/repo#N of a repository this hive serves"
+                        },
+                        "base_sha": {
+                          "type": "string",
+                          "description": "Commit to pin; resolved when absent"
+                        },
+                        "wanted_configurations": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 16,
+                          "description": "Distinct configurations to run it on; default 2"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Entries added; duplicates of a live entry are skipped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "added": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "eval_id": {
+                            "type": "string"
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "base_sha": {
+                            "type": "string"
+                          },
+                          "wanted_configurations": {
+                            "type": "integer"
+                          },
+                          "assigned": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "results": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "created_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "created_by": {
+                            "type": "string"
+                          },
+                          "retired_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "skipped_duplicates": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, malformed issue reference, unserved repository, bad base_sha or wanted_configurations"
+          },
+          "403": {
+            "description": "Caller is not owner or read-write"
+          },
+          "502": {
+            "description": "base_sha could not be resolved from GitHub"
+          }
+        }
+      }
+    },
     "/api/contribute/queue/order": {
       "put": {
         "tags": [

@@ -316,6 +316,10 @@ func (s *Server) registerContributeRoutes() {
 	// (only public issue metadata + public PR numbers; no tokens, no PII). Fetched
 	// after page load so a slow GitHub PR-link lookup never delays the page render.
 	s.mux.HandleFunc("GET /api/contribute/triage", s.handleContributeTriage)
+	// Operator eval queue (hivecommons/hive#22339). Owner/read-write only,
+	// enforced IN-HANDLER via requireContributorWrite (the prefix is public).
+	s.mux.HandleFunc("GET /api/contribute/eval/tasks", s.handleContributeEvalTasks)
+	s.mux.HandleFunc("POST /api/contribute/eval/tasks", s.handleContributeEvalTasks)
 	// Operator priority override for the ready-work queue. Owner/read-write only —
 	// enforced IN-HANDLER via requireContributorWrite because the /api/contribute
 	// prefix is exempt from roleEnforcement's read-only block (see that helper).
