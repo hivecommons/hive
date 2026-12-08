@@ -23,6 +23,10 @@ type hubSettingsBody struct {
 	UpgradeDrainTimeoutS            *int    `json:"upgrade_drain_timeout_s"`
 	DiscordRequestsWebhookURL       *string `json:"notifications_discord_requests_webhook_url"`
 	NPSRelayPullSecret              *string `json:"nps_relay_pull_secret"`
+	// Eval family (hivecommons/hive#22316): everything default-off.
+	ContributeEvalEnabled *bool   `json:"contribute_eval_enabled"`
+	EvalJudgeModel        *string `json:"eval_judge_model"`
+	EvalJudgeMaxPerDay    *int    `json:"eval_judge_max_per_day"`
 }
 
 // prepare validates the carried keys with config.ValidateHubSettings (and
@@ -82,6 +86,20 @@ func (b hubSettingsBody) prepare(ann *config.ContributeAnnouncement) (func(*conf
 		v := b.NPSRelayPullSecret
 		steps = append(steps, func(h *config.HubConfig) { applyWriteOnly(&h.NPSRelayPullSecret, v) })
 	}
+	if b.ContributeEvalEnabled != nil {
+		v := *b.ContributeEvalEnabled
+		steps = append(steps, func(h *config.HubConfig) { h.ContributeEvalEnabled = v })
+	}
+	if b.EvalJudgeModel != nil {
+		v := strings.TrimSpace(*b.EvalJudgeModel)
+		probe.EvalJudgeModel = v
+		steps = append(steps, func(h *config.HubConfig) { h.EvalJudgeModel = v })
+	}
+	if b.EvalJudgeMaxPerDay != nil {
+		v := *b.EvalJudgeMaxPerDay
+		probe.EvalJudgeMaxPerDay = v
+		steps = append(steps, func(h *config.HubConfig) { h.EvalJudgeMaxPerDay = v })
+	}
 	// An announcement with no text clears it, whatever else it carries.
 	if ann != nil && sanitizeContributeAnnouncementText(ann.Text) != "" {
 		probe.ContributeAnnouncement.ExpiresAt = ann.ExpiresAt
@@ -124,6 +142,12 @@ func (s *Server) hubSettingsResponse(cfg *config.Config) map[string]interface{} 
 
 		"notifications_discord_requests_webhook_set": strings.TrimSpace(h.Notifications.Discord.RequestsWebhookURL) != "",
 		"nps_relay_pull_secret_set":                  strings.TrimSpace(h.NPSRelayPullSecret) != "",
+
+		// Eval family (hivecommons/hive#22316): default-off posture and its
+		// two judge leaves, echoed so the editor can show them.
+		"contribute_eval_enabled": h.ContributeEvalEnabled,
+		"eval_judge_model":        strings.TrimSpace(h.EvalJudgeModel),
+		"eval_judge_max_per_day":  h.EvalJudgeMaxPerDay,
 
 		"defaults": map[string]interface{}{
 			"contribute_already_done_label":     config.DefaultContributeAlreadyDoneLabel,
