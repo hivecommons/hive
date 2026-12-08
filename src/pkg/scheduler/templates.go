@@ -320,7 +320,17 @@ func (s *Scheduler) substituteTemplate(template string, actionable *github.Actio
 		agentIssuesForList = filterByLane(issues, baseName)
 	}
 	agentIssuesForList, heldInflight := s.splitInflight(agentIssuesForList)
-	issueList, issueFailClosed := s.formatIssueListForAgent(baseName, agentIssuesForList, elideStuffed)
+	// Every kick to a lane renews the work bundles it holds (#22411): the
+	// bundler re-runs over the roots' children, late children join, and the
+	// lane's open bundle PR is read from this kick's PR view.
+	var lease *bundleLease
+	if agentName != "" {
+		prs := make([]github.PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Attributed))
+		prs = append(prs, actionable.PRs.Items...)
+		prs = append(prs, actionable.PRs.Attributed...)
+		lease = &bundleLease{holder: agentName, prs: prs, now: now}
+	}
+	issueList, issueFailClosed := s.formatIssueListLeased(baseName, agentIssuesForList, elideStuffed, lease)
 	prList, prFailClosed := s.formatPRListWithPolicyForAgent(actionable, baseName, elideStuffed)
 	if issueFailClosed || prFailClosed {
 		s.warnBlockedKick(agentName, false)

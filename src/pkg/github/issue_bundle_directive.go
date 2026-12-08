@@ -63,3 +63,32 @@ func ParseBundleDirective(body string) string {
 	}
 	return ""
 }
+
+// Bundle freeze (hivecommons/hive#22411).
+//
+// A held bundle is a living work package: it is re-evaluated at every lease
+// renewal and late children of its root join it. A maintainer stops that
+// growth with a freeze marker on the root:
+//
+//	<!-- hive:bundle freeze -->
+//
+// A frozen bundle keeps the children already delivered to its holder; a
+// child filed after the freeze is offered as its own work instead. The
+// marker is orthogonal to consolidate/separate, so a root can carry both.
+// A later `<!-- hive:bundle unfreeze -->` lifts it: the last marker wins.
+
+// BundleDirectiveFreeze is the maintainer instruction that stops a held
+// bundle from growing.
+const BundleDirectiveFreeze = "freeze"
+
+var bundleFreezeMarkerRe = regexp.MustCompile(`<!--\s*hive:bundle\s+(freeze|unfreeze)\s*-->`)
+
+// ParseBundleFreeze reports whether the root's text freezes its held bundle:
+// true when the last freeze/unfreeze marker is a freeze.
+func ParseBundleFreeze(body string) bool {
+	markers := bundleFreezeMarkerRe.FindAllStringSubmatch(body, -1)
+	if len(markers) == 0 {
+		return false
+	}
+	return markers[len(markers)-1][1] == BundleDirectiveFreeze
+}
