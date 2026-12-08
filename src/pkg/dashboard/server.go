@@ -206,6 +206,9 @@ type Server struct {
 	sseMu        sync.Mutex
 	sseDropped   int       // events dropped since the last summary warning; guarded by sseMu
 	sseDropWarn  time.Time // last summary warning; guarded by sseMu
+	// agentActivityDebounce guards the sub-second debounce for activity-driven
+	// agent-status broadcasts (hivecommons/hive#22386).
+	agentActivityDebounce *time.Timer
 	logger       *slog.Logger
 	mux          *http.ServeMux
 	deps         *Dependencies
@@ -4124,6 +4127,35 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	}
 
 	s.broadcastFrame(fmt.Sprintf("event: agent-status\ndata: %s\n\n", data))
+}
+
+// BroadcastAgentStatusNow sends an activity-driven agent-status SSE event
+// immediately, bypassing the 5-second full-broadcast skip but debouncing
+// sub-second bursts to avoid flicker (hivecommons/hive#22386).
+func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
+	if payload == nil {
+		return
+	}
+	// Refresh the cached snapshot immediately so /api/status stays fresh.
+	s.RefreshAgentSnapshot(payload)
+
+	// Debounce: if a timer is already pending, reset it to fire 200ms from now.
+	// This coalesces rapid activity (e.g., a burst of comments/labels) into one
+	// broadcast, preventing the sidebar from flickering.
+	const debounceMs = 200
+	s.statusMu.Lock()
+	if s.agentActivityDebounce != nil {
+		s.agentActivityDebounce.Stop()
+	}
+	s.agentActivityDebounce = time.AfterFunc(debounceMs*time.Millisecond, func() {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			s.logger.Warn("failed to marshal agent status for SSE", "error", err)
+			return
+		}
+		s.broadcastFrame(fmt.Sprintf("event: agent-status\ndata: %s\n\n", data))
+	})
+	s.statusMu.Unlock()
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

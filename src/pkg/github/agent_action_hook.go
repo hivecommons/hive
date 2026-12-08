@@ -11,8 +11,14 @@ import "time"
 
 // Agent action kinds.
 const (
-	AgentActionPush    = "push"
-	AgentActionComment = "comment"
+	AgentActionPush           = "push"
+	AgentActionComment        = "comment"
+	AgentActionLabel          = "label"
+	AgentActionClaim          = "claim"
+	AgentActionClose          = "close"
+	AgentActionRequestReview  = "request_review"
+	AgentActionEditPR         = "edit_pr"
+	AgentActionIssueCreate    = "issue"
 )
 
 // AgentAction is one write the relay made for an agent.
@@ -50,4 +56,39 @@ func (c *Client) notifyAgentAction(a AgentAction) {
 	if hook := c.agentActionHook.Load(); hook != nil && *hook != nil {
 		(*hook)(a)
 	}
+}
+
+// notifyAgentActivity maps a completed issue request to an AgentAction and
+// notifies the hook. Called for all successful relay writes to drive the
+// dashboard's responsive agent-list indicators (hivecommons/hive#22386).
+func (c *Client) notifyAgentActivity(req IssueRequest, kind string, resp IssueResponse, at time.Time) {
+	if c == nil || req.Agent == "" {
+		return
+	}
+	var actionKind string
+	switch kind {
+	case "comment":
+		actionKind = AgentActionComment
+	case "label":
+		actionKind = AgentActionLabel
+	case "claim":
+		actionKind = AgentActionClaim
+	case "close":
+		actionKind = AgentActionClose
+	case "request_review":
+		actionKind = AgentActionRequestReview
+	case "edit_pr":
+		actionKind = AgentActionEditPR
+	case "issue":
+		actionKind = AgentActionIssueCreate
+	default:
+		return
+	}
+	c.notifyAgentAction(AgentAction{
+		Agent:  req.Agent,
+		Kind:   actionKind,
+		Repo:   req.Repo,
+		Number: resp.Number,
+		At:     at,
+	})
 }

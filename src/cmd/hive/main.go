@@ -2813,6 +2813,8 @@ func (b *boot) bootDashboard() { b.bootDashboardWith(defaultBootDashboardDeps())
 // persistence enables injected; see bootDashboardDeps.
 func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv = deps.newServer(b.cfg.Dashboard.Port, b.cfg.Dashboard.AuthToken, b.logger)
+	// Channel for activity-driven agent-status broadcasts (hivecommons/hive#22386).
+	b.agentActivityCh = make(chan struct{}, 16)
 	b.dashSrv.SetIntegrationExecutionEvaluators(b.integrationPreparationEligibility, b.integrationEligibility)
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
@@ -7535,6 +7537,15 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 			payload := dashboard.BuildAgentOnlyStatus(govState, agentStatuses, b.cfg)
 			b.unlockCfg()
 			b.dashSrv.BroadcastAgentStatus(payload)
+		case <-b.agentActivityCh:
+			// Activity-driven agent-status broadcast (hivecommons/hive#22386).
+			// Build and send immediately, bypassing the periodic timer.
+			b.lockCfg()
+			govState := b.gov.GetState()
+			agentStatuses := b.agentMgr.AllStatuses()
+			payload := dashboard.BuildAgentOnlyStatus(govState, agentStatuses, b.cfg)
+			b.unlockCfg()
+			b.dashSrv.BroadcastAgentStatusNow(payload)
 		}
 	}
 
