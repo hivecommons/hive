@@ -1,1 +1,0 @@
-- A pull request at `stage/085-needs-decision` that waits on an approving review no longer lands in "No rule matched (hive bug)" while a check outside the required set is still pending (such as `renovate/stability-days`): when every required check has passed, the Overview card lists it under Approve, as it does when that check is red (hivecommons/hive#22264).
