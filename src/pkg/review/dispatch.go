@@ -1017,6 +1017,15 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 					if headsMode {
 						plan.acknowledgeSkippedDecision(pr, agg, opts, now)
 					}
+					if approvedOverBlock(pr, agg) {
+						// A trusted human approved this head over the
+						// swarm's changes_requested / reject: the head
+						// lands as is, so no fix is kicked and no hold is
+						// raised for it (hivecommons/hive#22430). A new
+						// head is reviewed and planned as usual.
+						plan.State.Human = removeHumanForHead(plan.State.Human, pr)
+						continue
+					}
 					switch agg.Verdict {
 					case VerdictChangesRequested:
 						if fixPushAllowed(pr, opts) {
@@ -1944,6 +1953,19 @@ func fixPushAuthorOK(author string) bool {
 func answeredHead(pr PullRequest) bool {
 	req := pr.HumanChangeRequest
 	return req != nil && SameHeadSHA(req.HeadSHA, pr.HeadSHA)
+}
+
+// approvedOverBlock reports whether a trusted human's approval stands on
+// exactly pr's current head (PullRequest.HumanApproval) while the swarm's
+// verdict on it asks for changes or rejects it. The approval overrides that
+// verdict on this head, as it does at the merge review gate and in the stage
+// derivation (hivecommons/hive#22430).
+func approvedOverBlock(pr PullRequest, agg Aggregate) bool {
+	if agg.Verdict != VerdictChangesRequested && agg.Verdict != VerdictReject {
+		return false
+	}
+	req := pr.HumanApproval
+	return req != nil && req.IsApproval() && strings.TrimSpace(req.Actor) != "" && strings.TrimSpace(pr.HeadSHA) != "" && SameHeadSHA(req.HeadSHA, pr.HeadSHA)
 }
 
 // answerHead plans an answered head: whatever the swarm said about it is

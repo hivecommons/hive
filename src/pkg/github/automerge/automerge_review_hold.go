@@ -64,6 +64,17 @@ func (c *Engine) reviewVerdictGate(ctx context.Context, displayRepo, owner, repo
 		return reason, nil
 	}
 	release, released, err := c.personReleasedReviewHold(ctx, owner, repo, number, hold)
+	if !released {
+		// A `/hive decision approve` recorded for the current head after
+		// the holding verdict is the person's ruling on that head, as an
+		// approving review is: it releases a reject hold too
+		// (hivecommons/hive#22430). The record is head-pinned, so a new
+		// head is held again.
+		if by, ok := c.recordedApprovalReleasesHold(ctx, owner, repo, number, pr.GetHead().GetSHA(), hold); ok {
+			c.info("automerge sweep: review verdict hold released by a recorded approval of the head", "repo", displayRepo, "pr", number, "verdict", hold.Verdict, "verdict_head", hold.HeadSHA, "head", pr.GetHead().GetSHA(), "by", by)
+			return "", nil
+		}
+	}
 	if err != nil {
 		return autoMergeReasonReviewHoldEvidence, err
 	}
@@ -77,6 +88,31 @@ func (c *Engine) reviewVerdictGate(ctx context.Context, displayRepo, owner, repo
 	}
 	c.info("automerge sweep held PR for a person: review verdict", "repo", displayRepo, "pr", number, "verdict", hold.Verdict, "verdict_head", hold.HeadSHA, "current_head", pr.GetHead().GetSHA())
 	return reason, nil
+}
+
+// recordedApprovalReleasesHold reports the trusted human whose approval
+// (a `/hive decision approve`, or a `/hive approve` reply recorded as one)
+// stands on exactly head, the PR's current head, and was given after the
+// verdict behind hold. It releases the hold whatever the verdict, reject
+// included: the person read the objection and ruled this head lands as is
+// (hivecommons/hive#22430). A typed decision counts from when it was posted.
+func (c *Engine) recordedApprovalReleasesHold(ctx context.Context, owner, repo string, number int, head string, hold ReviewVerdictHold) (string, bool) {
+	head = strings.TrimSpace(head)
+	if c == nil || c.humanChangeRequests == nil || head == "" || hold.RecordedAt.IsZero() {
+		return "", false
+	}
+	req, ok := c.recordedDecisionFor(ctx, owner, repo, number, "", head)
+	if !ok || !req.IsApproval() || strings.TrimSpace(req.Actor) == "" {
+		return "", false
+	}
+	given := req.RecordedAt
+	if !req.CommentedAt.IsZero() {
+		given = req.CommentedAt
+	}
+	if !given.After(hold.RecordedAt) {
+		return "", false
+	}
+	return strings.ToLower(strings.TrimSpace(req.Actor)), true
 }
 
 // recordReviewHoldReleaseDecision records a trusted merger's `/hive approve`

@@ -1091,7 +1091,7 @@ App-authored PR follows the normal self-authored `mergeReviewGate`. A merge
 train's front still passes the normal lane checks; the train does not merge
 directly.
 
-Do not confuse that broad GitHub-review override with a recorded **`/hive decision approve`**: for swarm-review purposes, the latter answers the `requires_human` question on that head, through `trustedHumanApprovalForRequiresHuman` / `recordedHumanApprovalForHead`; it is not a blanket override for other swarm outcomes. Clearing the review gate is not an unconditional merge: independent CI, DCO, conflict, hold, sentinel, soak, applicable admission/repository-policy checks and separate human-review requirements still apply.
+A recorded **`/hive decision approve`** on the exact head reaches the same result for swarm-review purposes: it answers the `requires_human` question on that head (`trustedHumanApprovalForRequiresHuman` / `recordedHumanApprovalForHead`) and, like a GitHub Approve review, overrides a swarm `changes_requested`/`reject` on that head in the stage derivation, the merge review gate and the fixer planner ([#22430](https://github.com/hivecommons/hive/issues/22430)). The approval is head-pinned: a new head drops it. Clearing the review gate is not an unconditional merge: independent CI, DCO, conflict, hold, sentinel, soak, applicable admission/repository-policy checks and separate human-review requirements still apply.
 
 **Who applies it:** Hive if label exists.
 

@@ -240,8 +240,10 @@ the marker names the current head, and the named login is a trusted merger
 ([#19536](https://github.com/hivecommons/hive/issues/19536)). No
 special review body is required; the queued human-merge lane's
 `Approved by @... for Hive auto-merge on green CI.` body remains specific to
-that queue flow. A swarm `changes_requested` or `reject` verdict is not
-overridden by a human approval; the head must be fixed or merged manually.
+that queue flow. A trusted merger's Approve review, or a `/hive decision
+approve` recorded for the current head, overrides a swarm `changes_requested`
+or `reject` verdict on that head; a new head drops the override and is
+reviewed again ([#22430](https://github.com/hivecommons/hive/issues/22430)).
 Neither form bypasses CI, `hold`-class labels, a sentinel alert or a lane
 that only merges by hand (CI workflow / action files edited, tests removed,
 an `auto_merge.human_merge_paths` match, except in a repository listed in

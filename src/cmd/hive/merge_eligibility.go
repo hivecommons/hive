@@ -393,8 +393,9 @@ func prDecisionAskedFunc(cfg *config.Config, logger *slog.Logger) func(repo stri
 
 // prVerdictBlockingFunc is the un-park sweep's PRVerdictBlocking: the newest
 // review verdict on repo#number at head, read from review-verdicts.json once
-// per sweep, and whether it asks for changes (stageengine.VerdictBlocks, the
-// rule that holds the PR in fixing). nil when no reviewer is configured.
+// per sweep, and whether it asks for changes (stageengine.VerdictBlocks), the
+// verdict a `/hive decision approve` on that head overrides. nil when no
+// reviewer is configured.
 func prVerdictBlockingFunc(cfg *config.Config, logger *slog.Logger) func(repo string, number int, head string) (string, bool) {
 	if !contributorLaneReviewerConfigured(cfg) {
 		return nil

@@ -206,8 +206,10 @@ A trusted human merger's GitHub **Approve** review on that exact head can
 override any swarm outcome, including `changes_requested`/`reject`; the audit
 records who overrode which verdict. Other holds, CI, author admission, path
 fences and GitHub rules still bind. A head-bound `/hive decision approve`
-on an eligible Hive-authored PR can also answer `requires_human`; bare
-`/hive approve` cannot. See [the L6 gate contract](running-at-level-6.md#does-the-hive-reviewer-stop-a-merge).
+on an eligible Hive-authored PR can also answer `requires_human`, and
+overrides a swarm `changes_requested`/`reject` on that head the same way
+([#22430](https://github.com/hivecommons/hive/issues/22430)); a new head
+drops it. Bare `/hive approve` cannot. See [the L6 gate contract](running-at-level-6.md#does-the-hive-reviewer-stop-a-merge).
 
 For Hive-authored PRs, `review.self_authored_decision_policy: resolve`
 (default) lets the reviewer resolve non-risk decision questions. The exceptions

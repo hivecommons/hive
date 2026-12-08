@@ -261,10 +261,13 @@ func (c *Engine) mergeReviewGate(ctx context.Context, displayRepo, owner, repo, 
 		if !priorChecked {
 			approver, ok = c.latestTrustedHumanApproval(ctx, owner, repo, number, head)
 		}
-		if !ok && outcome == ReviewGateOutcomeRequiresHuman {
+		if !ok && (outcome == ReviewGateOutcomeRequiresHuman || strings.HasPrefix(outcome, ReviewGateOutcomeChangesRequested)) {
 			// A recorded `/hive decision approve`, or a `/hive approve`
 			// the verdict gate recorded this pass, answers requires_human on
-			// the head as an APPROVED review does (hivecommons/hive#21785).
+			// the head as an APPROVED review does (hivecommons/hive#21785),
+			// and overrides a swarm changes_requested/reject on that head
+			// the same way (hivecommons/hive#22430). The record is
+			// head-pinned: a new head is held again.
 			approver, ok = c.recordedHumanApprovalForHead(ctx, owner, repo, number, head)
 		}
 		if ok {
@@ -375,7 +378,9 @@ func (c *Engine) trustedHumanApprovalForRequiresHuman(ctx context.Context, owner
 // sweep recorded against head (pr_unpark_decision.go): the owner answered the
 // swarm's question with "yes" in a comment rather than a GitHub review. It
 // releases requires_human the way an APPROVED review on the head does
-// (hivecommons/hive#14679). An approval recorded on the previous head
+// (hivecommons/hive#14679), and at the merge review gate it overrides a swarm
+// changes_requested/reject on the head as that review does
+// (hivecommons/hive#22430). An approval recorded on the previous head
 // follows the PR when the hive's own base refresh is all that moved it
 // (hivecommons/hive#15649).
 func (c *Engine) recordedHumanApprovalForHead(ctx context.Context, owner, repo string, number int, head string) (string, bool) {

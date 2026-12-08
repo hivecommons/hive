@@ -1132,9 +1132,11 @@ until code-owner review is required in branch protection.
   review must name the current head to clear the enforcing sweep gate.
   It can override any swarm outcome, including a request for changes;
   the audit records who overrode what. A trusted merger's
-  `/hive decision approve` can answer `requires_human` on any PR, while
-  other decision text sends work to the fixer on eligible Hive-authored
-  PRs. Bare `/hive approve` never releases a PR.
+  `/hive decision approve` can answer `requires_human` on any PR, and on
+  the exact head it is recorded for it overrides a swarm `changes_requested`
+  or `reject` as an Approve review does; a new head drops it
+  ([#22430](https://github.com/hivecommons/hive/issues/22430)). Other
+  decision text sends work to the fixer on eligible Hive-authored PRs. Bare `/hive approve` never releases a PR.
   The detailed [command boundaries](#7-contributor-trust) above still apply.
 * **Owner-only security settings.** Changes to `ioscan`, intent enforcement,
   review requirements and the agent sandbox require the `owner` role.

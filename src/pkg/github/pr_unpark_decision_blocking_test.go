@@ -12,11 +12,12 @@ import (
 
 // hivecommons/hive#22430, seen on projectbluefin/ps-printer-app#294: a
 // hive-authored PR held at 070 by the swarm's `reject` on its head took a
-// maintainer's `/hive decision approve`. The approval was recorded and the
-// reply promised the merge path, but a recorded approval clears only a
-// requires_human question, so the PR never left 070. The approval is still
-// recorded for the head; the reply names the verdict that holds the PR.
-func TestSweepIssueUnparkCommandsDecisionApproveOverBlockingVerdictSaysWhatHolds(t *testing.T) {
+// maintainer's `/hive decision approve`. The owner chose that such an
+// approval, recorded for the head, overrides the rejection on that head (as
+// a GitHub Approve review does at the merge gate). The approval is recorded
+// for the head, and the reply names the verdict it overrode, promises the
+// merge path and says a new head drops the override.
+func TestSweepIssueUnparkCommandsDecisionApproveOverridesBlockingVerdict(t *testing.T) {
 	cases := []struct {
 		name      string
 		verdict   string
@@ -26,18 +27,18 @@ func TestSweepIssueUnparkCommandsDecisionApproveOverBlockingVerdictSaysWhatHolds
 	}{
 		{
 			name: "reject on the head", verdict: "Reject", blocking: true,
-			wantReply: []string{"Approval recorded by @clubanderson", "head `e653b6d`", "verdict on this head is `reject`", "stays in the fixing stage", "/hive decision <instruction>", prDecisionHeadMarkerLine(liveDecisionHead, prDecisionApprove)},
-			notReply:  []string{"merge path"},
+			wantReply: []string{"Approval recorded by @clubanderson", "head `e653b6d`", "overrides the review swarm's `reject` verdict on this head", "merge path", "a new head is reviewed again", prDecisionHeadMarkerLine(liveDecisionHead, prDecisionApprove)},
+			notReply:  []string{"does not move this PR", "stays in the fixing stage"},
 		},
 		{
 			name: "changes_requested on the head", verdict: "changes_requested", blocking: true,
-			wantReply: []string{"verdict on this head is `changes_requested`", "stays in the fixing stage"},
-			notReply:  []string{"merge path"},
+			wantReply: []string{"overrides the review swarm's `changes_requested` verdict on this head", "merge path"},
+			notReply:  []string{"does not move this PR", "stays in the fixing stage"},
 		},
 		{
 			name: "requires_human on the head", verdict: "requires_human", blocking: false,
 			wantReply: []string{"Approval recorded by @clubanderson", "merge path"},
-			notReply:  []string{"stays in the fixing stage"},
+			notReply:  []string{"overrides the review swarm", "stays in the fixing stage"},
 		},
 	}
 	for _, tc := range cases {
@@ -85,7 +86,7 @@ func TestSweepIssueUnparkCommandsDecisionApproveOverBlockingVerdictSaysWhatHolds
 			}
 			for _, not := range tc.notReply {
 				if strings.Contains(reply, not) {
-					t.Fatalf("reply promises %q:\n%s", not, reply)
+					t.Fatalf("reply says %q:\n%s", not, reply)
 				}
 			}
 			// A restart rebuilds the record from the reply's marker alone.

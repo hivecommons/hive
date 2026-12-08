@@ -24,9 +24,11 @@ type ChangeRequestRef struct {
 type Detail struct {
 	Verdict      ReviewVerdict
 	VerdictKnown bool
-	// HumanApprover is a trusted human whose APPROVED review exactly matches
-	// HumanApprovalHead. It resolves a requires_human reviewer verdict without
-	// overriding changes_requested/reject.
+	// HumanApprover is a trusted human whose approval (an APPROVED review,
+	// or a recorded `/hive decision approve`) exactly matches
+	// HumanApprovalHead. It resolves a requires_human reviewer verdict and
+	// overrides a changes_requested/reject verdict on that head only
+	// (hivecommons/hive#22430); a new head drops it.
 	HumanApprover     string
 	HumanApprovalHead string
 	// HumanChangeRequester is the trusted human whose recorded change

@@ -227,7 +227,8 @@ type Evidence struct {
 	ForkGuard []string
 	// HumanApprover is the trusted merger whose GitHub APPROVED review sits
 	// on exactly Head ("" when none). It is the human decision on a
-	// requires_human verdict and on a manual-merge lane rule: the person
+	// requires_human verdict, on a changes_requested / reject verdict
+	// (hivecommons/hive#22430) and on a manual-merge lane rule: the person
 	// read the reviewer's objection and ruled the head lands as-is.
 	HumanApprover string
 	// HumanChangeRequester is the trusted maintainer whose CHANGES_REQUESTED
@@ -756,7 +757,12 @@ func routeProgress(e Evidence) Route {
 			note(HiveSupersederAutoMergeCaption+": the reviewer's finding @"+ShortSHA(e.Head)+" goes to the fixer", LaneReasonHiveSupersederFix)
 		}
 	}
-	if e.Verdict == VerdictChangesRequested {
+	// A trusted human's approval of exactly this head overrides the swarm's
+	// changes_requested / reject on it: the person read the objection and
+	// ruled the head lands as is (hivecommons/hive#22430). HumanApprover is
+	// head-pinned, so a new head asks for changes again.
+	overridden := e.Verdict == VerdictChangesRequested && strings.TrimSpace(e.HumanApprover) != ""
+	if e.Verdict == VerdictChangesRequested && !overridden {
 		note("verdict changes_requested @"+ShortSHA(e.Head), LaneReasonChangesRequested)
 	}
 	// A red check sends the head back to its author, unless the lane has
@@ -804,7 +810,7 @@ func routeProgress(e Evidence) Route {
 	// an approved head whose runs wait for a maintainer's "Approve and run"
 	// sat at 050 on every good check read and flipped to 060 whenever the
 	// read failed ("checks could not be read"), on the same head.
-	if len(e.ForkGuard) == 0 && (e.Verdict == VerdictPending || (e.HeadFresh && e.Verdict != VerdictRequiresHuman && e.Verdict != VerdictApproved)) {
+	if len(e.ForkGuard) == 0 && (e.Verdict == VerdictPending || (e.HeadFresh && e.Verdict != VerdictRequiresHuman && e.Verdict != VerdictApproved && !overridden)) {
 		return Route{Stage: ReviewPending, Reasons: []string{"no reviewer verdict for this head yet"}, Summary: summary}
 	}
 	var decide []string

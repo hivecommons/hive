@@ -744,8 +744,10 @@ func (c *Engine) noteStageVerdict(owner, repo string, number int, v ContributorL
 }
 
 // noteStageTrustedHumanApproval records that a trusted human approved the
-// exact head. Stage derivation uses it only to clear requires_human; rejection
-// verdicts still win.
+// exact head. Stage derivation uses it to clear requires_human and to
+// override a changes_requested/reject verdict on that head
+// (stageengine.VerdictBlocksHead, hivecommons/hive#22430); a new head drops
+// it.
 func (c *Engine) noteStageTrustedHumanApproval(owner, repo string, number int, head, login string) {
 	if !c.stagePolicy().Enabled || strings.TrimSpace(login) == "" || strings.TrimSpace(head) == "" {
 		return

@@ -230,12 +230,13 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		}
 		if mode == prDecisionApprove {
 			if verdict, blocking := prVerdictBlocking(opts, owner, repo, number, head); blocking {
-				// The swarm rejected this head, and a recorded approval
-				// clears only a requires_human question: the PR stays in
-				// fixing, so the reply must not promise the merge path
+				// The swarm rejected this head: the approval overrides
+				// that verdict for this head only, so the reply names the
+				// verdict it overrode and that a new head drops it
 				// (hivecommons/hive#22430).
 				reply = renderPRDecisionApprovedOverBlockingReply(actor, head, verdict)
-			} else if prMergeableStateDirty(pr) {
+			}
+			if prMergeableStateDirty(pr) {
 				reply += renderPRDecisionApprovedConflictNote()
 			}
 		}
@@ -709,15 +710,16 @@ func prVerdictBlocking(opts IssueUnparkSweepOptions, owner, repo string, number 
 
 // renderPRDecisionApprovedOverBlockingReply answers a `/hive decision
 // approve` on a head the review swarm rejected or asked changes of. The
-// approval is recorded (its head marker lets a restart rebuild it), but it
-// answers a review question only: a rejection still holds the PR in fixing,
-// so the reply says that, and what moves the PR, instead of promising the
-// merge path (hivecommons/hive#22430).
+// approval is recorded (its head marker lets a restart rebuild it) and
+// overrides that verdict on this head, as a GitHub Approve review on the
+// head does: the stage, the merge review gate and the fixer planner all read
+// it, so the PR follows the merge path. The reply names the verdict it
+// overrode and says a new head drops the override (hivecommons/hive#22430).
 func renderPRDecisionApprovedOverBlockingReply(actor, head, verdict string) string {
 	if verdict == "" {
 		verdict = "changes_requested"
 	}
-	return fmt.Sprintf("%s\nApproval recorded by @%s for %s, but it does not move this PR: the review swarm's verdict on this head is `%s`, and a recorded approval answers a review question without overriding a rejection. The PR stays in the fixing stage until a new head is reviewed. To have the hive change it, reply `/hive decision <instruction>`; to drop it, close the PR.",
+	return fmt.Sprintf("%s\nApproval recorded by @%s for %s. It overrides the review swarm's `%s` verdict on this head: no fix is sent to the author, and the PR follows the merge path on the next pass (merged when the merge gates pass, or handed to you at the ready-for-merge stage where a person has to press the button). The approval holds for this head only: a new head is reviewed again, and the swarm's verdict on it stands unless you approve that head too.",
 		prDecisionHeadMarkerLine(head, prDecisionApprove), actor, prHeadRef(head), verdict)
 }
 

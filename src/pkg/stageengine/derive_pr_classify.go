@@ -214,6 +214,26 @@ func VerdictNeedsHuman(d stageDetail) bool {
 	return strings.ToLower(strings.TrimSpace(d.Verdict.Verdict)) == "requires_human"
 }
 
+// VerdictBlocksHead is VerdictBlocks for the verdict on head, less a trusted
+// human's approval recorded for exactly that head
+// (TrustedHumanApprovedOverBlock): the person read the swarm's objection and
+// ruled the head lands as is, as a GitHub Approve review on the head already
+// does at the merge review gate (hivecommons/hive#22430). Any other head
+// keeps the rejection.
+func VerdictBlocksHead(d stageDetail, head string) bool {
+	return VerdictBlocks(d) && !TrustedHumanApprovedOverBlock(d, head)
+}
+
+// TrustedHumanApprovedOverBlock reports whether a trusted human's approval
+// (a GitHub Approve review, or a `/hive decision approve` recorded for the
+// head) stands on exactly head while the swarm's verdict on it asks for
+// changes (reject, changes_requested). The approval overrides that verdict
+// for this head only: a new head drops it (hivecommons/hive#22430).
+func TrustedHumanApprovedOverBlock(d stageDetail, head string) bool {
+	d = NormalizeStageDetail(d)
+	return VerdictBlocks(d) && strings.TrimSpace(d.HumanApprover) != "" && strings.TrimSpace(head) != "" && strings.TrimSpace(d.HumanApprovalHead) == strings.TrimSpace(head)
+}
+
 func TrustedHumanApprovedRequiresHuman(d stageDetail, head string) bool {
 	d = NormalizeStageDetail(d)
 	return VerdictNeedsHuman(d) && strings.TrimSpace(d.HumanApprover) != "" && strings.TrimSpace(d.HumanApprovalHead) != "" && strings.TrimSpace(d.HumanApprovalHead) == strings.TrimSpace(head)
@@ -576,7 +596,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// (hivecommons/hive#15825): the train seats only heads the lane
 		// found green and reviewed, and a seat never outranks what this
 		// head's own evidence says.
-		if VerdictBlocks(o.Detail) {
+		if VerdictBlocksHead(o.Detail, o.HeadSHA) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
 		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
@@ -648,7 +668,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if v, ok := RequiresHumanStage(o, stageRankOwned); ok {
 			return v
 		}
-		if VerdictBlocks(o.Detail) {
+		if VerdictBlocksHead(o.Detail, o.HeadSHA) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
 		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
@@ -670,7 +690,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if v, ok := HumanChangeRequestStage(o); ok {
 			return v
 		}
-		if VerdictBlocks(o.Detail) {
+		if VerdictBlocksHead(o.Detail, o.HeadSHA) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
 		if v, ok := RequiresHumanStage(o, stageRankOwned); ok {
@@ -746,7 +766,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	if stageFixingReasons[reason] || closingLink || strings.HasPrefix(reason, "label:") && strings.Contains(reason, "rebase") {
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 	}
-	if VerdictBlocks(o.Detail) {
+	if VerdictBlocksHead(o.Detail, o.HeadSHA) {
 		// The swarm asked for changes at this head; the lane's own reason
 		// (CI pending, no-verdict, …) is not what the author has to act on.
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
@@ -1010,10 +1030,14 @@ func unclearableBlockerStands(obs stageObservation, verdict stageVerdict) bool {
 }
 
 // AuthorSideDone reports whether the PR has nothing left for its author to
-// do: the reviewer verdict for this head is approve and the lane's reason
-// is not a CI state.
+// do: the reviewer verdict for this head is approve, or a trusted human's
+// approval of this head overrode its rejection (hivecommons/hive#22430),
+// and the lane's reason is not a CI state.
 func AuthorSideDone(o stageObservation) bool {
-	return o.Detail.VerdictKnown && o.Detail.Verdict.Approved && !VerdictBlocks(o.Detail) && ClassifyCIReason(o.Reason) == CIReasonNone
+	if ClassifyCIReason(o.Reason) != CIReasonNone || !o.Detail.VerdictKnown {
+		return false
+	}
+	return (o.Detail.Verdict.Approved && !VerdictBlocks(o.Detail)) || TrustedHumanApprovedOverBlock(o.Detail, o.HeadSHA)
 }
 
 func HasLabelFold(labels []string, want string) bool {
