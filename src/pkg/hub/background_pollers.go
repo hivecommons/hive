@@ -67,6 +67,9 @@ func (s *HubServer) StartBackgroundPollers(ctx context.Context) <-chan struct{} 
 	// Desired-permissions manifest (#22483): load now, then re-read so an
 	// edited file or ConfigMap applies without a restart.
 	start(s.startPermissionsManifestReload)
+	// App permission fleet report (#22485): files one issue per App,
+	// permission and manifest version for grants below the manifest.
+	start(s.startPermissionReports)
 	s.githubActivityMu.Lock()
 	s.githubActivityCtx = ctx
 	feed := s.githubActivityFeed

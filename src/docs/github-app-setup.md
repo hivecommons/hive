@@ -164,6 +164,47 @@ The hive confirms the grant landed when the `scoped token mint with
 vulnerability_alerts:read failed` (or `workflows:write failed`) warning stops
 appearing in the spoke log on the next mint for that tier.
 
+### Fleet-wide permission changes (hub manifest)
+
+A permission requirement belongs to the App, not to one hive
+([#22480](https://github.com/hivecommons/hive/issues/22480)). On a hub-linked
+fleet the App owner declares it once, and the hub tells the fleet:
+
+- **The App's webhook URL is the hub.** `installation` and
+  `installation_repositories` are App-level events: GitHub delivers them only
+  to the webhook URL configured on the App itself (the hub's
+  `POST /api/github/webhook`, verified with the App's webhook secret), never
+  to an org or repository webhook a hive creates. The hub is therefore the one
+  subscriber that sees every installation's grant change, for every org the
+  App is installed on, and records each installation's granted permissions
+  from those events. A hive needs no webhook of its own for this. See
+  [App-level installation events](webhooks.md#app-level-installation-events).
+- **The manifest is where requirements live.** The App owner (the hub
+  operator) declares "as of manifest version N, hives need X" in the hub's
+  desired-permissions manifest, `/data/saas/app-permissions-manifest.json` or
+  the path in `HIVE_HUB_PERMISSIONS_MANIFEST`: add or raise the permission's
+  entry (`name`, `level`, and optionally `feature`, `rationale`,
+  `min_hive_version`, `since`) and bump `version`. The hub reloads it within a
+  minute and serves it on the heartbeat channel. Declare the permission on
+  the App first (step 1 above): the manifest states what hives need, it does
+  not change what the App asks installations for. Format and validation are
+  in [hub-deployment.md](hub-deployment.md#desired-permissions-manifest).
+- **One fleet report, not one banner per hive.** When a recorded grant is
+  below the manifest, the hub files a single issue per App slug, permission
+  and manifest version, listing the installations that are short; later ones
+  join that issue's seen-log comment. A new manifest version that is still
+  short files a new report.
+
+**Guarantee:** a revoked or newly required grant is visible on every hive
+within 10 minutes, independent of webhooks. Each hive's own preflight (above)
+re-reads `GET /app/installations/{id}` every 10 minutes and compares it with
+its requirement set, whether or not the hive is hub-linked or receives any
+webhook. That set is the compiled table, merged with the hub manifest once a
+hive consumes it ([#22484](https://github.com/hivecommons/hive/issues/22484)).
+The hub's installation events only make the signal faster and fleet-wide:
+its heartbeat answer carries `permission_recheck` for a short grant, and it
+files the fleet report above.
+
 ### Optional shared-CI recovery
 
 The shared-CI rerun sweep (`shared_ci_rerun.enabled`, default on) can inspect

@@ -139,6 +139,29 @@ accepted, duplicates are dropped by delivery id. Only one is needed. A
 self-hosted hive with a private dashboard URL cannot receive relays and must
 use a direct hook.
 
+## App-level installation events
+
+`installation` (created, deleted, suspend, unsuspend,
+new_permissions_accepted) and `installation_repositories` (added, removed)
+are **App-level** events. GitHub delivers them only to the webhook URL
+configured on the GitHub App itself, which for a hub-linked fleet is the hub
+(`POST /api/github/webhook`). They are never delivered to an org or
+repository webhook, so a per-hive hook set up as described above never
+carries them, and subscribing it to them has no effect. The hub handles them
+itself and does not relay them to hives.
+
+The hub uses them to record each installation's granted permissions
+([#22482](https://github.com/hivecommons/hive/issues/22482)), compare them
+with its desired-permissions manifest, answer a short hive's heartbeat with
+`permission_recheck`, and file one fleet report per App slug, permission and
+manifest version ([#22485](https://github.com/hivecommons/hive/issues/22485)).
+
+For this signal webhooks are an optimization, not a requirement: every hive
+re-reads its installation's grant every 10 minutes on its own, so a revoked or
+newly required grant is visible on every hive within 10 minutes even with no
+hub and no webhooks. See
+[Fleet-wide permission changes](github-app-setup.md#fleet-wide-permission-changes-hub-manifest).
+
 ## GitLab and Gitea webhooks
 
 A hive whose repositories are on GitLab or Gitea receives that forge's

@@ -338,7 +338,8 @@ func permissionRecheckFor(m *PermissionsManifest, payload *HeartbeatPayload, gra
 }
 
 // applyPermissionsManifest stamps the manifest version and, when the recorded
-// grant is short, the recheck signal onto a heartbeat response.
+// grant is short, the recheck signal onto a heartbeat response. A short grant
+// is also queued for the fleet report (#22485, permissions_fleet_report.go).
 func (s *HubServer) applyPermissionsManifest(resp *HeartbeatResponse, payload *HeartbeatPayload) {
 	m := s.currentPermissionsManifest()
 	if m == nil {
@@ -346,4 +347,5 @@ func (s *HubServer) applyPermissionsManifest(resp *HeartbeatResponse, payload *H
 	}
 	resp.PermissionsManifestVersion = m.Version
 	resp.PermissionRecheck = permissionRecheckFor(m, payload, s.installationGrantFor)
+	s.notePermissionGaps(m, resp.PermissionRecheck, payload.HiveID, payload.Org)
 }
