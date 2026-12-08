@@ -251,6 +251,7 @@ dashboard.matrix.enabled # experimental default-off Matrix block; gates the head
 dashboard.matrix.exclude_paths[] # experimental default-off Matrix block; nothing reads it yet (#15862)
 dashboard.matrix.repos[] # experimental default-off Matrix block; nothing reads it yet (#15862)
 dashboard.sessions.workspace_repo # Sessions workspace repo; hive.yaml/env only, Settings control pending
+data.janitor.agent_node_modules_retention_h # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.cache_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.capacity_bytes # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.dry_run # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927

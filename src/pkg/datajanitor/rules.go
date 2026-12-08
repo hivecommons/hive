@@ -24,6 +24,9 @@ const (
 	RuleNodeModules = "node_modules"
 	RuleCodex       = "codex_sessions"
 	RuleIdleClones  = "idle_clones"
+	// RuleAgentNodeModules prunes the dependency trees inside a configured but
+	// idle agent's home (hivecommons/hive#22446).
+	RuleAgentNodeModules = "agent_node_modules"
 )
 
 // candidate is one path a rule selected for removal.
@@ -45,8 +48,16 @@ type selector struct {
 	removed      map[string]bool // tombstoned agents (config removed_agents)
 	now          time.Time
 	warn         func(msg string, args ...any)
+	// agentBusy reports whether an agent must be treated as live (a tmux
+	// session is up or a kick is running). Nil means the caller could not
+	// supply liveness, so the agent_node_modules rule selects nothing: it must
+	// never prune a dependency tree it cannot prove idle.
+	agentBusy func(name string) bool
 	// prune collects repos with worktree metadata for missing directories.
 	prune map[string]bool
+	// picked records paths another rule already selected this run, so a
+	// dry-run does not report (and count) the same tree twice.
+	picked map[string]bool
 	// clones are the idle clones selected this run; their node_modules go
 	// with them and are not selected separately.
 	clones []string
@@ -428,7 +439,131 @@ func (sel *selector) selectNodeModules(ctx context.Context, emit func(candidate)
 		if sel.inSelectedClone(nm) || !projectIdle(dir, cutoff) {
 			continue
 		}
+		sel.pick(nm)
 		emit(candidate{rule: RuleNodeModules, path: nm})
+	}
+}
+
+// pick marks path as selected this run and reports whether it was new. It lets
+// two rules that overlap on one tree (a project's node_modules and the agent
+// dependency rule) count it once, which matters in dry-run where nothing is
+// deleted and the second rule would otherwise report it again.
+func (sel *selector) pick(path string) bool {
+	if sel.picked == nil {
+		sel.picked = map[string]bool{}
+	}
+	if sel.picked[path] {
+		return false
+	}
+	sel.picked[path] = true
+	return true
+}
+
+// agentDepRootParts is the number of leading path segments before a dependency
+// tree's own path (agents/<name>); agentDepProjectParts is the segment count of
+// a tree nested one project level down.
+const (
+	agentDepRootParts    = 2
+	agentDepProjectParts = 2
+)
+
+// isAgentDepTreeRel reports whether rel (slash-separated, relative to the data
+// root) names exactly a dependency tree inside an agent home:
+// agents/<name>/node_modules, agents/<name>/<project>/node_modules,
+// agents/<name>/web/.next or agents/<name>/.cache. The agent home itself,
+// anything under src/, and anything deeper are never dependency trees.
+func isAgentDepTreeRel(rel string) bool {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) <= agentDepRootParts || parts[0] != "agents" {
+		return false
+	}
+	rest := parts[agentDepRootParts:]
+	for _, p := range rest {
+		if p == "src" {
+			return false
+		}
+	}
+	// Accepted shapes: <tree> at the agent home, or <project>/<tree> one level
+	// down. Anything deeper (node_modules/<pkg>/...) is not a tree root.
+	switch {
+	case len(rest) == 1 && (rest[0] == "node_modules" || rest[0] == ".cache"):
+		return true
+	case len(rest) == agentDepProjectParts && rest[0] == "web" && rest[1] == ".next":
+		return true
+	case len(rest) == agentDepProjectParts && rest[1] == "node_modules" && !strings.HasPrefix(rest[0], "."):
+		return true
+	}
+	return false
+}
+
+// agentDepTreePaths lists the dependency trees directly inside one agent home.
+// Only real directories are returned: DirEntry.IsDir is false for a symlink, so
+// a linked tree never becomes a candidate.
+func agentDepTreePaths(agentDir string) []string {
+	paths := []string{
+		filepath.Join(agentDir, "node_modules"),
+		filepath.Join(agentDir, "web", ".next"),
+		filepath.Join(agentDir, ".cache"),
+	}
+	entries, err := os.ReadDir(agentDir)
+	if err != nil {
+		return paths
+	}
+	for _, e := range entries {
+		name := e.Name()
+		// src is the agent's own checkout, never dependency output. A dot
+		// directory is tool state, and web's build output (.next) is listed
+		// above; its node_modules is still a project tree.
+		if !e.IsDir() || strings.HasPrefix(name, ".") || name == "src" {
+			continue
+		}
+		paths = append(paths, filepath.Join(agentDir, name, "node_modules"))
+	}
+	return paths
+}
+
+// selectAgentDepTrees prunes the dependency trees inside a configured agent's
+// home once the agent is idle and the tree has been untouched for the
+// retention (hivecommons/hive#22446). A live agent must keep its node_modules:
+// deleting deps mid-kick breaks the work. Liveness comes from the caller
+// (WithAgentBusy); with no callback the rule selects nothing, so a wiring bug
+// leaves a large tree rather than a broken kick.
+func (sel *selector) selectAgentDepTrees(ctx context.Context, emit func(candidate)) {
+	if sel.s.AgentNodeModulesRetention <= 0 || sel.agentBusy == nil {
+		return
+	}
+	cutoff := sel.now.Add(-sel.s.AgentNodeModulesRetention)
+	for _, root := range sel.roots(sel.s.AgentRoots) {
+		if ctx.Err() != nil {
+			return
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			// Dot entries are shared caches and tool state, not agents; and a
+			// name must belong to a configured agent (replicas included). A
+			// tombstoned agent's whole directory is the orphan rule's.
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || !matchesAgent(sel.known, e.Name()) {
+				continue
+			}
+			if sel.agentBusy(e.Name()) {
+				continue
+			}
+			for _, target := range agentDepTreePaths(filepath.Join(root, e.Name())) {
+				if ctx.Err() != nil {
+					return
+				}
+				// A symlinked tree is refused: noLinksBelowRoot rejects a path
+				// that resolves anywhere but below the data root. The project
+				// node_modules rule may have picked the same tree already.
+				if !sel.noLinksBelowRoot(target) || !idleSince(target, cutoff) || !sel.pick(target) {
+					continue
+				}
+				emit(candidate{rule: RuleAgentNodeModules, path: target})
+			}
+		}
 	}
 }
 
@@ -605,6 +740,7 @@ func (sel *selector) selectAll(ctx context.Context, emit func(candidate)) {
 	}
 	sel.selectIdleClones(ctx, emit)
 	sel.selectNodeModules(ctx, emit)
+	sel.selectAgentDepTrees(ctx, emit)
 }
 
 // emptyDirRules are the rules whose roots may lose now-empty subdirectories

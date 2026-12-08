@@ -77,6 +77,11 @@ func FromConfig(d config.DataConfig, dataRoot string, getenv func(string) string
 		setDays(&s.NodeModulesRetention, c.NodeModulesRetentionDays)
 		setDays(&s.CodexSessionRetention, c.CodexSessionRetentionDays)
 		setDays(&s.IdleCloneRetention, c.IdleCloneRetentionDays)
+		// Hours, not days: this tree regrows on the next kick, so the knob is
+		// finer-grained than the others.
+		if c.AgentNodeModulesRetentionH != nil {
+			s.AgentNodeModulesRetention = time.Duration(*c.AgentNodeModulesRetentionH) * time.Hour
+		}
 		const maxPercent = 100
 		if c.OrphanMaxFractionPercent > 0 && c.OrphanMaxFractionPercent <= maxPercent {
 			s.OrphanMaxFractionPercent = c.OrphanMaxFractionPercent

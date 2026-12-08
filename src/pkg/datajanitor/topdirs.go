@@ -163,6 +163,18 @@ func directoryRule(s Settings, path string) string {
 	if pathProtected(s, path) {
 		return ""
 	}
+	// The agent dependency trees live at a fixed shape under agents/<name>,
+	// beside (not inside) the worktree and cache globs, so they are matched
+	// structurally rather than through a glob. This sits before the cache
+	// check because agents/<name>/.cache also matches the cache roots, and the
+	// whole-tree rule is the more complete handler for it.
+	if s.AgentNodeModulesRetention > 0 {
+		if rel, err := filepath.Rel(filepath.Clean(s.DataRoot), path); err == nil && !strings.HasPrefix(rel, "..") {
+			if isAgentDepTreeRel(rel) {
+				return RuleAgentNodeModules
+			}
+		}
+	}
 	if s.CacheRetention > 0 {
 		if match(s.CacheDirs) {
 			return RuleCaches

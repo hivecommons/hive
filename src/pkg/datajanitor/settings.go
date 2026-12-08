@@ -55,6 +55,14 @@ const (
 	// it, so two weeks idle is cheap to undo.
 	DefaultNodeModulesRetentionDays = 14
 
+	// DefaultAgentNodeModulesRetentionHours is how long an idle agent's
+	// dependency trees (/data/agents/<name>/node_modules, its one-level
+	// projects' node_modules, web/.next and .cache) must be untouched before
+	// the agent_node_modules rule prunes them (hivecommons/hive#22446). An
+	// install rebuilds them, so a day covers a hive that restarts a kicked
+	// agent later the same day.
+	DefaultAgentNodeModulesRetentionHours = 24
+
 	// DefaultCodexSessionRetentionDays ages Codex session logs
 	// (.codex/sessions/**/*.jsonl). They are history, not credentials.
 	DefaultCodexSessionRetentionDays = 30
@@ -140,6 +148,11 @@ type Settings struct {
 	NodeModulesRetention  time.Duration
 	CodexSessionRetention time.Duration
 	IdleCloneRetention    time.Duration
+	// AgentNodeModulesRetention bounds the dependency trees inside a
+	// configured agent's home (agents/<name>/node_modules,
+	// agents/<name>/*/node_modules, web/.next, .cache). Zero or less disables
+	// the rule.
+	AgentNodeModulesRetention time.Duration
 
 	OrphanMaxFractionPercent int
 
@@ -213,27 +226,28 @@ func DefaultSettings(dataRoot string) Settings {
 	}
 	j := func(p ...string) string { return filepath.Join(append([]string{dataRoot}, p...)...) }
 	return Settings{
-		Enabled:                  true,
-		DataRoot:                 dataRoot,
-		Interval:                 DefaultInterval,
-		WorktreeRetention:        Days(DefaultWorktreeRetentionDays),
-		CacheRetention:           Days(DefaultCacheRetentionDays),
-		TmpRetention:             Days(DefaultTmpRetentionDays),
-		LogRetention:             Days(DefaultLogRetentionDays),
-		TranscriptRetention:      Days(DefaultTranscriptRetentionDays),
-		OrphanAgentRetention:     Days(DefaultOrphanAgentRetentionDays),
-		NodeModulesRetention:     Days(DefaultNodeModulesRetentionDays),
-		CodexSessionRetention:    Days(DefaultCodexSessionRetentionDays),
-		IdleCloneRetention:       Days(DefaultIdleCloneRetentionDays),
-		OrphanMaxFractionPercent: DefaultOrphanMaxFractionPercent,
-		SizeGuardPercent:         DefaultSizeGuardPercent,
-		SizeGuardFiles:           DefaultSizeGuardFiles,
-		EmergencyCacheRetention:  Days(DefaultEmergencyCacheRetentionDays),
-		DeleteBatchFiles:         DefaultDeleteBatchFiles,
-		DeletePause:              DefaultDeletePause,
-		SizeGuardCheckInterval:   DefaultSizeGuardCheckInterval,
-		SizeGuardCooldown:        DefaultSizeGuardCooldown,
-		WalkMaxFiles:             DefaultWalkMaxFiles,
+		Enabled:                   true,
+		DataRoot:                  dataRoot,
+		Interval:                  DefaultInterval,
+		WorktreeRetention:         Days(DefaultWorktreeRetentionDays),
+		CacheRetention:            Days(DefaultCacheRetentionDays),
+		TmpRetention:              Days(DefaultTmpRetentionDays),
+		LogRetention:              Days(DefaultLogRetentionDays),
+		TranscriptRetention:       Days(DefaultTranscriptRetentionDays),
+		OrphanAgentRetention:      Days(DefaultOrphanAgentRetentionDays),
+		NodeModulesRetention:      Days(DefaultNodeModulesRetentionDays),
+		AgentNodeModulesRetention: DefaultAgentNodeModulesRetentionHours * time.Hour,
+		CodexSessionRetention:     Days(DefaultCodexSessionRetentionDays),
+		IdleCloneRetention:        Days(DefaultIdleCloneRetentionDays),
+		OrphanMaxFractionPercent:  DefaultOrphanMaxFractionPercent,
+		SizeGuardPercent:          DefaultSizeGuardPercent,
+		SizeGuardFiles:            DefaultSizeGuardFiles,
+		EmergencyCacheRetention:   Days(DefaultEmergencyCacheRetentionDays),
+		DeleteBatchFiles:          DefaultDeleteBatchFiles,
+		DeletePause:               DefaultDeletePause,
+		SizeGuardCheckInterval:    DefaultSizeGuardCheckInterval,
+		SizeGuardCooldown:         DefaultSizeGuardCooldown,
+		WalkMaxFiles:              DefaultWalkMaxFiles,
 		// Shared sandbox venvs live outside the protected sandbox tree so
 		// this rule can reclaim them by last use (#21499).
 		VenvCacheDir:        filepath.Join(dataRoot, filepath.FromSlash(sandbox.VenvCacheSubdir)),

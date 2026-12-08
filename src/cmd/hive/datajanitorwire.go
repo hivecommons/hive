@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/sandbox"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/datajanitor"
@@ -47,6 +48,7 @@ func (b *boot) wireDataJanitor(start func(ctx context.Context, j *datajanitor.Ja
 	j := datajanitor.New(s, b.logger,
 		datajanitor.WithRemover(dashboard.RemoveTree),
 		datajanitor.WithAgents(b.agentNamesForJanitor),
+		datajanitor.WithAgentBusy(b.agentBusyForJanitor),
 		datajanitor.WithExtra(func(context.Context) { b.runSessionPrunes() }),
 	)
 	b.dataJanitor = j
@@ -128,6 +130,30 @@ func (b *boot) agentNamesForJanitor() (known, removed []string) {
 	sort.Strings(known)
 	sort.Strings(removed)
 	return known, removed
+}
+
+// agentBusyForJanitor reports whether an agent is live for the
+// agent_node_modules rule (hivecommons/hive#22446): its process is running (so
+// its tmux session is up) or a kick is in flight. Anything unknown, including
+// a nil runtime, answers true, so the janitor keeps a dependency tree it
+// cannot prove idle. GetStatusFast avoids the pane capture the status paths
+// do.
+func (b *boot) agentBusyForJanitor(name string) bool {
+	mgr := b.agentMgr
+	if mgr == nil {
+		return true
+	}
+	p, err := mgr.GetStatusFast(name)
+	if err != nil || p == nil {
+		return true
+	}
+	if p.State == crux.StateRunning || p.TurnInFlight() {
+		return true
+	}
+	if d, ok := mgr.KickDispatchState(name); ok && d.Pending() {
+		return true
+	}
+	return false
 }
 
 // dataVolumeForHeartbeat reports /data's size and the janitor's last run to
