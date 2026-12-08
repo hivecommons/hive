@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.106.0)
+
+### Added
+
+- The Activity monitor shows a person's clanker counts on demand: hovering a PR author icon or a claim holder icon shows issues filed, PRs opened, PRs merged and claims for this week and all on record, with the clanker's backend and model from the attribution trailer (a person without a registered clanker gets their own counts). The new **Group → Contributor** option (off by default) puts rows under one header per person with a single muted count chip. `GET /api/stage-tracker` carries the counts as a `people` block ([#22383](https://github.com/hivecommons/hive/issues/22383)).
+- A contributor relay claiming a decomposed root now receives the same work package the hive's implementing lanes get: a root whose open children edit overlapping files is offered with those children bundled, `task_assign` lists them in `bundle_issues`, the prompt asks for one PR carrying a `Fixes` keyword per child, and the task's single lease on the root holds every bundled child so no other contributor is offered one meanwhile. Unbundled issues are assigned as before ([#22408](https://github.com/hivecommons/hive/issues/22408)).
+
+### Fixed
+
+- A `stage/090-ready-for-human-merge` pull request no longer drops into the Overview card's **No rule matched** while GitHub's mergeability or the hive's merge verdict is unknown, for example while GitHub reads fail on a secondary rate limit or right after a restart. In a repository whose auto-merge is off, the merge classifier now marks an `unknown` verdict as a hand merge too (no sweep merges there whatever GitHub says), so the PR stays **Merge by hand** through the read failure. Any other 090 PR whose merge state was not read is **Other reason** (`stage:090:merge_state_unread`) until a refresh reads it, while a red check the base branch is known to require still sends it to **Author to update the PR** (#22405)
+- `just contribute-hive claude` now stages the Claude login into the contributor container without its rotating refresh token, so a refresh on the host no longer logs a running container out mid-task (and a container can no longer log the host or another container out). When the staged access token expires the relay reports that cause and says to restart the instance to re-stage the host login, and the launch gate names `claude` on the host as the fix for an expired host access token (#22403)
+
 ## 2026-12-08 (v6.105.0)
 
 ### Added
