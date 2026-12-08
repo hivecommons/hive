@@ -673,7 +673,7 @@
           : '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="hideSystemAlertForSession" data-arg0="' + esc(alertID) + '" data-stop="1" title="Hide this alert for this browser session">Dismiss</button>';
         // Inline setup steps (webhook_not_configured, hivecommons/hive#22448).
         var steps = Array.isArray(a.steps) && a.steps.length
-          ? '<ol style="margin:var(--sp-3) 0 0 1.2em;padding:0">' + a.steps.map(function(st) { return '<li>' + esc(st) + '</li>'; }).join('') + '</ol>'
+          ? '<ol class="alert-banner-steps">' + a.steps.map(function(st) { return '<li>' + esc(st) + '</li>'; }).join('') + '</ol>'
           : '';
         var guideTip = a.onboarding ? '<div class="onboarding-guide-tip">' + onboardingGuideTipHtml(a.guideStep || 'github-app') + '</div>' : '';
         return '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px;font-size:0.85rem">'

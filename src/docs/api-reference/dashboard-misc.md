@@ -134,9 +134,9 @@ review are settled.
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:395` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:396` |
 <<<<<<< HEAD
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2132` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2135` |
 =======
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2132` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2135` |
 
 >>>>>>> 5cfd88ab6 (✨ dashboard: agent-list health indicators update responsively to observed activity)
 ### Activity observation provenance

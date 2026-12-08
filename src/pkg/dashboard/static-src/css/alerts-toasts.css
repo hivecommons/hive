@@ -128,6 +128,7 @@
     .ham-result-options { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
     .ham-result-link { color: var(--accent); text-decoration: none; justify-self: start; }
     .ham-result-link:hover { text-decoration: underline; }
+    .alert-banner-steps { margin: var(--sp-3) 0 0 1.2em; padding: 0; }
     @keyframes spin { to { transform: rotate(360deg); } }
     /* Phone: the generic toast stack (kicks, saves, failed / needs-human
        results) spans the width under the notch instead of a 360px card
