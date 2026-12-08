@@ -1,0 +1,328 @@
+package config
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+func TestDefaultQueueEffectForRole(t *testing.T) {
+	cases := []struct {
+		role string
+		want string
+	}{
+		{"strategist", QueueEffectProduces},
+		{"outreach", QueueEffectProduces},
+		{"architect", QueueEffectProduces},
+		{"quality", QueueEffectProduces},
+		{"sec-check", QueueEffectProduces},
+		{"redteam", QueueEffectProduces},
+		{"scanner", QueueEffectProduces},
+		{"telemetry", QueueEffectProduces},
+		{"adjudicator", QueueEffectResolves},
+		{"dedupe", QueueEffectResolves},
+		{"ci-maintainer", QueueEffectResolves},
+		{"operations", QueueEffectResolves},
+		{"reviewer", QueueEffectGates},
+		{"final-review", QueueEffectGates},
+		{"supervisor", QueueEffectGates},
+		{" Scanner ", QueueEffectProduces},
+		{"guide", ""},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := DefaultQueueEffectForRole(tc.role); got != tc.want {
+			t.Errorf("DefaultQueueEffectForRole(%q) = %q, want %q", tc.role, got, tc.want)
+		}
+	}
+}
+
+func TestAgentQueueEffect(t *testing.T) {
+	cfg := &Config{Agents: map[string]AgentConfig{
+		"scanner":     {Role: "scanner"},
+		"scanner-2":   {Role: "scanner", ReplicaOf: "scanner"},
+		"reviewer":    {}, // role empty: falls back to the name
+		"my-checker":  {Role: "reviewer"},
+		"adjudicator": {Role: "reviewer"}, // pack adjudicator reuses the reviewer lane
+		"scout":       {Role: "scanner", QueueEffect: "resolves"},
+		"scout-2":     {Role: "scanner", ReplicaOf: "scout"},
+		"helper":      {Role: "guide"},
+		"helper-pin":  {Role: "guide", QueueEffect: " Gates "},
+	}}
+	cases := []struct {
+		agent string
+		want  string
+	}{
+		{"scanner", QueueEffectProduces},
+		{"scanner-2", QueueEffectProduces},
+		{"reviewer", QueueEffectGates},
+		{"my-checker", QueueEffectGates},
+		{"adjudicator", QueueEffectResolves}, // name default beats the role
+		{"scout", QueueEffectResolves},       // per-agent override beats the role
+		{"scout-2", QueueEffectResolves},     // replica inherits the base override
+		{"helper", ""},                       // unknown role: uncategorised
+		{"helper-pin", QueueEffectGates},     // override on an unknown role
+		{"dedupe", QueueEffectResolves},      // not configured: name as role
+	}
+	for _, tc := range cases {
+		if got := cfg.AgentQueueEffect(tc.agent); got != tc.want {
+			t.Errorf("AgentQueueEffect(%q) = %q, want %q", tc.agent, got, tc.want)
+		}
+	}
+}
+
+// queueEffectFleet is every role-defaulted agent plus one uncategorised one.
+func queueEffectFleet() map[string]AgentConfig {
+	agents := map[string]AgentConfig{"guide": {Role: "guide"}}
+	for role := range defaultQueueEffectByRole {
+		agents[role] = AgentConfig{Role: role}
+	}
+	return agents
+}
+
+func busyCadences() map[string]Cadence {
+	out := map[string]Cadence{}
+	for name := range queueEffectFleet() {
+		out[name] = "30m"
+	}
+	return out
+}
+
+func TestCompileModePolicies_MatchesHandEdits(t *testing.T) {
+	// The hand-edited config an operator writes today: the eight producers
+	// paused in surge, everything else left out of the mode.
+	hand := map[string]Cadence{}
+	for _, p := range []string{"strategist", "outreach", "architect", "quality", "sec-check", "redteam", "scanner", "telemetry"} {
+		hand[p] = "pause"
+	}
+
+	cfg := &Config{
+		Agents: queueEffectFleet(),
+		Governor: GovernorConfig{Modes: map[string]ModeConfig{
+			"surge": {Threshold: 40, Policies: map[string]string{
+				QueueEffectProduces: "pause",
+				QueueEffectResolves: ModePolicyKeep,
+				QueueEffectGates:    ModePolicyKeep,
+			}},
+			"busy": {Threshold: 10, Cadences: busyCadences()},
+		}},
+	}
+	cfg.CompileModePolicies()
+
+	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, hand) {
+		t.Fatalf("surge cadences = %v, want the hand edits %v", got, hand)
+	}
+	if got := cfg.Governor.Modes["busy"].Cadences; !reflect.DeepEqual(got, busyCadences()) {
+		t.Fatalf("a mode without policies changed: %v", got)
+	}
+	for name := range hand {
+		if !cfg.Governor.Modes["surge"].CompiledFromPolicy(name) {
+			t.Errorf("%s not marked as compiled from policy", name)
+		}
+	}
+	// Downstream lookups see the compiled cadence like a hand-written one.
+	if !cfg.HasAnyCadence("scanner") {
+		t.Error("compiled cadence invisible to HasAnyCadence")
+	}
+}
+
+func TestCompileModePolicies_ExplicitCadenceWins(t *testing.T) {
+	cfg := &Config{
+		Agents: map[string]AgentConfig{
+			"scanner":   {Role: "scanner"},
+			"scanner-2": {Role: "scanner", ReplicaOf: "scanner"},
+			"quality":   {Role: "quality"},
+			"dedupe":    {Role: "dedupe"},
+			"reviewer":  {Role: "reviewer"},
+		},
+		Governor: GovernorConfig{Modes: map[string]ModeConfig{
+			"surge": {
+				Cadences: map[string]Cadence{"scanner": "4h", "reviewer": "continuous"},
+				Policies: map[string]string{"produces": "pause", "resolves": "15m", "gates": "pause"},
+			},
+		}},
+	}
+	cfg.CompileModePolicies()
+	want := map[string]Cadence{
+		"scanner":  "4h",         // explicit beats the shorthand
+		"quality":  "pause",      // compiled
+		"dedupe":   "15m",        // compiled from a non-pause cadence
+		"reviewer": "continuous", // explicit beats the shorthand
+		// scanner-2 inherits its base's explicit cadence: no entry.
+	}
+	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, want) {
+		t.Fatalf("cadences = %v, want %v", got, want)
+	}
+	if cfg.Governor.Modes["surge"].CompiledFromPolicy("scanner") {
+		t.Error("explicit cadence reported as compiled")
+	}
+}
+
+func TestCompileModePolicies_PerAgentOverride(t *testing.T) {
+	cfg := &Config{
+		Agents: map[string]AgentConfig{
+			"scanner":   {Role: "scanner", QueueEffect: "resolves"},
+			"architect": {Role: "architect"},
+		},
+		Governor: GovernorConfig{Modes: map[string]ModeConfig{
+			"surge": {Policies: map[string]string{"produces": "pause", "resolves": "keep"}},
+		}},
+	}
+	cfg.CompileModePolicies()
+	want := map[string]Cadence{"architect": "pause"}
+	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, want) {
+		t.Fatalf("cadences = %v, want %v (scanner overridden to resolves must be kept)", got, want)
+	}
+}
+
+func TestCompileModePolicies_IdempotentAndRecompiles(t *testing.T) {
+	cfg := &Config{
+		Agents: map[string]AgentConfig{"scanner": {Role: "scanner"}, "quality": {Role: "quality"}},
+		Governor: GovernorConfig{Modes: map[string]ModeConfig{
+			"surge": {Policies: map[string]string{"produces": "pause"}},
+		}},
+	}
+	cfg.CompileModePolicies()
+	cfg.CompileModePolicies()
+	if got := len(cfg.Governor.Modes["surge"].Cadences); got != 2 {
+		t.Fatalf("second compile changed the expansion: %v", cfg.Governor.Modes["surge"].Cadences)
+	}
+	// The operator later changes quality's cadence by hand: it is now explicit.
+	cfg.Governor.Modes["surge"].Cadences["quality"] = "2h"
+	// And the policy is relaxed.
+	m := cfg.Governor.Modes["surge"]
+	m.Policies = map[string]string{"produces": "keep"}
+	cfg.Governor.Modes["surge"] = m
+	cfg.CompileModePolicies()
+	want := map[string]Cadence{"quality": "2h"}
+	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, want) {
+		t.Fatalf("recompile = %v, want %v", got, want)
+	}
+}
+
+func TestModeConfigYAML_PoliciesRoundTrip(t *testing.T) {
+	src := `
+governor:
+  modes:
+    surge:
+      threshold: 40
+      ci-maintainer: 10m
+      policies:
+        produces: pause
+        resolves: keep
+        gates: keep
+    busy:
+      threshold: 10
+      scanner: 30m
+agents:
+  scanner: {role: scanner}
+  quality: {role: quality}
+  ci-maintainer: {role: ci-maintainer}
+`
+	var cfg Config
+	if err := yaml.Unmarshal([]byte(src), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	surge := cfg.Governor.Modes["surge"]
+	if surge.Threshold != 40 {
+		t.Fatalf("threshold = %d", surge.Threshold)
+	}
+	if _, ok := surge.Cadences["policies"]; ok {
+		t.Fatal("policies parsed as an agent cadence")
+	}
+	if surge.Policies["produces"] != "pause" {
+		t.Fatalf("policies = %v", surge.Policies)
+	}
+	cfg.CompileModePolicies()
+	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, map[string]Cadence{
+		"ci-maintainer": "10m", "scanner": "pause", "quality": "pause",
+	}) {
+		t.Fatalf("compiled = %v", got)
+	}
+
+	out, err := yaml.Marshal(cfg.Governor.Modes["surge"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back ModeConfig
+	if err := yaml.Unmarshal(out, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back.Cadences, map[string]Cadence{"ci-maintainer": "10m"}) {
+		t.Fatalf("save persisted the expansion: %s", out)
+	}
+	if !reflect.DeepEqual(back.Policies, surge.Policies) {
+		t.Fatalf("save lost the policies: %s", out)
+	}
+}
+
+func TestModeConfigYAML_WithoutPoliciesUnchanged(t *testing.T) {
+	src := "threshold: 5\nscanner: 15m\nci-maintainer: 15m\n"
+	var m ModeConfig
+	if err := yaml.Unmarshal([]byte(src), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Policies != nil {
+		t.Fatalf("policies = %v, want nil", m.Policies)
+	}
+	cfg := &Config{
+		Agents:   map[string]AgentConfig{"scanner": {Role: "scanner"}, "quality": {Role: "quality"}},
+		Governor: GovernorConfig{Modes: map[string]ModeConfig{"idle": m}},
+	}
+	cfg.CompileModePolicies()
+	want := map[string]Cadence{"scanner": "15m", "ci-maintainer": "15m"}
+	if got := cfg.Governor.Modes["idle"].Cadences; !reflect.DeepEqual(got, want) {
+		t.Fatalf("cadences = %v, want %v", got, want)
+	}
+	out, err := yaml.Marshal(cfg.Governor.Modes["idle"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "policies") {
+		t.Fatalf("marshal added policies: %s", out)
+	}
+}
+
+func TestValidateModePolicies(t *testing.T) {
+	cases := []struct {
+		name     string
+		policies map[string]string
+		wantErr  string
+	}{
+		{"nil", nil, ""},
+		{"keep and pause", map[string]string{"produces": "pause", "resolves": "keep", "gates": "KEEP"}, ""},
+		{"cadence", map[string]string{"resolves": "15m"}, ""},
+		{"unknown category", map[string]string{"drains": "pause"}, "unknown category"},
+		{"empty value", map[string]string{"produces": " "}, "value is required"},
+		{"bad cadence", map[string]string{"produces": "sometimes"}, "policies.produces"},
+		{"zero interval", map[string]string{"produces": "0s"}, "positive interval"},
+		{"continuous", map[string]string{"gates": "continuous"}, ""},
+	}
+	for _, tc := range cases {
+		err := validateModePolicies("surge", tc.policies)
+		if tc.wantErr == "" {
+			if err != nil {
+				t.Errorf("%s: unexpected error %v", tc.name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("%s: err = %v, want containing %q", tc.name, err, tc.wantErr)
+		}
+	}
+}
+
+func TestValidateQueueEffect(t *testing.T) {
+	for _, v := range []string{"", "produces", "RESOLVES", " gates "} {
+		if !ValidateQueueEffect(v) {
+			t.Errorf("ValidateQueueEffect(%q) = false", v)
+		}
+	}
+	for _, v := range []string{"drains", "produce", "pause"} {
+		if ValidateQueueEffect(v) {
+			t.Errorf("ValidateQueueEffect(%q) = true", v)
+		}
+	}
+}

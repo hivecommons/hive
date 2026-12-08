@@ -1166,6 +1166,9 @@ type FrontendAgent struct {
 	DisplayName  string `json:"displayName,omitempty"`
 	Description  string `json:"description,omitempty"`
 	Role         string `json:"role,omitempty"`
+	// QueueEffect is the agent's effective queue category (produces,
+	// resolves or gates; empty when uncategorised), hivecommons/hive#22460.
+	QueueEffect  string `json:"queueEffect,omitempty"`
 	SortOrder    int    `json:"sortOrder"`
 	Emoji        string `json:"emoji,omitempty"`
 	Color        string `json:"color,omitempty"`

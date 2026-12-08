@@ -6416,6 +6416,11 @@
                           "role": {
                             "type": "string"
                           },
+                          "queueEffect": {
+                            "type": "string",
+                            "enum": ["produces", "resolves", "gates"],
+                            "description": "Effective queue category (#22460): the agent's queue_effect, else the built-in default for its name or role. Omitted when the agent is uncategorised."
+                          },
                           "emoji": {
                             "type": "string"
                           },

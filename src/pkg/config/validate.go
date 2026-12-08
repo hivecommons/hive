@@ -461,6 +461,14 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 				return fmt.Errorf("governor mode %s cadence for %s: %w", modeName, agentName, err)
 			}
 		}
+		if err := validateModePolicies(modeName, mode.Policies); err != nil {
+			return err
+		}
+	}
+	for agentName, ac := range c.Agents {
+		if !ValidateQueueEffect(ac.QueueEffect) {
+			return fmt.Errorf("agent %s: invalid queue_effect %q (must be %s, or empty for the role default)", agentName, ac.QueueEffect, strings.Join(ValidQueueEffects, ", "))
+		}
 	}
 	// The hive-wide default goes through the SAME gate as the per-agent field.
 	// Without this a bad value here is silently normalized to off by
