@@ -546,6 +546,7 @@ knowledge.layers[].path # TODO #11854
 knowledge.layers[].shared # TODO #11854
 knowledge.layers[].type # TODO #11854
 knowledge.layers[].url # TODO #11854
+knowledge.primer.mmr_lambda # MMR diversity weight, yaml-only while it soaks (#22340)
 knowledge.primer.priority[] # TODO #11854
 knowledge.public.tags[] # TODO #11854
 knowledge.publish.connector # TODO #11854
