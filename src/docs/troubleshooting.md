@@ -195,6 +195,9 @@ apply with their own credentials. Include the target branch, every changed
 workflow path, a complete unified diff, and the verification command/output a
 human should run after applying it.
 
+To land an approved workflow change without granting the App Workflows, see
+the [workflow applier](workflow-applier.md).
+
 ## Hosted hive disappeared or its URL times out
 
 Hosted hives that never complete setup or go inactive are **reaped on a timer**: the hive vanishes from the hub's Usage view and the old `https://<id>.hive.hivecommons.dev` URL times out permanently. This is expected reclamation, not an outage. Recovery:
