@@ -67,6 +67,10 @@ type Client struct {
 	// baseRed remembers each base branch's red checks across passes
 	// (base_branch_red_memory.go). Zero value is ready to use.
 	baseRed baseRedMemory
+	// statusesGrant remembers commit-status 403s so the prow/lgtm binding
+	// degrades instead of re-issuing a refused write (statuses_grant.go,
+	// hivecommons/hive#22303). Zero value is ready to use.
+	statusesGrant statusesGrantMemo
 	// lastGoodEnum keeps each repo's newest successful enumeration so a
 	// transiently refused fetch does not publish the repo as empty
 	// (enumerate_lastgood.go). Zero value is ready to use.
@@ -4074,7 +4078,17 @@ func (c *Client) observeCommitStatus(ctx context.Context, repo, headSHA, statusC
 // the queue review approved. On failure it returns the error, logs it when a
 // logger is available, and attempts to surface a warning on the PR. The caller
 // records the reporting error without undoing the already-placed label and review.
+//
+// The App is not granted Commit statuses write by default (#22015), so a 403
+// is a configuration state, not a fault (#22303): it is logged once per run,
+// the repository's later writes are skipped for statusesDeniedCooldown, and
+// the `lgtm` label plus the once-per-PR warning comment stand in for the
+// binding.
 func (c *Client) bindProwLgtm(ctx context.Context, owner, repoName string, number int, headSHA, queuedBy string) error {
+	repo := owner + "/" + repoName
+	if c.statusesGrant.denied(repo, time.Now()) {
+		return c.warnProwLgtmUnbound(ctx, owner, repoName, number, ErrStatusesWriteSkipped)
+	}
 	sha7 := headSHA
 	if len(sha7) > 7 {
 		sha7 = sha7[:7]
@@ -4085,21 +4099,29 @@ func (c *Client) bindProwLgtm(ctx context.Context, owner, repoName string, numbe
 	}
 	err := c.createCommitStatus(ctx, owner, repoName, number, headSHA, prowLgtmStatusContext, "success", desc, "hive:queue_pr_automerge_status")
 	if err == nil {
+		c.statusesGrant.allowed(repo)
 		return nil
 	}
-	if c.logger != nil {
-		// Only a 403 names the permission gap: that line is the
-		// github_app_statuses_permission_missing self-report keyword. Any
-		// other failure (5xx, 422, transport, deadline) stays neutral so a
-		// transient outage is not filed as an installation-permission fault.
-		if isStatusesPermissionDenied(err) {
+	// Only a 403 names the permission gap: that line is the
+	// github_app_statuses_permission_missing keyword, a local-only config
+	// condition (pkg/fleetreport localOnlyCondition). Any other failure
+	// (5xx, 422, transport, deadline) stays neutral so a transient outage is
+	// not read as an installation-permission state.
+	if isStatusesPermissionDenied(err) {
+		if c.statusesGrant.markDenied(repo, time.Now()) && c.logger != nil {
 			c.logger.Warn(prowLgtmStatusForbiddenMsg,
-				"repo", owner+"/"+repoName, "number", number, "error", err)
-		} else {
-			c.logger.Warn("could not set the prow/lgtm commit status",
-				"repo", owner+"/"+repoName, "number", number, "error", err)
+				"repo", repo, "number", number, "error", err, "degraded", statusesDegradedMsg)
 		}
+	} else if c.logger != nil {
+		c.logger.Warn("could not set the prow/lgtm commit status",
+			"repo", repo, "number", number, "error", err)
 	}
+	return c.warnProwLgtmUnbound(ctx, owner, repoName, number, err)
+}
+
+// warnProwLgtmUnbound posts, once per PR, the comment that says the prow/lgtm
+// status is missing, and returns err wrapped as the Prow reporting error.
+func (c *Client) warnProwLgtmUnbound(ctx context.Context, owner, repoName string, number int, err error) error {
 	note := "Hive queued this PR but could not set the `prow/lgtm` commit status, so Prow may strip the `lgtm` label and the auto-merge queue may not hold."
 	// A caller that withdrew has nothing left to warn about; a caller whose
 	// deadline the status call spent still does. The warning gets its own
