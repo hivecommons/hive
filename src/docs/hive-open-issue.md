@@ -562,6 +562,26 @@ the agent's `hive-open-pr --issues` request opens the PR, and cleared when the
 claim is released or at enumeration once PR evidence exists or the marker
 lapsed (default 2h).
 
+A claim on a correlated child is claimed as its work bundle
+([#22416](https://github.com/hivecommons/hive/issues/22416)). When the child
+has a same-file sibling under the same root and the root and those siblings
+are free (not claimed by or listed to anyone else, not parked), the claim
+lands on the family ROOT instead: the result carries `number` (the root),
+`redirected_from` (the child asked for), `bundle_children` and `bundle_note`
+(the one-PR rule with a `Fixes` keyword per child, and the order), and the
+root's claim covers the whole family — do not claim the children
+separately. A claim on a root that anchors a bundle reports the same
+`bundle_children` and `bundle_note` without a redirect. When no bundle is
+formable — the root or the siblings are claimed or parked — the claim
+proceeds on the issue asked for: the gate holds work for the bundle, it never
+deadlocks it. A claim on a correlated child whose root another holder has
+claimed, or whose family has an open bundle PR, is refused with the bundle
+named: that child is held for the bundle and joins it through the holder,
+never as individual work. Kicks apply the same rule: such children are
+withheld from every other lane's list (named in its in-flight note) and from
+the contributor relay's offers, and a work package is listed ahead of single
+issues — only a human-filed, priority-labelled issue precedes it.
+
 ### Filing your own next step
 
 An issue filed without `--claim` is open to anyone: the org's help-wanted

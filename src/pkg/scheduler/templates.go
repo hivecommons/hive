@@ -319,6 +319,10 @@ func (s *Scheduler) substituteTemplate(template string, actionable *github.Actio
 	} else {
 		agentIssuesForList = filterByLane(issues, baseName)
 	}
+	// Correlation-first dispatch (#22416): a correlated child of a root
+	// another holder holds is born held for that holder's bundle.
+	agentIssuesForList, heldForBundle := s.splitBundleHeld(agentName, issues, agentIssuesForList, kickPRView(actionable))
+
 	agentIssuesForList, heldInflight := s.splitInflight(agentIssuesForList)
 	issueList, issueFailClosed := s.formatIssueListForAgent(baseName, agentIssuesForList, elideStuffed)
 	prList, prFailClosed := s.formatPRListWithPolicyForAgent(actionable, baseName, elideStuffed)
@@ -429,7 +433,7 @@ func (s *Scheduler) substituteTemplate(template string, actionable *github.Actio
 		"AUTHORIZED_REPOS":      lit(s.buildReposSectionFor(agentName)),
 		"GH_AUTH":               lit(s.ghAuthInstructionsFor(agentName)),
 		"WORK_TRACKER":          lit(s.workTrackerSection()),
-		"IN_FLIGHT":             lit(inflightNote(heldInflight)),
+		"IN_FLIGHT":             lit(inflightNote(append(heldInflight, heldForBundle...))),
 		"TOPIC_CLAIMS":          lit(topicClaimsSection(s.topicClaimsFor(agentName))),
 		"PROJECT_ORG":           lit(s.cfg.Project.Org),
 		"PROJECT_NAME":          lit(s.cfg.Project.Name),

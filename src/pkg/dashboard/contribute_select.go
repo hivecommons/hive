@@ -762,6 +762,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	for key := range h.claimedIssueKeys(identityOf(c)) {
 		activeIssues[key] = true
 	}
+	// #22416: a correlated child of a root held above is born held for that
+	// root's bundle, never offered as individual work.
+	for key := range bundleHeldIssueKeys(h.logger, status.Repos, activeIssues) {
+		activeIssues[key] = true
+	}
 
 	// #2436 finding 3 / #2566: enforce tier_limits per identity. The config ships
 	// populated MaxConcurrent/MaxPerHour/MaxPerDay defaults, so an operator
