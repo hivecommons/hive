@@ -336,6 +336,22 @@
     /* The hover-revealed row actions (⚙/✕) take the right edge — fade the
        passive mode icon out so they never overlap it at any sidebar width. */
     .oc-nav-item:hover .oc-nav-mode { opacity: 0; }
+    /* Queue-effect category badge and filter chips (hivecommons/hive#22462). */
+    .oc-nav-qe { flex-shrink: 0; font-size: var(--fs-2xs); margin-left: var(--sp-1); transition: opacity 0.15s; }
+    .oc-nav-item:hover .oc-nav-qe { opacity: 0; }
+    .qe-produces { color: var(--yellow); }
+    .qe-resolves { color: var(--green); }
+    .qe-gates { color: var(--blue); }
+    .qe-paused, .qe-none { color: var(--muted); }
+    .oc-nav-item[hidden] { display: none; }
+    .oc-qe-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2); }
+    .oc-qe-chip { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent; cursor: pointer; }
+    .oc-qe-chip.active { border-color: currentColor; background: var(--surface); }
+    .oc-qe-chip-count { color: var(--muted); }
+    .gov-agent-meta { font-size: var(--fs-xs); color: var(--muted); margin-left: var(--sp-2); }
+    .gov-agent-meta .gov-agent-qe.qe-produces { color: var(--yellow); }
+    .gov-agent-meta .gov-agent-qe.qe-resolves { color: var(--green); }
+    .gov-agent-meta .gov-agent-qe.qe-gates { color: var(--blue); }
     .oc-nav-item:hover { background: var(--bg); color: var(--text); }
     .oc-nav-item .oc-nav-actions {
       display: none; position: absolute; right: 4px; top: 50%;
@@ -10234,6 +10250,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
         <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">All agents <span id="oc-agent-tree-count" class="oc-tree-count">(0)</span></span>
       </div>
       <div class="oc-tree-children" id="oc-agent-tree-body">
+        <div id="oc-agent-qe-chips" class="oc-qe-chips" role="group" aria-label="Filter agents by queue effect"></div>
         <div id="oc-agent-tree">
           <!-- Agent items rendered dynamically by ocUpdateSidebarAgents() -->
         </div>
@@ -15402,6 +15419,110 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Agent descriptions now come from the JSON status payload (agent.description field).
     // This empty map serves as a fallback for agents without a description in config.
     const AGENT_DESCRIPTIONS = {};
+    // Agent queue-effect categories (hivecommons/hive#22459, #22462).
+    //
+    // Every agent either PRODUCES queue work (opens issues/findings), RESOLVES
+    // it (drains the queue) or GATES it (checks work before it lands). The
+    // category comes from the agent's `queueEffect` / `queue_effect` field;
+    // until the backend sends one, the role default below is used so the
+    // badges, chips and Settings column are already meaningful. An unknown
+    // role with no field gets no badge rather than a guessed one.
+    const QUEUE_EFFECTS = {
+      produces: { glyph: '▲', chip: 'Producers', tip: 'produces — opens new queue work (issues, findings, proposals)' },
+      resolves: { glyph: '▼', chip: 'Drainers', tip: 'resolves — drains queue work (fixes, closes, merges)' },
+      gates: { glyph: '◆', chip: 'Checkers', tip: 'gates — checks work before it lands (reviews, approvals)' },
+    };
+    const QUEUE_EFFECT_ROLE_DEFAULTS = {
+      strategist: 'produces', outreach: 'produces', architect: 'produces', quality: 'produces',
+      'sec-check': 'produces', redteam: 'produces', scanner: 'produces', telemetry: 'produces',
+      adjudicator: 'resolves', dedupe: 'resolves', 'ci-maintainer': 'resolves', operations: 'resolves',
+      reviewer: 'gates', 'final-review': 'gates', supervisor: 'gates',
+    };
+    // Chip order is the row order. 'paused' is a state, not a category: it
+    // lists agents the operator or the governor's cadence is holding.
+    const QUEUE_EFFECT_FILTERS = ['produces', 'resolves', 'gates', 'paused'];
+    const QUEUE_EFFECT_FILTER_KEY = 'hive-agent-queue-effect-filter';
+    let _agentQueueEffectFilter = '';
+    try {
+      const saved = localStorage.getItem(QUEUE_EFFECT_FILTER_KEY) || '';
+      if (QUEUE_EFFECT_FILTERS.includes(saved)) _agentQueueEffectFilter = saved;
+    } catch (_) { /* storage unavailable: start unfiltered */ }
+
+    function agentQueueEffect(a) {
+      if (!a) return '';
+      const explicit = String(a.queueEffect || a.queue_effect || '').toLowerCase();
+      if (QUEUE_EFFECTS[explicit]) return explicit;
+      for (const key of [a.role, a.replicaBase, a.name]) {
+        const def = key && QUEUE_EFFECT_ROLE_DEFAULTS[String(key).toLowerCase()];
+        if (def) return def;
+      }
+      return '';
+    }
+
+    function agentQueueEffectPaused(a) {
+      if (!a || a.configDisabled === true || a.onDemand === true) return false;
+      return a.paused === true || a.offByCadence === true || a.unscheduledInMode === true;
+    }
+
+    function agentQueueEffectMatches(a, filter) {
+      if (!filter) return true;
+      if (filter === 'paused') return agentQueueEffectPaused(a);
+      return agentQueueEffect(a) === filter;
+    }
+
+    // One badge per agent row in the left menu: the glyph is the badge, the
+    // word is in the tooltip and the accessible name.
+    function queueEffectBadgeHTML(a) {
+      const effect = agentQueueEffect(a);
+      if (!effect) return '';
+      const q = QUEUE_EFFECTS[effect];
+      return `<span class="oc-nav-qe qe-${effect}" data-queue-effect="${effect}" title="${esc(q.tip)}" aria-label="${effect}" role="img">${q.glyph}</span>`;
+    }
+
+    // The category as Settings → Agents shows it, beside mode and cadence.
+    function queueEffectLabelHTML(a) {
+      const effect = agentQueueEffect(a);
+      if (!effect) return '<span class="gov-agent-qe qe-none" title="No queue-effect category">—</span>';
+      const q = QUEUE_EFFECTS[effect];
+      return `<span class="gov-agent-qe qe-${effect}" data-queue-effect="${effect}" title="${esc(q.tip)}">${q.glyph} ${effect}</span>`;
+    }
+
+    function agentQueueEffectChipsHTML(agents) {
+      const list = Array.isArray(agents) ? agents : [];
+      return QUEUE_EFFECT_FILTERS.map(key => {
+        const n = list.filter(a => agentQueueEffectMatches(a, key)).length;
+        const on = _agentQueueEffectFilter === key;
+        const label = key === 'paused' ? 'Paused' : QUEUE_EFFECTS[key].chip;
+        const glyph = key === 'paused' ? '⏸' : QUEUE_EFFECTS[key].glyph;
+        const tip = key === 'paused' ? 'Show agents paused by the operator or held by the governor cadence' : 'Show agents that ' + QUEUE_EFFECTS[key].tip;
+        return `<button type="button" class="oc-qe-chip qe-${key}${on ? ' active' : ''}" data-action="ocSetAgentQueueEffectFilter" data-arg0="${key}" data-queue-effect-chip="${key}" aria-pressed="${on}" title="${esc(tip)}">${glyph} ${label} <span class="oc-qe-chip-count">${n}</span></button>`;
+      }).join('');
+    }
+
+    // Hide (do not remove) the rows outside the active filter, so drag-to-
+    // reorder and saved sidebar groups still see every agent.
+    function agentQueueEffectApplyFilter(tree, agentMap) {
+      if (!tree) return 0;
+      let shown = 0;
+      tree.querySelectorAll('[data-agent-nav]').forEach(el => {
+        const visible = agentQueueEffectMatches(agentMap[el.dataset.agentNav], _agentQueueEffectFilter);
+        el.hidden = !visible;
+        if (visible) shown++;
+      });
+      return shown;
+    }
+
+    function agentQueueEffectRenderChips(agents) {
+      const row = document.getElementById('oc-agent-qe-chips');
+      if (row) row.innerHTML = agentQueueEffectChipsHTML(agents);
+    }
+
+    // Chip click: select a filter, or clear it when the active chip is clicked.
+    function ocSetAgentQueueEffectFilter(key) {
+      _agentQueueEffectFilter = (key === _agentQueueEffectFilter || !QUEUE_EFFECT_FILTERS.includes(key)) ? '' : key;
+      try { localStorage.setItem(QUEUE_EFFECT_FILTER_KEY, _agentQueueEffectFilter); } catch (_) { /* best effort */ }
+      if (typeof ocUpdateSidebarAgents === 'function') ocUpdateSidebarAgents();
+    }
     // ── Config-driven agent color/sort helpers ──────────────────────────────
     const _DEFAULT_AGENT_COLOR = 'var(--muted)';
     function _getAgentColor(name) {
@@ -15478,7 +15599,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // SAME agent config dialog they do — enabling is one field inside it, not a
         // one-click flip — and a bare "Enable…" read as a state toggle, so nobody
         // discovered that a disabled agent is fully configurable before it runs.
-        return `<div class="oc-nav-item disabled-agent" data-agent-nav="${esc(a.name)}" title="${esc(title)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot off"></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${modeHtml}<button class="oc-enable-agent" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" data-tab="General" title="Configure ${esc(label)} — review its settings and enable it from the General tab">⚙ Enable…</button><span class="oc-nav-actions"><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></div>`;
+        return `<div class="oc-nav-item disabled-agent" data-agent-nav="${esc(a.name)}" title="${esc(title)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot off"></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${queueEffectBadgeHTML(a)}${modeHtml}<button class="oc-enable-agent" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" data-tab="General" title="Configure ${esc(label)} — review its settings and enable it from the General tab">⚙ Enable…</button><span class="oc-nav-actions"><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></div>`;
       }
       const isOnDemand = a.onDemand === true;
       // Manual/persisted pause wins over offByCadence — see the agent-detail
@@ -15512,7 +15633,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const label = a.displayName || a.name;
       const emojiHtml = a.emoji ? `<span class="oc-nav-emoji">${a.emoji}</span>` : '';
       const modeHtml = (a.modeEmoji || a.mode) ? `<span class="oc-nav-mode" title="${esc(a.mode || '')}">${a.modeEmoji || modeEmoji(a.mode)}</span>` : '';
-      return `<a class="oc-nav-item${isActive}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></a>`;
+      return `<a class="oc-nav-item${isActive}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></a>`;
     }
 
     // variant 'stat' renders the tile as a Governor-section .gov-stat; the
@@ -16055,6 +16176,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
 
       tree.innerHTML = html;
+      // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
+      // the rows in place; hidden rows keep their DOM for drag ordering.
+      agentQueueEffectRenderChips(agents);
+      agentQueueEffectApplyFilter(tree, agentMap);
       const collapsed = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
       tree.querySelectorAll('.oc-sidebar-group[data-group-name]').forEach(g => {
         const name = g.dataset.groupName;
@@ -80293,6 +80418,16 @@ function burnAreaChart() {
       }
     }
 
+    // Mode, cadence and queue-effect category (hivecommons/hive#22462) side
+    // by side, so the operator sees which agents produce, drain or gate work
+    // next to how and how often they run.
+    function govAgentModeCadenceHtml(name, cfg, live) {
+      const a = Object.assign({ name }, typeof cfg === 'object' && cfg ? cfg : {}, live || {});
+      const mode = a.mode ? esc(a.mode) : '—';
+      const cadence = a.cadence ? esc(a.cadence) : '—';
+      return ` <span class="gov-agent-meta" data-gov-agent-meta="${esc(name)}"><span class="gov-agent-mode" title="Mode">${mode}</span> · <span class="gov-agent-cadence" title="Cadence">${cadence}</span> · ${queueEffectLabelHTML(a)}</span>`;
+    }
+
     function renderGovAgents(agents) {
       const sec = (_configState.data || {}).security || {};
       const backendPolicy = (_configState.data || {}).backends || {};
@@ -80303,7 +80438,7 @@ function burnAreaChart() {
         const name = typeof a === 'string' ? a : (a && a.name) || '';
         const sandboxed = (liveMap[name] && liveMap[name].sandboxed) || false;
         const badge = sandboxed ? ' <span class="status-badge done" title="This agent is opted into the sandbox and the global sandbox gate is on">sandboxed</span>' : '';
-        return govBulkRowHtml(name, badge);
+        return govBulkRowHtml(name, badge + govAgentModeCadenceHtml(name, a, liveMap[name]));
       }).join('');
       const sandboxNote = sec.agentSandboxEnabled
         ? `${sec.sandboxedAgents || 0}/${sec.totalAgents || agents.length} agents sandboxed`

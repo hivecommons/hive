@@ -338,6 +338,16 @@
       }
     }
 
+    // Mode, cadence and queue-effect category (hivecommons/hive#22462) side
+    // by side, so the operator sees which agents produce, drain or gate work
+    // next to how and how often they run.
+    function govAgentModeCadenceHtml(name, cfg, live) {
+      const a = Object.assign({ name }, typeof cfg === 'object' && cfg ? cfg : {}, live || {});
+      const mode = a.mode ? esc(a.mode) : '—';
+      const cadence = a.cadence ? esc(a.cadence) : '—';
+      return ` <span class="gov-agent-meta" data-gov-agent-meta="${esc(name)}"><span class="gov-agent-mode" title="Mode">${mode}</span> · <span class="gov-agent-cadence" title="Cadence">${cadence}</span> · ${queueEffectLabelHTML(a)}</span>`;
+    }
+
     function renderGovAgents(agents) {
       const sec = (_configState.data || {}).security || {};
       const backendPolicy = (_configState.data || {}).backends || {};
@@ -348,7 +358,7 @@
         const name = typeof a === 'string' ? a : (a && a.name) || '';
         const sandboxed = (liveMap[name] && liveMap[name].sandboxed) || false;
         const badge = sandboxed ? ' <span class="status-badge done" title="This agent is opted into the sandbox and the global sandbox gate is on">sandboxed</span>' : '';
-        return govBulkRowHtml(name, badge);
+        return govBulkRowHtml(name, badge + govAgentModeCadenceHtml(name, a, liveMap[name]));
       }).join('');
       const sandboxNote = sec.agentSandboxEnabled
         ? `${sec.sandboxedAgents || 0}/${sec.totalAgents || agents.length} agents sandboxed`
