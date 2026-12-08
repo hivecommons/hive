@@ -243,11 +243,21 @@ parks when that answer has `maintainer(s)` or `owner(s)` followed by
 the shared recipe set design." Answers such as "Nothing" or "Review the PR" do
 not match.
 
-Such an issue gets the configured needs-decision label with or without
-`--needs-decision`, needs no `Risk:` line, and is never downgraded:
-`project.agent_issue_decision_policy: resolve` does not apply to it. To keep an
-engineering question actionable, take the decision yourself and do not ask a
-maintainer or owner for it on that line.
+Such an issue gets the configured needs-decision label and needs no `Risk:`
+line. Whether the policy can lift that park depends on how it was asked for
+([#22304](https://github.com/hivecommons/hive/issues/22304)):
+
+- With `--needs-decision` the park is explicit and is never downgraded, under
+  every policy.
+- Without the flag the park comes only from the Summary wording. When
+  `project.agent_issue_decision_policy` is set to `resolve` explicitly in
+  `hive.yaml`, the watcher treats that wording as a hint and files the issue
+  in its ordinary queue, unless the title or body names a risk category (a
+  `Risk:` line or a risk term), which still parks. With `escalate`, or with
+  the key unset, the park stays as before.
+
+To keep an engineering question actionable under any policy, take the
+decision yourself and do not ask a maintainer or owner for it on that line.
 
 ### `comment`
 

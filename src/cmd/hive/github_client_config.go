@@ -198,7 +198,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// even when no exempt labels are configured.
 	client.SetIssueFilter(b.cfg.Project.IssueFilter)
 	b.applyPriorArtFilingGate(client)
-	client.SetAgentIssueDecisionPolicy(b.cfg.Project.EffectiveAgentIssueDecisionPolicy())
+	// The raw value, not EffectiveAgentIssueDecisionPolicy(): the client
+	// applies the "resolve" default itself, and only an explicit "resolve"
+	// lifts a Summary-wording needs-decision park (hivecommons/hive#22304).
+	client.SetAgentIssueDecisionPolicy(b.cfg.Project.AgentIssueDecisionPolicy)
 	client.SetReporterConfirmationEnabledFunc(func() bool {
 		return b.cfg.Issues.ReporterConfirmationEnabled()
 	})
