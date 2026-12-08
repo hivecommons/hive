@@ -527,6 +527,21 @@ func (p *GitHubProxy) logConnectDialFailed(host string, err error) {
 	p.logger.Log(context.Background(), level, "proxy: CONNECT dial failed", "host", host, "error_class", classifyDialError(err), "error", err)
 }
 
+// logPlainForwardFailed logs a failed plain HTTP forward with the same split
+// as logConnectDialFailed (#22296): a destination name that does not resolve
+// (DNS NXDOMAIN, for example an agent probing a service that is not installed
+// in this cluster) is the environment, not a proxy defect, so it logs at Debug
+// rather than tripping WARN consumers such as the fleet self-reporter on every
+// attempt. Every other upstream failure still logs at Warn.
+func (p *GitHubProxy) logPlainForwardFailed(agentName, url string, err error) {
+	level := slog.LevelWarn
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		level = slog.LevelDebug
+	}
+	p.logger.Log(context.Background(), level, "proxy: plain HTTP forward failed", "agent", agentName, "url", url, "error_class", classifyDialError(err), "error", err)
+}
+
 // refuseTunnel answers a CONNECT whose destination the guard barred, with the
 // same loopback-vs-estate split as refusePlainForward: loopback is a client
 // that ignored NO_PROXY and is logged at Debug without a violation; every
@@ -607,7 +622,7 @@ func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 		if netutil.IsLoopbackHost(r.URL.Host) {
 			p.logger.Debug("proxy: plain HTTP forward to loopback failed", "agent", agentName, "url", r.URL.String(), "error", err, "hint", "client should bypass the proxy for loopback; NO_PROXY")
 		} else {
-			p.logger.Warn("proxy: plain HTTP forward failed", "agent", agentName, "url", r.URL.String(), "error", err)
+			p.logPlainForwardFailed(agentName, r.URL.String(), err)
 		}
 		_, _ = fmt.Fprintf(conn, "HTTP/1.1 502 Bad Gateway\r\n\r\nupstream request failed\n")
 		return

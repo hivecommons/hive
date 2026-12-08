@@ -257,3 +257,30 @@ func TestLogConnectDialFailedLevels(t *testing.T) {
 		})
 	}
 }
+
+// TestLogPlainForwardFailedLevels pins #22296: a plain HTTP forward to a name
+// that does not resolve logs at Debug so the fleet self-reporter does not file
+// it, while every other upstream failure still logs at Warn.
+func TestLogPlainForwardFailedLevels(t *testing.T) {
+	const url = "http://kagenti-controller.kagenti-system.svc.cluster.local:8083/api/health"
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"no such host", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "kagenti-controller.kagenti-system.svc.cluster.local", IsNotFound: true}}, "level=DEBUG"},
+		{"dns temporary failure", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "server misbehaving", Name: "example.com", IsTemporary: true}}, "level=WARN"},
+		{"refused", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, "level=WARN"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			p := &GitHubProxy{logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+			p.logPlainForwardFailed("architect", url, tc.err)
+			out := buf.String()
+			if !strings.Contains(out, tc.want) || !strings.Contains(out, "proxy: plain HTTP forward failed") {
+				t.Errorf("want %s plain forward failure, got %q", tc.want, out)
+			}
+		})
+	}
+}
