@@ -1094,8 +1094,10 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		if err == nil && len(plainLabels) > 0 {
 			// Journaled against a fresh read: keyed on the labels alone, a
 			// label added once and removed since dedupes as already applied
-			// and never comes back (hivecommons/hive#22379).
-			err = c.AddLabelsFresh(ctx, req.Repo, req.Number, plainLabels...)
+			// and never comes back (hivecommons/hive#22379). Not through the
+			// stage-label gate: it would drop the add on a contributor PR
+			// and the result below would still report it.
+			err = c.addRequestedLabelsFresh(ctx, req.Repo, req.Number, plainLabels...) // writeback:solicited the agent's label request
 		}
 		if err == nil && issueHasLabel(plainLabels, VerifiedOpenLabel) {
 			// The agent's verdict that the work is not finished supersedes

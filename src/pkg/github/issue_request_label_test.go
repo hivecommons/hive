@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/hivecommons/hive/pkg/effects"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stageengine/stageenginetest"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // newLabelMockServer records the label adds and removes a label request makes.
@@ -963,5 +965,51 @@ func TestIssueRequestWatcher_LabelReaddsLabelRemovedSinceLastAdd(t *testing.T) {
 	defer mu.Unlock()
 	if writes != 2 || !labels["needs-human"] {
 		t.Fatalf("needs-human writes = %d, present = %v; want the second request to write the label again", writes, labels["needs-human"])
+	}
+}
+
+// A relay `label` request on a contributor PR is the agent's ask, not a stage
+// write: the fresh add must not go through the stage-label write-back gate,
+// which refuses an unopted PR below L5 with no GitHub call while the relay
+// still reported the label added (hivecommons/hive#22379 review).
+func TestIssueRequestWatcher_LabelOnContributorPRIgnoresStageLabelGate(t *testing.T) {
+	var mu sync.Mutex
+	var added []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/issues/42/labels"):
+			var body []string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			added = append(added, body...)
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/issues/42"):
+			_, _ = io.WriteString(w, `{"number":42,"labels":[],"user":{"login":"visitor"},"pull_request":{"url":"https://api.github.com/repos/o/r/pulls/42"},"created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-07T13:00:00Z"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	c.SetWritebackGate(a1Gate(t, writeback.Config{}, map[string]int{"o/r": 4}, &bytes.Buffer{}, now))
+	if d := c.WritebackAllowed("o/r", writeback.Item{Number: 42, IsPR: true, Author: "visitor"}, writeback.KindStageLabel, ""); d.Allowed {
+		t.Fatalf("precondition: stage-label gate allowed the contributor PR (%+v)", d)
+	}
+	dir := withIssueDir(t)
+
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{Kind: "label", Repo: "o/r", Number: 42, Agent: "scanner", Labels: []string{"bug"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessIssueRequestsOnce(context.Background())
+	resp := readIssueResultFile(t, reqPath)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !resp.OK || len(added) != 1 || added[0] != "bug" {
+		t.Fatalf("result = %+v, GitHub adds = %v; want ok with bug written", resp, added)
 	}
 }

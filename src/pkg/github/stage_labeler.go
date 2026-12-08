@@ -161,11 +161,25 @@ func (c *Client) RemoveLabelsFresh(ctx context.Context, repo string, number int,
 // against that read; see RemoveLabelsFresh. Stage labels are not accepted:
 // an item's stage is the stage engine's to write (Client.StageFacts).
 func (c *Client) AddLabelsFresh(ctx context.Context, repo string, number int, labels ...string) error {
+	return c.addLabelsFresh(ctx, repo, number, true, labels)
+}
+
+// addRequestedLabelsFresh is AddLabelsFresh for labels an agent asked for
+// on the item (the issue relay's `label` request): the same fresh read and
+// observed-state journal key, without the stage-label write-back gate. These
+// are not stage labels and the request solicits them; through the gate a
+// contributor PR that is not opted in dropped every one while the relay
+// still reported them added (hivecommons/hive#22379).
+func (c *Client) addRequestedLabelsFresh(ctx context.Context, repo string, number int, labels ...string) error {
+	return c.addLabelsFresh(ctx, repo, number, false, labels)
+}
+
+func (c *Client) addLabelsFresh(ctx context.Context, repo string, number int, gated bool, labels []string) error {
 	if c == nil {
 		return ErrNoGitHubClient
 	}
 	owner, name := c.splitRepo(repo)
-	l := c.StageLabeler()
+	l := &stageLabeler{c: c, observed: map[int]string{}}
 	fresh, err := l.Labels(ctx, owner, name, number)
 	if err != nil {
 		return err
@@ -178,6 +192,9 @@ func (c *Client) AddLabelsFresh(ctx context.Context, repo string, number int, la
 	}
 	if len(add) == 0 {
 		return nil
+	}
+	if !gated {
+		return c.addLabelsObserved(ctx, owner+"/"+name, number, add, l.observedAt(number)) // writeback:solicited by the caller's request
 	}
 	return l.AddLabels(ctx, owner, name, number, add)
 }
