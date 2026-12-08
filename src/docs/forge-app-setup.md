@@ -96,8 +96,8 @@ it — is GitHub-shaped end to end. On a forge-only hive the same request files
 are consumed by forge relays instead of the GitHub ones, and they reach only as
 far as each adapter does: Forgejo serves clone, push, `hive-open-pr`, issue,
 comment and label requests and `hive-gh` reads; Gitea serves the push,
-issue, comment, label and `hive-open-pr` requests, but not clone requests or
-`hive-gh` reads; GitLab serves none.
+issue, comment, label and `hive-open-pr` requests and `hive-gh` reads, but
+not clone requests; GitLab serves none.
 Agents still run the same `gh`-shaped tools on every forge, and making that path
 forge-neutral is
 [#22085](https://github.com/hivecommons/hive/issues/22085).
@@ -161,11 +161,14 @@ What is deliberately **absent** matters as much as what is present:
   ([#19670](https://github.com/hivecommons/hive/issues/19670)). GitLab has
   neither seam ([#22081](https://github.com/hivecommons/hive/issues/22081)), and
   the `Forge` interface itself still has no create methods.
-- **Richer reads and sweeps are Forgejo-only.** `forge.ReadAPI` (one pull request
-  or issue, reviews, comments, CI status and logs) and `forge.SweepAPI` (the
-  automerge and close-on-merge sweeps) are implemented by the Forgejo adapter
-  alone. They feed the `hive-gh` read relay, the CI status and mergeability work
-  discovery reports for a Forgejo pull request, and the sweeps.
+- **Richer reads are not Forgejo-only; the sweeps still are, for Gitea.**
+  `forge.ReadAPI` (one pull request or issue, reviews, comments, CI status and
+  logs) is implemented on the REST client the Gitea family shares, so the Gitea
+  and Forgejo kinds get the same reads ([#22079](https://github.com/hivecommons/hive/issues/22079)),
+  and separately by the GitLab adapter. It feeds the `hive-gh` read relay and
+  the CI status and mergeability work discovery reports for a Gitea or Forgejo
+  pull request. `forge.SweepAPI` (the automerge and close-on-merge sweeps) is
+  implemented by the Forgejo and GitLab adapters, not Gitea's.
 
 That is the ceiling on this path: the base interface covers the read path plus
 light write operations, and the create, merge and richer read operations an
@@ -179,7 +182,8 @@ non-GitHub hive fully work. Their consumers are the dashboard, whose Platform
 card and Projects cards read them to display the forge name and instance host;
 the governor, whose work discovery, escalation and hold-guard writes build an
 adapter from them; the forge request relay on a forge-only hive; a mixed hive's
-merge relay; and, on Forgejo, the sweeps and the clone, push and read relays.
+merge relay; the push and read relays on Gitea and Forgejo repositories; and,
+on Forgejo, the sweeps and the clone relay.
 The [table above](#what-is-supported-today) says how far each forge gets.
 
 ```yaml
@@ -281,7 +285,7 @@ that is a collaborator on the hive's repositories only, because a Gitea access
 token cannot be limited to chosen repositories itself.
 
 The clone relay a pod-run agent uses (`hive-clone`) serves Forgejo repos only
-for now, and the `hive-gh` read relay does not serve Gitea repos yet.
+for now; the `hive-gh` read relay serves Gitea repos.
 
 ### Forgejo git credentials: one short-lived token per tier
 
@@ -970,9 +974,9 @@ links to its tracker under [#22066](https://github.com/hivecommons/hive/issues/2
 2. The rest of the request relay on a forge-only hive: claim, close, PR-edit,
    review-posting and merge requests
    ([#22074](https://github.com/hivecommons/hive/issues/22074)).
-3. Parity with Forgejo on the other forges: reads, sweeps, and the clone and
-   read relays on Gitea, which already clones, pushes and is registered with
-   the egress proxy
+3. Parity with Forgejo on the other forges: the sweeps and the clone relay on
+   Gitea, which already clones, pushes, answers `hive-gh` reads and is
+   registered with the egress proxy
    ([#22079](https://github.com/hivecommons/hive/issues/22079)); create seams on
    GitLab ([#22081](https://github.com/hivecommons/hive/issues/22081)), then clone,
    push, review and pipeline reads and sweeps
