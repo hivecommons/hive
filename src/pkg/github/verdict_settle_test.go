@@ -220,6 +220,26 @@ func TestVerifySettlingRef_ClosedUnmergedAndForeignRepoAndAPIError(t *testing.T)
 	}
 }
 
+// hivecommons/hive#22367: a cited ISSUE number 404s on the pulls endpoint.
+// That is a clean negative (not a pull request), never a lookup error; any
+// other API failure still returns the error.
+func TestVerifySettlingRef_IssueRefNotFoundIsCleanNegative(t *testing.T) {
+	ts := settleMux(t, map[string]any{
+		"/repos/hivecommons/hive/pulls/22310": http.StatusNotFound,
+		"/repos/hivecommons/hive/pulls/500":   http.StatusInternalServerError,
+	})
+	c := NewClientForTest(ts.URL, "hivecommons", []string{"hive"}, verifyTestLogger())
+	ctx := context.Background()
+
+	res, err := c.VerifySettlingRef(ctx, "hivecommons/hive", 22328, SettlingRef{Repo: "hivecommons/hive", Number: 22310}, time.Now())
+	if err != nil || res.Settled || !strings.Contains(res.Reason, "not a pull request") {
+		t.Fatalf("a 404 on the pulls endpoint must be a clean not-a-PR negative: %+v err=%v", res, err)
+	}
+	if res, err := c.VerifySettlingRef(ctx, "hivecommons/hive", 22328, SettlingRef{Repo: "hivecommons/hive", Number: 500}, time.Now()); err == nil || res.Settled {
+		t.Fatalf("a 500 must still return the error and Settled=false: %+v err=%v", res, err)
+	}
+}
+
 func TestVerifySettlingRef_CommitOnDefaultBranchPrefersAssociatedMergedPR(t *testing.T) {
 	dispatched := time.Now()
 	committed := dispatched.Add(-3 * time.Hour)

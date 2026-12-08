@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -158,8 +159,9 @@ type SettleVerifier func(ctx context.Context, taskRepo string, taskIssue int, re
 //     merged claim. When GitHub associates a merged PR with the commit, that
 //     PR is recorded; otherwise the commit itself is (PRNumber 0, commit URL).
 //
-// PRs in another repo, closed-unmerged PRs, unreachable commits and API
-// failures all return Settled=false; an API failure additionally returns the
+// PRs in another repo, closed-unmerged PRs, refs that are not pull requests
+// (a 404 on the pulls endpoint, e.g. a cited issue number), unreachable
+// commits and API failures all return Settled=false; an API failure additionally returns the
 // error so the caller can log it distinctly from a clean negative.
 //
 // What this does NOT verify: that the cited PR or commit has anything to do
@@ -199,6 +201,12 @@ func (c *Client) VerifySettlingRef(ctx context.Context, taskRepo string, taskIss
 func (c *Client) verifySettlingPR(ctx context.Context, owner, name, taskRepo string, taskIssue, number int, dispatchedAt time.Time) (SettleVerification, error) {
 	pr, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:verdict_settle"), owner, name, number)
 	if err != nil {
+		// hivecommons/hive#22367: verdicts routinely cite an ISSUE number
+		// ("duplicate of #22310"), and the pulls endpoint 404s for it. That
+		// is a clean "does not settle" outcome, not a lookup failure.
+		if githubStatusError(err, http.StatusNotFound) {
+			return SettleVerification{Reason: fmt.Sprintf("#%d is not a pull request", number)}, nil
+		}
 		return SettleVerification{Reason: "github lookup failed"}, err
 	}
 	if pr == nil {
