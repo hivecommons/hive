@@ -90,6 +90,8 @@ type contributeEffectiveModelRow struct {
 	// account refused (quota, login). They are kept out of RunCount, the
 	// rates and Score: the model never got to work (#21751).
 	EnvironmentFailedRuns int `json:"environment_failed_runs"`
+	// First-push CI, maintainer edits, closed-unmerged and timing (#22347).
+	effectiveModelQualityColumns
 }
 
 type effectiveRunStats struct {
@@ -98,8 +100,11 @@ type effectiveRunStats struct {
 	FailedRuns            int
 	NothingToShipRuns     int
 	EnvironmentFailedRuns int
-	backends              map[string]bool
-	sources               map[string]*governorPRModelSource
+	// claimToPRMinutes are the verified-PR runs' claim-to-PR times, filled
+	// by addEffectiveClaimToPR (#22347).
+	claimToPRMinutes []int
+	backends         map[string]bool
+	sources          map[string]*governorPRModelSource
 }
 
 func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.Request) {
@@ -107,11 +112,12 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	filter := normalizeEffectiveModelsFilter(r.URL.Query().Get("filter"))
 	sample := s.effectiveModelsSample().withQuery(r.URL.Query())
 
-	prs, history := s.prModelsAttributedPRs(s.lastActionableForPRModels())
+	actionable := s.lastActionableForPRModels()
+	prs, history := s.prModelsAttributedPRs(actionable)
 	windowDur := governorPRModelsWindowDuration(window)
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
 	now := time.Now()
-	resp := aggregateContributeEffectiveModelsSample(prs, runs, window, filter, sample, now)
+	resp := aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, governorPRModelsSupersededKeys(prs, actionable.PRs.Items), now)
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&resp.Coverage, history, prs, windowDur, now)
 	w.Header().Set("Content-Type", "application/json")
@@ -223,6 +229,13 @@ func aggregateContributeEffectiveModels(prs []ghpkg.PullRequest, runs []TaskRunR
 }
 
 func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, now time.Time) contributeEffectiveModelsResponse {
+	return aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, governorPRModelsSupersededKeys(prs), now)
+}
+
+// aggregateContributeEffectiveModelsSuperseded is the aggregation with the
+// superseded-PR keys the close-reason split uses, so the handler can pass the
+// same set /api/governor/pr-models does (#22347).
+func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, superseded map[string]bool, now time.Time) contributeEffectiveModelsResponse {
 	window = normalizeGovernorPRModelsWindow(window)
 	filter = normalizeEffectiveModelsFilter(filter)
 	contributorPRs := contributorPRKeysFromRuns(runs)
@@ -239,7 +252,10 @@ func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []Ta
 		filtered = append(filtered, pr)
 	}
 	prAgg := aggregateGovernorPRModels(filtered, window, now)
-	resp := aggregateEffectiveModelsFromPRAggregationSample(prAgg, aggregateEffectiveRunStats(runs, filter), filter, sample)
+	applyGovernorPRModelCloseReasons(&prAgg, filtered, superseded, now)
+	runStats := aggregateEffectiveRunStats(runs, filter)
+	addEffectiveClaimToPR(runStats, runs, filtered, effectiveRunStatsModelKey)
+	resp := aggregateEffectiveModelsFromPRAggregationSample(prAgg, runStats, filter, sample)
 	resp.ModelRollup = runStatsModelRollup
 	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now)
 	return resp
@@ -249,8 +265,11 @@ func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []Ta
 // by canonical model; aggregateEffectiveRunStatsByConfig is the split by run
 // configuration (#21933).
 func aggregateEffectiveRunStats(runs []TaskRunRecord, filter string) map[string]*effectiveRunStats {
-	return aggregateEffectiveRunStatsKeyed(runs, filter, func(_ TaskRunRecord, model string) string { return model })
+	return aggregateEffectiveRunStatsKeyed(runs, filter, effectiveRunStatsModelKey)
 }
+
+// effectiveRunStatsModelKey keys the model-only rollup: the canonical model.
+func effectiveRunStatsModelKey(_ TaskRunRecord, model string) string { return model }
 
 // aggregateEffectiveRunStatsKeyed groups the run log by key(rec, canonical
 // model): the model alone, or the model plus effort for split rows (#21605).
@@ -307,6 +326,7 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 		row.FirstPassMergeRate = b.Rework.FirstPassMergeRate
 		row.AvgReviewRounds = b.Rework.AvgReviewRounds
 		row.AvgFixAttempts = b.Rework.AvgFixAttempts
+		row.setBucketQuality(b)
 	}
 	for model, st := range runStats {
 		row := effectiveRowForModel(rows, model)
@@ -367,6 +387,7 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 	row.FailedRuns = st.FailedRuns
 	row.NothingToShipRuns = st.NothingToShipRuns
 	row.EnvironmentFailedRuns = st.EnvironmentFailedRuns
+	row.setClaimToPR(st.claimToPRMinutes)
 	if st.Runs > 0 {
 		row.VerifiedPRRunRate = float64(st.VerifiedPRRuns) / float64(st.Runs)
 		row.FailureRate = float64(st.FailedRuns) / float64(st.Runs)
