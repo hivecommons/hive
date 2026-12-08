@@ -1,1 +1,0 @@
-- `review.final_review`: opt-in `final_review` perspective (Settings toggle) that runs only after every other perspective approves a head, is required for merge eligibility, and can pin its own backend/model/effort; review model pins now accept `effort` (#21582)

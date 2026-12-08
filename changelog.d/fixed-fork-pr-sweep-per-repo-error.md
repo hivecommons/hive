@@ -1,1 +1,0 @@
-- The fork-PR automation sweep now skips a repository whose open-PR listing fails (for example a GitHub timeout) and keeps going, so one slow repository no longer stops ok-to-test and re-home for every repository after it; the error is still reported (#22228).

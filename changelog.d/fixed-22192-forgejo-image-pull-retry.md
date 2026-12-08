@@ -1,1 +1,0 @@
-- Forgejo e2e, smoke, hive e2e and JWT live lanes now pull the pinned Forgejo image with retry and exponential backoff (6 attempts, 5s/10s/20s/... delays) so transient codeberg.org registry 503s do not fail the whole CI run (#22192)
