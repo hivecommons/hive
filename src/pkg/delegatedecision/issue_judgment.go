@@ -116,6 +116,7 @@ var selfreportOpsRemedies = map[string]string{
 	"label_provisioning_failed":              "grant the spoke's GitHub identity the label-admin permission it lacks",
 	"shared_ci_rerun_forbidden":              "grant the spoke's GitHub identity the actions permission needed to re-run shared CI",
 	"sandbox_job_never_started":              "check the node named in the report: its container runtime sandbox or its volume mounts (the NFS/PVC backend behind the workspace claim) did not let the kick pod start, so the node needs draining or the storage backend fixing",
+	"sandbox_job_start_stalled":              "check the images the kick pod pulls on the node named in the report: a cold pull of a large image or a registry auth/back-off (a missing job.image_pull_secrets entry) kept it pulling past the extended start grace, so pre-pull the hive and backend images on the sandbox nodes or fix the pull secret",
 }
 
 // selfreportOpsClass reports whether a self-report class is an operator's to

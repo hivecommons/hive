@@ -584,6 +584,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassEffectLedgerOpStuck, message: "effect ledger op stuck: issue_create has been Unknown for 31m; retries refused pending reconciliation"},
 		{class: ClassCruxRuntimeUnavailable, message: "crux runtime unavailable: crux server unreachable at /run/hive/crux.sock"},
 		{class: ClassSandboxJobNeverStarted, message: "the kick pod on node p1-worker-93 did not start its sandbox within 5m0s: phase=Pending;ready_to_start_containers=false;waiting=ContainerCreating"},
+		{class: ClassSandboxJobStartStalled, message: "the kick pod on node p1-worker-77 was still pulling its images and had not started its sandbox within 20m0s (4x the start grace): phase=Pending;waiting=ImagePullBackOff"},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {

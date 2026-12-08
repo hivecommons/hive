@@ -60,8 +60,12 @@ func TestRunStuckPodFailsFastWithJobNeverStarted(t *testing.T) {
 		t.Error("a never-started Job must be deleted so the agent's slot is released")
 	}
 	// The pod was already placed on the first read, so no EventScheduled: the
-	// only event is the sandbox-not-started warning.
-	want := []string{EventWaitingForStart}
+	// sandbox-not-started warning, the retry on another node (#22507), and the
+	// retry's own warning, since this fake never starts any pod.
+	if api.jobCreations != 2 {
+		t.Errorf("Jobs created = %d, want the original and one retry on another node", api.jobCreations)
+	}
+	want := []string{EventWaitingForStart, EventNodeRetry, EventWaitingForStart}
 	if got := ev.kinds(); !reflect.DeepEqual(got, want) {
 		t.Errorf("events = %v, want %v", got, want)
 	}

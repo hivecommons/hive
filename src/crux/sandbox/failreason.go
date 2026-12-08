@@ -19,8 +19,17 @@ const (
 	// container-runtime sandbox, a hung volume mount), so hive deleted the Job
 	// instead of waiting out activeDeadlineSeconds (hivecommons/hive#22253).
 	// Like waiting_for_node the agent never ran: the manager reports it under
-	// its own class and releases the slot, and the next cadence may retry.
+	// its own class and releases the slot. Its pod showed no progress at all
+	// (no image pull past Scheduled), so the launcher re-creates the Job once
+	// on another node and counts the failure against the node (#22507).
 	FailReasonJobNeverStarted = "job_never_started"
+	// FailReasonJobStartStalled: the Job's pod was placed and kept pulling its
+	// images (Pulling/Pulled events, an image-pull back-off), so the start
+	// grace was extended, but it still had not started at the extension's cap
+	// (hivecommons/hive#22507). Like job_never_started the agent never ran;
+	// unlike it the node is not presumed sick, so there is no retry elsewhere:
+	// a cold or failing pull is the image's or the registry's.
+	FailReasonJobStartStalled = "job_start_stalled"
 	// ExitCodeNodeUnhealthy is the exit code of a Job container whose node
 	// preflight failed (EX_TEMPFAIL).
 	ExitCodeNodeUnhealthy = 75

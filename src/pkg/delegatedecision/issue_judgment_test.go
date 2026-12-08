@@ -173,6 +173,7 @@ func TestSelfreportOpsClassesMatchFleetReport(t *testing.T) {
 		fleetreport.ClassProxyConnectDialFailed, fleetreport.ClassProxyPlainForwardFailed, fleetreport.ClassProxyTLSHandshakeFailed, fleetreport.ClassCruxRuntimeUnavailable,
 		fleetreport.ClassModelDiscoveryDegraded, fleetreport.ClassInferenceUpstreamError, fleetreport.ClassInferenceCallerUnknown, fleetreport.ClassProxyWriterUnidentified, fleetreport.ClassProxyUpstreamDegraded,
 		fleetreport.ClassLabelProvisioningFailed, fleetreport.ClassSharedCIRerunForbidden, fleetreport.ClassSandboxJobNeverStarted,
+		fleetreport.ClassSandboxJobStartStalled,
 	} {
 		known[c] = true
 	}
