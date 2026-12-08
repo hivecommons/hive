@@ -172,7 +172,7 @@ func TestSelfreportOpsClassesMatchFleetReport(t *testing.T) {
 		fleetreport.ClassGitHubAppAlertsPermission, fleetreport.ClassGitHubAppStatusesPermission, fleetreport.ClassForgeUnreachable,
 		fleetreport.ClassProxyConnectDialFailed, fleetreport.ClassProxyPlainForwardFailed, fleetreport.ClassProxyTLSHandshakeFailed, fleetreport.ClassCruxRuntimeUnavailable,
 		fleetreport.ClassModelDiscoveryDegraded, fleetreport.ClassInferenceUpstreamError, fleetreport.ClassInferenceCallerUnknown, fleetreport.ClassProxyWriterUnidentified, fleetreport.ClassProxyUpstreamDegraded,
-		fleetreport.ClassLabelProvisioningFailed, fleetreport.ClassSharedCIRerunForbidden,
+		fleetreport.ClassLabelProvisioningFailed, fleetreport.ClassSharedCIRerunForbidden, fleetreport.ClassSandboxJobNeverStarted,
 	} {
 		known[c] = true
 	}

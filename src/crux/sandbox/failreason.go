@@ -14,6 +14,13 @@ const (
 	// FailReasonWaitingForNode: the Job's pod stayed Unschedulable past
 	// job.schedule_timeout_s, so hive deleted the Job.
 	FailReasonWaitingForNode = "waiting_for_node"
+	// FailReasonJobNeverStarted: the Job's pod was placed on a node but its
+	// sandbox or containers never started within job.start_grace_s (a hung
+	// container-runtime sandbox, a hung volume mount), so hive deleted the Job
+	// instead of waiting out activeDeadlineSeconds (hivecommons/hive#22253).
+	// Like waiting_for_node the agent never ran: the manager reports it under
+	// its own class and releases the slot, and the next cadence may retry.
+	FailReasonJobNeverStarted = "job_never_started"
 	// ExitCodeNodeUnhealthy is the exit code of a Job container whose node
 	// preflight failed (EX_TEMPFAIL).
 	ExitCodeNodeUnhealthy = 75

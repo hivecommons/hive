@@ -115,6 +115,7 @@ var selfreportOpsRemedies = map[string]string{
 	"inference_caller_unidentified":          "set the inference caller identity in the spoke's configuration",
 	"label_provisioning_failed":              "grant the spoke's GitHub identity the label-admin permission it lacks",
 	"shared_ci_rerun_forbidden":              "grant the spoke's GitHub identity the actions permission needed to re-run shared CI",
+	"sandbox_job_never_started":              "check the node named in the report: its container runtime sandbox or its volume mounts (the NFS/PVC backend behind the workspace claim) did not let the kick pod start, so the node needs draining or the storage backend fixing",
 }
 
 // selfreportOpsClass reports whether a self-report class is an operator's to

@@ -71,6 +71,14 @@ const (
 	// drift apart (hivecommons/hive#21425).
 	DefaultKickTimeout = time.Duration(config.DefaultSandboxTimeoutS) * time.Second
 
+	// DefaultStartGrace is how long a SCHEDULED kick pod may go without
+	// starting its sandbox or any container before the kick fails with
+	// sandbox.FailReasonJobNeverStarted instead of waiting out the deadline
+	// (hivecommons/hive#22253). It comes from
+	// config.DefaultSandboxJobStartGraceS so the config default and the
+	// launcher cannot drift apart.
+	DefaultStartGrace = time.Duration(config.DefaultSandboxJobStartGraceS) * time.Second
+
 	// DeadlineMargin is added to a kick's timeout to give the Job's
 	// activeDeadlineSeconds. Hive cancels a kick at its timeout and deletes
 	// the Job itself; the deadline is the cluster-side backstop for a Job
@@ -198,6 +206,10 @@ type Options struct {
 	// ScheduleTimeout is how long the pod may stay Unschedulable before the
 	// kick fails with waiting_for_node; zero uses DefaultScheduleTimeout.
 	ScheduleTimeout time.Duration
+	// StartGrace is how long a scheduled pod may go without starting its
+	// sandbox or any container before the kick fails with job_never_started;
+	// zero uses DefaultStartGrace.
+	StartGrace time.Duration
 	// OnEvent, when set, is told about scheduling and preflight-retry events
 	// so the manager can surface them (see Event). It must not block.
 	OnEvent func(Event)

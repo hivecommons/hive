@@ -14,6 +14,7 @@ agent_sandbox.job.inference_proxy.listen_addr # TODO #19619
 agent_sandbox.job.relay_image # TODO #11854
 agent_sandbox.job.relay_run_as_user # TODO #11854
 agent_sandbox.job.runtime_class_name # TODO #11854
+agent_sandbox.job.start_grace_s # TODO #22253 (kick pod start grace; edited in hive.yaml, Settings control pending)
 agent_sandbox.job.volumes[].claim # TODO #11854
 agent_sandbox.job.volumes[].mount_path # TODO #11854
 agent_sandbox.job.volumes[].name # TODO #11854
@@ -143,6 +144,7 @@ agents.<key>.sandbox.job.relay_run_as_user # TODO #11854
 agents.<key>.sandbox.job.runtime_class_name # TODO #11854
 agents.<key>.sandbox.job.scheduler_name # TODO #11854
 agents.<key>.sandbox.job.service_account # TODO #11854
+agents.<key>.sandbox.job.start_grace_s # TODO #22253 (kick pod start grace; edited in hive.yaml, Settings control pending)
 agents.<key>.sandbox.job.ttl_seconds # TODO #11854
 agents.<key>.sandbox.job.volumes[].claim # TODO #11854
 agents.<key>.sandbox.job.volumes[].mount_path # TODO #11854

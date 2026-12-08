@@ -49,6 +49,49 @@ func TestSandboxPreflightMergePrecedence(t *testing.T) {
 	}
 }
 
+// StartGraceS is configurable per agent and hive-wide, the global value is
+// inherited, and the env override only fills an unset value (#22253).
+func TestSandboxJobStartGraceDefaultEnvAndInheritance(t *testing.T) {
+	if DefaultSandboxJobStartGraceS != 300 {
+		t.Fatalf("default start grace = %d, want 300", DefaultSandboxJobStartGraceS)
+	}
+	env := func(v string) func(string) string {
+		return func(k string) string {
+			if k == SandboxJobStartGraceEnv {
+				return v
+			}
+			return ""
+		}
+	}
+	var unset SandboxJobConfig
+	if got := unset.EffectiveStartGraceS(nil); got != DefaultSandboxJobStartGraceS {
+		t.Errorf("unset = %d, want the default", got)
+	}
+	if got := (SandboxJobConfig{StartGraceS: 45}).EffectiveStartGraceS(env("120")); got != 45 {
+		t.Errorf("explicit config = %d, want 45 to win over the env", got)
+	}
+	if got := unset.EffectiveStartGraceS(env("120")); got != 120 {
+		t.Errorf("env override = %d, want 120", got)
+	}
+	if got := unset.EffectiveStartGraceS(env("not-a-number")); got != DefaultSandboxJobStartGraceS {
+		t.Errorf("malformed env = %d, want the default", got)
+	}
+
+	global := AgentSandboxConfig{Job: &SandboxJobConfig{WorkspaceClaim: "c", StartGraceS: 480}}
+	agent := &AgentConfig{Sandbox: &AgentSandboxOverride{Job: &SandboxJobConfig{}}}
+	if got := agent.SandboxJob(global).StartGraceS; got != 480 {
+		t.Errorf("start grace = %d, want the global 480", got)
+	}
+	agent.Sandbox.Job.StartGraceS = 30
+	if got := agent.SandboxJob(global).StartGraceS; got != 30 {
+		t.Errorf("start grace = %d, want the agent's 30", got)
+	}
+
+	if err := ValidateSandboxJobScheduleTimeout(&SandboxJobConfig{StartGraceS: -1}); err == nil || !strings.Contains(err.Error(), "start_grace_s") {
+		t.Errorf("a negative start_grace_s must be refused, got %v", err)
+	}
+}
+
 func TestSandboxJobScheduleTimeoutFallsBackToGlobal(t *testing.T) {
 	global := AgentSandboxConfig{Job: &SandboxJobConfig{WorkspaceClaim: "c", ScheduleTimeoutS: 900}}
 	agent := &AgentConfig{Sandbox: &AgentSandboxOverride{Job: &SandboxJobConfig{}}}
