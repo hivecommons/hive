@@ -92,6 +92,27 @@ accepted, duplicates are dropped by delivery id. Only one is needed. A
 self-hosted hive with a private dashboard URL cannot receive relays and must
 use a direct hook.
 
+## GitLab and Gitea webhooks
+
+A hive whose repositories are on GitLab or Gitea receives that forge's
+webhooks too ([#22087](https://github.com/hivecommons/hive/issues/22087)).
+Point the webhook at `https://<your-hive>/api/webhook/gitlab` or
+`/api/webhook/gitea` and set the matching secret env var on the hive:
+`GITLAB_WEBHOOK_SECRET` (GitLab sends it back verbatim in `X-Gitlab-Token`)
+or `GITEA_WEBHOOK_SECRET` (Gitea HMAC-signs the delivery in
+`X-Gitea-Signature`). Custom env var names: `gitlab.webhook_secret_env` /
+`gitea.webhook_secret_env`. Without a secret the receiver answers
+`503 webhooks disabled: no secret configured`; with a wrong one, `401`.
+
+The GitLab/Gitea receiver is deliberately smaller than the GitHub one: it
+verifies the delivery, ignores repos the hive does not manage, and wakes the
+governor cycle (same debounce) when an issue, merge/pull request, comment or
+push changes work state. It does not patch a PR cache, because a forge-only
+hive re-enumerates through its forge adapter on the wake; there is no per-item
+confirming GET and no delivery-id ledger. Setup for the forge side, including
+the sign-in provider on the same page, is in
+[Forges](integrations/forges.md#webhooks-and-dashboard-sign-in).
+
 ## Polling cadence vs webhook patch vs reconcile
 
 Three writers feed one snapshot per repository. A fourth path writes PR
