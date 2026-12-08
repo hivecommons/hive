@@ -403,6 +403,24 @@ forgejo:
   login: hive-bot
 ```
 
+The sweeps also read the collaborator permission endpoint,
+`GET /repos/<owner>/<repo>/collaborators/<login>/permission`, to judge who
+may release a merge or close an issue. Forgejo answers it for the caller's
+own login to any collaborator, but for another login only to a repository or
+site admin, so a hive user with write but not admin access gets 403 for
+every other author ([#19914](https://github.com/hivecommons/hive/issues/19914)).
+The automerge sweep then falls back to the repo's assignee list: a labeller
+on it may release a merge, because adding the automerge label already takes
+write on pull requests. The close-on-merge sweep refuses that fallback, a
+decision recorded in [#22075](https://github.com/hivecommons/hive/issues/22075):
+the assignee list also holds members of a team with write on any one unit,
+or with read on pull requests, and a merged pull request only proves its
+author could open one, which takes no write. On such a hive it honours
+closing keywords only from the hive's own user, and logs one WARN per
+refused author naming the access requirement. To honour other authors'
+closing keywords, give the hive's Forgejo user repository admin (or site
+admin), which lets the sweep read every author's permission.
+
 To move the REST calls to a short-lived token as well, create one more
 authorized integration for the hive's own identity and put its audience under
 `rest_audience`:
@@ -453,7 +471,9 @@ for example an unreadable key file, builds no REST client and names
   - A 403 from the collaborator permission endpoint makes the automerge
     sweep read the repo's assignee list instead, as it does for an access
     token with write but not admin access. The lane checks that list
-    answers 200.
+    answers 200. The close-on-merge sweep never uses the list: it refuses
+    assignee-list authors and honours only the hive's own user's closing
+    keywords on such a credential ([#22075](https://github.com/hivecommons/hive/issues/22075)).
   - A 403 from `GET /user` makes the close-on-merge sweep use
     `forgejo.login`. Without `forgejo.login` the sweep skips the repo with
     an error that names `forgejo.login`. If Forgejo refuses `read:user` on
