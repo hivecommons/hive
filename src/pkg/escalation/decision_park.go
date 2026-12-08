@@ -41,7 +41,7 @@ var decisionBlockedRE = regexp.MustCompile(`(?is)` +
 	`|\bneeds?\s+(a|an|the|your|their)\s+([\w'’-]+\s+){0,2}?(decision|ruling)\b` +
 	`|\b(maintainer|owner|person|human|author|reviewer)s?\s+(must|needs?\s+to|has\s+to)\s+decide\b` +
 	`|\bunblock\b[^\n]{0,120}/hive\s+decision\b` +
-	`|/hive\s+decision\b[^\n]{0,200}\bto\s+unblock\b`)
+	`|/hive\s+decision\b[^\n]{0,1000}?\bto\s+unblock\b`)
 
 // noteNegationRE matches a clause prefix that ends in a negation ("does
 // not", "doesn't", "no longer", "never"), so "does not need a maintainer
@@ -56,11 +56,13 @@ var (
 
 // NoteBlocksOnDecision reports whether an agent note says the PR's head
 // cannot be fixed until a person decides something. Hidden markers are
-// ignored, and a match negated in its own clause does not count.
+// ignored, and a match negated in its own clause does not count, except for
+// the `/hive decision` forms: there a negation ("I can't unblock this
+// without your /hive decision") is part of the blocker.
 func NoteBlocksOnDecision(body string) bool {
 	text := noteHTMLCommentRE.ReplaceAllString(body, " ")
 	for _, m := range decisionBlockedRE.FindAllStringIndex(text, -1) {
-		if !negatedBefore(text[:m[0]]) {
+		if strings.Contains(strings.ToLower(text[m[0]:m[1]]), "/hive") || !negatedBefore(text[:m[0]]) {
 			return true
 		}
 	}

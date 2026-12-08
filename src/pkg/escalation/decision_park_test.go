@@ -21,6 +21,9 @@ func TestNoteBlocksOnDecision(t *testing.T) {
 		{"denies needing a decision", "This does not need a maintainer decision; pushing the one-line test fix.", false},
 		{"no longer blocked", "No longer blocked on the owner's decision: they replied, applying it now.", false},
 		{"negated clause then a real blocker", "The lint fix doesn't need a decision; the test edit is blocked on the owner's decision.", true},
+		{"long offered decision", "Pushed nothing. Reply `/hive decision allow editing tests/test_check_live_endpoints_skill.py so its expected row count matches the two rows the new endpoint adds to the live endpoints table, and keep the skill's documented example in step with that table` to unblock it.", true},
+		{"can't unblock without a decision", "I can't unblock this head without your /hive decision reply.", true},
+		{"could not unblock without a decision", "I could not unblock it without a /hive decision allow test edit from the owner.", true},
 		{"plain CI triage", "The `test` failure is a flaky shard; retriggered CI.", false},
 		{"marker only", "Rebased.\n<!-- hive:note blocked on a decision -->", false},
 	} {
