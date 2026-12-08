@@ -3,9 +3,8 @@ package config
 import (
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/hivecommons/hive/pkg/kickoutcome"
+	"gopkg.in/yaml.v3"
 )
 
 func TestKickNoProgressEffective(t *testing.T) {
