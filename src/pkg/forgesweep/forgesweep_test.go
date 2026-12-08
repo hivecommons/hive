@@ -1,9 +1,11 @@
 package forgesweep
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -495,6 +497,53 @@ func TestCloseOnMergeTrustsWriters(t *testing.T) {
 	api.perms["maintainer"] = "admin"
 	if got := closeSweeper(api).CloseOnMerge(context.Background()); len(got) != 1 || !got[0].Closed {
 		t.Errorf("CloseOnMerge = %+v", got)
+	}
+}
+
+// TestSweepsOnAWriteNotAdminHive is #22075: a hive user with write but not
+// admin can read only its own permission, so every other login reads as
+// forge.PermissionAssignable (#19914). The automerge sweep still releases a
+// merge an assignee-list labeller labelled: the label add is write evidence.
+// The close-on-merge sweep refuses the same evidence for an author, closes
+// nothing, and warns once per author, naming the access requirement, however
+// many pull requests carry closing keywords.
+func TestSweepsOnAWriteNotAdminHive(t *testing.T) {
+	api := &fakeAPI{
+		self: "hive-bot",
+		perms: map[string]string{
+			// Forgejo answers a collaborator's own permission; every other
+			// login falls back to the assignee list.
+			"hive-bot":   "write",
+			"maintainer": forge.PermissionAssignable,
+		},
+		open:    []forge.ChangeRequest{{Number: 7, Labels: []string{"lgtm"}}},
+		pulls:   map[int]forge.PullFacts{7: {Number: 7, State: "open", Mergeable: true, Author: "hive-bot", Labels: []string{"lgtm"}, HeadSHA: "abc"}},
+		labeler: map[int]string{7: "maintainer"},
+		status:  map[string][2]any{"abc": {"success", 1}},
+		merged: []forge.MergedPull{
+			{Number: 30, Author: "maintainer", Body: "Fixes #5", Base: "release", MergedAt: sweepNow.Add(-time.Hour)},
+			{Number: 31, Author: "maintainer", Body: "Fixes #6", Base: "release", MergedAt: sweepNow.Add(-time.Hour)},
+		},
+		issues: map[int]string{5: "open", 6: "open"},
+	}
+	s := closeSweeper(api)
+	var logs bytes.Buffer
+	s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	if got := s.AutoMerge(context.Background()); len(got) != 1 || !got[0].Merged {
+		t.Errorf("AutoMerge = %+v, want the merge an assignee-list labeller released", got)
+	}
+	if got := s.CloseOnMerge(context.Background()); len(got) != 0 || len(api.closed) != 0 {
+		t.Errorf("CloseOnMerge = %+v closed %v, want the assignee-list author refused", got, api.closed)
+	}
+	logged := logs.String()
+	if n := strings.Count(logged, "weaker than write"); n != 1 {
+		t.Errorf("refusal WARN logged %d times for two pull requests by one author, want once:\n%s", n, logged)
+	}
+	if !strings.Contains(logged, "author=maintainer") || !strings.Contains(logged, "repo=widgets") {
+		t.Errorf("refusal WARN does not name the author and repo:\n%s", logged)
+	}
+	if !strings.Contains(logged, "write, admin or owner") {
+		t.Errorf("refusal WARN does not name the access requirement:\n%s", logged)
 	}
 }
 
