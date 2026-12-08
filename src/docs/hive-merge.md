@@ -1911,11 +1911,24 @@ A PR is labelled only when all of these hold:
   the same required-check source as the merge lanes (`tide` itself is ignored);
 - it carries neither `lgtm` nor `approved` yet, and this head has not already
   been labelled by the pass;
-- it wears no `do-not-merge/*`, `hold`, `needs-human`,
+- it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
   `stage/045-needs-decision`, `stage/085-needs-decision`,
   `conflicts-with-open-pr` or WIP label;
 - its author is the hive's own (`author/hive`) or a trusted author
   (`role/trusted`) — newcomer and contributor PRs keep waiting for a human;
+- the hive approved its current head and only the merge is left: its stage is
+  `stage/080-awaiting-merge-admission`, `stage/095-pre-merge-soak` or
+  `stage/100-merge-queue`. A PR with no stage, still in review (050, 060),
+  sent back (070, 071, 072, 074), parked (085) or waiting on a person's merge
+  (090) is never labelled ([#22476](https://github.com/hivecommons/hive/issues/22476));
+- the repository's auto-merge is on — where a person merges every PR, the
+  labels stay that person's to give;
+- Tide reports a `tide` commit status on the head. A repository that merges
+  through GitHub's merge queue (or any way but Tide) has nothing waiting on
+  the labels, so the pass leaves it alone;
+- no account but the App removed `lgtm` or `approved` after the App applied
+  them on this head (read from the PR's label events, so a restart does not
+  re-arm it); a new push does;
 - it is older than the soak, and its current head is too, so a new push
   re-arms the pass only after another soak;
 - it does not change `ADOPTERS.md`, and it is not in an `llm-d` repository.

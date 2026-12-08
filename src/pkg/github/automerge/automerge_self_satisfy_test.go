@@ -26,6 +26,10 @@ import (
 
 func boolPtr(v bool) *bool { return &v }
 
+// selfSatisfyTestStage is the stage of a PR the hive reviewed and approved
+// at its current head with only the merge left.
+const selfSatisfyTestStage = "stage/080-awaiting-merge-admission"
+
 func TestSelfSatisfySkipReasonEligibilityMatrix(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-time.Hour)
@@ -33,7 +37,7 @@ func TestSelfSatisfySkipReasonEligibilityMatrix(t *testing.T) {
 		State:            "open",
 		BaseRef:          "v5",
 		DefaultBranch:    "v5",
-		Labels:           []string{"author/hive"},
+		Labels:           []string{"author/hive", selfSatisfyTestStage},
 		CreatedAt:        old,
 		HeadPushedAt:     old,
 		Now:              now,
@@ -49,7 +53,7 @@ func TestSelfSatisfySkipReasonEligibilityMatrix(t *testing.T) {
 		want   string
 	}{
 		{name: "hive authored, clean, soaked", want: ""},
-		{name: "trusted role", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"role/trusted"} }, want: ""},
+		{name: "trusted role", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"role/trusted", selfSatisfyTestStage} }, want: ""},
 		{name: "closed", mutate: func(f *selfSatisfyFacts) { f.State = "closed" }, want: "not-open"},
 		{name: "draft", mutate: func(f *selfSatisfyFacts) { f.Draft = true }, want: "draft"},
 		{name: "missing base", mutate: func(f *selfSatisfyFacts) { f.BaseRef = "" }, want: "missing-base"},
@@ -65,6 +69,15 @@ func TestSelfSatisfySkipReasonEligibilityMatrix(t *testing.T) {
 		{name: "overlap conflict", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "conflicts-with-open-pr") }, want: "label:conflicts-with-open-pr"},
 		{name: "WIP", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "WIP") }, want: "label:wip"},
 		{name: "WIP prefix", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "WIP: do not review") }, want: "label:wip: do not review"},
+		{name: "needs owner merge", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "needs-owner-merge") }, want: "label:needs-owner-merge"},
+		{name: "no stage", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/hive"} }, want: "stage:none"},
+		{name: "050 review pending", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"role/trusted", "stage/050-review-pending"} }, want: "stage:stage/050-review-pending"},
+		{name: "060 reviewed, gate pending", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"role/trusted", "stage/060-reviewed"} }, want: "stage:stage/060-reviewed"},
+		{name: "070 fixing", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/hive", "stage/070-fixing"} }, want: "stage:stage/070-fixing"},
+		{name: "072 returned to contributor", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"role/trusted", "stage/072-returned-to-contributor"} }, want: "stage:stage/072-returned-to-contributor"},
+		{name: "090 ready for human merge", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"role/trusted", "stage/090-ready-for-human-merge"} }, want: "stage:stage/090-ready-for-human-merge"},
+		{name: "095 pre-merge soak", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/hive", "stage/095-pre-merge-soak"} }, want: ""},
+		{name: "100 merge queue", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/hive", "stage/100-merge-queue"} }, want: ""},
 		{name: "already satisfied", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "lgtm", "approved") }, want: "already-satisfied"},
 		{name: "applied for this head", mutate: func(f *selfSatisfyFacts) { f.LastAppliedHead = "head1" }, want: "applied-for-head"},
 		{name: "PR soaking", mutate: func(f *selfSatisfyFacts) {
@@ -157,6 +170,10 @@ type selfSatisfyPRSpec struct {
 	Files         []string
 	CheckStatus   string
 	CheckConc     string
+	// NoTide leaves the `tide` commit status off the head.
+	NoTide bool
+	// Events are the PR's issue events (label history).
+	Events []map[string]any
 }
 
 func (s selfSatisfyPRSpec) head() string {
@@ -275,8 +292,20 @@ func (a *selfSatisfyAPI) server(t *testing.T) *httptest.Server {
 				},
 			})
 			return
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/issues/") && strings.HasSuffix(path, "/events"):
+			number, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(path, "/repos/acme/widget/issues/"), "/events"))
+			events := a.specs[number].Events
+			if events == nil {
+				events = []map[string]any{}
+			}
+			_ = json.NewEncoder(w).Encode(events)
+			return
 		case r.Method == http.MethodGet && strings.Contains(path, "/commits/") && strings.HasSuffix(path, "/status"):
-			_ = json.NewEncoder(w).Encode(map[string]any{"state": "success", "total_count": 0, "statuses": []any{}})
+			statuses := []map[string]any{}
+			if spec, ok := a.specs[numberFromCheckRunsPath(path, a.specs)]; ok && !spec.NoTide {
+				statuses = append(statuses, map[string]any{"context": "tide", "state": "pending", "creator": map[string]string{"login": "prow-bot"}})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": "pending", "total_count": len(statuses), "statuses": statuses})
 			return
 		case r.Method == http.MethodGet && strings.Contains(path, "/commits/") && strings.HasSuffix(path, "/check-runs"):
 			number := numberFromCheckRunsPath(path, a.specs)
@@ -355,7 +384,7 @@ func newSelfSatisfyEngine(t *testing.T, specs []selfSatisfyPRSpec, policy SelfSa
 
 func TestSelfSatisfyPassAppliesExactLabels(t *testing.T) {
 	engine, transport, _, events := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
-		Number: 7, Labels: []string{"author/hive"}, Mergeable: "clean",
+		Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean",
 	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
 	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
 	if err != nil {
@@ -399,7 +428,7 @@ func TestSelfSatisfyPassMergeabilityStates(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
-				Number: 7, Labels: []string{"author/hive"}, Mergeable: tc.state, MergeableBool: tc.mergeable,
+				Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: tc.state, MergeableBool: tc.mergeable,
 			}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
 			if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
 				t.Fatalf("pass error = %v", err)
@@ -415,7 +444,7 @@ func TestSelfSatisfyPassMergeabilityStates(t *testing.T) {
 
 func TestSelfSatisfyPassDoesNotLabelMovedHead(t *testing.T) {
 	engine, transport, api, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
-		Number: 7, Labels: []string{"author/hive"}, Mergeable: "clean",
+		Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean",
 	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
 	// The list says head7; the fresh read says head-pushed.
 	api.heads[7] = "head-pushed"
@@ -442,7 +471,7 @@ func TestSelfSatisfyPassSoak(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
-				Number: 7, Labels: []string{"author/hive"}, Mergeable: "clean",
+				Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean",
 				CreatedAt: tc.createdAt, UpdatedAt: tc.createdAt,
 			}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
 			if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
@@ -459,8 +488,8 @@ func TestSelfSatisfyPassSoak(t *testing.T) {
 
 func TestSelfSatisfyPassIdempotent(t *testing.T) {
 	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{
-		{Number: 7, Labels: []string{"author/hive", "lgtm", "approved"}, Mergeable: "clean"},
-		{Number: 8, Labels: []string{"author/hive"}, Mergeable: "clean"},
+		{Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage, "lgtm", "approved"}, Mergeable: "clean"},
+		{Number: 8, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean"},
 	}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
 	for i := 0; i < 2; i++ {
 		if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
@@ -477,7 +506,7 @@ func TestSelfSatisfyPassIdempotent(t *testing.T) {
 func TestSelfSatisfyPassPerPassCap(t *testing.T) {
 	var specs []selfSatisfyPRSpec
 	for i := 1; i <= 5; i++ {
-		specs = append(specs, selfSatisfyPRSpec{Number: i, Labels: []string{"author/hive"}, Mergeable: "clean"})
+		specs = append(specs, selfSatisfyPRSpec{Number: i, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean"})
 	}
 	engine, transport, _, _ := newSelfSatisfyEngine(t, specs, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 2})
 	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
@@ -501,14 +530,14 @@ func TestSelfSatisfyPassSkipsIneligiblePRs(t *testing.T) {
 		spec selfSatisfyPRSpec
 	}{
 		{name: "contributor author", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/clanker"}, Mergeable: "clean"}},
-		{name: "needs human", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive", "needs-human"}, Mergeable: "clean"}},
-		{name: "hold", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive", "hold"}, Mergeable: "clean"}},
-		{name: "draft", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive"}, Mergeable: "clean", Draft: true}},
-		{name: "not clean", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive"}, Mergeable: "dirty"}},
-		{name: "red required check", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive"}, Mergeable: "clean", CheckConc: "failure"}},
-		{name: "pending required check", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive"}, Mergeable: "clean", CheckStatus: "in_progress"}},
-		{name: "ADOPTERS", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive"}, Mergeable: "clean", Files: []string{"ADOPTERS.md"}}},
-		{name: "not default branch", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive"}, Mergeable: "clean", BaseRef: "release-1", BaseBranch: "v5", CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)}},
+		{name: "needs human", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive", selfSatisfyTestStage, "needs-human"}, Mergeable: "clean"}},
+		{name: "hold", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive", selfSatisfyTestStage, "hold"}, Mergeable: "clean"}},
+		{name: "draft", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", Draft: true}},
+		{name: "not clean", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "dirty"}},
+		{name: "red required check", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", CheckConc: "failure"}},
+		{name: "pending required check", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", CheckStatus: "in_progress"}},
+		{name: "ADOPTERS", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", Files: []string{"ADOPTERS.md"}}},
+		{name: "not default branch", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", BaseRef: "release-1", BaseBranch: "v5", CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -533,7 +562,7 @@ func TestSelfSatisfyPassSkipsIneligiblePRs(t *testing.T) {
 
 func TestSelfSatisfyPassDisabled(t *testing.T) {
 	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
-		Number: 7, Labels: []string{"author/hive"}, Mergeable: "clean",
+		Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean",
 	}}, SelfSatisfyPolicy{Enabled: false, Soak: 15 * time.Minute, MaxPerPass: 3})
 	if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
 		t.Fatalf("pass error = %v", err)
@@ -571,7 +600,7 @@ func TestSelfSatisfyPassSkipsProtectedRepo(t *testing.T) {
 // repeated runtime error (hivecommons/hive#21964).
 func TestSelfSatisfyPassSkipsSentinelAlertPR(t *testing.T) {
 	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
-		Number: 7, Labels: []string{"author/hive", "sentinel-alert"}, Mergeable: "clean",
+		Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage, "sentinel-alert"}, Mergeable: "clean",
 	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
 	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
 	if err != nil {
@@ -586,7 +615,7 @@ func TestSelfSatisfyPassSkipsSentinelAlertPR(t *testing.T) {
 
 func TestSelfSatisfyPassSentinelRefusalIsNotWarned(t *testing.T) {
 	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
-		Number: 7, Labels: []string{"author/hive"}, Mergeable: "clean",
+		Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean",
 	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
 	var logs bytes.Buffer
 	engine.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
@@ -610,5 +639,66 @@ func TestSelfSatisfyPassSentinelRefusalIsNotWarned(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "could not apply labels") {
 		t.Fatalf("logs = %q, want the write failure warned", logs.String())
+	}
+}
+
+// The labels stand for the hive's approval of the current head and are only
+// worth writing where Tide merges: a PR still in review, one the review sent
+// back, a person's merge, a repository without Tide, and a head whose labels
+// someone else already took back are never labelled (hivecommons/hive#22476).
+func TestSelfSatisfyPassRequiresHiveApprovalAndTide(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	pushed := now.Add(-time.Hour)
+	labelEvent := func(event, label, actor string, at time.Time) map[string]any {
+		return map[string]any{"event": event, "label": map[string]string{"name": label}, "actor": map[string]string{"login": actor}, "created_at": at}
+	}
+	tests := []struct {
+		name         string
+		spec         selfSatisfyPRSpec
+		autoMergeOff bool
+		wantCalls    int
+	}{
+		{name: "080 with tide is labelled", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"role/trusted", selfSatisfyTestStage}, Mergeable: "blocked"}, wantCalls: 1},
+		{name: "050 review pending without a verdict", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"role/trusted", "stage/050-review-pending"}, Mergeable: "blocked"}},
+		{name: "072 returned to contributor", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"role/trusted", "stage/072-returned-to-contributor"}, Mergeable: "blocked"}},
+		{name: "060 reviewed with a gate pending", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"role/trusted", "stage/060-reviewed"}, Mergeable: "blocked"}},
+		{name: "090 ready for human merge", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"role/trusted", "stage/090-ready-for-human-merge"}, Mergeable: "blocked"}},
+		{name: "needs-owner-merge", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"role/trusted", selfSatisfyTestStage, "needs-owner-merge"}, Mergeable: "blocked"}},
+		{name: "repository auto-merge off", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"role/trusted", selfSatisfyTestStage}, Mergeable: "blocked"}, autoMergeOff: true},
+		{name: "no tide status on the head", spec: selfSatisfyPRSpec{Number: 1, Labels: []string{"role/trusted", selfSatisfyTestStage}, Mergeable: "blocked", NoTide: true}},
+		{name: "lgtm removed by someone else after the App applied it on this head", spec: selfSatisfyPRSpec{
+			Number: 1, Labels: []string{"role/trusted", selfSatisfyTestStage}, Mergeable: "blocked",
+			Events: []map[string]any{
+				labelEvent("labeled", "lgtm", testHiveAppBotLogin, pushed.Add(20*time.Minute)),
+				labelEvent("labeled", "approved", testHiveAppBotLogin, pushed.Add(20*time.Minute)),
+				labelEvent("unlabeled", "approved", "maintainer", pushed.Add(21*time.Minute)),
+				labelEvent("unlabeled", "lgtm", "prow-bot", pushed.Add(21*time.Minute)),
+			},
+		}},
+		{name: "labels removed on an earlier head do not block the new head", spec: selfSatisfyPRSpec{
+			Number: 1, Labels: []string{"role/trusted", selfSatisfyTestStage}, Mergeable: "blocked",
+			Events: []map[string]any{
+				labelEvent("labeled", "lgtm", testHiveAppBotLogin, pushed.Add(-2*time.Hour)),
+				labelEvent("unlabeled", "lgtm", "prow-bot", pushed.Add(-time.Hour-time.Minute)),
+			},
+		}, wantCalls: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.spec.CreatedAt = pushed
+			tc.spec.UpdatedAt = pushed
+			engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{tc.spec}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+			if tc.autoMergeOff {
+				engine.repoAutoMergeEnabled = func(string) bool { return false }
+			}
+			if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+				t.Fatalf("pass error = %v", err)
+			}
+			transport.mu.Lock()
+			defer transport.mu.Unlock()
+			if len(transport.calls) != tc.wantCalls {
+				t.Fatalf("label writes = %+v, want %d", transport.calls, tc.wantCalls)
+			}
+		})
 	}
 }
