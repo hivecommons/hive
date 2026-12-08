@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.103.1)
+
+### Fixed
+
+- supersession sweep: a trusted merger's `/hive decision approve` on a supersession-pending PR's current head now clears the park, same as the `hive/keep-open` label — the sweep used to keep re-escalating (and could eventually auto-close) a PR a maintainer had just told to merge (#22165)
+- The `startup kick dropped: CLI never became ready` warning now logs the agent's backend and the tail of its pane, so the `agent_pane_timeout` self-report shows why the CLI never started (#22178)
+- Contribute: a `ready` that crosses a completion refill no longer hands the busy relay an issue it must refuse, the relay's early refusals now carry the refused assignment's `task_gen` so the hub releases that issue, and a primary fix-pr's progress is checked against its own generation instead of being revoked as stale (or, when genuinely revoked, settled back into the fix queue) (#22181)
+- The review-evidence warning "PR metadata unavailable, bundle not started" now logs once per PR head and drops repeats from the merge-eligibility poll to debug, so a PR whose fetch keeps failing no longer trips the `unclassified_error_repeated` self-report (#22207).
+- A contributor relay that reconnects while the hub is still tearing down its dropped socket no longer leaves the issue it is working stamped with a release cooldown ([#22208](https://github.com/hivecommons/hive/issues/22208)). When the resume adopted the task between the disconnect path's re-adoption check and its #2356 hedge booking, neither side saw the other and the in-flight issue showed as recently released in the failure ledger; the disconnect path now checks again after booking and withdraws the hedge, skipping the release, when a live connection already holds the task.
+- `hive-merge` accepts the pull request number as a bare argument (`hive-merge <N> --repo <owner/repo> --expect-sha <sha>`), as the Forgejo kick tells agents to run it; it was dropped and the merge request refused.
+
+### Security
+
+- Bump golang.org/x/crypto from v0.58.0 to v0.60.0 to clear GO-2026-5932 ([#22164](https://github.com/hivecommons/hive/issues/22164)). The vulnerability covers the unmaintained openpgp package; hive does not reach it but the Scorecard alert remains open until the version moves.
+
 ## 2026-12-08 (v6.103.0)
 
 ### Added

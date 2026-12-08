@@ -628,6 +628,12 @@ type GatewayConfig struct {
 	// hivecommons/hive#18464). YAML-only; omitempty keeps existing files
 	// byte-identical.
 	TrainsOnInputs bool `yaml:"trains_on_inputs,omitempty" json:"trains_on_inputs,omitempty"`
+	// ToolResultMaxBytes caps one tool_result block on a proxy-built inference
+	// request routed through this gateway, measured on the serialized content
+	// (hivecommons/hive#22342). 0 uses the hive-wide
+	// governor.inference_resilience.tool_result_max_bytes, then 32 KiB, so an
+	// existing gateway stays byte-identical.
+	ToolResultMaxBytes int `yaml:"tool_result_max_bytes,omitempty" json:"tool_result_max_bytes,omitempty"`
 }
 
 // GatewayPrices is a gateway's configured price, USD per 1M tokens. The

@@ -17,7 +17,10 @@ function pick(re, what) {
 
 const src = [
   'const window = {}; const localStorage = { getItem: () => null, setItem: () => {} };',
-  'let govPRModelsSort = "effectiveness"; let govPRModelsColumnSort = { key: "", dir: "desc" }; let govPRModelsWindow = "7d"; let govPRModelsData = null;',
+  'let govPRModelsSort = "effectiveness"; let govPRModelsColumnSort = { key: "", dir: "desc" }; let govPRModelsWindow = "7d"; let govPRModelsData = null; let govPRModelsRankOrder = "raw";',
+  // Rank order and evidence helpers (#22314).
+  pick(/function governorPRModelsDataCurrent\(data\) \{[\s\S]*?\n    \}\n/, 'governorPRModelsDataCurrent'),
+  pick(/function governorPRModelEvidenceText\(eff\) \{[\s\S]*?\n    \}\n/, 'governorPRModelEvidenceText'),
   'const escapeHtml = s => String(s).replace(/[&<>"\']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;","\'":"&#39;"}[c]));',
   'const dashboardSectionHelpMark = () => "";',
   'const isSectionCollapsed = () => false;',

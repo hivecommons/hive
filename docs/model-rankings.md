@@ -1,0 +1,91 @@
+# How model rankings work
+
+Two dashboard views rank the models that wrote pull requests for a hive:
+
+- **Operations > Most effective models** on the contributor hub, served by `GET /api/contribute/effective-models`.
+- **Governor > PRs by model** on a hive's dashboard, served by `GET /api/governor/pr-models` (each bucket's `effectiveness` block).
+
+For the same pull requests and runs, both views compute every number below the same way. This page explains the raw score, the evidence-breadth columns, the difficulty buckets, the difficulty-adjusted score, tiers, and what none of them can tell you.
+
+## Raw score
+
+A row is one canonical model (spellings such as `openai-codex/gpt-6.1-sol` and `gpt-6.1-sol` are folded together). Its raw `score` is:
+
+```
+score = WilsonLow(first-pass merges / merged PRs)
+        × (1 − WilsonHigh(failed runs / runs))
+        × (1 − WilsonHigh(nothing-to-ship runs / runs))
+```
+
+Wilson bounds are 95% score-interval bounds, so a perfect record over a few PRs counts for less than a near-perfect record over many. A row with no recorded runs (hive-agent PRs never have contributor runs) keeps the first-pass bound alone. Runs that the contributor's own AI account refused (quota, login) are left out.
+
+A row is ranked only when it meets the sample minimums (`dashboard.effective_models.min_merged_prs`, default 5, and `min_runs`, default 0). Rows under them are listed under **Not enough data yet**. Rows with an unknown model are listed but never ranked.
+
+## Evidence breadth
+
+Each row reports how broad its evidence is:
+
+| Field | Meaning |
+| --- | --- |
+| `distinct_contributors` | Distinct hub usernames whose runs produced the row. A row with no runs counts distinct PR authors instead. |
+| `distinct_repos` | Distinct repositories across the row's runs and PRs. |
+| `distinct_configurations` | Distinct run configurations (executor, effort, prewalk and advisor). A row with no runs counts the configurations its PR trailers record. |
+| `top_contributor_share`, `top_configuration_share` | The largest single contributor's and configuration's share of the row's runs (or PRs, when it has no runs). |
+| `concentrated` | True when either share is above the concentration threshold. The dashboard shows this as a **single setup** badge. |
+
+The threshold defaults to 0.8 (more than 80% of the row from one contributor or one configuration). Set `HIVE_EFFECTIVE_MODELS_CONCENTRATION` to a value above 0.5 and at most 1 to change it. Responses echo the threshold in use as `concentration_threshold`. Usernames are never returned, only counts and shares.
+
+A concentrated row is not wrong, but its rank describes one setup, not the model in general.
+
+## Difficulty
+
+Each merged PR gets a difficulty bucket. The first rule that applies decides it:
+
+1. **An explicit size or complexity label.** `complexity/simple`, `size/xs` and `size/s` are easy. `complexity/medium` and `size/m` are medium. `complexity/complex`, `size/l`, `size/xl` and `size/xxl` are hard. When a PR has several of these labels, the hardest one wins.
+2. **The diff size.** A PR is easy with at most 2 files and at most 50 changed lines (additions plus deletions), hard with 8 or more files or 400 or more lines, and medium otherwise.
+3. **An issue-type label that leans one way.** Docs, typo and dependency labels (`kind/docs`, `kind/documentation`, `kind/typo`, `kind/dependencies`, `dependencies` and similar) lean easy. `kind/feature`, `kind/refactor`, `kind/epic` and `kind/design` lean hard.
+4. Otherwise the PR is **unknown**.
+
+The diff size comes from the single-PR fetch Hive already makes for open PRs. The attributed PR history keeps it once seen, so it survives after the PR closes. A PR the hive never fetched on its own (for example, one opened and merged between two passes, or one stored before this change) has no size and falls back to its labels.
+
+`difficulty_mix` gives a row's merged PRs per bucket (`easy`, `medium`, `hard`, `unknown`). The four counts add up to `merged_prs`. Buckets are computed when the rankings are read, so the thresholds can change without a migration.
+
+## Difficulty-adjusted score
+
+`adjusted_score` corrects the raw score for how hard a row's tasks were, by indirect standardization:
+
+1. Pool every row's merged PRs of known difficulty. From that pool, take the first-pass rate for each bucket (`p_easy`, `p_medium`, `p_hard`) and the overall first-pass rate `p`.
+2. For one row, compute the rate the population would have reached on that row's own mix: `expected = Σ merged_b × p_b / Σ merged_b`, over the buckets the row has PRs in. Buckets the row has no PRs in carry no weight.
+3. `difficulty_factor = p / expected`, clamped to 0.5 to 2. Above 1 means the row's tasks were harder than average, and below 1 means easier.
+4. `adjusted_score = min(1, score × difficulty_factor)`.
+
+A row whose merged PRs are all of unknown difficulty, or whose expected rate is 0, gets `difficulty_factor = 1`, `adjusted_score = score` and `adjusted_fallback: true`.
+
+**Sorting.** `sort=raw` (the default) ranks by `score` exactly as before. `sort=adjusted` ranks by `adjusted_score`, with the raw ordering as the tie-break. Ranks and tiers follow the chosen sort. On the Operations card, the **Raw / Difficulty-adjusted** chips set `sort` and keep it in the page URL (`eff_sort=adjusted`). The governor view's **raw score / difficulty-adjusted** pills do the same with `gov_sort=adjusted`.
+
+This method was chosen over a fitted item-response or Bradley-Terry model because it is deterministic, needs no solver, and can be explained in one paragraph.
+
+## Tiers and ties
+
+Each ranked row has a `score_interval` `[low, high]`:
+
+- `low` is the score itself (the pessimistic bounds above).
+- `high` uses the upper Wilson bound of the first-pass rate and the lower bounds of the failure and nothing-to-ship rates.
+- Under `sort=adjusted`, both ends are multiplied by the row's difficulty factor.
+
+Tiers are then assigned in rank order. The first row leads Tier 1. Each following row joins the current tier while its `high` reaches the tier leader's `low`. A row that falls short starts the next tier and leads it. Because rows are compared with the leader, not with the row above, a long chain of slightly overlapping rows cannot merge into one tier.
+
+**Differences within a tier are not significant.** Rows inside a tier are still listed by their point estimate, and `effectiveness_rank` stays for compatibility, but the dashboards label each tier to say the order inside it does not mean much. Unranked rows have no tier or interval.
+
+## Recency
+
+The window selector (7d, 30d, All) is how recent results count for more for now. Narrow the window to see how a model or harness version performs lately. Recency weighting with a half-life is not implemented. The raw provider model spellings folded into each row are listed in the row detail (`sources[].model`).
+
+## Known limits
+
+- **Task assignment is not random.** Models got different issues, repos, contributors and time periods. The difficulty adjustment corrects only for the buckets above, not for repo, issue quality or who triaged it.
+- **Difficulty is a proxy.** A large diff is not always a hard task (generated files, vendored code), and a small one is not always easy. Labels are only as good as whoever applied them. Many older PRs have no known size.
+- **The baseline includes the row itself.** Each bucket's population rate pools every model, including the one being scored, so a model with most of the PRs pulls the baseline toward its own record.
+- **Self-reported fields.** Model, effort and configuration come from attribution trailers and relay reports, and contributors' run logs are only as complete as the relay that wrote them.
+- **Small samples.** Wilson bounds and tiers make the uncertainty visible but do not remove it. A row just over the minimum sample usually shares a tier with most others.
+- **Coverage.** Closed PRs and runs reach back only as far as the stored history and the rotated run log. The `coverage` block on both responses says when a window asks for more than is kept.

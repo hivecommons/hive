@@ -1564,6 +1564,10 @@ func (b *boot) bootGovernor() {
 	// Dashboard login now requests no scope and no user write-token is persisted.
 
 	b.gov = governor.New(b.cfg.Governor, b.cfg.EnabledAgents(), b.logger)
+	// #22337: a kick that repeats the same no-op outcome parks its item
+	// needs-human with one comment instead of being re-kicked at the backoff
+	// cap forever.
+	b.gov.SetKickNoProgressObserver(kickNoProgressParker(b.ctx, func() *github.Client { return b.ghClient }, b.logger))
 	// Default mode thresholds scale with how many repos the hive watches, so
 	// the mode ladder means the same thing on a 3-repo hive as on a 39-repo
 	// one (#3498). Explicit thresholds are unaffected.
@@ -1721,12 +1725,14 @@ func (b *boot) newKnowledgePrimer() *knowledge.Primer {
 		Priority:      b.cfg.Knowledge.Primer.Priority,
 		MergeStrategy: b.cfg.Knowledge.Primer.MergeStrategy,
 		MaxBytes:      b.cfg.Knowledge.Primer.MaxBytes,
+		MMRLambda:     b.cfg.Knowledge.Primer.MMRLambda,
 	}
 	p := knowledge.NewPrimer(layers, primerCfg, b.logger)
 	b.logger.Info("knowledge primer enabled",
 		"layers", len(b.cfg.Knowledge.Layers),
 		"max_facts", primerCfg.MaxFacts,
 		"max_bytes", p.MaxBytes(),
+		"mmr_lambda", primerCfg.MMRLambda,
 	)
 	return p
 }
@@ -4890,6 +4896,13 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		inferenceSink := tokens.NewInferenceSink(b.cfg.Data.MetricsDir, b.logger)
 		b.githubProxy.SetTokenSink(inferenceSink)
 		b.setInferenceSink(inferenceSink)
+		// Oversized tool results on proxy-built inference requests are spilled
+		// to <workspace>/.hive/tool-results so the agent can read the full
+		// output on demand (#22342). The per-agent workspace is the agent's
+		// own directory under the work dir, the path the manager launches it
+		// in; an agent whose directory cannot be resolved falls back to
+		// truncate-only.
+		b.githubProxy.SetToolResultWorkspaceRoot(crux.WorkDir())
 		// ADR-0027 P1 (#21093): opt-in, metadata-only, append-only wire usage
 		// ledger. Off by default; nothing below runs unless the operator sets
 		// tokens.wire_ledger.enabled or HIVE_WIRE_USAGE_LEDGER. It is additive
@@ -4974,6 +4987,9 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 						CABundle:     gw.CABundle,
 						ExtraHeaders: extraHeaders,
 						KeyResolver:  gatewayInferenceKeyResolver(b.cfg, gw, backend),
+						// Per-backend tool-result cap (#22342); 0 falls back
+						// to the hive-wide setting, then the 32 KiB default.
+						ToolResultMaxBytes: gw.ToolResultMaxBytes,
 					})
 					return
 				}
@@ -5024,14 +5040,21 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 							caBundle = gw.CABundle
 						}
 					}
+					// A gateway literally named "litellm" carries the
+					// per-backend tool-result cap when one is set (#22342).
+					toolResultMaxBytes := 0
+					if gw := b.cfg.Governor.ResolveGateway(backend); gw != nil {
+						toolResultMaxBytes = gw.ToolResultMaxBytes
+					}
 					deps.setInferenceRoute(b.githubProxy, agentName, &proxy.InferenceRoute{
-						Backend:      backend,
-						Endpoint:     endpoint,
-						Model:        model,
-						DefaultModel: defaultModel,
-						APIKey:       apiKey,
-						CABundle:     caBundle,
-						KeyResolver:  litellmInferenceKeyResolver(b.cfg, backend),
+						Backend:            backend,
+						Endpoint:           endpoint,
+						Model:              model,
+						DefaultModel:       defaultModel,
+						APIKey:             apiKey,
+						CABundle:           caBundle,
+						KeyResolver:        litellmInferenceKeyResolver(b.cfg, backend),
+						ToolResultMaxBytes: toolResultMaxBytes,
 						// The agent's chosen effort is sent on each request;
 						// empty keeps the gateway default (#21416).
 						ReasoningEffort: agentReasoningEffort(b.cfg, agentName),
@@ -5071,6 +5094,8 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 						APIKey:       apiKey,
 						CABundle:     gw.CABundle,
 						ExtraHeaders: extraHeaders,
+						// Per-backend tool-result cap (#22342).
+						ToolResultMaxBytes: gw.ToolResultMaxBytes,
 					})
 					return
 				}
@@ -5386,7 +5411,7 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		}
 	}
 
-		b.startAskDiscord()
+	b.startAskDiscord()
 	b.onDemandFromPack = deps.onDemandFromPack()
 	if len(b.onDemandFromPack) > 0 {
 		b.logger.Info("on-demand agents from pack definitions", "agents", b.onDemandFromPack)

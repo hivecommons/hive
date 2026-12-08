@@ -101,7 +101,8 @@ func kickAdmissionCandidate(issue ghpkg.Issue) contributorAdmissionCandidate {
 		createdAt:     issue.CreatedAt,
 		authorTrusted: issue.AuthorTrusted,
 
-		closesOnNextRun:   issue.ClosesOnNextRun,
-		authorCommentedAt: issue.AuthorCommentedAt,
+		closesOnNextRun:     issue.ClosesOnNextRun,
+		authorCommentedAt:   issue.AuthorCommentedAt,
+		waitForRunDecidedAt: issue.WaitForRunDecidedAt,
 	}
 }

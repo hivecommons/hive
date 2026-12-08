@@ -384,6 +384,9 @@ func (r *IssueUnparkSweepResult) actions() int {
 //   - `/hive decision <text>` — go ahead, following <text>;
 //   - `/hive done` — the owner did a step only they could do; the issue
 //     goes back to the queue to be verified and closed;
+//   - `/hive wait-for-run [why]` — on a self-closing workflow issue, parked
+//     or not, leave it for its workflow's next run (hivecommons/hive#22381,
+//     issue_unpark_wait_for_run.go);
 //   - `/hive help` — repeat the commands, change nothing;
 //   - `/fixed` (alias `/close`) — the thing the issue waited on is done:
 //     close it as completed and clear the hive's park labels
@@ -595,6 +598,23 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				continue
 			}
 			parked := c.hasParkingLabel(labels)
+			// A self-closing workflow issue that is not parked still
+			// answers `/hive wait-for-run` (hivecommons/hive#22381); a
+			// parked one takes it through tryUnparkIssue below.
+			if !parked {
+				acted, err := c.tryWaitForRunCommand(ctx, repo, owner, repoName, issue, cutoff, result)
+				if acted || err != nil {
+					c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
+				}
+				if err != nil {
+					c.logUnparkSweepSkip("unpark sweep skipped wait-for-run command", repo, "issue", issue.GetNumber(), err)
+					result.Skipped++
+					continue
+				}
+				if acted {
+					continue
+				}
+			}
 			if !parked && !(labelApproval && hasLabelApprovalCandidate(labels, policy)) {
 				continue
 			}
@@ -939,6 +959,9 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 			audit(event)
 		}
 		return true, nil
+	}
+	if command.WaitsForRun() {
+		return c.recordWaitForRunDecision(ctx, displayRepo, owner, repo, issue, candidate, command, result, audit)
 	}
 	if command.NoAgentWork() {
 		return c.recordNoAgentWorkDecision(ctx, displayRepo, owner, repo, number, labels, candidate, command, result)
@@ -1670,6 +1693,11 @@ func parseUnparkCommand(body string) (unparkCommand, bool) {
 		if decision == "" {
 			return unparkCommand{}, false
 		}
+		return unparkCommand{Kind: unparkCommandDecision, Decision: decision, Text: decisionText(body, decision)}, true
+	case unparkWaitForRunVerb:
+		// `/hive wait-for-run [why]` is `/hive decision wait-for-run [why]`
+		// (unparkCommand.WaitsForRun, hivecommons/hive#22381).
+		decision := strings.TrimSpace(strings.Join(fields[1:], " "))
 		return unparkCommand{Kind: unparkCommandDecision, Decision: decision, Text: decisionText(body, decision)}, true
 	}
 	return unparkCommand{}, false

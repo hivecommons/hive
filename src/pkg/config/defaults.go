@@ -498,6 +498,9 @@ func (c *Config) applyDefaults() {
 		if c.Knowledge.Primer.MaxBytes == 0 {
 			c.Knowledge.Primer.MaxBytes = defaultKnowledgeMaxBytes
 		}
+		if c.Knowledge.Primer.MMRLambda == 0 {
+			c.Knowledge.Primer.MMRLambda = DefaultKnowledgePrimerMMRLambda
+		}
 		if c.Knowledge.AdvisorMaxPerKick == 0 {
 			c.Knowledge.AdvisorMaxPerKick = DefaultKnowledgeAdvisorMaxPerKick
 		}

@@ -926,6 +926,7 @@ governor:
     retry_max_retries: 2           # retries after the first attempt (at most 5)
     retry_base_delay_ms: 500       # first backoff step; doubles each retry
     retry_max_delay_s: 20          # cap on one wait and on an honored Retry-After
+    tool_result_max_bytes: 32768   # cap on one tool_result block; 0 = the 32 KiB default
 ```
 
 | Key | Environment variable | Default |
@@ -937,6 +938,7 @@ governor:
 | `retry_max_retries` | `HIVE_INFERENCE_RETRY_MAX_RETRIES` | `2` (maximum `5`) |
 | `retry_base_delay_ms` | `HIVE_INFERENCE_RETRY_BASE_DELAY_MS` | `500` |
 | `retry_max_delay_s` | `HIVE_INFERENCE_RETRY_MAX_DELAY_S` | `20` |
+| `tool_result_max_bytes` | `HIVE_INFERENCE_TOOL_RESULT_MAX_BYTES` | `32768` (32 KiB) |
 
 A valid environment variable wins over the yaml key; an invalid one is ignored and named in a start-up warning. Values are whole numbers, and seconds are capped at 3600.
 
@@ -944,6 +946,14 @@ A valid environment variable wins over the yaml key; an invalid one is ignored a
 - **Retry.** With `retry_enabled`, a `429` or a `5xx` other than `501` is resent up to `retry_max_retries` times, with exponential backoff (`base * 2^(n-1)`, capped at `retry_max_delay_s`) and jitter in the upper half of each step. A `Retry-After` (seconds or an HTTP date) is honored, plus jitter of up to one base step; one longer than `retry_max_delay_s` is not waited for, and the response is passed to the agent instead. A retry happens only while no byte of the upstream response has been relayed to the agent, so a stream that has started is never replayed (the keep-alive `message_start` and `ping` events below carry no upstream content). The retry resends the translated request that is already held in memory with the same headers and the route's current key, so there is no buffer to size and no body-size cap. The existing single resend after a `401` is separate and unchanged, and key resolution is untouched.
 - **Mid-stream death.** A stream that dies after its first byte is logged (`inference SSE translation failed`) and ended with an SSE `error` event instead of `message_stop`, so the CLI does not take the cut response for a complete one.
 - **Observability.** Each retry logs `inference upstream retrying` and each timeout logs `inference upstream timeout`, with `backend`, `status` and `agent` (and `attempt`, `delay_ms` or `kind`), never a request or response body and never a header value. Counters `crux.proxy.inference.retries` (attributes `route`, `status`) and `crux.proxy.inference.timeouts` (attributes `route`, `kind` of `connect`, `response_header` or `idle`) are exported through the OpenTelemetry meter.
+
+#### Oversized tool results: cap and spill
+
+On the inference backends the proxy *is* the harness: it builds the model call from the CLI's Anthropic request and forwards each `tool_result` block verbatim. One large output — a full test log, a big diff, a `gh api` dump — can push the turn past the model's context window, and the server then refuses it (the #19913 class). Claude Code and the other CLI backends manage their own context; only requests the proxy builds are touched ([#22342](https://github.com/hivecommons/hive/issues/22342)).
+
+Each `tool_result` is capped at `tool_result_max_bytes` (32 KiB by default), measured on the serialized (JSON-encoded) content string, escapes included. An oversized result keeps a head and a quarter-sized tail around a visible marker — `… N bytes elided …` — and, when the agent's workspace resolves, the full original body is written to `<workspace>/.hive/tool-results/<sha256>.txt` (mode `0600`, content-addressed so a resent result reuses one file). The compacted block ends with `[Full tool result saved to <path>]` so the agent can read or grep the complete output on demand. A named gateway may set its own `tool_result_max_bytes` to tune one backend; `0`, or no gateway override, uses the hive-wide value above.
+
+The workspace is the agent's own directory under the hive work dir (`<work dir>/<agent>`), which is where the manager launches it. A relative path, any `..` segment, or a name that is not a single path element is refused, and an agent whose workspace cannot be resolved gets truncation only — one `WARN` per agent (`tool result compaction: agent workspace unknown, truncating without spill`), not one per request. Requests that are not proxy-built (a CLI talking to its provider directly) are never modified.
 
 #### Streamed responses and the Claude CLI's idle timers
 

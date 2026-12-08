@@ -129,10 +129,16 @@ func breakdownContext(issue github.Issue) string {
 }
 
 func (s *Scheduler) formatIssueListWithPolicy(issues []github.Issue) (string, bool) {
-	return s.formatIssueListWithPolicyForAgent(issues, false)
+	return s.formatIssueListForAgent("", issues, false)
 }
 
-func (s *Scheduler) formatIssueListWithPolicyForAgent(issues []github.Issue, refsOnly bool) (string, bool) {
+// formatIssueListForAgent renders a lane's offered issues. agentName scopes
+// the dispatch-time work bundling (#22364): the scanner lane keeps every
+// issue as its own row because it files and decomposes work rather than
+// implementing it, while every implementing lane groups same-file children
+// of one root into a single work package. An empty agentName (the legacy
+// wrapper and direct tests) bundles.
+func (s *Scheduler) formatIssueListForAgent(agentName string, issues []github.Issue, refsOnly bool) (string, bool) {
 	notice := s.issueFilterNotice()
 	if len(issues) == 0 {
 		return notice + "(none)", false
@@ -140,27 +146,51 @@ func (s *Scheduler) formatIssueListWithPolicyForAgent(issues []github.Issue, ref
 	var b strings.Builder
 	b.WriteString(notice)
 	failClosed := false
+	// Dispatch-time consolidation (#22364): group same-file children of one
+	// root into ONE work package before anything else partitions the list, so
+	// a child blocked only by a bundle sibling is sequenced inside the
+	// package instead of being deferred behind it.
+	offered := issues
+	var bundles []WorkBundle
+	if s.cfg == nil || s.cfg.BaseAgentName(agentName) != "scanner" {
+		offered, bundles = s.bundleWorkPackages(issues)
+	}
 	// #9839: an issue with an open GitHub "blocked by" dependency is not
 	// ready work. It is kept out of the list an agent picks from, and named
 	// once at the end with its blockers so the deferral is visible and a
 	// reader can check it; when the blocker closes it is simply back.
-	ready, blocked := partitionBlockedIssues(issues)
-	if len(ready) == 0 && len(blocked) > 0 {
+	ready, blocked := partitionBlockedIssues(offered)
+	if len(ready) == 0 && len(blocked) > 0 && len(bundles) == 0 {
 		b.WriteString("(none ready)\n")
 	}
-	shown := fairShareByRepo(ready, s.issueCap(), func(issue github.Issue) string { return issue.Repo })
+	// A bundle is one offer anchored on its root, so it takes one cap slot
+	// and sits at the root's position in the priority order.
+	entries := bundleEntries(ready, bundles)
+	shown := fairShareByRepo(entries, s.issueCap(), func(e workEntry) string { return e.entryIssue().Repo })
 	if refsOnly {
-		for _, issue := range shown {
+		for _, e := range shown {
+			issue := e.entryIssue()
 			_, verdict := s.enforceIssueTextVerdict(issue.Title)
 			failClosed = failClosed || (s.ioscanFailClosed() && verdict.HasCriticalInjection())
 			_, labelsFailClosed := s.enforceLabelsWithPolicy(issue.Labels, issueSource(issue))
 			failClosed = failClosed || labelsFailClosed
+			if e.bundle != nil {
+				b.WriteString(fmt.Sprintf("  %s (+bundle %s)\n", issueDisplayRef(issue), bundleChildRefs(*e.bundle)))
+				continue
+			}
 			b.WriteString(fmt.Sprintf("  %s\n", issueDisplayRef(issue)))
 		}
 		return b.String(), failClosed
 	}
 	b.WriteString(issuePriorityNote)
-	for _, issue := range shown {
+	for _, e := range shown {
+		if e.bundle != nil {
+			rendered, bundleFailClosed := s.renderWorkBundle(*e.bundle)
+			failClosed = failClosed || bundleFailClosed
+			b.WriteString(rendered)
+			continue
+		}
+		issue := e.issue
 		// The issue title AND labels are untrusted external text about to be
 		// injected into an agent kick, and labels additionally drive classification
 		// routing (pkg/classify). Gate both through ioscan (F11): a blocked
@@ -308,6 +338,11 @@ type KickMessage struct {
 	Forge     string
 	Message   string
 	IssueRefs []string
+	// HeadSHA is the pull-request head the kick is about, when the plan knew
+	// one (review and fix kicks). Empty for issue-scoped and housekeeping
+	// kicks. The governor's no-progress ledger keys on it so a new head is
+	// never mistaken for the same stuck input (hivecommons/hive#22337).
+	HeadSHA string
 
 	supervisorFaults map[string]struct{}
 }

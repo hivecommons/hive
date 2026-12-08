@@ -320,7 +320,7 @@ func (s *Scheduler) substituteTemplate(template string, actionable *github.Actio
 		agentIssuesForList = filterByLane(issues, baseName)
 	}
 	agentIssuesForList, heldInflight := s.splitInflight(agentIssuesForList)
-	issueList, issueFailClosed := s.formatIssueListWithPolicyForAgent(agentIssuesForList, elideStuffed)
+	issueList, issueFailClosed := s.formatIssueListForAgent(baseName, agentIssuesForList, elideStuffed)
 	prList, prFailClosed := s.formatPRListWithPolicyForAgent(actionable, baseName, elideStuffed)
 	if issueFailClosed || prFailClosed {
 		s.warnBlockedKick(agentName, false)

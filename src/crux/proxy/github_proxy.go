@@ -87,6 +87,17 @@ type GitHubProxy struct {
 	caCert        tls.Certificate
 	caX509        *x509.Certificate
 	logger        *slog.Logger
+	// toolResultWorkspaceRoot is where per-agent workspaces live
+	// (<root>/<agent>). The inference translator spills oversized tool
+	// results into <workspace>/.hive/tool-results so the agent can read the
+	// full output on demand (hivecommons/hive#22342). Empty disables the
+	// spill and leaves truncation only. Installed once at boot with
+	// SetToolResultWorkspaceRoot, so no lock is needed on the read path.
+	toolResultWorkspaceRoot string
+	// toolResultWarned records agents already warned about a missing
+	// workspace, so the truncate-only fallback logs one line per agent
+	// rather than one per request.
+	toolResultWarned sync.Map
 	// proseFilterOff turns off the agent-write dash filter
 	// (outbound_prose.go). Zero means on, so every proxy, test literals
 	// included, filters unless the operator set HIVE_AGENT_PROSE_FILTER=false.

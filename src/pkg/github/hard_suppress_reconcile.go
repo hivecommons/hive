@@ -24,18 +24,17 @@ import (
 //     SHA-hold notice (<!-- hive:sha-hold -->) was posted with it — so a hold
 //     another subsystem applied through the same App on an operator's behalf
 //     is not mistaken for the SHA sweep's; and
-//   - the reason lapsed: a hive-authored pull request (the App bot or the
-//     configured AI author) in one of the configured repos cross-referencing
-//     the issue merged after the label was applied, or (for `blocked`) every native GitHub
-//     "blocked by" dependency of the issue is now closed (hivecommons/hive#12522
-//     — a child parked on an open blocker is unblocked by the blocker's own
-//     PR, which never mentions the child).
+//   - the reason lapsed: for `blocked` with named PR or issue blockers, every
+//     named blocker has settled. Otherwise, a SHA hold or a markerless block
+//     needs a cross-referencing hive-authored PR in a configured repo to have
+//     merged after the label was applied. A markerless block can also lift
+//     when every native GitHub "blocked by" dependency is closed (#12522).
 //
 // A label a human applied (or re-applied) is never touched. A merged PR by
-// anyone else never counts: a mention is not a fix, and a person's PR that
-// lists the issue in passing (projectbluefin/common#1367 linked ~65 issues
-// in an intake table) once lifted `blocked` from issues parked on outside
-// dependencies it had nothing to do with.
+// anyone else never counts on a cross-reference alone: a person's PR that
+// listed issues in passing (projectbluefin/common#1367 linked ~65 issues in
+// an intake table) once lifted `blocked` from issues parked on unrelated
+// outside dependencies.
 
 // DefaultHardSuppressReconcileLabels are the hard-suppress labels the
 // reconcile considers.
@@ -49,11 +48,11 @@ const hardSuppressReconcileMaxPages = 3
 
 // HardSuppressReconcileConfig scopes one reconcile pass.
 type HardSuppressReconcileConfig struct {
-	// Repos are the configured repositories; only a merged PR in one of them
-	// counts as the reason lapsing.
+	// Repos are the repositories to sweep and to accept cross-references from.
+	// A named blocker may live in a different repository.
 	Repos []string
 	// AIAuthor is the configured AI author (Config.EffectiveAIAuthor); a
-	// merged PR counts only when it or the App bot authored it.
+	// cross-reference counts only when it or the App bot authored the PR.
 	AIAuthor string
 	// Labels overrides DefaultHardSuppressReconcileLabels.
 	Labels []string
@@ -103,7 +102,7 @@ func (c *Client) ReconcileHiveHardSuppress(ctx context.Context, cfg HardSuppress
 				if issue == nil || issue.IsPullRequest() {
 					continue
 				}
-				c.reconcileHardSuppressIssue(ctx, owner, repo, issue.GetNumber(), label, scope, result)
+				c.reconcileHardSuppressIssue(ctx, owner, repo, issue, label, scope, result)
 			}
 		}
 	}
@@ -160,7 +159,8 @@ func (s hardSuppressPRScope) allows(repoFullName, author string) bool {
 		s.authors[strings.ToLower(strings.TrimSpace(author))]
 }
 
-func (c *Client) reconcileHardSuppressIssue(ctx context.Context, owner, repo string, number int, label string, scope hardSuppressPRScope, result *HardSuppressReconcileResult) {
+func (c *Client) reconcileHardSuppressIssue(ctx context.Context, owner, repo string, issue *gh.Issue, label string, scope hardSuppressPRScope, result *HardSuppressReconcileResult) {
+	number := issue.GetNumber()
 	byApp, labeledAt, err := c.latestLabelEventByApp(ctx, owner, repo, number, label)
 	if err != nil {
 		c.logger.Warn("hard-suppress reconcile: could not read label events", "repo", repo, "issue", number, "label", label, "error", err)
@@ -178,25 +178,11 @@ func (c *Client) reconcileHardSuppressIssue(ctx context.Context, owner, repo str
 			return
 		}
 	}
-	mergedPR, err := c.prMergedSinceForIssue(ctx, owner, repo, number, labeledAt.Time, scope)
+	reason, err := c.hardSuppressLiftReason(ctx, owner, repo, issue, label, labeledAt.Time, scope)
 	if err != nil {
-		c.logger.Warn("hard-suppress reconcile: could not read timeline", "repo", repo, "issue", number, "label", label, "error", err)
+		c.logger.Warn("hard-suppress reconcile: could not verify lift reason", "repo", repo, "issue", number, "label", label, "error", err)
 		result.Skipped++
 		return
-	}
-	reason := ""
-	if mergedPR != "" {
-		reason = mergedPR + " merged since"
-	} else if strings.EqualFold(label, blockedLabel) {
-		closed, err := c.blockersAllClosed(ctx, owner, repo, number)
-		if err != nil {
-			c.logger.Warn("hard-suppress reconcile: could not read \"blocked by\" dependencies", "repo", repo, "issue", number, "label", label, "error", err)
-			result.Skipped++
-			return
-		}
-		if len(closed) > 0 {
-			reason = "its \"blocked by\" dependencies (" + strings.Join(closed, ", ") + ") have all closed"
-		}
 	}
 	if reason == "" {
 		result.Skipped++
@@ -219,6 +205,64 @@ func (c *Client) reconcileHardSuppressIssue(ctx context.Context, owner, repo str
 // blockedLabel is the hard-suppress label a contributor relay applies on a
 // blocked verdict; it is the only one a "blocked by" dependency can explain.
 const blockedLabel = "blocked"
+
+func (c *Client) hardSuppressLiftReason(ctx context.Context, owner, repo string, issue *gh.Issue, label string, since time.Time, scope hardSuppressPRScope) (string, error) {
+	number := issue.GetNumber()
+	blocked := strings.EqualFold(label, blockedLabel)
+	if blocked {
+		t := blockedIssueTarget{repo: owner + "/" + repo, number: number}
+		scan, err := c.blockedSweepComments(ctx, t.repo, number, time.Time{})
+		if err != nil {
+			return "", err
+		}
+		refs, marked := scan.namedBlockers(issue.GetBody())
+		if marked {
+			if len(refs) == 0 { // Owner-action and artifact waits belong to the blocked sweep.
+				return "", nil
+			}
+			for _, ref := range refs {
+				_, holds, _, err := c.blockedOnRefState(ctx, t, ref)
+				if err != nil || holds {
+					return "", err
+				}
+			}
+			return "the wait on " + blockedOnRefList(refs) + " has ended", nil
+		}
+	}
+	mergedPR, err := c.prMergedSinceForIssue(ctx, owner, repo, number, since, scope)
+	if err != nil {
+		return "", err
+	}
+	if mergedPR != "" {
+		return mergedPR + " merged since", nil
+	}
+	if blocked {
+		closed, err := c.blockersAllClosed(ctx, owner, repo, number)
+		if err != nil {
+			return "", err
+		}
+		if len(closed) > 0 {
+			return "its \"blocked by\" dependencies (" + strings.Join(closed, ", ") + ") have all closed", nil
+		}
+	}
+	return "", nil
+}
+
+// namedBlockers returns the newest marker-bearing comment's blockers, or
+// those in the body if no comment names a wait. A non-forge marker still
+// counts as marked: a cross-reference cannot settle it.
+func (scan blockedSweepScan) namedBlockers(body string) ([]blockedOnRef, bool) {
+	switch {
+	case scan.owner || scan.artifact != "":
+		return nil, true
+	case len(scan.refs) > 0:
+		return scan.refs, true
+	case scan.ok:
+		return []blockedOnRef{{repo: scan.prRepo, number: scan.pr, issue: scan.issue}}, true
+	}
+	refs := parseBlockedOnRefs(body)
+	return refs, len(refs) > 0 || blockedOwnerMarkerRE.MatchString(body) || blockedArtifactMarkerRE.MatchString(body)
+}
 
 // blockersAllClosed returns the "owner/repo#N" refs of the issue's native
 // GitHub "blocked by" dependencies when there is at least one and none is

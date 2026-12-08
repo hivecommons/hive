@@ -16,7 +16,7 @@ func TestRefsOnlyIssueListRunsPolicyAndAudit(t *testing.T) {
 	s.SetClassifier(fake, ioscan.Thresholds{Warn: 0.5, Block: 0.8})
 	calls := collectClassifierAudit(s)
 
-	out, failClosed := s.formatIssueListWithPolicyForAgent([]github.Issue{{
+	out, failClosed := s.formatIssueListForAgent("scanner", []github.Issue{{
 		Repo: "test-org/console", Number: 7, Title: blockingTitle, Labels: []string{"kind/bug"},
 	}}, true)
 	if !failClosed {

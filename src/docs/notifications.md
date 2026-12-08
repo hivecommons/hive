@@ -664,6 +664,7 @@ without a class. Review submissions and review requests are always counted as
 | `main.(*repoForgeRouter).CreateIssueComment` | `attention` | passthrough wrapper; attributed to its caller |
 | `main.(*reviewForgeRouter).CreateIssueCommentBudgeted` | `status` | passthrough wrapper; attributed to its caller |
 | `main.claimEscalationLookup` | `attention` |  |
+| `main.kickNoProgressParker` | `attention` | one comment, with the `needs-human` label, when the same kick produces the same non-progressing outcome `governor.kick_no_progress.escalate_after` times in a row (#22337) |
 | `main.factCheckSweep.needsHuman` | `attention` | one note per PR when the analysis fact-check loop stops without a passing verdict (#19074) |
 | `main.liveTriageCommenter.CreateIssueComment` | `attention` | passthrough wrapper; attributed to its caller |
 | `main.noteHeldPRUpdateStopped` | `attention` |  |

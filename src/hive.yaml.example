@@ -212,7 +212,7 @@ project:
 #   # Non-exempt reporters' SHA-less bugs get this soft label, not `hold` (#12002).
 #   # Owners/maintainers, hive accounts, issues naming repo paths and waived issues are exempt (#18866).
 #   sha_hold_trusted_label: needs-sha
-#   # Lift hive-applied hold/blocked once a referencing PR merges (#12002).
+#   # Recheck hive-applied hold/blocked; a named blocker must settle before blocked lifts.
 #   lift_hive_hard_suppress: true
 #   hard_suppress_reconcile_interval: 30m
 #   # Comment once on new RFC/feature issues with the existing settings that
@@ -675,6 +675,17 @@ governor:
   # kick_limits:
   #   max_issues: 100
   #   max_prs: 50
+
+  # No-progress kick ledger (#22337). A model that answers the SAME prompt
+  # against the SAME head with the SAME non-progressing outcome (no-op or
+  # question) is re-kicked at the 30-minute backoff cap forever. After
+  # escalate_after identical outcomes in a row the agent's item is labelled
+  # needs-human with one comment, and an identical kick is withheld until the
+  # prompt or head changes. A new head, a new prompt or a progressing outcome
+  # resets the run. Default on; the ring is in memory and a restart forgets it.
+  # kick_no_progress:
+  #   enabled: true
+  #   escalate_after: 3
 
   # Agent self-healing watchdog (RFC #4665): k8s-style liveness/readiness
   # reconciliation. Observes the tmux pane (not the state echo), restarts dead
@@ -1616,6 +1627,10 @@ knowledge:
       - pattern
       - decision
     merge_strategy: precedence               # personal > project > org > community
+    # MMR diversification weight (0 < λ <= 1; 0 means the default 0.7).
+    # 1 ranks by relevance alone; lower values prefer a different source over
+    # a restatement. Near-duplicates always collapse before selection.
+    mmr_lambda: 0.7
 
 # Write-back containment — what the platform may say on GitHub unasked.
 # Applies to comments/labels/reviews on PRs and issues hive did not open and

@@ -442,6 +442,7 @@
     "acmm": {},
     "fleet_report": {},
     "claims": {},
+    "kick_no_progress": {},
     "question_autoclose": {},
     "review_gate": {}
   },
@@ -570,7 +571,8 @@
       "MaxFacts": 0,
       "Priority": null,
       "MergeStrategy": "",
-      "MaxBytes": 0
+      "MaxBytes": 0,
+      "MMRLambda": 0
     },
     "BeadSynthesizer": {
       "Enabled": null,

@@ -1209,13 +1209,21 @@ type Issue struct {
 	// issue and its body carries gfi.ClosesOnNextRunMarker: the repository's
 	// own workflow closes it after its next passing run
 	// (hivecommons/hive#21670). Once a merged fix claims it, the issue waits
-	// on that run (ClosesOnNextRunWaits).
+	// on that run (ClosesOnNextRunWaits); so it does once a maintainer
+	// decided to leave it for that run (WaitForRunDecidedAt).
 	ClosesOnNextRun bool `json:"closes_on_next_run,omitempty"`
 	// AuthorCommentedAt is when the issue's own author last commented,
 	// read only for a ClosesOnNextRun issue. A comment after the fix merged
 	// is the workflow saying the run failed again, so the issue is work
 	// again. Zero when there is none or it could not be read.
 	AuthorCommentedAt time.Time `json:"author_commented_at,omitzero"`
+	// WaitForRunDecidedAt is when the hive recorded a maintainer's
+	// `/hive wait-for-run` on a ClosesOnNextRun issue
+	// (ClosesOnNextRunWaitMarker, hivecommons/hive#22381): the issue waits on
+	// its workflow's next run with no merged fix (ClosesOnNextRunWaitDecided).
+	// Zero when there is no such decision, it could not be read, or a
+	// maintainer commented after it.
+	WaitForRunDecidedAt time.Time `json:"wait_for_run_decided_at,omitzero"`
 }
 
 // IssueDependency is the transport form of a source-aware work dependency.
@@ -1341,9 +1349,17 @@ type PullRequest struct {
 	// carries nothing the base does not already have (an adoption whose
 	// original landed another way, hivecommons/hive#15499). Only the
 	// single-PR GET carries these counts; false until EnrichCIStatus ran.
-	BaseDiffEmpty bool          `json:"base_diff_empty,omitempty"`
-	CIStatus      string        `json:"ci_status"`
-	CIActivity    *PRCIActivity `json:"ci_activity,omitempty"`
+	BaseDiffEmpty bool `json:"base_diff_empty,omitempty"`
+	// DiffAdditions, DiffDeletions and DiffChangedFiles are the PR's size as
+	// the single-PR GET reports it; DiffSizeKnown says they were read, so a
+	// zero is not mistaken for an empty diff. The model rankings bucket task
+	// difficulty from them (hivecommons/hive#22314).
+	DiffAdditions    int           `json:"diff_additions,omitempty"`
+	DiffDeletions    int           `json:"diff_deletions,omitempty"`
+	DiffChangedFiles int           `json:"diff_changed_files,omitempty"`
+	DiffSizeKnown    bool          `json:"diff_size_known,omitempty"`
+	CIStatus         string        `json:"ci_status"`
+	CIActivity       *PRCIActivity `json:"ci_activity,omitempty"`
 	// CIRealCheckRuns is the count of non-meta check runs observed on the head.
 	// CIRealCheckRunsKnown distinguishes an observed metadata-only head from
 	// older/test payloads that did not collect this evidence.
@@ -2500,9 +2516,9 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 		}
 
 		closesOnNextRun := gfi.ClosesOnNextRun(safeGetLogin(issue.GetUser()), issue.GetBody())
-		var authorCommentedAt time.Time
+		var authorCommentedAt, waitForRunDecidedAt time.Time
 		if closesOnNextRun {
-			authorCommentedAt = c.latestAuthorCommentAt(ctx, owner, repoName, issue, personCommentBudget)
+			authorCommentedAt, waitForRunDecidedAt = c.closesOnNextRunComments(ctx, owner, repoName, issue, personCommentBudget)
 		}
 
 		breakdown.Actionable++
@@ -2531,6 +2547,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			ReporterConfirmationGate: c.reporterConfirmationGateApplies(issue),
 			ClosesOnNextRun:          closesOnNextRun,
 			AuthorCommentedAt:        authorCommentedAt,
+			WaitForRunDecidedAt:      waitForRunDecidedAt,
 		})
 	}
 	dropMutualBlocks(actionable, c.logger)
@@ -3207,6 +3224,7 @@ func (c *Client) enrichPRCI(ctx context.Context, pr *PullRequest) map[string]boo
 		pr.MergeableState = full.GetMergeableState()
 		pr.MaintainerCanModify = full.GetMaintainerCanModify()
 		pr.BaseDiffEmpty = PRChangedFilesClaimsEmpty(full)
+		stampPRDiffSize(pr, full)
 		if base := full.GetBase().GetSHA(); base != "" {
 			pr.BaseSHA = base
 		}

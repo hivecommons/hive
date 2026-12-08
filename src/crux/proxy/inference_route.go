@@ -50,6 +50,13 @@ type InferenceRoute struct {
 	// default) omits the field so the gateway applies its own default
 	// (hivecommons/hive#21416).
 	ReasoningEffort string
+	// ToolResultMaxBytes caps one tool_result block on a request the proxy
+	// builds for this route, measured on the serialized content
+	// (hivecommons/hive#22342). 0 uses the hive-wide
+	// governor.inference_resilience.tool_result_max_bytes, then
+	// DefaultToolResultMaxBytes. Set from a named gateway's
+	// tool_result_max_bytes, so a backend can be tuned on its own.
+	ToolResultMaxBytes int
 }
 
 // DefaultInferencePreamble is injected at the top of the system prompt when

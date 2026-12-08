@@ -118,9 +118,15 @@ func TestLogKnowledgeInjection(t *testing.T) {
 // rendered section.
 func TestPrimeKnowledge_LogsOneLinePerKick(t *testing.T) {
 	dir := t.TempDir()
-	long := strings.Repeat("scheduler kick detail. ", 40)
+	// Distinct bodies: identical ones would now collapse into a single fact
+	// before the cap (#22340), and this test is about the cap's log line.
+	long := []string{
+		strings.Repeat("queue drains before the worker restarts safely. ", 40),
+		strings.Repeat("leases expire when heartbeats stop arriving. ", 40),
+		strings.Repeat("backoff jitter prevents stampeding workers. ", 40),
+	}
 	for i, name := range []string{"scheduler-a.md", "scheduler-b.md", "scheduler-c.md"} {
-		content := "---\ntitle: Scheduler kick fact " + string(rune('A'+i)) + "\ntype: pattern\nlayer: project\n---\n" + long
+		content := "---\ntitle: Scheduler kick fact " + string(rune('A'+i)) + "\ntype: pattern\nlayer: project\n---\n" + long[i]
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}

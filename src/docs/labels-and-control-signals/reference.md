@@ -385,7 +385,7 @@ With the marker (in the body, or in a comment the blocked sweep has read), the b
 
 **Release or override.** The blocked sweep after each stage-label sync removes it, with one `<!-- hive:unblocked -->` note (none when the review-backlog reconciler already noted the lift for the same PR; "waiting for a maintainer to admit it" on an issue `project.issue_filter` does not admit), once the tracked PR is merged or closed or the tracked issue (`issue=`) is closed (a blocker replaced by one that is still open moves the block there instead, see above), or once a recheck-after deadline passes (`deadline <t> passed; re-triaging`) unless the body also carries `<!-- hive:ops-tracking -->`. An ops-tracking issue on the hive's own project keeps `blocked` once its deadline passes and instead gets soak triage: the hub's `/api/hub/hives` (or, with no hub, the spoke's own `/api/version`) is probed for every `stable`-channel hive (fresh heartbeat, no restart loop, running the candidate `sha256:` digest or `v5 <short-sha>` named in the body), ONE `<!-- hive:recheck-evidence at=<RFC3339> -->` comment is posted, only the checklist lines that evidence proves are ticked, and `<!-- hive:recheck-done -->` is appended to the body so the sweep does not repeat ([#13311](https://github.com/hivecommons/hive/issues/13311)); a human may remove it at any time.
 
-The hard-suppress reconcile (#12002) can also lift a Hive-applied `blocked` after a referencing PR merges, but only when the newest label event was by the App bot; human-applied or re-applied labels are not lifted. It posts `<!-- hive:hard-suppress-lifted -->`.
+The hard-suppress reconcile (#12002) follows the newest `hive:blocked-on` comment, or the issue body if no comment has a marker. If it names PRs or issues, all of them must settle; a different PR merging does not lift `blocked`. Without a marker, a referencing Hive PR merging after the label was applied, or all native “blocked by” dependencies closing, can still lift it. The reconcile only lifts a label whose newest event is a `labeled` by the App bot, never a human-applied or re-applied label. It posts `<!-- hive:hard-suppress-lifted -->`.
 
 **Configuration and implementation.** Fixed label (`src/pkg/github/issue_blocked.go`, `src/pkg/github/pr_blocked_depends_on.go`, `src/pkg/github/blocked_successor.go`, `src/pkg/github/issue_recheck_soak.go`, `src/pkg/github/issue_stage_labels.go`, `src/pkg/github/issue_claim_gate.go`); contributor/dashboard controls: `hub.contribute_skip_labels`, dashboard bands (`src/pkg/config/hub_config.go:187-193`, `src/docs/dashboard.md:105-140`)
 
@@ -731,6 +731,8 @@ An issue is an umbrella when ANY of these holds: a label from `hub.contribute_um
 
 A repository workflow that opens an issue when a scheduled run fails, comments on it while the failure lasts and closes it itself once a later run passes writes `<!-- hive:closes-on-next-run -->` on a line of its own in the issue body ([#21670](https://github.com/hivecommons/hive/issues/21670)). Before a fix merges the issue is ordinary work, and a merged pull request that only references it (`Refs #N`, `Part of #N`) does not count as the fix. An unanswered release owner step is still reported ahead of the wait. Once a merged pull request claims it and the issue's author (the workflow) has not commented since the merge, it waits on the workflow's next run: it is not offered to agents or contributors, it is not put in **Yours to close**, **Check if finished** or the churn guard, and the hive never closes it (`CloseIssue` refuses it). The Overview card and the admin MCP `issues_by_band` rows place it under **Waiting on someone else → Waiting on another item** with the reason "Its workflow closes it after the next run passes." (`card_reason_code` `bucket:closes_on_next_run` from the agent queue's duplicate-PR guard, `verdict:closes_on_next_run` from the contributor queue). A comment from the issue's author after the merge (the workflow's "failed again") makes it work again.
 
+The owner can also leave such an issue for the workflow's next run with no fix merged, for example when the failing finding cannot be amended and only ages out of the workflow's window: a maintainer replies `/hive wait-for-run [why]` ([#22381](https://github.com/hivecommons/hive/issues/22381), see [Maintainer commands](../maintainer-commands.md)). Hive clears its park labels as for `/hive decision` and records the decision in a reply carrying `<!-- hive:waits-for-next-run -->`. While that reply is the newest word from a maintainer, the issue waits on the workflow's next run the same way, merged fix or not, and shows under **Waiting on another item** as "Its workflow closes it after the next run passes." A new comment from a maintainer (`OWNER`, `MEMBER` or `COLLABORATOR`) makes it work again; the workflow's own comments do not, since the owner chose to wait through them.
+
 The marker counts only outside fenced code blocks, indented code and inline code spans, and only when the issue's author is a bot or App account (a login ending in `[bot]`), so a person cannot use it to hide an issue.
 
 **Who applies it:** The repository's own workflow.
@@ -741,7 +743,7 @@ The marker counts only outside fenced code blocks, indented code and inline code
 
 **Release or override.** Remove the marker; an explicit human close still closes the issue.
 
-**Configuration and implementation.** Marker `src/pkg/gfi/closes_on_next_run.go`, author comment read `src/pkg/github/issue_person_comment.go`, agent queue `src/pkg/github/prclaims.go`, contributor queue `src/pkg/dashboard/contribute_admission.go`, card `src/pkg/dashboard/overview_card.go`
+**Configuration and implementation.** Marker `src/pkg/gfi/closes_on_next_run.go`, author comment and wait decision read `src/pkg/github/issue_person_comment.go`, `/hive wait-for-run` `src/pkg/github/issue_unpark_wait_for_run.go`, agent queue `src/pkg/github/prclaims.go`, contributor queue `src/pkg/dashboard/contribute_admission.go`, card `src/pkg/dashboard/overview_card.go`
 
 #### `hive-plan`, `hive-design`
 
@@ -979,7 +981,7 @@ Same exempt behavior as `do-not-merge`; wins over required-label admission. Defa
 
 **Release or override.** Remove the label from the item, or remove it from the list on **Settings → Labels → Exempt labels (deny-list)** / `governor.labels.exempt`.
 
-**Configuration and implementation.** `governor.labels.exempt` (`src/pkg/config/governor_config.go:351`, where `LabelsConfig` appears; `src/pkg/config/defaults.go:369-375`)
+**Configuration and implementation.** `governor.labels.exempt` (`src/pkg/config/governor_config.go:357`, where `LabelsConfig` appears; `src/pkg/config/defaults.go:369-375`)
 
 #### `hive:unauthorized`
 

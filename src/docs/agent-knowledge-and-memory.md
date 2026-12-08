@@ -38,11 +38,13 @@ memory.
  │ 3. Primer.PrimeScoped (pkg/knowledge/primer.go)                              │
  │      search every layer/store → merge by layer precedence →                  │
  │      FilterByLifecycle (approved only) → scope.Filter →                      │
- │      Fisher-Rao rerank → type priority → cap at max_facts (25) →             │
+ │      Fisher-Rao rerank → type priority → collapse near-duplicates →          │
+ │      MMR diversify → cap at max_facts (25) →                                 │
  │      expandWithGraph (never past the scope) → Context7 hints                 │
  │ 4. PrimedKnowledge.Render (primer_render.go): "# Relevant Knowledge",        │
  │    grouped by type, whole facts dropped past max_bytes (8192),               │
- │    "_… truncated: N facts / M bytes omitted (size cap)._" marker             │
+ │    "_… truncated: N facts / M bytes omitted (size cap); K near-duplicates    │
+ │    collapsed._" marker                                                       │
  └──────────────────────────────────────────────────────────────────────────────┘
                               │
    templates.go: skills section + AGENTS.md section + knowledge section
@@ -99,11 +101,27 @@ A missing dir, non-GitHub forge or absent client skips with a DEBUG line.
   `TOCScope.DraftAuthors`). Drafts by anyone else, and drafts with no author,
   are still excluded.
 
+**Diversity, not five restatements (the local primer only).** Bead-synth
+facts, retro lessons and reviewer rules restate each other, and a pure
+confidence ranking spends the budget on those restatements. Before the cap,
+the primer folds a fact whose title+body is at or above 0.85 TF cosine
+similarity to an already-kept, higher-ranked fact into that representative
+(`primerDuplicateSimilarity`), reporting the folded count as
+`K near-duplicates collapsed` on the omission marker. The survivors are then
+ordered by maximal marginal relevance: each next fact maximizes
+`λ·rank relevance − (1−λ)·max similarity to the facts already picked`, so a
+lower-ranked but dissimilar source beats a restated higher-ranked one
+(`mmrSelect` in `primer.go`). λ is `knowledge.primer.mmr_lambda`, default
+**0.7** (`DefaultPrimerMMRLambda`): 1 is pure relevance, lower values favor
+diversity. Selection is deterministic — ties break toward the earlier
+candidate in rank order. This path is local primer only; the remote wiki
+(BM25) ranking is unchanged.
+
 **Size caps** (all drop whole units, never clip, and leave a visible marker):
 
 | Block | Cap | Config |
 |---|---|---|
-| `# Relevant Knowledge` | 25 facts, 8192 bytes (floor 512) | `knowledge.primer.max_facts`, `knowledge.primer.max_bytes` |
+| `# Relevant Knowledge` | 25 facts, 8192 bytes (floor 512) | `knowledge.primer.max_facts`, `knowledge.primer.max_bytes`, `knowledge.primer.mmr_lambda` (diversity weight, default 0.7) |
 | Repo `AGENTS.md` | 32768 bytes (floor 2048, ceiling 262144), whole sections | `repos.<repo>.agents_md_max_bytes`, `project.agents_md_max_bytes`, env `HIVE_AGENTS_MD_MAX_BYTES` (`agentsmd.DefaultMaxInjectionBytes`) |
 | Declared skills | 8192 bytes, whole skills | `maxSkillsInjectionBytes` in `kick_priming.go` (fixed) |
 
