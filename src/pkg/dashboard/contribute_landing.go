@@ -3353,6 +3353,21 @@ function effectiveCoverageText(c){
   return 'Coverage — '+prs+' · '+runs+'.'+clamp;
 }
 function effectiveFixed(v){return (Number(v)||0).toFixed(1);}
+// effectiveSampledPct / effectiveSampledMinutes render a column that rests on
+// its own sample (#22347): a dash when nothing was measured, never 0%%.
+function effectiveSampledPct(v,n){return Number(n||0)>0?effectivePct(v):'—';}
+function effectiveSampledMinutes(m,n){
+  if(!(Number(n||0)>0))return '—';
+  m=Number(m||0);if(m<=0)return '&lt;1m';
+  if(m>=1440){var d=Math.floor(m/1440),h=Math.floor((m%%1440)/60);return h>0?d+'d '+h+'h':d+'d';}
+  if(m>=60){var hh=Math.floor(m/60),mm=Math.round(m%%60);return mm>0?hh+'h '+mm+'m':hh+'h';}
+  return Math.round(m)+'m';
+}
+function effectiveSampledValue(v,n){return Number(n||0)>0?Number(v||0):null;}
+function effectiveCloseReasons(x){
+  var r=x.closed_unmerged_reasons||{};
+  return Number(x.closed_unmerged||0)+' closed: '+Number(r.superseded||0)+' superseded · '+Number(r.duplicate||0)+' duplicate · '+Number(r.other||0)+' other';
+}
 function loadEffectiveModelsIfOpen(){
   if(effectiveModelsRequested||ccOpsSectionRead('effective-models-card'))return;
   loadEffectiveModels();
@@ -3395,6 +3410,11 @@ function renderEffectiveModels(data){
     {key:'setup_reliability',type:'percent',value:function(x){return Number(x&&x.runs||0)+Number(x&&x.setup_failed_runs||0)>0?Number(x.setup_reliability||0):0;}},
     {key:'unspecified_failed_runs',type:'number',value:function(x){return x.unspecified_failed_runs;}},
     {key:'nothing_to_ship_rate',type:'percent',value:function(x){return x.nothing_to_ship_rate;}},
+    {key:'first_push_ci_pass_rate',type:'percent',value:function(x){return effectiveSampledValue(x.first_push_ci_pass_rate,x.first_push_ci_samples);}},
+    {key:'maintainer_edit_rate',type:'percent',value:function(x){return effectiveSampledValue(x.maintainer_edit_rate,x.maintainer_edit_samples);}},
+    {key:'closed_unmerged_rate',type:'percent',value:function(x){return effectiveSampledValue(x.closed_unmerged_rate,Number(x.merged_prs||0)+Number(x.closed_unmerged||0));}},
+    {key:'median_claim_to_pr_minutes',type:'number',value:function(x){return effectiveSampledValue(x.median_claim_to_pr_minutes,x.claim_to_pr_samples);}},
+    {key:'median_pr_to_merge_minutes',type:'number',value:function(x){return effectiveSampledValue(x.median_pr_to_merge_minutes,x.pr_to_merge_samples);}},
     {key:'worst_prs',type:'text',value:function(x){return (x.most_reworked||[]).map(function(pr){return (pr.repo||'')+'#'+(pr.number||'');}).join(' ');}}
   ];
   function rows(list, empty, tiered){
@@ -3419,6 +3439,11 @@ function renderEffectiveModels(data){
       '<th aria-sort="'+sortable.ariaSort('setup_reliability')+'">'+sortable.header('setup_reliability','Setup reliability')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('unspecified_failed_runs')+'">'+sortable.header('unspecified_failed_runs','Unspecified')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('nothing_to_ship_rate')+'">'+sortable.header('nothing_to_ship_rate','Nothing to ship')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('first_push_ci_pass_rate')+'">'+sortable.header('first_push_ci_pass_rate','CI 1st push')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('maintainer_edit_rate')+'">'+sortable.header('maintainer_edit_rate','Maintainer edit')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('closed_unmerged_rate')+'">'+sortable.header('closed_unmerged_rate','Closed unmerged')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('median_claim_to_pr_minutes')+'">'+sortable.header('median_claim_to_pr_minutes','Claim→PR')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('median_pr_to_merge_minutes')+'">'+sortable.header('median_pr_to_merge_minutes','PR→merge')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('worst_prs')+'">'+sortable.header('worst_prs','Worst PRs')+'</th></tr></thead><tbody>'+
       sortable.rows.map(function(x){
         var worst=(x.most_reworked||[]).slice(0,3).map(function(pr){
@@ -3443,6 +3468,11 @@ function renderEffectiveModels(data){
           '<td>'+effectiveSetupPct(x)+'</td>'+
           '<td>'+Number(x.unspecified_failed_runs||0)+'</td>'+
           '<td>'+effectiveRateCI(x,'nothing_to_ship_rate',effectiveRunPct(x,x.nothing_to_ship_rate))+'</td>'+
+          '<td>'+effectiveSampledPct(x.first_push_ci_pass_rate,x.first_push_ci_samples)+'<div class="effective-sub">'+Number(x.first_push_ci_samples||0)+' measured</div></td>'+
+          '<td>'+effectiveSampledPct(x.maintainer_edit_rate,x.maintainer_edit_samples)+'<div class="effective-sub">'+Number(x.maintainer_edit_samples||0)+' measured</div></td>'+
+          '<td title="'+esc(effectiveCloseReasons(x))+'">'+effectiveSampledPct(x.closed_unmerged_rate,Number(x.merged_prs||0)+Number(x.closed_unmerged||0))+'<div class="effective-sub">'+Number(x.closed_unmerged||0)+' closed</div></td>'+
+          '<td>'+effectiveSampledMinutes(x.median_claim_to_pr_minutes,x.claim_to_pr_samples)+'<div class="effective-sub">'+Number(x.claim_to_pr_samples||0)+' runs</div></td>'+
+          '<td>'+effectiveSampledMinutes(x.median_pr_to_merge_minutes,x.pr_to_merge_samples)+'<div class="effective-sub">'+Number(x.pr_to_merge_samples||0)+' PRs</div></td>'+
           '<td class="effective-muted">'+(worst||'—')+'</td></tr>';
       }).join('')+'</tbody></table>';
   }
