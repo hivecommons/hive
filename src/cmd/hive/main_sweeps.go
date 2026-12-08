@@ -2003,6 +2003,9 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 		// A PR whose verdict asks a person takes the answer whatever its
 		// stage label says.
 		PRDecisionAsked: prDecisionAskedFunc(cfg, logger),
+		// An approval on a head the swarm rejected is recorded, but its
+		// reply names the verdict that still holds the PR.
+		PRVerdictBlocking: prVerdictBlockingFunc(cfg, logger),
 		PRAudit: func(event github.PullRequestDecisionEvent) {
 			if dashSrv == nil {
 				return

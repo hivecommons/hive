@@ -391,6 +391,34 @@ func prDecisionAskedFunc(cfg *config.Config, logger *slog.Logger) func(repo stri
 	}
 }
 
+// prVerdictBlockingFunc is the un-park sweep's PRVerdictBlocking: the newest
+// review verdict on repo#number at head, read from review-verdicts.json once
+// per sweep, and whether it asks for changes (stageengine.VerdictBlocks, the
+// rule that holds the PR in fixing). nil when no reviewer is configured.
+func prVerdictBlockingFunc(cfg *config.Config, logger *slog.Logger) func(repo string, number int, head string) (string, bool) {
+	if !contributorLaneReviewerConfigured(cfg) {
+		return nil
+	}
+	load := sync.OnceValues(func() (review.Artifact, error) {
+		artifact, err := review.LoadArtifact("")
+		if err != nil && !errors.Is(err, os.ErrNotExist) && logger != nil {
+			logger.Warn("issue un-park sweep: review-verdicts.json unreadable; a PR approval reply cannot name a blocking verdict this pass", "error", err)
+		}
+		return artifact, err
+	})
+	return func(repo string, number int, head string) (string, bool) {
+		artifact, err := load()
+		if err != nil || strings.TrimSpace(head) == "" {
+			return "", false
+		}
+		v := contributorLaneVerdictFromArtifact(artifact, repo, number, head, artifact.HasAggregateApproval(repo, number, head))
+		if !stageengine.VerdictBlocks(prstage.Detail{Verdict: v, VerdictKnown: true}) {
+			return "", false
+		}
+		return v.Verdict, true
+	}
+}
+
 // contributorNudgeFindingLimit caps the findings a contributor nudge lists
 // on a changes_requested; the rest are counted in one line. The reviewer
 // summaries it lists instead, when the verdict has no finding, share the cap.
