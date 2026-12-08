@@ -17,6 +17,8 @@
 package fixqueue
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"sort"
 	"strconv"
 	"strings"
@@ -162,6 +164,13 @@ type Options struct {
 	// task must run after resuming before it may be preempted again.
 	MinFocusWindow time.Duration
 	Now            func() time.Time
+	// Epoch is folded into every dispatch ID this scheduler hands out. A hub
+	// restart builds a new scheduler whose per-contributor sequence starts
+	// again at zero while a relay may still hold a fix it was handed before
+	// the restart; without the epoch the first new dispatch reuses that ID
+	// for a different PR (hivecommons/hive#22175). Empty means a fresh
+	// random epoch, so two schedulers never share an ID space.
+	Epoch string
 }
 
 // DefaultMinFocusWindow is contribute.min_focus_window's default.
@@ -203,7 +212,28 @@ func New(opts Options) *Scheduler {
 	if opts.MinFocusWindow <= 0 {
 		opts.MinFocusWindow = DefaultMinFocusWindow
 	}
+	if opts.Epoch = strings.TrimSpace(opts.Epoch); opts.Epoch == "" {
+		opts.Epoch = newEpoch(opts.Now)
+	}
 	return &Scheduler{opts: opts, by: map[string]*contributor{}}
+}
+
+// newEpoch returns a short random scheduler epoch. Should the system's
+// random source fail, the clock still separates one hub process from the
+// next.
+func newEpoch(now func() time.Time) string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	return strconv.FormatInt(now().UnixNano(), 36)
+}
+
+// Epoch is the scheduler's dispatch-ID epoch (see Options.Epoch).
+func (s *Scheduler) Epoch() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.opts.Epoch
 }
 
 // SetLogger installs the enqueue/dequeue hook.
@@ -458,7 +488,7 @@ func (s *Scheduler) pop(user string, c *contributor, mode Mode) *Dispatch {
 	}
 	c.queue = rest
 	c.seq++
-	d.id = "fix-" + norm(user) + "-" + strconv.Itoa(c.seq)
+	d.id = "fix-" + norm(user) + "-" + s.opts.Epoch + "-" + strconv.Itoa(c.seq)
 	if mode == ModePreempt {
 		c.preempted = true
 	}
