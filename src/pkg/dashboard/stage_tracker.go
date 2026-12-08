@@ -104,6 +104,11 @@ type StageTrackerResponse struct {
 	// SPA tell a close from a merge when a row vanishes between two polls
 	// and say so instead of staying silent (hivecommons/hive#15808).
 	RecentlyClosed []StageTrackerClosed `json:"recently_closed,omitempty"`
+	// People is the per-person clanker counts block keyed by lower-case
+	// login (stage_tracker_people.go): the Activity monitor's hover
+	// popover on a person and its group-by-contributor headers read it
+	// (hivecommons/hive#22383).
+	People map[string]StageTrackerPerson `json:"people,omitempty"`
 	// MergedHoldMS is dashboard.stage_tracker.merged_hold_s in
 	// milliseconds: how long the SPA may keep a vanished row at "Merging ·
 	// merge landed" while it waits for the merged fact.
@@ -398,6 +403,11 @@ type StageTrackerItem struct {
 	// from the author's contributor-hub registration ("registry").
 	AuthorKind       string `json:"author_kind,omitempty"`
 	AuthorKindSource string `json:"author_kind_source,omitempty"`
+	// attrAgent / attrBackend / attrModel are a PR's `— hive:` attribution
+	// trailer values (github.PullRequest.HiveAgent / HiveBackend /
+	// HiveModel). Server-side only: the People block carries the newest
+	// per person (stage_tracker_people.go).
+	attrAgent, attrBackend, attrModel string
 	// authorTrusted is the enumeration's github.Issue.AuthorTrusted for an
 	// issue row (false when unknown). Server-side only, not in the payload:
 	// it drops the needs-triage chip and the triage question on a trusted

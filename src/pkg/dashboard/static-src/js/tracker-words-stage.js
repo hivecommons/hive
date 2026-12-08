@@ -108,7 +108,7 @@
     const STAGE_TRACKER_REPO_CHIP_DEFAULT = 'multi';
     const STAGE_TRACKER_GROUP_KEY = 'hive.tracker.group';
     const STAGE_TRACKER_GROUP_COLLAPSED_KEY = 'hive.tracker.group.collapsed';
-    const STAGE_TRACKER_GROUPS = ['none', 'repo'];
+    const STAGE_TRACKER_GROUPS = ['none', 'repo', 'contributor'];
     const STAGE_TRACKER_GROUP_DEFAULT = 'none';
     const STAGE_TRACKER_GROUP_KEY_PREFIX = 'group:';
     // Palette slots --ham-repo-tint-0..N-1 in tokens.css.

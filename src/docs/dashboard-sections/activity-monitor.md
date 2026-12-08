@@ -228,9 +228,17 @@ By default the chip appears only when the list spans more than one repository; t
 
 #### Group
 
-The **Group** control next to **Sort** switches between **None** (one flat list, the default) and **Repo**. Grouped by repo, rows sit under a sticky header per repository showing the `owner/repo`, its row count, how many of those rows need attention, and a mini distribution of rows across the pipeline columns; the primary repo's group comes first, then groups by row count. The chosen **Sort** still orders rows within each group.
+The **Group** control next to **Sort** switches between **None** (one flat list, the default), **Repo** and **Contributor**. Grouped by repo, rows sit under a sticky header per repository showing the `owner/repo`, its row count, how many of those rows need attention, and a mini distribution of rows across the pipeline columns; the primary repo's group comes first, then groups by row count. The chosen **Sort** still orders rows within each group.
 
 A header's chevron collapses that group to its header alone; collapsed repos are remembered across reloads (`hive.tracker.group.collapsed`), as is the Group choice itself (`hive.tracker.group`), which is also available in the settings modal. Group headers are keyed by repo so a refresh keeps them in place while rows move, and a header leaves only after the last row in its group has played its exit animation.
+
+Grouped by **Contributor**, rows sit under one header per person: a PR's author, an issue's covering PR author, else the issue's claim holder, else whoever filed it. The header carries the person's `@login` and one muted chip with their row count, nothing else; the breakdown is the header's hover card.
+
+#### Per-person clanker counts
+
+Hovering a person's icon (a PR's author icon, or the holder icon on a *Claimed* chevron) shows their counts without adding anything to the row: `@login's clanker — backend · model (agent name)` and two lines, *This week* (the trailing seven days) and *All on record*, each with issues filed, PRs opened, PRs merged and claims. A person with no registered clanker (no contributor-hub registration and no clanker author or claim on their items) reads `@login — no registered clanker; their own counts`. The card is the icon's native tooltip, so it uses the existing tooltip styling and never shifts the layout; a person the payload has no entry for keeps the icon's previous hover text.
+
+The counts are the `people` block of `GET /api/stage-tracker`, keyed by lower-case login and built with the rest of the payload from what the spoke already holds, so they cost no GitHub call: open issues and PRs by author, live claims by claim holder (a PR's own author is not counted again as its claimant), merges from the durable merged ledger by PR author, and the backend, model and agent from the newest of the person's open PRs that carries a `— hive:` attribution trailer. *All on record* therefore means every open item and live claim plus the merged ledger's 90-day retention, not a person's whole GitHub history; merged PRs count toward *PRs opened* only there, since the ledger does not record when they were opened.
 
 #### Sounds
 
