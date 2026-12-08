@@ -372,6 +372,21 @@ type GitLabConfig struct {
 	// token_file, which must sit under an allowed secret dir. The token value
 	// is never persisted in config.
 	cruxconfig.ForgeTokens `yaml:",inline"`
+	// OAuthClientID is the client id of the GitLab OAuth application used for
+	// dashboard sign-in (hivecommons/hive#22087). Not a secret: GitLab shows
+	// it on the application page and it is only ever paired with the client
+	// secret, which is read from an env var. Empty (the default) turns the
+	// GitLab login provider off.
+	OAuthClientID string `yaml:"oauth_client_id,omitempty"`
+	// OAuthClientSecretEnv names the env var holding the GitLab OAuth
+	// application's client secret (default DefaultGitLabOAuthSecretEnv). The
+	// value is never persisted in config.
+	OAuthClientSecretEnv string `yaml:"oauth_client_secret_env,omitempty"`
+	// WebhookSecretEnv names the env var holding the shared secret GitLab
+	// sends back in the X-Gitlab-Token header on every webhook delivery
+	// (default DefaultGitLabWebhookSecretEnv). The value is never persisted
+	// in config.
+	WebhookSecretEnv string `yaml:"webhook_secret_env,omitempty"`
 }
 
 const (
@@ -379,6 +394,12 @@ const (
 	DefaultGitLabURL = "https://gitlab.com"
 	// DefaultGitLabTokenEnv is the default env var name for the GitLab token.
 	DefaultGitLabTokenEnv = "GITLAB_TOKEN"
+	// DefaultGitLabOAuthSecretEnv is the default env var name for the GitLab
+	// OAuth application's client secret.
+	DefaultGitLabOAuthSecretEnv = "GITLAB_OAUTH_CLIENT_SECRET" // #nosec G101 -- the env var name, not a credential.
+	// DefaultGitLabWebhookSecretEnv is the default env var name for the
+	// GitLab webhook secret.
+	DefaultGitLabWebhookSecretEnv = "GITLAB_WEBHOOK_SECRET" // #nosec G101 -- the env var name, not a credential.
 )
 
 // InstanceURL returns the configured GitLab instance root, defaulting to
@@ -393,6 +414,28 @@ func (g GitLabConfig) InstanceURL() string {
 // Credentials returns the GitLab block's token sources.
 func (g GitLabConfig) Credentials() cruxconfig.ForgeCredentials {
 	return cruxconfig.ForgeCredentials{DefaultEnv: DefaultGitLabTokenEnv, Tokens: g.ForgeTokens}
+}
+
+// OAuthClientSecret returns the GitLab OAuth application's client secret from
+// the env var OAuthClientSecretEnv names (default DefaultGitLabOAuthSecretEnv),
+// or "" when it is unset. The value never enters config or logs.
+func (g GitLabConfig) OAuthClientSecret() string {
+	name := strings.TrimSpace(g.OAuthClientSecretEnv)
+	if name == "" {
+		name = DefaultGitLabOAuthSecretEnv
+	}
+	return strings.TrimSpace(os.Getenv(name))
+}
+
+// WebhookSecret returns the GitLab webhook secret from the env var
+// WebhookSecretEnv names (default DefaultGitLabWebhookSecretEnv), or "" when
+// it is unset. The receiver fails closed on "" (hivecommons/hive#22087).
+func (g GitLabConfig) WebhookSecret() string {
+	name := strings.TrimSpace(g.WebhookSecretEnv)
+	if name == "" {
+		name = DefaultGitLabWebhookSecretEnv
+	}
+	return strings.TrimSpace(os.Getenv(name))
 }
 
 // GiteaConfig configures the Gitea/Forgejo forge (used when project.forge ==
@@ -413,11 +456,29 @@ type GiteaConfig struct {
 	// token_file, which must sit under an allowed secret dir. The token value
 	// is never persisted in config.
 	cruxconfig.ForgeTokens `yaml:",inline"`
+	// OAuthClientID is the client id of the Gitea OAuth application used for
+	// dashboard sign-in (hivecommons/hive#22087). Not a secret. Empty (the
+	// default) turns the Gitea login provider off.
+	OAuthClientID string `yaml:"oauth_client_id,omitempty"`
+	// OAuthClientSecretEnv names the env var holding the Gitea OAuth
+	// application's client secret (default DefaultGiteaOAuthSecretEnv). The
+	// value is never persisted in config.
+	OAuthClientSecretEnv string `yaml:"oauth_client_secret_env,omitempty"`
+	// WebhookSecretEnv names the env var holding the secret Gitea uses to
+	// HMAC-sign webhook deliveries (X-Gitea-Signature, default
+	// DefaultGiteaWebhookSecretEnv). The value is never persisted in config.
+	WebhookSecretEnv string `yaml:"webhook_secret_env,omitempty"`
 }
 
 const (
 	// DefaultGiteaTokenEnv is the default env var name for the Gitea token.
 	DefaultGiteaTokenEnv = "GITEA_TOKEN"
+	// DefaultGiteaOAuthSecretEnv is the default env var name for the Gitea
+	// OAuth application's client secret.
+	DefaultGiteaOAuthSecretEnv = "GITEA_OAUTH_CLIENT_SECRET" // #nosec G101 -- the env var name, not a credential.
+	// DefaultGiteaWebhookSecretEnv is the default env var name for the Gitea
+	// webhook secret.
+	DefaultGiteaWebhookSecretEnv = "GITEA_WEBHOOK_SECRET" // #nosec G101 -- the env var name, not a credential.
 )
 
 // InstanceURL returns the configured Gitea instance root. Unlike GitLab there is
@@ -431,6 +492,28 @@ func (g GiteaConfig) InstanceURL() string {
 // Credentials returns the Gitea block's token sources.
 func (g GiteaConfig) Credentials() cruxconfig.ForgeCredentials {
 	return cruxconfig.ForgeCredentials{DefaultEnv: DefaultGiteaTokenEnv, Tokens: g.ForgeTokens}
+}
+
+// OAuthClientSecret returns the Gitea OAuth application's client secret from
+// the env var OAuthClientSecretEnv names (default DefaultGiteaOAuthSecretEnv),
+// or "" when it is unset. The value never enters config or logs.
+func (g GiteaConfig) OAuthClientSecret() string {
+	name := strings.TrimSpace(g.OAuthClientSecretEnv)
+	if name == "" {
+		name = DefaultGiteaOAuthSecretEnv
+	}
+	return strings.TrimSpace(os.Getenv(name))
+}
+
+// WebhookSecret returns the Gitea webhook secret from the env var
+// WebhookSecretEnv names (default DefaultGiteaWebhookSecretEnv), or "" when
+// it is unset. The receiver fails closed on "" (hivecommons/hive#22087).
+func (g GiteaConfig) WebhookSecret() string {
+	name := strings.TrimSpace(g.WebhookSecretEnv)
+	if name == "" {
+		name = DefaultGiteaWebhookSecretEnv
+	}
+	return strings.TrimSpace(os.Getenv(name))
 }
 
 // ForgejoConfig configures the Forgejo forge (used when project.forge ==
