@@ -154,6 +154,7 @@ func (s *Scheduler) bundleWorkPackagesLeased(issues []github.Issue, lease *bundl
 	}
 
 	bundled := make(map[string]bool, len(issues))
+	renewed := make(map[string]bool, len(held))
 	for _, key := range familyOrder {
 		children := families[key]
 		h, mine := held[key]
@@ -239,7 +240,11 @@ func (s *Scheduler) bundleWorkPackagesLeased(issues []github.Issue, lease *bundl
 		}
 		if lease != nil && len(recorded) > 0 {
 			s.bundleLedger.record(lease.holder, root, recorded, pr, lease.now)
+			renewed[key] = true
 		}
+	}
+	if lease != nil {
+		s.renewIdleHeldBundles(lease, held, issues, byKey, renewed)
 	}
 	singles = make([]github.Issue, 0, len(issues))
 	for _, issue := range issues {
@@ -249,6 +254,34 @@ func (s *Scheduler) bundleWorkPackagesLeased(issues []github.Issue, lease *bundl
 		singles = append(singles, issue)
 	}
 	return singles, bundles
+}
+
+// renewIdleHeldBundles renews the holder's held bundles that the grouping
+// pass did not record: a kick whose list carries the root but none of its
+// children (they are in flight under the bundle PR), or neither. Every kick
+// to the holder renews its lease, and the renewal is where the bundle PR is
+// first seen, so a later close of that PR ends the bundle and its later
+// children start a fresh batch instead of amending a merged PR.
+func (s *Scheduler) renewIdleHeldBundles(lease *bundleLease, held map[string]heldBundle, issues []github.Issue, byKey map[string]int, renewed map[string]bool) {
+	keys := make([]string, 0, len(held))
+	for key, h := range held {
+		if h.Holder == lease.holder && !renewed[key] {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		h := held[key]
+		root := h.Root
+		if i, offered := byKey[key]; offered {
+			root = issues[i]
+		}
+		pr := findBundlePR(lease.prs, root, heldMembers(h))
+		if pr == "" {
+			pr = h.PR
+		}
+		s.bundleLedger.record(lease.holder, root, nil, pr, lease.now)
+	}
 }
 
 // heldMembers lists a held bundle's delivered children in key order.
