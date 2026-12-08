@@ -535,6 +535,9 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .policy-val{color:var(--text);text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-word}
 .ops-empty{padding:var(--sp-9) var(--sp-7);text-align:center;color:var(--text-muted);font-size:.85rem}
 .effective-controls{display:flex;gap:var(--sp-3);flex-wrap:wrap;padding:var(--sp-5) var(--sp-7);border-bottom:1px solid var(--line-subtle)}
+.effective-sample-label{display:inline-flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-sm);color:var(--muted)}
+.effective-sample-custom{width:6em}
+.effective-sample-note{padding:var(--sp-3) var(--sp-7);margin:var(--sp-0)}
 .effective-chip{background:var(--surface-0);border:1px solid var(--line-strong);color:var(--text-muted);font-size:.72rem;padding:4px 10px;border-radius:var(--r-pill);cursor:pointer;font-family:inherit}
 .effective-chip.active{background:var(--cc-accent-fg);border-color:var(--cc-accent-fg);color:var(--surface-0)}
 .effective-table{width:100%%;border-collapse:collapse;font-size:.76rem}
@@ -2405,6 +2408,16 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="contributor">Contributor relays</button>
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-filter="hive">Hive agents</button>
 </div>
+<div class="effective-controls" role="group" aria-label="Minimum sample and grouping">
+  <label class="effective-sample-label">Min sample <select class="hv-btn btn-secondary btn-sm" id="effective-min-sample" aria-label="Minimum sample"><option value="5">5</option><option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="custom">custom&hellip;</option></select></label>
+  <input type="number" class="hv-btn btn-secondary btn-sm effective-sample-custom" id="effective-min-sample-custom" min="1" max="1000" step="1" aria-label="Custom minimum sample" hidden>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-basis="merged_prs" title="Count the minimum sample in merged PRs">merged PRs</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-basis="runs" title="Count the minimum sample in recorded runs">runs</button>
+  <span class="ops-filters__sep" aria-hidden="true"></span>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-group="model" title="One row per model: every effort and run configuration rolled up">Collapse</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-group="model_effort_config" title="One row per model, reasoning effort and run configuration">Split</button>
+</div>
+<div class="ops-note effective-sample-note" id="effective-models-sample-note" role="status" hidden></div>
 <div id="effective-models-ranked"><div class="ops-empty">Loading effective models&hellip;</div></div>
 <p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, not solo. <span id="effective-models-coverage"></span></p>
 </div>
@@ -3203,7 +3216,76 @@ document.addEventListener('click',function(e){
 var effectiveModelsWindow='7d';
 var effectiveModelsFilter='all';
 var effectiveModelsLastData=null;
+var effectiveModelsLoadSeq=0;
 var effectiveModelsRequested=false;
+// Minimum sample and grouping (#22320): the same controls, with the same
+// semantics, as Governor -> PRs by model (static-src/js/governor-pr-models-sample.js).
+// Kept in the page URL under the API's own names (?min_sample=,
+// ?sample_basis=runs|merged_prs, ?group_by=, #22317/#22318) so a reload keeps
+// them; nothing set means the server's saved default.
+var EFF_SAMPLE_PRESETS=[5,25,50,100,200],EFF_SAMPLE_MAX=1000;
+var effectiveModelsSample=effSampleFromURL();
+var effectiveModelsSampleCustom=effectiveModelsSample.min>0&&EFF_SAMPLE_PRESETS.indexOf(effectiveModelsSample.min)<0;
+function effSampleFromURL(){
+  var q;try{q=new URLSearchParams(location.search);}catch(e){q=new URLSearchParams('');}
+  var n=parseInt(q.get('min_sample')||'',10),b=q.get('sample_basis');
+  return{min:(n>=1&&n<=EFF_SAMPLE_MAX)?n:0,basis:(b==='runs'||b==='merged_prs')?b:'',group:q.get('group_by')==='model_effort_config'?'model_effort_config':'model'};
+}
+function effSampleToURL(){
+  try{
+    var u=new URL(location.href),s=effectiveModelsSample;
+    if(s.min)u.searchParams.set('min_sample',String(s.min));else u.searchParams.delete('min_sample');
+    if(s.basis)u.searchParams.set('sample_basis',s.basis);else u.searchParams.delete('sample_basis');
+    if(s.group!=='model')u.searchParams.set('group_by',s.group);else u.searchParams.delete('group_by');
+    history.replaceState(history.state,'',u.toString());
+  }catch(e){}
+}
+function effSampleQuery(){var s=effectiveModelsSample;return (s.min?'&min_sample='+s.min:'')+(s.basis?'&sample_basis='+s.basis:'')+(s.group!=='model'?'&group_by='+s.group:'');}
+function effSampleBasisLabel(b){return b==='runs'?'runs':'merged PRs';}
+// effSampleApplied is the threshold and basis the server applied; older
+// servers only report min_merged_prs.
+function effSampleApplied(data){
+  var basis=data&&data.sample_basis==='runs'?'runs':'merged_prs';
+  var min=Number(data&&data.min_sample||0)||(basis==='runs'?effectiveModelsSample.min:Number(data&&data.min_merged_prs||0))||5;
+  return{min:min,basis:basis};
+}
+function effSampleSet(next){
+  for(var k in next)effectiveModelsSample[k]=next[k];
+  effSampleToURL();effSampleSyncControls(effectiveModelsLastData);loadEffectiveModels();
+}
+function effSampleSyncControls(data){
+  var s=effectiveModelsSample,shown=s.min||effSampleApplied(data||{}).min;
+  var custom=effectiveModelsSampleCustom||EFF_SAMPLE_PRESETS.indexOf(shown)<0;
+  var sel=document.getElementById('effective-min-sample'),inp=document.getElementById('effective-min-sample-custom');
+  if(sel)sel.value=custom?'custom':String(shown);
+  if(inp){inp.hidden=!custom;if(document.activeElement!==inp)inp.value=String(shown);}
+  var basis=s.basis||(data&&data.sample_fallback?'runs':(data&&data.sample_basis==='runs'?'runs':'merged_prs'));
+  document.querySelectorAll('[data-eff-basis]').forEach(function(b){var on=b.getAttribute('data-eff-basis')===basis;b.classList.toggle('active',on);b.setAttribute('aria-pressed',on?'true':'false');});
+  document.querySelectorAll('[data-eff-group]').forEach(function(b){var on=b.getAttribute('data-eff-group')===s.group;b.classList.toggle('active',on);b.setAttribute('aria-pressed',on?'true':'false');});
+}
+// effSampleNote says when the runs basis fell back to merged PRs, so zero
+// runs never reads as zero effectiveness, and how many rows the threshold kept
+// out of the rank, with a way to the Not enough data yet section.
+function effSampleNote(data){
+  var el=document.getElementById('effective-models-sample-note');if(!el)return;
+  var html='';
+  if(data&&data.sample_fallback)html+='No runs are recorded for this view (hive agents never record contributor runs), so the minimum counts merged PRs instead. No runs means unmeasured, not ineffective. ';
+  var hidden=Number(data&&data.hidden_rows||0);
+  if(hidden>0){var a=effSampleApplied(data);html+=hidden+' combination'+(hidden===1?'':'s')+' hidden below '+a.min+' '+esc(effSampleBasisLabel(a.basis))+' &middot; <a href="#effective-models-insufficient" class="effective-link" data-eff-show-insufficient>show them</a>';}
+  el.innerHTML=html;el.hidden=!html;
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){effSampleSyncControls(null);});else effSampleSyncControls(null);
+document.addEventListener('change',function(e){
+  var t=e.target;if(!t)return;
+  if(t.id==='effective-min-sample'){
+    if(t.value==='custom'){effectiveModelsSampleCustom=true;effSampleSyncControls(effectiveModelsLastData);var inp=document.getElementById('effective-min-sample-custom');if(inp)inp.focus();return;}
+    var n=parseInt(t.value,10);effectiveModelsSampleCustom=false;effSampleSet({min:(n>=1&&n<=EFF_SAMPLE_MAX)?n:0});return;
+  }
+  if(t.id==='effective-min-sample-custom'){
+    var v=Math.round(Number(t.value));
+    if(v>=1&&v<=EFF_SAMPLE_MAX){effectiveModelsSampleCustom=true;effSampleSet({min:v});}else effSampleSyncControls(effectiveModelsLastData);
+  }
+});
 function effectivePct(v){return ((Number(v)||0)*100).toFixed(0)+'%%';}
 function effectiveRunPct(x,v){return Number(x&&x.runs||0)>0?effectivePct(v):'—';}
 // effectiveRateCI shows a rate's sample size and compact Wilson 95%% interval
@@ -3232,8 +3314,10 @@ function loadEffectiveModels(){
   effectiveModelsRequested=true;
   var mount=document.getElementById('effective-models-ranked');if(!mount)return;
   mount.innerHTML='<div class="ops-empty">Loading effective models&hellip;</div>';
-  var url='/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&filter='+encodeURIComponent(effectiveModelsFilter);
-  fetch(url).then(function(r){return r.json();}).then(function(d){renderEffectiveModels(d||{});}).catch(function(){
+  var url='/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&filter='+encodeURIComponent(effectiveModelsFilter)+effSampleQuery();
+  effectiveModelsLoadSeq=(effectiveModelsLoadSeq||0)+1;var seq=effectiveModelsLoadSeq;
+  fetch(url).then(function(r){return r.json();}).then(function(d){if(seq!==effectiveModelsLoadSeq)return;renderEffectiveModels(d||{});}).catch(function(){
+    if(seq!==effectiveModelsLoadSeq)return;
     mount.innerHTML='<div class="ops-empty">Could not load effective models.</div>';
   });
 }
@@ -3242,7 +3326,9 @@ function renderEffectiveModels(data){
   effectiveModelsLastData=data||{};
   var ranked=data.ranked||[], insufficient=data.insufficient||[];
   var count=document.getElementById('effective-models-count');
-  if(count)count.textContent=ranked.length+' ranked · min '+(data.min_merged_prs||5)+' merged PRs'+(data.min_runs?' and '+data.min_runs+' runs':'');
+  var applied=effSampleApplied(data);
+  if(count)count.textContent=ranked.length+' ranked · min '+applied.min+' '+effSampleBasisLabel(applied.basis)+(applied.basis!=='runs'&&data.min_runs?' and '+data.min_runs+' runs':'')+(data.sample_fallback?' (no runs recorded)':'');
+  effSampleSyncControls(data);effSampleNote(data);
   var cov=document.getElementById('effective-models-coverage');
   if(cov)cov.textContent=effectiveCoverageText(data.coverage);
   var effColumns=[
@@ -3276,7 +3362,8 @@ function renderEffectiveModels(data){
           var label=(pr.repo||'')+'#'+(pr.number||'');
           return pr.url?'<a class="effective-link" href="'+esc(pr.url)+'" target="_blank" rel="noopener">'+esc(label)+'</a>':esc(label);
         }).join('<br>');
-        return '<tr><td><div class="effective-model">'+esc(x.model||'unknown')+'</div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+'</div></td>'+
+        var splitLabel=x.configuration?(' · '+esc(x.configuration)):(x.effort?(' · effort '+esc(x.effort)):'');
+        return '<tr><td><div class="effective-model">'+esc(x.model||'unknown')+'</div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+'</div></td>'+
           '<td>'+Number(x.merged_prs||0)+'<div class="effective-sub">'+Number(x.prs||0)+' PRs</div></td>'+
           '<td>'+effectiveRateCI(x,'first_pass_merge_rate',effectivePct(x.first_pass_merge_rate))+'</td>'+
           '<td>'+effectiveFixed(x.avg_review_rounds)+'</td>'+
@@ -3289,9 +3376,10 @@ function renderEffectiveModels(data){
       }).join('')+'</tbody></table>';
   }
   var cfg=data.configurations||{};
+  var split=effectiveModelsSample.group==='model_effort_config';
   mount.innerHTML='<div class="effective-section-title">By run configuration</div>'+effectiveConfigRows((cfg.ranked||[]).concat(cfg.insufficient||[]))+
-    '<div class="effective-section-title">Ranked (model-only rollup: mixes solo, prewalk and advisor runs)</div>'+rows(ranked,'No models meet the sample threshold yet.')+
-    '<div class="effective-section-title">Not enough data yet (model-only rollup)</div>'+rows(insufficient,'Every model in this view meets the sample threshold.');
+    (split?'<div class="effective-section-title">Ranked (split by model, effort and run configuration)</div>':'<div class="effective-section-title">Ranked (model-only rollup: mixes solo, prewalk and advisor runs)</div>')+rows(ranked,'No models meet the sample threshold yet.')+
+    '<div class="effective-section-title" id="effective-models-insufficient" tabindex="-1">Not enough data yet ('+(split?'split by model, effort and run configuration':'model-only rollup')+')</div>'+rows(insufficient,'Every model in this view meets the sample threshold.');
 }
 // effectiveConfigRows lists run configurations (#21933): one row per
 // executor + prewalk + advisor configuration, read from its configuration
@@ -3314,6 +3402,12 @@ function effectiveConfigRows(list){
 document.addEventListener('click',function(e){
   var win=e.target&&e.target.closest&&e.target.closest('[data-eff-window]');
   if(win){effectiveModelsWindow=win.getAttribute('data-eff-window')||'7d';document.querySelectorAll('[data-eff-window]').forEach(function(b){b.classList.toggle('active',b===win);});loadEffectiveModels();return;}
+  var basis=e.target&&e.target.closest&&e.target.closest('[data-eff-basis]');
+  if(basis){effSampleSet({basis:basis.getAttribute('data-eff-basis')==='runs'?'runs':'merged_prs'});return;}
+  var group=e.target&&e.target.closest&&e.target.closest('[data-eff-group]');
+  if(group){effSampleSet({group:group.getAttribute('data-eff-group')==='model_effort_config'?'model_effort_config':'model'});return;}
+  var show=e.target&&e.target.closest&&e.target.closest('[data-eff-show-insufficient]');
+  if(show){e.preventDefault();var sec=document.getElementById('effective-models-insufficient');if(sec){sec.scrollIntoView({block:'start'});sec.focus({preventScroll:true});}return;}
   var filter=e.target&&e.target.closest&&e.target.closest('[data-eff-filter]');
   if(filter){effectiveModelsFilter=filter.getAttribute('data-eff-filter')||'all';document.querySelectorAll('[data-eff-filter]').forEach(function(b){b.classList.toggle('active',b===filter);});loadEffectiveModels();}
 });

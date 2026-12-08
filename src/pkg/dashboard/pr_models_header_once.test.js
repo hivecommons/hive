@@ -48,6 +48,8 @@ const src = [
   pick(/function governorPRModelPRListHtml\(model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRListHtml'),
   'let govPRModelReworkSort = { key: "", dir: "desc" };',
   pick(/const GOV_PR_REWORK_COLUMNS = \[[\s\S]*?(?=\n    function renderGovernorPRModelsTile\()/, 'rework table'),
+  // Minimum sample and grouping (#22320).
+  pick(/    \/\/ PRs by model: minimum sample and grouping \(#22320\)[\s\S]*?function governorPRModelsSampleNoteHtml\(data\) \{[\s\S]*?\n    \}\n/, 'minimum sample controls'),
   pick(/function renderGovernorPRModelsTile\(\) \{[\s\S]*?\n    \}\n\n    function renderGovernor\(/, 'renderGovernorPRModelsTile').replace(/\n\n    function renderGovernor\($/, ''),
 ].join('\n');
 const lifted = new Function(src + '; return { render: data => { govPRModelsData = data; return renderGovernorPRModelsTile(); }, rows: governorPRModelRows, columns: GOV_PR_MODEL_COLUMNS, split: on => { govPRModelsSplitEffort = on; } };')();
@@ -168,4 +170,24 @@ test('split by effort renders one ranked row per (model, effort) with its own nu
     lifted.split(false);
   }
   assert.strictEqual(lifted.rows(split).length, 1, 'split off: one row per model');
+});
+
+// Minimum sample and grouping (#22320): the controls render in the tile, the
+// runs-basis fallback is spelled out, and the hidden-row count names the
+// threshold and basis the server applied.
+test('minimum sample controls, fallback note and hidden-row count', () => {
+  const out = lifted.render({ ...data, min_sample: 50, sample_basis: 'merged_prs', sample_fallback: true, hidden_rows: 4 });
+  assert.ok(out.includes('data-change-action="setGovernorPRModelsMinSample"'), 'minimum sample selector rendered');
+  for (const n of [5, 25, 50, 100, 200]) assert.ok(out.includes(`<option value="${n}"`), `preset ${n} offered`);
+  assert.ok(out.includes('<option value="custom"'), 'custom value offered');
+  assert.ok(out.includes('<option value="50" selected>'), 'server-applied threshold is the selected preset');
+  assert.ok(out.includes('data-action="setGovernorPRModelsSampleBasis" data-arg0="runs"'), 'runs basis toggle rendered');
+  assert.ok(out.includes('data-action="setGovernorPRModelsGroupBy" data-arg0="model_effort_config"'), 'split toggle rendered');
+  assert.ok(out.includes('No runs means unmeasured, not ineffective.'), 'fallback to merged PRs is spelled out');
+  assert.ok(out.includes('4 combinations hidden below 50 merged PRs'), 'hidden-row count names the applied threshold');
+  assert.ok(out.includes('rank requires 50 merged'), 'subtitle uses the applied threshold');
+
+  const plain = lifted.render(data);
+  assert.ok(!plain.includes('gov-pr-models-sample-note'), 'no note without a fallback or hidden rows');
+  assert.ok(plain.includes('<option value="5" selected>'), 'older servers: the selector shows min_merged_prs');
 });

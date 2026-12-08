@@ -677,21 +677,25 @@
     async function loadGovernorPRModels(force, windowName = govPRModelsWindow) {
       const requestedWindow = normalizeGovernorPRModelsWindowName(windowName);
       if (govPRModelsLoading) return;
-      if (!force && govPRModelsData && govPRModelsData.window === requestedWindow) return;
+      // The minimum-sample / grouping selection (#22320) is part of the request.
+      const sampleQuery = governorPRModelsSampleQuery();
+      if (!force && govPRModelsData && govPRModelsData.window === requestedWindow && govPRModelsData._sampleQuery === sampleQuery) return;
       govPRModelsWindow = requestedWindow;
       govPRModelsLoading = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}`);
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${sampleQuery}`);
         if (res.ok) {
           const data = await res.json();
-          govPRModelsData = { ...data, window: data?.window || requestedWindow };
+          govPRModelsData = { ...data, window: data?.window || requestedWindow, _sampleQuery: sampleQuery };
         }
       } catch (_) {
-        govPRModelsData = { window: requestedWindow, total: 0, buckets: [] };
+        govPRModelsData = { window: requestedWindow, total: 0, buckets: [], _sampleQuery: sampleQuery };
       } finally {
         govPRModelsLoading = false;
         renderGovernorFromLastStatus();
       }
+      // A control changed while this request was in flight: fetch again for it.
+      if (governorPRModelsSampleQuery() !== sampleQuery || govPRModelsWindow !== requestedWindow) loadGovernorPRModels(true, govPRModelsWindow);
     }
 
     async function loadReviewerAccuracy(force) {
@@ -958,7 +962,9 @@
       const topModel = topRow && ((topRow.model || 'unknown') + (topRow.effort ? ` · ${topRow.effort}` : ''));
       const collapsedSummary = topModel ? `#1 ${escapeHtml(topModel)} · ${modelCount} model${modelCount === 1 ? '' : 's'}` : `${modelCount} model${modelCount === 1 ? '' : 's'}`;
       const minRuns = data?.min_runs || 0;
-      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
+      const applied = governorPRModelsAppliedSample(data);
+      const rankRule = data?.sample_basis === 'runs' ? `${applied.min} runs` : `${data?.min_sample || minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
+      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}`;
       // Emit the saved collapse state in the markup itself. renderGovernor
       // replays sparklines (a layout read) before applySectionCollapse runs on
       // this subsection, so a body emitted expanded and collapsed afterwards
@@ -1061,6 +1067,8 @@
           <span class="gov-pr-models-toggle" data-stop="1">${buttons}${sortButtons}</span>
         </div>
         <div class="section-body${collapsedCls}" id="governor-pr-models-section-body"><div class="gov-pr-models">
+          ${governorPRModelsSampleControlsHtml(data)}
+          ${governorPRModelsSampleNoteHtml(data)}
           ${coverageNote}
           ${hiveCostNote}
           ${header}
