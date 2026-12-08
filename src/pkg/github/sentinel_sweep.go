@@ -80,6 +80,8 @@ type SentinelSweepOptions struct {
 	// strict no-op. PRs the sentinel skips (unchanged heads, exempt authors)
 	// are not observed.
 	PatchObserver func(SentinelPatchObservation)
+	// AutoRefine is sentinel.auto_refine (#22248); the zero value is off.
+	AutoRefine config.SentinelAutoRefine
 }
 
 // SentinelPatchObservation is what PatchObserver sees: the pushed head's
@@ -255,6 +257,10 @@ type SentinelSweepEvent struct {
 	Released       bool
 	ReleasedBy     string
 	ReleaseRecords []SentinelReleaseRecord
+	// AutoRefined lists the (path, shape) pairs opt-in auto-refinement
+	// (sentinel.auto_refine, #22248) refined because of this release, each
+	// journaled with its supporting releases. Empty unless enabled.
+	AutoRefined []SentinelAutoRefinement
 }
 
 // Rules lists the triggered rule names.
@@ -751,7 +757,7 @@ func (c *Client) trySentinelPR(ctx context.Context, displayRepo, owner, repo str
 	if opts.PatchObserver != nil {
 		c.observeSentinelPatch(ctx, owner, repo, pr, files, opts.PatchObserver)
 	}
-	findings := sentinel.Evaluate(sentinel.PR{Author: author, Title: pr.GetTitle(), Files: files}, opts.Evaluator)
+	findings := sentinel.Evaluate(sentinel.PR{Author: author, Title: pr.GetTitle(), Files: files}, c.sentinelEvaluator(opts))
 	if len(findings) == 0 {
 		if hasAlertLabel {
 			// A trusted author's PR still wearing a label the hive added
@@ -841,6 +847,7 @@ func (c *Client) trySentinelPR(ctx context.Context, displayRepo, owner, repo str
 		return SentinelSweepEvent{
 			Number: number, Author: author, Title: pr.GetTitle(), HeadSHA: head,
 			Released: true, ReleasedBy: releaser, ReleaseRecords: records,
+			AutoRefined: c.sentinelAutoRefineAfterRelease(records, opts),
 		}, true, nil
 	}
 	if decision.Block && !hasAlertLabel && !posted {
@@ -877,6 +884,7 @@ func (c *Client) trySentinelPR(ctx context.Context, displayRepo, owner, repo str
 			return SentinelSweepEvent{
 				Number: number, Author: author, Title: pr.GetTitle(), HeadSHA: head,
 				Released: true, ReleasedBy: releaser, ReleaseRecords: records,
+				AutoRefined: c.sentinelAutoRefineAfterRelease(records, opts),
 			}, true, nil
 		}
 	}

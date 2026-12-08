@@ -22,6 +22,17 @@ const (
 	// DefaultSentinelMaxActions caps PRs labelled per sweep pass so a burst
 	// of matching PRs cannot flood a repo with comments in one tick.
 	DefaultSentinelMaxActions = 20
+	// DefaultSentinelAutoRefineMinReleases is N for sentinel.auto_refine:
+	// a (path, shape) pair is refined automatically once maintainers have
+	// released holds of it at this many distinct heads (#22248).
+	DefaultSentinelAutoRefineMinReleases = 3
+	// DefaultSentinelAutoRefineMaxShapes caps how many (path, shape) pairs
+	// auto-refinement may suppress at once when max_shapes is unset.
+	DefaultSentinelAutoRefineMaxShapes = 5
+	// MaxSentinelAutoRefineShapes is the hard ceiling on max_shapes: no
+	// configuration lets auto-refinement suppress more pairs than this, a
+	// belt against drift (#22248).
+	MaxSentinelAutoRefineShapes = 20
 )
 
 // SentinelConfig (top-level `sentinel:`) flags open PRs — from anyone — that
@@ -71,6 +82,51 @@ type SentinelConfig struct {
 	// refined. Reverting an entry (Security tab or hive.yaml) restores the
 	// alert on the next sweep.
 	Refinements []SentinelRefinement `yaml:"refinements,omitempty" json:"refinements,omitempty"`
+	// AutoRefine opts into automatic refinement (hivecommons/hive#22248):
+	// once maintainers have released holds of the same (path, shape) at
+	// MinReleases distinct heads, the pair is refined without a per-pair
+	// confirmation. Strictly opt-in and default off.
+	AutoRefine SentinelAutoRefine `yaml:"auto_refine,omitempty" json:"auto_refine,omitempty"`
+}
+
+// SentinelAutoRefine is the opt-in auto-refinement block. Every automatic
+// refinement is journaled with the releases that backed it and can be
+// reverted from the dashboard Security tab; behavior-class detections are
+// never eligible (they have no refinable shape), and a release whose hold
+// also carried a behavior-class finding does not count.
+type SentinelAutoRefine struct {
+	// Enabled turns auto-refinement on. Default false: nothing is refined
+	// without a maintainer's confirmation, and turning it off again stops
+	// every automatic refinement from applying on the next sweep.
+	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// MinReleases is N: the number of releases at distinct heads of the
+	// same (path, shape) required. Re-releases of one head count once.
+	// Zero means DefaultSentinelAutoRefineMinReleases; at least 2.
+	MinReleases int `yaml:"min_releases,omitempty" json:"min_releases,omitempty"`
+	// MaxShapes caps how many (path, shape) pairs auto-refinement may
+	// suppress at once. Zero means DefaultSentinelAutoRefineMaxShapes; it
+	// can never exceed MaxSentinelAutoRefineShapes.
+	MaxShapes int `yaml:"max_shapes,omitempty" json:"max_shapes,omitempty"`
+}
+
+// MinReleasesOrDefault resolves N.
+func (a SentinelAutoRefine) MinReleasesOrDefault() int {
+	if a.MinReleases > 0 {
+		return a.MinReleases
+	}
+	return DefaultSentinelAutoRefineMinReleases
+}
+
+// MaxShapesOrDefault resolves the cap, never above the hard ceiling.
+func (a SentinelAutoRefine) MaxShapesOrDefault() int {
+	n := a.MaxShapes
+	if n <= 0 {
+		n = DefaultSentinelAutoRefineMaxShapes
+	}
+	if n > MaxSentinelAutoRefineShapes {
+		n = MaxSentinelAutoRefineShapes
+	}
+	return n
 }
 
 // SentinelRefinement is one maintainer-confirmed rule refinement from the
@@ -157,6 +213,12 @@ func ValidateSentinel(s SentinelConfig) error {
 	}
 	if s.MaxActions < 0 {
 		return fmt.Errorf("sentinel: max_actions must not be negative")
+	}
+	if s.AutoRefine.MinReleases < 0 || s.AutoRefine.MinReleases == 1 {
+		return fmt.Errorf("sentinel: auto_refine.min_releases must be at least 2 (0 means %d)", DefaultSentinelAutoRefineMinReleases)
+	}
+	if s.AutoRefine.MaxShapes < 0 || s.AutoRefine.MaxShapes > MaxSentinelAutoRefineShapes {
+		return fmt.Errorf("sentinel: auto_refine.max_shapes must be between 0 and %d (0 means %d)", MaxSentinelAutoRefineShapes, DefaultSentinelAutoRefineMaxShapes)
 	}
 	shapes := map[string]bool{}
 	for _, shape := range sentinel.RefinableShapes {

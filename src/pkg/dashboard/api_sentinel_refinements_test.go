@@ -200,6 +200,77 @@ func TestSentinelRefinementsMutationsRequireOwner(t *testing.T) {
 	}
 }
 
+// Opt-in auto-refinement (#22248): the GET lists the journal with the
+// supporting releases and the policy in force, an active automatic
+// refinement is not proposed again, and Revert reverts it in the journal
+// (audited, kept as reverted) without touching sentinel.refinements.
+func TestSentinelRefinementsAutoJournalAndRevert(t *testing.T) {
+	s, deps, client := sentinelRefinementsServer(t)
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	for i, head := range []string{"h1", "h2"} {
+		client.RecordSentinelRelease(ghpkg.SentinelReleaseRecord{
+			Repo: "myorg/repo1", Number: 10 + i, Head: head, Path: "discord/package.json",
+			Shape: sentinel.ShapePackageJSONScriptsOnly, ReleasedBy: "danathar", At: at,
+		})
+	}
+	// Off by default: three distinct heads (the seed plus two) refine
+	// nothing until the operator opts in.
+	if got := client.ApplySentinelAutoRefine(deps.Config.Sentinel.AutoRefine, nil); len(got) != 0 {
+		t.Fatalf("auto-refinement must be off by default: %+v", got)
+	}
+	deps.Config.Sentinel.AutoRefine.Enabled = true
+	if got := client.ApplySentinelAutoRefine(deps.Config.Sentinel.AutoRefine, nil); len(got) != 1 {
+		t.Fatalf("applied=%+v", got)
+	}
+
+	var payload struct {
+		Proposals  []sentinelRefinementProposal   `json:"proposals"`
+		Auto       []ghpkg.SentinelAutoRefinement `json:"auto"`
+		AutoRefine struct {
+			Enabled     bool `json:"enabled"`
+			MinReleases int  `json:"min_releases"`
+			MaxShapes   int  `json:"max_shapes"`
+		} `json:"auto_refine"`
+	}
+	rec := doGet(s, "/api/sentinel/refinements")
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("GET = %d: %v", rec.Code, err)
+	}
+	if !payload.AutoRefine.Enabled || payload.AutoRefine.MinReleases != 3 || payload.AutoRefine.MaxShapes != config.DefaultSentinelAutoRefineMaxShapes {
+		t.Fatalf("policy=%+v", payload.AutoRefine)
+	}
+	if len(payload.Auto) != 1 || payload.Auto[0].Path != "discord/package.json" || len(payload.Auto[0].Releases) != 3 || !payload.Auto[0].Active() {
+		t.Fatalf("journal=%+v", payload.Auto)
+	}
+	for _, p := range payload.Proposals {
+		if p.Path == "discord/package.json" {
+			t.Fatalf("an active automatic refinement must not be proposed: %+v", payload.Proposals)
+		}
+	}
+
+	rec = doPost(s, "/api/sentinel/refinements/revert", map[string]string{
+		"path": "discord/package.json", "shape": sentinel.ShapePackageJSONScriptsOnly,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revert = %d: %s", rec.Code, rec.Body.String())
+	}
+	journal := client.SentinelAutoRefinements()
+	if len(journal) != 1 || journal[0].Active() || journal[0].RevertedAt == nil {
+		t.Fatalf("journal after revert=%+v", journal)
+	}
+	if len(deps.Config.Sentinel.Refinements) != 0 {
+		t.Fatalf("reverting an automatic refinement must not write sentinel.refinements: %+v", deps.Config.Sentinel.Refinements)
+	}
+	proposals, _ := sentinelRefinementsGet(t, s)
+	found := false
+	for _, p := range proposals {
+		found = found || p.Path == "discord/package.json"
+	}
+	if !found {
+		t.Fatalf("a reverted pair returns to the proposals for a maintainer's decision: %+v", proposals)
+	}
+}
+
 // dependenciesPatchForRefinements is a dependencies change to the
 // discord/package.json of hivecommons/hive#22173: the supply-chain surface
 // the sensitive_path rule exists for, which no refinement may cover.

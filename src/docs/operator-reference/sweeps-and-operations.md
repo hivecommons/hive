@@ -777,6 +777,9 @@ push re-arms it.
 | `sentinel.repos` | empty = all watched repos | Optional `owner/repo` allow-list. |
 | `sentinel.max_actions` | `20` | Caps label/comment/remediation actions per pass. |
 | `sentinel.refinements` | empty | Maintainer-confirmed rule refinements from the release-feedback loop ([#22246](https://github.com/hivecommons/hive/issues/22246), [#22247](https://github.com/hivecommons/hive/issues/22247)): `{path, shape}` pairs, written by the Security tab's Confirm button and revertable there or here. A confirmed refinement stops `sensitive_path` firing on that exact path when the change's normalized shape matches (today: `package.json scripts-only`, `workflow non-permission hunks`); behavior rules are never refined. |
+| `sentinel.auto_refine.enabled` | `false` | Opt-in automatic refinement ([#22248](https://github.com/hivecommons/hive/issues/22248)): once maintainers have released holds of the same `{path, shape}` at `min_releases` distinct heads, the pair is refined without a per-pair confirmation. Off means nothing is refined automatically and no journaled automatic refinement applies. |
+| `sentinel.auto_refine.min_releases` | `3` | N: releases at **distinct heads** required. Re-releasing one head counts once. At least `2`. |
+| `sentinel.auto_refine.max_shapes` | `5` | Hard cap on how many `{path, shape}` pairs auto-refinement may suppress at once; pairs past it wait for a maintainer's confirmation. Never above `20`. |
 
 Owners edit all of this from **Settings → Security → Suspicious Activity**;
 the dashboard writes the owner-only `/api/config/governor/security` overlay.
@@ -801,7 +804,22 @@ records into proposed refinements ("do not alert on `<shape>` under
 applies on its own), **Dismiss** remembers the decision for those
 releases. Behavior-class detections (credential paths, privilege
 escalation, secret exposure, remote code execution) are never recorded and
-never offered; nothing is refined without a maintainer's confirmation.
+never offered; nothing is refined without a maintainer's confirmation
+unless `sentinel.auto_refine` is on.
+
+**Auto-refinement** ([#22248](https://github.com/hivecommons/hive/issues/22248),
+opt-in, default off). With `sentinel.auto_refine.enabled: true`, a pair
+whose recorded releases span `min_releases` (default 3) distinct head SHAs
+is refined automatically after the release that completes the count, up to
+`max_shapes` (default 5, ceiling 20) active automatic refinements. Pairs a
+maintainer dismissed or already confirmed are never auto-refined, and a
+release whose hold also carried a behavior-class finding never counts.
+Every automatic refinement is audited as `sentinel-auto-refine` with its
+supporting releases and journaled next to the release records; the
+Security tab lists the journal and its **Revert** restores the alert from
+the next sweep. A reverted pair needs `min_releases` new releases at
+distinct heads before it is refined again. Turning the setting off stops
+every automatic refinement from applying immediately.
 
 The sentinel judges the PR's **current head** (hivecommons/hive#19262,
 `pkg/github/sentinel_head_scope.go`). Each new head is evaluated on its own

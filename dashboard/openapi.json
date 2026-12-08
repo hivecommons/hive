@@ -43691,7 +43691,7 @@
           "Governor"
         ],
         "summary": "Sentinel rule refinements proposed from recorded maintainer releases",
-        "description": "The Security tab's release-feedback view (hivecommons/hive#22246, #22247). When a maintainer releases a sentinel hold as reviewed-benign, the sweep records the flagged path with the normalized shape of its change; this groups those records by (path, shape) into proposed refinements, each with the releases that support it, newest first. Pairs a maintainer dismissed are not proposed again for the same releases; confirmed pairs appear under confirmed instead. Behavior-class detections (credential paths, privilege escalation, secret exposure, remote code execution) are never recorded and never offered.",
+        "description": "The Security tab's release-feedback view (hivecommons/hive#22246, #22247). When a maintainer releases a sentinel hold as reviewed-benign, the sweep records the flagged path with the normalized shape of its change; this groups those records by (path, shape) into proposed refinements, each with the releases that support it, newest first. Pairs a maintainer dismissed are not proposed again for the same releases; confirmed pairs appear under confirmed instead, and pairs refined automatically (opt-in sentinel.auto_refine, hivecommons/hive#22248) appear under auto. Behavior-class detections (credential paths, privilege escalation, secret exposure, remote code execution) are never recorded and never offered.",
         "responses": {
           "200": {
             "description": "Proposed and confirmed refinements",
@@ -43753,6 +43753,53 @@
                           }
                         }
                       }
+                    },
+                    "auto": {
+                      "type": "array",
+                      "description": "The opt-in auto-refinement journal (sentinel.auto_refine, hivecommons/hive#22248), oldest first: every automatic refinement with the releases at distinct heads that backed it. An entry with reverted_at no longer applies.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "shape": {
+                            "type": "string"
+                          },
+                          "applied_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "releases": {
+                            "type": "array",
+                            "items": {
+                              "type": "object"
+                            }
+                          },
+                          "reverted_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "reverted_by": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "auto_refine": {
+                      "type": "object",
+                      "description": "The auto-refinement policy in force: enabled (default false), min_releases (N distinct heads, default 3) and max_shapes (cap on active automatic refinements, default 5).",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "min_releases": {
+                          "type": "integer"
+                        },
+                        "max_shapes": {
+                          "type": "integer"
+                        }
+                      }
                     }
                   }
                 }
@@ -43804,7 +43851,7 @@
           "Governor"
         ],
         "summary": "Revert a confirmed sentinel rule refinement",
-        "description": "Owner only; audited as sentinel_refinement_revert. Removes the (path, shape) pair from sentinel.refinements, so the refinement no longer covers that path and shape; the hunk-aware rule (hivecommons/hive#22243) still applies on its own. The response is the refreshed proposals state.",
+        "description": "Owner only; audited as sentinel_refinement_revert. Removes the (path, shape) pair from sentinel.refinements, so the refinement no longer covers that path and shape; the hunk-aware rule (hivecommons/hive#22243) still applies on its own. An active automatic refinement of the pair (sentinel.auto_refine, hivecommons/hive#22248) is reverted too, audited as sentinel_refinement_auto_revert and kept in the journal as reverted. The response is the refreshed proposals state.",
         "requestBody": {
           "required": true,
           "content": {

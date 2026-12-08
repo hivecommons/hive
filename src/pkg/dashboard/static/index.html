@@ -62695,6 +62695,7 @@ function burnAreaChart() {
         case 'toggleSentinelEnabled': toggleSentinelEnabled(el); break;
         case 'toggleSentinelBehavior': toggleSentinelBehavior(el); break;
         case 'toggleSentinelTrustedAuthorsBlock': toggleSentinelTrustedAuthorsBlock(el); break;
+        case 'toggleSentinelAutoRefine': toggleSentinelAutoRefine(el); break;
         case 'resetSentinelPaths': resetSentinelPaths(); break;
         case 'wsWavefrontSetEnabled': wsWavefrontSetEnabled(el); break;
         case 'toggleAgentEnabled': setAgentEnabled(el.dataset.agent, el.dataset.enabled !== 'true'); break;
@@ -83202,6 +83203,14 @@ function burnAreaChart() {
         <div class="config-field-row">
           <div class="config-field"><label>Exempt logins ${yamlHint('sentinel.exempt_logins[]')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Exempt logins', `Comma-separated GitHub logins never flagged (e.g. the org's release bot). Use sparingly — maintainers should still be reviewed when touching OWNERS.`)}</label><input type="text" value="${esc((sn.exemptLogins || []).join(', '))}" placeholder="release-bot" data-change-action="gh84" ${sn.enabled ? '' : 'disabled'}></div>
           <div class="config-field"><label>Repos (optional allow-list) ${yamlHint('sentinel.repos[]')}</label><input type="text" value="${esc((sn.repos || []).join(', '))}" placeholder="all project repos" data-change-action="gh85" ${sn.enabled ? '' : 'disabled'}></div>
+        </div>
+        <div class="config-toggle">
+          <div class="config-toggle-switch ${sn.autoRefineEnabled ? 'on' : ''} ${sn.enabled ? '' : 'disabled'}" data-action="toggleSentinelAutoRefine"></div>
+          <span class="config-toggle-label">Auto-refine after consistent releases ${yamlHint('sentinel.auto_refine.enabled')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Auto-refine after consistent releases', `Default off. When on, a (path, shape) pair that maintainers released as reviewed-benign at the configured number of distinct heads is refined automatically, without a per-pair confirmation. Behavior-class detections are never eligible, every automatic refinement is journaled with its supporting releases under Rule refinements below, and Revert there restores the alert.`)}</span>
+        </div>
+        <div class="config-field-row">
+          <div class="config-field"><label>Releases at distinct heads (N) ${yamlHint('sentinel.auto_refine.min_releases')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Releases at distinct heads', `How many maintainer releases of the same (path, shape), each at a different head SHA, auto-refinement needs. Re-releasing one head counts once. Default 3, at least 2.`)}</label><input type="number" min="2" max="100" value="${Number(sn.autoRefineMinReleases) || 3}" data-change-action="markSentinelDirty" data-arg0="autoRefineMinReleases" data-arg-types="s,N" ${sn.enabled && sn.autoRefineEnabled ? '' : 'disabled'}></div>
+          <div class="config-field"><label>Max auto-refined pairs ${yamlHint('sentinel.auto_refine.max_shapes')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Max auto-refined pairs', `Hard cap on how many (path, shape) pairs auto-refinement may suppress at once. Pairs past the cap wait for a maintainer's confirmation. Default 5, never above ${Number(sn.autoRefineMaxShapesCeiling) || 20}.`)}</label><input type="number" min="1" max="${Number(sn.autoRefineMaxShapesCeiling) || 20}" value="${Number(sn.autoRefineMaxShapes) || 5}" data-change-action="markSentinelDirty" data-arg0="autoRefineMaxShapes" data-arg-types="s,N" ${sn.enabled && sn.autoRefineEnabled ? '' : 'disabled'}></div>
         </div>`;
       setTimeout(loadSentinelFindings, 0);
       const suspiciousFindings = `
@@ -83219,7 +83228,7 @@ function burnAreaChart() {
       setTimeout(loadSentinelRefinements, 0);
       const releaseFeedback = `
         <div class="qa-schedule" id="sentinel-refinements">
-          <div class="qa-schedule-label">Rule refinements from released holds ${settingHelpMark('settings', 'features', 'Rule refinements from released holds', `When a maintainer releases a sentinel hold as reviewed-benign, Hive records the flagged path and the shape of its change. Pairs with at least one supporting release are proposed here; Confirm writes the refinement to <code>sentinel.refinements</code> so sensitive_path stops alerting on that exact path and shape (behavior rules are never refined), Revert removes the refinement (the hunk-aware rule still applies on its own), and Dismiss remembers the decision for those releases. Nothing is refined without a confirmation.`)}</div>
+          <div class="qa-schedule-label">Rule refinements from released holds ${settingHelpMark('settings', 'features', 'Rule refinements from released holds', `When a maintainer releases a sentinel hold as reviewed-benign, Hive records the flagged path and the shape of its change. Pairs with at least one supporting release are proposed here; Confirm writes the refinement to <code>sentinel.refinements</code> so sensitive_path stops alerting on that exact path and shape (behavior rules are never refined), Revert removes the refinement (the hunk-aware rule still applies on its own), and Dismiss remembers the decision for those releases. Nothing is refined without a confirmation unless <code>sentinel.auto_refine</code> is on: then a pair released at N distinct heads is refined automatically (up to the cap), listed here with its supporting releases, and Revert restores the alert.`)}</div>
           <div id="sentinel-refinements-host"><div class="qa-note">Loading…</div></div>
         </div>`;
 
@@ -86247,7 +86256,25 @@ function burnAreaChart() {
       const confirmedTable = confirmed.length === 0
         ? ''
         : `<div class="qa-schedule-label">Confirmed refinements ${yamlHint('sentinel.refinements[]')}</div><table class="qa-table"><thead><tr><th>Refinement</th><th>State</th><th>Actions</th></tr></thead><tbody>${confirmedRows}</tbody></table>`;
-      return proposalTable + confirmedTable;
+      // Opt-in auto-refinement journal (#22248, sentinel.auto_refine):
+      // every automatic refinement with the releases at distinct heads
+      // that backed it; an active one carries Revert, a reverted one
+      // names who reverted it and when.
+      const auto = data.auto || [];
+      const autoRows = auto.map(a => `
+          <tr>
+            <td>${a.reverted_at ? 'Was not alerting' : 'Not alerting'} on <code>${esc(a.shape)}</code> under <code>${esc(a.path)}</code></td>
+            <td>Auto-refined${a.applied_at ? ' ' + esc(formatDashboardDateTime(a.applied_at)) : ''} from ${esc(String((a.releases || []).length))} release(s) at distinct heads:<br>${(a.releases || []).map(releaseLine).join('<br>')}${a.reverted_at ? '<br>Reverted' + (a.reverted_by ? ' by @' + esc(a.reverted_by) : '') + ' (' + esc(formatDashboardDateTime(a.reverted_at)) + ')' : ''}</td>
+            <td>${a.reverted_at ? '' : `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="sentinelRefinementAction" data-arg0="revert" data-arg1="${esc(a.path)}" data-arg2="${esc(a.shape)}" data-arg-types="s,s,s">Revert</button>`}</td>
+          </tr>`).join('');
+      const policy = data.auto_refine || {};
+      const autoNote = policy.enabled
+        ? `<div class="qa-note">Auto-refinement is on: a pair released at ${esc(String(policy.min_releases || 3))} distinct heads is refined automatically, at most ${esc(String(policy.max_shapes || 5))} pair(s) at once.</div>`
+        : '';
+      const autoTable = auto.length === 0
+        ? autoNote
+        : `<div class="qa-schedule-label">Automatic refinements ${yamlHint('sentinel.auto_refine.enabled')}</div>${autoNote}<table class="qa-table"><thead><tr><th>Refinement</th><th>Journal</th><th>Actions</th></tr></thead><tbody>${autoRows}</tbody></table>`;
+      return proposalTable + confirmedTable + autoTable;
     }
 
     // loadSentinelRefinements fetches the proposals and confirmed
@@ -86268,7 +86295,7 @@ function burnAreaChart() {
 
     // sentinelRefinementAction runs one Confirm, Dismiss or Revert from the
     // proposals panel and repaints it from the response. The server audits
-    // every action; only a maintainer's confirmation ever refines a rule.
+    // every action; Revert also reverts an automatic refinement (#22248).
     async function sentinelRefinementAction(action, path, shape) {
       try {
         const resp = await fetch('/api/sentinel/refinements/' + encodeURIComponent(action), {
@@ -87628,6 +87655,14 @@ function burnAreaChart() {
       if (!el || el.classList.contains('disabled')) return;
       const isOn = el.classList.toggle('on');
       markSentinelDirty('trustedAuthorsBlock', isOn);
+    }
+    /* sentinel.auto_refine.enabled (#22248): opt-in, default off. Re-renders
+       so the N and cap inputs follow the toggle. */
+    function toggleSentinelAutoRefine(el) {
+      if (!el || el.classList.contains('disabled')) return;
+      const isOn = el.classList.toggle('on');
+      markSentinelDirty('autoRefineEnabled', isOn);
+      renderConfigTab('Security');
     }
     function resetSentinelPaths() {
       const sn = sentinelState();

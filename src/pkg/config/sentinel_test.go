@@ -112,3 +112,35 @@ func TestSentinelLabelDescriptionFitsGitHubLimit(t *testing.T) {
 		t.Fatal("legacy description should be the over-long pre-fix text")
 	}
 }
+
+// sentinel.auto_refine (#22248) is strictly opt-in: the zero value is off,
+// N defaults to 3, the cap defaults to 5 and can never exceed the hard
+// ceiling, and validation refuses N of 1 and a cap above the ceiling.
+func TestSentinelAutoRefineDefaultsAndValidation(t *testing.T) {
+	var s SentinelConfig
+	if s.AutoRefine.Enabled {
+		t.Fatal("auto-refinement must default off")
+	}
+	if got := s.AutoRefine.MinReleasesOrDefault(); got != 3 || got != DefaultSentinelAutoRefineMinReleases {
+		t.Fatalf("N default=%d, want 3", got)
+	}
+	if got := s.AutoRefine.MaxShapesOrDefault(); got != DefaultSentinelAutoRefineMaxShapes {
+		t.Fatalf("cap default=%d", got)
+	}
+	if got := (SentinelAutoRefine{MaxShapes: 1000}).MaxShapesOrDefault(); got != MaxSentinelAutoRefineShapes {
+		t.Fatalf("cap must clamp to the hard ceiling, got %d", got)
+	}
+	if err := ValidateSentinel(SentinelConfig{AutoRefine: SentinelAutoRefine{Enabled: true, MinReleases: 2, MaxShapes: MaxSentinelAutoRefineShapes}}); err != nil {
+		t.Fatalf("valid auto_refine refused: %v", err)
+	}
+	for name, a := range map[string]SentinelAutoRefine{
+		"one release":      {MinReleases: 1},
+		"negative N":       {MinReleases: -1},
+		"negative cap":     {MaxShapes: -1},
+		"cap over ceiling": {MaxShapes: MaxSentinelAutoRefineShapes + 1},
+	} {
+		if err := ValidateSentinel(SentinelConfig{AutoRefine: a}); err == nil || !strings.Contains(err.Error(), "auto_refine") {
+			t.Fatalf("%s: want an auto_refine error, got %v", name, err)
+		}
+	}
+}

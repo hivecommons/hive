@@ -108,6 +108,10 @@ project:
 # authorized users, allow-listed bots) receive informational notices only.
 # sentinel:
 #   trusted_authors_block: false  # set true to block trusted authors too
+#   auto_refine:                  # opt-in, default off (#22248)
+#     enabled: false              # refine a (path, shape) after N releases at distinct heads
+#     min_releases: 3             # N; re-releases of one head count once
+#     max_shapes: 5               # hard cap on auto-refined pairs (ceiling 20)
 
 # Optional observe-only session taint recorder (docs/design/session-taint.md).
 # Default: off, and nothing is recorded. When enabled it keeps a bounded,
