@@ -31,6 +31,7 @@ Proposals and designs here are not commitments; check each page for its status.
 - [RFC #5698: Backend capacity, model inventory, pacing, and placement](rfc-5698-backend-capacity-model-inventory-placement.md)
 - [RFC #6825: Capability-aware contributor task assignment](rfc-6825-capability-aware-contributor-task-assignment.md)
 - [RFC #17054: LLM-ranked knowledge advisor](rfc-17054-llm-ranked-knowledge-advisor.md)
+- [RFC #19788: Hive Chat config assist (model-proposed, owner-confirmed config changes)](rfc-19788-hive-chat-config-assist.md)
 - [RFC #21408: Betty's audio and turn-taking, with parts borrowed from Meetily and Pipecat](rfc-21408-betty-audio-and-turn-taking.md)
 - [RFC #22085: A forge-neutral agent execution path](rfc-22085-forge-neutral-agent-execution.md)
 - [Contribute-app distribution roadmap](contribute-distribution-roadmap.md)
