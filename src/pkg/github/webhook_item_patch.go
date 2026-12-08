@@ -187,6 +187,7 @@ func (c *Client) classifyWebhookPR(repo string, pr *gh.PullRequest, labels []str
 		ScopeContract:             scopeContract,
 		BodyDigest:                review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()),
 		Supersedes:                prSupersedesNumberOrZero(pr.GetBody()),
+		Reverts:                   PRRevertsReference(pr.GetBody()),
 		MergeableState:            pr.GetMergeableState(),
 		HeadSHA:                   prHeadSHA(pr),
 		HeadRef:                   headRef,

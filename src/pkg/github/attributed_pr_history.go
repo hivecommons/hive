@@ -121,6 +121,7 @@ type attributedPRRecord struct {
 	ClosedAt   time.Time     `json:"closed_at,omitzero"`
 	MergedAt   time.Time     `json:"merged_at,omitzero"`
 	Supersedes int           `json:"supersedes,omitempty"`
+	Reverts    string        `json:"reverts,omitempty"`
 	Rework     PRReworkStats `json:"rework,omitzero"`
 	// Additions, Deletions and ChangedFiles are the PR's size when a single-PR
 	// fetch reported it (SizeKnown); older records leave them unknown.
@@ -170,6 +171,7 @@ func (r *attributedPRRecord) pullRequest() PullRequest {
 		HivePrewalkExecutor:       r.PWExec,
 		HivePrewalkExecutorEffort: r.PWExecEff,
 		Supersedes:                r.Supersedes,
+		Reverts:                   r.Reverts,
 		Rework:                    r.Rework,
 		DiffAdditions:             r.Additions,
 		DiffDeletions:             r.Deletions,
@@ -200,6 +202,7 @@ func attributedPRRecordFrom(pr PullRequest) *attributedPRRecord {
 		ClosedAt:   utcOrZero(pr.ClosedAt),
 		MergedAt:   utcOrZero(pr.MergedAt),
 		Supersedes: pr.Supersedes,
+		Reverts:    pr.Reverts,
 		Rework:     pr.Rework,
 
 		Additions:    pr.DiffAdditions,
