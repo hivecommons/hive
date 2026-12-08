@@ -428,6 +428,9 @@
 
     let govPRModelsWindow = '7d';
     let govPRModelsSort = 'effectiveness';
+    // Rank order the server ranks and tiers by (?sort=raw|adjusted, #22314),
+    // kept in the page URL as gov_sort so a shared link keeps it.
+    let govPRModelsRankOrder = (() => { try { return new URLSearchParams(window.location.search).get('gov_sort') === 'adjusted' ? 'adjusted' : 'raw'; } catch (_) { return 'raw'; } })();
     // Column sort from a PRs-by-model header click. An empty key means the
     // rank / PR count pills decide the order; picking a pill clears it.
     let govPRModelsColumnSort = { key: '', dir: 'desc' };
@@ -473,6 +476,30 @@
       if (window._lastStatus?.governor) renderGovernor(window._lastStatus.governor, window._lastStatus.cadenceMatrix || [], window._lastStatus);
     }
     window.setGovernorPRModelsSort = setGovernorPRModelsSort;
+    function setGovernorPRModelsRankOrder(order) {
+      govPRModelsRankOrder = order === 'adjusted' ? 'adjusted' : 'raw';
+      try {
+        const u = new URL(window.location.href);
+        if (govPRModelsRankOrder === 'adjusted') u.searchParams.set('gov_sort', 'adjusted'); else u.searchParams.delete('gov_sort');
+        history.replaceState(history.state, '', u.pathname + (u.searchParams.toString() ? '?' + u.searchParams.toString() : '') + u.hash);
+      } catch (_) {}
+      govPRModelsSort = 'effectiveness';
+      govPRModelsColumnSort = { key: '', dir: 'desc' };
+      expandGovernorPRModelsSection();
+      renderGovernorFromLastStatus();
+      return loadGovernorPRModels(true, govPRModelsWindow);
+    }
+    window.setGovernorPRModelsRankOrder = setGovernorPRModelsRankOrder;
+    function governorPRModelsDataCurrent(data) {
+      return !!data && data.window === govPRModelsWindow && (data.sort || 'raw') === govPRModelsRankOrder;
+    }
+    // Breadth and difficulty for one row (#22314): "3 contrib · 2 repos ·
+    // 4 configs" plus easy / medium / hard / unknown merged PRs.
+    function governorPRModelEvidenceText(eff) {
+      if (!eff || (eff.distinct_contributors == null && eff.distinct_repos == null && !eff.difficulty_mix)) return '';
+      const mix = eff.difficulty_mix || {};
+      return `${eff.distinct_contributors || 0} contrib · ${eff.distinct_repos || 0} repos · ${eff.distinct_configurations || 0} configs · difficulty ${mix.easy || 0}/${mix.medium || 0}/${mix.hard || 0} easy/med/hard${mix.unknown ? `, ${mix.unknown} unknown` : ''}`;
+    }
     // Header click: a new column sorts most to least first (Model sorts A to
     // Z first); clicking the active column again flips the direction.
     function setGovernorPRModelsColumnSort(key) {
@@ -677,14 +704,14 @@
     async function loadGovernorPRModels(force, windowName = govPRModelsWindow) {
       const requestedWindow = normalizeGovernorPRModelsWindowName(windowName);
       if (govPRModelsLoading) return;
-      if (!force && govPRModelsData && govPRModelsData.window === requestedWindow) return;
+      if (!force && govPRModelsData && govPRModelsData.window === requestedWindow && (govPRModelsData.sort || 'raw') === govPRModelsRankOrder) return;
       govPRModelsWindow = requestedWindow;
       govPRModelsLoading = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}`);
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}&sort=${encodeURIComponent(govPRModelsRankOrder)}`);
         if (res.ok) {
           const data = await res.json();
-          govPRModelsData = { ...data, window: data?.window || requestedWindow };
+          govPRModelsData = { ...data, window: data?.window || requestedWindow, sort: data?.sort || govPRModelsRankOrder };
         }
       } catch (_) {
         govPRModelsData = { window: requestedWindow, total: 0, buckets: [] };
@@ -940,7 +967,7 @@
       return `<div class="gov-boost"><label>Boost for <select class="hv-btn btn-secondary btn-sm" data-change-action="setGovernorBoostDuration" data-arg-types="v" aria-label="Boost duration">${opts}</select></label> <button type="button" class="hv-btn btn-primary btn-sm" data-action="startGovernorBoost" ${govBoostBusy ? 'disabled' : ''} title="Run scanner agents at the continuous cadence for this long">Boost</button></div>`;
     }
     function renderGovernorPRModelsTile() {
-      const data = govPRModelsData && govPRModelsData.window === govPRModelsWindow ? govPRModelsData : null;
+      const data = governorPRModelsDataCurrent(govPRModelsData) ? govPRModelsData : null;
       const total = data?.total || 0;
       const buttons = ['7d', '30d', 'all'].map(w => `<button type="button" class="${govPRModelsWindow === w ? 'active' : ''}" data-action="setGovernorPRModelsWindow" data-arg0="${w}" title="Show PRs authored in ${w === 'all' ? 'all time' : 'the last ' + w}">${w}</button>`).join('');
       const colSort = govPRModelsColumnSort;
@@ -948,7 +975,8 @@
       // reversible) on narrow screens, where the header row is hidden.
       const colSortLabel = colSort.key ? governorPRModelSortLabel(colSort.key) : '';
       const colSortButton = colSortLabel ? `<button type="button" class="active gov-pr-models-colsort" data-action="setGovernorPRModelsColumnSort" data-arg0="${colSort.key}" title="Sorted by ${escapeHtml(colSortLabel)}. Click to reverse; choose rank or PR count to go back.">${escapeHtml(colSortLabel)} ${colSort.dir === 'asc' ? '▴' : '▾'}</button>` : '';
-      const sortButtons = [['effectiveness', 'rank'], ['count', 'PR count']].map(([v, label]) => `<button type="button" class="${!colSort.key && govPRModelsSort === v ? 'active' : ''}" data-action="setGovernorPRModelsSort" data-arg0="${v}" title="Sort PRs by model by ${label}">${label}</button>`).join('') + colSortButton + governorPRModelsSplitEffortButton();
+      const sortButtons = [['effectiveness', 'rank'], ['count', 'PR count']].map(([v, label]) => `<button type="button" class="${!colSort.key && govPRModelsSort === v ? 'active' : ''}" data-action="setGovernorPRModelsSort" data-arg0="${v}" title="Sort PRs by model by ${label}">${label}</button>`).join('') + colSortButton + governorPRModelsSplitEffortButton() +
+        [['raw', 'raw score'], ['adjusted', 'difficulty-adjusted']].map(([v, label]) => `<button type="button" class="${govPRModelsRankOrder === v ? 'active' : ''}" data-action="setGovernorPRModelsRankOrder" data-arg0="${v}" title="Rank and tier models by the ${label} score">${label}</button>`).join('');
       const modelRows = data ? governorPRModelRows(data) : [];
       const modelCount = data && Array.isArray(data.buckets) ? data.buckets.length : 0;
       const minMerged = data?.min_merged_prs || 5;
@@ -970,7 +998,7 @@
         ? '<div class="gov-pr-models-empty">Loading PRs by model…</div>'
         : total === 0
           ? '<div class="gov-pr-models-empty">No agent-authored PRs in window.</div>'
-          : modelRows.map(b => {
+          : modelRows.map((b, rowIdx) => {
               const prs = b.prs || 0;
               const share = total ? (prs / total * 100) : 0;
               const mergedPct = prs ? (b.merged || 0) / prs * 100 : 0;
@@ -980,6 +1008,12 @@
               const eff = b.effectiveness || {};
               const pct = v => `${((Number(v) || 0) * 100).toFixed(0)}%`;
               const unattributed = governorPRModelUnattributed(b);
+              // Tier headers only while rows are in rank order (#22314).
+              const prevTier = rowIdx > 0 ? (modelRows[rowIdx - 1]?.effectiveness?.tier || 0) : 0;
+              const tierHead = !colSort.key && govPRModelsSort === 'effectiveness' && !govPRModelsSplitEffort && eff.tier && eff.tier !== prevTier
+                ? `<div class="gov-pr-model-tier">Tier ${eff.tier} · differences within a tier are not significant</div>` : '';
+              const evidence = governorPRModelEvidenceText(eff);
+              const singleSetup = eff.concentrated ? `<span class="gov-pr-model-effort" title="One contributor (${pct(eff.top_contributor_share)}) or one configuration (${pct(eff.top_configuration_share)}) produced most of this row's evidence">single setup</span>` : '';
               const rank = eff.rank ? `<span class="gov-pr-model-rank">#${eff.rank}</span>` : (unattributed ? '<span class="gov-pr-model-rank unattributed" title="No model recorded on these PRs; listed but not ranked">unattributed</span>' : '');
               const measured = Number(eff.runs || 0) > 0;
               const runPct = v => measured ? pct(v) : '—';
@@ -1004,10 +1038,14 @@
               const closeReasons = b.closed_unmerged_reasons && (b.closed_unmerged || 0) > 0 ? ` (${b.closed_unmerged_reasons.superseded || 0} superseded · ${b.closed_unmerged_reasons.duplicate || 0} duplicate · ${b.closed_unmerged_reasons.other || 0} other)` : '';
               const scoreFormula = measured ? ` × (1 − upper bound of fail) × (1 − upper bound of no ship), over ${eff.runs} runs` : ' (first-pass bound only: no runs recorded, so the run factors were skipped)';
               const scoreLine = eff.rank ? `\nRank #${eff.rank} · score ${(Number(eff.score) || 0).toFixed(3)} = Wilson lower bound(${eff.first_pass_merged ?? '?'}/${eff.merged_prs ?? b.merged ?? 0} first pass)${scoreFormula}` : (unattributed ? '\nUnattributed: no model recorded, listed but not ranked' : `\nUnranked: fewer than ${data.min_merged_prs || 5} merged PRs${minRuns ? ` or ${minRuns} runs` : ''}`);
+              const adjusted = eff.adjusted_score != null || eff.difficulty_factor != null
+                ? `\nAdjusted score ${(Number(eff.adjusted_score) || 0).toFixed(3)}${eff.adjusted_fallback ? ' (no merged PR of known difficulty: equals the raw score)' : ` = score × difficulty factor ${(Number(eff.difficulty_factor) || 1).toFixed(2)}`}` : '';
+              const tierLine = eff.tier ? `\nTier ${eff.tier}${Array.isArray(eff.score_interval) && eff.score_interval.length === 2 ? ` · score interval ${(Number(eff.score_interval[0]) || 0).toFixed(3)}–${(Number(eff.score_interval[1]) || 0).toFixed(3)}` : ''}` : '';
+              const evidenceLine = evidence ? `\nEvidence: ${evidence}${eff.concentrated ? ' · single setup' : ''}` : '';
               const effortChip = b.effort ? `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded">${escapeHtml(b.effort)}</span>` : '';
-              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
-              return `<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
-                <div><div class="gov-pr-model-name">${rank}${escapeHtml(b.model || 'unknown')}${effortChip}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div></div>
+              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
+              return `${tierHead}<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
+                <div><div class="gov-pr-model-name">${rank}${escapeHtml(b.model || 'unknown')}${effortChip}${singleSetup}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
                 <div class="gov-pr-model-bar" aria-label="${escapeHtml(tip)}">
                   <div class="gov-pr-model-seg merged" style="width:${mergedPct}%"></div>
                   <div class="gov-pr-model-seg open" style="width:${openPct}%"></div>
@@ -1054,6 +1092,7 @@
           ${reworkTable}
           ${mostReworked}
           <div class="gov-pr-model-legend"><span class="merged">merged</span><span class="open">open</span><span class="closed">closed-unmerged</span></div>
+          <div class="gov-pr-model-sub gov-pr-model-sub-spaced">Ranked rows are grouped into tiers by score-interval overlap; differences within a tier are not significant. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a></div>
         </div></div>
       </div>`;
     }

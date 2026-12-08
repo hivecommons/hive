@@ -1337,9 +1337,17 @@ type PullRequest struct {
 	// carries nothing the base does not already have (an adoption whose
 	// original landed another way, hivecommons/hive#15499). Only the
 	// single-PR GET carries these counts; false until EnrichCIStatus ran.
-	BaseDiffEmpty bool          `json:"base_diff_empty,omitempty"`
-	CIStatus      string        `json:"ci_status"`
-	CIActivity    *PRCIActivity `json:"ci_activity,omitempty"`
+	BaseDiffEmpty bool `json:"base_diff_empty,omitempty"`
+	// DiffAdditions, DiffDeletions and DiffChangedFiles are the PR's size as
+	// the single-PR GET reports it; DiffSizeKnown says they were read, so a
+	// zero is not mistaken for an empty diff. The model rankings bucket task
+	// difficulty from them (hivecommons/hive#22314).
+	DiffAdditions    int           `json:"diff_additions,omitempty"`
+	DiffDeletions    int           `json:"diff_deletions,omitempty"`
+	DiffChangedFiles int           `json:"diff_changed_files,omitempty"`
+	DiffSizeKnown    bool          `json:"diff_size_known,omitempty"`
+	CIStatus         string        `json:"ci_status"`
+	CIActivity       *PRCIActivity `json:"ci_activity,omitempty"`
 	// CIRealCheckRuns is the count of non-meta check runs observed on the head.
 	// CIRealCheckRunsKnown distinguishes an observed metadata-only head from
 	// older/test payloads that did not collect this evidence.
@@ -3203,6 +3211,7 @@ func (c *Client) enrichPRCI(ctx context.Context, pr *PullRequest) map[string]boo
 		pr.MergeableState = full.GetMergeableState()
 		pr.MaintainerCanModify = full.GetMaintainerCanModify()
 		pr.BaseDiffEmpty = PRChangedFilesClaimsEmpty(full)
+		stampPRDiffSize(pr, full)
 		if base := full.GetBase().GetSHA(); base != "" {
 			pr.BaseSHA = base
 		}

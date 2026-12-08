@@ -41,6 +41,11 @@ type contributeEffectiveModelsResponse struct {
 	// Configurations ranks run configurations on their own (#21933).
 	ModelRollup    string                            `json:"model_rollup"`
 	Configurations contributeEffectiveConfigurations `json:"configurations"`
+	// Sort is the order Ranked, its ranks and its tiers follow: "raw"
+	// (Score, the default) or "adjusted" (AdjustedScore). ConcentrationThreshold
+	// is the share above which a row is flagged as one setup (#22314).
+	Sort                   string  `json:"sort,omitempty"`
+	ConcentrationThreshold float64 `json:"concentration_threshold,omitempty"`
 }
 
 // contributeEffectiveModelsCoverage reports how much history fed the table.
@@ -90,6 +95,32 @@ type contributeEffectiveModelRow struct {
 	// account refused (quota, login). They are kept out of RunCount, the
 	// rates and Score: the model never got to work (#21751).
 	EnvironmentFailedRuns int `json:"environment_failed_runs"`
+
+	// Evidence breadth (#22314): distinct contributors, repos and run
+	// configurations behind the row, and the largest single contributor and
+	// configuration shares. Contributors and configurations come from the
+	// run log when the row has runs, else from its PRs. Concentrated is set
+	// when either share exceeds the response's concentration_threshold.
+	DistinctContributors   int     `json:"distinct_contributors,omitempty"`
+	DistinctRepos          int     `json:"distinct_repos,omitempty"`
+	DistinctConfigurations int     `json:"distinct_configurations,omitempty"`
+	TopContributorShare    float64 `json:"top_contributor_share,omitempty"`
+	TopConfigurationShare  float64 `json:"top_configuration_share,omitempty"`
+	Concentrated           bool    `json:"concentrated,omitempty"`
+	// DifficultyMix counts merged PRs per difficulty bucket; the counts sum
+	// to MergedPRs.
+	DifficultyMix *effectiveDifficultyMix `json:"difficulty_mix,omitempty"`
+	// AdjustedScore is Score times DifficultyFactor (capped at 1): how much
+	// harder this row's mix of easy, medium and hard PRs was than the
+	// population's. AdjustedFallback marks a row with no merged PR of known
+	// difficulty, whose adjusted score equals its raw score.
+	AdjustedScore    float64 `json:"adjusted_score,omitempty"`
+	DifficultyFactor float64 `json:"difficulty_factor,omitempty"`
+	AdjustedFallback bool    `json:"adjusted_fallback,omitempty"`
+	// Tier groups ranked rows whose ScoreInterval overlaps the tier leader's
+	// (assignEffectiveModelTiers); unranked rows have neither.
+	Tier          int       `json:"tier,omitempty"`
+	ScoreInterval []float64 `json:"score_interval,omitempty"`
 }
 
 type effectiveRunStats struct {
@@ -106,12 +137,13 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
 	filter := normalizeEffectiveModelsFilter(r.URL.Query().Get("filter"))
 	sample := s.effectiveModelsSample().withQuery(r.URL.Query())
+	order := normalizeEffectiveModelsSort(r.URL.Query().Get("sort"))
 
 	prs, history := s.prModelsAttributedPRs(s.lastActionableForPRModels())
 	windowDur := governorPRModelsWindowDuration(window)
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
 	now := time.Now()
-	resp := aggregateContributeEffectiveModelsSample(prs, runs, window, filter, sample, now)
+	resp := aggregateContributeEffectiveModelsSorted(prs, runs, window, filter, sample, order, now)
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&resp.Coverage, history, prs, windowDur, now)
 	w.Header().Set("Content-Type", "application/json")
@@ -223,6 +255,10 @@ func aggregateContributeEffectiveModels(prs []ghpkg.PullRequest, runs []TaskRunR
 }
 
 func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, now time.Time) contributeEffectiveModelsResponse {
+	return aggregateContributeEffectiveModelsSorted(prs, runs, window, filter, sample, effectiveModelsSortRaw, now)
+}
+
+func aggregateContributeEffectiveModelsSorted(prs []ghpkg.PullRequest, runs []TaskRunRecord, window, filter string, sample effectiveModelsSample, order string, now time.Time) contributeEffectiveModelsResponse {
 	window = normalizeGovernorPRModelsWindow(window)
 	filter = normalizeEffectiveModelsFilter(filter)
 	contributorPRs := contributorPRKeysFromRuns(runs)
@@ -240,6 +276,7 @@ func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []Ta
 	}
 	prAgg := aggregateGovernorPRModels(filtered, window, now)
 	resp := aggregateEffectiveModelsFromPRAggregationSample(prAgg, aggregateEffectiveRunStats(runs, filter), filter, sample)
+	applyEffectiveModelsEvidence(&resp, collectEffectiveModelEvidence(filtered, runs, window, filter, now), order)
 	resp.ModelRollup = runStatsModelRollup
 	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now)
 	return resp

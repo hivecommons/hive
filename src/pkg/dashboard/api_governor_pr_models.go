@@ -44,6 +44,11 @@ type governorPRModelsResponse struct {
 	// each bucket mixes every run configuration of its model. Each bucket's
 	// Configurations is the per-configuration split (#21933).
 	ModelRollup string `json:"model_rollup,omitempty"`
+	// Sort is the order each bucket's effectiveness rank and tier follow
+	// ("raw" or "adjusted", ?sort=); ConcentrationThreshold is the share
+	// above which a row is flagged as one setup (#22314).
+	Sort                   string  `json:"sort,omitempty"`
+	ConcentrationThreshold float64 `json:"concentration_threshold,omitempty"`
 }
 
 // governorPRModelBucket is one canonical model (modelfamily.Canonical folds
@@ -248,6 +253,21 @@ type governorPRModelEffectiveness struct {
 	VerifiedPRRunRateCI  []float64 `json:"verified_pr_run_rate_ci,omitempty"`
 	FailureRateCI        []float64 `json:"failure_rate_ci,omitempty"`
 	NothingToShipRateCI  []float64 `json:"nothing_to_ship_rate_ci,omitempty"`
+
+	// Evidence breadth, difficulty, adjusted score and tier: the same values
+	// as the contributeEffectiveModelRow fields of the same names (#22314).
+	DistinctContributors   int                     `json:"distinct_contributors,omitempty"`
+	DistinctRepos          int                     `json:"distinct_repos,omitempty"`
+	DistinctConfigurations int                     `json:"distinct_configurations,omitempty"`
+	TopContributorShare    float64                 `json:"top_contributor_share,omitempty"`
+	TopConfigurationShare  float64                 `json:"top_configuration_share,omitempty"`
+	Concentrated           bool                    `json:"concentrated,omitempty"`
+	DifficultyMix          *effectiveDifficultyMix `json:"difficulty_mix,omitempty"`
+	AdjustedScore          float64                 `json:"adjusted_score,omitempty"`
+	DifficultyFactor       float64                 `json:"difficulty_factor,omitempty"`
+	AdjustedFallback       bool                    `json:"adjusted_fallback,omitempty"`
+	Tier                   int                     `json:"tier,omitempty"`
+	ScoreInterval          []float64               `json:"score_interval,omitempty"`
 }
 
 type governorPRMostReworkedItem struct {
@@ -289,6 +309,9 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&resp.Coverage, history, attributed, windowDur, now)
 	effective := aggregateEffectiveModelsFromPRAggregationSample(resp, aggregateEffectiveRunStats(runs, effectiveModelsFilterAll), effectiveModelsFilterAll, sample)
+	order := normalizeEffectiveModelsSort(r.URL.Query().Get("sort"))
+	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, effectiveModelsFilterAll, now), order)
+	resp.Sort, resp.ConcentrationThreshold = effective.Sort, effective.ConcentrationThreshold
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
 	applyGovernorPRModelEffortEffectiveness(&resp, aggregateEffectiveRunStatsByEffort(runs), sample)
 	applyGovernorPRModelConfigurations(&resp, attributed, runs, sample, now)
@@ -581,6 +604,19 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		VerifiedPRRunRateCI:  wilsonCI(rateCount(row.VerifiedPRRunRate, row.RunCount), row.RunCount),
 		FailureRateCI:        wilsonCI(rateCount(row.FailureRate, row.RunCount), row.RunCount),
 		NothingToShipRateCI:  wilsonCI(rateCount(row.NothingToShipRate, row.RunCount), row.RunCount),
+
+		DistinctContributors:   row.DistinctContributors,
+		DistinctRepos:          row.DistinctRepos,
+		DistinctConfigurations: row.DistinctConfigurations,
+		TopContributorShare:    row.TopContributorShare,
+		TopConfigurationShare:  row.TopConfigurationShare,
+		Concentrated:           row.Concentrated,
+		DifficultyMix:          row.DifficultyMix,
+		AdjustedScore:          row.AdjustedScore,
+		DifficultyFactor:       row.DifficultyFactor,
+		AdjustedFallback:       row.AdjustedFallback,
+		Tier:                   row.Tier,
+		ScoreInterval:          row.ScoreInterval,
 	}
 }
 
