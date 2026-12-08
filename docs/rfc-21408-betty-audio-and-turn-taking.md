@@ -1,6 +1,6 @@
 # RFC #21408: Betty's audio and turn-taking, with parts borrowed from Meetily and Pipecat
 
-Status: accepted with changes on [#21408](https://github.com/hivecommons/hive/issues/21408) (decisions 2026-12-04, direction update and correction 2026-12-05). Spike A and the Discord noise suppression have shipped; the smart-turn sidecar (C1) is merged as tooling but not wired in, because its first scorecard was negative. See [Status by spike](#status-by-spike).
+Status: accepted with changes on [#21408](https://github.com/hivecommons/hive/issues/21408) (decisions 2026-12-04, direction update and correction 2026-12-05). Spike A and the Discord noise suppression have shipped; the smart-turn sidecar (C1) is merged as tooling but not wired in, because its first scorecard was negative. Spike B has a first scorecard (2026-12-08): Parakeet beats `base.en` in noise and through laptop speakers, as an opt-in server that needs no quorum change. See [Status by spike](#status-by-spike).
 Target: Hive v5 meetings. Most of the code lands in [hivecommons/quorum](https://github.com/hivecommons/quorum) and [hivecommons/quorum-companion](https://github.com/hivecommons/quorum-companion), not in this repository.
 Scope: the audio front end (voice activity detection, noise suppression), the transcription model, end-of-turn detection and barge-in.
 Out of scope: Betty's policy (consent first, voice rules, chat rate limits, research caps, the meeting budget); Vexa and its Meet, Teams and Zoom bots; replacing Quorum or Betty with a framework or hosted voice platform; any code, prompt or config from Natively.
@@ -222,13 +222,54 @@ clips that have not started are cancelled on every platform whose adapter
 supports it. Additive `quorum.contract/v1.x`. Waits on a turn detector that
 has passed the bar.
 
-### B: Parakeet transcription (held)
+### B: Parakeet transcription (scored, server variant)
 
-[#21410](https://github.com/hivecommons/hive/issues/21410), labelled `hold`.
-For Betty, the version that matters is Parakeet TDT in the shared realtime
-transcription tier instead of `base.en`, which needs no client change. The
-on-device companion variant is out of scope for Betty; if it is ever built,
-its text-segment route is additive `quorum.contract/v1.x` (Q3).
+[#21410](https://github.com/hivecommons/hive/issues/21410). The owner lifted
+the hold on 2026-12-08, after the decisions above. For Betty, the version that
+matters is Parakeet TDT in the shared realtime transcription tier instead of
+`base.en`, which needs no client change. The on-device companion variant is
+out of scope for Betty. If it is ever built, its text-segment route is
+additive `quorum.contract/v1.x` (Q3).
+
+[hivecommons/quorum#175](https://github.com/hivecommons/quorum/pull/175)
+adds opt-in tooling under `tools/parakeet/` in quorum:
+
+- a fixture builder;
+- a scorer;
+- an OpenAI-compatible Parakeet server that quorum's existing transcription
+  client talks to unchanged;
+- the scorecard README.
+
+Nothing in quorum calls it.
+
+- **Scorecard.** Synthetic fixture: 20 meeting lines, 11 of them addressed to
+  Betty, in Kokoro TTS voices; four conditions, 80 clips. Linux x64, two CPUs.
+  Both models ran on sherpa-onnx with greedy decoding and no prompt.
+
+  | | Parakeet TDT 0.6B v3 int8 | Whisper `base.en` |
+  |---|---|---|
+  | Word error rate, all clips | 8.0% | 9.9% |
+  | Clean / noisy / soft / laptop speakers | 7.2 / 11.3 / 6.7 / 6.7% | 5.7 / 15.5 / 7.7 / 10.8% |
+  | Hotword recall | 74.3% | 69.4% |
+  | "hive queue" | 7 of 12 | 1 of 12 |
+  | "Betty" on addressed lines | 44 of 44 | 44 of 44 |
+  | Decode per utterance, p50 | 809 ms | 1,305 ms |
+  | CPU seconds per second of audio | 0.43 | 0.70 |
+  | Peak memory | about 1.0 GB | about 0.7 GB |
+  | Download | 487 MB | 209 MB |
+
+- **Not yet measured.** The baseline is the ONNX `base.en` without quorum's
+  prompt, not the deployed faster-whisper tier. Real speech needs the Q4
+  fixture. `speech_start_ms` needs a live hive. Apple silicon, Windows and
+  battery were not measured. Parakeet ignores the prompt; hotword biasing
+  would need the model's `bpe.vocab`.
+- **Verdict.** Parakeet is the better model in noise and through laptop
+  speakers, and the cheaper one per second of audio. It is worse on clean
+  speech. Before the realtime tier switches, score the deployed `base.en`,
+  with its prompt, against Parakeet on the Q4 fixture. If Parakeet still wins,
+  add it to the shared transcription service as a realtime model rather than
+  deploy the spike server. The on-device companion variant is not worth
+  building for Betty on this evidence.
 
 ## What unblocks the rest
 
@@ -240,7 +281,8 @@ moments Betty was addressed, with a hand-corrected transcript. With it:
 2. C1 is re-scored with `tools/smart-turn/score.py` and a live
    `live.persona_timings` run. If it clears the bar, the additive turn route
    lands, then barge-in (#21473), then C2 (#21472).
-3. B can be measured against `base.en` if it is taken off hold.
+3. B's server variant is scored against the deployed `base.en`, with its prompt
+   (`tools/parakeet/bench-http.js` in quorum).
 
 ## Smaller follow-ups the RFC proposed (not filed)
 
