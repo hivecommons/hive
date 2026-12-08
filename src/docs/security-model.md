@@ -325,6 +325,18 @@ variable names. The dashboard never returns a key value. Agents using cloud
 CLI backends (Claude, Copilot, Codex, Goose) run with the provider credential
 you connected, because the CLI needs it.
 
+**GitHub webhook secret.** The HMAC secret a self-hosted hive uses to
+verify `X-Hub-Signature-256` on GitHub deliveries is per hive, never
+fleet-shared. The hive generates it itself (Settings, Generate secret) and
+stores it only at `/data/github-webhook-secret.key` (0600) on its own data
+volume; no hive reads another hive's file, and no `hive.yaml` field carries
+the value (configuration only names env vars, and a `github.webhook_secret`
+key is ignored). `GITHUB_WEBHOOK_SECRET` overrides the file and must not be
+shared across hives: one leaked value would let an attacker sign deliveries
+for every hive that uses it. Tests in `src/pkg/github/webhook_secret_test.go`
+pin both properties
+([#22449](https://github.com/hivecommons/hive/issues/22449)).
+
 **Secrets at rest.** The secret values a spoke stores on its data volume
 (the owner-only key files under `/data/secrets`, the Copilot device-flow
 token, and the `github.token` value in the persisted runtime config) are
