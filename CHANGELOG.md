@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.477.1)
+
+### Changed
+
+- ACMM gap issues now give the contributor agent that picks them up something to work from: a one-line summary at the top, one recommended file for criteria whose pattern list offers a choice (for example `.editorconfig` for code style, with a warning not to add linter or formatter configs or whitespace rules that corrupt patches and Markdown), the full pattern list folded into a `<details>` block, a "Do not change" section on every issue (no edits to existing files, nothing under `.github/workflows/`, no other files from the pattern list), a `git status --short` check step, and, for files the hive reads, a note that their content steers the hive's agents so it must stay short and accurate (#22275).
+
 ## 2026-12-08 (v5.477.0)
 
 ### Added
