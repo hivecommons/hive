@@ -35,8 +35,8 @@ func kiroAPIKeyEnvPairs(agent *AgentProcess, backend string) []agentEnvPair {
 
 // refuseKiroLaunchWithoutKeyLocked fails a pi agent on a Kiro model closed when
 // its key file is missing, unreadable or empty: pi would otherwise start with
-// no credential and fail on every request. Mirrors the bob missing-key branch —
-// mark failed, log the PATH (never a value), announce in the pane — and reports
+// no credential and fail on every request. Mirrors the bob missing-key branch -
+// mark failed, log the PATH (never a value), announce in the pane - and reports
 // true so launchInTmux returns nil and one agent never aborts the fleet.
 func (m *Manager) refuseKiroLaunchWithoutKeyLocked(agent *AgentProcess, backend string) bool {
 	if !usesKiroAPIKey(agent, backend) {

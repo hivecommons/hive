@@ -154,7 +154,7 @@ func TestKiroLaunchRefusedWithoutKeyFile(t *testing.T) {
 	}
 }
 
-// TestKiroGateIgnoresOtherPiModels: the key file is opt-in — a pi agent on a
+// TestKiroGateIgnoresOtherPiModels: the key file is opt-in - a pi agent on a
 // non-Kiro model is never refused for a missing Kiro key.
 func TestKiroGateIgnoresOtherPiModels(t *testing.T) {
 	withKiroKeyFile(t, "")
