@@ -11,13 +11,13 @@ import (
 // /api/status agent entries carry the effective queue_effect
 // (hivecommons/hive#22460) so the dashboard can badge and group agents.
 func TestBuildMissingRuntimeAgent_QueueEffect(t *testing.T) {
-	cfg := &config.Config{Agents: map[string]config.AgentConfig{
+	cfg := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{
 		"scanner":  {Role: "scanner", Enabled: true},
 		"dedupe":   {Role: "dedupe", Enabled: true},
 		"reviewer": {Role: "reviewer", Enabled: true},
 		"pinned":   {Role: "scanner", QueueEffect: "gates", Enabled: true},
 		"guide":    {Role: "guide", Enabled: true},
-	}}
+	}}}
 	cases := map[string]string{
 		"scanner":  config.QueueEffectProduces,
 		"dedupe":   config.QueueEffectResolves,
