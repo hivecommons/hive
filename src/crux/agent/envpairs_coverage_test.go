@@ -80,3 +80,35 @@ func TestAgentEnvPairs_CodexUIDHome(t *testing.T) {
 		t.Error("codex UID>0 agent should set HOME")
 	}
 }
+
+// TestAgentEnvPairs_GHHost: a GHE spoke points the gh CLI at its forge through
+// GH_HOST; without it every gh call goes to github.com. A github.com hive must
+// not set it at all.
+func TestAgentEnvPairs_GHHost(t *testing.T) {
+	for _, tt := range []struct {
+		name, host string
+		want       bool
+	}{
+		{"enterprise host is exported", "ghe.example.test", true},
+		{"github.com hive sets nothing", "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewManager(map[string]config.AgentConfig{
+				"a": {Backend: "claude"},
+			}, discardLogger(), ProjectContext{GHHost: tt.host})
+			m.mu.RLock()
+			agent := m.agents["a"]
+			m.mu.RUnlock()
+			var got string
+			var present bool
+			for _, p := range m.agentEnvPairs(agent) {
+				if p.Key == "GH_HOST" {
+					got, present = p.Value, true
+				}
+			}
+			if present != tt.want || got != tt.host {
+				t.Errorf("GH_HOST = %q (present=%v), want %q (present=%v)", got, present, tt.host, tt.want)
+			}
+		})
+	}
+}
