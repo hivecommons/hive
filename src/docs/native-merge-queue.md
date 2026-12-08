@@ -202,8 +202,10 @@ holds it. A removed merger label or a missing, untrusted or stale queue
 approval speaks only to the queued (`lgtm`) lane's own authority: the queued
 lane withdraws for one of those reasons only when no other lane vouches for
 the entry. A lane vouches when its last pass found the PR's current head
-eligible and in the queue; its vouch lapses when that lane next rejects the
-PR, or after 30 minutes without a pass. So an approved contributor-lane PR
+eligible and in the queue; its vouch lapses when that lane next finds the PR
+ineligible (one of the withdrawal reasons above), or 30 minutes after the
+lane last queued it. A transient outcome on the vouching lane, such as a
+failed GitHub read or pending checks, leaves its vouch in place. So an approved contributor-lane PR
 that also carries `lgtm` stays queued instead of being withdrawn and
 re-enqueued every few minutes, which cancelled its merge group each time
 ([#22294](https://github.com/hivecommons/hive/issues/22294)). Vouches live in

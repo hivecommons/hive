@@ -49,7 +49,12 @@ func nativeQueueVouchReason(reason string) bool {
 }
 
 // note records lane's latest outcome for the PR at key: a queued outcome
-// vouches for head, any other outcome drops that lane's vouch.
+// vouches for head; an outcome that loses merge eligibility
+// (nativeQueueWithdrawReason) or names no reason or head drops that lane's
+// vouch. A transient or no-op outcome — an API error, pending checks, a
+// merge-train hold — leaves the vouch as it was, so one failed read during a
+// long merge group does not let the queued lane withdraw the entry; the TTL
+// still bounds a vouch the lane never renews.
 func (v *nativeQueueVouches) note(key, lane, head, reason string, now time.Time) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -62,6 +67,9 @@ func (v *nativeQueueVouches) note(key, lane, head, reason string, now time.Time)
 		if len(lanes) == 0 {
 			delete(v.byPR, k)
 		}
+	}
+	if !nativeQueueVouchReason(reason) && head != "" && reason != "" && !nativeQueueWithdrawReason(reason) {
+		return
 	}
 	if head == "" || !nativeQueueVouchReason(reason) {
 		if lanes := v.byPR[key]; lanes != nil {

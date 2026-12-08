@@ -69,7 +69,9 @@ func TestQueuedLaneWithdrawsEntriesNoOtherLaneVouchesFor(t *testing.T) {
 		{name: "contributor lane vouches from a forge-state snapshot", before: []outcome{{lane: stageLaneContributor, head: "sha7", reason: queuedOK, snapshot: true}}, reason: autoMergeReasonNoHiveQueueApproval},
 		{name: "trusted-author lane vouches", before: []outcome{{lane: stageLaneTrusted, head: "sha7", reason: nativeQueueReason}}, reason: "queue-approval-head-changed"},
 		{name: "vouch for another head", before: []outcome{{lane: stageLaneContributor, head: "sha6", reason: queuedOK}}, reason: autoMergeReasonNoHiveQueueApproval, want: 1},
-		{name: "vouching lane rejects later", before: []outcome{{lane: stageLaneContributor, head: "sha7", reason: queuedOK}, {lane: stageLaneContributor, head: "sha7", reason: "check-pending"}}, reason: autoMergeReasonNoHiveQueueApproval, want: 1},
+		{name: "vouching lane sees pending checks later", before: []outcome{{lane: stageLaneContributor, head: "sha7", reason: queuedOK}, {lane: stageLaneContributor, head: "sha7", reason: "check-pending"}}, reason: autoMergeReasonNoHiveQueueApproval},
+		{name: "vouching lane fails a read later", before: []outcome{{lane: stageLaneContributor, head: "sha7", reason: queuedOK}, {lane: stageLaneContributor, head: "sha7", reason: "fetch-pr"}}, reason: autoMergeReasonNoHiveQueueApproval},
+		{name: "transient outcome does not outlive the TTL", before: []outcome{{lane: stageLaneContributor, head: "sha7", reason: queuedOK, after: nativeQueueVouchTTL / 2}, {lane: stageLaneContributor, head: "sha7", reason: "fetch-pr", after: nativeQueueVouchTTL / 2}}, reason: autoMergeReasonNoHiveQueueApproval, want: 1},
 		{name: "vouch expired", before: []outcome{{lane: stageLaneContributor, head: "sha7", reason: queuedOK, after: nativeQueueVouchTTL}}, reason: autoMergeReasonNoHiveQueueApproval, want: 1},
 		{name: "queued lane's own vouch", before: []outcome{{lane: nativeQueueLaneQueued, head: "sha7", reason: queuedOK}}, reason: autoMergeReasonNoHiveQueueApproval, want: 1},
 		{name: "hold withdraws a vouched entry", before: []outcome{{lane: stageLaneContributor, head: "sha7", reason: queuedOK}}, reason: "held", want: 1},
@@ -99,6 +101,35 @@ func TestQueuedLaneWithdrawsEntriesNoOtherLaneVouchesFor(t *testing.T) {
 			c.reconcileNativeQueueGate(context.Background(), nativeQueueLaneQueued, "acme", "widget", pr, tc.reason)
 			if f.dequeues != tc.want {
 				t.Fatalf("dequeues=%d, want %d", f.dequeues, tc.want)
+			}
+		})
+	}
+}
+
+// TestNativeQueueVouchDropsOnlyOnEligibilityLoss pins which later outcomes of
+// the vouching lane end its vouch: an eligibility loss or an outcome with no
+// head or reason does; a transient or no-op outcome does not.
+func TestNativeQueueVouchDropsOnlyOnEligibilityLoss(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 28, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, head, reason string
+		kept               bool
+	}{
+		{name: "hold", head: "sha7", reason: "held"},
+		{name: "change request", head: "sha7", reason: "changes-requested"},
+		{name: "no reason", head: "sha7"},
+		{name: "no head", reason: "check-pending"},
+		{name: "pending checks", head: "sha7", reason: "check-pending", kept: true},
+		{name: "failed read", head: "sha7", reason: "fetch-pr", kept: true},
+		{name: "merge guard", head: "sha7", reason: basePreparationPrefix + "merge-guard", kept: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &nativeQueueVouches{}
+			v.note("acme/widget#7", stageLaneContributor, "sha7", nativeQueueReason, now)
+			v.note("acme/widget#7", stageLaneContributor, tc.head, tc.reason, now)
+			got := v.otherLane("acme/widget#7", nativeQueueLaneQueued, "sha7", now) != ""
+			if got != tc.kept {
+				t.Fatalf("vouch kept=%v, want %v", got, tc.kept)
 			}
 		})
 	}
