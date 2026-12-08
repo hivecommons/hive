@@ -1,0 +1,346 @@
+package scheduler
+
+import (
+	"bytes"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
+)
+
+// Dispatch-time work bundling (#22364): same-file children of one root are
+// offered as ONE work package (one claim on the root, one PR carrying a
+// Fixes keyword per child, sequenced by dependency), unrelated children
+// stay separate, a maintainer directive on the root is the grouping
+// instruction, and every decision is visible in the lane log.
+
+const bundleFamilyFile = "src/pkg/dashboard/contribute_effective_models.go"
+
+// bundleFamily builds a root with its children. Each child's body cites the
+// files it edits and carries the parent marker the issue relay writes.
+func bundleFamily(t *testing.T, directive string, children ...github.Issue) []github.Issue {
+	t.Helper()
+	root := github.Issue{
+		Repo: "test-org/console", Number: 100, Title: "effective models family", AgeMinutes: 30,
+		Body: "Tracker for the effective-models work." + directiveBody(directive),
+	}
+	out := []github.Issue{root}
+	for _, child := range children {
+		child.Repo = "test-org/console"
+		child.Body = strings.TrimRight(child.Body, "\n") + "\n\n<!-- hive:parent 100 -->"
+		out = append(out, child)
+	}
+	return out
+}
+
+func directiveBody(directive string) string {
+	switch directive {
+	case github.BundleDirectiveConsolidate:
+		return "\n\n<!-- hive:bundle consolidate -->"
+	case github.BundleDirectiveSeparate:
+		return "\n\n<!-- hive:bundle separate -->"
+	default:
+		return ""
+	}
+}
+
+func bundleChild(number int, age int, body string, deps ...github.IssueDependency) github.Issue {
+	return github.Issue{
+		Number: number, Title: "child " + body, AgeMinutes: age,
+		Body: body, DependsOn: deps,
+	}
+}
+
+func TestBundleWorkPackages_SameFileChildrenGroupIntoOnePackage(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	issues := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
+	)
+
+	singles, bundles := s.bundleWorkPackages(issues)
+	if len(bundles) != 1 {
+		t.Fatalf("bundles = %d, want 1 (same primary file):\n%+v", len(bundles), bundles)
+	}
+	w := bundles[0]
+	if w.Root.Number != 100 {
+		t.Fatalf("bundle root = #%d, want the family root #100 (claim the root, not the child)", w.Root.Number)
+	}
+	if len(w.Children) != 2 || w.Children[0].Number != 101 || w.Children[1].Number != 102 {
+		t.Fatalf("bundle children = %+v, want #101 and #102", w.Children)
+	}
+	if !strings.Contains(w.Reason, bundleFamilyFile) {
+		t.Fatalf("bundle reason = %q, want the shared file named", w.Reason)
+	}
+	// The children leave the singles list; the root stays as the package's
+	// anchor and is rendered as the bundle, not as a standalone row.
+	for _, number := range []int{101, 102} {
+		for _, single := range singles {
+			if single.Number == number {
+				t.Fatalf("#%d must be consumed by the bundle, not offered separately", number)
+			}
+		}
+	}
+	if len(singles) != 1 || singles[0].Number != 100 {
+		t.Fatalf("singles = %+v, want only the root anchoring the bundle", singles)
+	}
+}
+
+func TestBundleWorkPackages_UnrelatedChildrenStaySeparate(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	issues := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(103, 15, "widget fix in src/pkg/other/widget.go"),
+	)
+
+	singles, bundles := s.bundleWorkPackages(issues)
+	if len(bundles) != 0 {
+		t.Fatalf("bundles = %d, want 0 for children editing unrelated files:\n%+v", len(bundles), bundles)
+	}
+	if len(singles) != 3 {
+		t.Fatalf("singles = %d, want all three issues offered one by one", len(singles))
+	}
+}
+
+func TestBundleWorkPackages_DirectiveConsolidateBundlesUnrelatedChildren(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	issues := bundleFamily(t, github.BundleDirectiveConsolidate,
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(103, 15, "widget fix in src/pkg/other/widget.go"),
+	)
+
+	_, bundles := s.bundleWorkPackages(issues)
+	if len(bundles) != 1 || len(bundles[0].Children) != 2 {
+		t.Fatalf("bundles = %+v, want one package carrying both children despite disjoint files", bundles)
+	}
+	if bundles[0].Directive != github.BundleDirectiveConsolidate ||
+		!strings.Contains(bundles[0].Reason, "directive") {
+		t.Fatalf("bundle = %+v, want the maintainer directive recorded as the grouping instruction", bundles[0])
+	}
+}
+
+func TestBundleWorkPackages_DirectiveSeparateKeepsSameFileChildrenApart(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	issues := bundleFamily(t, github.BundleDirectiveSeparate,
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
+	)
+
+	singles, bundles := s.bundleWorkPackages(issues)
+	if len(bundles) != 0 {
+		t.Fatalf("bundles = %d, want 0: the directive overrules the overlap rule", len(bundles))
+	}
+	if len(singles) != 3 {
+		t.Fatalf("singles = %d, want all three issues offered one by one", len(singles))
+	}
+}
+
+func TestBundleWorkPackages_SequencesByDependency(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	// #102 consumes #101's output, and the list offers #102 first: the
+	// bundle must sequence the dependency ahead of its consumer.
+	issues := bundleFamily(t, "",
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile,
+			github.IssueDependency{Key: "test-org/console#101"}),
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+	)
+
+	_, bundles := s.bundleWorkPackages(issues)
+	if len(bundles) != 1 {
+		t.Fatalf("bundles = %d, want 1", len(bundles))
+	}
+	got := bundles[0].Children
+	if got[0].Number != 101 || got[1].Number != 102 {
+		t.Fatalf("bundle sequence = [#%d #%d], want #101 (dependency) before #102 (consumer)",
+			got[0].Number, got[1].Number)
+	}
+}
+
+func TestBundleWorkPackages_ChildBlockedOutsideTheBundleStaysOut(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	issues := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile,
+			github.IssueDependency{Key: "test-org/console#900"}),
+	)
+
+	singles, bundles := s.bundleWorkPackages(issues)
+	if len(bundles) != 0 {
+		t.Fatalf("bundles = %d, want 0: #102 is blocked by an issue outside the family", len(bundles))
+	}
+	// #102 returns to the singles list, where the existing blocked partition
+	// defers it exactly as before.
+	found := false
+	for _, single := range singles {
+		if single.Number == 102 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("#102 must return to the singles list, not vanish")
+	}
+}
+
+func TestBundleWorkPackages_RootNotOfferedMeansNoBundle(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	children := []github.Issue{
+		{Repo: "test-org/console", Number: 101, Title: "child one", AgeMinutes: 20,
+			Body: "edits " + bundleFamilyFile + "\n\n<!-- hive:parent 100 -->"},
+		{Repo: "test-org/console", Number: 102, Title: "child two", AgeMinutes: 10,
+			Body: "edits " + bundleFamilyFile + "\n\n<!-- hive:parent 100 -->"},
+	}
+	singles, bundles := s.bundleWorkPackages(children)
+	if len(bundles) != 0 {
+		t.Fatalf("bundles = %d, want 0: the claim lands on the root, so a family whose root is not offered cannot bundle", len(bundles))
+	}
+	if len(singles) != 2 {
+		t.Fatalf("singles = %d, want both children offered", len(singles))
+	}
+}
+
+func TestFormatIssueList_RendersWorkPackage(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	issues := bundleFamily(t, "",
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile,
+			github.IssueDependency{Key: "test-org/console#101"}),
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+	)
+	issues = append(issues, github.Issue{
+		Repo: "test-org/console", Number: 105, Title: "unrelated work", AgeMinutes: 5,
+		Body: "edits src/pkg/other/widget.go",
+	})
+
+	out, failClosed := s.formatIssueListForAgent("architect", issues, false)
+	if failClosed {
+		t.Fatal("list fail-closed without cause")
+	}
+	for _, want := range []string{
+		"WORK PACKAGE (2 children bundled at dispatch)",
+		"claim the ROOT test-org/console#100",
+		"why bundled: children edit overlapping file sets (" + bundleFamilyFile + ")",
+		"ONE PR for the whole bundle",
+		"Fixes #101, Fixes #102",
+		"sequence: test-org/console#101 -> test-org/console#102",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("work package render missing %q:\n%s", want, out)
+		}
+	}
+	// The unrelated issue stays a standalone offer.
+	if !strings.Contains(out, "unrelated work") {
+		t.Errorf("unrelated issue must still be offered separately:\n%s", out)
+	}
+	// The bundled children are not offered as standalone rows: their only
+	// appearance is inside the package.
+	if strings.Contains(out, "test-org/console#101 [") {
+		t.Errorf("bundled child #101 must not be offered as its own row:\n%s", out)
+	}
+}
+
+func TestFormatIssueList_ScannerLaneDoesNotBundle(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	issues := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
+	)
+
+	scannerOut, _ := s.formatIssueListForAgent("scanner", issues, false)
+	if strings.Contains(scannerOut, "WORK PACKAGE") {
+		t.Errorf("scanner lane files and decomposes work; it must not be handed implementation bundles:\n%s", scannerOut)
+	}
+	implOut, _ := s.formatIssueListForAgent("architect", issues, false)
+	if !strings.Contains(implOut, "WORK PACKAGE") {
+		t.Errorf("implementing lane missing the work package:\n%s", implOut)
+	}
+}
+
+func TestBundleDecisionIsVisibleInTheLaneLog(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	cfg := &config.Config{Project: config.ProjectConfig{Org: "test-org", Repos: []string{"test-org/console"}}}
+	s := New(cfg, logger)
+	issues := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
+	)
+
+	s.bundleWorkPackages(issues)
+	logged := buf.String()
+	for _, want := range []string{
+		"work bundle: same-file children grouped into one work package",
+		"root=test-org/console#100",
+		"children=test-org/console#101,test-org/console#102",
+		"children edit overlapping file sets",
+	} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("lane log missing %q:\n%s", want, logged)
+		}
+	}
+
+	// A separate directive is a decision too: it must be visible with its
+	// reason, not silent.
+	buf.Reset()
+	issues = bundleFamily(t, github.BundleDirectiveSeparate,
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
+	)
+	s.bundleWorkPackages(issues)
+	if !strings.Contains(buf.String(), "work bundle: maintainer directive keeps children separate") {
+		t.Errorf("lane log missing the separate-directive decision:\n%s", buf.String())
+	}
+}
+
+func TestBundleWorkPackages_ProseDirectiveOnRootIsHonored(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	// The plain-language form a maintainer writes by hand, as on #22310.
+	root := github.Issue{Repo: "test-org/console", Number: 200, Title: "family", AgeMinutes: 30,
+		Body: "Dispatch directive for the family: CONSOLIDATE. Implement them as ONE PR PER ROOT."}
+	issues := []github.Issue{
+		root,
+		{Repo: "test-org/console", Number: 201, Title: "child one", AgeMinutes: 20,
+			Body: "edits " + bundleFamilyFile + "\n\n<!-- hive:parent 200 -->"},
+		{Repo: "test-org/console", Number: 202, Title: "child two", AgeMinutes: 10,
+			Body: "edits src/pkg/other/widget.go\n\n<!-- hive:parent 200 -->"},
+	}
+
+	_, bundles := s.bundleWorkPackages(issues)
+	if len(bundles) != 1 || len(bundles[0].Children) != 2 {
+		t.Fatalf("bundles = %+v, want one package covering both children per the prose directive", bundles)
+	}
+}
+
+func TestBundleWorkPackages_SplitFamilyYieldsOnePackagePerFileGroup(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	issues := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
+		bundleChild(103, 15, "widget fix in src/pkg/other/widget.go"),
+		bundleChild(104, 8, "widget polish in src/pkg/other/widget.go"),
+	)
+
+	singles, bundles := s.bundleWorkPackages(issues)
+	if len(bundles) != 2 {
+		t.Fatalf("bundles = %d, want 2 (one per file group):\n%+v", len(bundles), bundles)
+	}
+	for _, w := range bundles {
+		if w.Root.Number != 100 {
+			t.Fatalf("bundle root = #%d, want the family root: both packages anchor on one claim", w.Root.Number)
+		}
+		if len(w.Children) != 2 {
+			t.Fatalf("bundle children = %+v, want the two children of its file group", w.Children)
+		}
+	}
+	// Both packages are offered at the root's position, not one of them lost.
+	entries := bundleEntries(singles, bundles)
+	packages := 0
+	for _, e := range entries {
+		if e.bundle != nil {
+			packages++
+		}
+	}
+	if packages != 2 {
+		t.Fatalf("bundleEntries offered %d packages, want 2", packages)
+	}
+}
