@@ -9090,6 +9090,57 @@ test('#7996 a login wall with a human attached stays blocked-on-human indefinite
   } finally { console.warn = warn; teardown(relay); }
 });
 
+// ── hivecommons/hive#22403: a container's Claude login is a borrowed access token ──
+// `just contribute-hive claude` stages the host's login without its rotating
+// refresh token and says so with HIVE_CLAUDE_LOGIN_STAGING=access-only. A
+// login wall there is the staged access token running out, and the fix is to
+// restart the instance so it re-stages the host's current login: the relay
+// must say that, not just "run /login" (which lasts only for this run).
+test('#22403 a login wall under access-only staging names the staged token and the restart', () => {
+  const relay = loadRelay({
+    backend: 'claude', paneText: CLAUDE_LOGIN_EXPIRED_PANE, attachedClients: false,
+    env: { HIVE_CLAUDE_LOGIN_STAGING: 'access-only' },
+  });
+  const warned = [];
+  const warn = console.warn; console.warn = (...a) => { warned.push(a.join(' ')); };
+  const log = console.log; console.log = () => {};
+  try {
+    relay.setCliReady(true);
+    assignTask(relay, 't-staged-login');
+    const before = relay.__sent.length;
+    relay.__crashTick();
+    const blocked = relay.__sent.slice(before).find(m => m.status === 'blocked_on_human');
+    assert.ok(blocked, 'inside the grace the wall is still blocked-on-human');
+    assert.match(blocked.summary, /staged claude access token expired/i);
+    assert.match(blocked.summary, /restart the contributor instance/i);
+    assert.ok(warned.some(l => /staged claude access token expired/i.test(l) && /re-stage/.test(l)),
+      `the relay log must name the specific condition: ${JSON.stringify(warned)}`);
+    assert.ok(!warned.some(l => /is blocked on an expired claude login/.test(l)),
+      'the generic expired-login line hides the cause (#22403)');
+
+    for (let i = 1; i < relay.LOGIN_WALL_GRACE_TICKS; i++) relay.__crashTick();
+    const failed = relay.__sent.slice(before).find(m => m.type === 'task_failed');
+    assert.ok(failed, 'past the grace the task is handed back');
+    assert.strictEqual(failed.failure_kind, 'environment');
+    assert.match(failed.reason, /staged claude access token expired/i);
+    assert.match(failed.reason, /#22403/);
+    assert.match(failed.reason, /restart this contributor instance on the host to re-stage/i);
+    assert.strictEqual(relay.loginHoldActive(), true);
+  } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+
+test('#22403 the access-only wording is claude-only and needs the launcher\'s flag', () => {
+  for (const [backend, env] of [['claude', null], ['codex', { HIVE_CLAUDE_LOGIN_STAGING: 'access-only' }]]) {
+    const relay = loadRelay({ backend, env });
+    try {
+      const wording = relay.loginExpiredWording();
+      assert.match(`${wording.cause}: ${wording.remedy}`, /login expired: the CLI refuses every prompt until someone attaches and runs \/login/,
+        `${backend} without a staged claude login keeps the generic wording`);
+      assert.ok(!/staged/.test(wording.summary), `${backend}: ${wording.summary}`);
+    } finally { teardown(relay); }
+  }
+});
+
 test('#7996 ready is withheld at the choke point and pushed assignments are declined during a login hold', () => {
   const relay = loadRelay({ backend: 'claude', paneText: CLAUDE_LOGIN_EXPIRED_PANE });
   const warn = console.warn; console.warn = () => {};

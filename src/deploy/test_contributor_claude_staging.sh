@@ -48,6 +48,12 @@ if ! command -v just >/dev/null 2>&1; then
   hive_test_skip "'just' not installed; cannot exercise the recipe"
   hive_test_report; exit $?
 fi
+# The recipe needs jq to stage the Claude login without its refresh token
+# (#22403); without jq it stages no credential at all.
+if ! command -v jq >/dev/null 2>&1; then
+  hive_test_skip "'jq' not installed; cannot exercise the refresh-less Claude staging"
+  hive_test_report; exit $?
+fi
 
 echo "=== contributor container stages an allowlist of ~/.claude (#7836) ==="
 
@@ -72,8 +78,15 @@ printf '%s\n' 'GH_TOKEN=placeholder-github-token' \
 printf '%s\n' '{}' > "$FAKE_HOME/.config/claude-code/config.json"
 
 # A credential the recipe's #5088 gate accepts (non-empty accessToken, no
-# expiry), so the populated runs exercise the normal launch path.
-CRED_FIXTURE='{"claudeAiOauth":{"accessToken":"stub-access-token","refreshToken":"stub-refresh-token","expiresAt":0}}'
+# expiry), so the populated runs exercise the normal launch path. It carries a
+# refresh token and an MCP login so the #22403 stripping is observable.
+CRED_FIXTURE='{"claudeAiOauth":{"accessToken":"stub-access-token","refreshToken":"stub-refresh-token","refreshTokenExpiresAt":0,"expiresAt":0,"scopes":["user:inference"]},"mcpOAuth":{"srv":{"refreshToken":"stub-mcp-refresh"}}}'
+# What the container must receive (#22403): the claudeAiOauth block with the
+# access token, without the rotating refresh token, and nothing else.
+STAGED_CRED_WANT='{"claudeAiOauth":{"accessToken":"stub-access-token","expiresAt":0,"scopes":["user:inference"]}}'
+# An expired access token the HOST can refresh by itself (it has a refresh
+# token). The container cannot, because it never receives that token.
+EXPIRED_CRED_FIXTURE='{"claudeAiOauth":{"accessToken":"stub-access-token","refreshToken":"stub-refresh-token","expiresAt":1000}}'
 SETTINGS_FIXTURE='{"model":"settings-fixture"}'
 
 # populate_claude_home lays out ~/.claude the way the reporting host's looked.
@@ -196,8 +209,16 @@ for runtime in docker podman; do
       backups todos statsig shell-snapshots session-env plugins; do
     lacks "$runtime: $leak does not reach the container" "$TREE" "$leak"
   done
-  check "$runtime: the staged credential is the host's, byte for byte" \
-    "$CRED_FIXTURE" "$(cat "$CAPTURE.claude-cred" 2>/dev/null)"
+  check "$runtime: the staged credential is the host's access token without the refresh token (#22403)" \
+    "$STAGED_CRED_WANT" "$(cat "$CAPTURE.claude-cred" 2>/dev/null)"
+  lacks "$runtime: no refresh token reaches the container (#22403)" \
+    "$(cat "$CAPTURE.claude-cred" 2>/dev/null)" "refresh"
+  check "$runtime: the host's credential is left exactly as it was" \
+    "$CRED_FIXTURE" "$(cat "$FAKE_HOME/.claude/.credentials.json")"
+  contains "$runtime: the relay is told its Claude login is access-only (#22403)" \
+    "$(cat "$CAPTURE" 2>/dev/null)" "HIVE_CLAUDE_LOGIN_STAGING=access-only"
+  contains "$runtime: the operator is told the refresh token stayed on the host" \
+    "$OUT" "access token only: the refresh token stays with the host login"
   check "$runtime: the staged credential keeps its 0600 mode" \
     "600" "$(cat "$CAPTURE.claude-mode" 2>/dev/null)"
   SRC="$(claude_mount_source)"
@@ -215,6 +236,58 @@ for runtime in docker podman; do
     "$OUT" "Staged:    .credentials.json settings.json from $FAKE_HOME/.claude"
   lacks "$runtime: a usable credential raises no login warning" "$OUT" "No usable Claude credential"
 done
+
+echo ""
+echo "-- two containers from one host login (#22403) --"
+# Neither run may hand its container a refresh token, so neither container can
+# rotate the login out from under the host or the other container.
+populate_claude_home
+run_contributor docker >/dev/null; RC1=$?
+FIRST="$(cat "$CAPTURE.claude-cred" 2>/dev/null)"
+run_contributor podman >/dev/null; RC2=$?
+SECOND="$(cat "$CAPTURE.claude-cred" 2>/dev/null)"
+check "both launches succeed" "0 0" "$RC1 $RC2"
+check "the first container holds the access token only" "$STAGED_CRED_WANT" "$FIRST"
+check "the second container holds the access token only" "$STAGED_CRED_WANT" "$SECOND"
+check "the host's login is untouched by both" "$CRED_FIXTURE" "$(cat "$FAKE_HOME/.claude/.credentials.json")"
+
+echo ""
+echo "-- an expired host access token with a refresh token (#22403) --"
+populate_claude_home
+printf '%s\n' "$EXPIRED_CRED_FIXTURE" > "$FAKE_HOME/.claude/.credentials.json"
+OUT="$(run_contributor docker)"; RC=$?
+check "an interactive run still launches" "0" "$RC"
+lacks "the container is not given the refresh token to refresh with" \
+  "$(cat "$CAPTURE.claude-cred" 2>/dev/null)" "refresh"
+contains "the #5088 warning fires: the container cannot refresh an expired token" \
+  "$OUT" "No usable Claude credential"
+contains "the warning names the host refresh as the fix" "$OUT" "no /login needed"
+OUT="$(run_contributor docker CONTRIBUTOR_MODE=headless)"; RC=$?
+check "a headless run refuses rather than stopping at Login expired" "1" "$RC"
+contains "the headless refusal names the host refresh" "$OUT" "no /login needed"
+
+echo ""
+echo "-- an expired login with no refresh token (#22403) --"
+populate_claude_home
+printf '%s\n' '{"claudeAiOauth":{"accessToken":"stub-access-token","expiresAt":1000}}' > "$FAKE_HOME/.claude/.credentials.json"
+OUT="$(run_contributor docker CONTRIBUTOR_MODE=headless)"; RC=$?
+check "a headless run refuses" "1" "$RC"
+contains "the refusal asks for /login on the host" "$OUT" "claude   # then /login"
+lacks "it does not promise a refresh the host cannot do" "$OUT" "no /login needed"
+
+echo ""
+echo "-- jq cannot strip the refresh token (#22403) --"
+# Fail closed: a jq that fails must leave the container with no credential,
+# never with the full file.
+JQ_FAIL_BIN="$WORK/jq-fail-bin"
+mkdir -p "$JQ_FAIL_BIN"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 3' > "$JQ_FAIL_BIN/jq"
+chmod +x "$JQ_FAIL_BIN/jq"
+populate_claude_home
+OUT="$(run_contributor docker PATH="$JQ_FAIL_BIN:$STUB_BIN:$PATH")"; RC=$?
+check "the run still launches" "0" "$RC"
+check "the container's ~/.claude holds no credential" "./settings.json" "$(staged_tree)"
+contains "the operator is told the credential was not staged" "$OUT" ".credentials.json NOT staged"
 
 echo ""
 echo "-- a host with a credential but no settings.json --"

@@ -2026,7 +2026,9 @@ contribute-hive backend="" mode="docker": check-version
       # allowlist, file by file, and never a tree:
       #   .credentials.json — the OAuth token; the one file the container must
       #                       have, and exactly what the K8s path materializes
-      #                       for itself (contributor-agent.sh, #5103)
+      #                       for itself (contributor-agent.sh, #5103). It is
+      #                       staged WITHOUT its refresh token: see
+      #                       claude_refreshless_login below (#22403)
       #   settings.json     — the contributor's own Claude Code configuration
       #                       (proxy env, model, permissions); no history in it
       # Claude Code recreates projects/, history.jsonl and the rest on first
@@ -2034,39 +2036,89 @@ contribute-hive backend="" mode="docker": check-version
       # empty, writable ~/.claude and the #5088 credential gate says so. The
       # staged list is printed so the exposure is visible rather than silent.
       CLAUDE_STAGE_ALLOWLIST=".credentials.json settings.json"
+      # claude_refreshless_login <host-credentials> <staged-credentials> : write
+      # the container's copy of the Claude login: the claudeAiOauth block with
+      # the access token, WITHOUT refreshToken and refreshTokenExpiresAt, and
+      # nothing else from the file (#22403).
+      #
+      # Claude's OAuth refresh token rotates: each refresh spends it and mints a
+      # new one. A full copy made the host and the container two holders of one
+      # single-use credential, so whichever side refreshed first silently
+      # logged the other out: the host refreshed and 14 seconds later the
+      # container's Claude Code failed its own refresh, emptied its credential
+      # file and stopped mid-task at "Login expired". The host owns the login
+      # and is its only refresh holder; the container only borrows the current
+      # access token, so it has nothing to rotate and can never invalidate the
+      # host's login (or another container's). This is the same rule hive-server
+      # user sessions follow (sessionClaudeLogin, #18728).
+      #
+      # Fails closed: without jq, or for a file that is not a login with an
+      # access token, nothing is staged (and the #5088 gate says so) rather
+      # than a copy that still carries the refresh token. jq's output and
+      # errors never reach the terminal, so no token material is printed.
+      claude_refreshless_login() {
+        local src="$1" dst="$2"
+        command -v jq >/dev/null 2>&1 || return 1
+        if ( umask 077; jq -ce '.claudeAiOauth as $o | select(($o | type) == "object" and (($o.accessToken // "") | type) == "string" and ($o.accessToken // "") != "") | {claudeAiOauth: ($o | del(.refreshToken, .refreshTokenExpiresAt))}' "$src" > "$dst" 2>/dev/null ) && chmod 600 "$dst" 2>/dev/null; then
+          return 0
+        fi
+        rm -f "$dst"
+        return 1
+      }
       stage_claude_home() {
-        local src="$1" dst="$2" f staged=""
+        local src="$1" dst="$2" f staged="" note=""
         mkdir -p "$dst"
         for f in ${CLAUDE_STAGE_ALLOWLIST}; do
           # -f, not -e: a directory named like an allowed file is not the file.
-          # cp -p keeps .credentials.json at the 0600 Claude Code expects.
-          if [ -f "${src}/${f}" ] && cp -p "${src}/${f}" "${dst}/${f}" 2>/dev/null; then
+          [ -f "${src}/${f}" ] || continue
+          if [ "$f" = ".credentials.json" ]; then
+            if claude_refreshless_login "${src}/${f}" "${dst}/${f}"; then
+              staged="${staged:+${staged} }${f}"
+              note=" (access token only: the refresh token stays with the host login, #22403)"
+            elif ! command -v jq >/dev/null 2>&1; then
+              note=" (.credentials.json NOT staged: jq is needed to stage the login without its refresh token, #22403)"
+            else
+              note=" (.credentials.json NOT staged: it holds no Claude access token)"
+            fi
+          # cp -p keeps the file's mode.
+          elif cp -p "${src}/${f}" "${dst}/${f}" 2>/dev/null; then
             staged="${staged:+${staged} }${f}"
           fi
         done
-        echo "Staged:    ${staged:-nothing} from ${src} (allowlist: ${CLAUDE_STAGE_ALLOWLIST}; transcripts, history and memory stay on the host)"
+        echo "Staged:    ${staged:-nothing} from ${src}${note} (allowlist: ${CLAUDE_STAGE_ALLOWLIST}; transcripts, history and memory stay on the host)"
       }
       # claude_staged_credential_usable <path> : can the container authenticate
       # with the credential we just staged, without a human completing a login?
       #
-      # Mirrors pkg/claude's ReadAccessToken rule — a claudeAiOauth block with a
-      # non-empty accessToken, not past its expiresAt — with ONE deliberate
-      # addition: an expired access token that still carries a refreshToken is
-      # treated as usable, because Claude Code refreshes it silently and no
-      # login prompt appears. Warning there would be crying wolf, and the
-      # refreshed token being discarded with the staging dir costs nothing,
-      # since the host's refreshToken still works on the next run.
+      # Mirrors pkg/claude's ReadAccessToken rule: a claudeAiOauth block with a
+      # non-empty accessToken, not past its expiresAt. An expired access token
+      # is NOT usable here even when the host's file carries a refresh token:
+      # the staged copy has no refresh token (claude_refreshless_login, #22403),
+      # so the container cannot refresh it and would stop at "Login expired".
+      # Running claude on the host refreshes the host's login; the next launch
+      # stages the new access token.
       #
-      # Without jq the check cannot run; stay silent rather than guess. Expiry is
-      # compared in milliseconds (what Claude Code writes) built from `date +%s`
-      # rather than %3N, which BSD/macOS date does not support.
+      # Without jq the check cannot run; stay silent rather than guess (without
+      # jq nothing was staged, so the missing file already fails the check).
+      # Expiry is compared in milliseconds (what Claude Code writes) built from
+      # `date +%s` rather than %3N, which BSD/macOS date does not support.
       claude_staged_credential_usable() {
         local path="$1"
         [ -f "$path" ] || return 1
         command -v jq >/dev/null 2>&1 || return 0
-        jq -e --argjson now "$(( $(date +%s) * 1000 ))" '.claudeAiOauth as $o | (($o.accessToken // "") != "") and ((($o.expiresAt // 0) == 0) or (($o.expiresAt // 0) >= $now) or (($o.refreshToken // "") != ""))' "$path" >/dev/null 2>&1
+        jq -e --argjson now "$(( $(date +%s) * 1000 ))" '.claudeAiOauth as $o | (($o.accessToken // "") != "") and ((($o.expiresAt // 0) == 0) or (($o.expiresAt // 0) >= $now))' "$path" >/dev/null 2>&1
+      }
+      # claude_host_login_refreshable <host-credentials> : the host holds a
+      # login whose access token has expired but which Claude Code on the host
+      # can refresh by itself (it carries a refresh token). Only decides which
+      # remedy the #5088 gate names: no token value is read out of jq.
+      claude_host_login_refreshable() {
+        local path="$1"
+        [ -f "$path" ] && command -v jq >/dev/null 2>&1 || return 1
+        jq -e '.claudeAiOauth as $o | (($o.refreshToken // "") != "")' "$path" >/dev/null 2>&1
       }
       CLI_MOUNTS=""
+      CLI_ENV_ARGS=()
       case "${BACKEND}" in
         cline)
           if ! "${HIVE_CLINE_RUNNER:-crux}" cline-turn --model "${AGENT_MODEL:-}" --stage-config "${CLI_STAGE}/.cline"; then
@@ -2084,6 +2136,11 @@ contribute-hive backend="" mode="docker": check-version
           stage_copy "${HOME}/.config/claude-code" "claude-code"
           mkdir -p "${CLI_STAGE}/claude-code"
           CLI_MOUNTS="-v ${CLI_STAGE}/.claude:/home/dev/.claude${VOLSUF} -v ${CLI_STAGE}/claude-code:/home/dev/.config/claude-code${VOLSUF}"
+          # #22403: tells the relay its Claude login is a borrowed access token
+          # with no refresh token, so a login wall mid-task is reported as the
+          # staged token expiring (remedy: re-run this launch, which re-stages
+          # the host's current login) rather than as a generic expired login.
+          CLI_ENV_ARGS=(-e HIVE_CLAUDE_LOGIN_STAGING=access-only)
           # #5088: say so when the staged credential cannot authenticate.
           #
           # The container gets a COPY of the credential (the allowlisted part
@@ -2108,8 +2165,20 @@ contribute-hive backend="" mode="docker": check-version
           # rather than at the forwarding site because the headless refusal exits
           # long before that code is reached.
           if [[ -z "${ANTHROPIC_API_KEY:-}" ]] && ! claude_staged_credential_usable "${CLI_STAGE}/.claude/.credentials.json"; then
+            # #22403: the container never gets the refresh token, so an expired
+            # host access token is not usable in it even though Claude Code on
+            # the host would refresh it silently. Name that cheaper remedy.
+            CLAUDE_HOST_REFRESHABLE=false
+            if claude_host_login_refreshable "${HOME}/.claude/.credentials.json"; then CLAUDE_HOST_REFRESHABLE=true; fi
             if [[ "${CONTRIBUTOR_MODE:-}" == "headless" ]]; then
               echo "ERROR: no usable Claude credential to stage into the container." >&2
+              if [[ "$CLAUDE_HOST_REFRESHABLE" == "true" ]]; then
+                echo "  The host's Claude access token has expired. The container is given" >&2
+                echo "  the access token only, never the refresh token (#22403), so it cannot" >&2
+                echo "  refresh it. Start claude on this host once (it refreshes the login" >&2
+                echo "  by itself, no /login needed), quit it, then re-run this command." >&2
+                echo "" >&2
+              fi
               echo "  A headless run has no way to complete a login prompt, so it would" >&2
               echo "  sit at one indefinitely. Authenticate on this host first:" >&2
               echo "" >&2
@@ -2125,6 +2194,13 @@ contribute-hive backend="" mode="docker": check-version
             fi
             echo "⚠  No usable Claude credential was staged into the container."
             echo ""
+            if [[ "$CLAUDE_HOST_REFRESHABLE" == "true" ]]; then
+              echo "    The host's Claude access token has expired. The container is given"
+              echo "    the access token only, never the refresh token (#22403), so it cannot"
+              echo "    refresh it. Quit this, start claude on the host once (it refreshes"
+              echo "    the login by itself, no /login needed), then re-run this command."
+              echo ""
+            fi
             echo "    The CLI will come up at its login menu. You CAN log in there and it"
             echo "    will work — but only for this run: the container writes to a throwaway"
             echo "    ~/.claude that is deleted when this command exits (#5088), so"
@@ -2554,6 +2630,7 @@ contribute-hive backend="" mode="docker": check-version
         ${NET_FLAGS} \
         -v "${CONFIG_MOUNT_SRC}:/home/dev/.config/hive${VOLSUF}" \
         ${CLI_MOUNTS} \
+        "${CLI_ENV_ARGS[@]}" \
         -v "${GH_MOUNT_SRC}:/home/dev/.config/gh${ROSUF}" \
         -e HIVE_HUB="{{hive_hub}}" \
         -e AGENT_BACKEND="${BACKEND}" \

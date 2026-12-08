@@ -2752,6 +2752,38 @@ function loginWallLine(text) {
   return 'the CLI is asking for /login';
 }
 
+// #22403: container mode (`just contribute-hive claude`) stages the host's
+// Claude login WITHOUT its refresh token, so the host stays the login's only
+// refresh holder and a refresh on either side can no longer log the other out.
+// The launcher says so with HIVE_CLAUDE_LOGIN_STAGING=access-only. In that
+// mode a login wall is the borrowed access token running out: /login inside
+// the container lasts only until the throwaway staging dir is removed, and
+// the durable fix is to re-run the launch on the host, which stages the
+// host's current login. Name that, rather than a generic expired login.
+const CLAUDE_LOGIN_STAGING = (process.env.HIVE_CLAUDE_LOGIN_STAGING || '').trim().toLowerCase();
+
+function stagedClaudeAccessTokenOnly() {
+  return BACKEND === 'claude' && CLAUDE_LOGIN_STAGING === 'access-only';
+}
+
+// loginExpiredWording returns the texts the relay reports for a login wall:
+// `cause` for the local log and the hub's failure reason, `remedy` for what a
+// person does about it, and `summary` for the blocked-on-human progress frame.
+function loginExpiredWording() {
+  if (stagedClaudeAccessTokenOnly()) {
+    return {
+      cause: 'the staged claude access token expired (this container holds the access token only, never the host\'s refresh token, #22403)',
+      remedy: 'restart this contributor instance on the host to re-stage the host\'s current claude login (run claude on the host first if its own login has expired); a /login in the pane lasts only for this run',
+      summary: `Staged claude access token expired: restart the contributor instance on the host to re-stage the host's current login (or attach to ${TMUX_SESSION} and run /login for this run only)`,
+    };
+  }
+  return {
+    cause: `${BACKEND} CLI login expired`,
+    remedy: 'the CLI refuses every prompt until someone attaches and runs /login',
+    summary: `Agent CLI login has expired: attach to ${TMUX_SESSION} and run /login`,
+  };
+}
+
 function enterLoginHold(line) {
   if (loginHoldActive()) return;
   loginHoldReason = line || 'the CLI is asking for /login';
@@ -2763,6 +2795,11 @@ function enterLoginHold(line) {
   console.warn(`│ ${loginHoldReason}`);
   console.warn(`│ ${BACKEND} is up but refuses every prompt until someone signs in again.`);
   console.warn('│ Not asking the hub for work until the pane shows a signed-in CLI.');
+  if (stagedClaudeAccessTokenOnly()) {
+    const wording = loginExpiredWording();
+    console.warn(`│ Cause: ${wording.cause}.`);
+    console.warn(`│ Fix: ${wording.remedy}.`);
+  }
   for (const l of loginBannerLines(BACKEND, ATTACH_COMMAND)) console.warn(`│ ${l}`);
   console.warn('└────────────────────────────────────────────────────────────');
   console.warn('');
@@ -11321,16 +11358,21 @@ function progressTick() {
     const paneText = tmuxLines.join('\n');
     if (paneShowsLoginRequiredError(paneText)) {
       loginWallTicks++;
+      const wording = loginExpiredWording();
       if (!paneHasPresentHuman() && loginWallTicks >= LOGIN_WALL_GRACE_TICKS) {
         const line = loginWallLine(paneText);
         enterLoginHold(line);
         failCurrentTask(
-          `${BACKEND} CLI login expired — the CLI refuses every prompt until someone attaches and runs /login (${line}); ` +
+          `${wording.cause}: ${wording.remedy} (${line}); ` +
             'not a fault of the task; this contributor is standing down until the pane shows a signed-in CLI',
           { skipReady: true, skipCLI: true, kind: 'environment' });
         return;
       }
-      console.warn(`Task ${currentTask.task_id} is blocked on an expired ${BACKEND} login (${loginWallTicks}/${LOGIN_WALL_GRACE_TICKS} ticks before standing down${paneHasPresentHuman() ? '; a human is attached' : ''})`);
+      if (stagedClaudeAccessTokenOnly()) {
+        console.warn(`Task ${currentTask.task_id} is blocked: ${wording.cause}; ${wording.remedy} (${loginWallTicks}/${LOGIN_WALL_GRACE_TICKS} ticks before standing down${paneHasPresentHuman() ? '; a human is attached' : ''})`);
+      } else {
+        console.warn(`Task ${currentTask.task_id} is blocked on an expired ${BACKEND} login (${loginWallTicks}/${LOGIN_WALL_GRACE_TICKS} ticks before standing down${paneHasPresentHuman() ? '; a human is attached' : ''})`);
+      }
     } else {
       loginWallTicks = 0;
       console.warn(`Task ${currentTask.task_id} is blocked waiting for human input`);
@@ -11343,7 +11385,7 @@ function progressTick() {
       status: 'blocked_on_human',
       attention: true,
       summary: paneShowsLoginRequiredError(paneText)
-        ? `Agent CLI login has expired — attach to ${TMUX_SESSION} and run /login`
+        ? loginExpiredWording().summary
         : 'Agent is waiting for human input in the tmux pane',
       tmux_output: tmuxLines,
       ...progressModelFields(),
@@ -12414,6 +12456,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // CLI login hold (hivecommons/hive#7996).
     loginHoldActive,
     enterLoginHold,
+    loginExpiredWording,
     releaseLoginHold,
     probeLoginHold,
     getLoginHoldReason: () => loginHoldReason,
