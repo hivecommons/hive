@@ -2116,6 +2116,16 @@ type GovernorConfig struct {
 	// the stage/085 decision park. Default on (hivecommons/hive#14965).
 	AutoCloseSuperseded *bool `yaml:"auto_close_superseded,omitempty" json:"auto_close_superseded,omitempty"`
 
+	// BundleSameFileIssues groups the ready issues of a lane's kick whose
+	// predicted primary file (the first non-ubiquitous path the issue names)
+	// is the same into one work package: the kick renders a "bundle:" line
+	// asking for ONE PR carrying a closing keyword for every issue in the
+	// group instead of one PR per issue, which the PR-overlap guard would
+	// otherwise serialize on that file. Each bundle decision is logged.
+	// Default on (hivecommons/hive#22364); set false to list issues
+	// individually as before.
+	BundleSameFileIssues *bool `yaml:"bundle_same_file_issues,omitempty" json:"bundle_same_file_issues,omitempty"`
+
 	// Review tunes what the governor does with the review swarm's verdicts
 	// on the hive's own PRs. See GovernorReviewConfig.
 	Review GovernorReviewConfig `yaml:"review,omitempty" json:"review,omitempty"`
@@ -2679,6 +2689,12 @@ func (a AdvisoryConfig) PerRepoEnabled() bool {
 // with its default (on).
 func (g GovernorConfig) AutoCloseSupersededEnabled() bool {
 	return g.AutoCloseSuperseded == nil || *g.AutoCloseSuperseded
+}
+
+// BundleSameFileIssuesEnabled resolves GovernorConfig.BundleSameFileIssues
+// with its default (on).
+func (g GovernorConfig) BundleSameFileIssuesEnabled() bool {
+	return g.BundleSameFileIssues == nil || *g.BundleSameFileIssues
 }
 
 // GovernorReviewConfig is governor.review: how the governor treats the

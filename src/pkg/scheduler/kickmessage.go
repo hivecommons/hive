@@ -219,6 +219,9 @@ func (s *Scheduler) formatIssueListWithPolicy(issues []github.Issue) (string, bo
 			b.WriteString("\n")
 		}
 	}
+	// #22364: ready issues predicted to edit the same primary file are one
+	// work package, so the lane opens one PR instead of a serialized train.
+	b.WriteString(s.formatIssueBundlesNote(shown))
 	b.WriteString(formatBlockedIssuesNote(blocked))
 	b.WriteString(s.formatFoldedTrackersNote(issues))
 	return b.String(), failClosed

@@ -287,3 +287,14 @@ func (c *Client) findRejectedTwinBy(ctx context.Context, owner, repo, botLogin s
 	}
 	return nil, nil
 }
+
+// IssuePrimaryFile predicts the file an issue's fix will mainly edit: the
+// first non-ubiquitous, non-generated file path its text names, in text order
+// (title first). It is the same primary-file rule the issue-filing dedup uses
+// (primaryFileRef over issueFileRefSet), exported so the dispatcher can group
+// same-file issues into one work package (hivecommons/hive#22364). Empty when
+// the text names no file.
+func IssuePrimaryFile(title, body string) string {
+	text := title + "\n" + body
+	return primaryFileRef(text, issueFileRefSet(text))
+}

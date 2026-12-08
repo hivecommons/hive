@@ -1,0 +1,1 @@
+- Lane kicks now bundle ready issues that name the same primary file into one work package (`bundle: #a #b - shared file X`, one PR with a `Closes` line per issue) and log each bundle decision; turn off with `governor.bundle_same_file_issues: false` (#22364).
