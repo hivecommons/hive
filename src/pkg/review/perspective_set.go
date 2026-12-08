@@ -196,12 +196,13 @@ var defaultFocus = map[Perspective]string{
 	PerspectiveStyle:           "maintainability, conventions, readability, and repository idioms",
 	PerspectiveDocsCurrency:    "documentation, examples, generated docs, and operator-facing text that must change with behavior",
 	PerspectivePlanMatch:       "whether the diff implements the approved plan wave named by its Hive-Run / Hive-Plan trailers: files or behaviour the plan never asked for (scope creep), and planned items the diff leaves out",
+	PerspectiveFinalReview:     "a final whole-PR check before merge, run after every other perspective approved this head: correctness, regressions, security, and whether the diff does what the linked issue asks. Request changes only for a concrete, cited defect; do not restate the earlier perspectives' findings",
 }
 
 // builtinPerspectives is every perspective this package defines. It is
 // DefaultPerspectives plus the opt-in ones: a name here is accepted without
 // focus text and validated as a built-in, whether or not it runs by default.
-var builtinPerspectives = append(append([]Perspective(nil), DefaultPerspectives...), PerspectivePlanMatch)
+var builtinPerspectives = append(append([]Perspective(nil), DefaultPerspectives...), PerspectivePlanMatch, PerspectiveFinalReview)
 
 // WithPlanMatch returns the set with plan_match appended, if it is not already
 // selected. It is how review.plan_match.enabled reaches the set: the toggle is
@@ -217,6 +218,59 @@ func (s PerspectiveSet) WithPlanMatch() PerspectiveSet {
 	}
 	order := append(append([]Perspective(nil), s.List()...), PerspectivePlanMatch)
 	return PerspectiveSet{order: order, focus: s.focus}
+}
+
+// WithFinalReview returns the set with final_review last, which is how
+// review.final_review.enabled reaches the set (hivecommons/hive#21582). It is
+// moved to the end if the selection already names it, so it is also the last
+// perspective listed in a prompt.
+//
+// Unlike WithPlanMatch it is added even at MaxPerspectives: final_review is
+// a merge gate the operator turned on, and dropping it silently at the cap
+// would read as enabled while nothing held the merge. It costs a session
+// only on a head every other perspective already approved.
+func (s PerspectiveSet) WithFinalReview() PerspectiveSet {
+	order := make([]Perspective, 0, s.Len()+1)
+	for _, p := range s.List() {
+		if p != PerspectiveFinalReview {
+			order = append(order, p)
+		}
+	}
+	order = append(order, PerspectiveFinalReview)
+	return PerspectiveSet{order: order, focus: s.focus}
+}
+
+// holdFinalReview drops final_review from the perspectives a head still
+// needs asked until every other perspective in the set has reported approve
+// for this head (delivered holds the reports of an incomplete aggregate, and
+// is nil until every report so far approved). A pending or missing
+// perspective, or any other verdict, keeps it held: the final pass runs only
+// on a head the regular review approved, once per head, and a fixed head
+// waits for the regular review to approve it again (hivecommons/hive#21582).
+func holdFinalReview(missing []Perspective, set PerspectiveSet, delivered map[Perspective]Verdict) []Perspective {
+	held := -1
+	for i, p := range missing {
+		if p == PerspectiveFinalReview {
+			held = i
+			break
+		}
+	}
+	if held < 0 {
+		return missing
+	}
+	ready := true
+	for _, p := range set.List() {
+		if p != PerspectiveFinalReview && delivered[p] != VerdictApprove {
+			ready = false
+			break
+		}
+	}
+	if ready {
+		return missing
+	}
+	out := make([]Perspective, 0, len(missing)-1)
+	out = append(out, missing[:held]...)
+	return append(out, missing[held+1:]...)
 }
 
 // acceptingBuiltins widens the set to every built-in perspective plus the

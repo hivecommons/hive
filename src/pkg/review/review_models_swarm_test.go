@@ -183,7 +183,7 @@ func TestCombinedKickHonoursPool(t *testing.T) {
 
 func TestIndependentReviewSectionsShareOneBody(t *testing.T) {
 	queue := QueueIndependentReviewSection()
-	swarm := PerspectiveIndependentReviewSection("copilot", "gpt-6-astra")
+	swarm := PerspectiveIndependentReviewSection("copilot", "gpt-6-astra", "")
 	for _, shared := range []string{
 		IndependentReviewHeading,
 		"launch a sub-agent (Agent tool) with `model` set to",
@@ -198,10 +198,10 @@ func TestIndependentReviewSectionsShareOneBody(t *testing.T) {
 	if !strings.Contains(queue, "review_with=<backend>/<model>") {
 		t.Fatalf("queue section lost its per-line clause: %s", queue)
 	}
-	if PerspectiveIndependentReviewSection("copilot", "") != "" {
+	if PerspectiveIndependentReviewSection("copilot", "", "") != "" {
 		t.Fatal("no model must yield no section")
 	}
-	if got := PerspectiveIndependentReviewSection("", "gpt-6-astra"); !strings.Contains(got, "Run this review with `gpt-6-astra`") {
+	if got := PerspectiveIndependentReviewSection("", "gpt-6-astra", ""); !strings.Contains(got, "Run this review with `gpt-6-astra`") {
 		t.Fatalf("backendless target: %s", got)
 	}
 }
