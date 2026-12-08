@@ -89,7 +89,7 @@ func (p *GitHubProxy) handleInferenceRequest(conn net.Conn, req *http.Request, a
 	wireReq := p.beginWireUsage(agentName, route.Backend, route.Model, route.Backend)
 	defer wireReq.finish()
 
-	openaiBody, streamRequested, err := translateInferenceRequest(body, route, agentName)
+	openaiBody, streamRequested, err := translateInferenceRequestCompacting(body, route, agentName, p.newToolResultCompactor(route, agentName))
 	if err != nil {
 		p.logTranslateFailure(agentName, err)
 		p.recordAgentInferenceError(agentName, "translation error: "+err.Error(), 0)
