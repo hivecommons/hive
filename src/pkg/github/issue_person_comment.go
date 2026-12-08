@@ -58,6 +58,9 @@ type issuePersonCommentCacheEntry struct {
 	updatedAt time.Time
 	count     int
 	comment   *IssuePersonComment
+	// waitDecidedAt is closesOnNextRunComments' standing wait decision,
+	// kept beside the author comment under the "author:" key.
+	waitDecidedAt time.Time
 }
 
 // issuePersonComments is the client's cache of latestPersonComment reads,
@@ -255,21 +258,31 @@ func (c *Client) personCommentMentions(body string) []string {
 	return out
 }
 
-// latestAuthorCommentAt returns when the issue's own author last commented,
-// for a self-closing workflow issue (gfi.ClosesOnNextRun,
-// hivecommons/hive#21670): the workflow's "failed again" comment. It shares
-// the person-comment cache (under its own key) and the per-repository read
-// budget, and reads only the page the newest comments are on, where a fresh
-// failure comment is. Zero when there is none or it could not be read; a
-// failed or over-budget read keeps the cached answer.
-func (c *Client) latestAuthorCommentAt(ctx context.Context, owner, repo string, issue *gh.Issue, pass *personCommentPass) time.Time {
+// closesOnNextRunAuthorAssociations are the comment author associations of
+// a maintainer whose new comment ends a recorded wait-for-run decision.
+var closesOnNextRunAuthorAssociations = map[string]bool{"OWNER": true, "MEMBER": true, "COLLABORATOR": true}
+
+// closesOnNextRunComments reads, for a self-closing workflow issue
+// (gfi.ClosesOnNextRun), when the issue's own author last commented
+// (hivecommons/hive#21670: the workflow's "failed again" comment), and when
+// the hive recorded a maintainer's decision to leave the issue for its
+// workflow's next run (ClosesOnNextRunWaitMarker, hivecommons/hive#22381).
+// waitDecidedAt is zero when there is no such reply on the page or a
+// maintainer (a person whose association is OWNER, MEMBER or COLLABORATOR)
+// commented after it: their new comment puts the issue back in the queue.
+// The workflow's own comments do not end the wait; the owner chose to wait
+// through them. It shares the person-comment cache (under its own key) and
+// the per-repository read budget, and reads only the page the newest
+// comments are on. Both are zero when there is none or it could not be
+// read; a failed or over-budget read keeps the cached answer.
+func (c *Client) closesOnNextRunComments(ctx context.Context, owner, repo string, issue *gh.Issue, pass *personCommentPass) (authorAt, waitDecidedAt time.Time) {
 	if c == nil || issue == nil {
-		return time.Time{}
+		return time.Time{}, time.Time{}
 	}
 	author := safeGetLogin(issue.GetUser())
 	count := issue.GetComments()
 	if author == "" || count <= 0 || c.client == nil {
-		return time.Time{}
+		return time.Time{}, time.Time{}
 	}
 	key := "author:" + owner + "/" + repo + "#" + strconv.Itoa(issue.GetNumber())
 	updatedAt := issue.GetUpdatedAt().Time
@@ -281,11 +294,11 @@ func (c *Client) latestAuthorCommentAt(ctx context.Context, owner, repo string, 
 		cached = entry.comment.CreatedAt
 	}
 	if hit && !updatedAt.IsZero() && entry.updatedAt.Equal(updatedAt) && entry.count == count {
-		return cached
+		return cached, entry.waitDecidedAt
 	}
 	if pass != nil {
 		if pass.reads <= 0 {
-			return cached
+			return cached, entry.waitDecidedAt
 		}
 		pass.reads--
 	}
@@ -295,19 +308,35 @@ func (c *Client) latestAuthorCommentAt(ctx context.Context, owner, repo string, 
 			c.logger.Warn("closes-on-next-run: comment read failed; the issue keeps its last known author comment this cycle",
 				slog.String("repo", owner+"/"+repo), slog.Int("number", issue.GetNumber()), slog.String("error", err.Error()))
 		}
-		return cached
+		return cached, entry.waitDecidedAt
 	}
-	var newest time.Time
+	var maintainerAt time.Time
 	for _, comment := range comments {
-		if comment == nil || !strings.EqualFold(safeGetLogin(comment.GetUser()), author) {
+		if comment == nil {
 			continue
 		}
-		if at := comment.GetCreatedAt().Time; at.After(newest) {
-			newest = at
+		at := comment.GetCreatedAt().Time
+		user := comment.GetUser()
+		switch {
+		case strings.EqualFold(safeGetLogin(user), author):
+			if at.After(authorAt) {
+				authorAt = at
+			}
+		case strings.Contains(comment.GetBody(), ClosesOnNextRunWaitMarker) && c.markerAuthorTrusted(user):
+			if at.After(waitDecidedAt) {
+				waitDecidedAt = at
+			}
+		case c.isHumanAuthor(user) && closesOnNextRunAuthorAssociations[strings.ToUpper(strings.TrimSpace(comment.GetAuthorAssociation()))]:
+			if at.After(maintainerAt) {
+				maintainerAt = at
+			}
 		}
 	}
-	if cacheable {
-		c.storePersonComment(key, issuePersonCommentCacheEntry{updatedAt: updatedAt, count: count, comment: &IssuePersonComment{Login: author, CreatedAt: newest}})
+	if maintainerAt.After(waitDecidedAt) {
+		waitDecidedAt = time.Time{}
 	}
-	return newest
+	if cacheable {
+		c.storePersonComment(key, issuePersonCommentCacheEntry{updatedAt: updatedAt, count: count, comment: &IssuePersonComment{Login: author, CreatedAt: authorAt}, waitDecidedAt: waitDecidedAt})
+	}
+	return authorAt, waitDecidedAt
 }

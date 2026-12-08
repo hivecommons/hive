@@ -299,7 +299,8 @@ func (c IssueClaim) ReopenedAfterMerge() bool {
 
 // ClosesOnNextRunBucket is the work-detail bucket of a self-closing workflow
 // issue that waits on its workflow's next run (ClosesOnNextRunWaits,
-// hivecommons/hive#21670). The duplicate-PR guard takes it off the agent
+// hivecommons/hive#21670, or ClosesOnNextRunWaitDecided,
+// hivecommons/hive#22381). The duplicate-PR guard takes it off the agent
 // queue under this bucket; the dashboard places it as waiting on another
 // item.
 const ClosesOnNextRunBucket = "closes_on_next_run"
@@ -2339,13 +2340,30 @@ func FilterClaimedIssues(result *ActionableResult, ledger *ClaimLedger, redStale
 }
 
 func filterClaimedIssues(result *ActionableResult, ledger *ClaimLedger, redStale RedStaleFunc, pendingReleases map[string]struct{}, logger *slog.Logger) int {
-	if result == nil || ledger == nil || ledger.Len() == 0 {
+	// An empty ledger still runs the loop: a decided wait-for-run
+	// (hivecommons/hive#22381) needs no claim.
+	if result == nil {
 		return 0
 	}
 	kept := make([]Issue, 0, len(result.Issues.Items))
 	suppressed := 0
 	annotated := false
 	for _, issue := range result.Issues.Items {
+		// A self-closing workflow issue a maintainer decided to leave for
+		// its workflow's next run waits on that run whatever claims it,
+		// unless an unanswered release owner step is parked for the owner
+		// (the merged-claim path below reports that first).
+		if ClosesOnNextRunWaitDecided(issue.ClosesOnNextRun, issue.WaitForRunDecidedAt) {
+			if _, parked := pendingReleases[claimKey(issue.Repo, issue.Number)]; !parked {
+				suppressed++
+				appendRepoWorkIssueDetail(result, issue, ClosesOnNextRunBucket, ClosesOnNextRunReason)
+				if logger != nil {
+					logger.Info("parking issue: a maintainer left it for its workflow's next run",
+						"repo", issue.Repo, "issue", issue.Number, "decided_at", issue.WaitForRunDecidedAt)
+				}
+				continue
+			}
+		}
 		claim, ok := ledger.Lookup(issue.Repo, issue.Number)
 		if !ok {
 			// A merged claim a person reopened the issue after is no claim

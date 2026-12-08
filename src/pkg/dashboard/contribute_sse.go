@@ -488,7 +488,7 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 			labels := stringSliceFromAny(issue["labels"])
 			issueClaim, claimed := h.claimFromIssueMap(issue, time.Now())
 			reporter, reporterHuman, reporterAssociation := reporterFieldsFromIssueMap(issue)
-			closesOnNextRun, authorCommentedAt := closesOnNextRunFromIssueMap(issue)
+			closesOnNextRun, authorCommentedAt, waitForRunDecidedAt := closesOnNextRunFromIssueMap(issue)
 			decision := h.evaluateContributorNeutralAdmission(sweep, contributorAdmissionCandidate{
 				repoFull:   repo.Full,
 				repoName:   repo.Name,
@@ -503,11 +503,12 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 				// (github.Issue.AuthorTrusted); absent reads as untrusted.
 				authorTrusted: issueAuthorTrustedFromMap(issue),
 
-				author:            reporter,
-				authorIsHuman:     reporterHuman,
-				authorAssociation: reporterAssociation,
-				closesOnNextRun:   closesOnNextRun,
-				authorCommentedAt: authorCommentedAt,
+				author:              reporter,
+				authorIsHuman:       reporterHuman,
+				authorAssociation:   reporterAssociation,
+				closesOnNextRun:     closesOnNextRun,
+				authorCommentedAt:   authorCommentedAt,
+				waitForRunDecidedAt: waitForRunDecidedAt,
 			})
 			if !decision.admitted {
 				// #4246 retained the convergence Decision behind this refusal
