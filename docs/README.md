@@ -51,4 +51,5 @@ current deployment.
 
 ## Other
 
+- [Model rankings](model-rankings.md) — evidence breadth, difficulty mix, adjusted score and confidence tiers.
 - [`readme/`](readme/README.md) — graphics and chart data used by the root README.

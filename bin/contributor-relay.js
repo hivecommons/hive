@@ -6138,7 +6138,8 @@ function handleFixPRInterrupt(msg, hub) {
   if (held) {
     if (fixPRIdentity(held) === fixPRIdentity(msg)) {
       // A reconnect replay of the same logical dispatch: already running.
-      console.log(`Ignoring duplicate fix-pr ${sanitizeHubText(msg.task_id)} — already handling it`);
+      const where = fixPRRunningWhere(msg.task_id);
+      console.log(`Ignoring duplicate fix-pr ${sanitizeHubText(msg.task_id)} — already running it ${where || 'already'}`);
       return;
     }
     // hivecommons/hive#22175: a hub restart reused this task ID for a

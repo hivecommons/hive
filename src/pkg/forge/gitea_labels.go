@@ -116,21 +116,6 @@ func (f *giteaForge) listRepoLabels(ctx context.Context, owner, name string) ([]
 	return existing, nil
 }
 
-// repoLabelID resolves a label name to the repo label's numeric id without
-// creating it. found is false when the repo defines no label of that name.
-func (f *giteaForge) repoLabelID(ctx context.Context, owner, name, label string) (int64, bool, error) {
-	existing, err := f.listRepoLabels(ctx, owner, name)
-	if err != nil {
-		return 0, false, err
-	}
-	for _, l := range existing {
-		if strings.EqualFold(strings.TrimSpace(l.Name), label) && l.ID > 0 {
-			return l.ID, true, nil
-		}
-	}
-	return 0, false, nil
-}
-
 // repoLabelIDs returns the id of each named repo label, creating the ones the
 // repo lacks.
 func (f *giteaForge) repoLabelIDs(ctx context.Context, owner, name string, labels []string) ([]int64, error) {
