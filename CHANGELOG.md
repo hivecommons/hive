@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.475.0)
+
+### Added
+
+- Gitea repos can now be read: `forge.ReadAPI` (one pull request or issue, reviews with their inline comments, issue comments, combined commit status and Actions job logs) moved onto the REST client the `gitea` and `forgejo` kinds share, so both kinds get the same reads. The hive's read relay answers `hive-gh pr view`, `issue view`, `pr checks`, `pr reviews`, `pr comments` / `issue comments` and `run view --log` on a Gitea repo, work discovery fills a Gitea pull request's CI status and conflict state so the merge classifier gives it a real verdict instead of "CI unknown", and the claim and close gates of the forge request relay run on a Gitea issue read as they do on Forgejo. On a Gitea instance older than its Actions REST API, a job log read is refused with the API's own 404 rather than retried (#22079).
+- The sentinel now learns from the holds maintainers release: a release reviewed as benign records the flagged path with the normalized shape of its change (seeded with the two 2026-12-07 releases that motivated the loop), and the dashboard Security tab proposes each (path, shape) pair as a rule refinement a maintainer confirms or dismisses; a confirmed refinement stops `sensitive_path` alerting on that exact path and shape and can be reverted from the same tab, while behavior-class detections are never recorded or refined ([#22246](https://github.com/hivecommons/hive/issues/22246), [#22247](https://github.com/hivecommons/hive/issues/22247), refs [#22233](https://github.com/hivecommons/hive/issues/22233)).
+
+### Fixed
+
+- Fix-PR task IDs now carry a per-hub-process epoch, so a hub restart can no longer hand a different PR the task ID a contributor's surviving fix session still holds; the relay rejects a reused ID for a different PR instead of silently ignoring it, and still treats a true replay as a no-op (#22175)
+
 ## 2026-12-08 (v5.474.0)
 
 ### Added
