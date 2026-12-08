@@ -1,1 +1,0 @@
-- docs: add validate-and-hand-off applier section to workflow-applier.md (two versions, how to identify, maintainer push steps, repo table)

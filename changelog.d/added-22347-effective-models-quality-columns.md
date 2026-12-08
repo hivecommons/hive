@@ -1,1 +1,0 @@
-- Most effective models and the governor's PRs-by-model view show first-push CI pass rate, maintainer edit rate, closed-unmerged rate with its close reasons, and median claim-to-PR and PR-to-merge times, each with the sample it rests on; unknown measurements are left out of the rate rather than counted as 0 or a pass (#22347).
