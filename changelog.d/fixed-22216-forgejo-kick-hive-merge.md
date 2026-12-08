@@ -1,1 +1,0 @@
-- On a Forgejo-only hive the kick now tells agents to merge with `hive-merge --repo <owner/repo> --number <N> --expect-sha <sha>`, the form `bin/hive-merge.sh` parses; the positional `hive-merge <N>` form it named before exited with "--number <N> are required" and never queued the merge ([#22216](https://github.com/hivecommons/hive/issues/22216)).

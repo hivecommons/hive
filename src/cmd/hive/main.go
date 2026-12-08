@@ -4252,6 +4252,12 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		}
 		syncAutoMergePolicyToGitHubClient(b.cfg, b.ghClient)
 		syncStageEngineMode(b.cfg, b.ghClient, b.logger)
+		// governor.labels.priority (and the legacy priority_order it
+		// replaces) are process-wide ranking state, so a config file edit
+		// applies on the next reload without a restart
+		// (hivecommons/hive#22215).
+		github.SetActionablePriorityOrder(b.cfg.Governor.Labels.PriorityOrder)
+		github.SetLabelPriorityMapping(b.cfg.Governor.Labels.NormalizedLabelPriorities())
 		b.gov.UpdateConfig(b.cfg.Governor)
 		if coinCfg, ok := b.cfg.Governor.Budget.CoinConfig(tokens.BackendBob); ok {
 			b.gov.SetCoinBudget(coinCfg.Budget, coinCfg.LabelOrDefault())

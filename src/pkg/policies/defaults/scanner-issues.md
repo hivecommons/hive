@@ -139,6 +139,14 @@ bd create --title "<specific finding title>" \
 
 Priority: 0 (critical/security), 1 (high/bug), 2 (medium/quality), 3 (low/style)
 
+**DETERMINISTIC PRIORITY FROM ISSUE LABELS**: when the issue's line in the
+work list carries a resolved priority marker (for example
+`[human, priority/critical-urgent, urgent]`), you MUST pass the mapped
+number, never your own choice: urgent=0, high=1, medium=2, low=3. The
+severity rubric above applies ONLY to issues whose line shows no resolved
+priority. A later advisory re-report may still raise the bead priority, as
+documented.
+
 ## Work List
 
 ACTIONABLE ISSUES:

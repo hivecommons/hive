@@ -1,1 +1,0 @@
-- `hive-merge` accepts the pull request number as a bare argument (`hive-merge <N> --repo <owner/repo> --expect-sha <sha>`), as the Forgejo kick tells agents to run it; it was dropped and the merge request refused.

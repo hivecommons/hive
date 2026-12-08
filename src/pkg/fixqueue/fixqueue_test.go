@@ -443,3 +443,51 @@ func TestReleaseReturnsDispatchWithoutAttempt(t *testing.T) {
 		t.Fatal("released item must be dispatchable at once")
 	}
 }
+
+// hivecommons/hive#22175: a hub restart builds a new scheduler whose
+// per-contributor sequence starts again at zero while the relay still runs a
+// fix it was handed before the restart. The new scheduler's first dispatch,
+// for a different PR, must not reuse that ID, and the old fix's completion
+// must not settle it.
+func TestDispatchIDsSurviveSchedulerRecreation(t *testing.T) {
+	c := newClock()
+	before := newSched(c)
+	before.Enqueue("Dana", red(22145, time.Hour, c))
+	old := before.Dispatch("dana", Capacity{Parallel: true, Max: 2})
+	if old == nil {
+		t.Fatal("no dispatch before the restart")
+	}
+
+	after := newSched(c) // the restarted hub; the relay child for old survives
+	if before.Epoch() == "" || before.Epoch() == after.Epoch() {
+		t.Fatalf("schedulers share epoch %q / %q", before.Epoch(), after.Epoch())
+	}
+	after.Enqueue("dana", red(22094, 2*time.Hour, c))
+	next := after.Dispatch("dana", Capacity{Parallel: true, Max: 2})
+	if next == nil {
+		t.Fatal("no dispatch after the restart")
+	}
+	if next.ID == old.ID {
+		t.Fatalf("restarted scheduler reused dispatch ID %q for another PR", next.ID)
+	}
+	if after.CompleteDispatch("dana", old.ID) {
+		t.Fatalf("the pre-restart completion %q settled the new dispatch %q", old.ID, next.ID)
+	}
+	if inf := after.InFlight("dana"); len(inf) != 1 || inf[0].ID != next.ID || inf[0].Items[0].Number != 22094 {
+		t.Fatalf("in flight after stale completion = %+v", inf)
+	}
+	if !after.CompleteDispatch("dana", next.ID) {
+		t.Fatal("the new dispatch's own completion was not accepted")
+	}
+
+	// A pinned epoch is used verbatim, so the same scheduler instance still
+	// hands out stable, distinct IDs.
+	pinned := New(Options{Now: c.now, Epoch: " e1 "})
+	pinned.Enqueue("dana", red(1, time.Hour, c))
+	pinned.Enqueue("dana", red(2, time.Minute, c))
+	a := pinned.Dispatch("dana", Capacity{Parallel: true, Max: 3})
+	b := pinned.Dispatch("dana", Capacity{Parallel: true, Max: 3})
+	if a == nil || b == nil || a.ID != "fix-dana-e1-1" || b.ID != "fix-dana-e1-2" {
+		t.Fatalf("pinned-epoch IDs = %+v / %+v", a, b)
+	}
+}

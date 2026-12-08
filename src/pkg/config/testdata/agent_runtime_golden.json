@@ -237,7 +237,8 @@
       },
       "ReadyForReview": "",
       "DecisionNeeded": "",
-      "PriorityOrder": null
+      "PriorityOrder": null,
+      "Priority": null
     },
     "Sensing": {
       "GHRatePatterns": [
