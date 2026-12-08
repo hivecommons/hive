@@ -1015,9 +1015,23 @@ constants, config-resolved struct fields, injected `getenv` parameters, and
 local wrapper helpers, so no static check can enumerate the full set of
 variables the code reads.
 
-**The converse is therefore not enforced: adding a lookup without adding a row
-here will not fail CI.** Keeping this file complete remains a human
-responsibility, which is what the rest of this section is for.
+A second guard (`TestEnvVarsDocDocumentsEveryLiteralLookup`, in the same file)
+enforces the converse for the lookups it can see without guessing: a `HIVE_*`
+name passed as a string literal to `os.Getenv` or `os.LookupEnv`, or bound to a
+literal by a constant whose identifier contains `Env`, in non-test Go under
+`src/`. **Adding such a lookup without adding a row here fails CI**, and the
+error names the variable and the file that reads it; the fix is one table row.
+Variables that already lacked a row when the guard landed are grandfathered in
+`envVarsUndocumentedBaseline`
+(`src/pkg/config/env_vars_doc_undocumented_baseline_test.go`), each with a
+justification. That list only shrinks: the guard fails when a listed variable
+gains a row or stops being read, so add the row and delete the entry in the same
+PR, and never add a new lookup to it.
+
+Lookups reached through indirection (struct fields, injected `getenv`
+parameters, wrapper helpers) are not checked by either guard. Keeping this file
+complete for those remains a human responsibility, which is what the rest of
+this section is for.
 
 What counts as a change that needs an entry:
 

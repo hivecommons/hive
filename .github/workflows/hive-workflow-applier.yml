@@ -1,0 +1,141 @@
+name: Hive Workflow Applier
+
+# Applies a maintainer-approved diff to .github/workflows/ and opens a PR.
+# Triggered only by the hive after `/hive approve` (hivecommons/hive#22004).
+# Refuses any diff that touches a path outside .github/workflows/.
+# Also refuses workflow-adjacent paths: .github/actions/** and any action.yml/action.yaml anywhere.
+
+on:
+  repository_dispatch:
+    types: [hive.workflow-apply.v1]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: hive-workflow-applier-${{ github.event.client_payload.issue }}
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Apply approved workflow diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APPLY_ISSUE: ${{ github.event.client_payload.issue }}
+      APPLY_ISSUE_REPO: ${{ github.event.client_payload.issue_repo }}
+      APPLY_COMMENT_URL: ${{ github.event.client_payload.comment_url }}
+      APPLY_APPROVER: ${{ github.event.client_payload.approver }}
+      APPLY_DIFF: ${{ github.event.client_payload.diff }}
+      APPLY_DIFF_SHA256: ${{ github.event.client_payload.diff_sha256 }}
+      APPLY_SENDER: ${{ github.event.sender.login }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Validate and record the request
+        run: |
+          set -euo pipefail
+          [[ "$APPLY_ISSUE" =~ ^[0-9]+$ ]] || { echo "::error::issue must be a number"; exit 1; }
+          [[ "$APPLY_ISSUE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::issue_repo invalid"; exit 1; }
+          [[ "$APPLY_APPROVER" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::approver invalid"; exit 1; }
+          [[ "$APPLY_DIFF_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::diff_sha256 invalid"; exit 1; }
+          [ -n "$APPLY_DIFF" ] || { echo "::error::empty diff"; exit 1; }
+          echo "Approved by: $APPLY_APPROVER"
+          echo "Source issue: $APPLY_ISSUE_REPO#$APPLY_ISSUE"
+          echo "Source comment: $APPLY_COMMENT_URL"
+          echo "Dispatched by: $APPLY_SENDER"
+          echo "Diff sha256: $APPLY_DIFF_SHA256"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pinned v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: true
+
+      - name: Write diff and verify digest
+        run: |
+          set -euo pipefail
+          # Normalise: strip trailing newlines, then end with exactly one.
+          diff_text=$(printf '%s' "$APPLY_DIFF")
+          printf '%s\n' "$diff_text" > "$RUNNER_TEMP/change.diff"
+          got=$(sha256sum "$RUNNER_TEMP/change.diff" | cut -d' ' -f1)
+          if [ "$got" != "$APPLY_DIFF_SHA256" ]; then
+            echo "::error::diff sha256 mismatch (got $got)"; exit 1
+          fi
+          echo "----- diff -----"
+          cat "$RUNNER_TEMP/change.diff"
+
+      - name: Scope guard (only .github/workflows/)
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/change.diff"
+          if grep -qE '^(GIT binary patch|Binary files )' "$d"; then
+            echo "::error::binary patches are refused"; exit 1
+          fi
+          if grep -qE '^(new file mode|new mode|old mode|deleted file mode) (120000|160000)' "$d"; then
+            echo "::error::symlink or submodule changes are refused"; exit 1
+          fi
+          {
+            sed -nE 's#^diff --git a/(.*) b/(.*)$#\1\n\2#p' "$d"
+            sed -nE 's#^(---|\+\+\+) (a/|b/)?([^\t]*).*$#\3#p' "$d" | grep -vx '/dev/null' || true
+            sed -nE 's#^(rename|copy) (from|to) (.*)$#\3#p' "$d"
+          } | sort -u > "$RUNNER_TEMP/paths.txt"
+          [ -s "$RUNNER_TEMP/paths.txt" ] || { echo "::error::no paths found in diff"; exit 1; }
+          echo "Paths touched:"; cat "$RUNNER_TEMP/paths.txt"
+          bad=0
+          while IFS= read -r p; do
+            case "$p" in
+              *..*) echo "::error::refused path (dot-dot): $p"; bad=1 ;;
+              .github/workflows/*) ;;
+              .github/actions/*) echo "::error::refused path (composite action): $p"; bad=1 ;;
+              action.yml|action.yaml) echo "::error::refused path (action definition): $p"; bad=1 ;;
+              */action.yml|*/action.yaml) echo "::error::refused path (action definition): $p"; bad=1 ;;
+              *) echo "::error::refused path outside .github/workflows/: $p"; bad=1 ;;
+            esac
+          done < "$RUNNER_TEMP/paths.txt"
+          [ "$bad" -eq 0 ] || exit 1
+          # Cross-check with git's own view of the touched paths.
+          git apply --numstat "$d" | cut -f3- | while IFS= read -r p; do
+            case "$p" in
+              .github/workflows/*) ;;
+              *) echo "::error::git reports a path outside scope: $p"; exit 1 ;;
+            esac
+          done
+
+      - name: Check and apply
+        run: |
+          set -euo pipefail
+          git apply --check "$RUNNER_TEMP/change.diff"
+          git apply "$RUNNER_TEMP/change.diff"
+          git status --short
+
+      - name: Commit, push and open PR
+        env:
+          # If the scratch-repo check shows GITHUB_TOKEN cannot push workflow
+          # files, replace this with secrets.HIVE_WORKFLOW_APPLIER_TOKEN.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch="hive/workflow-apply/issue-${APPLY_ISSUE}-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -A .github/workflows
+          git commit -q -F - <<MSG
+          ci: apply approved workflow change from ${APPLY_ISSUE_REPO}#${APPLY_ISSUE}
+
+          Approved-by: ${APPLY_APPROVER}
+          Source-comment: ${APPLY_COMMENT_URL}
+          Diff-sha256: ${APPLY_DIFF_SHA256}
+          Applier-run: ${RUN_URL}
+          MSG
+          git push origin "$branch"
+          gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" \
+            --title "ci: apply approved workflow change from ${APPLY_ISSUE_REPO}#${APPLY_ISSUE}" \
+            --body "Applied by the hive workflow applier.
+
+          - Approved by: @${APPLY_APPROVER}
+          - Source: ${APPLY_ISSUE_REPO}#${APPLY_ISSUE} (${APPLY_COMMENT_URL})
+          - Diff sha256: \`${APPLY_DIFF_SHA256}\`
+          - Applier run: ${RUN_URL}
+
+          Refs ${APPLY_ISSUE_REPO}#${APPLY_ISSUE}"
