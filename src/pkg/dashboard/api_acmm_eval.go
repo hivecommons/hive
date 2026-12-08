@@ -513,11 +513,6 @@ func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
 
 	title = fmt.Sprintf("[ACMM L%d] Add %s", criterion.Level, criterion.Name)
 
-	var patternsStr strings.Builder
-	for _, p := range criterion.Patterns {
-		patternsStr.WriteString(fmt.Sprintf("- `%s`\n", p))
-	}
-
 	advance := fmt.Sprintf("Adding any one of these will satisfy this criterion and help the repository "+
 		"advance to ACMM Level %d (%s).", criterion.Level, levelName)
 	if !criterion.Scored() {
@@ -526,30 +521,39 @@ func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
 			"without them can still pass every level."
 	}
 
-	body = fmt.Sprintf("## ACMM Gap: %s\n\n"+
+	// The summary, recommended file, "Do not change" list and check step
+	// give the contributor agent that picks the issue up something to
+	// choose by and a way to verify its change (#22275).
+	body = fmt.Sprintf("%s\n\n"+
+		"## ACMM Gap: %s\n\n"+
 		"**Level:** L%d %s\n"+
 		"**Category:** %s\n"+
 		"**Criterion ID:** `%s`\n"+
 		"%s\n\n"+
 		"### What's needed\n\n"+
-		"This repository is missing one of the following files or directories:\n\n"+
-		"%s\n"+
 		"%s\n\n"+
 		"### Why it matters\n\n"+
 		"%s\n\n"+
 		"### How to fix\n\n"+
+		"%s%s\n\n"+
+		"### Do not change\n\n"+
+		"%s\n\n"+
+		"### Check\n\n"+
 		"%s\n\n"+
 		"---\n"+
 		"*Opened by Hive ACMM Evaluation*",
+		acmmIssueSummaryLine(criterion),
 		criterion.Name,
 		criterion.Level, levelName,
 		criterion.Category,
 		criterion.ID,
 		acmmHiveUseIssueLine(criterion),
-		patternsStr.String(),
-		advance,
+		acmmIssueWhatsNeeded(criterion, advance),
 		acmmCriterionWhyItMatters(criterion.Level, criterion.Category),
-		acmmCriterionHowToFix(criterion),
+		acmmIssueHowToFix(criterion),
+		acmmIssueHiveReadsNote(criterion),
+		acmmIssueDoNotChange(criterion),
+		acmmIssueCheckStep(criterion),
 	)
 	return title, body
 }
