@@ -1,17 +1,29 @@
 name: Hive Workflow Applier
 
-# Applies a maintainer-approved diff to .github/workflows/ and opens a PR.
-# Triggered only by the hive after `/hive approve` (hivecommons/hive#22004).
+# Validates a maintainer-approved diff to .github/workflows/ and hands it off
+# to a maintainer to push. Triggered only by the hive after `/hive approve`
+# (hivecommons/hive#22004).
+#
+# This workflow is the VALIDATION layer, not the pusher. GitHub refuses any
+# push that creates or updates a workflow file unless the pushing identity
+# holds the `workflows` permission, which a workflow's GITHUB_TOKEN cannot be
+# granted, and by owner decision the hive App holds no workflows permission
+# (hivecommons/hive#22015, Option C). So this run checks the diff and posts
+# it back to the source issue with a ready-for-maintainer-push marker; a
+# maintainer pushes it with their own credentials.
+#
 # Refuses any diff that touches a path outside .github/workflows/.
 # Also refuses workflow-adjacent paths: .github/actions/** and any action.yml/action.yaml anywhere.
+# This file itself only changes through the same approve-first path.
 
 on:
   repository_dispatch:
     types: [hive.workflow-apply.v1]
 
+# Read the repo and comment on the source issue; nothing is pushed.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  issues: write
 
 concurrency:
   group: hive-workflow-applier-${{ github.event.client_payload.issue }}
@@ -19,7 +31,7 @@ concurrency:
 
 jobs:
   apply:
-    name: Apply approved workflow diff
+    name: Validate approved workflow diff
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -123,7 +135,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pinned v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Write diff and verify digest
         run: |
@@ -175,41 +187,46 @@ jobs:
             esac
           done
 
-      - name: Check and apply
+      - name: Check the diff applies
         run: |
           set -euo pipefail
           git apply --check "$RUNNER_TEMP/change.diff"
-          git apply "$RUNNER_TEMP/change.diff"
-          git status --short
+          echo "Diff applies cleanly to $(git rev-parse HEAD)"
 
-      - name: Commit, push and open PR
+      # Hand-off instead of push (see the header). One comment on the source
+      # issue carries the validated diff and a marker the maintainer, or the
+      # owner's session, looks for before pushing with their own credentials.
+      - name: Post the validated diff for a maintainer push
         env:
-          # If the scratch-repo check shows GITHUB_TOKEN cannot push workflow
-          # files, replace this with secrets.HIVE_WORKFLOW_APPLIER_TOKEN.
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          branch="hive/workflow-apply/issue-${APPLY_ISSUE}-${GITHUB_RUN_ID}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git add -A .github/workflows
-          git commit -q -F - <<MSG
-          ci: apply approved workflow change from ${APPLY_ISSUE_REPO}#${APPLY_ISSUE}
-
-          Approved-by: ${APPLY_APPROVER}
-          Source-comment: ${APPLY_COMMENT_URL}
-          Diff-sha256: ${APPLY_DIFF_SHA256}
-          Applier-run: ${RUN_URL}
-          MSG
-          git push origin "$branch"
-          gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" \
-            --title "ci: apply approved workflow change from ${APPLY_ISSUE_REPO}#${APPLY_ISSUE}" \
-            --body "Applied by the hive workflow applier.
-
-          - Approved by: @${APPLY_APPROVER}
-          - Source: ${APPLY_ISSUE_REPO}#${APPLY_ISSUE} (${APPLY_COMMENT_URL})
-          - Diff sha256: \`${APPLY_DIFF_SHA256}\`
-          - Applier run: ${RUN_URL}
-
-          Refs ${APPLY_ISSUE_REPO}#${APPLY_ISSUE}"
+          v="$RUNNER_TEMP/verify"
+          body="$RUNNER_TEMP/handoff.md"
+          # Fence longer than any backtick run in the diff, so it cannot close early.
+          ticks=$( { grep -oE '`+' "$RUNNER_TEMP/change.diff" || true; } | awk '{ if (length($0) > m) m = length($0) } END { print m + 0 }')
+          [ "$ticks" -ge 3 ] || ticks=2
+          fence=$(printf '%*s' "$((ticks + 1))" '' | tr ' ' '`')
+          {
+            echo "<!-- hive:workflow-diff-ready-for-maintainer-push issue=${APPLY_ISSUE} sha256=${APPLY_DIFF_SHA256} run=${GITHUB_RUN_ID} -->"
+            echo "**Workflow diff validated, ready for a maintainer push.**"
+            echo
+            echo "- Target repo: \`${GITHUB_REPOSITORY}\` (default branch at \`$(git rev-parse HEAD)\`)"
+            echo "- Approved by: @${APPLY_APPROVER} ($(cat "$v/approval.txt"))"
+            echo "- Dispatched by (GitHub-attested sender): \`${APPLY_SENDER}\`"
+            echo "- Diff sha256: \`${APPLY_DIFF_SHA256}\`"
+            echo "- Validation run: ${RUN_URL}"
+            echo
+            echo "Scope guard, approval verification and \`git apply --check\` passed. The hive App has no workflows permission, so a maintainer pushes this with their own credentials: save the diff below, \`git apply\` it on the default branch of \`${GITHUB_REPOSITORY}\`, commit and push (or open a PR)."
+            echo
+            echo "${fence}diff"
+            cat "$RUNNER_TEMP/change.diff"
+            echo "${fence}"
+          } > "$body"
+          cat "$body" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$APPLY_ISSUE_REPO" != "$GITHUB_REPOSITORY" ]; then
+            # GITHUB_TOKEN can only comment in this repository.
+            echo "::warning::source issue is in ${APPLY_ISSUE_REPO}; this run's token cannot comment there. The hand-off is in the run summary: ${RUN_URL}"
+            exit 0
+          fi
+          gh issue comment "$APPLY_ISSUE" --repo "$APPLY_ISSUE_REPO" --body-file "$body"
