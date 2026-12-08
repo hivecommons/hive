@@ -1,0 +1,1 @@
+- Contribute verdict settle: a cited reference that is an issue rather than a pull request (404 on the pulls endpoint) is now logged as a plain "not a pull request" non-settling outcome instead of a WARN "reference check failed" that the fleet self-reporter escalated; other GitHub API errors still warn ([#22367](https://github.com/hivecommons/hive/issues/22367)).
