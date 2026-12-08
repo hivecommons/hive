@@ -74,7 +74,6 @@ func (g *Governor) RecordKickOutcome(agentName, kind, reason string, kickAt, at 
 		return
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 
 	rec := KickOutcomeRecord{Agent: agentName, Kind: kind, Reason: reason, At: at, KickAt: kickAt}
 	if prev, ok := g.kickOutcomes[agentName]; ok && kind == KickOutcomeQuestion &&
@@ -96,6 +95,25 @@ func (g *Governor) RecordKickOutcome(agentName, kind, reason string, kickAt, at 
 		g.kickHistory[i].Outcome = kind
 		g.kickHistory[i].OutcomeReason = reason
 		break
+	}
+
+	// #22337: compare this outcome with the agent's recent ones. An
+	// escalation is reported after the lock is released, because the
+	// observer parks an item over the network.
+	escalation, escalated := g.observeNoProgressLocked(agentName, kind, kickAt, at)
+	observer := g.noProgressObserver
+	g.mu.Unlock()
+
+	if escalated {
+		if g.logger != nil {
+			g.logger.Warn("kick no-progress ledger: the same kick outcome repeated; parking the agent's item",
+				"agent", agentName, "outcome", kind, "count", escalation.Count,
+				"prompt_hash", shortHash(escalation.PromptHash), "head", shortHead(escalation.HeadSHA),
+				"refs", escalation.Refs)
+		}
+		if observer != nil {
+			observer(escalation)
+		}
 	}
 
 	if g.logger == nil {
@@ -249,6 +267,13 @@ func (g *Governor) RecordKickFailure(agentName string, err error, at time.Time) 
 // elapsed. It marks the outcome as re-kicked when it answers true, so the
 // caller's selection of the agent IS the one retry. Callers must hold g.mu.
 func (g *Governor) questionRekickDueLocked(agentName string, lastKick, now time.Time) bool {
+	// #22337: a key the no-progress ledger parked is not retried early
+	// (or at all) until its prompt or head changes.
+	if g.noProgress != nil {
+		if pending, ok := g.pendingKickKeys[agentName]; ok && g.noProgress.Parked(agentName, pending.key) {
+			return false
+		}
+	}
 	rec, ok := g.kickOutcomes[agentName]
 	if !ok || rec.Kind != KickOutcomeQuestion || rec.Rekicked {
 		return false

@@ -672,6 +672,17 @@ governor:
   #   max_issues: 100
   #   max_prs: 50
 
+  # No-progress kick ledger (#22337). A model that answers the SAME prompt
+  # against the SAME head with the SAME non-progressing outcome (no-op or
+  # question) is re-kicked at the 30-minute backoff cap forever. After
+  # escalate_after identical outcomes in a row the agent's item is labelled
+  # needs-human with one comment, and an identical kick is withheld until the
+  # prompt or head changes. A new head, a new prompt or a progressing outcome
+  # resets the run. Default on; the ring is in memory and a restart forgets it.
+  # kick_no_progress:
+  #   enabled: true
+  #   escalate_after: 3
+
   # Agent self-healing watchdog (RFC #4665): k8s-style liveness/readiness
   # reconciliation. Observes the tmux pane (not the state echo), restarts dead
   # agents with exponential backoff, escalates crash loops to pause + alert,

@@ -224,6 +224,12 @@ type GovernorConfig struct {
 	// covering the window before a PR exists. Zero value = off; see
 	// ClaimsConfig.
 	Claims ClaimsConfig `yaml:"claims,omitempty" json:"claims,omitempty"`
+	// KickNoProgress configures the no-progress kick ledger
+	// (hivecommons/hive#22337): when the SAME prompt against the SAME head
+	// produces the SAME non-progressing outcome escalate_after times in a
+	// row, the agent's item is parked needs-human and that key is not
+	// re-kicked until it changes. Default ON; see KickNoProgressConfig.
+	KickNoProgress KickNoProgressConfig `yaml:"kick_no_progress,omitempty" json:"kick_no_progress,omitempty"`
 	// QuestionAutoclose closes answered question issues (#9584). Default off.
 	QuestionAutoclose QuestionAutocloseConfig `yaml:"question_autoclose,omitempty" json:"question_autoclose,omitempty"`
 	// ReviewGate configures the swarm-review gate the self-merge lane

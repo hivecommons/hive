@@ -1564,6 +1564,10 @@ func (b *boot) bootGovernor() {
 	// Dashboard login now requests no scope and no user write-token is persisted.
 
 	b.gov = governor.New(b.cfg.Governor, b.cfg.EnabledAgents(), b.logger)
+	// #22337: a kick that repeats the same no-op outcome parks its item
+	// needs-human with one comment instead of being re-kicked at the backoff
+	// cap forever.
+	b.gov.SetKickNoProgressObserver(kickNoProgressParker(b.ctx, func() *github.Client { return b.ghClient }, b.logger))
 	// Default mode thresholds scale with how many repos the hive watches, so
 	// the mode ladder means the same thing on a 3-repo hive as on a 39-repo
 	// one (#3498). Explicit thresholds are unaffected.
@@ -5380,7 +5384,7 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		}
 	}
 
-		b.startAskDiscord()
+	b.startAskDiscord()
 	b.onDemandFromPack = deps.onDemandFromPack()
 	if len(b.onDemandFromPack) > 0 {
 		b.logger.Info("on-demand agents from pack definitions", "agents", b.onDemandFromPack)

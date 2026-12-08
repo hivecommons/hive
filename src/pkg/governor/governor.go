@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/kickoutcome"
 	"github.com/hivecommons/hive/pkg/outputschema"
 )
 
@@ -267,12 +268,17 @@ type Governor struct {
 	mu     sync.RWMutex
 	logger *slog.Logger
 
-	modeHistory                   []ModeChange
-	evalHistory                   []EvalSnapshot
-	kickHistory                   []KickRecord
-	deferredFixKicks              []deferredFixKick
-	agentReports                  map[string]AgentReportRecord
-	kickOutcomes                  map[string]KickOutcomeRecord
+	modeHistory      []ModeChange
+	evalHistory      []EvalSnapshot
+	kickHistory      []KickRecord
+	deferredFixKicks []deferredFixKick
+	agentReports     map[string]AgentReportRecord
+	kickOutcomes     map[string]KickOutcomeRecord
+	// No-progress kick ledger (#22337); see kick_no_progress.go.
+	noProgress                    *kickoutcome.Ledger
+	noProgressObserver            NoProgressObserver
+	pendingKickKeys               map[string]pendingKickKey
+	parkedKicks                   map[string]parkedNoProgress
 	budget                        BudgetInfo
 	now                           func() time.Time
 	boostObserver                 func(BoostEvent)
@@ -325,7 +331,7 @@ func New(cfg config.GovernorConfig, agents map[string]config.AgentConfig, logger
 		Reason:    "startup",
 	}
 
-	return &Governor{
+	g := &Governor{
 		cfg:    cfg,
 		agents: agents,
 		state: State{
@@ -334,14 +340,16 @@ func New(cfg config.GovernorConfig, agents map[string]config.AgentConfig, logger
 			LastKick:   make(map[string]time.Time),
 			Continuous: make(map[string]ContinuousState),
 		},
-		logger:       logger,
-		modeHistory:  []ModeChange{initialChange},
-		evalHistory:  make([]EvalSnapshot, 0, evalHistoryCapacity),
-		kickHistory:  make([]KickRecord, 0, kickHistoryCapacity),
-		agentReports: make(map[string]AgentReportRecord),
-		kickOutcomes: make(map[string]KickOutcomeRecord),
-		resumeKicks:  make(map[string]time.Time),
-		now:          time.Now,
+		logger:          logger,
+		modeHistory:     []ModeChange{initialChange},
+		evalHistory:     make([]EvalSnapshot, 0, evalHistoryCapacity),
+		kickHistory:     make([]KickRecord, 0, kickHistoryCapacity),
+		agentReports:    make(map[string]AgentReportRecord),
+		kickOutcomes:    make(map[string]KickOutcomeRecord),
+		pendingKickKeys: make(map[string]pendingKickKey),
+		parkedKicks:     make(map[string]parkedNoProgress),
+		resumeKicks:     make(map[string]time.Time),
+		now:             time.Now,
 		// 1 repo = scaling is a no-op, so a governor built without a repo count
 		// ladders on the same absolute numbers it always did.
 		repoCount: 1,
@@ -350,6 +358,8 @@ func New(cfg config.GovernorConfig, agents map[string]config.AgentConfig, logger
 			ByModel: make(map[string]int64),
 		},
 	}
+	g.syncNoProgressLocked(cfg.KickNoProgress)
+	return g
 }
 
 func (g *Governor) UpdateConfig(cfg config.GovernorConfig) {
@@ -357,6 +367,7 @@ func (g *Governor) UpdateConfig(cfg config.GovernorConfig) {
 	defer g.mu.Unlock()
 	g.cfg = cfg
 	g.updateCadences()
+	g.syncNoProgressLocked(cfg.KickNoProgress)
 	g.syncContinuousModeStateLocked(g.now())
 	// New config can change both the explicit thresholds and the scaling curve,
 	// either of which can invert the ladder.
@@ -1519,6 +1530,10 @@ func (g *Governor) RecordKickWithReason(agentName, reason string) {
 }
 
 func (g *Governor) recordKick(agentName, repo, reason string, kickedAt time.Time) {
+	g.recordKickKeyed(agentName, repo, reason, kickedAt, kickKeyInfo{})
+}
+
+func (g *Governor) recordKickKeyed(agentName, repo, reason string, kickedAt time.Time, info kickKeyInfo) {
 	report, hasReport := g.validateAgentReportIfPresent(agentName)
 
 	g.mu.Lock()
@@ -1527,6 +1542,8 @@ func (g *Governor) recordKick(agentName, repo, reason string, kickedAt time.Time
 	if kickedAt.IsZero() || kickedAt.After(now) {
 		kickedAt = now
 	}
+	info.kickAt = kickedAt
+	g.noteKeyedKickLocked(agentName, info)
 	key := config.CadenceTargetKey(agentName, repo)
 	g.state.LastKick[key] = kickedAt
 	if g.boostSelectsLocked(agentName) {
