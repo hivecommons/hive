@@ -465,6 +465,35 @@ check "the rename does not move into a linked directory" "" "$(cd "$PLANT" && fi
 check "the rename replaces the link with the file" "file x" \
   "$([ -f "$RS/swap" ] && [ ! -L "$RS/swap" ] && echo file) $(cat "$RS/swap" 2>/dev/null)"
 rm -f "$RS/swap"
+# The temporary file was the same target (#22436): the container can swap any
+# entry of its own ~/.claude for a symlink between mktemp and the write. This
+# mktemp does that to a file it creates in the staged directory, so a
+# temporary file made there sends the token into the host file the link names.
+SWAP_BIN="$WORK/mktemp-swap-bin"
+mkdir -p "$SWAP_BIN"
+cat > "$SWAP_BIN/mktemp" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${REAL_MKTEMP:-}" ] && [ ! "$REAL_MKTEMP" -ef "$0" ] || exit 1
+p="$("$REAL_MKTEMP" "$@")" || exit 1
+if [ "$(cd "$(dirname "$p")" && pwd -P)" = "$SWAP_DIR" ]; then rm -f "$p"; ln -s "$SWAP_TARGET" "$p"; fi
+printf '%s\n' "$p"
+EOF
+chmod +x "$SWAP_BIN/mktemp"
+REAL_MKTEMP="$(command -v mktemp)"; SWAP_DIR="$(cd "$RS" && pwd -P)"; SWAP_TARGET="$VICTIM"
+printf 'host file\n' > "$VICTIM"
+rm -f "$STAGED"
+host_cred tok-7 ref-7 "$(( NOW_MS + 7200000 ))" > "$HOST"
+RC="$(export REAL_MKTEMP SWAP_DIR SWAP_TARGET
+  PATH="$SWAP_BIN:$PATH" claude_refreshless_login "$HOST" "$STAGED"; echo $?)"
+check "a temporary file swapped for a symlink cannot redirect the write" "host file" "$(cat "$VICTIM")"
+check "the temporary file is made outside the staged directory, so the write lands" \
+  "0 file $(staged_cred tok-7 "$(( NOW_MS + 7200000 ))")" \
+  "$RC $([ -f "$STAGED" ] && [ ! -L "$STAGED" ] && echo file) $(cat "$STAGED" 2>/dev/null)"
+check "and no temporary file is left in the stage root" "" "$(find "$WORK" -maxdepth 1 -name '.claude-restage.*')"
+# A stage root others can write is no safer than the staged directory.
+mkdir -p "$WORK/loose/claude"; chmod 777 "$WORK/loose"
+check "a group- or world-writable stage root writes nothing" "1 " \
+  "$(claude_refreshless_login "$HOST" "$WORK/loose/claude/staged.json"; echo "$? $(cd "$WORK/loose" && find . -mindepth 1 ! -name claude)")"
 
 echo ""
 echo "-- nothing left behind --"
