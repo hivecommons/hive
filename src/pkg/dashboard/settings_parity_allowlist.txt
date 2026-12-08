@@ -103,6 +103,7 @@ agents.<key>.prompt_source.path # TODO #11854
 agents.<key>.prompt_source.ref # TODO #11854
 agents.<key>.prompt_source.repo # TODO #11854
 agents.<key>.prompt_source.type # TODO #11854
+agents.<key>.queue_effect # TODO #22459 (queue_effect category; Settings control pending)
 agents.<key>.reasoning_effort # TODO #11854
 agents.<key>.reentrant_turn # TODO #11854
 agents.<key>.replicas # TODO #11854
@@ -394,6 +395,7 @@ governor.llm-d.api_key_file # TODO #11854
 governor.llm-d.api_key_header # TODO #11854
 governor.llm-d.endpoint # TODO #11854
 governor.modes.<key>.cadences.<key> # TODO #11854
+governor.modes.<key>.policies.<key> # TODO #22459 (mode policy shorthand; Settings control pending)
 governor.modes.<key>.threshold # TODO #11854
 governor.review_gate.mode # TODO #11854
 governor.rotation.agents.<key> # TODO #11854
