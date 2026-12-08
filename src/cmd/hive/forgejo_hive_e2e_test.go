@@ -250,7 +250,7 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 	// distinguish required from optional checks (hivecommons/hive#22159).
 	// The ci-state scenario posts a failure on "e2e/ci-state"; we declare it
 	// as required so the sweep treats it as a blocking failure.
-	cfg.AutoMerge = &config.AutoMergeConfig{
+	cfg.AutoMerge = config.AutoMergeConfig{
 		RequiredChecks: []string{fjHiveFailContext},
 	}
 	if !cfg.AllReposOffGitHub() || cfg.ForgeKindForRepo(l.repo) != config.ForgeForgejo {
