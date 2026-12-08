@@ -89,7 +89,7 @@ project:
 
 ### Ignore paths per repo
 
-Each repo row also has an **Ignore paths** box (`project.repo_policies[].ignore_paths`, [#21574](https://github.com/hivecommons/hive/issues/21574)). It lists, one gitignore-style pattern per line, paths the hive treats as out of scope in that repository even though the repository is watched. The default is empty, and an empty box means every path is in scope; nothing changes for a repo that does not set it.
+Each repo row also has an **Ignore paths** box (`project.repo_policies[].ignore_paths`, [#21574](https://github.com/hivecommons/hive/issues/21574)). It lists, one gitignore-style pattern per line, paths the hive treats as out of scope in that repository even though the repository is watched. The default is empty, and an empty box means every path is in scope; nothing changes for a repo that does not set it. Out of scope means lanes skip working on those paths; it never hides a file from review. A PR that also touches an in-scope path is reviewed in full, with its ignored-path files marked `path_ignored` in the reviewer's snapshot so the reviewer knows the lanes skipped them ([#22244](https://github.com/hivecommons/hive/issues/22244)).
 
 ```yaml
 project:
@@ -102,10 +102,11 @@ project:
 
 What the list does:
 
-- **Listing and context.** Ignored paths are dropped from the review-preflight tree, the reviewer's changed-file snapshot, the prior-art code index, and the kick's per-repo out-of-scope block, so a lane does not read or cite them.
+- **Listing and context.** Ignored paths are dropped from the review-preflight rule-document tree, the prior-art code index, and the kick's per-repo out-of-scope block, so a lane does not read or cite them.
 - **Issues.** A finding whose *only* cited paths are ignored is not filed. A finding citing no files, or any single in-scope file, is filed as before.
 - **PRs.** `hive-open-pr` refuses a request whose entire diff is ignored, naming the paths. A PR that also touches an in-scope path opens normally, so the list never changes an agent's claim or merge eligibility for real work. An unreadable diff is not a refusal.
-- **Agents** are told in their kick that the paths are out of scope: do not scan, review, refactor, or file issues or PRs about them.
+- **Review.** The list never narrows review ([#22244](https://github.com/hivecommons/hive/issues/22244)): a mixed PR's reviewer snapshot lists every changed file, with ignored ones marked `path_ignored`, and the dependency preflight checks the whole diff, so a file under an ignored glob cannot reach merge unseen.
+- **Agents** are told in their kick that the paths are out of scope: do not scan, refactor, or file issues or PRs about them. The one exception is reviewing a pull request: a changed file under these paths is still part of the PR and must be reviewed.
 
 Syntax and safeguards:
 

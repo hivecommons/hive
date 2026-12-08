@@ -423,7 +423,10 @@ func adoptOverlayRepoIgnorePaths(cfg, overlay *Config) {
 
 // IgnorePathsPromptSection renders the out-of-scope paths for a kick, or ""
 // when the repo has none. A lane handed this block is told plainly that the
-// paths are not its work, so it neither reviews nor files issues about them.
+// paths are not its work, so it neither works them nor files issues about
+// them. Reviewing a pull request is the one exception (#22244): a changed
+// file under these paths is part of the PR being judged, and the block says
+// so, because the ignore list must not be able to hide a file from review.
 func (c *Config) IgnorePathsPromptSection(repo string) string {
 	paths := c.EffectiveRepoIgnorePaths(repo)
 	if len(paths) == 0 {
@@ -434,7 +437,7 @@ func (c *Config) IgnorePathsPromptSection(repo string) string {
 	for _, p := range paths {
 		b.WriteString("  " + p + "\n")
 	}
-	b.WriteString("These paths are deliberately outside this hive's scope. Do not scan, review, refactor, or file issues or pull requests about files that only these patterns match. Do not \"fix\" them, and do not report them as missing coverage or findings. If a requested change lies entirely inside them, say so and stop rather than working around it.\n")
+	b.WriteString("These paths are deliberately outside this hive's scope. Do not scan, refactor, or file issues or pull requests about files that only these patterns match. Do not \"fix\" them, and do not report them as missing coverage or findings. If a requested change lies entirely inside them, say so and stop rather than working around it. One exception: when you are reviewing a pull request, a file under these paths that the PR changes is still part of that PR. The lanes skip working on it; you must still review it like any other changed file.\n")
 	return b.String()
 }
 

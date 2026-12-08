@@ -175,3 +175,89 @@ func TestPRReviewCommentsFrom_TruncatesLongBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// prReviewContextFilesServer serves a PR whose changed files are body, so a
+// test can mix in-scope and ignore_paths paths (#22244).
+func prReviewContextFilesServer(t *testing.T, files string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/graphql"):
+			_, _ = w.Write([]byte(prReviewContextGQL))
+		case strings.HasSuffix(r.URL.Path, "/pulls/7/files"):
+			_, _ = w.Write([]byte(files))
+		case strings.HasSuffix(r.URL.Path, "/pulls/7"):
+			if strings.Contains(r.Header.Get("Accept"), "diff") {
+				_, _ = w.Write([]byte("diff --git a/a.go b/a.go\n+x\n"))
+				return
+			}
+			_, _ = w.Write([]byte(`{"number":7,"html_url":"https://github.com/o/r/pull/7","title":"Add x","body":"b","state":"open",
+"user":{"login":"forker"},"labels":[],
+"base":{"ref":"main","sha":"base1","repo":{"full_name":"o/r"}},
+"head":{"ref":"feature","sha":"head1","repo":{"full_name":"o/r"}}}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+}
+
+// A mixed PR keeps every changed file in the reviewer's snapshot: the
+// ignored one is marked path_ignored, not dropped, so the PR cannot reach
+// merge looking smaller than it is (#22244).
+func TestPRReviewContext_MixedPRKeepsIgnoredFilesVisible(t *testing.T) {
+	srv := prReviewContextFilesServer(t, `[{"filename":"a.go","status":"modified","additions":3,"deletions":1},
+{"filename":"apps/sandbox/exec.yaml","status":"added","additions":9,"deletions":0}]`)
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	c.SetRepoPathIgnored(func(repo, path string) bool { return strings.HasPrefix(path, "apps/sandbox/") })
+
+	got, err := c.PRReviewContext(context.Background(), "o/r", 7)
+	if err != nil {
+		t.Fatalf("PRReviewContext: %v", err)
+	}
+	if len(got.Files) != 2 {
+		t.Fatalf("files = %+v, want both the in-scope and the ignored file", got.Files)
+	}
+	if got.Files[0].Path != "a.go" || got.Files[0].PathIgnored {
+		t.Fatalf("in-scope file = %+v, want no path_ignored flag", got.Files[0])
+	}
+	if got.Files[1].Path != "apps/sandbox/exec.yaml" || !got.Files[1].PathIgnored {
+		t.Fatalf("ignored file = %+v, want path_ignored set", got.Files[1])
+	}
+	// The flag must survive the JSON the sandboxed reviewer reads.
+	data, err := json.Marshal(got.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"path_ignored":true`) {
+		t.Fatalf("json = %s, want path_ignored:true", data)
+	}
+}
+
+// A PR whose every path is ignored still gets every file in its snapshot
+// (all flagged), while the request gate keeps refusing it: the fix widens
+// the reviewer's view, it does not widen what lanes work on (#22244).
+func TestPRReviewContext_AllIgnoredPRStillRefusedForLanes(t *testing.T) {
+	srv := prReviewContextFilesServer(t, `[{"filename":"apps/sandbox/a.yaml","status":"modified","additions":1,"deletions":0},
+{"filename":"apps/sandbox/b.yaml","status":"modified","additions":1,"deletions":0}]`)
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	c.SetRepoPathIgnored(func(repo, path string) bool { return strings.HasPrefix(path, "apps/sandbox/") })
+
+	got, err := c.PRReviewContext(context.Background(), "o/r", 7)
+	if err != nil {
+		t.Fatalf("PRReviewContext: %v", err)
+	}
+	if len(got.Files) != 2 || !got.Files[0].PathIgnored || !got.Files[1].PathIgnored {
+		t.Fatalf("files = %+v, want both flagged", got.Files)
+	}
+	// The lane gate is unchanged: an all-ignored diff is still refused.
+	refusalSrv := httptest.NewServer(compareMux([]string{"apps/sandbox/a.yaml", "apps/sandbox/b.yaml"}))
+	defer refusalSrv.Close()
+	refused := testClient(t, refusalSrv.URL)
+	refused.SetRepoPathIgnored(func(repo, path string) bool { return strings.HasPrefix(path, "apps/sandbox/") })
+	if reason := refused.PRPathIgnoreRefusal(context.Background(), "o/r", "main", "feat/x"); reason == "" {
+		t.Fatal("an all-ignored diff must still be refused for lanes")
+	}
+}

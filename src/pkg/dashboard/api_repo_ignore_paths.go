@@ -23,11 +23,13 @@ type repoIgnorePathsRequest struct {
 // handleRepoIgnorePaths replaces one repo's out-of-scope path list
 // (project.repo_policies[].ignore_paths, hivecommons/hive#21574).
 //
-// The list only NARROWS what lanes look at, so the pause tier - owner or
-// repo write - may edit it. Validation happens in the setter under the
-// config lock: an overbroad pattern ("**"), a negation, or anything that
-// would match ".github/**" or root metadata is refused and nothing is
-// written.
+// The list only NARROWS what lanes work on, so the pause tier - owner or
+// repo write - may edit it. It cannot narrow review: a mixed PR's full
+// changed-file list stays visible to the reviewer, with ignored files
+// marked (#22244), so an edit here never hides a file from security review.
+// Validation happens in the setter under the config lock: an overbroad
+// pattern ("**"), a negation, or anything that would match ".github/**" or
+// root metadata is refused and nothing is written.
 func (s *Server) handleRepoIgnorePaths(w http.ResponseWriter, r *http.Request) {
 	if s.deps == nil || s.deps.Config == nil {
 		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
