@@ -764,11 +764,15 @@ func TestCreatePR_DuplicateGuardSupersedesRedBotPR(t *testing.T) {
 			wantReason: DuplicateReasonOverlappingFiles,
 		},
 		{
-			name:       "red PR without a Supersedes claim is still refused",
+			// Merged contract: the overlap guard only considers hive-agent PRs,
+			// or another bot's PR when the body carries a Supersedes claim
+			// (see findOverlappingBotPR and projectbluefin/server#637). A
+			// dependency-bot PR with no claim and no hive-agent identity is
+			// not a candidate, so the head opens rather than being refused.
+			name:       "red dependency bot PR without a Supersedes claim does not block the head",
 			pr:         guardPR{Number: 8, Ref: "b", User: bot, Files: []string{"a.go"}, RedFor: 30 * time.Hour},
 			body:       "no keyword",
-			wantNumber: 8,
-			wantReason: DuplicateReasonOverlappingFiles,
+			wantNumber: 99,
 		},
 	}
 	for _, tt := range tests {
@@ -793,10 +797,15 @@ func TestCreatePR_DuplicateGuardSupersedesRedBotPR(t *testing.T) {
 			if fmt.Sprint(g.closedPRs) != fmt.Sprint(tt.wantClosed) {
 				t.Errorf("closed PRs %v, want %v", g.closedPRs, tt.wantClosed)
 			}
-			// One comment either way: the superseded notice on the closed PR,
-			// or the redirect on the PR that refused the head.
-			if g.comments != 1 {
-				t.Errorf("posted %d comments, want 1", g.comments)
+			// A refusal leaves a redirect on the blocking PR and a
+			// supersession leaves a notice on the closed PR; a head that
+			// simply opens (no candidate found) posts nothing.
+			wantComments := 0
+			if tt.wantReason != "" || len(tt.wantClosed) > 0 {
+				wantComments = 1
+			}
+			if g.comments != wantComments {
+				t.Errorf("posted %d comments, want %d", g.comments, wantComments)
 			}
 		})
 	}
