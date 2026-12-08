@@ -39,6 +39,11 @@ const (
 	acmmCorrectionCaptureID = "acmm:correction-capture"
 )
 
+// acmmPerPRNotesExampleBranch is the branch name the per-PR notes example
+// path uses. It must stay a literal name: a <branch-name> placeholder trips
+// the issue-template guard in CreateIssue (#22269).
+const acmmPerPRNotesExampleBranch = "fix-login-timeout"
+
 // acmmPerPRNotesHowToFix is the how-to-fix text of the session and
 // correction criteria (hivecommons/hive#20678). Notes appended to one shared
 // file make every concurrent PR conflict on it, so the gap issue asks for one
@@ -399,6 +404,10 @@ func (s *Server) handleACMMCreateIssue(w http.ResponseWriter, r *http.Request) {
 		Origin: config.OriginSourceDashboard, ConsolidateOpen: true,
 	})
 	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("ACMM gap issue create failed",
+				"repo", owner+"/"+req.Repo, "criterion", criterion.ID, "error", err)
+		}
 		http.Error(w, fmt.Sprintf("failed to create issue: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -586,11 +595,15 @@ func acmmCriterionHowToFix(criterion *ACMMCriterion) string {
 			", and a `.acmm.yml` waiver at the repository root can declare that the work happens elsewhere " +
 			"(see Hive's `acmm-waivers.md` documentation; a waiver marks the row but does not advance a level)."
 	}
+	// The example file name is a concrete branch name, not a <branch-name>
+	// placeholder: CreateIssue refuses a body that still carries an
+	// angle-bracket template placeholder, so a placeholder here made these
+	// gap issues impossible to file (#22269).
 	switch criterion.ID {
 	case acmmSessionSummaryID, acmmSessionContinuityID:
-		return acmmPerPRNotesHowToFix(".claude/sessions/<branch-name>.md")
+		return acmmPerPRNotesHowToFix(".claude/sessions/" + acmmPerPRNotesExampleBranch + ".md")
 	case acmmCorrectionCaptureID:
-		return acmmPerPRNotesHowToFix(".claude/memory/corrections/<branch-name>.md")
+		return acmmPerPRNotesHowToFix(".claude/memory/corrections/" + acmmPerPRNotesExampleBranch + ".md")
 	}
 	return "Create one of the files listed above. The ACMM evaluation checks for file existence — " +
 		"the content can follow your project's conventions."
