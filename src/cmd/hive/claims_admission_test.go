@@ -403,13 +403,18 @@ func TestContributorLeaseReleasedByOutOfLedgerHumanClaim(t *testing.T) {
 	if _, held := ledger.Lookup("o/r", 9); held {
 		t.Fatal("contributor claim survived the release tick")
 	}
-	// A fresh contributor claim is refused while the person's claim stands.
+	// A fresh contributor claim is refused while the person's claim stands,
+	// and the gate records the assignee as the ledger holder
+	// (hivecommons/hive#22377).
 	if res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 9, Holder: "other", HolderID: "c-2", Kind: claims.KindContributor}); err != nil || res.Outcome != claims.OutcomeRefused {
 		t.Fatalf("fresh contributor claim = %+v, %v; want refused", res, err)
 	}
-	// The person's own ledger claim is unaffected.
-	if res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 9, Holder: "andy", Kind: claims.KindHuman}); err != nil || res.Outcome != claims.OutcomeClaimed {
-		t.Fatalf("human claim = %+v, %v; want claimed", res, err)
+	if c, ok := ledger.Lookup("o/r", 9); !ok || c.Kind != claims.KindHuman || c.Holder != "andy" {
+		t.Fatalf("ledger after the refused fresh claim = %+v (held=%v), want andy's KindHuman claim", c, ok)
+	}
+	// The person's own ledger claim renews the one the gate recorded.
+	if res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 9, Holder: "andy", Kind: claims.KindHuman}); err != nil || res.Outcome != claims.OutcomeRenewed {
+		t.Fatalf("human claim = %+v, %v; want renewed", res, err)
 	}
 }
 
@@ -449,8 +454,9 @@ func TestAgentClaimRefusedByOutOfLedgerOwnerClaim(t *testing.T) {
 	if c, ok := ledger.Lookup("o/r", 5); ok {
 		t.Fatalf("scanner start signal claimed an owner-claimed issue: %+v", c)
 	}
-	if res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 5, Holder: "andy", Kind: claims.KindHuman}); err != nil || res.Outcome != claims.OutcomeClaimed {
-		t.Fatalf("owner's ledger claim = %+v, %v; want claimed", res, err)
+	// The refusal recorded the owner's claim; their own ledger claim renews it.
+	if res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 5, Holder: "andy", Kind: claims.KindHuman}); err != nil || res.Outcome != claims.OutcomeRenewed {
+		t.Fatalf("owner's ledger claim = %+v, %v; want renewed", res, err)
 	}
 }
 
@@ -549,6 +555,186 @@ func TestOwnerUnclaimCommentReleasesLedgerHumanClaim(t *testing.T) {
 	}
 	if c, ok := ledger.Lookup("o/r", 5); !ok || c.Kind != claims.KindAgent || c.Holder != "fixer" {
 		t.Fatalf("ledger after the owner's /unclaim = %+v (held=%v), want fixer's agent claim", c, ok)
+	}
+}
+
+// forgeClaimIssue is the forge state behind one issue for the claim gate.
+type forgeClaimIssue struct {
+	assignees []string
+	labels    []string
+	// timeline entries as raw JSON objects.
+	timeline []string
+	// comments as raw JSON objects.
+	comments []string
+	// write maps a login to its repository permission ("read" when absent).
+	write map[string]string
+}
+
+func forgeClaimServer(t *testing.T, in forgeClaimIssue) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/o/r/issues/5":
+			var as, ls []string
+			for _, a := range in.assignees {
+				as = append(as, fmt.Sprintf(`{"login":%q}`, a))
+			}
+			for _, l := range in.labels {
+				ls = append(ls, fmt.Sprintf(`{"name":%q}`, l))
+			}
+			fmt.Fprintf(w, `{"number":5,"state":"open","assignees":[%s],"labels":[%s]}`, strings.Join(as, ","), strings.Join(ls, ","))
+		case r.URL.Path == "/repos/o/r/issues/5/timeline":
+			fmt.Fprintf(w, `[%s]`, strings.Join(in.timeline, ","))
+		case r.URL.Path == "/repos/o/r/issues/5/comments":
+			fmt.Fprintf(w, `[%s]`, strings.Join(in.comments, ","))
+		case strings.HasPrefix(r.URL.Path, "/repos/o/r/collaborators/") && strings.HasSuffix(r.URL.Path, "/permission"):
+			login := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/o/r/collaborators/"), "/permission")
+			perm := in.write[login]
+			if perm == "" {
+				perm = "read"
+			}
+			fmt.Fprintf(w, `{"permission":%q,"role_name":%q,"user":{"login":%q}}`, perm, perm, login)
+		case r.URL.Path == "/repos/o/r/pulls", r.URL.Path == "/repos/o/r/issues/5/labels", r.URL.Path == "/repos/o/r/labels":
+			fmt.Fprint(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// hivecommons/hive#22377: every forge claim signal the gate detects lands in
+// the ledger as a KindHuman claim naming the person (the assignee, the
+// labeler, the commenter) and dated by the signal, whether a hive agent or a
+// relay contributor's fresh claim ran into it.
+func TestForgeClaimSignalRecordedInLedgerWithHolder(t *testing.T) {
+	signalAt := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	cases := map[string]struct {
+		issue      forgeClaimIssue
+		kind       claims.Kind
+		wantHolder string
+	}{
+		"self-assignment by a maintainer": {
+			issue: forgeClaimIssue{
+				assignees: []string{"andy"},
+				timeline:  []string{`{"event":"assigned","assignee":{"login":"andy"},"actor":{"login":"andy"},"created_at":"2026-12-08T09:00:00Z"}`},
+				comments:  []string{`{"user":{"login":"andy"},"author_association":"MEMBER","body":"Claimed; fix in progress.","created_at":"2026-12-08T09:01:00Z"}`},
+				write:     map[string]string{"andy": "admin"},
+			},
+			kind: claims.KindAgent, wantHolder: "andy",
+		},
+		"maintainer assigns someone else": {
+			issue: forgeClaimIssue{
+				assignees: []string{"bob"},
+				timeline:  []string{`{"event":"assigned","assignee":{"login":"bob"},"actor":{"login":"andy"},"created_at":"2026-12-08T09:00:00Z"}`},
+				write:     map[string]string{"andy": "maintain"},
+			},
+			kind: claims.KindAgent, wantHolder: "bob",
+		},
+		"hand-applied label": {
+			issue: forgeClaimIssue{
+				labels:   []string{"hive/claimed-by-human"},
+				timeline: []string{`{"event":"labeled","label":{"name":"hive/claimed-by-human"},"actor":{"login":"carol"},"created_at":"2026-12-08T09:00:00Z"}`},
+				write:    map[string]string{"carol": "write"},
+			},
+			kind: claims.KindAgent, wantHolder: "carol",
+		},
+		"/claim comment against a contributor's fresh claim": {
+			issue: forgeClaimIssue{
+				comments: []string{`{"user":{"login":"dana"},"author_association":"COLLABORATOR","body":"/claim","created_at":"2026-12-08T09:00:00Z"}`},
+			},
+			kind: claims.KindContributor, wantHolder: "dana",
+		},
+		"assignment against a contributor's fresh claim": {
+			issue: forgeClaimIssue{
+				assignees: []string{"andy"},
+				timeline:  []string{`{"event":"assigned","assignee":{"login":"andy"},"actor":{"login":"andy"},"created_at":"2026-12-08T09:00:00Z"}`},
+				write:     map[string]string{"andy": "admin"},
+			},
+			kind: claims.KindContributor, wantHolder: "andy",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := forgeClaimServer(t, tc.issue)
+			client := github.NewClientForTest(srv.URL, "o", []string{"r"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			ledger := testClaimsLedger(t)
+			installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
+
+			req := claims.Request{Repo: "o/r", Issue: 5, Holder: "scanner", HolderID: "scanner", Kind: tc.kind}
+			if tc.kind == claims.KindContributor {
+				req.Holder, req.HolderID = "karibhou", "c-1"
+			}
+			res, err := ledger.Claim(req)
+			if err != nil || res.Outcome != claims.OutcomeRefused {
+				t.Fatalf("claim against the forge signal = %+v, %v; want refused", res, err)
+			}
+			if login, ok := claims.ParseHumanClaimReason(res.Reason); !ok || login != tc.wantHolder {
+				t.Fatalf("refusal reason = %q, want a human-claim reason naming %s", res.Reason, tc.wantHolder)
+			}
+			c, ok := ledger.Lookup("o/r", 5)
+			if !ok || c.Kind != claims.KindHuman || c.Holder != tc.wantHolder {
+				t.Fatalf("ledger = %+v (held=%v), want a KindHuman claim by %s", c, ok, tc.wantHolder)
+			}
+			if !c.ClaimedAt.Equal(signalAt) {
+				t.Fatalf("ledger ClaimedAt = %v, want the signal's time %v", c.ClaimedAt, signalAt)
+			}
+		})
+	}
+}
+
+// hivecommons/hive#22377: the eligibility rules are unchanged, so what was
+// never a claim is not recorded either: the hive's own App applying the
+// label, an assignment by someone without write access, and the
+// contributor's own assignment.
+func TestForgeClaimSignalNotAClaimRecordsNothing(t *testing.T) {
+	cases := map[string]struct {
+		issue forgeClaimIssue
+		kind  claims.Kind
+	}{
+		"label applied by the hive's App": {
+			issue: forgeClaimIssue{
+				labels:   []string{"hive/claimed-by-human"},
+				timeline: []string{`{"event":"labeled","label":{"name":"hive/claimed-by-human"},"actor":{"login":"hive-app[bot]"}}`},
+			},
+			kind: claims.KindAgent,
+		},
+		"assigned by a user without write access": {
+			issue: forgeClaimIssue{
+				assignees: []string{"stranger"},
+				timeline:  []string{`{"event":"assigned","assignee":{"login":"stranger"},"actor":{"login":"stranger"}}`},
+			},
+			kind: claims.KindAgent,
+		},
+		"the contributor's own assignment": {
+			issue: forgeClaimIssue{
+				assignees: []string{"karibhou"},
+				timeline:  []string{`{"event":"assigned","assignee":{"login":"karibhou"},"actor":{"login":"andy"}}`},
+				write:     map[string]string{"andy": "admin"},
+			},
+			kind: claims.KindContributor,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := forgeClaimServer(t, tc.issue)
+			client := github.NewClientForTest(srv.URL, "o", []string{"r"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			ledger := testClaimsLedger(t)
+			installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
+
+			req := claims.Request{Repo: "o/r", Issue: 5, Holder: "scanner", HolderID: "scanner", Kind: tc.kind}
+			if tc.kind == claims.KindContributor {
+				req.Holder, req.HolderID = "karibhou", "c-1"
+			}
+			res, err := ledger.Claim(req)
+			if err != nil || res.Outcome != claims.OutcomeClaimed {
+				t.Fatalf("claim = %+v, %v; want claimed", res, err)
+			}
+			if c, ok := ledger.Lookup("o/r", 5); !ok || c.Kind != tc.kind || c.Holder != req.Holder {
+				t.Fatalf("ledger = %+v (held=%v), want %s's own claim", c, ok, req.Holder)
+			}
+		})
 	}
 }
 

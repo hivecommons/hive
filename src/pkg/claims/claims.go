@@ -231,9 +231,11 @@ type Request struct {
 	// Force transfers a same-rank claim instead of warning.
 	Force bool
 	// ClaimedAt backdates a new KindHuman claim to when the person made it
-	// outside the ledger (a `/claim` comment's time; hivecommons/hive#22182).
-	// Zero, a future time, or any other Kind means now. The expiry still
-	// runs from now, so an old claim is not recorded already lapsed.
+	// outside the ledger (the forge signal's time: a `/claim` comment, the
+	// assignment, the hand-applied label; hivecommons/hive#22182,
+	// hivecommons/hive#22377). Zero, a future time, or any other Kind means
+	// now. The expiry still runs from now, so an old claim is not recorded
+	// already lapsed.
 	ClaimedAt time.Time
 }
 
@@ -820,6 +822,10 @@ const ReasonHiveClaim = "hive claim"
 
 const humanClaimBy = " by "
 
+// humanClaimAssignedTo is the via of an assignment an owner or maintainer
+// made for someone else: "assigned to bob".
+const humanClaimAssignedTo = "assigned to "
+
 // HumanClaimReason renders the admission/release reason for a person's claim
 // found on the forge: via says how ("assigned", "/claim comment",
 // "hive/claimed-by-human label"), login who.
@@ -827,8 +833,22 @@ func HumanClaimReason(via, login string) string {
 	return ReasonHumanClaim + ": " + strings.TrimSpace(via) + humanClaimBy + strings.TrimSpace(login)
 }
 
+// HumanClaimAssignedReason renders the reason for an assignment claim: the
+// assignee holds the issue, the assigner (an owner or maintainer) made the
+// claim. A self-assignment reads "human claim: assigned by andy"; an
+// assignment for someone else "human claim: assigned to bob by andy", so
+// ParseHumanClaimReason still names the assignee (hivecommons/hive#22377).
+func HumanClaimAssignedReason(assignee, assigner string) string {
+	assignee, assigner = strings.TrimSpace(assignee), strings.TrimSpace(assigner)
+	if assignee == "" || strings.EqualFold(assignee, assigner) {
+		return HumanClaimReason("assigned", assigner)
+	}
+	return HumanClaimReason(humanClaimAssignedTo+assignee, assigner)
+}
+
 // ParseHumanClaimReason reports whether reason is a HumanClaimReason and
-// returns the person's login.
+// returns the person holding the claim: the assignee of an assignment
+// (HumanClaimAssignedReason), otherwise the login the reason names.
 func ParseHumanClaimReason(reason string) (login string, ok bool) {
 	rest, found := strings.CutPrefix(strings.TrimSpace(reason), ReasonHumanClaim+": ")
 	if !found {
@@ -839,6 +859,9 @@ func ParseHumanClaimReason(reason string) (login string, ok bool) {
 		return "", false
 	}
 	login = strings.TrimSpace(rest[i+len(humanClaimBy):])
+	if assignee, to := strings.CutPrefix(rest[:i], humanClaimAssignedTo); to && strings.TrimSpace(assignee) != "" {
+		login = strings.TrimSpace(assignee)
+	}
 	return login, login != ""
 }
 
