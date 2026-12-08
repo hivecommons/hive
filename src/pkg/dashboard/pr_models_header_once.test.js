@@ -30,6 +30,8 @@ const src = [
   pick(/function governorPRModelUnattributed\(b\) \{[\s\S]*?\n    \}\n/, 'governorPRModelUnattributed'),
   pick(/function governorPRModelSliceDetail\(b\) \{[\s\S]*?\n    \}\n/, 'governorPRModelSliceDetail'),
   pick(/const GOV_PR_MODEL_COLUMNS = \[[\s\S]*?\n    \];\n/, 'GOV_PR_MODEL_COLUMNS'),
+  pick(/function governorPRModelSampledPct\(rate, samples\) \{[\s\S]*?\n    \}\n/, 'governorPRModelSampledPct'),
+  pick(/function governorPRModelSampledMinutes\(minutes, samples\) \{[\s\S]*?\n    \}\n/, 'governorPRModelSampledMinutes'),
   // Sortable column headers: each label is a sort button beside its ? mark.
   pick(/function governorPRModelSortLabel\(key\) \{[\s\S]*?\n    \}\n/, 'governorPRModelSortLabel'),
   pick(/function governorPRModelColumnValue\(b, key\) \{[\s\S]*?\n    \}\n/, 'governorPRModelColumnValue'),
