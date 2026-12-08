@@ -1,6 +1,9 @@
 package github
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A hive-filed issue whose Summary block asks a maintainer or owner to
 // decide, confirm or accept is created parked, as if --needs-decision had
@@ -25,24 +28,55 @@ func TestIssueRequestWatcher_SummaryDecisionAskParksWithoutFlag(t *testing.T) {
 	}
 }
 
-// Under the default "resolve" policy a Summary-derived park is not
-// downgraded, even when the body carries a non-risk engineering term.
-func TestIssueRequestWatcher_SummaryDecisionAskNotDowngradedByResolve(t *testing.T) {
-	body := "**Summary:** Ship the recipes.\n\n**What I need from you:** A maintainer accepts the shared recipe set design.\n\n---\n\n### Evidence\nsee the scope section of the plan"
+// An explicitly configured "resolve" policy lifts a park that comes only
+// from the Summary wording: with no --needs-decision and no risk category,
+// the issue stays out of the decision park (hivecommons/hive#22304).
+func TestIssueRequestWatcher_SummaryDecisionAskHeuristicOnlyDowngradedByResolve(t *testing.T) {
+	body := "**Summary:** Ship the recipes.\n\n**What I need from you:** A maintainer should confirm the direction before work starts.\n\n---\n\n### Evidence\nsee the plan"
 	labels := runNeedsDecisionCreateWithPolicy(t, needsDecisionFilter{label: "owner-call"}, "resolve", IssueRequest{
 		Repo: "o/r", Title: "[architect] Ship recipes", Body: body,
 		Labels: []string{"agent/architect"}, Agent: "architect",
 	})
-	if !hasLabelFold(labels, "owner-call") {
-		t.Errorf("Summary decision ask not parked on the configured label; create labels = %v", labels)
-	}
-	if hasLabelFold(labels, "stage/010-actionable") {
-		t.Errorf("Summary-derived park was downgraded; create labels = %v", labels)
+	if hasLabelFold(labels, "owner-call") || hasLabelFold(labels, NeedsDecisionStageLabel) {
+		t.Errorf("heuristic-only Summary park not lifted under resolve; create labels = %v", labels)
 	}
 }
 
-// Passing --needs-decision as well does not let the "resolve" policy
-// downgrade a Summary-derived park.
+// "escalate" and an unset policy keep the #21747 park for the same
+// heuristic-only Summary ask.
+func TestIssueRequestWatcher_SummaryDecisionAskHeuristicOnlyParksUnlessResolve(t *testing.T) {
+	body := "**Summary:** Ship the recipes.\n\n**What I need from you:** A maintainer should confirm the direction before work starts.\n\n---\n\n### Evidence\nsee the plan"
+	for _, policy := range []string{"escalate", ""} {
+		t.Run("policy="+policy, func(t *testing.T) {
+			labels := runNeedsDecisionCreateWithPolicy(t, needsDecisionFilter{label: "owner-call"}, policy, IssueRequest{
+				Repo: "o/r", Title: "[architect] Ship recipes", Body: body,
+				Labels: []string{"agent/architect"}, Agent: "architect",
+			})
+			if !hasLabelFold(labels, "owner-call") {
+				t.Errorf("Summary decision ask not parked on the configured label; create labels = %v", labels)
+			}
+			if hasLabelFold(labels, "stage/010-actionable") {
+				t.Errorf("Summary-derived park was downgraded; create labels = %v", labels)
+			}
+		})
+	}
+}
+
+// Under "resolve" a heuristic-only Summary ask that names a risk category
+// still parks.
+func TestIssueRequestWatcher_SummaryDecisionAskRiskStillParksUnderResolve(t *testing.T) {
+	body := "**Summary:** Rotate the deploy key.\n\n**What I need from you:** A maintainer must confirm the credential rotation.\n\nRisk: security\n\n---\n\n### Evidence\nsee the plan"
+	labels := runNeedsDecisionCreateWithPolicy(t, needsDecisionFilter{label: "owner-call"}, "resolve", IssueRequest{
+		Repo: "o/r", Title: "[architect] Rotate deploy key", Body: body,
+		Labels: []string{"agent/architect"}, Agent: "architect",
+	})
+	if !hasLabelFold(labels, "owner-call") {
+		t.Errorf("risk Summary decision ask not parked under resolve; create labels = %v", labels)
+	}
+}
+
+// With --needs-decision the "resolve" policy does not downgrade a
+// Summary-derived park: an explicit decision request still parks.
 func TestIssueRequestWatcher_SummaryDecisionAskWithFlagNotDowngraded(t *testing.T) {
 	body := "**Summary:** Ship the recipes.\n\n**What I need from you:** A maintainer accepts the shared recipe set design.\n\n---\n\n### Evidence\nsee the scope section of the plan"
 	labels := runNeedsDecisionCreateWithPolicy(t, needsDecisionFilter{label: "owner-call"}, "resolve", IssueRequest{
@@ -89,5 +123,26 @@ func TestSummaryAsksMaintainerDecision(t *testing.T) {
 		if got := summaryAsksMaintainerDecision(body); got != want {
 			t.Errorf("summaryAsksMaintainerDecision(%q) = %v, want %v", body, got, want)
 		}
+	}
+}
+
+// A Summary park lifted by "resolve" is recorded like any downgrade: the
+// Decision-taken note goes in the body and d.Active drives the audit.
+func TestIssueCreateLabels_SummaryParkLiftedRecordsDecisionTaken(t *testing.T) {
+	c := &Client{}
+	c.SetAgentIssueDecisionPolicy("resolve")
+	body := "**Summary:** Ship the recipes.\n\n**What I need from you:** A maintainer should confirm the direction before work starts.\n\n---\n\n### Evidence\nsee the plan"
+	labels, createBody, d := c.issueCreateLabels(IssueRequest{
+		Repo: "o/r", Title: "[architect] Ship recipes", Body: body,
+		Labels: []string{"agent/architect"}, Agent: "architect",
+	}, body)
+	if !d.Active || d.Question == "" || d.Note == "" {
+		t.Fatalf("lifted Summary park returned no active downgrade: %+v", d)
+	}
+	if !strings.Contains(createBody, "Decision taken by hive:") {
+		t.Errorf("lifted Summary park body lacks the Decision-taken note: %q", createBody)
+	}
+	if hasLabelFold(labels, NeedsDecisionStageLabel) {
+		t.Errorf("lifted Summary park still carries the park label: %v", labels)
 	}
 }

@@ -1460,10 +1460,17 @@ func (c *Client) issueCreateLabels(req IssueRequest, body string) (labels []stri
 	if hiveIssueRequestActor(req.Agent, req.Labels) && summaryAsksMaintainerDecision(body) {
 		// A hive-filed issue whose Summary asks a maintainer to decide,
 		// confirm or accept is parked on the configured decision label
-		// (hivecommons/hive#21747). The Summary names a person, so the
-		// decision policy does not downgrade this park, with or without
-		// --needs-decision.
-		return appendLabelIfMissing(labels, c.needsDecisionLabel()), createBody, d
+		// (hivecommons/hive#21747). With --needs-decision the park is
+		// never downgraded; without it, only an explicitly configured
+		// "resolve" policy lifts it (hivecommons/hive#22304), and the
+		// lift is recorded like any other downgrade: a Decision-taken
+		// note in the body and the decision-resolved audit.
+		if req.NeedsDecision || !c.summaryDecisionAskResolvedByPolicy(req.Title, body) {
+			return appendLabelIfMissing(labels, c.needsDecisionLabel()), createBody, d
+		}
+		question := decisionQuestionSummary(req.Title, body)
+		d = issueDecisionDowngrade{Active: true, Question: question, Note: hiveDecisionDowngradeNote(question)}
+		return labels, appendHiveDecisionTaken(createBody, question), d
 	}
 	if !req.NeedsDecision {
 		return labels, createBody, d
