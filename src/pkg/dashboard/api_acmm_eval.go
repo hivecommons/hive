@@ -39,16 +39,16 @@ const (
 	acmmCorrectionCaptureID = "acmm:correction-capture"
 )
 
-// acmmPerPRNotesHowToFix is the how-to-fix text of the session and
-// correction criteria (hivecommons/hive#20678). Notes appended to one shared
-// file make every concurrent PR conflict on it, so the gap issue asks for one
-// file per PR, and the criteria accept that layout. example is a per-PR path
-// that satisfies the criterion the issue is for.
 // acmmPerPRNotesExampleBranch is the branch name the per-PR notes example
 // path uses. It must stay a literal name: a <branch-name> placeholder trips
 // the issue-template guard in CreateIssue (#22269).
 const acmmPerPRNotesExampleBranch = "fix-login-timeout"
 
+// acmmPerPRNotesHowToFix is the how-to-fix text of the session and
+// correction criteria (hivecommons/hive#20678). Notes appended to one shared
+// file make every concurrent PR conflict on it, so the gap issue asks for one
+// file per PR, and the criteria accept that layout. example is a per-PR path
+// that satisfies the criterion the issue is for.
 func acmmPerPRNotesHowToFix(example string) string {
 	return "Create one of the paths listed above. Keep notes that belong to one PR or session in a file of their own, " +
 		"for example `" + example + "`, rather than appending an entry per PR to one shared file: " +
