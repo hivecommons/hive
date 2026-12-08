@@ -333,6 +333,7 @@ governor.inference_resilience.retry_base_delay_ms # inference translator timeout
 governor.inference_resilience.retry_enabled # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.retry_max_delay_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.retry_max_retries # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
+governor.inference_resilience.tool_result_max_bytes # tool_result cap and spill (#22342); yaml and HIVE_INFERENCE_TOOL_RESULT_MAX_BYTES only
 governor.merge_gate_self_satisfy_enabled # Prow merge-gate self-satisfaction kill switch (P0-1); yaml-only
 governor.merge_gate_self_satisfy_max_per_pass # Prow merge-gate self-satisfaction per-pass cap (P0-1); yaml-only
 governor.merge_gate_self_satisfy_soak # Prow merge-gate self-satisfaction soak (P0-1); yaml-only
@@ -369,6 +370,7 @@ governor.gateways[].prices.models.<key>.output # TODO #11854
 governor.gateways[].prices.output # TODO #11854
 governor.gateways[].project_id # TODO #11854
 governor.gateways[].region # TODO #11854
+governor.gateways[].tool_result_max_bytes # per-backend tool_result cap and spill (#22342); yaml-only
 governor.health.healthcheck_interval # TODO #11854
 governor.labels.author.clanker # label-name override; yaml-only (#12581)
 governor.labels.author.hive # label-name override; yaml-only (#12581)

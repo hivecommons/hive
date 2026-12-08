@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -64,10 +63,6 @@ func newTestCompactor(t *testing.T, p *GitHubProxy, route *InferenceRoute, agent
 		t.Fatal("compactor is nil")
 	}
 	return c
-}
-
-func discardLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
 // TestToolResultCompactionOversized asserts an oversized tool_result is cut to
