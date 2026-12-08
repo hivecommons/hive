@@ -41,6 +41,9 @@ type contributeEffectiveModelsResponse struct {
 	// Configurations ranks run configurations on their own (#21933).
 	ModelRollup    string                            `json:"model_rollup"`
 	Configurations contributeEffectiveConfigurations `json:"configurations"`
+	// The applied sample rule (#22317): min_sample, sample_basis,
+	// sample_fallback and hidden_rows.
+	effectiveModelsSampleReport
 }
 
 // contributeEffectiveModelsCoverage reports how much history fed the table.
@@ -90,6 +93,18 @@ type contributeEffectiveModelRow struct {
 	// account refused (quota, login). They are kept out of RunCount, the
 	// rates and Score: the model never got to work (#21751).
 	EnvironmentFailedRuns int `json:"environment_failed_runs"`
+	// Sample size (n) and Wilson 95% interval [low, high] behind each
+	// primary rate (#22319): merged PRs for first pass, runs for the three
+	// run rates. A *_ci field is omitted when its n is 0. Filled by
+	// annotateEffectiveModelRateIntervals.
+	FirstPassMergeRateN  int       `json:"first_pass_merge_rate_n"`
+	FirstPassMergeRateCI []float64 `json:"first_pass_merge_rate_ci,omitempty"`
+	VerifiedPRRunRateN   int       `json:"verified_pr_run_rate_n"`
+	VerifiedPRRunRateCI  []float64 `json:"verified_pr_run_rate_ci,omitempty"`
+	FailureRateN         int       `json:"failure_rate_n"`
+	FailureRateCI        []float64 `json:"failure_rate_ci,omitempty"`
+	NothingToShipRateN   int       `json:"nothing_to_ship_rate_n"`
+	NothingToShipRateCI  []float64 `json:"nothing_to_ship_rate_ci,omitempty"`
 }
 
 type effectiveRunStats struct {
@@ -114,8 +129,38 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	resp := aggregateContributeEffectiveModelsSample(prs, runs, window, filter, sample, now)
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&resp.Coverage, history, prs, windowDur, now)
+	annotateEffectiveModelRateIntervals(&resp)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// annotateEffectiveModelRateIntervals fills the sample size and Wilson
+// interval of every primary rate on the model rows and the run
+// configuration rows (#22319).
+func annotateEffectiveModelRateIntervals(resp *contributeEffectiveModelsResponse) {
+	for _, list := range [][]contributeEffectiveModelRow{resp.Ranked, resp.Insufficient} {
+		for i := range list {
+			list[i].setRateIntervals()
+		}
+	}
+	for _, list := range [][]contributeEffectiveConfigRow{resp.Configurations.Ranked, resp.Configurations.Insufficient} {
+		for i := range list {
+			list[i].setRateIntervals()
+		}
+	}
+}
+
+// setRateIntervals sets each primary rate's n and Wilson interval from the
+// row's counts: merged PRs for first pass, runs for the run rates.
+func (row *contributeEffectiveModelRow) setRateIntervals() {
+	row.FirstPassMergeRateN = row.MergedPRs
+	row.FirstPassMergeRateCI = wilsonCI(row.FirstPassMerged, row.MergedPRs)
+	row.VerifiedPRRunRateN = row.RunCount
+	row.VerifiedPRRunRateCI = wilsonCI(row.VerifiedPRRuns, row.RunCount)
+	row.FailureRateN = row.RunCount
+	row.FailureRateCI = wilsonCI(row.FailedRuns, row.RunCount)
+	row.NothingToShipRateN = row.RunCount
+	row.NothingToShipRateCI = wilsonCI(row.NothingToShipRuns, row.RunCount)
 }
 
 func effectiveModelsMinMergedPRs() int {
@@ -239,10 +284,22 @@ func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []Ta
 		filtered = append(filtered, pr)
 	}
 	prAgg := aggregateGovernorPRModels(filtered, window, now)
-	resp := aggregateEffectiveModelsFromPRAggregationSample(prAgg, aggregateEffectiveRunStats(runs, filter), filter, sample)
+	resp, sample := rankEffectiveModels(prAgg, runs, filter, sample)
 	resp.ModelRollup = runStatsModelRollup
 	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now)
 	return resp
+}
+
+// rankEffectiveModels is the one model-level aggregation path behind both
+// /api/contribute/effective-models and /api/governor/pr-models (#22317): it
+// rolls the run log up for filter, resolves the sample rule against it (the
+// runs basis falls back to merged PRs when there is no run data) and ranks
+// the rows. The resolved sample is returned so the per-effort and
+// per-configuration splits apply the same rule.
+func rankEffectiveModels(prAgg governorPRModelsResponse, runs []TaskRunRecord, filter string, sample effectiveModelsSample) (contributeEffectiveModelsResponse, effectiveModelsSample) {
+	runStats := aggregateEffectiveRunStats(runs, filter)
+	sample = sample.resolved(runStats)
+	return aggregateEffectiveModelsFromPRAggregationSample(prAgg, runStats, filter, sample), sample
 }
 
 // aggregateEffectiveRunStats is the model-only rollup of the run log, keyed
@@ -294,7 +351,7 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 
 func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsResponse, runStats map[string]*effectiveRunStats, filter string, sample effectiveModelsSample) contributeEffectiveModelsResponse {
 	filter = normalizeEffectiveModelsFilter(filter)
-	sample = sample.normalized()
+	sample = sample.resolved(runStats)
 	rows := map[string]*contributeEffectiveModelRow{}
 	for _, b := range prAgg.Buckets {
 		row := effectiveRowForModel(rows, b.Model)
@@ -330,6 +387,7 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 	}
 
 	resp := contributeEffectiveModelsResponse{Window: prAgg.Window, Filter: filter, MinMergedPRs: sample.MinMergedPRs, MinRuns: sample.MinRuns}
+	hidden := 0
 	for _, row := range rows {
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)
 		row.Unattributed = row.Model == modelfamily.Unknown
@@ -338,8 +396,12 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 			resp.Ranked = append(resp.Ranked, *row)
 		} else {
 			resp.Insufficient = append(resp.Insufficient, *row)
+			if !row.Unattributed {
+				hidden++
+			}
 		}
 	}
+	resp.effectiveModelsSampleReport = sample.report(hidden)
 	sortEffectiveModelRows(resp.Ranked, true)
 	sortEffectiveModelRows(resp.Insufficient, false)
 	for i := range resp.Ranked {

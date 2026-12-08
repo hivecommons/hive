@@ -45,6 +45,8 @@ const src = [
   pick(/function governorPRModelPRListHtml\(model\) \{[\s\S]*?\n    \}\n/, 'governorPRModelPRListHtml'),
   'let govPRModelReworkSort = { key: "", dir: "desc" };',
   pick(/const GOV_PR_REWORK_COLUMNS = \[[\s\S]*?(?=\n    function renderGovernorPRModelsTile\()/, 'rework table'),
+  // Minimum sample and grouping (#22320).
+  pick(/    \/\/ PRs by model: minimum sample and grouping \(#22320\)[\s\S]*?function governorPRModelsSampleNoteHtml\(data\) \{[\s\S]*?\n    \}\n/, 'minimum sample controls'),
   pick(/function renderGovernorPRModelsTile\(\) \{[\s\S]*?\n    \}\n\n    function renderGovernor\(/, 'renderGovernorPRModelsTile').replace(/\n\n    function renderGovernor\($/, ''),
 ].join('\n');
 const lifted = new Function(src + '; return { render: data => { govPRModelsData = data; return renderGovernorPRModelsTile(); } };')();

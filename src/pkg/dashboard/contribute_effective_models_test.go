@@ -193,7 +193,8 @@ func TestContributeOperationsEffectiveModelsDefaultCollapsedBehaviour(t *testing
 	}
 	script := `
 var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
-var effectiveModelsWindow='7d',effectiveModelsFilter='all',effectiveModelsRequested=false;
+var effectiveModelsWindow='7d',effectiveModelsFilter='all',effectiveModelsRequested=false,effectiveModelsLoadSeq=0;
+function effSampleQuery(){return '';}
 var fetches=0;function fetch(){fetches++;return new Promise(function(){});}
 var store={},lsThrows=false;
 var localStorage={

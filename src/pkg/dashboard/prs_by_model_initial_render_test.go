@@ -48,6 +48,7 @@ const assert = require('node:assert/strict');
 let govPRModelsWindow = '7d';
 let govPRModelsLoading = false;
 let govPRModelsData = null;
+const governorPRModelsSampleQuery = () => '';
 const fetchURLs = [];
 const renders = [];
 const window = { _lastStatus: { cadenceMatrix: ['cadence-row'], hiveId: 'hive-without-governor-field' } };

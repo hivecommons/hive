@@ -62,6 +62,9 @@ const escapeHtml = s => String(s);
 const dashboardSectionHelpMark = () => '';
 const governorPRModelRows = () => [];
 const governorPRModelsHiveCostNote = () => '';
+const governorPRModelsAppliedSample = d => ({ min: (d && d.min_merged_prs) || 5, basis: 'merged_prs' });
+const governorPRModelsSampleControlsHtml = () => '';
+const governorPRModelsSampleNoteHtml = () => '';
 function isSectionCollapsed(id) { assert.equal(id, 'governor-pr-models-section'); return collapsed; }
 function toggleSection(id, opts) { toggles.push([id, opts]); collapsed = !!opts.collapsed; }
 function loadGovernorPRModels(force, w) { loads.push([force, w]); }

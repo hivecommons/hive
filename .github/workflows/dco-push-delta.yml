@@ -107,7 +107,7 @@ jobs:
           # This does not weaken the gate: a waiver names a full SHA of
           # history that already exists, so it can never pre-approve a
           # genuinely new bad commit — which still fails loudly.
-          DCO_WAIVED_COMMITS: 'b798382a4d98ada28b0cb813644a595db0c58b08 7e01fee4a2c1a37f4a4072bf2d17e76e27113d01'
+          DCO_WAIVED_COMMITS: 'b798382a4d98ada28b0cb813644a595db0c58b08 7e01fee4a2c1a37f4a4072bf2d17e76e27113d01 7adb4d75209e140d5df8492c3bddc2b6ccb784f6'
           DCO_ALLOWLIST_EMAILS: 'raul.mturrubiates@gmail.com'
           DCO_SKIP_BOT_AUTHORS: 'true'
           GITHUB_TOKEN: ${{ github.token }}
