@@ -1316,9 +1316,18 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		if stage == trackerNumberReadyForHuman && cardPRMergeStateUnread(row) {
 			return cardBand(cardBandTurnOther, cardStageCode(stage, "merge_state_unread"), cardMergeStateUnreadReason)
 		}
+		held := cardHeldBackStage(row, stage, facts, hasFacts)
+		// A PR the hive parked at 085 whose label the write-back gate kept
+		// off GitHub waits on a person's decision, as the Activity monitor
+		// says (waiting_on_you): never No rule matched, even when the
+		// snapshot's your-turn decision did not see the park
+		// (hivecommons/hive#22488).
+		if stage == trackerNumberNeedsDecision && held != "" {
+			return cardBand(cardBandDecide, cardStageCode(stage, "labels_suppressed"), cardHeldBackDecisionReason(facts, hasFacts, held))
+		}
 		reason := fmt.Sprintf("At stage %03d, but the hive did not put it in your turn.", stage)
-		if row.suppressedStage != "" {
-			reason += " The hive holds it at " + row.suppressedStage + "; the write-back gate kept the label off GitHub."
+		if held != "" {
+			reason += " The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
 		}
 		return cardUnexplained(fmt.Sprintf("stage_%03d_not_your_turn", stage), reason)
 	}
@@ -1435,6 +1444,34 @@ func cardRepoFull(rowRepo, repoName string) string {
 		return rowRepo
 	}
 	return repoName
+}
+
+// cardHeldBackStage is the stage label the hive holds row's PR at but the
+// write-back gate kept off GitHub: the snapshot's stamp, or else the stage
+// facts the card stashed with the snapshot, when they hold this stage with
+// the gate's refusal and the PR carries no stage label of its own.
+func cardHeldBackStage(row cardPRRow, stage int, facts cardStageFacts, hasFacts bool) string {
+	if row.suppressedStage != "" {
+		return row.suppressedStage
+	}
+	if !hasFacts || !facts.LabelsSuppressed || !facts.Stage.Applies(stagelabels.PRItem) || facts.Stage.Number() != stage {
+		return ""
+	}
+	if cardPRStageNumber(row.pr.Labels) != 0 {
+		return ""
+	}
+	return facts.Stage.Label()
+}
+
+// cardHeldBackDecisionReason is the Decide reason of a PR parked at 085
+// whose label the gate held back: the question the Activity monitor asks
+// (stage_tracker_decision_pr.go), and where the label went.
+func cardHeldBackDecisionReason(facts cardStageFacts, hasFacts bool, held string) string {
+	clause := "the hive parked it"
+	if hasFacts && strings.TrimSpace(facts.Reason) != "" {
+		clause = decisionPlainReason(facts.Reason)
+	}
+	return "A person must decide (" + clause + "). Approve, give direction, or close? The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
 }
 
 // overviewCardResult is one classification of a snapshot: each row's band

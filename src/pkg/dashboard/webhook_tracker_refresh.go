@@ -439,6 +439,9 @@ func (s *Server) applyWebhookItemSnapshots(snaps []github.WebhookItemSnapshot) i
 		}
 		if repoChanged > 0 {
 			recountRepoOpenItems(repo)
+			// A patched or inserted PR reads its held-back stage again
+			// (pr_suppressed_stage.go, hivecommons/hive#22488).
+			restampSuppressedStages(repo, s.stageStoreOrShared())
 		}
 		changed += repoChanged
 	}
@@ -606,6 +609,9 @@ func (s *Server) replayWebhookPatchesLocked(status *StatusPayload, now time.Time
 		}
 		if repoChanged > 0 {
 			recountRepoOpenItems(repo)
+			// A patched or inserted PR reads its held-back stage again
+			// (pr_suppressed_stage.go, hivecommons/hive#22488).
+			restampSuppressedStages(repo, s.stageStoreOrShared())
 		}
 		changed += repoChanged
 	}
