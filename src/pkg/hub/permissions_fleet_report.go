@@ -28,8 +28,10 @@ import (
 //   - in memory, an installation already on the issue is never queued again
 //     for that key, and the issue number is remembered;
 //   - on GitHub, the fingerprint marker in the issue body is searched before
-//     anything is created, open or closed. A closed report is final for its
-//     key: only a new manifest version files anew.
+//     anything is created, open or closed, and a remembered issue's state is
+//     read again before each write. A closed report is final for its key:
+//     only a new manifest version files anew, even when a maintainer closes
+//     it while the hub is running.
 //
 // A failed search never falls through to a create, since that is how a
 // duplicate would be filed; the key is retried after permissionReportRetry.
@@ -247,7 +249,18 @@ func (s *HubServer) publishPermissionReport(ctx context.Context, job permissionR
 	now := time.Now()
 
 	issue := job.issue
-	if issue == 0 {
+	if issue > 0 {
+		// The cached number skips the search, so read the state directly:
+		// a report closed since the last pass must not be written to.
+		st, err := fetchHubFeedbackIssueStatus(ctx, client, feedbackGitHubAPIBase, token, owner, repo, issue)
+		if err != nil {
+			return res, fmt.Errorf("issue #%d state: %w", issue, err)
+		}
+		if st.State == "closed" {
+			res.issue, res.closed = issue, true
+			return res, nil
+		}
+	} else {
 		existing, err := findSelfReportIssueByFingerprintAnyState(ctx, client, feedbackGitHubAPIBase, token, owner, repo, fp)
 		if err != nil {
 			return res, fmt.Errorf("fingerprint search: %w", err)

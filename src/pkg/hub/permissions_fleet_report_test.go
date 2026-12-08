@@ -74,6 +74,15 @@ func (f *fakeReportGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		f.issues = append(f.issues, fakeReportIssue{Number: n, HTMLURL: fmt.Sprintf("https://github.test/i/%d", n), Title: in.Title, Body: in.Body, State: "open", Labels: in.Labels})
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "html_url": f.issues[n-1].HTMLURL, "id": n})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, repoPrefix+"/") && !strings.Contains(strings.TrimPrefix(path, repoPrefix+"/"), "/"):
+		n, _ := strconv.Atoi(strings.TrimPrefix(path, repoPrefix+"/"))
+		for _, is := range f.issues {
+			if is.Number == n {
+				_ = json.NewEncoder(w).Encode(is)
+				return
+			}
+		}
+		http.Error(w, "not found", http.StatusNotFound)
 	case strings.HasPrefix(path, repoPrefix+"/comments/") && r.Method == http.MethodPatch:
 		id, _ := strconv.ParseInt(strings.TrimPrefix(path, repoPrefix+"/comments/"), 10, 64)
 		var in struct {
@@ -291,6 +300,43 @@ func TestPermissionFleetReportClosedReportIsFinal(t *testing.T) {
 	issues, comments, writes := gh.snapshot()
 	if len(issues) != 1 || len(writes) != 0 || len(comments) != 0 {
 		t.Fatalf("closed report was written to: issues=%d comments=%v writes=%v", len(issues), comments, writes)
+	}
+}
+
+// A report a maintainer closes while the hub runs is final too: the cached
+// issue number must not keep receiving seen-log edits until a restart.
+func TestPermissionFleetReportClosedWhileRunningIsFinal(t *testing.T) {
+	t.Setenv(permissionReportRepoEnv, "")
+	path := useManifestFile(t)
+	gh := newFakeReportGitHub(t)
+	s := reportHub(t, path, `{"app_slug":"hive-app","version":1,"permissions":[{"name":"issues","level":"write"}]}`,
+		grantEvent(42, "acme", `{}`), grantEvent(43, "beta", `{}`))
+	ctx := context.Background()
+
+	hiveHeartbeat(t, s, "hive-a", "acme", 42)
+	s.runPermissionReports(ctx)
+	gh.mu.Lock()
+	if len(gh.issues) != 1 {
+		gh.mu.Unlock()
+		t.Fatalf("filed %d issues, want 1", len(gh.issues))
+	}
+	closedAt := time.Now()
+	gh.issues[0].State, gh.issues[0].ClosedAt = "closed", &closedAt
+	writesBefore := len(gh.writes)
+	gh.mu.Unlock()
+
+	hiveHeartbeat(t, s, "hive-b", "beta", 43)
+	s.runPermissionReports(ctx)
+	_, comments, writes := gh.snapshot()
+	if len(writes) != writesBefore || len(comments) != 0 {
+		t.Fatalf("closed report was written to: comments=%v writes=%v", comments, writes[writesBefore:])
+	}
+	s.permissionReports.mu.Lock()
+	defer s.permissionReports.mu.Unlock()
+	for k, e := range s.permissionReports.entries {
+		if !e.closed || len(e.pending) != 0 {
+			t.Errorf("%v: closed=%v pending=%d, want closed with nothing pending", k, e.closed, len(e.pending))
+		}
 	}
 }
 
