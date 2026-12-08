@@ -7,6 +7,7 @@ package github
 // revertible.
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,7 +30,7 @@ func autoRefineClient(t *testing.T) *Client {
 func recordAutoRefineRelease(c *Client, number int, head, path, shape string, at time.Time) {
 	c.RecordSentinelRelease(SentinelReleaseRecord{
 		Repo: "o/r", Number: number, Head: head, Path: path, Shape: shape,
-		ReleasedBy: "danathar", At: at,
+		ReleasedBy: "danathar", At: at, BehaviorAssessed: true,
 	})
 }
 
@@ -242,5 +243,42 @@ func TestSentinelAutoRefineJournalAndRevert(t *testing.T) {
 	}
 	if journal := c2.SentinelAutoRefinements(); len(journal) != 2 || journal[0].Active() || !journal[1].Active() {
 		t.Fatalf("journal keeps the reverted entry and adds the new one: %+v", journal)
+	}
+}
+
+// Records persisted before #22248 carry no behavior_class: unknown, not
+// "none". Loaded from such a state file they stay listed for a maintainer's
+// decision but never count toward N, while the seeds, whose assessment
+// #22233 records, keep counting.
+func TestSentinelAutoRefineIgnoresUnassessedLegacyRecords(t *testing.T) {
+	srv := newSentinelServer(t, &sentinelFixture{})
+	defer srv.Close()
+	state := filepath.Join(t.TempDir(), "sentinel-releases.json")
+	legacy := `{"records":[
+{"repo":"o/r","number":1,"head":"l1","path":"web/package.json","shape":"` + autoShape + `","released_by":"danathar","at":"2026-12-08T09:00:00Z"},
+{"repo":"o/r","number":2,"head":"l2","path":"web/package.json","shape":"` + autoShape + `","released_by":"danathar","at":"2026-12-08T09:01:00Z"},
+{"repo":"o/r","number":3,"head":"l3","path":"web/package.json","shape":"` + autoShape + `","released_by":"danathar","at":"2026-12-08T09:02:00Z"},
+{"repo":"hivecommons/hive","number":22173,"head":"c01691d6fc7cd6ade2c7aeed18bb4bb15868e029","path":"discord/package.json","shape":"` + autoShape + `","released_by":"clubanderson","at":"2026-12-07T22:35:20Z"}
+]}`
+	if err := os.WriteFile(state, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := newTestClient(t, srv, "o", []string{"o/r"})
+	c.SetSentinelReleasesPath(state)
+	if n := len(c.SentinelReleaseRecords()); n != 5 {
+		t.Fatalf("legacy records must still load (want 3 + 2 seeds): %d", n)
+	}
+	if got := c.ApplySentinelAutoRefine(autoRefineOn(), nil); len(got) != 0 {
+		t.Fatalf("legacy records without behavior_assessed must not count toward N: %+v", got)
+	}
+	// The legacy copy of a seed takes on the seed's assessment: with two
+	// assessed releases it reaches N=3.
+	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	for i, head := range []string{"s1", "s2"} {
+		recordAutoRefineRelease(c, 50+i, head, "discord/package.json", autoShape, at)
+	}
+	got := c.ApplySentinelAutoRefine(autoRefineOn(), nil)
+	if len(got) != 1 || got[0].Path != "discord/package.json" {
+		t.Fatalf("the seed plus two assessed releases must refine: %+v", got)
 	}
 }

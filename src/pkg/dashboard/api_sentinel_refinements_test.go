@@ -211,6 +211,7 @@ func TestSentinelRefinementsAutoJournalAndRevert(t *testing.T) {
 		client.RecordSentinelRelease(ghpkg.SentinelReleaseRecord{
 			Repo: "myorg/repo1", Number: 10 + i, Head: head, Path: "discord/package.json",
 			Shape: sentinel.ShapePackageJSONScriptsOnly, ReleasedBy: "danathar", At: at,
+			BehaviorAssessed: true,
 		})
 	}
 	// Off by default: three distinct heads (the seed plus two) refine

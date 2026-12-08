@@ -34,7 +34,8 @@ import (
 // automatic refinement is journaled here with the releases that backed it
 // and can be reverted from the Security tab; a reverted pair needs N new
 // releases at distinct heads before it is refined again. Releases of holds
-// that carried a behavior-class finding never count.
+// that carried a behavior-class finding never count, and neither do
+// releases recorded before the behavior class was assessed.
 
 // SentinelReleaseRecord is one maintainer release of a sentinel hold as the
 // feedback loop recorded it: repo#number at head, one flagged path, its
@@ -52,6 +53,12 @@ type SentinelReleaseRecord struct {
 	// release is still proposed for a maintainer's decision but never
 	// counts toward automatic refinement (#22248).
 	BehaviorClass bool `json:"behavior_class,omitempty"`
+	// BehaviorAssessed is set when the recorder knew whether the hold
+	// carried a behavior-class finding, i.e. BehaviorClass is meaningful.
+	// Records written before #22248 lack both fields, so a
+	// missing behavior_class there means "unknown", not "none": such a
+	// record never counts toward automatic refinement.
+	BehaviorAssessed bool `json:"behavior_assessed,omitempty"`
 }
 
 // SentinelAutoRefinement is one journal entry of opt-in auto-refinement
@@ -102,26 +109,29 @@ type sentinelReleaseStore struct {
 
 // seedSentinelReleases are the two releases cited in #22233 that seed the
 // corpus (#22246): both were line-by-line maintainer reviews of
-// sensitive_path holds whose change shape was benign.
+// sensitive_path holds whose change shape was benign. #22233 records that
+// neither hold carried a behavior-class finding, so the seeds are assessed.
 func seedSentinelReleases() []SentinelReleaseRecord {
 	return []SentinelReleaseRecord{
 		{
-			Repo:       "hivecommons/hive",
-			Number:     22173,
-			Head:       "c01691d6fc7cd6ade2c7aeed18bb4bb15868e029",
-			Path:       "discord/package.json",
-			Shape:      sentinel.ShapePackageJSONScriptsOnly,
-			ReleasedBy: "clubanderson",
-			At:         time.Date(2026, 12, 7, 22, 35, 20, 0, time.UTC),
+			Repo:             "hivecommons/hive",
+			Number:           22173,
+			Head:             "c01691d6fc7cd6ade2c7aeed18bb4bb15868e029",
+			Path:             "discord/package.json",
+			Shape:            sentinel.ShapePackageJSONScriptsOnly,
+			ReleasedBy:       "clubanderson",
+			BehaviorAssessed: true,
+			At:               time.Date(2026, 12, 7, 22, 35, 20, 0, time.UTC),
 		},
 		{
-			Repo:       "hivecommons/pluk",
-			Number:     542,
-			Head:       "7d0c621c2bd1f8d4c1c272f68e4006ca4c37a01e",
-			Path:       ".github/workflows/mutation.yml",
-			Shape:      sentinel.ShapeWorkflowNonPermission,
-			ReleasedBy: "clubanderson",
-			At:         time.Date(2026, 12, 7, 22, 35, 29, 0, time.UTC),
+			Repo:             "hivecommons/pluk",
+			Number:           542,
+			Head:             "7d0c621c2bd1f8d4c1c272f68e4006ca4c37a01e",
+			Path:             ".github/workflows/mutation.yml",
+			Shape:            sentinel.ShapeWorkflowNonPermission,
+			ReleasedBy:       "clubanderson",
+			BehaviorAssessed: true,
+			At:               time.Date(2026, 12, 7, 22, 35, 29, 0, time.UTC),
 		},
 	}
 }
@@ -136,16 +146,31 @@ func (s *sentinelReleaseStore) ensureSeedsLocked() {
 	}
 	s.seeded = true
 	for _, seed := range seedSentinelReleases() {
+		// A seed loaded from a state file written before #22248 lacks
+		// behavior_assessed; the seed's own assessment is known, so carry
+		// it onto the loaded copy that de-duplication keeps.
+		for i := range s.records {
+			if s.records[i].sameRelease(seed) {
+				s.records[i].BehaviorAssessed = true
+				s.records[i].BehaviorClass = false
+			}
+		}
 		s.recordLocked(seed)
 	}
+}
+
+// sameRelease reports whether r and o record the same path of the same
+// repo#number release at the same head.
+func (r SentinelReleaseRecord) sameRelease(o SentinelReleaseRecord) bool {
+	return strings.EqualFold(r.Repo, o.Repo) && r.Number == o.Number &&
+		strings.EqualFold(r.Head, o.Head) && r.Path == o.Path
 }
 
 // recordLocked appends rec unless repo#number at head already recorded a
 // entry for the same path, capping the corpus.
 func (s *sentinelReleaseStore) recordLocked(rec SentinelReleaseRecord) {
 	for _, have := range s.records {
-		if strings.EqualFold(have.Repo, rec.Repo) && have.Number == rec.Number &&
-			strings.EqualFold(have.Head, rec.Head) && have.Path == rec.Path {
+		if have.sameRelease(rec) {
 			return
 		}
 	}
@@ -204,7 +229,8 @@ func sentinelReleaseKey(path, shape string) string {
 // policy.Enabled. A pair is eligible when its shape is refinable, it is not
 // dismissed, confirmed (manual) or already auto-refined, and releases at
 // MinReleases distinct heads support it; releases of holds that carried a
-// behavior-class finding never count, and after a revert only releases
+// behavior-class finding never count, nor do releases recorded before that
+// was assessed (no behavior_assessed), and after a revert only releases
 // recorded later count. No more than MaxShapes pairs are ever active.
 func (s *sentinelReleaseStore) autoRefineLocked(policy config.SentinelAutoRefine, confirmed []sentinel.Refinement, now time.Time) []SentinelAutoRefinement {
 	if !policy.Enabled {
@@ -245,7 +271,7 @@ func (s *sentinelReleaseStore) autoRefineLocked(policy config.SentinelAutoRefine
 	for _, rec := range s.records {
 		key := sentinelReleaseKey(rec.Path, rec.Shape)
 		head := strings.ToLower(strings.TrimSpace(rec.Head))
-		if skip[key] || rec.BehaviorClass || head == "" || !refinable[strings.TrimSpace(rec.Shape)] {
+		if skip[key] || !rec.BehaviorAssessed || rec.BehaviorClass || head == "" || !refinable[strings.TrimSpace(rec.Shape)] {
 			continue
 		}
 		if at, ok := revertedAt[key]; ok && !rec.At.After(at) {
@@ -558,14 +584,15 @@ func (c *Client) noteSentinelRelease(displayRepo string, pr *gh.PullRequest, fin
 				continue
 			}
 			rec := SentinelReleaseRecord{
-				Repo:          displayRepo,
-				Number:        pr.GetNumber(),
-				Head:          head,
-				Path:          p,
-				Shape:         shape,
-				ReleasedBy:    strings.TrimSpace(releasedBy),
-				At:            at,
-				BehaviorClass: behaviorClass,
+				Repo:             displayRepo,
+				Number:           pr.GetNumber(),
+				Head:             head,
+				Path:             p,
+				Shape:            shape,
+				ReleasedBy:       strings.TrimSpace(releasedBy),
+				At:               at,
+				BehaviorClass:    behaviorClass,
+				BehaviorAssessed: true,
 			}
 			c.sentinelReleases.record(rec)
 			out = append(out, rec)
