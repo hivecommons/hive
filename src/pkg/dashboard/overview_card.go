@@ -1316,9 +1316,18 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		if stage == trackerNumberReadyForHuman && cardPRMergeStateUnread(row) {
 			return cardBand(cardBandTurnOther, cardStageCode(stage, "merge_state_unread"), cardMergeStateUnreadReason)
 		}
+		held := cardHeldBackStage(row, stage, facts, hasFacts)
+		// A PR the hive parked at 085 whose label the write-back gate kept
+		// off GitHub waits on a person's decision, as the Activity monitor
+		// says (waiting_on_you): never No rule matched, even when the
+		// snapshot's your-turn decision did not see the park
+		// (hivecommons/hive#22488).
+		if stage == trackerNumberNeedsDecision && held != "" {
+			return cardBand(cardBandDecide, cardStageCode(stage, "labels_suppressed"), cardHeldBackDecisionReason(facts, hasFacts, held))
+		}
 		reason := fmt.Sprintf("At stage %03d, but the hive did not put it in your turn.", stage)
-		if row.suppressedStage != "" {
-			reason += " The hive holds it at " + row.suppressedStage + "; the write-back gate kept the label off GitHub."
+		if held != "" {
+			reason += " The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
 		}
 		return cardUnexplained(fmt.Sprintf("stage_%03d_not_your_turn", stage), reason)
 	}
