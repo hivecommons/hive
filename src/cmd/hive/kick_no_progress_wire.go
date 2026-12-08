@@ -25,7 +25,7 @@ const kickNoProgressParkTimeout = 30 * time.Second
 //
 // The write is not a platform sweep over repos nobody asked the hive to touch:
 // the agent was kicked on these items, which is exactly the case the
-// write-back gate exempts (pkg/writeback/doc.go, "agent kicks on items already
+// write-back gate exempts (pkg/writeback/kinds.go, "agent kicks on items already
 // labelled for the hive"). The calls still carry the usual annotation so the
 // direct-write ratchet sees them as deliberate.
 func kickNoProgressParker(ctx context.Context, client func() *github.Client, logger *slog.Logger) governor.NoProgressObserver {
@@ -36,7 +36,7 @@ func kickNoProgressParker(ctx context.Context, client func() *github.Client, log
 		gh := client()
 		if gh == nil {
 			if logger != nil {
-				logger.Warn("no-progress ledger: no GitHub client; the item is parked in status only",
+				logger.Warn("no-progress ledger: no GitHub client; cannot park the item",
 					"agent", esc.Agent, "outcome", esc.Outcome, "refs", esc.Refs)
 			}
 			return
