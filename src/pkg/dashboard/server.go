@@ -1138,6 +1138,9 @@ type SystemAlert struct {
 	// so the alert row can offer "open the 🧭 Guide → step …".
 	Onboarding bool   `json:"onboarding,omitempty"`
 	GuideStep  string `json:"guideStep,omitempty"`
+	// Steps are inline numbered setup steps the banner lists under the
+	// message (webhook_not_configured, hivecommons/hive#22448).
+	Steps []string `json:"steps,omitempty"`
 }
 
 // InferenceBackend describes a live inference endpoint and its available models.
@@ -3534,6 +3537,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 
 	s.reconcileKnowledgeGitSyncAlerts()
 	s.reconcileDataJanitorAlert()
+	s.reconcileWebhookAlerts()
 	s.systemAlertsMu.RLock()
 	if len(s.systemAlerts) > 0 {
 		status.SystemAlerts = make([]SystemAlert, len(s.systemAlerts))
@@ -3646,6 +3650,12 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 
 // AddSystemAlert adds a critical alert visible on the dashboard.
 func (s *Server) AddSystemAlert(id, severity, message string) {
+	s.AddSystemAlertSteps(id, severity, message, nil)
+}
+
+// AddSystemAlertSteps is AddSystemAlert with inline setup steps the banner
+// lists under the message; nil steps clear any the alert carried.
+func (s *Server) AddSystemAlertSteps(id, severity, message string, steps []string) {
 	s.systemAlertsMu.Lock()
 	defer s.systemAlertsMu.Unlock()
 	_, guideStep, onboarding := ClassifyOnboardingMessage(message)
@@ -3655,10 +3665,11 @@ func (s *Server) AddSystemAlert(id, severity, message string) {
 			s.systemAlerts[i].Severity = severity
 			s.systemAlerts[i].Onboarding = onboarding
 			s.systemAlerts[i].GuideStep = guideStep
+			s.systemAlerts[i].Steps = append([]string(nil), steps...)
 			return
 		}
 	}
-	s.systemAlerts = append(s.systemAlerts, SystemAlert{ID: id, Severity: severity, Message: message, Onboarding: onboarding, GuideStep: guideStep})
+	s.systemAlerts = append(s.systemAlerts, SystemAlert{ID: id, Severity: severity, Message: message, Onboarding: onboarding, GuideStep: guideStep, Steps: append([]string(nil), steps...)})
 }
 
 // ClearSystemAlert removes an alert by ID.
