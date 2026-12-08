@@ -745,7 +745,9 @@
   "planning": {},
   "quality": {},
   "intent": {},
-  "sentinel": {},
+  "sentinel": {
+    "auto_refine": {}
+  },
   "session_taint": {},
   "security": {},
   "evidence": {

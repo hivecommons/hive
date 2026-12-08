@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // Sentinel release feedback (hivecommons/hive#22233, #22246, #22247).
@@ -30,7 +31,12 @@ import (
 // entry removes the refinement (the hunk-aware rule of #22243 still applies
 // on its own). Dismiss remembers the decision next to the recorded
 // releases so the same releases are not proposed again. Nothing is refined
-// without a maintainer's confirmation; there is no automatic refinement.
+// without a maintainer's confirmation unless the operator opted into
+// `sentinel.auto_refine` (#22248, default off): then a pair released at
+// `sentinel.auto_refine.min_releases` distinct heads is refined
+// automatically, at most `sentinel.auto_refine.max_shapes` pairs at once.
+// The GET lists that journal under "auto" (each entry with its supporting
+// releases) and Revert also reverts an active automatic refinement.
 
 // sentinelRefinementRelease is one supporting release of a proposal.
 type sentinelRefinementRelease struct {
@@ -51,11 +57,38 @@ type sentinelRefinementProposal struct {
 
 // handleSentinelRefinementsGet serves GET /api/sentinel/refinements.
 func (s *Server) handleSentinelRefinementsGet(w http.ResponseWriter, r *http.Request) {
+	jsonResponse(w, s.sentinelRefinementPayload(nil))
+}
+
+// sentinelRefinementPayload is the GET body (and every mutation's reply):
+// the proposals, the confirmed refinements, the auto-refinement journal
+// and the auto-refinement policy in force. extra keys are merged in.
+func (s *Server) sentinelRefinementPayload(extra map[string]interface{}) map[string]interface{} {
 	proposals, confirmed := s.sentinelRefinementState()
-	jsonResponse(w, map[string]interface{}{
+	auto := []github.SentinelAutoRefinement{}
+	var policy config.SentinelAutoRefine
+	if s.deps != nil {
+		if client := s.deps.GHClient; client != nil {
+			auto = append(auto, client.SentinelAutoRefinements()...)
+		}
+		if s.deps.Config != nil {
+			policy = s.deps.Config.Sentinel.AutoRefine
+		}
+	}
+	out := map[string]interface{}{
 		"proposals": proposals,
 		"confirmed": confirmed,
-	})
+		"auto":      auto,
+		"auto_refine": map[string]interface{}{
+			"enabled":      policy.Enabled,
+			"min_releases": policy.MinReleasesOrDefault(),
+			"max_shapes":   policy.MaxShapesOrDefault(),
+		},
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
 }
 
 // sentinelRefinementState computes the Security tab's view: the proposals
@@ -69,6 +102,13 @@ func (s *Server) sentinelRefinementState() ([]sentinelRefinementProposal, []conf
 		if client := s.deps.GHClient; client != nil {
 			for _, d := range client.SentinelRefinementDismissals() {
 				dismissed[strings.TrimSpace(d.Path)+"\x00"+strings.TrimSpace(d.Shape)] = true
+			}
+			// A pair auto-refined and still active is listed in the
+			// journal with its Revert, not proposed again.
+			for _, a := range client.SentinelAutoRefinements() {
+				if a.Active() {
+					dismissed[strings.TrimSpace(a.Path)+"\x00"+strings.TrimSpace(a.Shape)] = true
+				}
 			}
 			for _, rec := range client.SentinelReleaseRecords() {
 				key := strings.TrimSpace(rec.Path) + "\x00" + strings.TrimSpace(rec.Shape)
@@ -153,8 +193,9 @@ func (s *Server) handleSentinelRefinementsConfirm(w http.ResponseWriter, r *http
 
 // handleSentinelRefinementsRevert serves POST
 // /api/sentinel/refinements/revert: it removes the refinement from
-// `sentinel.refinements`, restoring the sensitive_path alert on that
-// (path, shape) from the next sweep.
+// `sentinel.refinements` and reverts an active automatic refinement of
+// the pair (#22248, kept in the journal as reverted), restoring the
+// sensitive_path alert on that (path, shape) from the next sweep.
 func (s *Server) handleSentinelRefinementsRevert(w http.ResponseWriter, r *http.Request) {
 	s.sentinelRefinementMutate(w, r, "revert")
 }
@@ -183,6 +224,25 @@ func (s *Server) sentinelRefinementMutate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	cfg := s.deps.Config
+	if action == "revert" {
+		// An automatic refinement (#22248) lives in the release journal,
+		// not hive.yaml: revert it there, keeping the entry as reverted.
+		user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
+		autoReverted := s.deps.GHClient != nil && s.deps.GHClient.RevertSentinelAutoRefinement(path, shape, user)
+		if autoReverted {
+			s.auditFromRequest(r, "sentinel_refinement_auto_revert", auditDetail("path", path, "shape", shape, "by", user), "")
+			inConfig := false
+			for _, ref := range cfg.Sentinel.Refinements {
+				if strings.TrimSpace(ref.Path) == path && strings.TrimSpace(ref.Shape) == shape {
+					inConfig = true
+				}
+			}
+			if !inConfig {
+				jsonResponse(w, s.sentinelRefinementPayload(map[string]interface{}{"ok": true}))
+				return
+			}
+		}
+	}
 	var next []config.SentinelRefinement
 	for _, ref := range cfg.Sentinel.Refinements {
 		if strings.TrimSpace(ref.Path) == path && strings.TrimSpace(ref.Shape) == shape {
@@ -212,8 +272,7 @@ func (s *Server) sentinelRefinementMutate(w http.ResponseWriter, r *http.Request
 	}
 	s.auditFromRequest(r, "sentinel_refinement_"+action, auditDetail("path", path, "shape", shape), "")
 	s.refreshAndPersist()
-	proposals, confirmed := s.sentinelRefinementState()
-	jsonResponse(w, map[string]interface{}{"ok": true, "proposals": proposals, "confirmed": confirmed})
+	jsonResponse(w, s.sentinelRefinementPayload(map[string]interface{}{"ok": true}))
 }
 
 // handleSentinelRefinementsDismiss serves POST
@@ -245,6 +304,5 @@ func (s *Server) handleSentinelRefinementsDismiss(w http.ResponseWriter, r *http
 	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
 	s.deps.GHClient.DismissSentinelRefinement(path, shape, user)
 	s.auditFromRequest(r, "sentinel_refinement_dismiss", auditDetail("path", path, "shape", shape, "by", user), "")
-	proposals, confirmed := s.sentinelRefinementState()
-	jsonResponse(w, map[string]interface{}{"ok": true, "proposals": proposals, "confirmed": confirmed})
+	jsonResponse(w, s.sentinelRefinementPayload(map[string]interface{}{"ok": true}))
 }
