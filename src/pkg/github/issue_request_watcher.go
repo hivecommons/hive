@@ -1092,7 +1092,10 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			}
 		}
 		if err == nil && len(plainLabels) > 0 {
-			err = c.AddLabels(ctx, req.Repo, req.Number, plainLabels)
+			// Journaled against a fresh read: keyed on the labels alone, a
+			// label added once and removed since dedupes as already applied
+			// and never comes back (hivecommons/hive#22379).
+			err = c.AddLabelsFresh(ctx, req.Repo, req.Number, plainLabels...)
 		}
 		if err == nil && issueHasLabel(plainLabels, VerifiedOpenLabel) {
 			// The agent's verdict that the work is not finished supersedes

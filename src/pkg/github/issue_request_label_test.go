@@ -9,8 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/hivecommons/hive/pkg/effects"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stageengine/stageenginetest"
 )
@@ -490,6 +493,9 @@ func newEnsureLabelMockServer(t *testing.T, existing bool, ensureCalls *int, cre
 			*created = append(*created, body)
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"name":"hive/verified-open"}`)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/issues/9"):
+			// The add re-reads the issue's labels first (AddLabelsFresh).
+			_, _ = io.WriteString(w, `{"number":9,"labels":[]}`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -875,5 +881,87 @@ func TestIssueRequestWatcher_LabelParkReportsFailureWhenStageDidNotLand(t *testi
 				t.Fatalf("an unlanded park should stay on the retry path: %v", statErr)
 			}
 		})
+	}
+}
+
+// inputsJournal applies each distinct effect once: a claim whose inputs it
+// has seen before is reported applied without running, the dedupe
+// addLabelsObserved's observed state exists to key around.
+type inputsJournal struct{ seen map[string]bool }
+
+func (j *inputsJournal) Execute(ctx context.Context, claim effects.Claim, effect func(context.Context) (effects.Result, error)) (effects.Result, error) {
+	key := claim.Kind + "|" + claim.Repo + "|" + claim.Target + "|" + effects.StableInputs(claim.Inputs)
+	if j.seen[key] {
+		return effects.Result{}, nil
+	}
+	out, err := effect(ctx)
+	if err == nil {
+		j.seen[key] = true
+	}
+	return out, err
+}
+
+// hivecommons/hive#22379: a label added once, removed by someone else, then
+// requested again must be written again. Keyed on repo, number and labels
+// alone, the second add deduped in the mutation journal as already applied
+// and the relay reported success with no GitHub call.
+func TestIssueRequestWatcher_LabelReaddsLabelRemovedSinceLastAdd(t *testing.T) {
+	var mu sync.Mutex
+	labels := map[string]bool{}
+	updated := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
+	writes := 0 // needs-human adds that reached GitHub
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/issues/42/labels"):
+			var body []string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for _, l := range body {
+				labels[l] = true
+				if l == "needs-human" {
+					writes++
+				}
+			}
+			updated = updated.Add(time.Minute)
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/issues/42"):
+			wire := []map[string]string{}
+			for l := range labels {
+				wire = append(wire, map[string]string{"name": l})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 42, "labels": wire, "updated_at": updated.Format(time.RFC3339)})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.SetMutationBoundary(&inputsJournal{seen: map[string]bool{}})
+	dir := withIssueDir(t)
+
+	request := func() {
+		t.Helper()
+		reqPath, err := WriteIssueRequest(dir, IssueRequest{Kind: "label", Repo: "o/r", Number: 42, Agent: "scanner", Labels: []string{"needs-human"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.ProcessIssueRequestsOnce(context.Background())
+		if resp := readIssueResultFile(t, reqPath); !resp.OK {
+			t.Fatalf("result = %+v, want ok", resp)
+		}
+	}
+	request()
+	mu.Lock()
+	delete(labels, "needs-human") // a maintainer takes it off
+	updated = updated.Add(time.Hour)
+	mu.Unlock()
+	request()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if writes != 2 || !labels["needs-human"] {
+		t.Fatalf("needs-human writes = %d, present = %v; want the second request to write the label again", writes, labels["needs-human"])
 	}
 }
