@@ -97,12 +97,33 @@ func (m *Manager) applySecretEnv(agent *AgentProcess) {
 	if agent == nil || agent.tmuxSession == "" {
 		return
 	}
+	for _, args := range m.secretEnvTmuxArgs(agent) {
+		_ = m.tmuxCmd(agent, args...).Run()
+	}
+}
+
+// secretEnvTmuxArgs returns the tmux set-environment commands applySecretEnv
+// runs: one push per Secret pair, plus a removal of KIRO_API_KEY when the
+// agent no longer receives it. Session env persists across relaunches, so a
+// pi agent moved off a kiro-api-key/* model (ModelOverride, backend or config
+// change) would otherwise keep the key pushed on an earlier launch. -r, not
+// -u, for the reason linearRefreshTmuxArgs gives.
+func (m *Manager) secretEnvTmuxArgs(agent *AgentProcess) [][]string {
+	var out [][]string
+	kiroPushed := false
 	for _, p := range m.agentEnvPairs(agent) {
 		if !p.Secret {
 			continue
 		}
-		_ = m.tmuxCmd(agent, "set-environment", "-t", agent.tmuxSession, p.Key, p.Value).Run()
+		if p.Key == config.KiroAPIKeyEnvVar {
+			kiroPushed = true
+		}
+		out = append(out, []string{"set-environment", "-t", agent.tmuxSession, p.Key, p.Value})
 	}
+	if !kiroPushed {
+		out = append(out, []string{"set-environment", "-t", agent.tmuxSession, "-r", config.KiroAPIKeyEnvVar})
+	}
+	return out
 }
 
 func (m *Manager) buildEnvPrefix(agent *AgentProcess) string {

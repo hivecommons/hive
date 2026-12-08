@@ -177,3 +177,49 @@ func TestKiroGateAllowsLaunchWithKeyFile(t *testing.T) {
 		t.Fatal("pi agent with a readable Kiro key must not be refused")
 	}
 }
+
+// TestKiroKeyRemovedFromSessionWhenAgentStopsQualifying: tmux session env
+// survives relaunches, so an agent moved off a kiro-api-key/* model must get
+// KIRO_API_KEY removed (-r) on its next launch, not merely left un-pushed.
+func TestKiroKeyRemovedFromSessionWhenAgentStopsQualifying(t *testing.T) {
+	const key = "kiro-secret-value"
+	withKiroKeyFile(t, key)
+	m := &Manager{logger: discardLogger()}
+	agent := &AgentProcess{
+		Name:        "tester",
+		tmuxSession: "hive-tester",
+		Config:      config.AgentConfig{Backend: "pi", Model: "kiro-api-key/auto"},
+	}
+
+	kiroCmds := func() [][]string {
+		var out [][]string
+		for _, args := range m.secretEnvTmuxArgs(agent) {
+			for _, tok := range args {
+				if tok == config.KiroAPIKeyEnvVar {
+					out = append(out, args)
+					break
+				}
+			}
+		}
+		return out
+	}
+
+	got := kiroCmds()
+	if len(got) != 1 || strings.Join(got[0], " ") != "set-environment -t hive-tester "+config.KiroAPIKeyEnvVar+" "+key {
+		t.Fatalf("kiro agent: want one push of %s, got %v", config.KiroAPIKeyEnvVar, got)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		apply func()
+	}{
+		{"model override off kiro", func() { agent.ModelOverride = "openai/gpt-5" }},
+		{"backend override off pi", func() { agent.ModelOverride = ""; agent.BackendOverride = "claude" }},
+	} {
+		tc.apply()
+		got := kiroCmds()
+		if len(got) != 1 || strings.Join(got[0], " ") != "set-environment -t hive-tester -r "+config.KiroAPIKeyEnvVar {
+			t.Fatalf("%s: want one removal of %s, got %v", tc.name, config.KiroAPIKeyEnvVar, got)
+		}
+	}
+}

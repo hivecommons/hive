@@ -15,16 +15,16 @@ const (
 	// KiroAPIKeyEnvVar is the env var the pi-kiro-api provider reads. It is the
 	// name injected INTO the agent's tmux environment, never set on the hive
 	// process.
-	KiroAPIKeyEnvVar = "KIRO_API_KEY"
+	KiroAPIKeyEnvVar = "KIRO_API_KEY" // #nosec G101 -- env var name, not a credential
 
 	// DefaultKiroAPIKeyFile is the key file read when KiroAPIKeyFileEnv is not
 	// set. Matches the read-only /secrets volume used for k8s Secret mounts.
-	DefaultKiroAPIKeyFile = "/secrets/kiro_api_key"
+	DefaultKiroAPIKeyFile = "/secrets/kiro_api_key" // #nosec G101 -- path to the secret file, not a credential
 
 	// KiroAPIKeyFileEnv overrides the key file PATH (never the key value). The
 	// override must still live under the managed secret roots
 	// (SecretFilePathAllowed); a path elsewhere is refused.
-	KiroAPIKeyFileEnv = "HIVE_KIRO_API_KEY_FILE"
+	KiroAPIKeyFileEnv = "HIVE_KIRO_API_KEY_FILE" // #nosec G101 -- env var name, not a credential
 
 	// KiroModelPrefix is the pi model namespace served by the pi-kiro-api
 	// provider. Only agents on a model under it receive the key.
