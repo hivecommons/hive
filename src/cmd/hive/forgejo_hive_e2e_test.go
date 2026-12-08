@@ -246,6 +246,13 @@ func startForgejoHiveLane(t *testing.T) *fjHiveLane {
 		Audiences: map[string]string{string(agentmode.TokenTierContributor): fjHiveEnv(t, "FJHIVE_JWT_AUDIENCE")},
 	}
 	cfg.Review.ReviewerAgents = []string{fjHiveAgent}
+	// Declare the required check set so the merge eligibility classifier can
+	// distinguish required from optional checks (hivecommons/hive#22159).
+	// The ci-state scenario posts a failure on "e2e/ci-state"; we declare it
+	// as required so the sweep treats it as a blocking failure.
+	cfg.AutoMerge = &config.AutoMergeConfig{
+		RequiredChecks: []string{fjHiveFailContext},
+	}
 	if !cfg.AllReposOffGitHub() || cfg.ForgeKindForRepo(l.repo) != config.ForgeForgejo {
 		t.Fatalf("the lane config is not a Forgejo-only hive: %+v", cfg.Project)
 	}
@@ -1279,7 +1286,8 @@ func (l *fjHiveLane) ciState(t *testing.T) {
 		t.Errorf("enumeration mergeable = %v (%q), want mergeable: the PR has no conflict", pr.Mergeable, pr.MergeableState)
 	}
 
-	bucket, verdict, _ := classifyMergeEligibility(pr, false, l.repo, mergeGates{offGitHub: !l.cfg.RepoOnGitHub(pr.Repo)})
+	requiredChecks, _ := l.cfg.AutoMerge.RequiredCheckSetForRepo(l.repo)
+	bucket, verdict, _ := classifyMergeEligibility(pr, false, l.repo, mergeGates{offGitHub: !l.cfg.RepoOnGitHub(pr.Repo), requiredChecks: requiredChecks})
 	if verdict.State == github.MergeVerdictEligible || bucket == mergeBucketEligible {
 		t.Errorf("merge verdict = %+v (bucket %v) for a PR with red CI, want not eligible", verdict, bucket)
 	}
