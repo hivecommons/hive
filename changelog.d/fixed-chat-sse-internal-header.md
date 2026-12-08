@@ -1,0 +1,1 @@
+- The dashboard auth token from `DASHBOARD_AUTH_TOKEN`, `HIVE_DASHBOARD_TOKEN` or hive.yaml is now trimmed like the token file, so a trailing newline no longer makes the chat service's dashboard SSE stream and commands fail with `invalid header field value for "X-Hive-Internal"` (#22450).
