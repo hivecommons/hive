@@ -865,6 +865,14 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		return c.closeParkedIssueAsFixed(ctx, displayRepo, owner, repo, issue, candidate, command, labelDriven, result, closedAudit)
 	}
 
+	if command.RequestsIssueClose() {
+		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkCloseDecisionReply); err != nil {
+			return false, err
+		}
+		result.Replies++
+		return true, nil
+	}
+
 	// `/hive approve` records what the menu says it accepts, and is refused
 	// when there is nothing to accept. A typed release proposal and the
 	// label-driven pointer reply (no label approval) answer it themselves.

@@ -1,0 +1,1 @@
+- Parked issues now answer explicit `/hive decision Close ...` instructions with a clear refusal and the dashboard close actions instead of recording an approval that leaves the issue open, including when a lifecycle bot owns `needs-human` ([#22418](https://github.com/hivecommons/hive/issues/22418)).
