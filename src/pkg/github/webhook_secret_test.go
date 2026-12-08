@@ -3,8 +3,13 @@ package github
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 func TestWebhookSecret_FileFallbackAndGenerate(t *testing.T) {
@@ -128,6 +133,50 @@ func TestWebhookSecretPerHiveIsolation(t *testing.T) {
 	if got := WebhookSecret(); got != secretA {
 		t.Fatalf("hive A reread %q, want its own %q", got, secretA)
 	}
+}
+
+// TestWebhookSecretNotCarriedByConfig pins the #22449 config guard: hive.yaml
+// has no github.webhook_secret key. The loader's yaml.Unmarshal drops the
+// unknown key, so a value written there never reaches WebhookSecret(), and no
+// config field carries a webhook secret value, only *_env variable names.
+func TestWebhookSecretNotCarriedByConfig(t *testing.T) {
+	t.Setenv(WebhookSecretEnvVar, "")
+	restore := SetWebhookSecretPathForTest(filepath.Join(t.TempDir(), "github-webhook-secret.key"))
+	defer restore()
+
+	raw := "github:\n  webhook_secret: fleet-shared-secret\n"
+	var cfg config.Config
+	if err := yaml.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatalf("unmarshal config with github.webhook_secret: %v", err)
+	}
+	if got := WebhookSecret(); got != "" {
+		t.Fatalf("WebhookSecret() = %q after config with github.webhook_secret, want empty", got)
+	}
+
+	seen := map[reflect.Type]bool{}
+	var walk func(reflect.Type, string)
+	walk = func(typ reflect.Type, path string) {
+		for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array || typ.Kind() == reflect.Map {
+			typ = typ.Elem()
+		}
+		if typ.Kind() != reflect.Struct || seen[typ] {
+			return
+		}
+		seen[typ] = true
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			name := strings.Split(f.Tag.Get("yaml"), ",")[0]
+			if name == "" || name == "-" {
+				name = f.Name
+			}
+			lower := strings.ToLower(name)
+			if (strings.Contains(lower, "webhook_secret") || strings.Contains(lower, "webhooksecret")) && !strings.HasSuffix(lower, "env") {
+				t.Errorf("config field %s.%s (yaml %q) carries a webhook secret value; only *_env names are allowed", path, f.Name, name)
+			}
+			walk(f.Type, path+"."+name)
+		}
+	}
+	walk(reflect.TypeOf(config.Config{}), "config")
 }
 
 func TestWebhookHookPermissions(t *testing.T) {
