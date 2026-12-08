@@ -5811,7 +5811,10 @@ function renderClankers(list){
     // planner/executor pair are shown side by side: the handoff moves the
     // former and never hides the planner.
     var pwLabel=ccPrewalkLabel(c);
-    var sub=[c.cli_backend,pwLabel?'':c.model].filter(Boolean).map(esc).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
+    // #22390: the model line carries the effort WITH its provenance
+    // ("high · observed", or default-legacy for a pre-provenance relay).
+    var modelBit=pwLabel?'':(c.model?(esc(c.model)+(ccEffortWithSource(c)?(' ('+ccEffortWithSource(c)+')'):'')):'');
+    var sub=[c.cli_backend?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
     // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
     var tierPill=tierBadge(c.trust_tier,'tier-inline');
     var trustedBadge=c.eligible_for_trusted?'<span class="clanker-status reviewing" title="20+ PR tasks; use the tier dropdown to grant trusted">eligible for trusted</span>':'';
@@ -6287,7 +6290,9 @@ function ccRenderRuns(user,data){
     var rc=r.run_config;
     if(rc&&!rc.legacy&&rc.summary){
       if(rc.mode==='solo'){
-        bits.push(esc(rc.executor_model||'unnamed')+(rc.executor_effort?(' ('+esc(rc.executor_effort)+')'):''));
+        // #22390: the effort shows with its provenance, and a legacy
+        // "default" with no source reads default-legacy, never observed.
+        bits.push(esc(rc.executor_model||'unnamed')+(rc.executor_effort?(' ('+ccEffortWithSource({effort:rc.executor_effort,effort_source:r.effort_source})+')'):''));
       }else{
         bits.push(esc(rc.summary));
       }
@@ -7528,6 +7533,22 @@ function ccTaskRefLink(task){
 //   via codex CLI                             -- backend only
 //   (empty)                                   -- no backend: nothing to say
 //
+// ccEffortWithSource renders an effort value with its provenance
+// (hivecommons/hive#22390): "high &middot; observed", or "default-legacy" for
+// the "default" placeholder a pre-provenance relay reported with no source -
+// never shown as an observed value. Accepts the activity record (effort /
+// effort_source), the fleet record (reasoning_effort /
+// reasoning_effort_source) and the runs record (effort_source) alike.
+// Already escaped; '' when the record carries no effort at all.
+function ccEffortWithSource(o){
+  if(!o)return '';
+  var ef=String(o.reasoning_effort||o.effort||'').trim();
+  var src=String(o.reasoning_effort_source||o.effort_source||'').trim().toLowerCase();
+  if(src!=='observed'&&src!=='explicit_override'&&src!=='inferred_default')src='unknown';
+  if(!ef)return src==='unknown'?'':src;
+  if(src==='unknown'&&ef.toLowerCase()==='default')return 'default-legacy';
+  return esc(ef)+' &middot; '+esc(src);
+}
 // Effort is rendered INDEPENDENTLY of model: a contributor can set
 // AGENT_REASONING_EFFORT without AGENT_MODEL (codex then runs its default model
 // at that effort), and nesting the effort inside the model branch would drop
@@ -7536,7 +7557,7 @@ function ccTaskRefLink(task){
 function ccFormatLoadout(e,cls){
   if(!e||!e.cli)return '';
   var m=e.model?esc(e.model):'';
-  var ef=e.effort?esc(e.effort):'';
+  var ef=ccEffortWithSource(e);
   var text='via '+esc(e.cli)+' CLI';
   // #21253: omp prewalk names its planner and executor, each with its effort.
   var pw=ccPrewalkLabel(e);
@@ -7572,8 +7593,8 @@ function ccNarrate(e){
     case 'switched model':
       // #21934: the one line booked for a prewalk handoff names both roles.
       if(e.prewalk_phase==='executing'&&ccPrewalkLabel(e)){
-        body=who+' handed off from prewalk planner <span class="ref">'+esc(e.prewalk_planner_model)+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref">'+esc(e.model||e.prewalk_executor_model)+(e.effort?(' ('+esc(e.effort)+')'):'')+'</span>'+(ccAdvisorLabel(e)?(' <span class="ref">+ '+ccAdvisorLabel(e)+'</span>'):'');
-      }else body=who+' switched to <span class="ref">'+esc(e.model||'another model')+(e.effort?(' ('+esc(e.effort)+')'):'')+'</span>';
+        body=who+' handed off from prewalk planner <span class="ref">'+esc(e.prewalk_planner_model)+(e.prewalk_planner_effort?(' ('+esc(e.prewalk_planner_effort)+')'):'')+'</span> to executor <span class="ref">'+esc(e.model||e.prewalk_executor_model)+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>'+(ccAdvisorLabel(e)?(' <span class="ref">+ '+ccAdvisorLabel(e)+'</span>'):'');
+      }else body=who+' switched to <span class="ref">'+esc(e.model||'another model')+(ccEffortWithSource(e)?(' ('+ccEffortWithSource(e)+')'):'')+'</span>';
       loadout=''; break;
     default: body=who+' '+esc(e.action)+ref;
   }

@@ -327,6 +327,7 @@ function ccPaneScrollsRead() { return {}; }
 function ccPaneScrollsRestore() {}
 function ccTaskRefLink(t) { return t; }
 ` + extractJSFunc(t, body, "function esc(s){") + "\n" +
+		jsFunc(t, body, "ccEffortWithSource") + "\n" +
 		jsFunc(t, body, "ccAdvisorLabel") + "\n" +
 		jsFunc(t, body, "ccPrewalkLabel") + "\n" +
 		jsFunc(t, body, "ccPrewalkActiveLabel") + "\n" +
@@ -363,7 +364,7 @@ assert.ok(!html.includes('advisor off') && !html.includes('advisor ' + luna), 'u
 const line = ccNarrate({action: 'switched model', username: 'knuckle', cli: 'omp', model: qwen, effort: 'high',
   prewalk_planner_model: luna, prewalk_planner_effort: 'max', prewalk_executor_model: qwen, prewalk_executor_effort: 'high',
   prewalk_phase: 'executing', advisor_state: 'disabled', timestamp: 'now'});
-assert.equal(line.body, '<span class="who">knuckle</span> handed off from prewalk planner <span class="ref">' + luna + ' (max)</span> to executor <span class="ref">' + qwen + ' (high)</span> <span class="ref">+ advisor off</span>');
+assert.equal(line.body, '<span class="who">knuckle</span> handed off from prewalk planner <span class="ref">' + luna + ' (max)</span> to executor <span class="ref">' + qwen + ' (high &middot; unknown)</span> <span class="ref">+ advisor off</span>');
 const plain = ccNarrate({action: 'switched model', username: 'x', cli: 'claude', model: 'claude-opus-5', timestamp: 'now'});
 assert.equal(plain.body, '<span class="who">x</span> switched to <span class="ref">claude-opus-5</span>', 'a plain switch reads as before');
 `

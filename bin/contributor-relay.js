@@ -4813,11 +4813,33 @@ function launchLineDropsEffort() {
   return true;
 }
 
-// effectiveReasoningEffort is the effort reported to the hub: the requested
-// one, unless the entrypoint launch line never applied it.
+// explicitReasoningEffort is the operator's AGENT_REASONING_EFFORT when it is
+// actually in effect: the backend takes the value and the launch line carries
+// it (#16222). '' when unset, dropped by the backend's vocabulary, or dropped
+// by an entrypoint launch line that never passed the flag.
+function explicitReasoningEffort() {
+  if (!REASONING_EFFORT) return '';
+  if (launchLineDropsEffort()) return '';
+  return requestedReasoningEffort() === REASONING_EFFORT ? REASONING_EFFORT : '';
+}
+
+// effectiveReasoningEffort is the effort reported to the hub, under the
+// #22390 precedence: the explicit Hive override, then the effort the CLI's
+// own session records show, then a reliable inferred default (the config the
+// CLI itself reads - codex's config.toml, omp's config.yml - or agy's
+// model-paired default), else nothing ('default' on the wire through
+// reportedReasoningEffort). Never used to build a launch flag.
 function effectiveReasoningEffort() {
-  if (launchLineDropsEffort()) return detectedEffort || '';
-  return requestedReasoningEffort();
+  const explicit = explicitReasoningEffort();
+  if (explicit) return explicit;
+  if (observedEffort) return observedEffort;
+  // agy requires --effort alongside --model, and the launch line really does
+  // carry agyEffort there, so it is reported - as an inferred default, never
+  // as observed (#22390). An entrypoint launch line without --model drops the
+  // effort with it (#16222): agy never applied the pair.
+  if (BACKEND === 'agy' && modelFlagFor() && !launchLineDropsModel()) return agyEffort;
+  if (!launchLineDropsEffort() && !REASONING_EFFORT && detectedEffort) return detectedEffort;
+  return '';
 }
 
 // --- Model auto-detection from the CLI's own session transcript (#4117) ----
@@ -5078,6 +5100,118 @@ function detectCodexSelection() {
   }
   const cfgModel = codexConfigValue('model');
   return { model: looksLikeModelName(cfgModel) ? cfgModel : '', effort: detectCodexEffort(), source: 'config' };
+}
+
+// --- Observed CLI effort (hivecommons/hive#22390, relay child #22396) -------
+//
+// The effort the CLI's own session records show, per backend - what the CLI
+// actually used, as distinct from what the contributor exported (an explicit
+// override) or what a config file says it will default to (an inference).
+// Bounded and read-only exactly like the model detection: newest transcript
+// only, tail-bounded read, every value validated against the backend's effort
+// vocabulary so an unrecognized string is never reported. reasoning_effort
+// keeps its shape for older hubs; the new reasoning_effort_source field on
+// auth_response and task_progress says which source won.
+const EFFORT_SOURCE_EXPLICIT_OVERRIDE = 'explicit_override';
+const EFFORT_SOURCE_OBSERVED = 'observed';
+const EFFORT_SOURCE_INFERRED_DEFAULT = 'inferred_default';
+const EFFORT_SOURCE_UNKNOWN = 'unknown';
+
+// Copilot CLI's reasoning-effort values: the shared ladder's core plus xhigh,
+// which per-request usage records can carry for models that expose it.
+const COPILOT_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+
+function copilotEffortValue(v) {
+  const e = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return COPILOT_EFFORTS.includes(e) ? e : '';
+}
+
+// observedCopilotEffort: the per-request reasoningEffort inside the newest
+// events.jsonl's session.usage_record records - the CLI's own report of the
+// effort it used, including when the startup event selected none.
+function observedCopilotEffort() {
+  const newest = newestByMtime(copilotTranscriptFiles());
+  if (!newest) return '';
+  for (const obj of tailLinesReversed(newest)) {
+    if (!obj || typeof obj !== 'object') continue;
+    if (obj.type !== 'session.usage_record') continue;
+    const data = obj.data && typeof obj.data === 'object' ? obj.data : {};
+    const usage = data.usage && typeof data.usage === 'object' ? data.usage : {};
+    const e = copilotEffortValue(usage.reasoningEffort);
+    if (e) return e;
+  }
+  return '';
+}
+
+// Claude Code records the effort on assistant transcript entries, as `effort`
+// or `perTurnEffort`; either spelling is accepted, newest first.
+function claudeEffortValue(v) {
+  const e = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return CLAUDE_EFFORTS.includes(e) ? e : '';
+}
+
+function observedClaudeEffort() {
+  const newest = newestByMtime(claudeTranscriptFiles());
+  if (!newest) return '';
+  for (const obj of tailLinesReversed(newest)) {
+    if (!obj || typeof obj !== 'object') continue;
+    const msg = obj.message && typeof obj.message === 'object' ? obj.message : null;
+    for (const holder of [obj, msg]) {
+      if (!holder) continue;
+      const e = claudeEffortValue(holder.effort) || claudeEffortValue(holder.perTurnEffort);
+      if (e) return e;
+    }
+  }
+  return '';
+}
+
+// observedCodexEffort: the effort of the newest rollout's last turn_context,
+// else its last thread_settings_applied record - what codex actually ran the
+// latest turn at. A config.toml default is NOT observed; detectCodexEffort
+// reads that separately as the inferred fallback.
+function observedCodexEffort() {
+  const rollout = newestCodexRollout();
+  if (!rollout) return '';
+  try {
+    const turn = lastCodexTurnContext(rollout);
+    if (turn) {
+      const e = codexEffortValue(turn.effort);
+      if (e) return e;
+    }
+  } catch (_) { /* unreadable rollout: fall through to the settings record */ }
+  try {
+    return lastJsonlMatch(rollout, CODEX_ROLLOUT_MAX_BYTES, (line) => {
+      if (!line.includes('thread_settings_applied')) return null;
+      try {
+        const obj = JSON.parse(line.toString('utf8'));
+        const applied = obj && obj.event_msg && obj.event_msg.thread_settings_applied;
+        return codexEffortValue(applied && applied.reasoning_effort) || null;
+      } catch (_) { return null; }
+    }) || '';
+  } catch (_) { return ''; }
+}
+
+function ompEffortValue(v) {
+  const e = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return OMP_EFFORT_LEVELS.includes(e) ? e : '';
+}
+
+// observedOmpEffort: the thinkingLevel of the last thinking_level_change in
+// the newest omp session record - what omp actually switched to mid-session.
+function observedOmpEffort() {
+  let newest = null;
+  try { newest = newestByMtime(ompSessionFiles()); } catch (_) { return ''; }
+  if (!newest) return '';
+  try {
+    return lastJsonlMatch(newest, OMP_SESSION_MAX_BYTES, (line) => {
+      if (!line.includes('thinking_level_change')) return null;
+      try {
+        const obj = JSON.parse(line.toString('utf8'));
+        if (!obj || obj.type !== 'thinking_level_change') return null;
+        return ompEffortValue(obj.thinkingLevel) || null;
+      } catch (_) { return null; }
+    }) || '';
+  } catch (_) { return ''; }
 }
 
 // Bob session recordings are one JSON document, not JSONL, so a byte tail
@@ -5548,6 +5682,11 @@ let detectedModel = '';
 // model that reviewed the work. All '' for backends without a selection
 // detector, which leaves every wire field exactly as before.
 let detectedEffort = '';
+// The effort the CLI's own session records show (#22390, relay child
+// #22396), '' when the backend records none. Refreshed on the same cadence
+// as detectedModel - at auth and on every progress tick - so a mid-session
+// effort change reaches the hub within one progress interval.
+let observedEffort = '';
 let detectedAdvisorModel = '';
 let detectedAdvisorEffort = '';
 // True when omp's advisor answered in this session but config.yml was later
@@ -5605,7 +5744,51 @@ function detectRunningSelection() {
 // a selection detector the same read also refreshes the detected effort and
 // the advisor pair (#7760), so a mid-task change to any of them reaches the
 // hub on the next progress tick along with the model.
+// OBSERVED_EFFORT_DETECTORS reads the CLI's own session records for the
+// effort actually in use, per backend (#22390). Backends without an entry
+// record nothing the relay can bound and validate, so their observed effort
+// stays '' and the reported provenance falls back to the sources below.
+const OBSERVED_EFFORT_DETECTORS = {
+  claude: observedClaudeEffort,
+  copilot: observedCopilotEffort,
+  codex: observedCodexEffort,
+  omp: observedOmpEffort,
+};
+
+// One diagnostic line per distinct read error (#22390): an unreadable
+// transcript is reported once and never blocks work.
+const warnedObservedEffortReads = new Set();
+
+// refreshObservedEffort re-reads the CLI's session records for the effort in
+// use. Best-effort: a read error leaves the previous value in place and logs
+// once, a missing transcript simply means "not observed".
+function refreshObservedEffort() {
+  const detect = OBSERVED_EFFORT_DETECTORS[BACKEND];
+  if (!detect) {
+    observedEffort = '';
+    return observedEffort;
+  }
+  let e = '';
+  try {
+    e = detect() || '';
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    if (!warnedObservedEffortReads.has(msg)) {
+      warnedObservedEffortReads.add(msg);
+      console.error(`Observed-effort read failed (${BACKEND}): ${msg} - reporting the effort without it (#22390)`);
+    }
+  }
+  if (e !== observedEffort) {
+    observedEffort = e;
+    if (e) console.log(`Observed ${BACKEND} reasoning effort from its session records: ${e}`);
+  }
+  return observedEffort;
+}
+
 function refreshDetectedModel() {
+  // #22390: the observed effort refreshes on the same cadence as the model
+  // detection, so a mid-session effort change travels with a model change.
+  refreshObservedEffort();
   const sel = detectRunningSelection();
   // AGENT_MODEL wins over detection for the primary exactly as before; the
   // advisor has no env var, so it is always what the CLI reports.
@@ -5729,6 +5912,21 @@ function reportedReasoningEffort() {
   return effectiveReasoningEffort() || REASONING_EFFORT_DEFAULT;
 }
 
+// reportedEffortSource is the provenance of the effort sent to the hub
+// (#22390, relay child #22396): explicit_override (the operator's setting),
+// observed (the CLI's own session records), inferred_default (a config the
+// CLI itself reads, or agy's model-paired default), else unknown. The value
+// and the source always agree - both come from effectiveReasoningEffort()'s
+// precedence, so an observed `medium` is never labelled inferred or vice
+// versa.
+function reportedEffortSource() {
+  if (explicitReasoningEffort()) return EFFORT_SOURCE_EXPLICIT_OVERRIDE;
+  const effort = effectiveReasoningEffort();
+  if (!effort) return EFFORT_SOURCE_UNKNOWN;
+  if (effort === observedEffort) return EFFORT_SOURCE_OBSERVED;
+  return EFFORT_SOURCE_INFERRED_DEFAULT;
+}
+
 // progressModelFields returns the optional model/effort fields piggybacked on
 // periodic task_progress reports, so the hub can track a mid-session model
 // switch. An empty model is omitted entirely (an older hub ignores the
@@ -5738,6 +5936,9 @@ function progressModelFields() {
   const model = effectiveModel();
   if (model) out.model = model;
   out.reasoning_effort = reportedReasoningEffort();
+  // #22390: the provenance travels beside the value; an older hub ignores
+  // it, and an older relay omitting it reads as unknown hub-side.
+  out.reasoning_effort_source = reportedEffortSource();
   Object.assign(out, advisorFields(), prewalkFields(), roleStateFields());
   return out;
 }
@@ -11603,6 +11804,9 @@ function handleMessage(data, hub) {
         model: refreshDetectedModel(),
         // #21723: `default` when no effort is set or recorded by the CLI.
         reasoning_effort: reportedReasoningEffort(),
+        // #22390: where that effort came from. Additive and optional; an
+        // older hub ignores it, an older relay omits it (read as unknown).
+        reasoning_effort_source: reportedEffortSource(),
         // #7760: the second model that reviews this contributor's work, when
         // its CLI runs one. Optional and additive; an older hub ignores it.
         ...advisorFields(),
@@ -12749,6 +12953,17 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     effectiveReasoningEffort,
     // Reported effort with the `default` fallback (hivecommons/hive#21723).
     reportedReasoningEffort,
+    // #22390 observed-effort surface: the per-backend readers, the
+    // provenance reporter and the refresh, exported so the precedence and
+    // the transcript shapes are tested behaviourally.
+    reportedEffortSource,
+    explicitReasoningEffort,
+    refreshObservedEffort,
+    observedClaudeEffort,
+    observedCopilotEffort,
+    observedCodexEffort,
+    observedOmpEffort,
+    getObservedEffort: () => observedEffort,
     detectCodexEffort,
     REASONING_EFFORT_DEFAULT,
     // Model auto-detection from the CLI session transcript (#4117).

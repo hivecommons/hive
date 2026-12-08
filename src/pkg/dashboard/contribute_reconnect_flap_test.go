@@ -13,9 +13,9 @@ import (
 // flapRows drives the exact three-row sequence one flap writes:
 // "released: connection lost" -> "left" -> "joined".
 func flapRows(hub *ContributeWSHub, user, task string) {
-	hub.addActivity(user, "released: connection lost", "contributor", "claude", "m", "", task)
-	hub.addActivity(user, "left", "contributor", "claude", "m", "", "")
-	hub.addActivity(user, "joined", "contributor", "claude", "m", "", "")
+	hub.addActivity(user, "released: connection lost", "contributor", "claude", "m", "", "", task)
+	hub.addActivity(user, "left", "contributor", "claude", "m", "", "", "")
+	hub.addActivity(user, "joined", "contributor", "claude", "m", "", "", "")
 }
 
 func actions(entries []ActivityEntry) []string {
@@ -33,7 +33,7 @@ func actions(entries []ActivityEntry) []string {
 func TestReconnectFlap_CollapsesToSingleJoined(t *testing.T) {
 	hub, _ := covK2Hub(t)
 
-	hub.addActivity("alice", "picked up", "contributor", "claude", "m", "", "myorg/repo#7")
+	hub.addActivity("alice", "picked up", "contributor", "claude", "m", "", "", "myorg/repo#7")
 	flapRows(hub, "alice", "myorg/repo#7")
 
 	got := actions(hub.RecentActivity())
@@ -59,7 +59,7 @@ func TestReconnectFlap_CollapsesToSingleJoined(t *testing.T) {
 func TestReconnectFlap_ManyFlapsDoNotEvictTheFeed(t *testing.T) {
 	hub, _ := covK2Hub(t)
 
-	hub.addActivity("alice", "picked up", "contributor", "claude", "m", "", "myorg/repo#7")
+	hub.addActivity("alice", "picked up", "contributor", "claude", "m", "", "", "myorg/repo#7")
 	for i := 0; i < 20; i++ {
 		flapRows(hub, "alice", "myorg/repo#7")
 	}
@@ -90,9 +90,9 @@ func TestReconnectFlap_DoesNotConsumeUnrelatedJoined(t *testing.T) {
 
 	// Two arrivals with no departure between them: nothing to absorb. (The
 	// consecutive-action debounce is dodged by using a different user in between.)
-	hub.addActivity("alice", "joined", "contributor", "claude", "m", "", "")
-	hub.addActivity("bob", "picked up", "contributor", "claude", "m", "", "t")
-	hub.addActivity("alice", "joined", "contributor", "claude", "m", "", "")
+	hub.addActivity("alice", "joined", "contributor", "claude", "m", "", "", "")
+	hub.addActivity("bob", "picked up", "contributor", "claude", "m", "", "", "t")
+	hub.addActivity("alice", "joined", "contributor", "claude", "m", "", "", "")
 
 	got := actions(hub.RecentActivity())
 	if len(got) != 3 {
@@ -109,8 +109,8 @@ func TestReconnectFlap_DoesNotConsumeUnrelatedJoined(t *testing.T) {
 func TestGenuineDeparture_KeepsEveryRow(t *testing.T) {
 	hub, _ := covK2Hub(t)
 
-	hub.addActivity("alice", "released: connection lost", "contributor", "claude", "m", "", "myorg/repo#7")
-	hub.addActivity("alice", "left", "contributor", "claude", "m", "", "")
+	hub.addActivity("alice", "released: connection lost", "contributor", "claude", "m", "", "", "myorg/repo#7")
+	hub.addActivity("alice", "left", "contributor", "claude", "m", "", "", "")
 
 	got := actions(hub.RecentActivity())
 	if len(got) != 2 || got[0] != "released: connection lost" || got[1] != "left" {
@@ -126,8 +126,8 @@ func TestGenuineDeparture_KeepsEveryRow(t *testing.T) {
 func TestReconnectFlap_DoesNotCollapseAcrossUsers(t *testing.T) {
 	hub, _ := covK2Hub(t)
 
-	hub.addActivity("bob", "left", "contributor", "claude", "m", "", "")
-	hub.addActivity("alice", "joined", "contributor", "claude", "m", "", "")
+	hub.addActivity("bob", "left", "contributor", "claude", "m", "", "", "")
+	hub.addActivity("alice", "joined", "contributor", "claude", "m", "", "", "")
 
 	got := actions(hub.RecentActivity())
 	if len(got) != 2 || got[0] != "left" {
@@ -144,14 +144,14 @@ func TestReconnectFlap_DoesNotCollapseAcrossUsers(t *testing.T) {
 func TestReconnectFlap_StaleLeftIsNotAbsorbed(t *testing.T) {
 	hub, _ := covK2Hub(t)
 
-	hub.addActivity("alice", "left", "contributor", "claude", "m", "", "")
+	hub.addActivity("alice", "left", "contributor", "claude", "m", "", "", "")
 
 	// Backdate the departure past the window.
 	hub.activityMu.Lock()
 	hub.activity[0].Timestamp = time.Now().Add(-2 * reconnectFlapWindow).UTC().Format(time.RFC3339)
 	hub.activityMu.Unlock()
 
-	hub.addActivity("alice", "joined", "contributor", "claude", "m", "", "")
+	hub.addActivity("alice", "joined", "contributor", "claude", "m", "", "", "")
 
 	got := actions(hub.RecentActivity())
 	if len(got) != 2 || got[0] != "left" || got[1] != "joined" {
@@ -165,8 +165,8 @@ func TestReconnectFlap_StaleLeftIsNotAbsorbed(t *testing.T) {
 func TestReconnectFlap_BareReleasedRowSurvives(t *testing.T) {
 	hub, _ := covK2Hub(t)
 
-	hub.addActivity("alice", "released: connection lost", "contributor", "claude", "m", "", "myorg/repo#7")
-	hub.addActivity("alice", "joined", "contributor", "claude", "m", "", "")
+	hub.addActivity("alice", "released: connection lost", "contributor", "claude", "m", "", "", "myorg/repo#7")
+	hub.addActivity("alice", "joined", "contributor", "claude", "m", "", "", "")
 
 	got := actions(hub.RecentActivity())
 	if len(got) != 2 || got[0] != "released: connection lost" {

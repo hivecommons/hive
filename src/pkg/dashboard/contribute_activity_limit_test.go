@@ -46,8 +46,7 @@ func activityRequest(t *testing.T, s *Server, query string) (entries []ActivityE
 // one of the three states the response has to let a caller tell apart.
 func seedActivity(hub *ContributeWSHub, n int) {
 	for i := 0; i < n; i++ {
-		hub.addActivity(fmt.Sprintf("user%03d", i), "picked up", "scanner",
-			"claude", "sonnet", "", fmt.Sprintf("repo#%d", i))
+		hub.addActivity(fmt.Sprintf("user%03d", i), "picked up", "scanner", "claude", "sonnet", "", "", fmt.Sprintf("repo#%d", i))
 	}
 }
 

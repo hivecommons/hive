@@ -46,7 +46,7 @@ func TestContributorRunHistoryConfiguration(t *testing.T) {
 		{"both", bothUsed, "", prefix + rcPlanner + " (max), used | advisor: " + rcPlanner + " (max), used"},
 		{"prewalk", config(true, false), "", prefix + rcPlanner + " (max), used | advisor: off"},
 		{"advisor", config(false, true), "", prefix + "off | advisor: " + rcPlanner + " (max), configured, not observed"},
-		{"solo", config(false, false), "", rcExecutor + " (high)"},
+		{"solo", config(false, false), "", rcExecutor + " (high &middot; unknown)"},
 		{"planning", h.runConfigLocked(planning, "planning", false), "", prefix + rcPlanner + " (max), used | advisor: off"},
 		{"unknown", unknown, "", prefix + "unknown | advisor: unknown"},
 		{"legacy", nil, "", "recorded model: " + rcPlanner + ":max | legacy / configuration unknown"},
@@ -82,6 +82,7 @@ const document = {getElementById(id) { return id === 'runs-list' ? list : count;
 function ccIssueURL() { return ''; }
 function rel() { return 'now'; }
 ` + extractJSFunc(t, page, "function esc(s){") + "\n" +
+		jsFunc(t, page, "ccEffortWithSource") + "\n" +
 		jsFunc(t, page, "ccAdvisorLabel") + "\n" +
 		jsFunc(t, page, "ccFmtDuration") + "\n" +
 		jsFunc(t, page, "ccScenarioLabel") + "\n" +

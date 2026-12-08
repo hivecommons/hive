@@ -106,8 +106,13 @@ type ContributorConnection struct {
 	session         string
 	model           string
 	reasoningEffort string
-	knowledgeLoaded *bool
-	knowledgeError  string
+	// reasoningEffortSource is the provenance of reasoningEffort (#22390,
+	// #22397): explicit_override, observed, inferred_default or unknown,
+	// sanitized at auth and refreshed on task_progress so a mid-session
+	// change reaches the hub. Display metadata, never routing authority.
+	reasoningEffortSource string
+	knowledgeLoaded       *bool
+	knowledgeError        string
 	// advisorModel / advisorEffort name the SECOND model that reviewed this
 	// contributor's work and the effort it ran at (hivecommons/hive#7760) —
 	// omp's --advisor today; any backend that grows a reviewer role can fill
@@ -663,6 +668,14 @@ type WSMessage struct {
 	// exactly the previous single-session behavior. Sanitized/bounded before use.
 	Session         string `json:"session,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// ReasoningEffortSource is the PROVENANCE of ReasoningEffort
+	// (hivecommons/hive#22390, hub child #22397): explicit_override,
+	// observed, inferred_default, or unknown. Optional and additive on
+	// auth_response and task_progress; an older relay omits it, which the
+	// hub stores as unknown, and an older hub ignores it. The hub never
+	// infers provenance: an unrecognized value is unknown too. Display
+	// metadata only, exactly like ReasoningEffort.
+	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
 	// AdvisorModel / AdvisorReasoningEffort are the relay's report of a second,
 	// reviewing model (hivecommons/hive#7760): omp's --advisor. Additive and
 	// optional on auth_response and task_progress; a relay without an advisor
@@ -1074,6 +1087,10 @@ type ActivityEntry struct {
 	CLI       string `json:"cli,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Effort    string `json:"effort,omitempty"`
+	// EffortSource is the provenance of Effort (hivecommons/hive#22397):
+	// explicit_override, observed, inferred_default or unknown. Omitted
+	// entries (older hubs' feeds) read as unknown.
+	EffortSource string `json:"effort_source,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// (hivecommons/hive#7760), when the connection reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
@@ -1982,13 +1999,13 @@ func taskDescOf(task *WSTaskAssign) string {
 	return assignDesc(task.Kind, task.identityKey(), task.Title, task.TaskID)
 }
 
-func (h *ContributeWSHub) addActivity(username, action, role, cli, model, effort, task string, advisor ...advisorInfo) {
-	h.addActivityWithReason("", username, action, role, cli, model, effort, task, advisor...)
+func (h *ContributeWSHub) addActivity(username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+	h.addActivityWithReason("", username, action, role, cli, model, effort, effortSource, task, advisor...)
 }
 
 // addActivityWithReason is addActivity plus the failure reason shown on a
 // "failed" feed entry.
-func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, cli, model, effort, task string, advisor ...advisorInfo) {
+func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
 	adv := advisorInfo{}
 	if len(advisor) > 0 {
 		adv = advisor[0]
@@ -2037,6 +2054,7 @@ func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, 
 		CLI:           cli,
 		Model:         model,
 		Effort:        effort,
+		EffortSource:  sanitizeReasoningEffortSource(effortSource),
 		AdvisorModel:  adv.Model,
 		AdvisorEffort: adv.Effort,
 		Task:          task,
@@ -2428,6 +2446,7 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 		Provider:      provider,
 		Model:         c.model,
 		Effort:        c.reasoningEffort,
+		EffortSource:  c.reasoningEffortSource,
 		AdvisorModel:  c.advisorModel,
 		AdvisorEffort: c.advisorEffort,
 		Role:          c.role,
@@ -2570,7 +2589,7 @@ func (h *ContributeWSHub) bookAndRevokeReleased(targets []releaseTarget, reason,
 		)
 		// #2568: record the operator's reason in the activity log so the release is
 		// auditable (the reason rides in the Task field alongside the task id).
-		h.addActivity(username, activityVerb+": "+reason, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.task.TaskID)
+		h.addActivity(username, activityVerb+": "+reason, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, tgt.task.TaskID)
 		h.auditRelay(tgt.conn, agentaudit.AuditRelayTaskRevoked, &tgt.task, "reason", auditRelayText(reason))
 		// Push the EXISTING task_revoke message so the relay stops cleanly and
 		// re-readies. Best-effort: if the socket is already gone the disconnect path
@@ -2831,7 +2850,7 @@ func (h *ContributeWSHub) yankAndReassign(targets []releaseTarget, reason, revok
 			yankKey = worksource.Ref{Repo: msg.Repo, Number: msg.Number}.Key()
 		}
 		taskDesc := assignDesc(msg.Kind, yankKey, msg.Title, msg.TaskID)
-		h.addActivity(username, activity, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, taskDesc)
+		h.addActivity(username, activity, tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, taskDesc)
 		h.logger.Info("[contribute-ws] clanker "+activity,
 			"username", username, "task", msg.TaskID, "repo", msg.Repo, "number", msg.Number)
 		if !h.requireExplicitAccept() {
@@ -3370,7 +3389,7 @@ func (s *wsSession) releaseOnDisconnect() {
 		}
 		h.auditRelay(s.contributor, agentaudit.AuditRelayDisconnected, nil,
 			"reason", closeReason, "uptime_s", int(time.Since(s.contributor.connectedAt).Seconds()), "tasks", closedTasks)
-		h.addActivity(s.contributor.profile.GitHubUsername, "left", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, "", s.contributor.advisor())
+		h.addActivity(s.contributor.profile.GitHubUsername, "left", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, "", s.contributor.advisor())
 	}
 	_ = s.conn.Close()
 }
@@ -3442,7 +3461,7 @@ func (h *ContributeWSHub) bookAbandonmentAfterGrace(c *ContributorConnection, ta
 		h.logger.Warn("[contribute-ws] task released on disconnect",
 			"username", c.profile.GitHubUsername, "task", task.TaskID, "repo", task.Repo, "number", task.Number)
 		h.addActivity(c.profile.GitHubUsername, "released: connection lost",
-			c.role, c.cliBackend, c.model, c.reasoningEffort, taskDescOf(task))
+			c.role, c.cliBackend, c.model, c.reasoningEffort, c.reasoningEffortSource, taskDescOf(task))
 		h.auditRelay(c, agentaudit.AuditRelayTaskAbandoned, task)
 		h.appendAbandonedRun(c, task, abandonCauseDisconnect, assignedAt)
 		// The relay did not come back inside the grace window: the issue
@@ -3594,6 +3613,11 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// rather than leaving an earlier session's value on the profile.
 	profile.Model = msg.Model
 	profile.ReasoningEffort = msg.ReasoningEffort
+	// #22397: the effort provenance mirrors the same rule. An absent or
+	// unrecognized source is stored as unknown, never inferred; an older
+	// relay that never sent the field therefore reads as unknown, which is
+	// what its effort value is.
+	profile.ReasoningEffortSource = sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
 	knowledgeLoaded := msg.KnowledgeLoaded
 	knowledgeError := ""
 	if knowledgeLoaded != nil {
@@ -3693,6 +3717,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		session:               sanitizeSessionLabel(msg.Session),
 		model:                 msg.Model,
 		reasoningEffort:       msg.ReasoningEffort,
+		reasoningEffortSource: sanitizeReasoningEffortSource(msg.ReasoningEffortSource),
 		knowledgeLoaded:       knowledgeLoaded,
 		knowledgeError:        knowledgeError,
 		advisorModel:          advisorModel,
@@ -3775,7 +3800,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"cli", msg.CLIBackend,
 		"role", requestedRole,
 	)
-	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk})
+	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, sanitizeReasoningEffortSource(msg.ReasoningEffortSource), "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk})
 
 	select {
 	case s.authDone <- s.contributor:
@@ -4385,7 +4410,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// the activity feed either.
 		h.addActivity(s.contributor.profile.GitHubUsername, "released: gave the task back",
 			s.contributor.role, s.contributor.cliBackend, s.contributor.model,
-			s.contributor.reasoningEffort, taskDescOf(abandoned))
+			s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, taskDescOf(abandoned))
 		h.logger.Warn("[contribute-ws] task abandoned without completion",
 			"username", s.contributor.profile.GitHubUsername,
 			"abandoned_task", abandoned.TaskID,
@@ -4502,7 +4527,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// The grab that starts the clanker's MTTR clock (hivecommons/hive#20604).
 		h.noteClankerGrab(s.contributor.profile.GitHubUsername,
 			&WSTaskAssign{Kind: task.Kind, Repo: task.Repo, Number: task.Number}, time.Now())
-		h.addActivity(s.contributor.profile.GitHubUsername, "picked up", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, taskDesc, s.contributor.advisor())
+		h.addActivity(s.contributor.profile.GitHubUsername, "picked up", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, taskDesc, s.contributor.advisor())
 		h.logger.Info("[contribute-ws] task assigned",
 			"username", s.contributor.profile.GitHubUsername,
 			"task", task.TaskID,
@@ -4559,7 +4584,7 @@ func (h *ContributeWSHub) dispatchExternalAssignment(c *ContributorConnection, a
 		pickupKey = worksource.Ref{Repo: ack.Repo, Number: ack.Number}.Key()
 	}
 	taskDesc := assignDesc(ack.Kind, pickupKey, ack.Title, ack.TaskID)
-	h.addActivity(contributorUsername(c), "external dispatch", c.role, c.cliBackend, c.model, c.reasoningEffort, taskDesc, c.advisor())
+	h.addActivity(contributorUsername(c), "external dispatch", c.role, c.cliBackend, c.model, c.reasoningEffort, c.reasoningEffortSource, taskDesc, c.advisor())
 	h.logger.Info("[contribute-ws] external task dispatched",
 		"username", contributorUsername(c),
 		"task", task.TaskID,
@@ -5149,6 +5174,15 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 				s.contributor.profile.ReasoningEffort = reportedEffort
 			}
 		}
+		// #22397: a mid-session effort change carries its provenance with
+		// it, so the live record and profile never hold an effort whose
+		// source is a stale earlier report. Absent or unrecognized is
+		// unknown, the same rule as auth.
+		reportedEffortSource := sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
+		s.contributor.reasoningEffortSource = reportedEffortSource
+		if s.contributor.profile != nil {
+			s.contributor.profile.ReasoningEffortSource = reportedEffortSource
+		}
 		// #21934: the phase of the held task. With no task the running model
 		// is only a selection, not evidence that a role did any work. The
 		// first executor report for a task is the handoff, booked once per
@@ -5199,18 +5233,18 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		progressActor := s.contributor.profile.GitHubUsername
 		progressBackend := s.contributor.cliBackend
 		progressModel := s.contributor.model
-		var switchUser, switchRole, switchCLI, switchModel, switchEffort string
+		var switchUser, switchRole, switchCLI, switchModel, switchEffort, switchEffortSource string
 		var switchAdv advisorInfo
 		if (modelSwitched || prewalkHandoff) && s.contributor.profile != nil {
 			switchUser, switchRole, switchCLI = s.contributor.profile.GitHubUsername, s.contributor.role, s.contributor.cliBackend
-			switchModel, switchEffort, switchAdv = s.contributor.model, s.contributor.reasoningEffort, s.contributor.advisor()
+			switchModel, switchEffort, switchEffortSource, switchAdv = s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, s.contributor.advisor()
 			if prewalkHandoff {
 				switchAdv.Prewalk.Phase = prewalkPhaseExecuting
 			}
 		}
 		s.contributor.mu.Unlock()
 		if switchUser != "" {
-			h.addActivity(switchUser, "switched model", switchRole, switchCLI, switchModel, switchEffort, "", switchAdv)
+			h.addActivity(switchUser, "switched model", switchRole, switchCLI, switchModel, switchEffort, switchEffortSource, "", switchAdv)
 		}
 		// #4260: keep the lease registry's expiry on the same clock as
 		// lastLeaseRenew above. Stamping it only at assignment meant a task
@@ -5628,7 +5662,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if s.contributor.cliBackend == "pi" {
 				provider, _, _ = strings.Cut(s.contributor.model, "/")
 			}
-			h.addActivity(s.contributor.profile.GitHubUsername, "completed", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, completedDesc, s.contributor.advisor())
+			h.addActivity(s.contributor.profile.GitHubUsername, "completed", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, completedDesc, s.contributor.advisor())
 			h.logger.Info("[contribute-ws] task complete",
 				"username", s.contributor.profile.GitHubUsername,
 				"task", msg.TaskID,
@@ -5664,6 +5698,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				Provider:            provider,
 				Model:               s.contributor.model,
 				Effort:              s.contributor.reasoningEffort,
+				EffortSource:        s.contributor.reasoningEffortSource,
 				AdvisorModel:        s.contributor.advisorModel,
 				AdvisorEffort:       s.contributor.advisorEffort,
 				RunConfig:           completedRunConfig,
@@ -5738,6 +5773,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			promotedCLI := s.contributor.cliBackend
 			promotedModel := s.contributor.model
 			promotedEffort := s.contributor.reasoningEffort
+			promotedEffortSource := s.contributor.reasoningEffortSource
 			countCompletion := !isEvidenceLessCompletion(verifiedPR, verdict, msg.CompletionSignal)
 			// A completion with evidence behind it also proves the provider
 			// account answers: forget any quota hold and its count
@@ -5791,7 +5827,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if promoted {
 				h.logger.Info("[contribute-ws] auto-promoted", "username", promotedUser, "tier", promotion.Tier, "prev", promotion.Prev, "reason", promotion.Reason)
 				h.auditTierChange(promotedUser, promotion)
-				h.addActivity(promotedUser, "promoted", "contributor", promotedCLI, promotedModel, promotedEffort, "contributor")
+				h.addActivity(promotedUser, "promoted", "contributor", promotedCLI, promotedModel, promotedEffort, promotedEffortSource, "contributor")
 			}
 		} else {
 			// N9: this is now literally true. It previously logged "ignored"
@@ -5992,7 +6028,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			if s.contributor.cliBackend == "pi" {
 				provider, _, _ = strings.Cut(s.contributor.model, "/")
 			}
-			h.addActivityWithReason(msg.Reason, s.contributor.profile.GitHubUsername, "failed", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, failedDesc, s.contributor.advisor())
+			h.addActivityWithReason(msg.Reason, s.contributor.profile.GitHubUsername, "failed", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, failedDesc, s.contributor.advisor())
 			h.logger.Info("[contribute-ws] task failed",
 				"username", s.contributor.profile.GitHubUsername,
 				"task", msg.TaskID,

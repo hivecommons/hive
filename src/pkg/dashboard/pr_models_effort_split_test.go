@@ -29,7 +29,7 @@ func TestGovernorPRModelEffortsAreRankedSeparately(t *testing.T) {
 
 	var runs []TaskRunRecord
 	for i := 0; i < 10; i++ {
-		rec := TaskRunRecord{TS: now.Format(time.RFC3339), Backend: "claude", Model: "claude-opus-5.5", Effort: "medium", Outcome: outcomeCompleted, PRVerified: true}
+		rec := TaskRunRecord{TS: now.Format(time.RFC3339), Backend: "claude", Model: "claude-opus-5.5", Effort: "medium", EffortSource: effortSourceObserved, Outcome: outcomeCompleted, PRVerified: true}
 		if i < 4 {
 			rec.Outcome, rec.PRVerified = outcomeFailed, false
 		}
@@ -37,7 +37,7 @@ func TestGovernorPRModelEffortsAreRankedSeparately(t *testing.T) {
 	}
 
 	resp := aggregateGovernorPRModels(prs, "7d", now)
-	applyGovernorPRModelEffortEffectiveness(&resp, aggregateEffectiveRunStatsByEffort(runs), effectiveModelsSample{MinMergedPRs: 5}, effectiveModelsFailureAttributionAll)
+	applyGovernorPRModelEffortEffectiveness(&resp, runs, effectiveModelsSample{MinMergedPRs: 5}, effectiveModelsFailureAttributionAll, effortSourceFilterMeasured)
 
 	efforts := map[string]governorPRModelEffort{}
 	for _, b := range resp.Buckets {
@@ -68,7 +68,7 @@ func TestGovernorPRModelEffortsAreRankedSeparately(t *testing.T) {
 	}
 
 	// The run minimum applies to split rows too.
-	applyGovernorPRModelEffortEffectiveness(&resp, aggregateEffectiveRunStatsByEffort(runs), effectiveModelsSample{MinMergedPRs: 5, MinRuns: 5}, effectiveModelsFailureAttributionAll)
+	applyGovernorPRModelEffortEffectiveness(&resp, runs, effectiveModelsSample{MinMergedPRs: 5, MinRuns: 5}, effectiveModelsFailureAttributionAll, effortSourceFilterMeasured)
 	if resp.MinRuns != 5 {
 		t.Fatalf("response min_runs = %d, want 5", resp.MinRuns)
 	}

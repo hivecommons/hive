@@ -1842,7 +1842,7 @@ func (h *ContributeWSHub) reclaimExpiredLeases(now time.Time) int {
 		)
 		h.recordTaskDecision(username, decisionLeaseExpired, &tgt.task,
 			"lease went unrenewed for "+wsTaskTimeout.String()+"; task auto-released and revoked")
-		h.addActivity(username, "lease expired: auto-released", tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.task.TaskID)
+		h.addActivity(username, "lease expired: auto-released", tgt.conn.role, tgt.conn.cliBackend, tgt.conn.model, tgt.conn.reasoningEffort, tgt.conn.reasoningEffortSource, tgt.task.TaskID)
 		h.auditRelay(tgt.conn, agentaudit.AuditRelayTaskAbandoned, &tgt.task,
 			"last_progress_at", tgt.lastProgress.UTC().Format(time.RFC3339))
 		if tgt.conn.ws != nil {
