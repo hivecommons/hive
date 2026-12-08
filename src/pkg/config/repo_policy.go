@@ -86,10 +86,10 @@ type RepoPolicy struct {
 	// pathignore and config/repo_ignore_paths.go.
 	IgnorePaths []string `yaml:"ignore_paths,omitempty" json:"ignore_paths,omitempty"`
 	// SparseCheckoutIgnorePaths opts this repo into a sparse checkout that
-	// leaves IgnorePaths out of agent worktrees (hivecommons/hive#22190).
-	// Nil or false (the default) keeps a full checkout. Read it through
-	// Config.RepoSparseCheckoutPatterns, which also keeps the full tree for
-	// lanes that need it.
+	// leaves its ignore list (IgnorePaths plus .hiveignore) out of agent
+	// worktrees (hivecommons/hive#22190). Nil or false (the default) keeps a
+	// full checkout. Read it through Config.RepoSparseCheckoutPatterns, which
+	// also keeps the full tree for lanes that need it.
 	SparseCheckoutIgnorePaths *bool `yaml:"sparse_checkout_ignore_paths,omitempty" json:"sparse_checkout_ignore_paths,omitempty"`
 	// ReviewEvent is how the review relay posts a blocking swarm verdict on
 	// this repo: "comment" (the default; also what empty means) or

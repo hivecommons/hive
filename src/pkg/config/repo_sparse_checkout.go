@@ -7,8 +7,13 @@ import (
 )
 
 // RepoSparseCheckoutPatterns returns the non-cone sparse-checkout patterns
-// that leave repo's ignore_paths out of an agent's checkout
+// that leave repo's ignore list out of an agent's checkout
 // (hivecommons/hive#22190), or nil when the checkout must stay full.
+//
+// The ignore list is EffectiveRepoIgnorePaths: the operator's ignore_paths
+// plus the committed .hiveignore, the same list RepoIgnoreMatcher and the
+// kick's out-of-scope block use (hivecommons/hive#22388). .hiveignore is
+// read from the default branch, so a PR cannot shrink its own checkout.
 //
 // It returns nil when:
 //   - the repo has not opted in (project.repo_policies[].sparse_checkout_ignore_paths
@@ -17,6 +22,9 @@ import (
 //   - agent is a lane that needs the whole tree: ci-maintainer and any test
 //     lane (the decision recorded on #22190), or agent is empty, because an
 //     unknown caller gets the conservative full checkout.
+//
+// Review kicks also stay full, whatever this returns: the sandbox does not
+// apply the patterns to a kick that checks out PR heads (#22244).
 //
 // Otherwise the patterns are, in order: "/*" (everything), one "!<pattern>"
 // per normalized ignore path, then re-includes for the paths pathignore never
@@ -34,7 +42,7 @@ func (c *Config) RepoSparseCheckoutPatterns(repo, agent string) []string {
 	if c.sparseCheckoutExcludedLane(agent) {
 		return nil
 	}
-	paths := c.RepoIgnorePaths(repo)
+	paths := c.EffectiveRepoIgnorePaths(repo)
 	if len(paths) == 0 {
 		return nil
 	}

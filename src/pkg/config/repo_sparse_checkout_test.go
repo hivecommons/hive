@@ -57,6 +57,36 @@ func TestRepoSparseCheckoutPatternsOn(t *testing.T) {
 	}
 }
 
+// The checkout excludes the same list the matcher and the kick's
+// out-of-scope block use (hivecommons/hive#22388): the operator list plus
+// the committed .hiveignore. A repo with only a .hiveignore still gets a
+// sparse checkout, and the file alone does not opt a repo in.
+func TestRepoSparseCheckoutPatternsIncludeHiveignore(t *testing.T) {
+	installIgnoreFileSource(t, map[string][]string{
+		"acme/flux": {"personal-*", "apps/sandbox/**"},
+	})
+	gh := "/.[Gg][Ii][Tt][Hh][Uu][Bb]/"
+
+	fileOnly := sparseTestConfig(t, boolPtrSparse(true))
+	want := []string{"/*", "!personal-*", "!apps/sandbox/**", gh}
+	if got := fileOnly.RepoSparseCheckoutPatterns("flux", "scanner"); len(got) < len(want) || !reflect.DeepEqual(got[:len(want)], want) {
+		t.Fatalf(".hiveignore-only patterns = %v, want head %v", got, want)
+	}
+	if !fileOnly.RepoPathIgnored("flux", "personal-notes/a.md") {
+		t.Fatal("matcher does not ignore a .hiveignore path the checkout excludes")
+	}
+
+	both := sparseTestConfig(t, boolPtrSparse(true), "generated/", "apps/sandbox/**")
+	want = []string{"/*", "!generated/", "!apps/sandbox/**", "!personal-*", gh}
+	if got := both.RepoSparseCheckoutPatterns("flux", "scanner"); len(got) < len(want) || !reflect.DeepEqual(got[:len(want)], want) {
+		t.Fatalf("union patterns = %v, want head %v", got, want)
+	}
+
+	if got := sparseTestConfig(t, nil).RepoSparseCheckoutPatterns("flux", "scanner"); got != nil {
+		t.Fatalf("key unset with a .hiveignore: patterns = %v, want nil", got)
+	}
+}
+
 func TestRepoSparseCheckoutPatternsExcludedLanes(t *testing.T) {
 	cfg := sparseTestConfig(t, boolPtrSparse(true), "apps/sandbox/**")
 	cfg.Agents["ci-maintainer"] = AgentConfig{Backend: "claude"}
