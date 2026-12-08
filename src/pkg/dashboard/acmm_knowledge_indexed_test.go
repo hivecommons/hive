@@ -17,7 +17,7 @@ func acmmKnowledgeCfg() *config.Config {
 	return cfg
 }
 
-// A repository that is not project.primary_repo and has no
+// A repository that is not the project's primary repo and has no
 // knowledge.git_sources entry must not be marked "used by the hive" for
 // cross-session knowledge: the hive never reads its docs/knowledge/ (#22276).
 func TestACMMCrossSessionKnowledge_NonPrimaryRepoNotUsed(t *testing.T) {

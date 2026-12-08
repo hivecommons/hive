@@ -14,7 +14,7 @@ var acmmKnowledgeIndexedPaths = []string{"docs/knowledge", "src/docs/knowledge"}
 
 // acmmKnowledgePrimaryRepo is the owner/repo whose knowledge directory the
 // hive seeds as a git source at boot when knowledge.git_sources is empty:
-// project.primary_repo, else the first project.repos entry. A bare name is
+// the project's primary repo (cfg.Project.PrimaryRepo), else its first repos entry. A bare name is
 // qualified with project.org, the way the evaluation names repositories.
 func acmmKnowledgePrimaryRepo(cfg *config.Config) string {
 	if cfg == nil {
