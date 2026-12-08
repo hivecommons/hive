@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.101.0)
+
+### Added
+
+- **A committed `.hiveignore` adds to a repo's ignore paths.** The hive now reads `.hiveignore` from each watched repository's root on the default branch, with one gitignore-style pattern per line and `#` comments. It adds those patterns to `project.repo_policies[].ignore_paths` as a union, so every lane that already honours the list skips them as well. Invalid lines are logged and skipped. A missing, empty or unreadable file changes nothing. Settings -> Repos shows the file's patterns read-only next to the editable list. ([#22189](https://github.com/hivecommons/hive/issues/22189))
+- **Sparse checkout wired into sandbox agent kicks** ([#22197](https://github.com/hivecommons/hive/issues/22197), [#22198](https://github.com/hivecommons/hive/issues/22198), part of [#22190](https://github.com/hivecommons/hive/issues/22190)). A repo opted into `project.repo_policies[].sparse_checkout_ignore_paths` now gets working trees that leave its `ignore_paths` out, end to end: the manager fills each kick's patterns from a live `ProjectContext.SparseCheckoutPatterns` hook (so a key saved in the dashboard reaches the next kick without a restart), and the sandbox clone applies them right after `git clone --no-checkout`, so work branches, review PR heads and target PR heads alike write only the paths the patterns keep. This also lights up the run-stage worktree sparse checkout that landed with #22217, which before this wiring no production kick could reach. A failure to set the patterns fails the kick instead of silently handing the agent the full tree. Repos that have not opted in and excluded lanes (ci-maintainer, test lanes) run exactly the clone commands they ran before.
+
 ## 2026-12-07 (v6.100.0)
 
 ### Added
