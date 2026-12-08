@@ -1,1 +1,0 @@
-- Operations → Most effective models and Governor → PRs by model now share a minimum-sample selector (5 / 25 / 50 / 100 / 200 or a custom value, counted in runs or merged PRs) and a split/collapse grouping toggle; the selection is kept in the page URL, a fallback to merged PRs when no runs are recorded is spelled out, and rows hidden below the threshold are counted (#22320).

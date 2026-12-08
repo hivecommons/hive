@@ -1,1 +1,0 @@
-- Hive keeps an issue blocked while the PR or issue it is waiting on is open, even if an unrelated PR mentions the issue and merges ([#22380](https://github.com/hivecommons/hive/issues/22380)).
