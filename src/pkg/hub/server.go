@@ -1520,6 +1520,10 @@ type HubServer struct {
 	// (#22483, permissions_manifest.go). Zero value: none loaded.
 	permissionsManifest permissionsManifestState
 
+	// permissionReports queues installations below the manifest for the
+	// deduped fleet report (#22485, permissions_fleet_report.go).
+	permissionReports permissionReportState
+
 	// reachReporter / reachPRSource / reachAncestry are the three injected
 	// dependencies of the read-only /api/reach endpoint (#3994, phase 2b of
 	// #3973). The reporter defaults to reach.StubReachReporter until phase
