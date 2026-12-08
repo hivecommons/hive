@@ -3,6 +3,7 @@ package automerge
 import (
 	"context"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
@@ -66,6 +67,25 @@ func (c *Engine) reviewVerdictGate(ctx context.Context, displayRepo, owner, repo
 	release, released, err := c.personReleasedReviewHold(ctx, owner, repo, number, hold)
 	if err != nil {
 		return autoMergeReasonReviewHoldEvidence, err
+	}
+	if !released {
+		// A `/hive decision approve` the un-park sweep recorded for the
+		// current head is the same person's release in durable form
+		// (hivecommons/hive#22430, the maintainer decision, option A): the
+		// decision reply promised the merge path, so the recorded approval
+		// lifts the reject / requires_human hold the way a `/hive approve`
+		// reply does. Only an approval counts, only for the current head,
+		// and only when the person gave it after the holding verdict was
+		// recorded; the sweep records the release so the review pipeline
+		// and the dashboard's your-turn row drop the hold with it (#12962).
+		if req, ok := c.recordedDecisionFor(ctx, owner, repo, number, "", pr.GetHead().GetSHA()); ok && req.IsApproval() && decisionAnswersHold(req, hold) {
+			release = hgithub.ReviewHoldRelease{
+				Via: hgithub.ReviewHoldReleaseViaComment, Body: req.Body, By: req.Actor,
+				Person: true, At: decisionAnsweredAt(req), ID: req.SourceID,
+				HoldHeadSHA: hold.HeadSHA, HeldSince: hold.RecordedAt,
+			}
+			released = true
+		}
 	}
 	if released {
 		c.info("automerge sweep: review verdict hold released by a person", "repo", displayRepo, "pr", number, "verdict", hold.Verdict, "verdict_head", hold.HeadSHA, "by", release.By)
@@ -176,4 +196,26 @@ func (c *Engine) isPersonLogin(u *gh.User) bool {
 		appLogin = c.transport.AppBotLogin()
 	}
 	return hgithub.IsPersonLogin(u, appLogin)
+}
+
+// decisionAnsweredAt is when the person gave the recorded decision: the
+// comment's time when the sweep kept it (CommentedAt), else the sweep's
+// recording time.
+func decisionAnsweredAt(req review.HumanChangeRequest) time.Time {
+	if !req.CommentedAt.IsZero() {
+		return req.CommentedAt
+	}
+	return req.RecordedAt
+}
+
+// decisionAnswersHold reports whether the recorded decision releases hold:
+// an approval given after the holding verdict was recorded. The hold fails
+// closed on an unknown verdict time, and an instruction is a change request,
+// not a release.
+func decisionAnswersHold(req review.HumanChangeRequest, hold ReviewVerdictHold) bool {
+	if !req.IsApproval() || hold.RecordedAt.IsZero() {
+		return false
+	}
+	at := decisionAnsweredAt(req)
+	return !at.IsZero() && at.After(hold.RecordedAt)
 }

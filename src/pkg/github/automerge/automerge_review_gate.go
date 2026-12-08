@@ -261,10 +261,14 @@ func (c *Engine) mergeReviewGate(ctx context.Context, displayRepo, owner, repo, 
 		if !priorChecked {
 			approver, ok = c.latestTrustedHumanApproval(ctx, owner, repo, number, head)
 		}
-		if !ok && outcome == ReviewGateOutcomeRequiresHuman {
+		if !ok && (outcome == ReviewGateOutcomeRequiresHuman || strings.HasPrefix(outcome, ReviewGateOutcomeChangesRequested)) {
 			// A recorded `/hive decision approve`, or a `/hive approve`
 			// the verdict gate recorded this pass, answers requires_human on
-			// the head as an APPROVED review does (hivecommons/hive#21785).
+			// the head as an APPROVED review does (hivecommons/hive#21785),
+			// and since hivecommons/hive#22430 a reject / changes_requested
+			// on the same head too (the maintainer decision, option A): the
+			// text form of a person's head-pinned approval reaches the same
+			// result the live review form already did.
 			approver, ok = c.recordedHumanApprovalForHead(ctx, owner, repo, number, head)
 		}
 		if ok {

@@ -92,6 +92,13 @@ type PullRequest struct {
 	// reviews nothing on that head. It is the maintainer's text, not the
 	// author's rationale, so it is allowed into the fix prompt verbatim.
 	HumanChangeRequest *HumanChangeRequest
+	// HumanApproval is a trusted maintainer's bare `/hive decision approve`
+	// standing against HeadSHA (hivecommons/hive#22430). Set by the caller
+	// from the HumanChangeRequestStore; the planner reads it as the head
+	// answered-approved: whatever the swarm's verdict on that head says, no
+	// fix is kicked and no person is held, and a hold an earlier verdict
+	// placed on the head comes off. The merge gates read the same record.
+	HumanApproval *HumanChangeRequest
 	// DeltaDiff is the compare between the head the hive last judged and
 	// HeadSHA, fetched by the caller when review.delta_rereview is on and the
 	// PR has a prior verdict at another head. nil means not fetched: the

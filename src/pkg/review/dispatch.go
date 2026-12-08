@@ -933,6 +933,16 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			plan.answerHead(pr, artifact, opts, now)
 			continue
 		}
+		if approvalAnsweredHead(pr) {
+			// A maintainer's `/hive decision approve` stands on this head
+			// (hivecommons/hive#22430, the maintainer decision, option A):
+			// it overrides the swarm's reject / changes_requested there, so
+			// the planner kicks no fix and holds no person, and a hold an
+			// earlier verdict placed on the head comes off. The merge gates
+			// and the stage engine read the same record.
+			plan.approveHead(pr)
+			continue
+		}
 		if agg, ok := artifact.AggregateForBody(pr.Repo, pr.Number, pr.HeadSHA, pr.BodyDigest); ok {
 			plan.liftUnansweredHeadsHold(pr, agg)
 			recordedOwed = agg.Owed
@@ -1965,6 +1975,24 @@ func (p *DispatchPlan) answerHead(pr PullRequest, artifact Artifact, opts Dispat
 	} else {
 		p.withholdFix(pr, agg, opts, now)
 	}
+}
+
+// approvalAnsweredHead reports whether a trusted maintainer's bare
+// `/hive decision approve` stands against pr's current head: the head is
+// answered-approved, so the verdict on it holds nothing
+// (hivecommons/hive#22430).
+func approvalAnsweredHead(pr PullRequest) bool {
+	req := pr.HumanApproval
+	return req != nil && SameHeadSHA(req.HeadSHA, pr.HeadSHA)
+}
+
+// approveHead clears an approval-answered head: the pending reviews and the
+// human holds an earlier verdict on that head placed come off, and nothing
+// is kicked (hivecommons/hive#22430). The record is durable in the
+// HumanChangeRequestStore, so no state entry is needed to keep it.
+func (p *DispatchPlan) approveHead(pr PullRequest) {
+	p.State.Pending = removePendingForHead(p.State.Pending, pr)
+	p.State.Human = removeHumanForHead(p.State.Human, pr)
 }
 
 // planAnsweredHeads is PlanDispatch while review dispatch is off
