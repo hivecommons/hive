@@ -333,3 +333,47 @@ func TestGrantMissingEscalationMsgNamesTheStatusesPermission(t *testing.T) {
 		t.Fatalf("message %q lost the permission wording", GrantMissingEscalationMsg)
 	}
 }
+
+// A missing grant is a configuration state (#22303): every sweep still
+// counts the escalation, but the WARN is logged once per repository per run.
+func TestSweepLogsTheEscalationOncePerRun(t *testing.T) {
+	api := &contextSweepAPI{sweepAPI: newSweepAPI(), has: map[string]bool{}}
+	api.addPR("o/r", OpenPR{Number: 2, HeadSHA: sweepHead(2), Title: "✨ x"})
+	var logs bytes.Buffer
+	g := New(api, func(string) Mode { return ModeShadow }, slog.New(slog.NewTextHandler(&logs, nil)))
+	now := Cutoff.Add(time.Hour)
+	g.Now = func() time.Time { return now }
+	g.Grant = func(context.Context) (GrantInfo, error) { return grantNoneFixture, nil }
+	for i := range 3 {
+		if res := g.Sweep(context.Background(), api, []string{"o/r"}); res.Escalated != 1 {
+			t.Fatalf("sweep %d escalated = %d, want 1", i, res.Escalated)
+		}
+		// Past GrantTTL, so every sweep re-reads the (still missing) grant.
+		now = now.Add(GrantTTL)
+	}
+	if got := strings.Count(logs.String(), GrantMissingEscalationMsg); got != 1 {
+		t.Fatalf("escalation WARN logged %d times, want 1:\n%s", got, logs.String())
+	}
+	if got := strings.Count(logs.String(), "the gate is forced off"); got != 1 {
+		t.Fatalf("missing-grant WARN logged %d times, want 1:\n%s", got, logs.String())
+	}
+}
+
+// A grant that comes back and is lost again in the same run is a new missing
+// episode: its escalation is logged again, like RefreshGrant's WARN.
+func TestSweepLogsTheEscalationAgainAfterTheGrantReturns(t *testing.T) {
+	api := &contextSweepAPI{sweepAPI: newSweepAPI(), has: map[string]bool{}}
+	api.addPR("o/r", OpenPR{Number: 2, HeadSHA: sweepHead(2), Title: "✨ x"})
+	var logs bytes.Buffer
+	g := New(api, func(string) Mode { return ModeShadow }, slog.New(slog.NewTextHandler(&logs, nil)))
+	now := Cutoff.Add(time.Hour)
+	g.Now = func() time.Time { return now }
+	for _, grant := range []GrantInfo{grantNoneFixture, grantNoneFixture, grantWriteFixture, grantNoneFixture} {
+		g.Grant = func(context.Context) (GrantInfo, error) { return grant, nil }
+		g.Sweep(context.Background(), api, []string{"o/r"})
+		now = now.Add(GrantTTL)
+	}
+	if got := strings.Count(logs.String(), GrantMissingEscalationMsg); got != 2 {
+		t.Fatalf("escalation WARN logged %d times, want 2 (one per missing episode):\n%s", got, logs.String())
+	}
+}

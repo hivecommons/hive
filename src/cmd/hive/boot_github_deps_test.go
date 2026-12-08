@@ -109,6 +109,7 @@ func newBootAdvisoryFake() *bootAdvisoryFake {
 			f.classified++
 			return f.raise, f.diag, f.state
 		},
+		checkStatusesGrant: func(context.Context, *github.Client) {},
 	}
 	return f
 }

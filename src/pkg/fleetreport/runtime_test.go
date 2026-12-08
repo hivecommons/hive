@@ -406,6 +406,22 @@ func TestEvaluateGitHubCredentialsRejectedStaysLocal(t *testing.T) {
 	}
 }
 
+// A refused commit-status write is the App installation running without
+// Commit statuses write, which it is not granted by default (#22015). The
+// hive degrades around it, so the class is a config condition kept on the
+// spoke, never filed upstream (#22303).
+func TestEvaluateGitHubAppStatusesPermissionStaysLocal(t *testing.T) {
+	now := time.Date(2026, 12, 8, 13, 54, 0, 0, time.UTC)
+	statusEv := Evidence{Class: ClassGitHubAppStatusesPermission, Component: "github-client", Severity: "medium", Count: 9, Message: "could not set the prow/lgtm commit status: the GitHub App lacks the statuses: write permission", Attributable: true}
+	gateEv := Evidence{Class: ClassGitHubAppStatusesPermission, Component: "github-client", Severity: "medium", Count: 3, Message: "pr-gate: verify PR contents is missing on recent heads: the GitHub App lacks the statuses: write permission", Attributable: true}
+	panicEv := Evidence{Class: ClassPanicRecovered, Component: "dashboard", Severity: "high", Count: 1, Message: "panic in handler: nil deref", Attributable: true}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v6.102.1", HiveSlug: "example", ProjectOrg: "acme", Evidence: []Evidence{statusEv, gateEv, panicEv}, Now: now}
+	res := Evaluate(obs, State{}, false)
+	if len(res.Reports) != 1 || res.Reports[0].Class != ClassPanicRecovered {
+		t.Fatalf("reports = %#v, want only %s", res.Reports, ClassPanicRecovered)
+	}
+}
+
 func TestDefaultTrackerPackageHelpersAndEviction(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)

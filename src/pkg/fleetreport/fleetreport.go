@@ -467,12 +467,18 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 //   - github_credentials_rejected: GitHub answered 401 Bad credentials, so
 //     the token this spoke uses was revoked, expired or is wrong. Only the
 //     operator can replace it; the WARN stays in the spoke's logs (#20621).
+//   - github_app_statuses_permission_missing: the App is not granted Commit
+//     statuses write by default (#22015), so a refused prow/lgtm or PR gate
+//     status write is a configuration state of that installation. The hive
+//     degrades around it (the prow/lgtm binding is skipped and the lgtm label
+//     plus a PR comment stand in; the PR gate is forced off), says so once at
+//     boot and once per run, and nothing in the code is left to fix (#22303).
 //
 // A tracker a pre-fix release opened retires through the ordinary recovery
 // path, because the skipped evidence no longer marks its fingerprint active.
 func localOnlyCondition(ev Evidence) bool {
 	switch ev.Class {
-	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected:
+	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission:
 		return true
 	}
 	return false
