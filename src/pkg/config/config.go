@@ -1666,8 +1666,11 @@ func ValidateKickTemplateName(v string) error {
 // pinned model is returned so the caller can still name it, but the review
 // should be marked for a person instead of dispatched as independent.
 type ReviewModelSelection struct {
-	Backend       string
-	Model         string
+	Backend string
+	Model   string
+	// Effort is the chosen pool entry's reasoning effort; empty under a
+	// fallback, which runs the reviewer's own model as launched.
+	Effort        string
 	Fallback      bool
 	Skip          bool
 	RequiresHuman bool
@@ -1696,7 +1699,7 @@ func SelectReviewModel(r ReviewModelsConfig, authorModel, pinnedBackend, pinnedM
 		if r.ExcludeAuthorFamily && modelfamily.Family(candidate) == authorFamily {
 			continue
 		}
-		return ReviewModelSelection{Backend: strings.TrimSpace(entry.Backend), Model: strings.TrimSpace(entry.Model)}
+		return ReviewModelSelection{Backend: strings.TrimSpace(entry.Backend), Model: strings.TrimSpace(entry.Model), Effort: strings.TrimSpace(entry.Effort)}
 	}
 	switch r.EffectiveFallback() {
 	case ReviewModelsFallbackSkip:
@@ -3272,8 +3275,30 @@ type LabelsConfig struct {
 	// (hivecommons/hive#21461). Absent uses
 	// github.DefaultActionablePriorityOrder (priority/critical-urgent, then
 	// priority/important-soon); an explicit empty list turns the ordering
-	// off. It does not admit issues to tier 0 on its own.
+	// off. It does not admit issues to tier 0 on its own. Ignored (with a
+	// boot warning) when Priority is set (hivecommons/hive#22215).
 	PriorityOrder []string `yaml:"priority_order,omitempty"`
+	// Priority maps GitHub labels onto the normalised priority scale
+	// (urgent/high/medium/low/none) shared with the Jira and Projects work
+	// sources, and replaces both legacy surfaces: the mapped labels are the
+	// tier-0 membership, and inside tier 0 issues are ordered by mapped
+	// priority (urgent first, then config order), then oldest first
+	// (hivecommons/hive#22215). Absent keeps the legacy behaviour: the
+	// mapping is seeded from HIVE_ACTIONABLE_PRIORITY_LABELS (membership)
+	// and PriorityOrder (ranking). An explicit empty list turns the
+	// ranking off while membership keeps its legacy source, exactly as
+	// priority_order: [] does. Labels mapped to none stay in tier 0
+	// unranked. When this key and a legacy surface are both set the legacy
+	// one is ignored and a boot warning is logged.
+	Priority []LabelPriorityConfig `yaml:"priority,omitempty"`
+}
+
+// LabelPriorityConfig is one governor.labels.priority entry: a label and
+// the normalised priority (urgent/high/medium/low/none) an issue carrying
+// it resolves to (hivecommons/hive#22215).
+type LabelPriorityConfig struct {
+	Label    string `yaml:"label" json:"label"`
+	Priority string `yaml:"priority" json:"priority"`
 }
 
 // Default hive gate label names (hivecommons/hive#18468); they match
@@ -9546,6 +9571,12 @@ type ReviewConfig struct {
 	// (hivecommons/hive#8317), which scores a PR against the approved plan
 	// wave its Hive-Run / Hive-Plan trailers name.
 	PlanMatch PlanMatchConfig `yaml:"plan_match,omitempty" json:"plan_match,omitempty"`
+	// FinalReview is the opt-in final_review perspective
+	// (hivecommons/hive#21582): one pass, optionally on a stronger model at a
+	// higher effort, that runs only after every other perspective approved
+	// the head and whose approval merge eligibility then requires. See
+	// FinalReviewConfig.
+	FinalReview FinalReviewConfig `yaml:"final_review,omitempty" json:"final_review,omitzero"`
 	// Severity is the blocking line for review findings
 	// (hivecommons/hive#11088). See ReviewSeverityConfig.
 	Severity ReviewSeverityConfig `yaml:"severity,omitempty" json:"severity,omitempty"`
@@ -9589,6 +9620,59 @@ func (r ReviewConfig) EffectivePerspectives() (names []string, focus map[string]
 // that neither helps nor hurts its confidence score.
 type PlanMatchConfig struct {
 	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+}
+
+// FinalReviewConfig is review.final_review (hivecommons/hive#21582). Off by
+// default. When Enabled, the built-in final_review perspective joins the
+// hive's review perspective set with two differences from any other one:
+//
+//   - the swarm does not dispatch it until every other perspective has
+//     approved the current head (and body), so it runs at most once per
+//     head, only on a head that is otherwise approved, and never on a
+//     schedule of its own; and
+//   - the aggregate is approve only once final_review has approved too, so
+//     with review.require_approval merge eligibility waits on it.
+//
+// A final_review verdict that requests changes goes to the fixer like any
+// other; the fixed head is reviewed by the regular perspectives first, and
+// final_review runs again only once they approve it.
+//
+// Backend/Model/Effort pin the model the final pass runs with, the same way
+// a review.perspective_models entry does (and they take precedence over a
+// perspective_models entry for final_review). Model empty runs it on the
+// reviewer's own pool or model. The focus text is the built-in one unless
+// review.perspective_prompts.final_review overrides it.
+type FinalReviewConfig struct {
+	Enabled bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Backend string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Model   string `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort  string `yaml:"effort,omitempty" json:"effort,omitempty"`
+}
+
+// FinalReviewPerspective is the perspective name review.final_review adds.
+// pkg/review defines the same constant (PerspectiveFinalReview); pkg/config
+// cannot import it.
+const FinalReviewPerspective = "final_review"
+
+// EffectivePerspectiveModels is review.perspective_models with the
+// review.final_review pin applied: when final review is on and names a
+// model, its entry replaces any perspective_models entry for final_review.
+// The result is a copy; the configured map is never modified.
+func (r ReviewConfig) EffectivePerspectiveModels() map[string]ReviewModelPoolEntry {
+	f := r.FinalReview
+	if !f.Enabled || strings.TrimSpace(f.Model) == "" {
+		return r.PerspectiveModels
+	}
+	out := make(map[string]ReviewModelPoolEntry, len(r.PerspectiveModels)+1)
+	for k, v := range r.PerspectiveModels {
+		out[k] = v
+	}
+	out[FinalReviewPerspective] = ReviewModelPoolEntry{
+		Backend: strings.TrimSpace(f.Backend),
+		Model:   strings.TrimSpace(f.Model),
+		Effort:  strings.TrimSpace(f.Effort),
+	}
+	return out
 }
 
 // ContributorPRsConfig is the owner-only gate for lane-authored contributor

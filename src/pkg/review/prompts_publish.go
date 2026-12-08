@@ -180,7 +180,7 @@ func writeAuthorModelLine(b *strings.Builder, pr PullRequest) {
 // writeIndependentReviewSection adds the shared independent-review
 // instruction when the planner chose a model for this kick.
 func writeIndependentReviewSection(b *strings.Builder, opts PromptOptions) {
-	if section := PerspectiveIndependentReviewSection(opts.ReviewBackend, opts.ReviewModel); section != "" {
+	if section := PerspectiveIndependentReviewSection(opts.ReviewBackend, opts.ReviewModel, opts.ReviewEffort); section != "" {
 		b.WriteString(section)
 		b.WriteString("\n\n")
 	}

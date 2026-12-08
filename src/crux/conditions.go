@@ -54,6 +54,12 @@ const (
 	ClassAgentStall       = "agent_stall"
 	ClassAgentCrashLoop   = "agent_crash_loop"
 	ClassCIPollNudge      = "ci_poll_nudge"
+	// ClassSandboxJobNeverStarted: a Job-runtime kick's pod was placed on a
+	// node but its sandbox or containers never started within the start grace
+	// (a hung container-runtime sandbox or volume mount, hivecommons/hive#22253).
+	// It is keyed per (agent, node, pod-start detail) so a bad node or storage
+	// backend is reported rather than showing up as an ordinary kick timeout.
+	ClassSandboxJobNeverStarted = "sandbox_job_never_started"
 	// ClassRuntimeUnavailable is raised by the HOST, not the runtime: a
 	// sidecar host whose runtime API stopped answering (hivecommons/hive#14138
 	// stage 4). The runtime cannot report its own absence.

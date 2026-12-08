@@ -1692,6 +1692,7 @@
       if (issue && issue.title) parts.push(issue.title);
       if (issue && issue.author) parts.push('@' + issue.author);
       parts.push('band: ' + issueBandLabel(info.band));
+      if (info.label_priority) parts.push('priority: ' + info.label_priority);
       if (labels) parts.push('labels: ' + labels);
       if (assignees) parts.push('assignees: ' + assignees);
       if (issue && issue.created_at) parts.push('created: ' + issue.created_at);

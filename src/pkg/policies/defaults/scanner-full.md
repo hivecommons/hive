@@ -162,6 +162,13 @@ bd create --title "<specific finding title>" \
   --type advisory --priority <0-3> --actor scanner --external-ref "gh-<NUMBER>"
 ```
 
+**DETERMINISTIC PRIORITY FROM ISSUE LABELS**: when the issue's line in the
+work list carries a resolved priority marker (for example
+`[human, priority/critical-urgent, urgent]`), you MUST pass the mapped
+number, never your own choice: urgent=0, high=1, medium=2, low=3. Choose a
+number from the severity rubric only for issues whose line shows no
+resolved priority.
+
 ## Work List
 
 ACTIONABLE ISSUES:

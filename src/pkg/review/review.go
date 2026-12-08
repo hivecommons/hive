@@ -33,6 +33,12 @@ const (
 	// because it needs the run trailers (#8310) and a plan to compare against,
 	// and a hive without either would pay a perspective for nothing.
 	PerspectivePlanMatch Perspective = "plan_match"
+	// PerspectiveFinalReview is the opt-in last pass before merge
+	// (review.final_review, hivecommons/hive#21582). Built in but NOT in
+	// DefaultPerspectives. The swarm holds it back until every other
+	// perspective has approved the head (holdFinalReview), and an aggregate
+	// is approve only once it has approved too (finalReviewSatisfied).
+	PerspectiveFinalReview Perspective = "final_review"
 )
 
 var DefaultPerspectives = []Perspective{
@@ -705,7 +711,8 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		return agg
 	}
 	if len(seenVerdicts) == 1 && seenVerdicts[VerdictApprove] {
-		if hasAllRequiredPerspectives(agg.Perspectives, opts.MaxPerspectivesPerPR, opts.Perspectives.Len()) {
+		if hasAllRequiredPerspectives(agg.Perspectives, opts.MaxPerspectivesPerPR, opts.Perspectives.Len()) &&
+			finalReviewSatisfied(agg.Perspectives, opts.Perspectives) {
 			agg.Verdict = VerdictApprove
 			agg.MergeEligible = true
 			return agg
@@ -1782,6 +1789,18 @@ func hasAllRequiredPerspectives(got map[Perspective]Verdict, maxPerPR, configure
 		}
 	}
 	return true
+}
+
+// finalReviewSatisfied reports whether a head that would otherwise be
+// approved has also passed the final review its set requires. A set without
+// final_review is always satisfied. The count check alone is not enough: a
+// stray report for another perspective must never stand in for the final
+// pass, which is the gate this check exists to make fail closed.
+func finalReviewSatisfied(got map[Perspective]Verdict, set PerspectiveSet) bool {
+	if !set.Known(PerspectiveFinalReview) {
+		return true
+	}
+	return got[PerspectiveFinalReview] == VerdictApprove
 }
 
 // requiredPerspectiveCount is how many perspectives a head must hear from

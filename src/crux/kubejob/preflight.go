@@ -127,6 +127,14 @@ func (o Options) scheduleTimeout() time.Duration {
 	return DefaultScheduleTimeout
 }
 
+// startGrace is Options.StartGrace with the default applied.
+func (o Options) startGrace() time.Duration {
+	if o.StartGrace > 0 {
+		return o.StartGrace
+	}
+	return DefaultStartGrace
+}
+
 // validatePreflight reports the preflight and schedule-timeout settings that
 // could not run.
 func (o Options) validatePreflight() error {
@@ -141,7 +149,7 @@ func (o Options) validatePreflight() error {
 	for _, f := range []struct {
 		name string
 		d    time.Duration
-	}{{"preflight timeout", o.PreflightTimeout}, {"preflight total timeout", o.PreflightTotalTimeout}, {"preflight retry delay", o.PreflightRetryDelay}, {"schedule timeout", o.ScheduleTimeout}} {
+	}{{"preflight timeout", o.PreflightTimeout}, {"preflight total timeout", o.PreflightTotalTimeout}, {"preflight retry delay", o.PreflightRetryDelay}, {"schedule timeout", o.ScheduleTimeout}, {"start grace", o.StartGrace}} {
 		if f.d < 0 {
 			return errors.New("kubejob: " + f.name + " must not be negative")
 		}
@@ -216,6 +224,13 @@ const (
 	// EventNodeRetry: a preflight failed on Node and the Job is being
 	// re-created on another; Detail is the preflight's failure line.
 	EventNodeRetry = "node_retry"
+	// EventWaitingForStart: the pod is placed on Node but its sandbox has not
+	// started; Detail is the pod phase, PodReadyToStartContainers and the last
+	// waiting reason (hivecommons/hive#22253).
+	EventWaitingForStart = "waiting_for_start"
+	// EventStarted: the placed pod's sandbox started, so a waiting-for-start
+	// state can be cleared.
+	EventStarted = "started"
 )
 
 // Event is one thing worth surfacing while a Job runs.
