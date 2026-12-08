@@ -2400,6 +2400,59 @@ func TestContributorTrustedChangeRequestAnswersRequiresHuman(t *testing.T) {
 	}
 }
 
+// TestContributorTrustedChangeRequestAnswersEveryReader pins
+// hivecommons/hive#22404: a fork PR whose head carries a requires_human
+// verdict and a later trusted CHANGES_REQUESTED review. The lane noted the
+// request on the stage (072) but never wrote it to the durable store, so
+// the dashboard card (answeredChangeRequest, which reads the store) still
+// said "Hive's review needs a human decision", and a later pass whose lane
+// stopped at the workflow-path fence without reading reviews derived 085.
+func TestContributorTrustedChangeRequestAnswersEveryReader(t *testing.T) {
+	fx := validContributorFixture()
+	fx.headRepo = "contributor/widget"
+	fx.reviews = []map[string]any{humanReview(6204532736, "clubanderson", "CHANGES_REQUESTED", "sha7", "drop the workflow change")}
+	api := newContributorLaneAPI(t, &fx)
+	defer api.Close()
+	policy := defaultContributorLanePolicy()
+	clock := &contributorLaneClock{at: time.Date(2026, 10, 28, 3, 0, 0, 0, time.UTC)}
+	store := hreview.NewHumanChangeRequests("")
+	requiresHuman := ContributorLaneVerdict{Configured: true, Verdict: "requires_human"}
+	engine := newContributorLaneEngine(api.URL, policy, clock, Options{
+		HumanChangeRequests:    store,
+		ContributorLaneVerdict: func(string, int, string) ContributorLaneVerdict { return requiresHuman },
+	})
+	engine.SetMergerAuthorizer(func(login string) bool { return login == "clubanderson" })
+	engine.stageTracker = NewStageTracker()
+	engine.stageLabelPolicy = func() StageLabelPolicy { return StageLabelPolicy{Enabled: true} }
+
+	_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
+	if err != nil || reason != contributorLaneReasonChangesRequested || fx.merges != 0 {
+		t.Fatalf("reason=%s err=%v merges=%d", reason, err, fx.merges)
+	}
+	// The card's read: the person's instruction recorded on the head, at
+	// the review's submission time (after the verdict hold began).
+	req, ok := hreview.DecisionAnswerFor(store, "acme/widget", 7, "sha7")
+	if !ok || req.IsApproval() || req.Actor != "clubanderson" || req.Source != hreview.HumanChangeRequestSourceReview || req.SourceID != 6204532736 {
+		t.Fatalf("store answer = %+v, %v; want clubanderson's review recorded on sha7", req, ok)
+	}
+	if want := time.Date(2026, 10, 9, 17, 29, 0, 0, time.UTC); !req.RecordedAt.Equal(want) {
+		t.Fatalf("recorded at %v, want the review's submission %v", req.RecordedAt, want)
+	}
+
+	// A second stage pass after the drain cleared the tracker: the lane
+	// stopped at the workflow-path fence and noted no requester. The
+	// recorded request still answers the park.
+	list := []stageObservation{{
+		AuthorKind: authorkind.Clanker, Owner: "acme", Repo: "widget", Number: 7,
+		Lane: stageLaneContributor, HeadSHA: "sha7", Reason: contributorLaneReasonWorkflowPath,
+		Detail: stageDetail{Verdict: requiresHuman, VerdictKnown: true},
+	}}
+	engine.foldRecordedDecision(context.Background(), list)
+	if v := classifyStage(list[0]); v.Stage != stagelabels.ReturnedToContributor {
+		t.Fatalf("workflow-path pass stage = %+v, want returned to contributor (not 085)", v)
+	}
+}
+
 // TestTrySweepContributorLaneSentinelYieldsToHumanChangesRequested: the
 // sentinel alert parks a contributor PR for a human; a trusted human's
 // CHANGES_REQUESTED review on the current head is that human. The lane

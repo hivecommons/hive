@@ -1588,8 +1588,12 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 	c.noteStageVerdict(owner, repo, number, verdict)
 	// A trusted head-scoped change request answers the swarm's question
 	// even when admission or a requires_human verdict would return early.
+	// It is recorded in the durable store as well as noted on the stage, so
+	// the dashboard card and a later pass that reads no reviews (the
+	// workflow-path fence) see the same answer (hivecommons/hive#22404).
 	if rv, ok := c.latestTrustedHumanChangesRequested(ctx, owner, repo, number, headSHA); ok {
 		c.noteStageHumanChangeRequest(owner, repo, number, headSHA, hgithub.SafeGetLogin(rv.GetUser()))
+		c.recordHumanChangesRequestedReview(owner, repo, number, headSHA, rv, "")
 		return eval, contributorLaneReasonChangesRequested, nil
 	}
 	if claim.Reason != "" {
