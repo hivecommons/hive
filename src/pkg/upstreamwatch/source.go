@@ -57,6 +57,33 @@ type Item struct {
 	// presence check compares against the fork; always empty for releases,
 	// whose tag (from Ref) names their commit.
 	MergeCommitSHA string
+	// Commits lists, for a release, the upstream commits between the
+	// previous release and this one that the fork still needs: commits whose
+	// upstream pull request came from the watching fork are left out
+	// (hivecommons/hive#22490). Nil when the commit list could not be read
+	// (no previous release, or the lookup failed); always nil for PRs.
+	Commits []ReleaseCommit
+	// ForkOriginCommits counts the release commits left out of Commits
+	// because the fork itself opened their upstream pull request.
+	ForkOriginCommits int
+	// CommitsTruncated reports that the release had more commits than the
+	// watch reads, so Commits covers only the first ones.
+	CommitsTruncated bool
+}
+
+// ReleaseCommit is one upstream commit listed under a release item.
+type ReleaseCommit struct {
+	// SHA is the full upstream commit SHA.
+	SHA string
+	// Subject is the first line of the commit message.
+	Subject string
+}
+
+// AllForkOrigin reports whether every commit in a release came from the
+// watching fork's own upstream pull requests, so the fork already has the
+// whole release and nothing is left to port.
+func (it Item) AllForkOrigin() bool {
+	return it.Kind == KindRelease && it.ForkOriginCommits > 0 && len(it.Commits) == 0 && !it.CommitsTruncated
 }
 
 // Source is the read-only view of a configured upstream the watch needs.

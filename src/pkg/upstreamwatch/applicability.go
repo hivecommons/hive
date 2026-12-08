@@ -93,6 +93,10 @@ func Judge(ctx context.Context, fc ForkContents, item Item) (Judgement, error) {
 		Class:      Classify(item),
 		Difficulty: EstimateDifficulty(item),
 	}
+	if item.AllForkOrigin() {
+		j.Reason = fmt.Sprintf("every commit in the release (%d) came from this fork's own upstream pull requests", item.ForkOriginCommits)
+		return j, nil
+	}
 	ok, present, err := Applicable(ctx, fc, item)
 	if err != nil {
 		return Judgement{}, err

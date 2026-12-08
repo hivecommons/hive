@@ -1,0 +1,1 @@
+- The upstream watch now lists a release's commits in its fork issue and leaves out the ones that reached the upstream through the watching fork's own pull requests, saying how many it dropped; a release made only of such commits is skipped instead of filed, so a fork is no longer asked to port its own upstream fixes back (#22490).
