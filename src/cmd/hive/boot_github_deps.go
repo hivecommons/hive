@@ -29,6 +29,10 @@ type bootAdvisoryDeps struct {
 	ensureAdvisoryIssue  func(ctx context.Context, c *github.Client, repo string) (int, error)
 	classifyAppFailure   func(ctx context.Context, appAuth *github.AppAuth, expectedOwner string, logger *slog.Logger) (bool, string, github.AppAuthState)
 	classifyRepoCoverage func(ctx context.Context, appAuth *github.AppAuth, org string, repos []string, logger *slog.Logger) (bool, string, github.AppAuthState)
+	// checkStatusesGrant reads the installation's Commit statuses grant and,
+	// without write, logs the config warning naming the degraded status
+	// paths (hivecommons/hive#22303).
+	checkStatusesGrant func(ctx context.Context, c *github.Client)
 }
 
 func defaultBootAdvisoryDeps() bootAdvisoryDeps {
@@ -38,5 +42,8 @@ func defaultBootAdvisoryDeps() bootAdvisoryDeps {
 		},
 		classifyAppFailure:   classifyGitHubAppFailure,
 		classifyRepoCoverage: classifyGitHubAppRepoCoverage,
+		checkStatusesGrant: func(ctx context.Context, c *github.Client) {
+			c.CheckStatusesGrant(ctx)
+		},
 	}
 }

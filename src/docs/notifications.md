@@ -537,7 +537,6 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).PostIssueAttention` | `attention` | the one explicit announcement of a newly required action (`attention_pilot`) |
 | `github.(*Client).NudgeTrackingIssueClosingRefs` | `attention` |  |
 | `github.(*Client).appendFoldedFinding` | `attention` |  |
-| `github.(*Client).bindProwLgtm` | `attention` |  |
 | `github.(*Client).commentOnHumanFiledTwin` | `attention` |  |
 | `github.(*Client).createIssue` | `attention` |  |
 | `github.(*Client).handleOneIssueRequestFrom` | `attention` |  |
@@ -548,6 +547,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).remindAttention` | `attention` | attention-pilot reminder: at most one per unresolved episode per `reminder_interval`; write-back gate consulted first |
 | `github.(*Client).resolveDuplicateFixGroup` | `attention` |  |
 | `github.(*Client).upsertScannerNote` | `attention` | one scanner note per PR; a new comment only for the first note or when the author must act on a new head (#18451) |
+| `github.(*Client).warnProwLgtmUnbound` | `attention` | once per PR when the `prow/lgtm` status cannot be set (statuses write missing or failed) |
 | `github.attentionDelivery.Post` | `attention` | condition-episode page; live write-back policy rechecked before the write |
 | `main.(*forgeRequestRelay).handleIssue` | `attention` | an agent's comment request on a forge-only hive (#19670) |
 | `main.(*forgeRequestRelay).askReporterOnce` | `attention` | the reporter-confirmation request a refused close leaves on a human-filed bug (#22074) |

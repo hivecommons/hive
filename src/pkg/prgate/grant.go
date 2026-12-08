@@ -106,11 +106,19 @@ func (g *Gate) RefreshGrant(ctx context.Context) {
 	g.grant.err = ""
 	was := g.grant.info.Missing()
 	g.grant.info = info
+	// The grant is read every GrantTTL; a missing grant is a configuration
+	// state, so it is logged when it is first seen, not on every read
+	// (hivecommons/hive#22303).
 	switch {
 	case info.Missing():
-		g.Log.Warn("pr-gate: the installation has no Commit statuses write grant, the gate is forced off",
-			"installation", info.Installation, "granted", grantLabel(info.Level), "hint", MissingGrantHint)
+		if !was {
+			g.Log.Warn("pr-gate: the installation has no Commit statuses write grant, the gate is forced off",
+				"installation", info.Installation, "granted", grantLabel(info.Level), "hint", MissingGrantHint)
+		}
 	case was:
+		// A grant that comes back ends the missing episode: a later loss in
+		// the same run escalates (and logs) again.
+		g.escalated = nil
 		g.Log.Info("pr-gate: the installation now has the Commit statuses write grant", "installation", info.Installation)
 	}
 }

@@ -201,6 +201,10 @@ type Gate struct {
 	prLocks  map[string]*prLock
 	inflight int
 	grant    grantState
+	// escalated holds the repositories whose missing-grant escalation was
+	// already logged while the grant has been missing (lower-case); later
+	// sweeps stay quiet until RefreshGrant sees the grant come back.
+	escalated map[string]bool
 }
 
 type prLock struct {
