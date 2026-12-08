@@ -210,23 +210,26 @@ func splitToolResult(body string, budget int) (headN, tailStart int) {
 }
 
 // fitToolResultPrefix is the last-resort truncation: the largest run of body
-// that fits, then the suffix.
+// that fits, then the suffix. n shrinks by at least one byte each pass (by the
+// measured overshoot when it is larger), so this always terminates.
 func fitToolResultPrefix(body, suffix string, maxBytes int) (string, bool) {
-	lo, hi := 0, len(body)
-	best := 0
-	for lo <= hi {
-		mid := (lo + hi) / 2
-		for mid > 0 && mid < len(body) && !utf8.RuneStart(body[mid]) {
-			mid--
+	n := maxBytes - serializedLen(suffix)
+	if n > len(body) {
+		n = len(body)
+	}
+	for n > 0 {
+		for n > 0 && n < len(body) && !utf8.RuneStart(body[n]) {
+			n--
 		}
-		if serializedLen(body[:mid]+suffix) <= maxBytes {
-			best = mid
-			lo = mid + 1
+		if got := serializedLen(body[:n] + suffix); got <= maxBytes {
+			return body[:n] + suffix, true
+		} else if step := got - maxBytes; step > 0 {
+			n -= step
 		} else {
-			hi = mid - 1
+			n--
 		}
 	}
-	return body[:best] + suffix, true
+	return suffix, true
 }
 
 // serializedLen is the byte length of s as a JSON string value. That is the
