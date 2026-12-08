@@ -22,23 +22,57 @@
 # container's copy of the Claude login: the claudeAiOauth block WITHOUT
 # refreshToken and refreshTokenExpiresAt, and nothing else from the file.
 #
-# The write is atomic: a temporary file in the staged file's directory, mode
-# 0600, renamed over the target. The staged directory is the bind-mount
-# source, so the rename is visible inside the running container, and Claude
-# Code never reads a half-written file. Fails closed: without jq, or for a file
-# that is not a login with an access token, the target is left as it was (not
-# replaced by a copy that still carries the refresh token) and 1 is returned.
+# The write is atomic: a temporary file, mode 0600, renamed over the target.
+# The staged directory is the bind-mount source, so the rename is visible
+# inside the running container, and Claude Code never reads a half-written
+# file. The temporary file is made one level up, in the stage root (see
+# claude_restage_scratch_dir), never in the container-writable staged
+# directory. Fails closed: without jq, without a private stage root, or for a
+# file that is not a login with an access token, the target is left as it was
+# (not replaced by a copy that still carries the refresh token) and 1 is
+# returned.
 claude_refreshless_login() {
-  local src="$1" dst="$2" tmp
+  local src="$1" dst="$2" scratch tmp
   command -v jq >/dev/null 2>&1 || return 1
   [ -f "$src" ] || return 1
-  tmp="$(umask 077; mktemp "${dst}.restage.XXXXXX" 2>/dev/null)" || return 1
+  # The staged dir is writable from inside the container: never write
+  # through a symlink or into a directory planted at the target (#22412).
+  if [ -L "$dst" ] || [ -d "$dst" ]; then return 1; fi
+  scratch="$(claude_restage_scratch_dir "$dst")" || return 1
+  tmp="$(umask 077; mktemp "${scratch}/.claude-restage.XXXXXX" 2>/dev/null)" || return 1
   if ( umask 077; jq -ce '.claudeAiOauth as $o | select(($o | type) == "object" and (($o.accessToken // "") | type) == "string" and ($o.accessToken // "") != "") | {claudeAiOauth: ($o | del(.refreshToken, .refreshTokenExpiresAt))}' "$src" > "$tmp" 2>/dev/null ) \
-     && chmod 600 "$tmp" 2>/dev/null && mv -f "$tmp" "$dst" 2>/dev/null; then
+     && chmod 600 "$tmp" 2>/dev/null && claude_restage_rename "$tmp" "$dst"; then
     return 0
   fi
   rm -f "$tmp"
   return 1
+}
+
+# claude_restage_scratch_dir <staged-credentials> : print the directory that
+# holds the temporary file: the physical parent of the staged directory. For
+# the launcher that is its stage root, created 0700 and never mounted, so the
+# container has no path to it. A temporary file inside the container-writable
+# staged directory could be swapped for a symlink between mktemp and the
+# write, which would then truncate and overwrite any host file the symlink
+# names (#22436). The stage root is on the staged file's filesystem, so the
+# rename is still a single rename(2). Fails (1) unless that directory exists,
+# is owned by the current user and is neither group- nor world-writable.
+claude_restage_scratch_dir() {
+  local staged_dir root loose
+  staged_dir="$(cd -P "$(dirname "$1")" 2>/dev/null && pwd)" || return 1
+  root="$(dirname "$staged_dir")"
+  [ "$root" != "$staged_dir" ] && [ -d "$root" ] && [ -O "$root" ] || return 1
+  loose="$(find "$root" -prune \( -perm -0020 -o -perm -0002 \) -print 2>/dev/null)" || return 1
+  [ -z "$loose" ] || return 1
+  printf '%s\n' "$root"
+}
+
+# claude_restage_rename <tmp> <dst> : rename <tmp> over <dst> without
+# following a symlink to a directory at <dst>, which plain `mv -f` would move
+# <tmp> into. This closes the window between the check above and the rename.
+# GNU mv takes -T, BSD/macOS mv takes -h; with neither, the write fails closed.
+claude_restage_rename() {
+  mv -fT "$1" "$2" 2>/dev/null || mv -fh "$1" "$2" 2>/dev/null
 }
 
 # claude_restage_state <host-credentials> <staged-credentials> [now-ms] :

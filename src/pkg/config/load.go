@@ -523,12 +523,15 @@ func (c *Config) applyConfigEnv(path string) error {
 			c.Dashboard.Port = port
 		}
 	}
+	// Trim like readDashboardAuthTokenFile: a token with a trailing newline
+	// (a Secret built from `echo token | base64`, a heredoc) is an invalid
+	// HTTP header value, so every X-Hive-Internal request fails (#22450).
 	if v, ok := env["DASHBOARD_AUTH_TOKEN"]; ok {
-		c.Dashboard.AuthToken = v
+		c.Dashboard.AuthToken = strings.TrimSpace(v)
 	}
 	if c.Dashboard.AuthToken == "" {
 		if v, ok := env["HIVE_DASHBOARD_TOKEN"]; ok {
-			c.Dashboard.AuthToken = v
+			c.Dashboard.AuthToken = strings.TrimSpace(v)
 		}
 	}
 	if c.Dashboard.AuthToken == "" {
@@ -556,15 +559,16 @@ func (c *Config) applyBootstrapEnv() {
 	// K8s deployments pass the auth token as an OS env var from a Secret.
 	// applyConfigEnv only reads file-based config.env, so without this
 	// the token is silently ignored and the dashboard is unauthenticated.
+	// Every source is trimmed like the token file: a Secret value or a
+	// hive.yaml block scalar often ends in a newline, which net/http rejects
+	// as an X-Hive-Internal header value, so the chat service's dashboard
+	// SSE stream and commands failed on every attempt (#22450).
+	c.Dashboard.AuthToken = strings.TrimSpace(c.Dashboard.AuthToken)
 	if c.Dashboard.AuthToken == "" {
-		if v := os.Getenv("DASHBOARD_AUTH_TOKEN"); v != "" {
-			c.Dashboard.AuthToken = v
-		}
+		c.Dashboard.AuthToken = strings.TrimSpace(os.Getenv("DASHBOARD_AUTH_TOKEN"))
 	}
 	if c.Dashboard.AuthToken == "" {
-		if v := os.Getenv("HIVE_DASHBOARD_TOKEN"); v != "" {
-			c.Dashboard.AuthToken = v
-		}
+		c.Dashboard.AuthToken = strings.TrimSpace(os.Getenv("HIVE_DASHBOARD_TOKEN"))
 	}
 	if c.Dashboard.AuthToken == "" {
 		c.Dashboard.AuthToken = readDashboardAuthTokenFile()

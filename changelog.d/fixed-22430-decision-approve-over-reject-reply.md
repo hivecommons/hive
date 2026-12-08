@@ -1,1 +1,0 @@
-- `/hive decision approve` on a hive PR whose head the review swarm rejected (or asked changes of) is still recorded, but the reply now says that verdict keeps the PR in fixing and how to move it, instead of promising the merge path while the PR sits at 070 (#22430).

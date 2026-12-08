@@ -25,6 +25,7 @@ func TestFromConfigDefaults(t *testing.T) {
 		"log":         {s.LogRetention, Days(DefaultLogRetentionDays)},
 		"transcript":  {s.TranscriptRetention, Days(DefaultTranscriptRetentionDays)},
 		"orphan":      {s.OrphanAgentRetention, Days(DefaultOrphanAgentRetentionDays)},
+		"agent deps":  {s.AgentNodeModulesRetention, DefaultAgentNodeModulesRetentionHours * time.Hour},
 		"guard check": {s.SizeGuardCheckInterval, DefaultSizeGuardCheckInterval},
 		"cooldown":    {s.SizeGuardCooldown, DefaultSizeGuardCooldown},
 	}
@@ -104,6 +105,22 @@ func TestFromConfigOverridesAndEnv(t *testing.T) {
 	env[EnvEnabled] = "false"
 	if FromConfig(d, "/data", func(k string) string { return env[k] }).Enabled {
 		t.Fatal("env disable ignored")
+	}
+}
+
+func TestFromConfigAgentNodeModulesRetention(t *testing.T) {
+	d := config.DataConfig{Janitor: &config.DataJanitorConfig{AgentNodeModulesRetentionH: intp(6)}}
+	if got := FromConfig(d, "/data", nil).AgentNodeModulesRetention; got != 6*time.Hour {
+		t.Fatalf("agent_node_modules_retention_h = %v, want 6h", got)
+	}
+	// An explicit 0 is a disable, not "use the default".
+	d = config.DataConfig{Janitor: &config.DataJanitorConfig{AgentNodeModulesRetentionH: intp(0)}}
+	if got := FromConfig(d, "/data", nil).AgentNodeModulesRetention; got != 0 {
+		t.Fatalf("explicit 0 = %v, want the rule disabled", got)
+	}
+	// Absent means the default.
+	if got := FromConfig(config.DataConfig{}, "/data", nil).AgentNodeModulesRetention; got != DefaultAgentNodeModulesRetentionHours*time.Hour {
+		t.Fatalf("absent key = %v, want the default", got)
 	}
 }
 

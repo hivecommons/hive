@@ -11,6 +11,34 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.108.1)
+
+### Changed
+
+- Dashboard: agent-list health indicators update responsively to observed activity ([#22386](https://github.com/hivecommons/hive/issues/22386)). Agent-list indicators in the left menu now flip healthy immediately when the hub observes an agent action (comment, label, claim, close, review request, PR edit, issue create, or push), rather than waiting for the next periodic status cycle. The activity monitor's event stream drives this via a new debounced `BroadcastAgentStatusNow` SSE broadcast (200 ms debounce). Faster red on error events is also supported. Quiet-but-healthy lanes within their normal cadence remain green; the list does not flicker on sub-second event bursts.
+
+### Fixed
+
+- A hive whose GitHub App has no Commit statuses write now degrades instead of erroring ([#22303](https://github.com/hivecommons/hive/issues/22303)). It logs once at boot that the `prow/lgtm` commit status and the PR gate statuses are skipped; when the boot grant read cannot tell, it logs the first `prow/lgtm` 403 once per run instead. After a 403 it skips that repository's status write for an hour while the `lgtm` label and a once-per-PR comment stand in. The PR gate's missing-grant warnings are logged once each time the grant goes missing instead of on every sweep. `github_app_statuses_permission_missing` is no longer filed upstream as a fleet defect.
+- A maintainer's forge claim (assigning the issue, a `/claim` comment, or applying `hive/claimed-by-human` by hand) is now recorded in the claim ledger under the person who holds it (the assignee, the commenter or the labeler) as soon as the claim gate detects it, so the tracker row and activity monitor name the holder instead of a bare "claimed" ([#22377](https://github.com/hivecommons/hive/issues/22377)).
+- `just contribute-hive claude` no longer follows a symlink or writes into a directory that the container plants at its staged `.credentials.json` when it re-stages the host's Claude login. The re-stage is skipped and reported as `could not re-stage`, and the rename never follows a link at the target. The temporary file for the write is created in the launcher's private staging directory, not in the container-writable `~/.claude`, so the container cannot swap it for a symlink to a host file ([#22436](https://github.com/hivecommons/hive/issues/22436)).
+- Parked issues also answer `/hive decision` close instructions written as `Close, superseded by #N`, `Close this; ...`, `close: duplicate of #N` or `Close` followed by a reason on the next line with the explicit-action refusal, instead of recording an approval that leaves the issue open ([#22438](https://github.com/hivecommons/hive/issues/22438)).
+- An automerge or forge-sweep issue comment left `Unknown` by an ambiguous GitHub response is no longer refused forever and reported as `effect_ledger_op_stuck` after 30 minutes: like issue creates, it now expires after 1h so the next attempt can post. It is reported only if that expiry fails ([#22440](https://github.com/hivecommons/hive/issues/22440)).
+
+## 2026-12-08 (v6.108.0)
+
+### Added
+
+- Hosted `pi` agents on a `kiro-api-key/*` model now get `KIRO_API_KEY` from a mounted secret file, so the `pi` wrapper script is no longer needed. The default file is `/secrets/kiro_api_key`, and `HIVE_KIRO_API_KEY_FILE` can point to another file under `/secrets` or `/data/secrets`. Hive reads the file at launch only for those agents. The key goes to that agent's tmux session as a secret, so it never appears in argv, logs, `hive.yaml`, the container-wide environment, or any other agent. If the file is missing or empty, the agent does not launch, and its pane names the path to fix ([#22037](https://github.com/hivecommons/hive/issues/22037)).
+- Correlated issues now hold for their work bundle before any individual implementation starts: a `hive-open-issue claim` on a child whose same-file bundle is formable lands on the family root and returns the bundle (`redirected_from`, `bundle_children`, `bundle_note`), while a claim whose root or siblings are already claimed or parked proceeds on the single issue; correlated children of a root another holder has claimed, or that has an open bundle PR, are held for that bundle - refused at claim time, withheld from every other lane's kick and from the contributor relay - and work packages are listed ahead of single issues, behind only human-filed priority-labelled issues ([#22416](https://github.com/hivecommons/hive/issues/22416)).
+- `just contribute-hive claude` now re-stages the host's Claude login into the running contributor container when the host holds a newer access token, still without the refresh token, so a task that runs past the staged token's expiry continues without a login wall. Each re-stage is logged without token material, and the launcher warns ahead of expiry when the host has not refreshed its login. `HIVE_CLAUDE_RESTAGE_SECONDS` sets the check interval (default 60, `0` turns it off) (#22412)
+
+### Fixed
+
+- `hive-open-issue`: an explicitly set `project.agent_issue_decision_policy: resolve` now lifts a needs-decision park that came only from the "What I need from you" wording (no `--needs-decision`, no risk category); explicit `--needs-decision`, `escalate` and an unset policy park as before ([#22304](https://github.com/hivecommons/hive/issues/22304)).
+- Opt-in sparse checkout (`sparse_checkout_ignore_paths`) now leaves out the same paths every other lane treats as out of scope — the operator's `ignore_paths` plus the repo's committed `.hiveignore` — so a repo with only a `.hiveignore` is no longer checked out in full, and review kicks always get the full tree so a PR's changed files under ignored paths are on disk for the reviewer (#22388).
+- `/hive decision approve` on a hive PR whose head the review swarm rejected (or asked changes of) is still recorded, but the reply now says that verdict keeps the PR in fixing and how to move it, instead of promising the merge path while the PR sits at 070 (#22430).
+
 ## 2026-12-08 (v6.107.0)
 
 ### Added

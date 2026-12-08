@@ -3030,7 +3030,7 @@
     .gov-pr-models-sample-group { display:inline-flex; gap:var(--sp-1); }
     .gov-pr-models-sample-custom { width:6em; }
     .gov-pr-models-empty { color:var(--muted); font-size:var(--fs-sm); padding:var(--sp-4) var(--sp-0); }
-    .gov-pr-model-row { display:grid; grid-template-columns:minmax(120px, 1.2fr) minmax(140px, 2fr) minmax(240px, 2fr) 92px; gap:10px; align-items:center; margin:7px 0; font-size:0.78rem; }
+    .gov-pr-model-row { display:grid; grid-template-columns:minmax(120px, 1.2fr) minmax(140px, 2fr) minmax(440px, 3.5fr) 92px; gap:10px; align-items:center; margin:7px 0; font-size:0.78rem; }
     .gov-pr-model-row > * { min-width: 0; }
     .gov-pr-model-name { overflow-wrap:anywhere; color:var(--text); font-weight:600; }
     .gov-pr-model-sub { overflow-wrap:anywhere; color:var(--muted); font-size:var(--fs-xs); font-weight:400; }
@@ -3047,7 +3047,7 @@
     .gov-pr-model-seg.merged { background:var(--green); }
     .gov-pr-model-seg.open { background:var(--blue); }
     .gov-pr-model-seg.closed { background:var(--yellow); }
-    .gov-pr-model-metrics { display:grid; grid-template-columns:repeat(6, minmax(42px, 1fr)); gap:5px; }
+    .gov-pr-model-metrics { display:grid; grid-template-columns:repeat(11, minmax(36px, 1fr)); gap:5px; }
     .gov-pr-model-metric { color:var(--text); font-variant-numeric:tabular-nums; text-align:right; }
     .gov-pr-model-ci { display:block; color:var(--muted); font-size:var(--fs-2xs); white-space:nowrap; }
     /* Column labels live once in the sticky header row; per-cell data-label is
@@ -37315,7 +37315,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['unspec', 'Unspec.', 'Failed runs no relay classified. Always shown as their own count so gaps in classification stay visible; not charged to the model in the default view.'],
       ['no_ship', 'No ship', 'Share of recorded task runs that completed but produced no pull request. Multiplies the rank score by (1 − the upper 95% bound of no ship).'],
       ['runs', 'Runs', 'Recorded task runs the PR runs, fail and no ship rates rest on. A dash means none were recorded.'],
+      ['ci_first', 'CI 1st push', 'Share of PRs whose first pushed head passed CI. PRs whose first-push CI is unknown (no checks, pending, cancelled, not measured) are left out of the denominator; the tooltip shows the sample.'],
+      ['maint_edit', 'Maint edit', 'Share of merged or closed PRs a human other than the PR author pushed commits to before merge. Bot commits are ignored; PRs with unknown commit authorship are left out of the denominator.'],
+      ['closed', 'Closed', 'Share of merged or closed PRs that were closed without merging. The row tooltip splits them by close reason.'],
+      ['claim_pr', 'Claim→PR', 'Median time from a contributor run claiming its task to the PR it opened, over runs that opened a verified PR. A dash means no sample.'],
+      ['pr_merge', 'PR→merge', 'Median time from PR creation to merge over merged PRs. A dash means no sample.'],
     ];
+
+    // governorPRModelSampledPct renders a rate that rests on its own sample:
+    // a dash when nothing was measured, never a measured 0%.
+    function governorPRModelSampledPct(rate, samples) {
+      return Number(samples || 0) > 0 ? `${Math.round((Number(rate) || 0) * 100)}%` : '—';
+    }
+
+    // governorPRModelSampledMinutes renders a median time that rests on its
+    // own sample: a dash when nothing was measured.
+    function governorPRModelSampledMinutes(minutes, samples) {
+      if (!(Number(samples || 0) > 0)) return '—';
+      return Number(minutes || 0) > 0 ? formatFixTime(Number(minutes)) : '<1m';
+    }
 
     // Sortable PRs-by-model columns: Model, the metric columns above, and
     // "PRs · share". Returns '' for anything else.
@@ -37349,6 +37367,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         case 'unspec': return num(eff.unspecified_failed_runs);
         case 'no_ship': return measured ? pct(eff.nothing_to_ship_rate) : null;
+        case 'ci_first': return num(eff.first_push_ci_samples) > 0 ? pct(eff.first_push_ci_pass_rate) : null;
+        case 'maint_edit': return num(eff.maintainer_edit_samples) > 0 ? pct(eff.maintainer_edit_rate) : null;
+        case 'closed': return num(b?.merged) + num(b?.closed_unmerged) > 0 ? pct(eff.closed_unmerged_rate) : null;
+        case 'claim_pr': return num(eff.claim_to_pr_samples) > 0 ? num(eff.median_claim_to_pr_minutes) : null;
+        case 'pr_merge': return num(eff.pr_to_merge_samples) > 0 ? num(eff.median_pr_to_merge_minutes) : null;
         case 'prs': return num(b?.prs);
         default: return null;
       }
@@ -37757,6 +37780,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 unspec: String(eff.unspecified_failed_runs ?? 0),
                 no_ship: runPct(eff.nothing_to_ship_rate),
                 runs: measured ? String(eff.runs) : runPct(0),
+                ci_first: governorPRModelSampledPct(eff.first_push_ci_pass_rate, eff.first_push_ci_samples),
+                maint_edit: governorPRModelSampledPct(eff.maintainer_edit_rate, eff.maintainer_edit_samples),
+                closed: governorPRModelSampledPct(eff.closed_unmerged_rate, (b.merged || 0) + (b.closed_unmerged || 0)),
+                claim_pr: escapeHtml(governorPRModelSampledMinutes(eff.median_claim_to_pr_minutes, eff.claim_to_pr_samples)),
+                pr_merge: escapeHtml(governorPRModelSampledMinutes(eff.median_pr_to_merge_minutes, eff.pr_to_merge_samples)),
               };
               // Sample size and compact Wilson 95% interval under each primary
               // rate, the full interval on hover (#22319). No interval, no change.
@@ -37789,7 +37817,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               const tierLine = eff.tier ? `\nTier ${eff.tier}${Array.isArray(eff.score_interval) && eff.score_interval.length === 2 ? ` · score interval ${(Number(eff.score_interval[0]) || 0).toFixed(3)}–${(Number(eff.score_interval[1]) || 0).toFixed(3)}` : ''}` : '';
               const evidenceLine = evidence ? `\nEvidence: ${evidence}${eff.concentrated ? ' · single setup' : ''}` : '';
               const effortChip = b.effort ? `<span class="gov-pr-model-effort" title="Reasoning effort as recorded; unknown means none was recorded">${escapeHtml(b.effort)}</span>` : '';
-              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
+              const tip = `${b.model || 'unknown'}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
               return `${tierHead}<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
                 <div><div class="gov-pr-model-name">${rank}${escapeHtml(b.model || 'unknown')}${effortChip}${singleSetup}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
                 <div class="gov-pr-model-bar" aria-label="${escapeHtml(tip)}">

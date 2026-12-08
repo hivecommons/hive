@@ -1,1 +1,0 @@
-- `hive-open-issue`: an explicitly set `project.agent_issue_decision_policy: resolve` now lifts a needs-decision park that came only from the "What I need from you" wording (no `--needs-decision`, no risk category); explicit `--needs-decision`, `escalate` and an unset policy park as before ([#22304](https://github.com/hivecommons/hive/issues/22304)).

@@ -58,6 +58,11 @@ type DataJanitorConfig struct {
 	NodeModulesRetentionDays  *int `yaml:"node_modules_retention_days,omitempty" json:"node_modules_retention_days,omitempty"`
 	CodexSessionRetentionDays *int `yaml:"codex_session_retention_days,omitempty" json:"codex_session_retention_days,omitempty"`
 	IdleCloneRetentionDays    *int `yaml:"idle_clone_retention_days,omitempty" json:"idle_clone_retention_days,omitempty"`
+	// AgentNodeModulesRetentionH prunes dependency trees inside a configured
+	// but idle agent's home: agents/<name>/node_modules, its one-level
+	// projects' node_modules, web/.next and .cache (default 24 hours). An
+	// explicit 0 disables the rule (hivecommons/hive#22446).
+	AgentNodeModulesRetentionH *int `yaml:"agent_node_modules_retention_h,omitempty" json:"agent_node_modules_retention_h,omitempty"`
 	// OrphanMaxFractionPercent caps the share of one root's agent dirs the
 	// orphan rule may remove in a single run.
 	OrphanMaxFractionPercent int `yaml:"orphan_max_fraction_percent,omitempty" json:"orphan_max_fraction_percent,omitempty"`

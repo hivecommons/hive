@@ -74,6 +74,8 @@ type governorPRModelBucket struct {
 	Rework         governorPRModelRework        `json:"rework"`
 	Effectiveness  governorPRModelEffectiveness `json:"effectiveness"`
 	Agents         []governorPRModelAgentBucket `json:"agents,omitempty"`
+	// Quality is the first-push CI and maintainer-edit split (#22347).
+	Quality governorPRModelQuality `json:"quality"`
 	// Efforts splits the bucket by the trailer's effort= value ("unknown"
 	// when absent), sorted by PRs descending (hivecommons/hive#18715).
 	Efforts []governorPRModelEffort `json:"efforts,omitempty"`
@@ -239,6 +241,9 @@ type governorPRModelRework struct {
 	AvgFollowUpCommits   float64   `json:"avg_follow_up_commits"`
 	HumanChangeRequests  int       `json:"human_change_requests"`
 	MedianTimeToMergeMin int       `json:"median_time_to_merge_minutes"`
+	// TimeToMergeSamples is how many merged PRs had a time to merge, the
+	// sample behind MedianTimeToMergeMin (#22347).
+	TimeToMergeSamples int `json:"time_to_merge_samples"`
 }
 
 type governorPRModelEffectiveness struct {
@@ -287,6 +292,9 @@ type governorPRModelEffectiveness struct {
 	AdjustedFallback       bool                    `json:"adjusted_fallback,omitempty"`
 	Tier                   int                     `json:"tier,omitempty"`
 	ScoreInterval          []float64               `json:"score_interval,omitempty"`
+	// Quality and timing columns, the same values as the effective-models
+	// row (#22347).
+	effectiveModelQualityColumns
 }
 
 type governorPRMostReworkedItem struct {
@@ -333,7 +341,7 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	// /api/contribute/effective-models, so both endpoints score the same
 	// runs and never rank a row on runs older than its PR history.
 	runs = clampRunsToPRHistory(runs, &resp.Coverage, now)
-	effective, sample := rankEffectiveModels(resp, runs, effectiveModelsFilterAll, sample, attribution)
+	effective, sample := rankEffectiveModels(resp, attributed, runs, effectiveModelsFilterAll, sample, attribution)
 	order := normalizeEffectiveModelsSort(r.URL.Query().Get("sort"))
 	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, effectiveModelsFilterAll, now), order)
 	resp.Sort, resp.ConcentrationThreshold = effective.Sort, effective.ConcentrationThreshold
@@ -386,6 +394,7 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 		sources  map[string]*governorPRModelSource
 		backends map[string]bool
 		rework   reworkAccumulator
+		quality  prQualityAccumulator
 		// Per-source and per-effort slice accumulators (#18715).
 		sourceStats map[string]*governorPRModelSliceState
 		efforts     map[string]*governorPRModelSliceState
@@ -443,6 +452,7 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 		if outcome == "merged" {
 			b.rework.add(pr.Rework)
 		}
+		b.quality.add(outcome, pr.Rework)
 		governorPRModelSlice(b.sourceStats, srcKey).add(outcome, pr.Rework)
 		governorPRModelSlice(b.efforts, governorPRModelEffortKey(pr.HiveEffort)).add(outcome, pr.Rework)
 		repoName := strings.TrimSpace(effectivePRRepo(pr))
@@ -490,6 +500,7 @@ func aggregateGovernorPRModels(prs []ghpkg.PullRequest, window string, now time.
 	resp.Buckets = make([]governorPRModelBucket, 0, len(buckets))
 	for _, b := range buckets {
 		b.Rework = b.rework.finish()
+		b.Quality = b.quality.finish()
 		b.Repos = governorPRModelRepoSlices(b.repos, b.repoNames)
 		if withWeeks && len(b.weeks) > 0 {
 			b.Weeks = governorPRModelWeekSlices(b.weeks)
@@ -646,22 +657,23 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		FailureRateCI:        wilsonCI(failed, runs),
 		NothingToShipRateCI:  wilsonCI(row.NothingToShipRuns, runs),
 
-		FirstPassMergeRateN:    row.MergedPRs,
-		VerifiedPRRunRateN:     runs,
-		FailureRateN:           runs,
-		NothingToShipRateN:     runs,
-		DistinctContributors:   row.DistinctContributors,
-		DistinctRepos:          row.DistinctRepos,
-		DistinctConfigurations: row.DistinctConfigurations,
-		TopContributorShare:    row.TopContributorShare,
-		TopConfigurationShare:  row.TopConfigurationShare,
-		Concentrated:           row.Concentrated,
-		DifficultyMix:          row.DifficultyMix,
-		AdjustedScore:          row.AdjustedScore,
-		DifficultyFactor:       row.DifficultyFactor,
-		AdjustedFallback:       row.AdjustedFallback,
-		Tier:                   row.Tier,
-		ScoreInterval:          row.ScoreInterval,
+		FirstPassMergeRateN:          row.MergedPRs,
+		VerifiedPRRunRateN:           runs,
+		FailureRateN:                 runs,
+		NothingToShipRateN:           runs,
+		DistinctContributors:         row.DistinctContributors,
+		DistinctRepos:                row.DistinctRepos,
+		DistinctConfigurations:       row.DistinctConfigurations,
+		TopContributorShare:          row.TopContributorShare,
+		TopConfigurationShare:        row.TopConfigurationShare,
+		Concentrated:                 row.Concentrated,
+		DifficultyMix:                row.DifficultyMix,
+		AdjustedScore:                row.AdjustedScore,
+		DifficultyFactor:             row.DifficultyFactor,
+		AdjustedFallback:             row.AdjustedFallback,
+		Tier:                         row.Tier,
+		ScoreInterval:                row.ScoreInterval,
+		effectiveModelQualityColumns: row.effectiveModelQualityColumns,
 	}
 }
 
@@ -706,6 +718,7 @@ func (a reworkAccumulator) finish() governorPRModelRework {
 		WorstFixAttempts:     a.worstFixAttempts,
 		HumanChangeRequests:  a.humanChanges,
 		MedianTimeToMergeMin: medianInt(a.timeToMergeMinutes),
+		TimeToMergeSamples:   len(a.timeToMergeMinutes),
 	}
 	if a.sample > 0 {
 		out.FirstPassMergeRate = float64(a.firstPass) / float64(a.sample)

@@ -89,9 +89,12 @@ type Janitor struct {
 	remove Remover
 	sleep  func(ctx context.Context, d time.Duration)
 	agents func() (known, removed []string)
-	extra  func(ctx context.Context)
-	logger *slog.Logger
-	now    func() time.Time
+	// agentBusy reports whether an agent is live (its tmux session is up or a
+	// kick is running). Nil makes the agent_node_modules rule inert.
+	agentBusy func(name string) bool
+	extra     func(ctx context.Context)
+	logger    *slog.Logger
+	now       func() time.Time
 
 	trigger chan string
 
@@ -116,6 +119,16 @@ func WithRemover(r Remover) Option { return func(j *Janitor) { j.remove = r } }
 // ever treated as orphans.
 func WithAgents(f func() (known, removed []string)) Option {
 	return func(j *Janitor) { j.agents = f }
+}
+
+// WithAgentBusy supplies, at each run, whether an agent must be treated as
+// live: its tmux session is up or a kick is running. The agent_node_modules
+// rule never prunes a tree while this answers true, and selects nothing at all
+// when the callback is nil. Keeping the fallback closed matters: a missing
+// wiring would otherwise delete deps under a working agent, and the loss shows
+// up only as a failed kick.
+func WithAgentBusy(f func(name string) bool) Option {
+	return func(j *Janitor) { j.agentBusy = f }
 }
 
 // WithExtra runs f at the start of every run, dry-run included: the hive uses
@@ -275,7 +288,7 @@ func (j *Janitor) run(ctx context.Context, trigger string, emergency bool) Repor
 	}
 	pace := newPacer(j.s, j.sleep)
 	sel := &selector{s: settings, rootResolved: rootResolved, git: j.git, known: set(knownNames), removed: set(removedNames),
-		now: start, prune: map[string]bool{},
+		now: start, prune: map[string]bool{}, picked: map[string]bool{}, agentBusy: j.agentBusy,
 		warn: func(msg string, args ...any) { j.logger.Warn(msg, args...) }}
 
 	removedWorktree := map[string]bool{}

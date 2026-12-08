@@ -2243,6 +2243,10 @@ func (s *Server) Start() error {
 	// PR-contents gate backstop (#19285): re-post the gate on open PR heads
 	// the webhook path missed. A no-op while auto_merge.pr_gate is off.
 	s.StartPRGateBackstop(followCtx)
+	// GitHub App permission preflight (#22441): compare the installation's
+	// granted permissions with the set the enabled features need and raise the
+	// per-permission banners.
+	s.StartAppPermissionPreflight(followCtx)
 	return srv.Serve(ln)
 }
 
@@ -3534,6 +3538,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 
 	s.reconcileKnowledgeGitSyncAlerts()
 	s.reconcileDataJanitorAlert()
+	s.reconcileWebhookAlerts()
 	s.systemAlertsMu.RLock()
 	if len(s.systemAlerts) > 0 {
 		status.SystemAlerts = make([]SystemAlert, len(s.systemAlerts))
