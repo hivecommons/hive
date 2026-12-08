@@ -153,6 +153,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Evaluated heads persist so a restart or rebuild neither re-diffs every
 	// open PR nor blanks the Matrix feed until the next sweep (#16276).
 	client.SetSentinelHeadsPath(sentinelHeadsStatePath)
+	// The maintainer-release corpus behind the Security tab's sentinel
+	// refinement proposals persists the same way (#22246): without it a
+	// restart would forget every recorded (path, shape) pair.
+	client.SetSentinelReleasesPath(sentinelReleasesStatePath)
 	client.SetAPIBudgetThresholds(b.cfg.GitHub.APIReserve, b.cfg.GitHub.APICritical)
 	// The conditional-request cache is process-wide, not per client; size it
 	// from github.etag_cache_max_mb / _max_entries so a hive that evicts

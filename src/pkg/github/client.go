@@ -192,6 +192,7 @@ type Client struct {
 	humanMergePaths           map[string][]string    // auto_merge.human_merge_paths; see SetHumanMergePaths
 	humanMergePinOnly         map[string]PinOnlySpec // guarded by mergePolicyMu
 	sentinelHeads             sentinelHeadsSeen      // head SHAs the sentinel sweep already evaluated
+	sentinelReleases          sentinelReleaseStore   // maintainer releases recorded for the Security tab's refinement proposals
 	autoMergeMinHeadAge       time.Duration
 	mergeAlertMu              sync.Mutex
 	mergeAlertSink            MergeFailureAlertSink
