@@ -8,7 +8,10 @@ import (
 // Only a leading close instruction is intercepted, not a quoted example or
 // direction such as "do not close". This is a refusal, never authority to
 // close an issue by interpreting prose (hivecommons/hive#22418).
-var unparkCloseDecision = regexp.MustCompile(`(?i)^(?:please[,\s]+)?close(?:\s+(?:(?:this|the)\s+)?(?:umbrella\s+)?issue\b|\s+(?:it|as)\b|[.!]?\s*$|-(?:superseded|duplicate|wontfix)\b)`)
+// A bare "close" or "close this" counts when punctuation, a line break or the
+// end of the text follows it, so "Close, superseded by #1551" is caught but
+// "close this loop" is not.
+var unparkCloseDecision = regexp.MustCompile(`(?i)^(?:please[,\s]+)?close(?:\s+(?:(?:this|the)\s+)?(?:umbrella\s+)?issue\b|\s+(?:it|as)\b|(?:\s+this)?[ \t]*(?:[.!,;:]|\r?\n|$)|-(?:superseded|duplicate|wontfix)\b)`)
 
 func (c unparkCommand) RequestsIssueClose() bool {
 	return c.Kind == unparkCommandDecision && unparkCloseDecision.MatchString(strings.TrimSpace(c.DecisionText()))
