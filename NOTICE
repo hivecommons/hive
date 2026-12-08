@@ -6681,7 +6681,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 -----------------------------------------------------------------------------
 
-Package:  golang.org/x/sys
+Package:  golang.org/x/sys/unix
 Version:  v0.50.0
 License:  BSD-3-Clause
 Source:   https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE
@@ -7458,7 +7458,7 @@ Source:   https://github.com/natefinch/lumberjack/blob/v2.2.1/LICENSE
 
 The MIT License (MIT)
 
-Copyright (c) 2014 Nate Finch
+Copyright (c) 2014 Nate Finch 
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
