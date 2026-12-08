@@ -28,6 +28,41 @@ Governor card, to see which of the two cases below applies to you.
 Hive never shares its own webhook secret. Every hive verifies deliveries with
 a key that belongs to it alone.
 
+### Dashboard banners for missing or dead webhooks
+
+The dashboard raises a warning in the `systemAlerts` list of `/api/status` in
+two cases, so a hive cannot quietly poll its way through its API budget:
+
+- **Webhooks not configured** (`webhook-not-configured`) — the hive has neither
+  a per-hive secret nor a hub relay key, so every delivery would be rejected.
+- **Webhooks configured but not delivering** (`webhook-no-deliveries`) — the
+  hive can verify deliveries but has accepted none for 30 minutes
+  (`webhookNoDeliveriesAfter`), so it has fallen back to polling.
+
+Both banners carry the setup steps inline and clear automatically: the first
+accepted delivery, or a healthy webhook window, clears the no-deliveries
+banner, and configuring a secret (or receiving a relay key) clears the
+not-configured banner.
+
+- The secret is **per-hive**. Generate it with `POST
+  /api/config/github/webhooks/secret` (the **Generate secret** button). It is
+  written only to this hive's own `/data/github-webhook-secret.key` and shown
+  once; it is never a fleet-shared value, and no config-layering key carries
+  one. (`webhook_secret_env` names an environment variable for the separate
+  mentions/forge webhooks; it is not an App webhook secret and cannot be a
+  shared value.)
+- "Send me everything" is acceptable. The receiver acts on the events listed
+  below and ignores unknown event types, so subscribing to all events is not a
+  problem.
+- A direct GitHub delivery is verified as `github-signed` with the per-hive
+  secret; a hub-relayed hive uses `relay (hub-signed)` and needs no local
+  secret.
+
+While a hive polls, it enumerates every managed repository on each eval cycle.
+A verified delivery keeps it event-driven (`governor.eval_interval_webhook_s`,
+default 900 s) and costs one confirming `GET`, which is why the banner states
+the API-budget cost of staying in polling.
+
 ### Hosted hive (hub-managed)
 
 Nothing to do. GitHub sends App deliveries to the hub, the hub verifies them

@@ -103,6 +103,36 @@ Organization permission:
 | --- | --- | --- |
 | Members | Read-only | Identify contributors and owners where configured. |
 
+### Permission preflight banner
+
+The dashboard preflights the installation's granted permissions
+(`GET /app/installations/{id}` → `permissions`) against the set the hive's
+**enabled features** need. Each missing grant raises its own warning in the
+`systemAlerts` list of `/api/status` (`github-app-missing-permission:<name>`),
+naming the permission and linking the App's Permissions & events page, for
+example
+`https://github.com/organizations/<owner>/settings/apps/<slug>/permissions`.
+The banner clears the moment that grant is accepted on the installation; it
+does not wait for the rest. A failed probe leaves the existing banners alone so
+a transient GitHub outage cannot hide a real gap.
+
+The required set is a table (`permissionRules` in
+`pkg/apphealth/permissions.go`) so a new feature adds one entry rather than
+teaching every caller a permission name:
+
+| Permission | Level | Required when | Needed for |
+| --- | --- | --- | --- |
+| `issues` | write | the hive has `project.repos` | issue tracking, digests and review comments |
+| `pull_requests` | write | the hive has `project.repos` | opening and updating pull requests |
+| `contents` | read | the hive has `project.repos` | reading repository contents and checks |
+| `checks` | read | the hive has `project.repos` | reading CI check runs and statuses |
+| `workflows` | write | `auto_merge.contributor_lane` is enabled (default on) | merging or pushing changes under `.github/workflows/` |
+| `organization_hooks` | write | webhooks are configured on this hive | the one-click **Create webhook for me** action |
+
+The same remedy is used by the `412` returned when **Create webhook for me**
+finds the installation lacks `organization_hooks`/`repository_hooks` write, so
+the banner and the failed action point at the same page.
+
 ### Adding a permission to an existing App
 
 Hive does not ship an App manifest and never edits the App's permissions for
