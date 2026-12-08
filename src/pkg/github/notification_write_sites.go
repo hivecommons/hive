@@ -120,6 +120,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"main.(*forgeRequestRelay).askReporterOnce":              {Class: NotificationClassAttention},
 	"main.(*forgeRequestRelay).handleIssue":                  {Class: NotificationClassAttention},
 	"main.claimEscalationLookup":                             {Class: NotificationClassAttention},
+	"main.kickNoProgressParker":                              {Class: NotificationClassAttention},
 	"main.factCheckSweep.needsHuman":                         {Class: NotificationClassAttention},
 	"main.noteHeldPRUpdateStopped":                           {Class: NotificationClassAttention},
 	"main.reviewFeedbackSweep.checkRuleReply":                {Class: NotificationClassAttention},
