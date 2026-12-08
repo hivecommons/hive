@@ -973,7 +973,7 @@ Same exempt behavior as `do-not-merge`; wins over required-label admission. Defa
 
 **Release or override.** Remove label or config entry
 
-**Configuration and implementation.** `governor.labels.exempt` (`src/pkg/config/governor_config.go:351`, where `LabelsConfig` appears; `src/pkg/config/defaults.go:369-375`)
+**Configuration and implementation.** `governor.labels.exempt` (`src/pkg/config/governor_config.go:357`, where `LabelsConfig` appears; `src/pkg/config/defaults.go:369-375`)
 
 #### `hive:unauthorized`
 

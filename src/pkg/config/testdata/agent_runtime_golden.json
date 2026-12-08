@@ -441,6 +441,7 @@
     "acmm": {},
     "fleet_report": {},
     "claims": {},
+    "kick_no_progress": {},
     "question_autoclose": {},
     "review_gate": {}
   },

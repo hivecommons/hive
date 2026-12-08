@@ -308,6 +308,11 @@ type KickMessage struct {
 	Forge     string
 	Message   string
 	IssueRefs []string
+	// HeadSHA is the pull-request head the kick is about, when the plan knew
+	// one (review and fix kicks). Empty for issue-scoped and housekeeping
+	// kicks. The governor's no-progress ledger keys on it so a new head is
+	// never mistaken for the same stuck input (hivecommons/hive#22337).
+	HeadSHA string
 
 	supervisorFaults map[string]struct{}
 }

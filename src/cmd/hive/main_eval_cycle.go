@@ -23,6 +23,7 @@ import (
 	"github.com/hivecommons/hive/pkg/hub"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/ioscan"
+	"github.com/hivecommons/hive/pkg/kickoutcome"
 	"github.com/hivecommons/hive/pkg/loginscan"
 	"github.com/hivecommons/hive/pkg/notify"
 	"github.com/hivecommons/hive/pkg/planning"
@@ -1240,7 +1241,7 @@ func runEvalCycle(
 		// Advisory complexity delta for the head (hivecommons/hive#21516):
 		// both the reviewer and the author kick show it. Never blocks a kick.
 		k.Message = scheduler.PrimeComplexityDelta(k.Message, ghClient.ReviewComplexityDelta(k.Repo, k.Number, k.HeadSHA))
-		messages = append(messages, scheduler.KickMessage{Agent: k.Agent, Message: k.Message, IssueRefs: []string{k.PRRef}})
+		messages = append(messages, scheduler.KickMessage{Agent: k.Agent, Message: k.Message, IssueRefs: []string{k.PRRef}, HeadSHA: k.HeadSHA})
 		reviewKickByMessage[k.Agent+"\x00"+k.Message] = k
 	}
 	// Workflow-model hand-offs (cncf/techdocs#395): each owned item is
@@ -1778,6 +1779,13 @@ func runEvalCycle(
 	var deliveredKicks []scheduler.KickMessage
 	fixQueue := reviewFixKickQueue{governor: gov, org: cfg.Project.Org, kicks: reviewKickByMessage}
 	if len(messages) > 0 {
+		// #22337: drop a message identical to one the no-progress ledger
+		// parked. This is the enforcement point: the agent stays due, so a
+		// message whose prompt or head HAS changed still goes out and
+		// resumes the lane.
+		messages = filterKickNoProgress(gov, messages, logger)
+	}
+	if len(messages) > 0 {
 		// governor.kick wraps the whole dispatch pass; each delivered kick
 		// still gets its own agent.kick child via startKickSpan below.
 		kickCtx, kickPassSpan := tracing.StartSpan(ctx, "governor.kick",
@@ -1853,7 +1861,9 @@ func runEvalCycle(
 					// is retried next cycle (#18112).
 					agentQuotaHold.MarkProbeDelivered(msg.Agent, deliveredAt)
 				}
-				gov.RecordKickForRepoAt(msg.Agent, msg.Repo, deliveredAt)
+				gov.RecordKickWithKey(msg.Agent, msg.Repo,
+					kickoutcome.Key{PromptHash: kickoutcome.PromptHash(msg.Message), HeadSHA: msg.HeadSHA},
+					msg.IssueRefs, deliveredAt)
 				sched.RecordSupervisorKick(msg, deliveredAt)
 				// A routed fixer rebase attempt's deadline starts when a
 				// kick carrying it reaches the fixer, not when it was routed.
