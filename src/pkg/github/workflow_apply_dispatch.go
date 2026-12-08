@@ -20,7 +20,13 @@ import (
 // approves a parked issue that carries a workflow diff, the hive hands the
 // diff to the applier workflow installed in the target repo (#22017) with one
 // repository_dispatch. The App needs no new permission: the dispatch call is
-// the only write, and the applier's own token opens the PR.
+// the only write. Under Option C (#22015) the applier is the validation
+// layer, not the pusher: a dispatched run verifies the diff (scope guard,
+// sha256, the attested approval from #22272, git apply --check) and records
+// the validated diff as a run artifact plus job summary for a maintainer to
+// push. The applier never pushes and never opens a PR: its ephemeral token
+// cannot be granted the Workflows permission, and the App does not hold it
+// either.
 const (
 	// WorkflowApplyEventType is the repository_dispatch event type the
 	// applier workflow listens for; the payload contract is fixed in #22017.
@@ -188,9 +194,12 @@ func workflowDiffScopeRefusals(diff string) []string {
 
 // DispatchWorkflowApply sends one repository_dispatch of
 // WorkflowApplyEventType to the target repo, journaled per approval so a
-// replay is idempotent. It re-runs the scope guard first: nothing out of
-// scope leaves the hive whatever the caller checked. A 4xx is NotApplied; any
-// other failure is ambiguous and is not retried blindly.
+// replay is idempotent. The dispatch triggers validation, not application
+// (#22015): the applier's run validates the diff and hands it to a maintainer
+// as a run artifact plus summary; it never pushes. It re-runs the scope guard
+// first: nothing out of scope leaves the hive whatever the caller checked.
+// A 4xx is NotApplied; any other failure is ambiguous and is not retried
+// blindly.
 func (c *Client) DispatchWorkflowApply(ctx context.Context, req WorkflowApplyRequest) (effects.Result, error) {
 	if c == nil || c.client == nil {
 		return effects.Result{}, ErrNoGitHubClient
@@ -390,7 +399,7 @@ func (c *Client) dispatchApprovedWorkflowDiff(ctx context.Context, owner, repo s
 			target, err, approver, sum, target))
 	}
 	return c.postWorkflowApplyReply(ctx, owner, repo, number, key, fmt.Sprintf(
-		"Workflow diff dispatched to the applier in `%s` (`%s`). Approved by @%s; source %s; diff sha256 `%s`. The applier opens a PR and never merges: https://github.com/%s/actions/workflows/%s",
+		"Workflow diff dispatched to the applier in `%s` (`%s`). Approved by @%s; source %s; diff sha256 `%s`. The applier validates the diff and never pushes (Option C, hivecommons/hive#22015): a green run uploads the validated diff as its `validated-diff` artifact and summary for a maintainer to push. Runs: https://github.com/%s/actions/workflows/%s",
 		target, WorkflowApplyEventType, approver, src.url, sum, target, workflowApplierPath[strings.LastIndex(workflowApplierPath, "/")+1:]))
 }
 

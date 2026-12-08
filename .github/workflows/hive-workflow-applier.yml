@@ -1,25 +1,51 @@
 name: Hive Workflow Applier
 
-# Applies a maintainer-approved diff to .github/workflows/ and opens a PR.
+# Validates a maintainer-approved diff bound for .github/workflows/ and hands
+# it to a maintainer, who pushes it (Option C, hivecommons/hive#22015).
 # Triggered only by the hive after `/hive approve` (hivecommons/hive#22004).
-# Refuses any diff that touches a path outside .github/workflows/.
-# Also refuses workflow-adjacent paths: .github/actions/** and any action.yml/action.yaml anywhere.
+#
+# This workflow never pushes and never opens a PR. Its ephemeral GITHUB_TOKEN
+# cannot be granted the Workflows permission that GitHub requires of any
+# identity pushing under .github/workflows/, and the hive App does not hold
+# that permission either (owner decision, 2026-12-08). The applier is the
+# validation layer:
+#
+#   1. payload validation, and the diff sha256 verified against the payload;
+#   2. the #22272 attested-approval verification: the diff must hash to the
+#      last fenced diff block at the source comment, and the named approver
+#      (a maintainer or admin here) must have approved on the source issue
+#      after the diff was posted;
+#   3. the scope guard: only .github/workflows/, refusing .github/actions/**
+#      and action.yml/action.yaml anywhere in the tree, binary patches, and
+#      symlink or submodule modes;
+#   4. a git apply --check dry run against the current default branch.
+#
+# Hand-off on success: the run conclusion is the validation verdict, the
+# validated diff is uploaded as the run's `validated-diff` artifact, and the
+# job summary records the verdict, the audit lines and the maintainer push
+# steps. A maintainer downloads the artifact and pushes the diff with
+# credentials that hold the Workflows permission. When the source issue
+# lives in this repository, a ready-for-maintainer-push comment is posted on
+# it; the run token can comment only on its own repo, so for a cross-repo
+# source the summary and the artifact are the record (the hive's dispatch
+# reply on the source issue links to this workflow's runs). On validation
+# failure the run fails loudly with the reason; nothing is handed off.
 
 on:
   repository_dispatch:
     types: [hive.workflow-apply.v1]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  issues: write
 
 concurrency:
   group: hive-workflow-applier-${{ github.event.client_payload.issue }}
   cancel-in-progress: false
 
 jobs:
-  apply:
-    name: Apply approved workflow diff
+  validate:
+    name: Validate approved workflow diff
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -30,6 +56,7 @@ jobs:
       APPLY_DIFF: ${{ github.event.client_payload.diff }}
       APPLY_DIFF_SHA256: ${{ github.event.client_payload.diff_sha256 }}
       APPLY_SENDER: ${{ github.event.sender.login }}
+      APPLY_BASE: ${{ github.event.repository.default_branch }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - name: Validate and record the request
@@ -47,11 +74,11 @@ jobs:
           echo "Diff sha256: $APPLY_DIFF_SHA256"
 
       # The payload is only the caller's claim. Check it against GitHub before
-      # anything is applied (hivecommons/hive#22272): comment_url is where the
-      # hive found the diff, so its last fenced diff block must hash to
-      # diff_sha256, and the issue must carry an approval command by the named
-      # approver, a person with maintain or admin here, posted after the diff.
-      # A dashboard approval leaves no such comment and is refused.
+      # anything is validated further (hivecommons/hive#22272): comment_url is
+      # where the hive found the diff, so its last fenced diff block must hash
+      # to diff_sha256, and the issue must carry an approval command by the
+      # named approver, a person with maintain or admin here, posted after the
+      # diff. A dashboard approval leaves no such comment and is refused.
       - name: Verify the approval
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,10 +147,12 @@ jobs:
           esac
           echo "Verified approval: $(cat "$v/approval.txt")"
 
+      # Validation only: nothing is pushed from this run, so the checkout
+      # keeps no credentials either.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pinned v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Write diff and verify digest
         run: |
@@ -175,44 +204,85 @@ jobs:
             esac
           done
 
-      - name: Check and apply
+      # Check only: the applier validates, a maintainer pushes, so nothing is
+      # applied to the tree even on success.
+      - name: Dry-run the diff
         run: |
           set -euo pipefail
           git apply --check "$RUNNER_TEMP/change.diff"
-          git apply "$RUNNER_TEMP/change.diff"
-          git status --short
+          echo "Diff applies cleanly to $APPLY_BASE at $(git rev-parse HEAD)."
 
-      - name: Commit, push and open PR
-        env:
-          # If the scratch-repo check shows GITHUB_TOKEN cannot push workflow
-          # files, replace this with secrets.HIVE_WORKFLOW_APPLIER_TOKEN.
-          GH_TOKEN: ${{ github.token }}
-          # Read through env, never expanded into the run script (zizmor:
-          # template expansion in `run:` can inject attacker-controlled code).
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      # The run summary is the validation verdict record and the maintainer's
+      # hand-off: what was validated, and how to push it.
+      - name: Record the validation verdict
         run: |
           set -euo pipefail
-          branch="hive/workflow-apply/issue-${APPLY_ISSUE}-${GITHUB_RUN_ID}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git add -A .github/workflows
-          git commit -q -F - <<MSG
-          ci: apply approved workflow change from ${APPLY_ISSUE_REPO}#${APPLY_ISSUE}
+          base_sha=$(git rev-parse HEAD)
+          {
+            echo '## Workflow diff validated, ready for maintainer push'
+            echo
+            echo 'Option C (hivecommons/hive#22015): the applier validates and never pushes.'
+            echo 'This green run is the validation verdict. A maintainer pushes the validated'
+            echo 'diff with credentials that hold the Workflows permission.'
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| Approved by | ${APPLY_APPROVER} |"
+            echo "| Source | ${APPLY_ISSUE_REPO}#${APPLY_ISSUE} |"
+            echo "| Diff posted at | ${APPLY_COMMENT_URL} |"
+            echo "| Diff sha256 | ${APPLY_DIFF_SHA256} |"
+            echo "| Dispatched by | ${APPLY_SENDER} |"
+            echo "| Validated against | ${APPLY_BASE} @ ${base_sha} |"
+            echo
+            echo 'Paths touched:'
+            sed 's/^/- /' "$RUNNER_TEMP/paths.txt"
+            echo
+            echo "The validated diff is attached to this run as the \`validated-diff\` artifact"
+            echo '(change.diff). Maintainer push:'
+            echo
+            echo '```bash'
+            echo "gh run download ${GITHUB_RUN_ID} -R ${GITHUB_REPOSITORY} -n validated-diff -D /tmp/hive-validated"
+            echo "git switch -c hive/workflow-apply/issue-${APPLY_ISSUE}"
+            echo 'git apply /tmp/hive-validated/change.diff'
+            echo 'git add -A .github/workflows'
+            echo 'git commit -s  # keep the audit lines below in the message'
+            echo 'git push -u origin HEAD'
+            echo '```'
+            echo
+            echo 'Audit lines for the commit message:'
+            echo
+            echo '```'
+            echo "Approved-by: ${APPLY_APPROVER}"
+            echo "Source-comment: ${APPLY_COMMENT_URL}"
+            echo "Diff-sha256: ${APPLY_DIFF_SHA256}"
+            echo "Applier-run: ${RUN_URL}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          Approved-by: ${APPLY_APPROVER}
-          Source-comment: ${APPLY_COMMENT_URL}
-          Diff-sha256: ${APPLY_DIFF_SHA256}
-          Applier-run: ${RUN_URL}
-          MSG
-          git push origin "$branch"
-          gh pr create --base "$DEFAULT_BRANCH" --head "$branch" \
-            --title "ci: apply approved workflow change from ${APPLY_ISSUE_REPO}#${APPLY_ISSUE}" \
-            --body "Applied by the hive workflow applier.
+      - name: Upload the validated diff
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validated-diff
+          path: ${{ runner.temp }}/change.diff
+          if-no-files-found: error
 
-          - Approved by: @${APPLY_APPROVER}
-          - Source: ${APPLY_ISSUE_REPO}#${APPLY_ISSUE} (${APPLY_COMMENT_URL})
-          - Diff sha256: \`${APPLY_DIFF_SHA256}\`
-          - Applier run: ${RUN_URL}
+      # The run token can comment only on issues of its own repository, so
+      # the comment lands only when the source issue lives here; otherwise
+      # the summary and artifact above are the hand-off record.
+      - name: Hand off on the source issue (same repo only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$APPLY_ISSUE_REPO" != "$GITHUB_REPOSITORY" ]; then
+            echo "Source issue lives in ${APPLY_ISSUE_REPO}; this run's token can comment"
+            echo "only on ${GITHUB_REPOSITORY}, so the run summary and the validated-diff"
+            echo "artifact are the hand-off record."
+            exit 0
+          fi
+          gh issue comment "$APPLY_ISSUE" --body "$(cat <<EOF
+          Workflow diff validated by the applier and ready for maintainer push (Option C, hivecommons/hive#22015). Approved by @${APPLY_APPROVER}; diff sha256 \`${APPLY_DIFF_SHA256}\`; run: ${RUN_URL}.
 
-          Refs ${APPLY_ISSUE_REPO}#${APPLY_ISSUE}"
+          The validated diff is the run's \`validated-diff\` artifact, and the run summary carries the maintainer push steps. The applier validates and never pushes: a maintainer downloads the artifact and pushes the diff.
+          EOF
+          )"
