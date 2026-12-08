@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -194,13 +195,6 @@ func TestPermissionsManifestEndpoint(t *testing.T) {
 const manifestHeartbeatBody = `{"hive_id":"proto-hive","org":"acme","primary_repo":"r","repos":["r"],
  "github_app_slug":"hive-app","github_app_id":7,"github_installation_id":42}`
 
-func grantLookup(grants map[int64]installationGrantView) func(int64) (installationGrantView, bool) {
-	return func(id int64) (installationGrantView, bool) {
-		g, ok := grants[id]
-		return g, ok
-	}
-}
-
 func TestHeartbeatCarriesManifestVersionAndRecheck(t *testing.T) {
 	path := useManifestFile(t)
 
@@ -212,19 +206,21 @@ func TestHeartbeatCarriesManifestVersionAndRecheck(t *testing.T) {
 	}
 
 	writeManifest(t, path, manifestV1)
+	// Grants reach the hub the production way: a verified installation
+	// webhook recorded by handleInstallationEvent (#22482).
 	cases := []struct {
 		name        string
-		grant       *installationGrantView
+		event       string // installation webhook body; "" = none recorded
 		wantMissing []PermissionGap
 	}{
 		{name: "no recorded grant"},
 		{
 			name:  "grant meets manifest",
-			grant: &installationGrantView{Account: "acme", AppID: 7, Permissions: map[string]string{"issues": "admin", "workflows": "write"}},
+			event: installationGrantEvent("new_permissions_accepted", "acme", 7, `{"issues":"admin","workflows":"write"}`),
 		},
 		{
 			name:  "grant short",
-			grant: &installationGrantView{Account: "ACME", AppID: 7, Permissions: map[string]string{"issues": "read"}},
+			event: installationGrantEvent("new_permissions_accepted", "ACME", 7, `{"issues":"read"}`),
 			wantMissing: []PermissionGap{
 				{Name: "issues", Required: "write", Granted: "read"},
 				{Name: "workflows", Required: "write"},
@@ -232,15 +228,15 @@ func TestHeartbeatCarriesManifestVersionAndRecheck(t *testing.T) {
 		},
 		{
 			name:  "short grant belongs to another org",
-			grant: &installationGrantView{Account: "victim", AppID: 7, Permissions: map[string]string{}},
+			event: installationGrantEvent("new_permissions_accepted", "victim", 7, `{}`),
 		},
 		{
 			name:  "short grant for another App",
-			grant: &installationGrantView{Account: "acme", AppID: 99, Permissions: map[string]string{}},
+			event: installationGrantEvent("new_permissions_accepted", "acme", 99, `{}`),
 		},
 		{
 			name:  "suspended installation",
-			grant: &installationGrantView{Account: "acme", AppID: 7, Permissions: map[string]string{}, Suspended: true},
+			event: installationGrantEvent("suspend", "acme", 7, `{}`),
 		},
 	}
 	for _, tc := range cases {
@@ -249,11 +245,9 @@ func TestHeartbeatCarriesManifestVersionAndRecheck(t *testing.T) {
 			if err := s.reloadPermissionsManifest(); err != nil {
 				t.Fatal(err)
 			}
-			grants := map[int64]installationGrantView{}
-			if tc.grant != nil {
-				grants[42] = *tc.grant
+			if tc.event != "" {
+				s.handleInstallationEvent([]byte(tc.event))
 			}
-			s.installationGrantLookup = grantLookup(grants)
 
 			raw := postProtocolHeartbeat(t, s, manifestHeartbeatBody)
 			var version int
@@ -296,12 +290,40 @@ func TestHeartbeatRecheckRequiresManifestApp(t *testing.T) {
 	if err := s.reloadPermissionsManifest(); err != nil {
 		t.Fatal(err)
 	}
-	s.installationGrantLookup = grantLookup(map[int64]installationGrantView{
-		42: {Account: "acme", Permissions: map[string]string{}},
-	})
+	s.handleInstallationEvent([]byte(installationGrantEvent("new_permissions_accepted", "acme", 0, `{}`)))
 	body := strings.Replace(manifestHeartbeatBody, `"github_app_slug":"hive-app"`, `"github_app_slug":"ghe-app"`, 1)
 	raw := postProtocolHeartbeat(t, s, body)
 	if field, ok := raw["permission_recheck"]; ok {
 		t.Fatalf("hive on another App got permission_recheck: %s", field)
 	}
+}
+
+func TestHeartbeatRecheckClearsWhenGrantRaised(t *testing.T) {
+	path := useManifestFile(t)
+	writeManifest(t, path, manifestV1)
+	s := newActivityHub()
+	if err := s.reloadPermissionsManifest(); err != nil {
+		t.Fatal(err)
+	}
+	s.handleInstallationEvent([]byte(installationGrantEvent("new_permissions_accepted", "acme", 7, `{"issues":"read"}`)))
+	if _, ok := postProtocolHeartbeat(t, s, manifestHeartbeatBody)["permission_recheck"]; !ok {
+		t.Fatal("short grant: permission_recheck absent")
+	}
+	// The owner accepts the new permissions; the next beat stops asking.
+	s.handleInstallationEvent([]byte(installationGrantEvent("new_permissions_accepted", "acme", 7, `{"issues":"write","workflows":"write"}`)))
+	if field, ok := postProtocolHeartbeat(t, s, manifestHeartbeatBody)["permission_recheck"]; ok {
+		t.Fatalf("grant raised: permission_recheck = %s, want absent", field)
+	}
+	// An uninstall drops the record, so no recheck either.
+	s.handleInstallationEvent([]byte(installationGrantEvent("new_permissions_accepted", "acme", 7, `{}`)))
+	s.handleInstallationEvent([]byte(installationGrantEvent("deleted", "acme", 7, `{}`)))
+	if field, ok := postProtocolHeartbeat(t, s, manifestHeartbeatBody)["permission_recheck"]; ok {
+		t.Fatalf("installation deleted: permission_recheck = %s, want absent", field)
+	}
+}
+
+// installationGrantEvent is an App installation webhook body for installation
+// 42, the one manifestHeartbeatBody reports.
+func installationGrantEvent(action, account string, appID int64, perms string) string {
+	return fmt.Sprintf(`{"action":%q,"installation":{"id":42,"account":{"login":%q},"app_id":%d,"permissions":%s}}`, action, account, appID, perms)
 }

@@ -101,15 +101,6 @@ type PermissionGap struct {
 	Granted  string `json:"granted,omitempty"`
 }
 
-// installationGrantView is what the hub knows an installation has granted,
-// as recorded from verified installation webhooks (#22482).
-type installationGrantView struct {
-	Account     string
-	AppID       int64
-	Permissions map[string]string
-	Suspended   bool
-}
-
 // permissionsManifestState holds the last good manifest. The stored manifest
 // is never mutated after it is published, so readers may share the pointer.
 type permissionsManifestState struct {
@@ -302,20 +293,22 @@ func (s *HubServer) handlePermissionsManifest(w http.ResponseWriter, r *http.Req
 }
 
 // permissionRecheckFor returns the recheck signal for one heartbeat, or nil.
+// grantFor is the hub's installation grant record (installationGrantFor, fed by
+// verified installation webhooks, #22482).
 //
 // It is sent only when every link is established: a manifest is in force, the
 // hive reports running that manifest's App and an installation, the hub has a
 // recorded, unsuspended grant for that installation, the grant belongs to the
 // hive's org (so a hive cannot learn another org's grant by reporting its
 // installation ID), and the grant is below at least one manifest permission.
-func permissionRecheckFor(m *PermissionsManifest, payload *HeartbeatPayload, lookup func(int64) (installationGrantView, bool)) *PermissionRecheck {
-	if m == nil || payload == nil || lookup == nil || payload.GitHubInstallationID == 0 {
+func permissionRecheckFor(m *PermissionsManifest, payload *HeartbeatPayload, grantFor func(int64) (installationGrant, bool)) *PermissionRecheck {
+	if m == nil || payload == nil || payload.GitHubInstallationID == 0 {
 		return nil
 	}
 	if !strings.EqualFold(payload.GitHubAppSlug, m.AppSlug) {
 		return nil
 	}
-	grant, ok := lookup(payload.GitHubInstallationID)
+	grant, ok := grantFor(payload.GitHubInstallationID)
 	if !ok || grant.Suspended {
 		return nil
 	}
@@ -352,5 +345,5 @@ func (s *HubServer) applyPermissionsManifest(resp *HeartbeatResponse, payload *H
 		return
 	}
 	resp.PermissionsManifestVersion = m.Version
-	resp.PermissionRecheck = permissionRecheckFor(m, payload, s.installationGrantLookup)
+	resp.PermissionRecheck = permissionRecheckFor(m, payload, s.installationGrantFor)
 }

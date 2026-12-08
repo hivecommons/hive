@@ -1520,12 +1520,6 @@ type HubServer struct {
 	// (#22483, permissions_manifest.go). Zero value: none loaded.
 	permissionsManifest permissionsManifestState
 
-	// installationGrantLookup returns the grant the hub recorded for a GitHub
-	// App installation from verified installation webhooks (#22482). Nil
-	// means no grants are recorded, so heartbeats never carry
-	// permission_recheck.
-	installationGrantLookup func(installationID int64) (installationGrantView, bool)
-
 	// reachReporter / reachPRSource / reachAncestry are the three injected
 	// dependencies of the read-only /api/reach endpoint (#3994, phase 2b of
 	// #3973). The reporter defaults to reach.StubReachReporter until phase
