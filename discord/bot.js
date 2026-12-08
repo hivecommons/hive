@@ -3,6 +3,7 @@ const { loadConfig } = require('./lib/config');
 const { DashboardBridge } = require('./lib/dashboard-bridge');
 const { PipelineWatcher } = require('./lib/pipeline-watcher');
 const { CommandRouter } = require('./lib/command-router');
+const { AskChannelHandler } = require('./lib/ask-channel');
 const { agentNames } = require('./lib/agent-identities');
 
 const MSG_QUEUE_INTERVAL_MS = 1200;
@@ -28,6 +29,7 @@ const client = new Client({
 });
 
 const router = new CommandRouter(config);
+const askChannel = new AskChannelHandler(config);
 
 const messageQueue = [];
 let draining = false;
@@ -109,6 +111,13 @@ const commandChannels = new Set(
 
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
+
+  // The ask channel is deliberately kept out of commandChannels (#22139): it
+  // answers community questions through the dashboard ask route, never
+  // operator commands, so it is routed and returned on before the command
+  // gate below ever sees it.
+  if (await askChannel.handleMessage(message)) return;
+
   if (!commandChannels.has(message.channel.id)) return;
 
   let content = '';

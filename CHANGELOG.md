@@ -11,6 +11,41 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.473.2)
+
+### Fixed
+
+- The `startup kick dropped: CLI never became ready` warning now logs the agent's backend and the tail of its pane, so the `agent_pane_timeout` self-report shows why the CLI never started (#22178)
+- Contribute: a `ready` that crosses a completion refill no longer hands the busy relay an issue it must refuse, the relay's early refusals now carry the refused assignment's `task_gen` so the hub releases that issue, and a primary fix-pr's progress is checked against its own generation instead of being revoked as stale (or, when genuinely revoked, settled back into the fix queue) (#22181)
+- A contributor relay that reconnects while the hub is still tearing down its dropped socket no longer leaves the issue it is working stamped with a release cooldown ([#22208](https://github.com/hivecommons/hive/issues/22208)). When the resume adopted the task between the disconnect path's re-adoption check and its #2356 hedge booking, neither side saw the other and the in-flight issue showed as recently released in the failure ledger; the disconnect path now checks again after booking and withdraws the hedge, skipping the release, when a live connection already holds the task.
+- On a Forgejo-only hive the kick now tells agents to merge with `hive-merge --repo <owner/repo> --number <N> --expect-sha <sha>`, the form `bin/hive-merge.sh` parses; the positional `hive-merge <N>` form it named before exited with "--number <N> are required" and never queued the merge ([#22216](https://github.com/hivecommons/hive/issues/22216)).
+- Copilot model discovery failures now report the helper's real error: the two benign `ld-linux … unrecognized option '--binary-version'` lines Copilot CLI 1.0.118+ prints under the ld.so exec shim are dropped and the helper's own `copilot-models:` line leads, instead of the cause being cut off by the 300-byte stderr cap (#22223).
+- "Your contribution" 24h counters no longer drop completions and verified PRs made across a hub restart, and missed hourly ticks no longer stretch the 24h window past a day.
+- `hive-merge` accepts the pull request number as a bare argument (`hive-merge <N> --repo <owner/repo> --expect-sha <sha>`), as the Forgejo kick tells agents to run it; it was dropped and the merge request refused.
+
+## 2026-12-07 (v5.473.1)
+
+### Fixed
+
+- supersession sweep: a trusted merger's `/hive decision approve` on a supersession-pending PR's current head now clears the park, same as the `hive/keep-open` label — the sweep used to keep re-escalating (and could eventually auto-close) a PR a maintainer had just told to merge (#22165)
+- The review-evidence warning "PR metadata unavailable, bundle not started" now logs once per PR head and drops repeats from the merge-eligibility poll to debug, so a PR whose fetch keeps failing no longer trips the `unclassified_error_repeated` self-report (#22207).
+
+### Security
+
+- Bump golang.org/x/crypto from v0.58.0 to v0.60.0 to clear GO-2026-5932 ([#22164](https://github.com/hivecommons/hive/issues/22164)). The vulnerability covers the unmaintained openpgp package; hive does not reach it but the Scorecard alert remains open until the version moves.
+
+## 2026-12-07 (v5.473.0)
+
+### Added
+
+- The nightly Forgejo smoke now runs the full governor loop a forge-only hive serves, on top of the adapter loop it already ran: work discovery through the forge enumeration, the agent's claim, push-branch and pull request writes through the forge request relay, the reviewer's record_verdict, the automerge sweep released by a second seeded maintainer, and the report and close-on-merge sweeps, each step asserted on the Forgejo API with no GitHub credential anywhere (#22078, part of #22066).
+- Gitea repositories can be cloned and pushed: sandbox Job kicks, dashboard Sessions and a forge-only hive's push relay use the repository's Gitea host with the `gitea` block's access token, sent only to that host. Configured Gitea hosts are registered with the egress proxy, so its mode rules and hard denies apply to them as they do to Forgejo hosts. Gitea has no per-tier short-lived credential, so every tier shares that token, and boot logs a warning while any repository is on Gitea (#22079).
+- Open issues on Forgejo, Gitea and GitLab now receive stage labels on their own forge when write-back policy allows, including in hives that also manage GitHub repositories.
+
+### Fixed
+
+- An owner or maintainer `/claim` comment is now recorded in the claim ledger as a person's claim dated by the comment when it refuses an agent, and every later agent claim on that issue is refused with a reason naming the person until they post `/unclaim`, which releases the ledger claim on the next agent claim (#22182).
+
 ## 2026-12-07 (v5.472.1)
 
 ### Fixed

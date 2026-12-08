@@ -149,6 +149,8 @@ func applyBotAuthorRoute(choice ReviewModelChoice, pr PullRequest, opts Dispatch
 	}
 	choice.Backend = backend
 	choice.Model = model
+	// An effort pinned for the replaced model says nothing about this one.
+	choice.Effort = ""
 	choice.Fallback = false
 	choice.Configured = true
 	return choice, true

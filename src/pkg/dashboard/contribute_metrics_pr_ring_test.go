@@ -107,6 +107,68 @@ func TestPRRingSurvivesRestart(t *testing.T) {
 	}
 }
 
+// TestPRRingCountsWorkAcrossRestart is the #22187 regression: PRs produced
+// after the last pre-restart rollup must be booked by the first tick after the
+// restart, against the persisted baseline, instead of being re-seeded away.
+func TestPRRingCountsWorkAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "metrics.json")
+	m := newMetricsStore(path, slog.Default())
+	tick(m, "w", 200, 100) // seed
+	tick(m, "w", 202, 101) // 1 PR
+
+	// Restart: meanwhile the durable profile reached 105 PRs.
+	m2 := newMetricsStore(path, slog.Default())
+	m2.load()
+	tick(m2, "w", 208, 105) // +4 PRs from the restart gap
+	tick(m2, "w", 209, 106) // +1 more
+
+	if sum, _, _ := m2.userRecentPR("w", recentWindowBuckets); sum != 6 {
+		t.Fatalf("PRs (24h) after restart = %d, want 6 (1 + 4 unsampled + 1)", sum)
+	}
+	if done, _, _ := m2.userRecent("w", recentWindowBuckets); done != 9 {
+		t.Fatalf("completions (24h) after restart = %d, want 9", done)
+	}
+}
+
+// TestRollupFillsMissedHours proves the trailing window stays in real hours:
+// a downtime gap appends empty buckets, so work from before the gap ages out
+// on time instead of 24 samples spanning more than a day. Work from a gap
+// longer than the window cannot be dated inside it and is not booked; work
+// from a shorter gap is booked in the tick that observes it.
+func TestRollupFillsMissedHours(t *testing.T) {
+	m := newMetricsStore(filepath.Join(t.TempDir(), "metrics.json"), slog.Default())
+	base := time.Date(2026, 12, 7, 10, 30, 0, 0, time.UTC)
+	at := func(h, done, pr int) {
+		m.rollup(rollupSample{
+			userTotals:   map[string]int{"w": done},
+			userPRTotals: map[string]int{"w": pr},
+			now:          base.Add(time.Duration(h) * time.Hour),
+		})
+	}
+	at(0, 0, 0)
+	at(1, 3, 3)  // 3 PRs at hour 1
+	at(30, 4, 4) // 28 hours missed: the gap PR cannot be dated, so it re-seeds
+
+	snap := m.snapshot()
+	if got := len(snap.TasksDone); got != 31 {
+		t.Fatalf("tasks_done length = %d, want 31 (one bucket per elapsed hour)", got)
+	}
+	if sum, _, _ := m.userRecentPR("w", recentWindowBuckets); sum != 0 {
+		t.Fatalf("PRs (24h) = %d, want 0: hour-1 work is 29h old and the gap PR is undatable", sum)
+	}
+
+	at(35, 6, 6) // 4 hours missed: both gap PRs fall inside the window
+	if got := len(m.snapshot().TasksDone); got != 36 {
+		t.Fatalf("tasks_done length = %d, want 36", got)
+	}
+	if sum, _, _ := m.userRecentPR("w", recentWindowBuckets); sum != 2 {
+		t.Fatalf("PRs (24h) = %d, want 2: short-gap work is still counted", sum)
+	}
+	if done, _, _ := m.userRecent("w", recentWindowBuckets); done != 2 {
+		t.Fatalf("completions (24h) = %d, want 2", done)
+	}
+}
+
 // TestPRRingAbsentFromLegacyFileIsUnknownNotZero proves a metrics file written
 // before the PR ring existed yields NO PR series — "not measured yet" — rather
 // than a full timeline of zeros that would read as "no pull requests all day".

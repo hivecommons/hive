@@ -2592,6 +2592,11 @@ func reviewPerspectiveSet(cfg *config.Config, logger *slog.Logger) review.Perspe
 	if cfg.Review.PlanMatch.Enabled {
 		set = set.WithPlanMatch()
 	}
+	// final_review (#21582) is applied last, on the fallback path too: it is
+	// a merge gate, and a typo elsewhere must not quietly lift it.
+	if cfg.Review.FinalReview.Enabled {
+		set = set.WithFinalReview()
+	}
 	return set
 }
 
@@ -2919,7 +2924,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		Agents:                agents,
 		ReviewBotLogins:       reviewBotLogins,
 		ReviewBotMinPriority:  reviewBots.MinPriority,
-		PerspectiveModels:     cfg.Review.PerspectiveModels,
+		PerspectiveModels:     cfg.Review.EffectivePerspectiveModels(),
 		BotAuthorRoute:        botRoute,
 		DeltaRereview:         cfg.Review.DeltaRereviewEnabled(),
 		DeltaTrivialLines:     cfg.Review.EffectiveDeltaTrivialLines(),

@@ -696,6 +696,100 @@
         </div>`;
     }
 
+    // Label-to-priority mapping (hivecommons/hive#22215):
+    // governor.labels.priority decides which labels admit a human-filed
+    // issue to tier 0 and how they rank inside it. State lives in
+    // _configState.data.labelPriority (null = absent: the legacy seeding
+    // from HIVE_ACTIONABLE_PRIORITY_LABELS and priority_order) and every
+    // edit re-stages the WHOLE array under dirty.labels.label_priority,
+    // because the server replaces the list when the key is present.
+    const LABEL_PRIORITY_SCALE = ['urgent', 'high', 'medium', 'low', 'none'];
+
+    function labelPriorityDefaults() {
+      return ((_configState.data || {}).labelPriorityDefaults || []).map(e => ({ label: e.label || '', priority: e.priority || 'none' }));
+    }
+
+    function labelPriorityConfigured() {
+      return Array.isArray((_configState.data || {}).labelPriority);
+    }
+
+    function labelPriorityState() {
+      const dirty = ((_configState.dirty.labels || {}).label_priority);
+      if (dirty !== undefined) return Array.isArray(dirty) ? dirty : [];
+      if (labelPriorityConfigured()) {
+        return _configState.data.labelPriority.map(e => ({ label: e.label || '', priority: e.priority || 'none' }));
+      }
+      // Absent: show the default mapping the effective ranking is seeded
+      // with, so the operator sees the real rows without saving anything.
+      return labelPriorityDefaults();
+    }
+
+    function stageLabelPriority(entries) {
+      if (!_configState.data) _configState.data = {};
+      _configState.data.labelPriority = entries;
+      markDirty('labels', 'label_priority', entries);
+    }
+
+    function labelPriorityEdit(idx, field, value) {
+      const entries = labelPriorityState().map(e => Object.assign({}, e));
+      if (!entries[idx]) return;
+      entries[idx][field] = field === 'priority' ? String(value || 'none').toLowerCase() : String(value || '').trim();
+      stageLabelPriority(entries);
+    }
+
+    function labelPriorityAdd() {
+      stageLabelPriority(labelPriorityState().concat([{ label: '', priority: 'none' }]));
+      renderConfigTab(_configState.tab);
+    }
+
+    function labelPriorityRemove(idx) {
+      stageLabelPriority(labelPriorityState().filter((_, i) => i !== idx));
+      renderConfigTab(_configState.tab);
+    }
+
+    function labelPriorityRestoreDefaults() {
+      stageLabelPriority(labelPriorityDefaults());
+      renderConfigTab(_configState.tab);
+    }
+
+    // govLabelPriorityErrors validates the staged table before save, the
+    // same rules the server enforces: non-empty unique labels, the five
+    // scale names, and never `hold` (a hold is hands-off, not a ranking).
+    function govLabelPriorityErrors() {
+      const seen = new Set();
+      for (const e of labelPriorityState()) {
+        const label = String(e.label || '').trim();
+        if (!label) return 'Every label priority row needs a label name.';
+        if (label.toLowerCase() === 'hold') return '"hold" is never a priority label: a hold is hands-off.';
+        if (seen.has(label.toLowerCase())) return `Label "${label}" appears more than once in the label priorities.`;
+        seen.add(label.toLowerCase());
+        if (!LABEL_PRIORITY_SCALE.includes(String(e.priority || '').toLowerCase())) {
+          return `Priority for "${label}" must be one of ${LABEL_PRIORITY_SCALE.join(', ')}.`;
+        }
+      }
+      return null;
+    }
+
+    function renderLabelPriorityTable() {
+      const entries = labelPriorityState();
+      const staged = ((_configState.dirty.labels || {}).label_priority) !== undefined;
+      const options = (selected) => LABEL_PRIORITY_SCALE.map(p =>
+        `<option value="${p}" ${String(selected || 'none') === p ? 'selected' : ''}>${p === 'none' ? 'none (tier 0, unranked)' : p}</option>`).join('');
+      const rows = entries.map((e, i) => `<tr>
+          <td><input type="text" value="${esc(e.label || '')}" placeholder="label name" title="GitHub label name" data-change-action="labelPriorityEdit" data-arg0="${i}" data-arg1="label" data-arg-types="j,s,w"></td>
+          <td><select title="Resolved priority" data-change-action="labelPriorityEdit" data-arg0="${i}" data-arg1="priority" data-arg-types="j,s,v">${options(e.priority)}</select></td>
+          <td><button class="remove-item" data-action="labelPriorityRemove" data-arg0="${i}" data-arg-types="j" title="Remove this mapping row">✕</button></td>
+        </tr>`).join('');
+      return `<div class="config-table-wrap mb-2">
+          <table class="config-table"><thead><tr><th>Label ${yamlHint('governor.labels.priority[].label')}</th><th>Priority ${yamlHint('governor.labels.priority[].priority')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+        </div>
+        <div class="config-list-add mb-2">
+          <button class="hv-btn btn-primary" data-action="labelPriorityAdd" title="Add a mapping row">+ Add label</button>
+          <button class="hv-btn" data-action="labelPriorityRestoreDefaults" title="Replace the table with the default mapping">Restore defaults</button>
+        </div>
+        ${staged || labelPriorityConfigured() ? '<div class="fs-xs text-muted mb-4">An empty list turns the tier-0 ranking off (membership keeps its legacy source). Applies without restart.</div>' : '<div class="fs-xs text-muted mb-4">Not set in hive.yaml: the table shows the default mapping (seeded from the legacy surfaces below); the first edit writes it explicitly. Applies without restart.</div>'}`;
+    }
+
     function renderGovLabels(labels, holdLabels, requireLabels) {
       const permanentLabels = (holdLabels || []).concat(['do-not-merge']);
       const staticList = permanentLabels.map(l =>
@@ -786,6 +880,9 @@
             <button class="hv-btn btn-primary" data-action="addListItem" data-arg0="labels" data-arg1="require" data-arg2="cfg-require-label-input" title="Add this label to the required (allow) list">+ Add</button>
           </div>
         </div>
+        <h4 class="mt-6 mb-3">Label priorities</h4>
+        <p class="fs-sm text-muted mb-2">Maps GitHub labels to the normalised priority scale shared with Jira and Projects ${yamlHint('governor.labels.priority')} ${settingHelpMark('settings', 'labels', 'Label priorities', `Which labels admit a human-filed issue to the front of the kick list (tier 0) and how they rank inside it. urgent ranks first, then high, medium, low; rows with the same priority keep their table order; everything else inside tier 0 is oldest first. none keeps a label in tier 0 without ranking it. Replaces the legacy governor.labels.priority_order[] key and the HIVE_ACTIONABLE_PRIORITY_LABELS env var (both still honoured when this key is absent; a conflict logs a boot warning). Beads filed for issues with a mapped label get the mapped priority deterministically.`)}</p>
+        ${renderLabelPriorityTable()}
         <h4 class="mt-6 mb-3">Auto-merge queue label</h4>
         <div class="config-field">
           <label for="cfg-automerge-label">Queue label ${yamlHint('governor.labels.automerge')} ${settingHelpMark('settings', 'labels', 'Auto-merge queue label', `The label a merger or owner queue action applies to a PR to queue it for auto-merge. Configurable because the label lives in the managed repository, where a convention may already exist (Prow-style projects use lgtm). Empty uses the default.`)}</label>

@@ -49,7 +49,7 @@ var AllRules = []string{
 // RuleDescriptions explains each rule in one line for the dashboard and the
 // alert comment.
 var RuleDescriptions = map[string]string{
-	RuleSensitivePath:        "Touches a sensitive path (OWNERS, workflows, policies, hive config, security docs, …)",
+	RuleSensitivePath:        "Touches a sensitive path (OWNERS, workflows, policies, hive config, security docs, …); package.json and workflow changes only on risky hunks",
 	RuleOwnerSelfNomination:  "Adds the PR author's own login to OWNERS / CODEOWNERS / MAINTAINERS",
 	RulePermissionEscalation: "Widens GitHub Actions permissions or switches to pull_request_target",
 	RuleSecretExposure:       "Workflow change that prints, encodes or ships secrets off-host",
@@ -246,10 +246,13 @@ func Rules(findings []Finding) []string {
 	return out
 }
 
+// checkSensitivePath flags every changed file matching a sensitive-path
+// glob, except a package.json or workflow change whose hunks provably leave
+// the risky parts of the file alone (sensitiveChangeIsBenign).
 func checkSensitivePath(pr PR, cfg Config) *Finding {
 	var hit []string
 	for _, f := range pr.Files {
-		if intent.PathMatchesAny(f.Path, cfg.sensitivePaths()) {
+		if intent.PathMatchesAny(f.Path, cfg.sensitivePaths()) && !sensitiveChangeIsBenign(f) {
 			hit = append(hit, f.Path)
 		}
 	}

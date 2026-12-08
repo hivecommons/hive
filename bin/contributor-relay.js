@@ -4883,6 +4883,29 @@ function releaseHeldFixes(hub) {
   return deferredAny;
 }
 
+// fixPRIdentity is the PR set a fix-pr task works on, order-independent, so
+// a replayed assignment can be told apart from a different PR that arrived
+// under a reused task ID.
+function fixPRIdentity(task) {
+  const prs = Array.isArray(task && task.fix_prs) && task.fix_prs.length
+    ? task.fix_prs : [{ repo: task && task.repo, number: task && task.number }];
+  return prs.map(p => `${String((p && p.repo) || '').toLowerCase()}#${Number(p && p.number) || 0}`).sort().join(',');
+}
+
+// fixPRHeldTask returns the fix-pr task this relay already holds under
+// taskId (parallel child, deferred, held behind a same-PR worker, or
+// preempting the pane), or null.
+function fixPRHeldTask(taskId) {
+  const parallel = parallelFixes.get(taskId);
+  if (parallel) return parallel.task;
+  const deferred = deferredFixes.find(d => d.task.task_id === taskId);
+  if (deferred) return deferred.task;
+  const heldBehind = heldFixes.find(h => h.task.task_id === taskId);
+  if (heldBehind) return heldBehind.task;
+  if (preemptingFix && preemptingFix.task_id === taskId) return preemptingFix;
+  return null;
+}
+
 function fixPRWorkspaceDir(task) {
   const safe = String(task.task_id || Date.now()).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64);
   return path.join(TASK_WORKSPACE_DIR, `.hive-fix-${safe}`);
@@ -4895,13 +4918,20 @@ function escapeRegExp(s) {
 // handleFixPRInterrupt decides spawn / preempt / defer for a fix-pr task that
 // arrived while currentTask is running.
 function handleFixPRInterrupt(msg, hub) {
-  if (parallelFixes.has(msg.task_id) || deferredFixes.some(d => d.task.task_id === msg.task_id)
-    || (preemptingFix && preemptingFix.task_id === msg.task_id)) {
-    console.log(`Ignoring duplicate fix-pr ${sanitizeHubText(msg.task_id)} — already handling it`);
-    return;
-  }
-  if (heldFixes.some(h => h.task.task_id === msg.task_id)) {
-    console.log(`Ignoring duplicate fix-pr ${sanitizeHubText(msg.task_id)} - already held behind the active fix for its PR`);
+  const held = fixPRHeldTask(msg.task_id);
+  if (held) {
+    if (fixPRIdentity(held) === fixPRIdentity(msg)) {
+      // A reconnect replay of the same logical dispatch: already running.
+      console.log(`Ignoring duplicate fix-pr ${sanitizeHubText(msg.task_id)} — already handling it`);
+      return;
+    }
+    // hivecommons/hive#22175: a hub restart reused this task ID for a
+    // different PR. Booking it as running would silently drop the new PR
+    // while the hub shows it in progress; reject it so the hub requeues it,
+    // and keep the surviving fix running under its own identity.
+    const reason = `task ID ${sanitizeHubText(msg.task_id)} already names a running fix for ${fixPRLabel(held)}; refusing to treat ${fixPRLabel(msg)} as a duplicate`;
+    console.warn(`Rejecting fix-pr ${fixPRLabel(msg)}: ${reason}`);
+    sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason, failure_kind: 'environment' });
     return;
   }
   // One fix worker per PR (hivecommons/hive#22146): a fresh task ID for a PR
@@ -10050,28 +10080,31 @@ function handleMessage(data, hub) {
       if ((msg.forge && msg.forge !== 'github' && msg.forge !== 'forgejo') ||
           (msg.forge === 'forgejo' && (!forgejoBase(msg) || !/^[1-9]\d*$/.test(String(msg.number || '')))) ||
           (currentTask && msg.kind === FIX_PR_KIND && (msg.forge === 'forgejo' || currentTask.forge === 'forgejo'))) {
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Invalid or unsupported Forgejo assignment', failure_kind: 'environment' });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Invalid or unsupported Forgejo assignment', failure_kind: 'environment' });
         break;
       }
       if (hub.disabled) {
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Hive disabled by contributor', failure_kind: 'environment' });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Hive disabled by contributor', failure_kind: 'environment' });
         break;
       }
       if (!currentTask && hub !== hubs[activeHubIndex]) {
         console.log(`Rejecting task ${msg.repo}#${msg.number} from ${hub.url} — hub is not the active polling slot`);
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Hub is not the active polling slot' });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Hub is not the active polling slot' });
         break;
       }
       // hivecommons/hive#12436: a fix-pr interrupt arriving mid-task runs
       // BESIDE the primary (spawn) or preempts it; it is never "Already has
-      // active task". With no task running it takes the ordinary path below.
-      if (msg.kind === FIX_PR_KIND && (currentTask || activeFixWorkerFor(msg))) {
+      // active task". With no task running it takes the ordinary path below,
+      // unless a fix for the same PR is still running (hivecommons/hive#22146)
+      // or a surviving fix already holds its task ID (a replay, or an ID a
+      // restarted hub reused for another PR: hivecommons/hive#22175).
+      if (msg.kind === FIX_PR_KIND && (currentTask || activeFixWorkerFor(msg) || fixPRHeldTask(msg.task_id))) {
         handleFixPRInterrupt(msg, hub);
         break;
       }
       if (currentTask) {
         console.log(`Rejecting task ${msg.repo}#${msg.number} from ${hub.url} — already working on ${currentTask.repo}#${currentTask.number}`);
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: 'Already has active task' });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Already has active task' });
         break;
       }
       // A task we already gave up on permanently must not restart the loop if
@@ -10079,7 +10112,7 @@ function handleMessage(data, hub) {
       // and stay available for other work.
       if (isGivenUp(taskKey(msg))) {
         console.log(`Rejecting ${taskKey(msg)} — previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`);
-        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, reason: `previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`, permanent: true });
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: `previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`, permanent: true });
         requestWork(hub, 'given_up_reject');
         break;
       }
@@ -10097,6 +10130,7 @@ function handleMessage(data, hub) {
           type: 'task_failed',
           seq: nextSeq(),
           task_id: msg.task_id,
+          task_gen: msg.task_gen,
           reason: `provider quota exhausted for ${BACKEND} — not a fault of this host; declining work for ${remaining} (${quotaHoldReason})`,
           failure_kind: 'environment',
         });
@@ -10111,6 +10145,7 @@ function handleMessage(data, hub) {
           type: 'task_failed',
           seq: nextSeq(),
           task_id: msg.task_id,
+          task_gen: msg.task_gen,
           reason: `${BACKEND} CLI login expired on this contributor — declining work until someone runs /login in the pane (${loginHoldReason})`,
           failure_kind: 'environment',
         });
@@ -10962,6 +10997,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     fixPRState,
     scanPaneForFixMarkers,
     relaySupportsParallelFixes,
+    fixPRIdentity,
     blockingPromptKey,
     getCLIState,
     setWs: (w) => { hubs[0].ws = w; },

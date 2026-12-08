@@ -24,6 +24,14 @@ const (
 	// phase, elapsed time, last activity and kick log, and the audit
 	// callback files one deduped work item per agent+repo series.
 	auditSandboxTimeout = "sandbox_timeout"
+	// auditSandboxWaitingForStart and auditSandboxJobNeverStarted: a placed
+	// kick pod's sandbox did not start (#22253); the second is the failure
+	// after the start grace, with the node and the pod-start detail.
+	auditSandboxWaitingForStart = "sandbox_waiting_for_start"
+	auditSandboxJobNeverStarted = "sandbox_job_never_started"
+	// neverStartedKeySep joins the (agent, node, pod-start detail) parts of the
+	// never-started self-report key.
+	neverStartedKeySep = "|"
 )
 
 // sandboxPhases holds the live phase of each in-flight sandboxed kick, keyed by
@@ -101,6 +109,14 @@ func (m *Manager) onJobEvent(name string, e kubejob.Event) {
 		m.auditSandbox(name, auditSandboxWaitingForNode, "reason="+e.Detail)
 	case kubejob.EventScheduled:
 		clearSandboxPhase(agent)
+	case kubejob.EventWaitingForStart:
+		setSandboxPhase(agent, crux.SandboxPhase{Phase: sandbox.FailReasonJobNeverStarted, Detail: e.Detail, Since: time.Now()})
+		if agent.OutputBuffer != nil {
+			agent.OutputBuffer.Write("sandbox Job pod on " + e.Node + " has not started: " + e.Detail)
+		}
+		m.auditSandbox(name, auditSandboxWaitingForStart, fmt.Sprintf("node=%s %s", e.Node, e.Detail))
+	case kubejob.EventStarted:
+		clearSandboxPhase(agent)
 	case kubejob.EventNodeRetry:
 		if agent.OutputBuffer != nil {
 			agent.OutputBuffer.Write("sandbox node preflight failed on " + e.Node + "; retrying on another node")
@@ -110,10 +126,10 @@ func (m *Manager) onJobEvent(name string, e kubejob.Event) {
 }
 
 // sandboxInfraFailureLocked handles a kick that failed for the infrastructure's
-// reason (node_unhealthy, waiting_for_node): the agent never ran, so it goes
-// back to Idle with the reason, not to Failed, and nothing that watches Failed
-// agents (restart, escalation, a failure-fix loop) sees it. The next cadence
-// tries again. It reports whether it handled the failure.
+// reason (node_unhealthy, waiting_for_node, job_never_started): the agent never
+// ran, so it goes back to Idle with the reason, not to Failed, and nothing that
+// watches Failed agents (restart, escalation, a failure-fix loop) sees it. The
+// next cadence tries again. It reports whether it handled the failure.
 func (m *Manager) sandboxInfraFailureLocked(agent *AgentProcess, name string, res SandboxKickResult, err error) bool {
 	reason := res.Sandbox.FailReason
 	if reason == "" {
@@ -126,6 +142,13 @@ func (m *Manager) sandboxInfraFailureLocked(agent *AgentProcess, name string, re
 		m.auditSandbox(name, auditSandboxSetupFailed, fmt.Sprintf("node=%s reason=%s workspace=%s", res.Sandbox.Node, err.Error(), res.Workspace))
 		return false
 	}
+	if reason == sandbox.FailReasonJobNeverStarted {
+		// The pod was placed but its sandbox never came up: a bad node,
+		// container runtime or storage backend, not anything the agent did.
+		// Report it once per (agent, node, pod-start detail) so it becomes a
+		// filed issue instead of an ordinary "kick timed out" (#22253).
+		m.observeCondition(crux.ClassSandboxJobNeverStarted, neverStartedKey(name, res.Sandbox), err.Error(), "")
+	}
 	if agent.Paused || agent.State == StatePaused {
 		agent.State = StatePaused
 	} else if agent.State != StateStopped {
@@ -136,9 +159,31 @@ func (m *Manager) sandboxInfraFailureLocked(agent *AgentProcess, name string, re
 		agent.OutputBuffer.Write("sandbox kick not run: " + err.Error())
 	}
 	action := auditSandboxNodeUnhealthy
-	if reason == sandbox.FailReasonWaitingForNode {
+	switch reason {
+	case sandbox.FailReasonWaitingForNode:
 		action = auditSandboxWaitingForNodeFail
+	case sandbox.FailReasonJobNeverStarted:
+		action = auditSandboxJobNeverStarted
 	}
-	m.auditSandbox(name, action, fmt.Sprintf("node=%s reason=%s workspace=%s", res.Sandbox.Node, err.Error(), res.Workspace))
+	detail := fmt.Sprintf("node=%s reason=%s workspace=%s", res.Sandbox.Node, err.Error(), res.Workspace)
+	if reason == sandbox.FailReasonJobNeverStarted && res.Sandbox.FailDetail != "" {
+		detail += " detail=" + res.Sandbox.FailDetail
+	}
+	m.auditSandbox(name, action, detail)
 	return true
+}
+
+// neverStartedKey is the self-report key a never-started kick is filed under:
+// agent, node and the pod-start detail, so one bad node or storage backend is
+// one issue and a later kick on another node is not folded into it.
+func neverStartedKey(agent string, res sandbox.Result) string {
+	node := res.Node
+	if node == "" {
+		node = "unknown-node"
+	}
+	detail := res.FailDetail
+	if detail == "" {
+		detail = "unknown-detail"
+	}
+	return agent + neverStartedKeySep + node + neverStartedKeySep + detail
 }

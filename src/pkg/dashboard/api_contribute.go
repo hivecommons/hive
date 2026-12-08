@@ -1341,6 +1341,19 @@ func (s *Server) handleContributeMe(w http.ResponseWriter, r *http.Request) {
 	store := s.contributeMetricsStore()
 	recent, covered, known := store.userRecent(seriesKey, recentWindowBuckets)
 	prRecent, prCovered, prKnown := store.userRecentPR(seriesKey, recentWindowBuckets)
+	// The rings can only lose work (a restart before #22187 dropped the
+	// unsampled delta), never invent it, so when the durable run log covers the
+	// whole window and holds more, it is the truer count: it reconstructs the
+	// lost buckets instead of waiting for the wrong window to age out.
+	if done, prs, covers := readRecentRunCredits(s.taskRunLogPathOrDefault(), seriesKey,
+		time.Now().Add(-recentWindowBuckets*time.Hour)); covers {
+		if done > recent {
+			recent, covered, known = done, recentWindowBuckets, true
+		}
+		if prs > prRecent {
+			prRecent, prCovered, prKnown = prs, recentWindowBuckets, true
+		}
+	}
 
 	resp := map[string]any{
 		"github_username":      profile.GitHubUsername,
