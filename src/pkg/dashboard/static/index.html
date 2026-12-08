@@ -3044,6 +3044,7 @@
     .gov-pr-model-seg.closed { background:var(--yellow); }
     .gov-pr-model-metrics { display:grid; grid-template-columns:repeat(6, minmax(42px, 1fr)); gap:5px; }
     .gov-pr-model-metric { color:var(--text); font-variant-numeric:tabular-nums; text-align:right; }
+    .gov-pr-model-ci { display:block; color:var(--muted); font-size:var(--fs-2xs); white-space:nowrap; }
     /* Column labels live once in the sticky header row; per-cell data-label is
        surfaced only at the narrow breakpoint where the header is hidden. */
     .gov-pr-model-head { position:sticky; top:0; z-index:1; margin:0 0 var(--sp-1); padding-block:var(--sp-1); background:var(--surface-3); border-bottom:1px solid var(--border); color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; font-weight:700; }
@@ -37449,7 +37450,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 no_ship: runPct(eff.nothing_to_ship_rate),
                 runs: measured ? String(eff.runs) : runPct(0),
               };
-              const metrics = `<div class="gov-pr-model-metrics" role="group" aria-label="Model effectiveness metrics">${GOV_PR_MODEL_COLUMNS.map(([key, label]) => `<div class="gov-pr-model-metric" data-label="${label}">${values[key]}</div>`).join('')}</div>`;
+              // Sample size and compact Wilson 95% interval under each primary
+              // rate, the full interval on hover (#22319). No interval, no change.
+              const rateCI = (v, r, n) => {
+                if (!Array.isArray(r) || r.length !== 2) return v;
+                const size = Number(n) || 0;
+                return `<span class="gov-pr-model-rate" title="95% Wilson interval ${pct(r[0])} to ${pct(r[1])} over n=${size}">${v}<span class="gov-pr-model-ci">n=${size} · ${Math.round((Number(r[0]) || 0) * 100)}-${pct(r[1])}</span></span>`;
+              };
+              const cells = {
+                ...values,
+                first_pass: rateCI(values.first_pass, eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci, eff.first_pass_merge_rate_n ?? eff.merged_prs ?? rw.sample_prs),
+                pr_runs: measured ? rateCI(values.pr_runs, eff.verified_pr_run_rate_ci, eff.verified_pr_run_rate_n ?? eff.runs) : values.pr_runs,
+                fail: measured ? rateCI(values.fail, eff.failure_rate_ci, eff.failure_rate_n ?? eff.runs) : values.fail,
+                no_ship: measured ? rateCI(values.no_ship, eff.nothing_to_ship_rate_ci, eff.nothing_to_ship_rate_n ?? eff.runs) : values.no_ship,
+              };
+              const metrics = `<div class="gov-pr-model-metrics" role="group" aria-label="Model effectiveness metrics">${GOV_PR_MODEL_COLUMNS.map(([key, label]) => `<div class="gov-pr-model-metric" data-label="${label}">${cells[key]}</div>`).join('')}</div>`;
               const backends = Array.isArray(b.backends) && b.backends.length ? b.backends : String(b.backend || 'unknown').split(',').map(x => x.trim()).filter(Boolean);
               const backendChips = backends.map(x => `<span class="gov-pr-model-backend">${escapeHtml(x)}</span>`).join('');
               const sliceRework = s => `${s.prs || 0} PRs (${s.merged || 0} merged, ${s.open || 0} open, ${s.closed_unmerged || 0} closed-unmerged) · first pass ${s.first_pass_merged || 0}/${s.sample_prs || 0} · avg rounds ${(s.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(s.avg_fix_attempts || 0).toFixed(1)}`;

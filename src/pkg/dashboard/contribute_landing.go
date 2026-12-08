@@ -3206,6 +3206,16 @@ var effectiveModelsLastData=null;
 var effectiveModelsRequested=false;
 function effectivePct(v){return ((Number(v)||0)*100).toFixed(0)+'%%';}
 function effectiveRunPct(x,v){return Number(x&&x.runs||0)>0?effectivePct(v):'—';}
+// effectiveRateCI shows a rate's sample size and compact Wilson 95%% interval
+// inline, with the full interval on hover (#22319). key names the rate
+// (first_pass_merge_rate, verified_pr_run_rate, ...); its key_n and key_ci
+// fields come from the API. Without an interval (n = 0) the cell is unchanged.
+function effectiveRateCI(x,key,cell){
+  var r=x&&x[key+'_ci'];
+  if(!r||r.length!==2)return cell;
+  var n=Number(x[key+'_n']||0),lo=Math.round((Number(r[0])||0)*100),hi=Math.round((Number(r[1])||0)*100);
+  return '<div class="effective-rate" title="95%% Wilson interval '+lo+'%% to '+hi+'%% over n='+n+'">'+cell+'<div class="effective-sub effective-ci">n='+n+' · '+lo+'-'+hi+'%%</div></div>';
+}
 function effectiveCoverageText(c){
   if(!c)return '';
   var days=Number(c.closed_pr_lookback_days||0);
@@ -3268,13 +3278,13 @@ function renderEffectiveModels(data){
         }).join('<br>');
         return '<tr><td><div class="effective-model">'+esc(x.model||'unknown')+'</div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+'</div></td>'+
           '<td>'+Number(x.merged_prs||0)+'<div class="effective-sub">'+Number(x.prs||0)+' PRs</div></td>'+
-          '<td>'+effectivePct(x.first_pass_merge_rate)+'</td>'+
+          '<td>'+effectiveRateCI(x,'first_pass_merge_rate',effectivePct(x.first_pass_merge_rate))+'</td>'+
           '<td>'+effectiveFixed(x.avg_review_rounds)+'</td>'+
           '<td>'+effectiveFixed(x.avg_fix_attempts)+'</td>'+
           '<td>'+Number(x.runs||0)+'</td>'+
-          '<td>'+effectiveRunPct(x,x.verified_pr_run_rate)+'<div class="effective-sub">'+Number(x.verified_pr_runs||0)+' PR runs</div></td>'+
-          '<td>'+effectiveRunPct(x,x.failure_rate)+'</td>'+
-          '<td>'+effectiveRunPct(x,x.nothing_to_ship_rate)+'</td>'+
+          '<td>'+effectiveRateCI(x,'verified_pr_run_rate',effectiveRunPct(x,x.verified_pr_run_rate))+'<div class="effective-sub">'+Number(x.verified_pr_runs||0)+' PR runs</div></td>'+
+          '<td>'+effectiveRateCI(x,'failure_rate',effectiveRunPct(x,x.failure_rate))+'</td>'+
+          '<td>'+effectiveRateCI(x,'nothing_to_ship_rate',effectiveRunPct(x,x.nothing_to_ship_rate))+'</td>'+
           '<td class="effective-muted">'+(worst||'—')+'</td></tr>';
       }).join('')+'</tbody></table>';
   }
@@ -3294,11 +3304,11 @@ function effectiveConfigRows(list){
       return '<tr><td>'+(x.effectiveness_rank?('#'+Number(x.effectiveness_rank)):'-')+'</td>'+
         '<td><div class="effective-model">'+esc(x.configuration||'unknown')+'</div><div class="effective-sub">'+esc(mode)+' · '+esc(x.runtime||'unknown')+'</div></td>'+
         '<td>'+Number(x.merged_prs||0)+'<div class="effective-sub">'+Number(x.prs||0)+' PRs</div></td>'+
-        '<td>'+effectivePct(x.first_pass_merge_rate)+'</td>'+
+        '<td>'+effectiveRateCI(x,'first_pass_merge_rate',effectivePct(x.first_pass_merge_rate))+'</td>'+
         '<td>'+Number(x.runs||0)+'</td>'+
-        '<td>'+effectiveRunPct(x,x.verified_pr_run_rate)+'</td>'+
-        '<td>'+effectiveRunPct(x,x.failure_rate)+'</td>'+
-        '<td>'+effectiveRunPct(x,x.nothing_to_ship_rate)+'</td></tr>';
+        '<td>'+effectiveRateCI(x,'verified_pr_run_rate',effectiveRunPct(x,x.verified_pr_run_rate))+'</td>'+
+        '<td>'+effectiveRateCI(x,'failure_rate',effectiveRunPct(x,x.failure_rate))+'</td>'+
+        '<td>'+effectiveRateCI(x,'nothing_to_ship_rate',effectiveRunPct(x,x.nothing_to_ship_rate))+'</td></tr>';
     }).join('')+'</tbody></table>';
 }
 document.addEventListener('click',function(e){

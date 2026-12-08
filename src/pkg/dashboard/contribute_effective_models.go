@@ -90,6 +90,18 @@ type contributeEffectiveModelRow struct {
 	// account refused (quota, login). They are kept out of RunCount, the
 	// rates and Score: the model never got to work (#21751).
 	EnvironmentFailedRuns int `json:"environment_failed_runs"`
+	// Sample size (n) and Wilson 95% interval [low, high] behind each
+	// primary rate (#22319): merged PRs for first pass, runs for the three
+	// run rates. A *_ci field is omitted when its n is 0. Filled by
+	// annotateEffectiveModelRateIntervals.
+	FirstPassMergeRateN  int       `json:"first_pass_merge_rate_n"`
+	FirstPassMergeRateCI []float64 `json:"first_pass_merge_rate_ci,omitempty"`
+	VerifiedPRRunRateN   int       `json:"verified_pr_run_rate_n"`
+	VerifiedPRRunRateCI  []float64 `json:"verified_pr_run_rate_ci,omitempty"`
+	FailureRateN         int       `json:"failure_rate_n"`
+	FailureRateCI        []float64 `json:"failure_rate_ci,omitempty"`
+	NothingToShipRateN   int       `json:"nothing_to_ship_rate_n"`
+	NothingToShipRateCI  []float64 `json:"nothing_to_ship_rate_ci,omitempty"`
 }
 
 type effectiveRunStats struct {
@@ -114,8 +126,38 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	resp := aggregateContributeEffectiveModelsSample(prs, runs, window, filter, sample, now)
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&resp.Coverage, history, prs, windowDur, now)
+	annotateEffectiveModelRateIntervals(&resp)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// annotateEffectiveModelRateIntervals fills the sample size and Wilson
+// interval of every primary rate on the model rows and the run
+// configuration rows (#22319).
+func annotateEffectiveModelRateIntervals(resp *contributeEffectiveModelsResponse) {
+	for _, list := range [][]contributeEffectiveModelRow{resp.Ranked, resp.Insufficient} {
+		for i := range list {
+			list[i].setRateIntervals()
+		}
+	}
+	for _, list := range [][]contributeEffectiveConfigRow{resp.Configurations.Ranked, resp.Configurations.Insufficient} {
+		for i := range list {
+			list[i].setRateIntervals()
+		}
+	}
+}
+
+// setRateIntervals sets each primary rate's n and Wilson interval from the
+// row's counts: merged PRs for first pass, runs for the run rates.
+func (row *contributeEffectiveModelRow) setRateIntervals() {
+	row.FirstPassMergeRateN = row.MergedPRs
+	row.FirstPassMergeRateCI = wilsonCI(row.FirstPassMerged, row.MergedPRs)
+	row.VerifiedPRRunRateN = row.RunCount
+	row.VerifiedPRRunRateCI = wilsonCI(row.VerifiedPRRuns, row.RunCount)
+	row.FailureRateN = row.RunCount
+	row.FailureRateCI = wilsonCI(row.FailedRuns, row.RunCount)
+	row.NothingToShipRateN = row.RunCount
+	row.NothingToShipRateCI = wilsonCI(row.NothingToShipRuns, row.RunCount)
 }
 
 func effectiveModelsMinMergedPRs() int {

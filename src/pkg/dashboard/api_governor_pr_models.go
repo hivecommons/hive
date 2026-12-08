@@ -248,6 +248,11 @@ type governorPRModelEffectiveness struct {
 	VerifiedPRRunRateCI  []float64 `json:"verified_pr_run_rate_ci,omitempty"`
 	FailureRateCI        []float64 `json:"failure_rate_ci,omitempty"`
 	NothingToShipRateCI  []float64 `json:"nothing_to_ship_rate_ci,omitempty"`
+	// Sample size (n) behind each interval above (#22319).
+	FirstPassMergeRateN int `json:"first_pass_merge_rate_n"`
+	VerifiedPRRunRateN  int `json:"verified_pr_run_rate_n"`
+	FailureRateN        int `json:"failure_rate_n"`
+	NothingToShipRateN  int `json:"nothing_to_ship_rate_n"`
 }
 
 type governorPRMostReworkedItem struct {
@@ -581,6 +586,11 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		VerifiedPRRunRateCI:  wilsonCI(rateCount(row.VerifiedPRRunRate, row.RunCount), row.RunCount),
 		FailureRateCI:        wilsonCI(rateCount(row.FailureRate, row.RunCount), row.RunCount),
 		NothingToShipRateCI:  wilsonCI(rateCount(row.NothingToShipRate, row.RunCount), row.RunCount),
+
+		FirstPassMergeRateN: row.MergedPRs,
+		VerifiedPRRunRateN:  row.RunCount,
+		FailureRateN:        row.RunCount,
+		NothingToShipRateN:  row.RunCount,
 	}
 }
 
