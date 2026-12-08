@@ -358,3 +358,22 @@ func TestSweepLogsTheEscalationOncePerRun(t *testing.T) {
 		t.Fatalf("missing-grant WARN logged %d times, want 1:\n%s", got, logs.String())
 	}
 }
+
+// A grant that comes back and is lost again in the same run is a new missing
+// episode: its escalation is logged again, like RefreshGrant's WARN.
+func TestSweepLogsTheEscalationAgainAfterTheGrantReturns(t *testing.T) {
+	api := &contextSweepAPI{sweepAPI: newSweepAPI(), has: map[string]bool{}}
+	api.addPR("o/r", OpenPR{Number: 2, HeadSHA: sweepHead(2), Title: "✨ x"})
+	var logs bytes.Buffer
+	g := New(api, func(string) Mode { return ModeShadow }, slog.New(slog.NewTextHandler(&logs, nil)))
+	now := Cutoff.Add(time.Hour)
+	g.Now = func() time.Time { return now }
+	for _, grant := range []GrantInfo{grantNoneFixture, grantNoneFixture, grantWriteFixture, grantNoneFixture} {
+		g.Grant = func(context.Context) (GrantInfo, error) { return grant, nil }
+		g.Sweep(context.Background(), api, []string{"o/r"})
+		now = now.Add(GrantTTL)
+	}
+	if got := strings.Count(logs.String(), GrantMissingEscalationMsg); got != 2 {
+		t.Fatalf("escalation WARN logged %d times, want 2 (one per missing episode):\n%s", got, logs.String())
+	}
+}

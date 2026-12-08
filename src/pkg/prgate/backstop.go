@@ -193,7 +193,8 @@ func (g *Gate) escalateMissingGrant(ctx context.Context, b BackstopAPI, repo str
 		return false
 	}
 	// A missing grant is a configuration state (hivecommons/hive#22303):
-	// the escalation is logged once per repository per run, not every sweep.
+	// the escalation is logged once per repository per missing-grant episode,
+	// not every sweep (RefreshGrant clears the memo when the grant returns).
 	g.mu.Lock()
 	key := strings.ToLower(repo)
 	first := !g.escalated[key]
