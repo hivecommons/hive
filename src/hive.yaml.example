@@ -113,6 +113,10 @@ project:
 # authorized users, allow-listed bots) receive informational notices only.
 # sentinel:
 #   trusted_authors_block: false  # set true to block trusted authors too
+#   auto_refine:                  # opt-in, default off (#22248)
+#     enabled: false              # refine a (path, shape) after N releases at distinct heads
+#     min_releases: 3             # N; re-releases of one head count once
+#     max_shapes: 5               # hard cap on auto-refined pairs (ceiling 20)
 
 # Optional observe-only session taint recorder (docs/design/session-taint.md).
 # Default: off, and nothing is recorded. When enabled it keeps a bounded,
@@ -738,9 +742,16 @@ governor:
     # exempt: [do-not-merge]             # Labels that hide issues/PRs from agent queues
     # ready_for_review: ready-for-review # Gate label the hive applies instead of `hold` when its PR waits on review (#18468)
     # decision_needed: decision-needed   # Gate label the hive applies instead of `hold` when it needs a human decision
-    # priority_order:                   # Rank human-filed actionable issues by these labels, highest first, then oldest first (#21461); [] = off
+    # priority_order:                   # Rank human-filed actionable issues by these labels, highest first, then oldest first (#21461); [] = off; ignored (with a boot warning) when priority is set (#22215)
     #   - priority/critical-urgent
     #   - priority/important-soon
+    # priority:                         # Label-to-priority mapping on the normalised scale (urgent/high/medium/low/none) shared with Jira and Projects (#22215).
+    #   - label: priority/critical-urgent  # Mapped labels are the tier-0 membership; inside tier 0 issues rank by priority (urgent first), then table order, then oldest first
+    #     priority: urgent                 # none keeps a label in tier 0 unranked; [] turns the ranking off (membership keeps its legacy source)
+    #   - label: priority/important-soon   # Absent: seeded from HIVE_ACTIONABLE_PRIORITY_LABELS (membership) and priority_order (ranking), so nothing changes unless configured
+    #     priority: high                   # Scanner beads for issues with a mapped label get the mapped priority deterministically (urgent=0 through low=3)
+    #   - label: kind/bug
+    #     priority: none
     stage:                              # Hive-owned stage/NN-* pipeline labels (docs/labels-and-control-signals.md)
       enabled: true                     # One stage label per open issue/PR, plus author/* and the stage/stalled marker
       # stalled:                        # stage/stalled = "no activity"; never applied while the item waits on the hive (#12534)

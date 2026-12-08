@@ -122,8 +122,32 @@ func staticForgeMinter(creds cruxconfig.ForgeCredentials) pushbroker.TokenMinter
 // block when project.forge names one of them, and each repo_policies entry
 // that lands on one. A GitHub-only config yields none.
 func forgeRemoteHosts(cfg *config.Config) []string {
+	return forgeHostsOfKinds(cfg, config.ForgeGitea, config.ForgeForgejo)
+}
+
+// nonGitHubForgeHosts lists the hosts of every forge URL a repo on a non-GitHub
+// forge (GitLab, Gitea or Forgejo) of cfg resolves to. The boot registers
+// these with the agents' proxy (hivecommons/hive#22087) so its mode rules and
+// the per-forge hard denies apply to an agent's direct GitLab/Gitea/Forgejo
+// API calls instead of the traffic passing through an opaque tunnel. A
+// GitHub-only config yields none, so its proxy behaves exactly as before.
+func nonGitHubForgeHosts(cfg *config.Config) []string {
+	return forgeHostsOfKinds(cfg, config.ForgeGitLab, config.ForgeGitea, config.ForgeForgejo)
+}
+
+// forgeHostsOfKinds lists the hosts of every forge URL a repo of cfg resolves
+// to when its kind is one of kinds: the project-wide block of that kind when
+// project.forge selects it, and each repo_policies entry that lands on it.
+// Duplicates are collapsed and the result is sorted. A GitLab block with no
+// URL defaults to gitlab.com, so a project.forge: gitlab hive registers
+// gitlab.com even without gitlab.gitlab_url.
+func forgeHostsOfKinds(cfg *config.Config, kinds ...string) []string {
 	if cfg == nil {
 		return nil
+	}
+	wanted := make(map[string]bool, len(kinds))
+	for _, k := range kinds {
+		wanted[k] = true
 	}
 	repos := append([]string{""}, cfg.Project.Repos...)
 	for _, rp := range cfg.Project.RepoPolicies {
@@ -132,7 +156,7 @@ func forgeRemoteHosts(cfg *config.Config) []string {
 	seen := map[string]bool{}
 	var hosts []string
 	for _, repo := range repos {
-		if kind := cfg.ForgeKindForRepo(repo); kind != config.ForgeForgejo && kind != config.ForgeGitea {
+		if !wanted[cfg.ForgeKindForRepo(repo)] {
 			continue
 		}
 		u, err := url.Parse(strings.TrimSpace(cfg.ForgeURLForRepo(repo)))
@@ -162,10 +186,10 @@ func (b *boot) bootForgeRemoteResolver() pushbroker.ForgeRemoteResolver {
 }
 
 // wireForgeRemotes points sandbox kicks at each repo's own forge, and
-// registers the configured Gitea and Forgejo hosts with the agents' proxy so
-// its mode rules and the Gitea/Forgejo hard denies apply to them. The
-// Sessions workspace clone gets the same resolver when it is created
-// (userSessionRuntime).
+// registers the configured GitLab, Gitea and Forgejo hosts with the agents'
+// proxy so its mode rules and the per-forge hard denies apply to them
+// (hivecommons/hive#22087). The Sessions workspace clone gets the same
+// resolver when it is created (userSessionRuntime).
 //
 // It also warns, once per boot, when Forgejo repos have no
 // forgejo.integration (hivecommons/hive#19917), and when any repo is on Gitea
@@ -175,7 +199,7 @@ func (b *boot) wireForgeRemotes() {
 	if s, ok := b.agentMgr.(forgeRemoteSetter); ok {
 		s.SetSandboxForgeRemotes(b.bootForgeRemoteResolver())
 	}
-	proxy.SetForgeHosts(forgeRemoteHosts(b.cfg))
+	proxy.SetForgeHosts(nonGitHubForgeHosts(b.cfg))
 	if w := b.cfg.ForgejoSharedWriteTokenWarning(); w != "" && b.logger != nil {
 		b.logger.Warn(w, "fix", "forgejo.integration")
 	}

@@ -43,6 +43,9 @@ const (
 //   - quality.formal    (Config.Quality.Formal opt-in, ACMM L5+ effective gate)
 //   - review.plan_match (Config.Review.PlanMatch.Enabled, the plan_match
 //     review perspective, hivecommons/hive#8317)
+//   - review.final_review (Config.Review.FinalReview.Enabled, the opt-in
+//     final_review merge gate, hivecommons/hive#21582; refused while the
+//     rest of the config would fail its load check)
 //   - runs.spektacular  (Config.Runs.Spektacular.Enabled + Binary; the stage
 //     runner of hivecommons/hive#8303, default off)
 //   - publication       (Config.Publication: the audit campaign's authorized
@@ -120,6 +123,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		RunWaitSeverity            *string `json:"runWaitSeverity"`
 
 		PlanMatchEnabled          *bool     `json:"planMatchEnabled"`
+		FinalReviewEnabled        *bool     `json:"finalReviewEnabled"`
 		SpektacularEnabled        *bool     `json:"spektacularEnabled"`
 		SpektacularBinary         *string   `json:"spektacularBinary"`
 		SpektacularPollS          *int      `json:"spektacularPollS"`
@@ -310,6 +314,12 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 				jsonError(w, fmt.Sprintf("invalid rotation tier for %s: %s", agent, tier), http.StatusBadRequest)
 				return
 			}
+		}
+	}
+	if body.FinalReviewEnabled != nil && *body.FinalReviewEnabled {
+		if err := s.deps.Config.FinalReviewEnableError(); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 	}
 	if body.PublicationPrivateChannel != nil {
@@ -533,6 +543,9 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	}
 	if body.PlanMatchEnabled != nil {
 		cfg.Review.PlanMatch.Enabled = *body.PlanMatchEnabled
+	}
+	if body.FinalReviewEnabled != nil {
+		cfg.Review.FinalReview.Enabled = *body.FinalReviewEnabled
 	}
 	if body.ClaimsEnabled != nil {
 		cfg.Governor.Claims.Enabled = *body.ClaimsEnabled
@@ -855,6 +868,7 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 		"planFromLabel":                       planFromLabel,
 		"formalEnabled":                       cfg.Quality.Formal,
 		"planMatchEnabled":                    cfg.Review.PlanMatch.Enabled,
+		"finalReviewEnabled":                  cfg.Review.FinalReview.Enabled,
 		"extFlueEnabled":                      cfg.Runs.External.Flue.Enabled,
 		"extFlueMode":                         cfg.FlueBindingMode(),
 		"extFlueModes":                        config.FlueBindingModes(),

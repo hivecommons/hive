@@ -163,6 +163,8 @@ implementation details alongside this readable reference.
 
 Any label containing a configured hold substring is held; held issues/PRs leave agent kicks, PR merge lanes, and the task-list sweep. Held red PRs still route back to their owning agent for CI repair, with instructions not to remove the hold.
 
+**Dashboard:** open the issue or PR's **⋯** menu and choose **Hold** (and **Release hold** to lift it). The file-level equivalent is the built-in hold label list; a dashboard hold adds the label itself.
+
 **Who applies it:** A person. The hive never applies `hold` itself ([#18468](https://github.com/hivecommons/hive/issues/18468)): a `hold` means "do not merge / do not act", and the hive never implements, decomposes, relays or merges a held item, and never removes the label. When one of the hive's own gates needs a person it applies [`ready-for-review` or `decision-needed`](#ready-for-review-decision-needed) instead. Builds before #18468 applied literal `hold` from the level gate, #5117, reporter trust, holdguard, owner-only delegated decisions and SHA-hold; the boot migration swaps those (see below).
 
 **Checked by:** GitHub enumeration, auto-merge sweeps, task-list sweep. **When:** Enumeration and sweeps.
@@ -939,6 +941,8 @@ On by default (`good_first_issue.enabled: false` opts out), hive applies both la
 
 Below L6 this resolves off for every repo; at L6, PRs can still be opened, reviewed and held when the per-repo switch is off, but Hive refuses every merge path for that repo. At L6 the merge lanes still evaluate a switched-off repo's PRs each pass in an observe-only mode that records a stage (090 *auto-merge off* once approved and green) and writes nothing else, so existing `hold` / `hive-pause/<hive-id>` labels stay put; below L6 the lanes skip the repo and stage nothing.
 
+**Dashboard:** the repository card's **auto-merge** switch on **Projects**, or **Settings → Repos**. The file-level equivalent is `project.repo_policies[].auto_merge` in `hive.yaml`.
+
 **Who applies it:** Operator/dashboard/admin MCP.
 
 **Checked by:** `hive-merge` relay, App self-authored auto-merge sweep, the governor's automerge sweep (queued-label, trusted-author and contributor lanes), the serialized merge lane, proxy. **When:** Merge relay request; each merge lane's check of the repository when its pass reaches it (a lane already working through a repository's pull requests can finish them; the governor's sweep sees a switch on once the save is published to it, when the save returns or by the end of the governor cycle running at the time); the serialized merge lane's merge front; proxy direct merge attempt.
@@ -967,11 +971,13 @@ Permanently exempt; exact match is case-insensitive but prefix matching follows 
 
 Same exempt behavior as `do-not-merge`; wins over required-label admission. Defaults include `nightly-tests`, `LFX`, `meta-tracker`, `auto-qa-tuning-report`, `adopters`, `changes-requested`, `waiting-on-author`.
 
+**Dashboard:** **Settings → Labels → Exempt labels (deny-list)**, then add the label to the list. For issues that must stay human-only, add `human-only` (or `needs-human`) there and apply it to the issue. The file-level equivalent is the `governor.labels.exempt` list in `hive.yaml`.
+
 **Who applies it:** Operator/dashboard.
 
 **Checked by:** Exempt filter. **When:** Enumeration/sweeps.
 
-**Release or override.** Remove label or config entry
+**Release or override.** Remove the label from the item, or remove it from the list on **Settings → Labels → Exempt labels (deny-list)** / `governor.labels.exempt`.
 
 **Configuration and implementation.** `governor.labels.exempt` (`src/pkg/config/governor_config.go:351`, where `LabelsConfig` appears; `src/pkg/config/defaults.go:369-375`)
 
@@ -1028,6 +1034,8 @@ The stage reconciler strips a stray `agent/*` or `hive/<hive-id>` from any open 
 **Applies to:** PRs. **Kind:** Permit.
 
 Queue label for human/owner merge action; the sweep also requires its normal authorization and skips held/exempt PRs. Adding by hand is not enough if the App approval/authorization is absent.
+
+**Dashboard:** **Settings → Labels → Auto-merge queue label → Queue label** changes which label queues a PR (default `lgtm`; applies after a restart). The file-level equivalent is `governor.labels.automerge` in `hive.yaml`.
 
 **Who applies it:** Dashboard/merger.
 
@@ -1129,6 +1137,8 @@ With `reporter_trust.enabled: true`, an issue whose reporter's GitHub `author_as
 
 When the triage label appears, the same poll loop removes `needs-triage` only if the marker records that Hive added it, then the issue enters the backlog. Independently of the marker, the stage sweep removes `needs-triage` once the issue reaches 020 or later (claiming settles triage; see `stage/015-triage-needed` below) — this is what retires the `needs-triage` that `fleetreport` stamps on hive-filed self-reports at filing. It does so at most once per issue: if anything puts the label back afterwards (a repository's own triage tooling, such as Prow's `require-matching-label` action, or a person), the hive leaves it on that issue from then on and logs one line saying so (hivecommons/hive#18387). The label coming back is only judged while the issue sits at 020 or later, so a claim released back to 015 does not count. The yield lives on the issue's stage record: an issue that drops out of staging entirely (closed, or no stage derived) loses that record, and if it re-enters staging the hive may remove the label once more. Trusted reporters' issues pass untouched.
 
+**Dashboard:** **Settings → Labels → Reporter trust** turns the gate on and sets the trusted associations, extra trusted logins and the triage labels. The file-level equivalent is `project.issue_filter.reporter_trust` in `hive.yaml`.
+
 Runs after holds/exempts and before `require_labels`, so the ordinary allow-list still applies afterwards. Hive- and bot-filed issues are not judged here (#5117 owns them). Counted as "needs triage" on the repo card, not as a generic filter refusal.
 
 **Who applies it:** Human; Hive App for the visibility comment/label.
@@ -1171,7 +1181,9 @@ A child the issue-request relay itself linked as a GitHub sub-issue inherits ack
 
 **Applies to:** Human-filed issues. **Kind:** Soft ordering.
 
-Human-filed issues with these labels go to tier 0 in kick lists. Inside tier 0, issues are ordered by `governor.labels.priority_order` (default `priority/critical-urgent`, then `priority/important-soon`; an explicit `[]` turns it off), then oldest first. The kick line names the label that ranked an issue, for example `[human, priority/critical-urgent]` (#21461).
+**Dashboard:** **Settings → Labels → Label priorities** edits the label-to-priority table (**+ Add label**, **Restore defaults**); a change applies without a restart. The file-level equivalent is `governor.labels.priority` in `hive.yaml`.
+
+Human-filed issues with these labels go to tier 0 in kick lists. The label-to-priority mapping is `governor.labels.priority`, an ordered list of `{label, priority}` entries on the normalised scale (`urgent`/`high`/`medium`/`low`/`none`) shared with the Jira and Projects work sources: the mapped labels are the tier-0 membership, and inside tier 0 issues are ordered by mapped priority (urgent first, then high, medium, low; equal priorities keep table order), then oldest first. `none` keeps a label in tier 0 unranked. The default mapping reproduces the legacy behaviour exactly: membership is the default `HIVE_ACTIONABLE_PRIORITY_LABELS` list, the ranking is `priority/critical-urgent` (urgent) then `priority/important-soon` (high), and every other tier-0 label is unranked. An explicit empty list turns the ranking off while membership keeps its legacy source. The kick line names the ranking label and the resolved priority, for example `[human, priority/critical-urgent, urgent]` (#21461, #22215); the dashboard issue pill shows the resolved priority, and the scanner passes the mapped priority to `bd create --priority` deterministically (urgent=0 through low=3) instead of choosing a number.
 
 **Who applies it:** Human/Hive.
 
@@ -1179,7 +1191,7 @@ Human-filed issues with these labels go to tier 0 in kick lists. Inside tier 0, 
 
 **Release or override.** Remove label
 
-**Configuration and implementation.** `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0) (`src/pkg/github/client.go:4665-4698`)
+**Configuration and implementation.** `governor.labels.priority` (Settings, Labels tab), seeded when absent from `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0); when both the mapping and a legacy surface are set the legacy one is ignored with a boot warning (`src/pkg/github/client.go:4665-4698`)
 
 ### Retired names and compatibility signals
 

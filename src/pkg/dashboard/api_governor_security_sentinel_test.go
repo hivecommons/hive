@@ -110,3 +110,39 @@ func TestGovernorSecuritySentinelRejectsBadInput(t *testing.T) {
 		t.Fatalf("rejected input leaked into config: %+v", deps.Config.Sentinel)
 	}
 }
+
+// sentinel.auto_refine (#22248) is default off, exposed in the Settings
+// response with N = 3 and the cap, saved through the security overlay, and
+// validated: N of 1 and a cap above the hard ceiling are refused.
+func TestGovernorSecuritySentinelAutoRefineSetting(t *testing.T) {
+	s, deps := apiServer(t)
+	sn := decodeJSON(t, doGet(s, "/api/config/governor"))["security"].(map[string]any)["sentinel"].(map[string]any)
+	if sn["autoRefineEnabled"] != false || sn["autoRefineMinReleases"].(float64) != 3 ||
+		sn["autoRefineMaxShapes"].(float64) != float64(config.DefaultSentinelAutoRefineMaxShapes) ||
+		sn["autoRefineMaxShapesCeiling"].(float64) != float64(config.MaxSentinelAutoRefineShapes) {
+		t.Fatalf("auto-refine must default off with N=3: %#v", sn)
+	}
+
+	rec := doPut(s, "/api/config/governor/security", map[string]any{
+		"sentinel": map[string]any{"autoRefineEnabled": true, "autoRefineMinReleases": 4, "autoRefineMaxShapes": 2},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT = %d: %s", rec.Code, rec.Body.String())
+	}
+	if a := deps.Config.Sentinel.AutoRefine; !a.Enabled || a.MinReleases != 4 || a.MaxShapes != 2 {
+		t.Fatalf("auto_refine not persisted: %+v", a)
+	}
+
+	for name, body := range map[string]map[string]any{
+		"one release":      {"autoRefineMinReleases": 1},
+		"cap over ceiling": {"autoRefineMaxShapes": config.MaxSentinelAutoRefineShapes + 1},
+	} {
+		rec := doPut(s, "/api/config/governor/security", map[string]any{"sentinel": body})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: PUT = %d, want 400: %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	if a := deps.Config.Sentinel.AutoRefine; a.MinReleases != 4 || a.MaxShapes != 2 {
+		t.Fatalf("rejected input leaked into config: %+v", a)
+	}
+}

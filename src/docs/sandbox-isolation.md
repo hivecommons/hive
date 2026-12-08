@@ -300,11 +300,22 @@ A timed-out run is a signal, not a bare failure. The run record carries `repo`, 
 
 **`job.schedule_timeout_s`: fail fast when no node takes the pod.** While waiting on the Job, hive also reads its pod. If the pod stays `PodScheduled=False` with reason `Unschedulable` for `schedule_timeout_s` (default 600 s, in `job`, with the global value as the fallback for an agent's own `job` block), hive fails the kick as `waiting_for_node` with the scheduler's message (for example `0/38 nodes are available: ...`), deletes the Job and releases the agent, instead of holding its slot for the whole kick timeout plus the cluster-side deadline margin. There is no retry; the next cadence tries again. While it waits the dashboard shows `Job waiting for a node` with the scheduler's message, distinct from `Job running`, and the audit log records `sandbox_waiting_for_node`, then `sandbox_waiting_for_node_failed` if it gives up. If your cluster autoscaler needs longer than ten minutes to add an accelerator node, raise `schedule_timeout_s`; the kick timeout still bounds the wait.
 
+**`job.start_grace_s`: fail fast when the pod is placed but never starts (#22253).** A pod can be scheduled and still never start: the node's container runtime may hang creating the sandbox, or a new volume mount (typically an RWX NFS claim) may hang, leaving the pod at `Init:0/1` with `PodReadyToStartContainers=False` and no container ever running. That used to hold the agent's slot for the whole `activeDeadlineSeconds` (kick timeout plus margin) and then fail as an ordinary `BackoffLimitExceeded` timeout, while every re-kick was refused with "a sandbox kick is already running". While it waits, hive now reads the pod's start state and fails the kick as `job_never_started` once any of these has held for `start_grace_s` (default 300 s):
+
+- `PodReadyToStartContainers=False` (the kubelet's sandbox/mount condition, on clusters that set it), or
+- no container or init container has a running or terminated state (a waiting `ContainerCreating` container counts as not started), or
+- the pod never gets past `Pending` — the same state a pod with only a `Scheduled` event shows.
+
+The typed failure names the pod phase, the last waiting reason and message, and the node, and it deletes the Job, which releases the agent's slot for the next governor pass (which may place the pod on another node). It is not counted as an agent failure or as a handled kick timeout: the agent returns to `idle`, the agent's output records that the pod has not started while the grace runs, and the audit log records `sandbox_waiting_for_start`, then `sandbox_job_never_started` with the node and pod-start detail.
+
+The failure also self-reports under the class **`sandbox_job_never_started`**, once per (agent, node, pod-start detail), so a bad node or storage backend becomes a filed issue instead of a silent timeout. `start_grace_s` is set per agent or hive-wide in `job` (the global value is the fallback for an agent's own `job` block); `HIVE_SANDBOX_JOB_START_GRACE_S` (whole seconds) overrides an unset value, and an explicit config value always wins. Raise it for a cluster whose image pulls or mounts legitimately take longer than five minutes; the kick timeout still bounds the wait.
+
 | Reason | Meaning | What to check |
 |--------|---------|---------------|
 | `node_unhealthy` | `preflight`, or a `setup.health_commands` check, failed on the node, and again on the retry node | The command's output in the kick log; the node named in the run record; cordon or fix the node |
 | `setup_failed` | a `setup.commands` command failed or timed out; no retry | The command's output in the kick log; the setup script and the package mirror it installs from |
 | `waiting_for_node` | the pod stayed Unschedulable past `schedule_timeout_s` | The scheduler's message in the kick log: `node_selector`, `affinity`, `tolerations`, device `resources` and `scheduler_name` against the cluster's nodes; a retry excluding the only fitting node ends here |
+| `job_never_started` | the pod was placed on a node but its sandbox or containers did not start within `start_grace_s` | The node and the pod-start detail in the run record and audit log: the node's container runtime (sandbox creation) and the volume mounts behind the workspace and extra claims, typically the NFS/PVC backend; drain the node or fix the storage backend |
 
 ### Workspace setup before the agent
 

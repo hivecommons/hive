@@ -53,6 +53,23 @@ mask() {
 	if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "::add-mask::$1"; fi
 }
 
+# codeberg.org's registry has returned transient 503s on the Forgejo image
+# pull (hivecommons/hive#22161); retry with backoff instead of failing the
+# whole lane on one flaky pull.
+pull_with_retry() {
+	local image=$1 attempt=1 max=6 delay=5
+	until docker pull "$image"; do
+		if [ "$attempt" -ge "$max" ]; then
+			echo "::error::docker pull $image failed after $max attempts" >&2
+			return 1
+		fi
+		echo "docker pull $image failed (attempt $attempt/$max); retrying in ${delay}s" >&2
+		sleep "$delay"
+		attempt=$((attempt + 1))
+		delay=$((delay * 2))
+	done
+}
+
 # The agents' request queues live where the spoke keeps them. The lane runs
 # the relay and the agent tools as one unprivileged user, so that user owns
 # the directory, as the hive does on a spoke.
@@ -71,6 +88,7 @@ openssl req -newkey rsa:2048 -nodes -keyout "$STATE/pki/srv.key" -out "$STATE/pk
 openssl x509 -req -in "$STATE/pki/srv.csr" -CA "$STATE/pki/ca.crt" -CAkey "$STATE/pki/ca.key" \
 	-CAcreateserial -out "$STATE/pki/srv.crt" -days 1 \
 	-extfile <(printf 'subjectAltName=DNS:%s,DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth' "$EDGE") 2>/dev/null
+pull_with_retry "$FORGEJO_IMAGE"
 docker run --rm --entrypoint cat "$FORGEJO_IMAGE" /etc/ssl/certs/ca-certificates.crt >"$STATE/pki/bundle.pem"
 cat "$STATE/pki/ca.crt" >>"$STATE/pki/bundle.pem"
 cat /etc/ssl/certs/ca-certificates.crt "$STATE/pki/ca.crt" >"$STATE/host-bundle.pem"

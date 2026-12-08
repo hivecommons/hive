@@ -48,15 +48,21 @@ const (
 )
 
 // writeAccess are the Forgejo permission levels that may author a pull
-// request whose closing keywords the sweep honours.
+// request whose closing keywords the sweep honours. forge.PermissionAssignable
+// is deliberately absent (#22075): the assignee list also holds members of a
+// team with write on any one unit, or with read on pull requests, and a
+// merged pull request only proves its author could open one, which takes no
+// write, so closing someone's issue needs a permission the API vouches for.
+// trustedAuthor warns once per author when it refuses that answer.
 var writeAccess = map[string]bool{"write": true, "admin": true, "owner": true}
 
 // releaseAccess are the levels that may release a merge with the automerge
 // label. It adds forge.PermissionAssignable, the answer when the hive's
 // Forgejo user has write but not admin and Forgejo refuses the permission
 // API (#19914): the timeline already shows the labeller added a label to the
-// pull request, which Forgejo allows only with write on pull requests. The
-// close-on-merge author check has no such evidence and keeps writeAccess.
+// pull request, which Forgejo allows only with write on pull requests. That
+// timeline evidence is why the automerge sweep accepts the assignee list
+// where the close-on-merge author check, which has none, refuses it (#22075).
 var releaseAccess = map[string]bool{"write": true, "admin": true, "owner": true, forge.PermissionAssignable: true}
 
 // closingRefRe matches a same-repository closing keyword ("Fixes #12").
@@ -378,8 +384,10 @@ func (s *Sweeper) CloseOnMerge(ctx context.Context) []CloseOutcome {
 		// repo or site admin token this only proves the login is a writer,
 		// which is why the docs say forgejo.login must be the token's own
 		// user. It is checked once per repo, at the first pull request that
-		// would close something.
+		// would close something. authorWarned deduplicates the assignee-list
+		// refusal's WARN (#22075) the same way, once per author.
 		selfChecked, selfTrusted := false, false
+		authorWarned := map[string]bool{}
 		for _, pr := range pulls {
 			age := now.Sub(pr.MergedAt)
 			if age < DefaultCloseGrace || age > DefaultCloseMaxAge {
@@ -403,7 +411,7 @@ func (s *Sweeper) CloseOnMerge(ctx context.Context) []CloseOutcome {
 			if !selfTrusted {
 				break
 			}
-			if !s.trustedAuthor(ctx, api, repo, self, pr.Author) {
+			if !s.trustedAuthor(ctx, api, repo, self, pr.Author, authorWarned) {
 				continue
 			}
 			for _, issue := range refs {
@@ -418,7 +426,15 @@ func (s *Sweeper) CloseOnMerge(ctx context.Context) []CloseOutcome {
 	return out
 }
 
-func (s *Sweeper) trustedAuthor(ctx context.Context, api forge.SweepAPI, repo, self, author string) bool {
+// trustedAuthor reports whether author's merged pull requests may close
+// issues: the hive's own user, or another login whose permission reads as
+// write, admin or owner. The assignee-list answer is deliberately refused
+// (#22075): Forgejo's list also holds members of a team with write on any
+// one unit, or with read on pull requests, and a merged pull request only
+// proves its author could open one, which takes no write. warned holds the
+// authors this repo pass has already warned about, so the refusal names
+// each author once however many pull requests carry closing keywords.
+func (s *Sweeper) trustedAuthor(ctx context.Context, api forge.SweepAPI, repo, self, author string, warned map[string]bool) bool {
 	if author == "" {
 		return false
 	}
@@ -429,7 +445,14 @@ func (s *Sweeper) trustedAuthor(ctx context.Context, api forge.SweepAPI, repo, s
 		return false
 	}
 	perm, err := api.Permission(ctx, repo, author)
-	return err == nil && writeAccess[perm]
+	if err == nil && writeAccess[perm] {
+		return true
+	}
+	if err == nil && perm == forge.PermissionAssignable && !warned[author] {
+		warned[author] = true
+		s.log().Warn("forgejo close-on-merge: refusing an author found only on the repo's assignee list, which is weaker than write; honouring closing keywords needs a permission the sweep can read as write, admin or owner, and reading another user's permission needs a repository-admin hive user", "repo", repo, "author", author)
+	}
+	return false
 }
 
 // isContributorLogin reports whether login is a shared contributor identity.

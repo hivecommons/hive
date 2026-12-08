@@ -339,6 +339,9 @@ const (
 type ReviewModelPoolEntry struct {
 	Backend string `yaml:"backend" json:"backend,omitempty"`
 	Model   string `yaml:"model" json:"model,omitempty"`
+	// Effort is the reasoning effort the review sub-agent is told to run
+	// Model at (hivecommons/hive#21582). Empty leaves the backend's default.
+	Effort string `yaml:"effort,omitempty" json:"effort,omitempty"`
 }
 
 type ReviewModelsConfig struct {

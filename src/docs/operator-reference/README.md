@@ -317,7 +317,7 @@ rate-limit header the base interval is used unchanged.
 
 ## Configuration blocks
 
-Top-level YAML keys accepted by `config.Config`:
+Top-level YAML keys accepted by `config.Config`. Where a key has a dashboard control, the row names that Settings path first and the key is the file-level equivalent. A key with no row-level path has no dashboard control yet and is set in `hive.yaml`; see [Dashboard settings explained](../settings.md) for the control-by-control guide.
 
 | Block | Purpose | Notes |
 |---|---|---|
@@ -325,8 +325,8 @@ Top-level YAML keys accepted by `config.Config`:
 | `project.agent_issue_decision_policy` | `resolve`. | `resolve` keeps Hive-authored issues from parking at `stage/045-needs-decision` for non-risk engineering questions (sequencing, naming, numbering, config shape, scope, approach A vs B); agents record `Decision taken by hive: …` and the relay downgrades to `stage/010-actionable`. The gate applies to the `issue`, `comment --needs-decision` and `label` paths alike; a typed `--step-kind` owner step always parks. `escalate` parks every Hive-authored `--needs-decision` request. Risk parks still require `Risk: <category>`. |
 | `project.agent_issue_decision_policy` | `resolve`. | `resolve` keeps Hive-authored issues from parking at `stage/045-needs-decision` for non-risk engineering questions (sequencing, naming, numbering, config shape, scope, approach A vs B); agents record `Decision taken by hive: …` and the relay downgrades to `stage/010-actionable`. `escalate` parks every Hive-authored `--needs-decision` request. Risk parks still require `Risk: <category>`. Exception: a create whose Summary asks a maintainer or owner to decide, confirm or accept [always parks](../hive-open-issue.md#a-summary-line-that-asks-a-maintainer-parks-without-the-flag). |
 | `policies` | Optional git/local policy prompt source. | Hot-reloaded when configured. |
-| `agents` | Agent definitions and behavior metadata. | Per-agent overlays may also live under `data.agents_dir`. |
-| `governor` | Cadences, labels, sensing, health, budgets, inference gateways, trajectory review. | See notable fields below. |
+| `agents` | Agent definitions and behavior metadata. | Per-agent overlays may also live under `data.agents_dir`. Pause or resume an agent with **⏸ pause** / **▶ resume** on its card on the **Agents** page (the control for `agents.<name>.paused`), or edit the agent's tabs under **Settings → Agents**. |
+| `governor` | Cadences, labels, sensing, health, budgets, inference gateways, trajectory review. | See notable fields below. Labels are edited on **Settings → Labels** (see [Label policy](../agent-configuration.md#label-policy-which-issues-agents-may-work)), budgets on **Settings → Budget**, thresholds on **Settings → Thresholds**, sensing on **Settings → Sensing** and logging on **Settings → Logging**. |
 | `github` | PAT or GitHub App credentials and forge URLs. | Use one auth method. |
 | `classifier` | Keyword or optional Jev smart classifier for lane routing, haiku/sonnet/opus tier selection, and triage. | Defaults to keyword-only with no network calls. See [Jev smart classifier](../jev-smart-classifier.md). |
 | `notifications` | ntfy, Slack, and Discord webhooks. | All optional; see [notifications.md](../notifications.md). |

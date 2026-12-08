@@ -10,6 +10,8 @@ inference, deployment, contributor, and legacy helper-script variables, see
 
 For where the file lives and how to apply changes, see [Editing `hive.yaml`](editing-hive-yaml.md).
 
+Where a setting has a dashboard control, [Dashboard settings explained](settings.md) names the control path first and the `hive.yaml` key is the file-level equivalent. A setting with no dashboard control is marked as such in the pages below.
+
 
 The reference is organized into the sections below. Existing links to this page remain available here.
 

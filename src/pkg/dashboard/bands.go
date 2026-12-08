@@ -82,8 +82,15 @@ type IssueBandInfo struct {
 	Held         bool     `json:"held"`
 	HoldReason   string   `json:"hold_reason,omitempty"`
 	Stale        bool     `json:"stale"`
-	Signals      []Signal `json:"signals"`
-	Chip         string   `json:"chip,omitempty"`
+	// LabelPriority is the resolved label priority (urgent/high/medium/
+	// low) that ranks the issue inside tier 0 via
+	// governor.labels.priority (hivecommons/hive#22215); empty when the
+	// issue carries no ranked label. Named label_priority, not priority,
+	// because overviewStatusIssue embeds github.Issue too and its native
+	// worksource priority already owns the "priority" JSON key.
+	LabelPriority string   `json:"label_priority,omitempty"`
+	Signals       []Signal `json:"signals"`
+	Chip          string   `json:"chip,omitempty"`
 }
 
 type PRBandInfo struct {
@@ -265,7 +272,7 @@ func IssueBand(issue github.Issue, held bool, cfg config.DashboardIssueBandsConf
 			chip = "hold"
 		}
 	}
-	return IssueBandInfo{Band: band, Role: role, Acknowledged: acknowledged, Held: held, HoldReason: heldReason(issue.Labels, false, "", nil), Stale: stale, Signals: signals, Chip: chip}
+	return IssueBandInfo{Band: band, Role: role, Acknowledged: acknowledged, Held: held, HoldReason: heldReason(issue.Labels, false, "", nil), Stale: stale, LabelPriority: github.ActionableIssuePriority(issue), Signals: signals, Chip: chip}
 }
 
 // issueLabelChip returns the chip word for the highest-precedence waiting
@@ -278,6 +285,7 @@ func issueLabelChip(labels map[string]bool) string {
 		}
 	}
 	return ""
+
 }
 
 type linkedPRState struct{ open, merged bool }

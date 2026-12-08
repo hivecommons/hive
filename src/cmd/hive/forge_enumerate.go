@@ -25,10 +25,10 @@ import (
 //
 // Only gates that need nothing beyond the list payload are applied: hold,
 // exempt and hard-suppress labels, project.issue_filter, and reporter trust.
-// On Forgejo each listed pull request's CI status and mergeability are also
-// read (fillForgePRState, hivecommons/hive#20364); on GitLab and Gitea they,
-// like the GitHub-only enrichments (review signals, dependency links), stay
-// at their "unknown" zero values.
+// On Gitea, Forgejo and GitLab each listed pull request's CI status and
+// mergeability are also read (fillForgePRState, hivecommons/hive#20364;
+// GitLab: #22107, Gitea: #22079); the GitHub-only enrichments (review
+// signals, dependency links) stay at their "unknown" zero values.
 //
 // A GitHub-only hive never reaches this file. A hive that mixes GitHub and
 // another forge (hivecommons/hive#19703) enumerates through the GitHub client
@@ -170,8 +170,9 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 		return enum, fmt.Errorf("listing change requests for %s: %w", repo, err)
 	}
 	enum.counts = github.RepoCounts{Issues: len(issues), PRs: len(crs)}
-	// The Forgejo and GitLab adapters serve the per-PR reads (forge.ReadAPI;
-	// GitLab: hivecommons/hive#22107).
+	// The Gitea, Forgejo and GitLab adapters serve the per-PR reads
+	// (forge.ReadAPI; GitLab: hivecommons/hive#22107, Gitea:
+	// hivecommons/hive#22079).
 	reader, _ := lister.(forge.ReadAPI)
 
 	for _, is := range issues {
@@ -263,26 +264,27 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 
 // fillForgePRState sets pr's CIStatus, FailingChecks, CIRealCheckRuns and
 // Mergeable from the forge's own pull request and commit status reads
-// (hivecommons/hive#20364), so the merge classifier gives a Forgejo PR a real
-// verdict instead of "CI unknown"; a GitLab merge request gets the same from
-// the GitLab adapter, which maps its pipeline job statuses onto these
-// states (#22107). On a read failure, or when the head moved
-// between the list and the read, pr is left as it was: unknown, which the
-// classifier fails closed on.
+// (hivecommons/hive#20364), so the merge classifier gives a Forgejo or Gitea
+// pull request a real verdict instead of "CI unknown"; a GitLab merge
+// request gets the same from the GitLab adapter, which maps its pipeline
+// job statuses onto these states (#22107). On a read failure, or when the
+// head moved between the list and the read, pr is left as it was: unknown,
+// which the classifier fails closed on.
 //
 // CIStatus follows the Forgejo sweep's rule (forgesweep.tryMerge): only a
 // combined "success" with at least one status is "success"; a "failure" or
 // "error" status makes it "failure" and names the failing contexts; anything
 // else ("pending", "warning", or no status at all) is "pending".
 //
-// Forgejo's mergeable is a bare bool that says only whether the branch merges
-// without conflicts; it says nothing about CI, which is why the classifier
-// also requires CIStatus "success" off GitHub. True is MergeableYes. False on
-// the open, non-draft PR the enumeration keeps is a conflict, as
-// forgeReadView reports it to `hive-gh pr view` (CONFLICTING); it is recorded
-// as GitHub's "dirty" so the classifier routes it to the conflict bucket. A
-// false while Forgejo is still running its own conflict check cannot be told
-// apart from a real conflict and is corrected on the next pass.
+// The Gitea family's mergeable (Gitea and Forgejo) is a bare bool that says
+// only whether the branch merges without conflicts; it says nothing about
+// CI, which is why the classifier also requires CIStatus "success" off
+// GitHub. True is MergeableYes. False on the open, non-draft PR the
+// enumeration keeps is a conflict, as forgeReadView reports it to
+// `hive-gh pr view` (CONFLICTING); it is recorded as GitHub's "dirty" so the
+// classifier routes it to the conflict bucket. A false while the forge is
+// still running its own conflict check cannot be told apart from a real
+// conflict and is corrected on the next pass.
 func fillForgePRState(ctx context.Context, reader forge.ReadAPI, pr *github.PullRequest) error {
 	head := strings.TrimSpace(pr.HeadSHA)
 	if head == "" {

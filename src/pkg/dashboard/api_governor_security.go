@@ -93,6 +93,10 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 			// sensitivePaths again. Repositories it does not name keep their
 			// list; the hive-wide list is never changed here.
 			RepoSensitivePaths map[string]*[]string `json:"repoSensitivePaths"`
+			// sentinel.auto_refine (#22248): opt-in, default off.
+			AutoRefineEnabled     *bool `json:"autoRefineEnabled"`
+			AutoRefineMinReleases *int  `json:"autoRefineMinReleases"`
+			AutoRefineMaxShapes   *int  `json:"autoRefineMaxShapes"`
 		} `json:"sentinel"`
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -137,6 +141,15 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		}
 		if body.Sentinel.MaxActions != nil {
 			sc.MaxActions = *body.Sentinel.MaxActions
+		}
+		if body.Sentinel.AutoRefineEnabled != nil {
+			sc.AutoRefine.Enabled = *body.Sentinel.AutoRefineEnabled
+		}
+		if body.Sentinel.AutoRefineMinReleases != nil {
+			sc.AutoRefine.MinReleases = *body.Sentinel.AutoRefineMinReleases
+		}
+		if body.Sentinel.AutoRefineMaxShapes != nil {
+			sc.AutoRefine.MaxShapes = *body.Sentinel.AutoRefineMaxShapes
 		}
 		if err := config.ValidateSentinel(sc); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
@@ -618,7 +631,28 @@ func sentinelSectionResponse(sc config.SentinelConfig, overrides []config.RepoSe
 		// This build takes sentinel.repoSensitivePaths on PUT; the admin MCP
 		// refuses to send it to a hive that does not say so.
 		"repoSensitivePathsSettable": true,
+		// sentinel.refinements: maintainer-confirmed (path, shape) pairs
+		// from the release-feedback loop (#22247), editable here only
+		// through the proposals panel's Confirm and Revert (the leaves are
+		// also valid by hand in hive.yaml).
+		"refinements": nonNilSentinelRefinements(sc.Refinements),
+		// sentinel.auto_refine.enabled / .min_releases / .max_shapes
+		// (#22248): opt-in auto-refinement after N releases at distinct
+		// heads, capped at max_shapes pairs (never above the ceiling).
+		"autoRefineEnabled":          sc.AutoRefine.Enabled,
+		"autoRefineMinReleases":      sc.AutoRefine.MinReleasesOrDefault(),
+		"autoRefineMaxShapes":        sc.AutoRefine.MaxShapesOrDefault(),
+		"autoRefineMaxShapesCeiling": config.MaxSentinelAutoRefineShapes,
 	}
+}
+
+// nonNilSentinelRefinements renders the confirmed refinements as a
+// non-nil slice so the JSON field is [] rather than null.
+func nonNilSentinelRefinements(in []config.SentinelRefinement) []config.SentinelRefinement {
+	if in == nil {
+		return []config.SentinelRefinement{}
+	}
+	return in
 }
 
 // intentDefaultsResponse lists the built-in intent patterns an empty

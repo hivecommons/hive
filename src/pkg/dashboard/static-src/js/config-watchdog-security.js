@@ -1158,12 +1158,33 @@
         <div class="config-field-row">
           <div class="config-field"><label>Exempt logins ${yamlHint('sentinel.exempt_logins[]')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Exempt logins', `Comma-separated GitHub logins never flagged (e.g. the org's release bot). Use sparingly — maintainers should still be reviewed when touching OWNERS.`)}</label><input type="text" value="${esc((sn.exemptLogins || []).join(', '))}" placeholder="release-bot" data-change-action="gh84" ${sn.enabled ? '' : 'disabled'}></div>
           <div class="config-field"><label>Repos (optional allow-list) ${yamlHint('sentinel.repos[]')}</label><input type="text" value="${esc((sn.repos || []).join(', '))}" placeholder="all project repos" data-change-action="gh85" ${sn.enabled ? '' : 'disabled'}></div>
+        </div>
+        <div class="config-toggle">
+          <div class="config-toggle-switch ${sn.autoRefineEnabled ? 'on' : ''} ${sn.enabled ? '' : 'disabled'}" data-action="toggleSentinelAutoRefine"></div>
+          <span class="config-toggle-label">Auto-refine after consistent releases ${yamlHint('sentinel.auto_refine.enabled')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Auto-refine after consistent releases', `Default off. When on, a (path, shape) pair that maintainers released as reviewed-benign at the configured number of distinct heads is refined automatically, without a per-pair confirmation. Behavior-class detections are never eligible, every automatic refinement is journaled with its supporting releases under Rule refinements below, and Revert there restores the alert.`)}</span>
+        </div>
+        <div class="config-field-row">
+          <div class="config-field"><label>Releases at distinct heads (N) ${yamlHint('sentinel.auto_refine.min_releases')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Releases at distinct heads', `How many maintainer releases of the same (path, shape), each at a different head SHA, auto-refinement needs. Re-releasing one head counts once. Default 3, at least 2.`)}</label><input type="number" min="2" max="100" value="${Number(sn.autoRefineMinReleases) || 3}" data-change-action="markSentinelDirty" data-arg0="autoRefineMinReleases" data-arg-types="s,N" ${sn.enabled && sn.autoRefineEnabled ? '' : 'disabled'}></div>
+          <div class="config-field"><label>Max auto-refined pairs ${yamlHint('sentinel.auto_refine.max_shapes')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Max auto-refined pairs', `Hard cap on how many (path, shape) pairs auto-refinement may suppress at once. Pairs past the cap wait for a maintainer's confirmation. Default 5, never above ${Number(sn.autoRefineMaxShapesCeiling) || 20}.`)}</label><input type="number" min="1" max="${Number(sn.autoRefineMaxShapesCeiling) || 20}" value="${Number(sn.autoRefineMaxShapes) || 5}" data-change-action="markSentinelDirty" data-arg0="autoRefineMaxShapes" data-arg-types="s,N" ${sn.enabled && sn.autoRefineEnabled ? '' : 'disabled'}></div>
         </div>`;
       setTimeout(loadSentinelFindings, 0);
       const suspiciousFindings = `
         <div class="qa-schedule" id="sentinel-findings">
           <div class="qa-schedule-label">Sentinel findings ${settingHelpMark('settings', 'features', 'Write-back containment', `Every PR the sentinel flagged this process lifetime, including findings the write-back containment gate kept off GitHub (ACMM level below the sentinel floor, no opt-in label, or a PR that predates hive's write access). Suppressed findings exist only here and in /api/sentinel.`)}</div>
           <div id="sentinel-findings-host"><div class="qa-note">Loading…</div></div>
+        </div>`;
+
+      /* Release feedback (#22246, #22247): when a maintainer releases a
+         sentinel hold as reviewed-benign, Hive records the flagged path and
+         the normalized shape of its change; the panel below proposes "do
+         not alert on <shape> under <path>" for a maintainer to confirm
+         (written to sentinel.refinements and revertable here) or dismiss.
+         Loaded asynchronously, like the findings table above. */
+      setTimeout(loadSentinelRefinements, 0);
+      const releaseFeedback = `
+        <div class="qa-schedule" id="sentinel-refinements">
+          <div class="qa-schedule-label">Rule refinements from released holds ${settingHelpMark('settings', 'features', 'Rule refinements from released holds', `When a maintainer releases a sentinel hold as reviewed-benign, Hive records the flagged path and the shape of its change. Pairs with at least one supporting release are proposed here; Confirm writes the refinement to <code>sentinel.refinements</code> so sensitive_path stops alerting on that exact path and shape (behavior rules are never refined), Revert removes the refinement (the hunk-aware rule still applies on its own), and Dismiss remembers the decision for those releases. Nothing is refined without a confirmation unless <code>sentinel.auto_refine</code> is on: then a pair released at N distinct heads is refined automatically (up to the cap), listed here with its supporting releases, and Revert restores the alert.`)}</div>
+          <div id="sentinel-refinements-host"><div class="qa-note">Loading…</div></div>
         </div>`;
 
       return `
@@ -1174,7 +1195,7 @@
         ${renderSecuritySection('Access', renderGovAccess())}
         ${renderSecuritySection('Input Defense', inputDefense)}
         ${renderSecuritySection('Merge Gates', mergeGates)}
-        ${renderSecuritySection('Suspicious Activity', suspicious + suspiciousFindings)}
+        ${renderSecuritySection('Suspicious Activity', suspicious + suspiciousFindings + releaseFeedback)}
         ${renderSecuritySection('Isolation', isolation)}
         ${renderSecuritySection('Write Surface', writeSurface)}
         ${renderSecuritySection('Prompt sources', promptSources)}

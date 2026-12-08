@@ -1145,7 +1145,7 @@ push re-arms it.
 
 | Behavior | Fires when |
 |---|---|
-| `sensitive_path` | Any changed file matches a sensitive-path glob. |
+| `sensitive_path` | Any changed file matches a sensitive-path glob. Two path kinds are read hunk by hunk ([#22233](https://github.com/hivecommons/hive/issues/22233)): a modified `package.json` whose changed lines are all plain entries in the top-level `scripts` block, none a lifecycle hook (`preinstall`, `install`, `postinstall`, `prepare`, `prepublish`, ...) and none fetching, installing or running remote content (`curl`, `wget`, `\| sh`, a URL or git spec, `npm install`, ...), does not fire; a dependencies, devDependencies, peerDependencies, optionalDependencies, overrides, resolutions or any other field change does. A modified `.github/workflows/*.yml` whose changed lines all sit under `jobs` (steps, `run` scripts, `if`, `needs`, timeouts) does not fire; a hunk touching `permissions`, `secrets`, `on:` triggers, `uses`/`with`, `runs-on`, `container`, `services`, `environment`, `env`, `GITHUB_ENV`/`GITHUB_PATH` or network egress does. Anything the classifier cannot read confidently stays path-granular: an added, removed or renamed file, a binary or missing patch, a truncated hunk, a hunk whose enclosing block is not visible, or any other file kind. The behavior rules below still read the same lines. |
 | `owner_self_nomination` | The PR author adds their own login to an OWNERS/CODEOWNERS/MAINTAINERS file. |
 | `permission_escalation` | A workflow/CI file widens `permissions:` (`write-all`, `contents: write`, `id-token: write`, …), or a role/RBAC manifest grants `*`/cluster-admin. |
 | `secret_exposure` | Added lines look like credentials (PEM blocks, AWS/GitHub/Slack tokens, `password=`), or a workflow echoes/uploads `secrets.*`. |
@@ -1165,6 +1165,10 @@ push re-arms it.
 | `sentinel.exempt_logins` | empty | GitHub logins never flagged (e.g. a release bot). Use sparingly. |
 | `sentinel.repos` | empty = all watched repos | Optional `owner/repo` allow-list. |
 | `sentinel.max_actions` | `20` | Caps label/comment/remediation actions per pass. |
+| `sentinel.refinements` | empty | Maintainer-confirmed rule refinements from the release-feedback loop ([#22246](https://github.com/hivecommons/hive/issues/22246), [#22247](https://github.com/hivecommons/hive/issues/22247)): `{path, shape}` pairs, written by the Security tab's Confirm button and revertable there or here. A confirmed refinement stops `sensitive_path` firing on that exact path when the change's normalized shape matches (today: `package.json scripts-only`, `workflow non-permission hunks`); behavior rules are never refined. |
+| `sentinel.auto_refine.enabled` | `false` | Opt-in automatic refinement ([#22248](https://github.com/hivecommons/hive/issues/22248)): once maintainers have released holds of the same `{path, shape}` at `min_releases` distinct heads, the pair is refined without a per-pair confirmation. Off means nothing is refined automatically and no journaled automatic refinement applies. |
+| `sentinel.auto_refine.min_releases` | `3` | N: releases at **distinct heads** required. Re-releasing one head counts once. At least `2`. |
+| `sentinel.auto_refine.max_shapes` | `5` | Hard cap on how many `{path, shape}` pairs auto-refinement may suppress at once; pairs past it wait for a maintainer's confirmation. Never above `20`. |
 
 **Branch-promotion pull requests.** Where the promotion merge lane runs
 (the self-authored sweep: `auto_merge.self_authored` on, at its ACMM level),
@@ -1205,6 +1209,40 @@ the dashboard writes the owner-only `/api/config/governor/security` overlay.
 Every alert is also written to the dashboard audit log as `sentinel-alert`,
 and, when `evidence.enabled` is on, recorded under `sentinel` in the flagged
 head's [review evidence bundle](../review-evidence.md).
+
+**Release feedback** ([#22233](https://github.com/hivecommons/hive/issues/22233),
+[#22246](https://github.com/hivecommons/hive/issues/22246),
+[#22247](https://github.com/hivecommons/hive/issues/22247)). When a
+maintainer releases a hold as reviewed-benign (removes the label after
+review, or approves the head from the dashboard), the sweep records the
+flagged path together with the normalized shape of its change (for example
+`package.json scripts-only` or `workflow non-permission hunks`), the head
+SHA and the releasing maintainer, next to the sentinel audit trail; the
+corpus opens with the two releases cited in #22233 and persists across
+restarts. Recording changes no alert decision. The Security tab groups the
+records into proposed refinements ("do not alert on `<shape>` under
+`<path>`") with their supporting releases; **Confirm** writes the pair to
+`sentinel.refinements` (the alert stops for exactly that path and shape;
+**Revert** removes the refinement, while the hunk-aware rule above still
+applies on its own), **Dismiss** remembers the decision for those
+releases. Behavior-class detections (credential paths, privilege
+escalation, secret exposure, remote code execution) are never recorded and
+never offered; nothing is refined without a maintainer's confirmation
+unless `sentinel.auto_refine` is on.
+
+**Auto-refinement** ([#22248](https://github.com/hivecommons/hive/issues/22248),
+opt-in, default off). With `sentinel.auto_refine.enabled: true`, a pair
+whose recorded releases span `min_releases` (default 3) distinct head SHAs
+is refined automatically after the release that completes the count, up to
+`max_shapes` (default 5, ceiling 20) active automatic refinements. Pairs a
+maintainer dismissed or already confirmed are never auto-refined, and a
+release whose hold also carried a behavior-class finding never counts.
+Every automatic refinement is audited as `sentinel-auto-refine` with its
+supporting releases and journaled next to the release records; the
+Security tab lists the journal and its **Revert** restores the alert from
+the next sweep. A reverted pair needs `min_releases` new releases at
+distinct heads before it is refined again. Turning the setting off stops
+every automatic refinement from applying immediately.
 
 The sentinel judges the PR's **current head** (hivecommons/hive#19262,
 `pkg/github/sentinel_head_scope.go`). Each new head is evaluated on its own

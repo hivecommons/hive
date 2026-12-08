@@ -203,6 +203,11 @@ pinned:
   # CE container, v6 inherits the package through the top-ups, and v4 is
   # feature-frozen.
   gitlab-smoke.yml: [-v4, -v6]
+  # Nightly + path-filtered Gitea smoke (#22080) follows the Forgejo and
+  # GitLab smoke lanes: it exercises the Gitea adapter's forge.Merger against
+  # a live Gitea container, v6 inherits the package through the top-ups, and
+  # v4 is feature-frozen.
+  gitea-smoke.yml: [-v4, -v6]
   # Publishes the headless Twitch streamer image (#15594) from v5 only: the
   # image is operator tooling, not a hive release channel, so it follows the
   # default branch rather than every release line; v4 is feature-frozen.

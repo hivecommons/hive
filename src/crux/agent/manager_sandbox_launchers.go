@@ -127,6 +127,7 @@ func JobOptionsFromConfig(job config.SandboxJobConfig) kubejob.Options {
 		ImagePullSecrets:    append([]string(nil), job.ImagePullSecrets...),
 		TTLSeconds:          job.TTLSeconds,
 		ScheduleTimeout:     time.Duration(job.ScheduleTimeoutS) * time.Second,
+		StartGrace:          time.Duration(job.EffectiveStartGraceS(os.Getenv)) * time.Second,
 		RelayImage:          job.RelayImage,
 		RelayRunAsUser:      job.RelayRunAsUser,
 		Resources: kubejob.Resources{

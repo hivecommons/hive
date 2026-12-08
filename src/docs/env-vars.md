@@ -191,6 +191,7 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_CONVERGENCE_MODE` | No | `convergence.mode` in `hive.yaml`, else `shadow` | Process-level override of the convergence mode (`off`, `shadow`, `enforce`) so an operator can flip the mode without editing `hive.yaml`. An **unset** mode takes the default, `shadow`, which computes and records admission decisions without withholding any work. A **non-empty but unrecognised** value — a typo, or a mode this build does not know — still resolves to `off`. |
 | `HIVE_RELEASE_LINE_LAG_MAX` | No | `5` | Alarm threshold for the release-line drift surface ([#6960](https://github.com/hivecommons/hive/issues/6960)): how many commits the hosted edge line (`v5`) may sit behind the stable default branch (`v4`) before the dashboard status flags the line as drifting (`releaseLineLag.exceeded`). An unset, empty, non-numeric, or negative value falls back to the default — it can never silently disable the alarm. An unknown lag (tips unresolved or the compare failed) is reported as `unknown`, never a healthy zero. |
 | `HIVE_WATCHDOG_PAUSE` | No | unset (not paused) | Fleet-wide watchdog kill switch (`1`, `true`, `yes`, `on`). Read at every config resolve, so it takes effect without a restart. It can only ever REDUCE authority: it never turns a watchdog on and never promotes observe to heal. |
+| `HIVE_FORK_PR_AUTOMATION` | No | unset (both actions follow `auto_merge.fork_prs.*`, default on) | Process-wide kill switch for [fork PR automation](fork-pr-automation.md): `0`, `false`, `off`, `no` or `disabled` (case-insensitive) turns off both the automatic `ok-to-test` label and the fork-head re-home. Any other value leaves the config in charge. |
 | `HIVE_DELEGATION_CHAIN_ENABLED` | No | disabled | Enables delegation chain minting (`1`, `true`, `yes`, `on` — same spelling as `HIVE_METRICS_ENABLED`). Read on each call rather than cached, so disabling it on a misbehaving spoke does not require a pod roll. |
 | `HIVE_ALLOW_PRIVATE_GIT_SOURCE` | No | `false` | Exact `true` opt-in read by `pkg/knowledge/gitsource.go` to allow knowledge Git sources whose host resolves to a private/internal address (self-hosted GitLab and similar). Off by default as SSRF protection. |
 | `HIVE_SHARED_AGENT_HOME` | No | per-agent HOME | Escape hatch (`1`) restoring the legacy shared-HOME layout for agents. |
@@ -472,6 +473,7 @@ and [network/credential controls](security-model.md#5-network-and-credentials).
 | `HIVE_LITELLM_MODELS` | No | static fallback aliases | Comma-separated LiteLLM model IDs used when discovery returns none. |
 | `HIVE_BOB_API_KEY` | Required only for Bob agents in pods unless a key file is mounted or saved on `/data` | `/secrets/bob_api_key` or `/data/secrets/bob_api_key` may be used first | Hive-side Bob API key source. The value is injected into Bob as `BOBSHELL_API_KEY`; Bob HTTP 401 / invalid-or-expired verification failures are surfaced as credential refresh / login-required problems. |
 | `HIVE_BOB_API_URL` | No | `https://api.us-east.bob.ibm.com` | Bob key-test endpoint base URL override. |
+| `HIVE_KIRO_API_KEY_FILE` | No | `/secrets/kiro_api_key` | Path (never the value) of the Kiro API key file that Hive reads when it launches a `pi` agent on a `kiro-api-key/*` model. The path must be under `/secrets` or `/data/secrets`. The file is read only when such an agent exists, and that agent does not launch if the file is missing or empty. See [Kiro on hosted pi agents](../../docs/backend-setup.md#kiro-on-hosted-pi-agents). |
 | `BOBSHELL_API_KEY` | Required by Bob CLI when Hive injects or contributor mode uses Bob | none | API key name read by bobshell itself. |
 | `COPILOT_GITHUB_TOKEN` | No | dashboard device-flow token file, if present | Copilot completion/model-discovery token and explicit agent injection. |
 | `HIVE_CLAUDE_OAUTH_TOKEN` | No | none | Hive-side secret from `claude setup-token`; takes precedence over the secret file and dashboard sign-in for Claude agents. See [Claude setup-token](agent-configuration.md#claude-setup-token). |
@@ -700,6 +702,7 @@ Set conditionally:
 | `BOBSHELL_API_KEY`, `BOB_API_KEY`, `BOBSHELL_DEFAULT_AUTH_TYPE` | bob backend only | The resolved Bob API key for Bob 1.x / 2.x (**secret**) and the literal `api-key` auth-type selector (non-secret by design - see the #2228 relaunch note in code). |
 | `HIVE_BOB_SESSION_LABEL` | bob backend only when `governor.bob.session_prefix` or `agents.<name>.bob.session_label` is set | The Bob session label also passed to Bob as `--instance-id`. A label only: `HIVE_AGENT` and all functional Hive identity are unchanged. See [agent-configuration.md](agent-configuration.md). |
 | `HIVE_BOB_DISPLAY_NAME` | bob backend only | Legacy alias for the Bob session label, falling back to the agent name for older scripts. Prefer `HIVE_BOB_SESSION_LABEL` when present. |
+| `KIRO_API_KEY` | pi backend on a `kiro-api-key/*` model only | The Kiro API key read from `HIVE_KIRO_API_KEY_FILE` (default `/secrets/kiro_api_key`) at launch (**secret**). |
 | `BD_DIR` | When the agent has a configured `beads_dir` | Beads data directory for the `bd` CLI. |
 | `HIVE_CAVEMAN_MODE` | When set in the agent's config | Passed through from `caveman_mode`. |
 | `HIVE_JEV_MODE`, `HIVE_JEV_ENDPOINT` | Only when the agent's `jev_mode` is `assist` | The mode (`assist`) and the hive's loopback Jev decision endpoint (`http://127.0.0.1:18446`) that `hive jev decide` calls. The Jev API key itself is never exported — the hive attaches it server-side. |
@@ -1039,9 +1042,23 @@ constants, config-resolved struct fields, injected `getenv` parameters, and
 local wrapper helpers, so no static check can enumerate the full set of
 variables the code reads.
 
-**The converse is therefore not enforced: adding a lookup without adding a row
-here will not fail CI.** Keeping this file complete remains a human
-responsibility, which is what the rest of this section is for.
+A second guard (`TestEnvVarsDocDocumentsEveryLiteralLookup`, in the same file)
+enforces the converse for the lookups it can see without guessing: a `HIVE_*`
+name passed as a string literal to `os.Getenv` or `os.LookupEnv`, or bound to a
+literal by a constant whose identifier contains `Env`, in non-test Go under
+`src/`. **Adding such a lookup without adding a row here fails CI**, and the
+error names the variable and the file that reads it; the fix is one table row.
+Variables that already lacked a row when the guard landed are grandfathered in
+`envVarsUndocumentedBaseline`
+(`src/pkg/config/env_vars_doc_undocumented_baseline_test.go`), each with a
+justification. That list only shrinks: the guard fails when a listed variable
+gains a row or stops being read, so add the row and delete the entry in the same
+PR, and never add a new lookup to it.
+
+Lookups reached through indirection (struct fields, injected `getenv`
+parameters, wrapper helpers) are not checked by either guard. Keeping this file
+complete for those remains a human responsibility, which is what the rest of
+this section is for.
 
 What counts as a change that needs an entry:
 
