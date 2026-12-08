@@ -1591,6 +1591,17 @@ type PRReworkStats struct {
 	FirstPass           bool      `json:"first_pass,omitempty"`
 	FixerModels         []string  `json:"fixer_models,omitempty"`
 	FixerBackends       []string  `json:"fixer_backends,omitempty"`
+	// FirstPushCIPassed is the CI verdict on the PR's first head commit:
+	// true when every gating check passed, false when one failed, nil when
+	// unknown (no checks, still pending, cancelled, or not measured)
+	// (hivecommons/hive#22347).
+	FirstPushCIPassed *bool `json:"first_push_ci_passed,omitempty"`
+	// MaintainerCommits counts commits a human other than the PR's author
+	// pushed to its branch before merge; bot commits are ignored.
+	// MaintainerCommitsKnown is false when authorship could not be read, so
+	// a zero count is not evidence of no maintainer edit.
+	MaintainerCommits      int  `json:"maintainer_commits,omitempty"`
+	MaintainerCommitsKnown bool `json:"maintainer_commits_known,omitempty"`
 }
 
 // HasFailingCheck reports whether this PR has a completed, non-meta check run

@@ -126,7 +126,9 @@ func (c *Client) fetchPRRework(ctx context.Context, pr PullRequest) (PRReworkSta
 	if err != nil {
 		return PRReworkStats{}, err
 	}
-	return BuildPRReworkStatsWithComments(pr, reviews, comments, commits), nil
+	stats := BuildPRReworkStatsWithComments(pr, reviews, comments, commits)
+	stats.FirstPushCIPassed = c.firstPushCIPassed(ctx, pr, commits)
+	return stats, nil
 }
 
 func (c *Client) listPRReviewEvents(ctx context.Context, repo string, number int) ([]prReviewEvent, error) {
@@ -259,6 +261,7 @@ func BuildPRReworkStatsWithComments(pr PullRequest, reviews []prReviewEvent, com
 		stats.TimeToMergeMinutes = int(pr.MergedAt.Sub(pr.CreatedAt).Minutes())
 	}
 	stats.FirstPass = !pr.MergedAt.IsZero() && stats.ReviewRounds == 0 && stats.FixAttempts == 0 && stats.FollowUpCommits == 0
+	applyPRQualityStats(&stats, pr, commits)
 	return stats
 }
 
