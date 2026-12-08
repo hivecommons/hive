@@ -53,14 +53,26 @@ type Boundary struct {
 }
 
 // DefaultUnresolvedTTLs returns the per-kind unresolved TTLs a Boundary uses
-// when UnresolvedTTL is nil. Only issue creates are listed: every issue
-// create caller searches for an existing twin before it reaches Execute, so
-// an Unknown create that is still refused an hour later was never found and
-// a fresh attempt cannot duplicate a visible issue. Without this an advisory
-// issue create left Unknown by an ambiguous response stayed refused and
-// reported stuck forever (hivecommons/hive#17693).
+// when UnresolvedTTL is nil.
+//
+// Issue creates are listed because every issue create caller searches for an
+// existing twin before it reaches Execute, so an Unknown create that is still
+// refused an hour later was never found and a fresh attempt cannot duplicate
+// a visible issue. Without this an advisory issue create left Unknown by an
+// ambiguous response stayed refused and reported stuck forever
+// (hivecommons/hive#17693).
+//
+// Issue comments are listed because most comment call sites (automerge
+// notices, forgesweep) use plain Execute with no observation of their own, so
+// one ambiguous POST left the comment's op Unknown, refused every later
+// attempt and filed a fleet selfreport (hivecommons/hive#22400). Past the TTL
+// the op expires to NotApplied so the caller's next attempt can post; the
+// worst case is one duplicate comment, which beats a permanently fenced op.
 func DefaultUnresolvedTTLs() map[string]time.Duration {
-	return map[string]time.Duration{effects.KindIssueCreate: effects.DefaultUnresolvedTTL}
+	return map[string]time.Duration{
+		effects.KindIssueCreate:  effects.DefaultUnresolvedTTL,
+		effects.KindIssueComment: effects.DefaultUnresolvedTTL,
+	}
 }
 
 func (b *Boundary) unresolvedTTL(kind string) time.Duration {
