@@ -6,6 +6,8 @@ Every setting on a Settings tab has a small **?** mark next to its name. Rest th
 
 For the dashboard's other sections, see [Dashboard sections explained](dashboard-sections.md); to find a section or a tab by its on-screen name, see the [Dashboard UI map](dashboard-ui-map.md). If a key has no editable control, see [Editing `hive.yaml`](editing-hive-yaml.md) for file locations and reload behavior.
 
+Each entry below names the dashboard path first. Where a setting also has a `hive.yaml` key, the key is the file-level equivalent for operators who manage hives by file. A setting with no dashboard control says so explicitly.
+
 ## Linking to a setting
 
 `<dashboard>/#config/governor/<tab>` opens Settings on a tab. Add a search term as a third part, `<dashboard>/#config/governor/<tab>/<query>`, and Settings opens with the search box already holding `<query>`. A full YAML key narrows the results to that exact setting when it is indexed. For example, `#config/governor/Features/issues.close_on_merge` searches for that key.
@@ -28,7 +30,7 @@ These keys are set in `hive.yaml` only; they have no Settings control yet.
 
 ## General
 
-Hive-wide basics: the hive ID, the ACMM maturity level, how often the governor evaluates the hive, the fleet-wide default for explain mode, whether agent-created PRs and issues carry an attribution trailer, and whether agent footers are written as plain text without the emoji (`project.plain_text_agent_footer`; new agent sessions pick it up at launch, no restart). The **Eval loop pacing** block sets the eval-interval cap, the webhook-healthy interval, the conserve-mode multiplier, how often optional sweeps run and the provider spend-limit probe interval; a saved change applies from the next eval cycle. It also shows, read-only, whether the mode thresholds are pack-seeded or operator-owned.
+**Settings → General** holds the hive-wide basics: the hive ID, the ACMM maturity level, how often the governor evaluates the hive, the fleet-wide default for explain mode, whether agent-created PRs and issues carry an attribution trailer, and whether agent footers are written as plain text without the emoji (`project.plain_text_agent_footer`; new agent sessions pick it up at launch, no restart). The **Eval loop pacing** block sets the eval-interval cap, the webhook-healthy interval, the conserve-mode multiplier, how often optional sweeps run and the provider spend-limit probe interval; a saved change applies from the next eval cycle. It also shows, read-only, whether the mode thresholds are pack-seeded or operator-owned.
 
 - ACMM levels and the agents each level runs: [ACMM levels](agent-configuration.md#acmm-levels-agent-rosters-as-packs).
 - Explain mode: [Explain mode](agent-configuration.md#explain-mode-debugging-agent-behaviour).
@@ -36,15 +38,24 @@ Hive-wide basics: the hive ID, the ACMM maturity level, how often the governor e
 
 ## Thresholds
 
-The issue and PR counts that move the governor between modes, and how those thresholds scale as the hive manages more repos. See [Governor mode thresholds](governor-thresholds.md).
+**Settings → Thresholds** sets the issue and PR counts that move the governor between modes, and how those thresholds scale as the hive manages more repos (`governor.modes.*.threshold`). See [Governor mode thresholds](governor-thresholds.md).
 
 ## Labels
 
-Which labels hold, require, or route work, the label the merger queue applies to queue a PR for auto-merge (applies after a restart), and the reporter-trust rules for outside PRs. See [Labels and control signals](labels-and-control-signals.md) and [Label policy](agent-configuration.md#label-policy-which-issues-agents-may-work).
+**Settings → Labels** controls which labels hold, require, or route work:
+
+- **Exempt labels (deny-list)** (`governor.labels.exempt`): an issue or PR carrying one of these is never agent work. To make issues human-only, add `human-only` (or `needs-human`) here, then apply that label to the issues. Permanent `do-not-merge` and hold labels also apply and cannot be removed from the list.
+- **Required labels (allow-list)** (`project.issue_filter.require_labels`): when this list is non-empty, agents may only work issues carrying at least one of these labels. Empty means every issue is eligible.
+- **Auto-merge queue label** (`governor.labels.automerge`): the label a merger or owner applies to queue a PR for auto-merge. A change applies after a restart.
+- **Reporter trust** (`project.issue_filter.reporter_trust`): whether issues from reporters the hive does not trust wait for a maintainer triage label, plus the related PR hold set per repo on **Settings → Repos**.
+
+The keys named in parentheses are the file-level equivalents in `hive.yaml`. See [Labels and control signals](labels-and-control-signals.md) and [Label policy](agent-configuration.md#label-policy-which-issues-agents-may-work).
 
 ## Repos
 
-The repos the hive manages and the caps on how many issues and PRs are listed in one kick (`governor.kick_limits`). See the `governor.kick_limits` row of the [notable fields](operator-reference.md#notable-fields).
+**Settings → Repos** lists the repos the hive manages. **Kick prompt list caps** on the same tab sets how many issues and PRs are listed in one kick (`governor.kick_limits`); see the `governor.kick_limits` row of the [notable fields](operator-reference.md#notable-fields).
+
+To quiet one repository without stopping the hive, open **Projects** and use the repository card's **⏸ pause** button (owner role only); **▶ resume** on the same card brings it back. A pause writes `project.paused_repos` and records who paused the repo, when and why. The file-level equivalent is the `project.paused_repos` list in `hive.yaml`; see [Per-repo agent pause](repo-pause.md).
 
 To add a repository to an existing hive, open its dashboard and choose
 **Settings → Repos**, or use the gear on **Projects**. Enter `org/repo` or the
@@ -89,7 +100,7 @@ project:
 
 ## Budget
 
-The token budget and its rolling period, optional dollar and coin caps, the percentage at which the governor enters budget-critical mode, per-agent exemptions, and the model lock that stops automatic model downgrades. See [Governor cadence and budget](operator-reference.md#governor-cadence-and-budget) and [Token collection and usage tracking](token-tracking.md).
+**Settings → Budget** sets the token budget and its rolling period, optional dollar and coin caps, the percentage at which the governor enters budget-critical mode, per-agent exemptions, and the model lock that stops automatic model downgrades. See [Governor cadence and budget](operator-reference.md#governor-cadence-and-budget) and [Token collection and usage tracking](token-tracking.md).
 
 ## Notifications
 
@@ -97,15 +108,15 @@ The ntfy, Discord, and Slack destinations and which hive events are sent to them
 
 ## Health
 
-The escalation breaker, which hands an agent's work to a human after a set number of consecutive red attempts, and the agent self-healing watchdog. See [Agent Self-Healing Watchdog](agent-watchdog.md#configuration).
+**Settings → Health** holds the escalation breaker, which hands an agent's work to a human after a set number of consecutive red attempts, and the agent self-healing watchdog. See [Agent Self-Healing Watchdog](agent-watchdog.md#configuration).
 
 ## Sensing
 
-How long a rate-limit alert stays active and how long an agent is paused after a rate limit is detected.
+**Settings → Sensing** sets how long a rate-limit alert stays active and how long an agent is paused after a rate limit is detected. The rate-limit graph patterns (`governor.sensing.login_patterns`, `gh_rate_patterns` and `cli_exclude_patterns`) have no dashboard control; set them in `hive.yaml`.
 
 ## Logging
 
-Where rolling log files are written, when they rotate, how long rotated files are kept, the log level, and whether rotated files are compressed. The log directory is read-only at runtime; change it in `hive.yaml`.
+**Settings → Logging** controls when rolling log files rotate, how long rotated files are kept, the log level and whether rotated files are compressed. The log directory is read-only at runtime and has no dashboard control: change `governor.logging.dir` in `hive.yaml`.
 
 ## Security and Access
 
@@ -135,7 +146,7 @@ The other features on this tab (OpenTelemetry export, external execution, auto-p
 
 ## Knowledge
 
-Whether the public read-only knowledge MCP endpoint is on, the knowledge pipeline, and the external knowledge connectors. The **Knowledge pipeline** block opens with the **Mid-task advisor for sidecar runtimes** switch (`knowledge.sidecar_advise`, off by default, applies at once, needs `knowledge.advisor` set in `hive.yaml`; see [Sidecar runtimes](agent-knowledge-and-memory.md#sidecar-runtimes-knowledgesidecar_advise)), then sets the bead synthesizer (schedule, target layer, minimum confidence, per-cycle fact and GitHub API caps, bead retention), scheduled curator promotion (schedule, threshold, source and target layers), repository code maps (schedule, layer, size cap) and the kick primer's fact and byte caps. Turning the bead synthesizer on or off applies at once; the other pipeline settings apply after a restart, and 0 or empty restores the default. The engine, the vault paths and the primer merge strategy are shown read-only because they are set in `hive.yaml`. The repositories to map and the primer priority list stay yaml-only. See [Knowledge curator](knowledge-curator.md) and [Knowledge connectors](knowledge-connectors.md).
+Whether the public read-only knowledge MCP endpoint is on, the knowledge pipeline, and the external knowledge connectors. The **Knowledge pipeline** block opens with the **Mid-task advisor for sidecar runtimes** switch (`knowledge.sidecar_advise`, off by default, applies at once, needs `knowledge.advisor` set in `hive.yaml`; see [Sidecar runtimes](agent-knowledge-and-memory.md#sidecar-runtimes-knowledgesidecar_advise)), then sets the bead synthesizer (schedule, target layer, minimum confidence, per-cycle fact and GitHub API caps, bead retention), scheduled curator promotion (schedule, threshold, source and target layers), repository code maps (schedule, layer, size cap) and the kick primer's fact and byte caps. Turning the bead synthesizer on or off applies at once; the other pipeline settings apply after a restart, and 0 or empty restores the default. The engine, the vault paths and the primer merge strategy are shown read-only because they are set in `hive.yaml`. The repositories to map (`knowledge.code_maps.repos`) and the primer priority list (`knowledge.primer.priority`) have no dashboard control; set them in `hive.yaml`. See [Knowledge curator](knowledge-curator.md) and [Knowledge connectors](knowledge-connectors.md).
 
 ## Meeting attendee
 
@@ -170,7 +181,7 @@ The dashboard's look, stored under `dashboard.theme_overrides`: a background ima
 
 ## Agents
 
-The managed agents (click a name to open that agent's settings tabs, described under [Agent: General](#agent-general) and below) and the **Backend placement policy**, which restricts the CLI or inference backends agents may use. Deny wins over allow, and an empty allow list permits every supported backend. See [Agent Configuration](agent-configuration.md).
+The managed agents (click a name to open that agent's settings tabs, described under [Agent: General](#agent-general) and below) and the **Backend placement policy**, which restricts the CLI or inference backends agents may use. Deny wins over allow, and an empty allow list permits every supported backend. To pause or resume an agent, use the **⏸ pause** / **▶ resume** button on its card on the **Agents** page; that is the dashboard control for `agents.<name>.paused`. See [Agent Configuration](agent-configuration.md).
 
 ## Workflows
 
