@@ -130,6 +130,7 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 	if err := cfg.ExpandAgentReplicas(); err != nil {
 		return nil, fmt.Errorf("expanding agent replicas: %w", err)
 	}
+	cfg.CompileModePolicies()
 
 	if err := cfg.validateWithOptions(validateOpts); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
@@ -399,6 +400,7 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	if err := cfg.ExpandAgentReplicas(); err != nil {
 		return cfg, err
 	}
+	cfg.CompileModePolicies()
 	// Security invariant: cfg.Variables (resolver defs + the exec/http trust
 	// policy) comes ONLY from the seed loaded above — the overlay's Variables
 	// block is intentionally NOT merged. The dashboard overlay is user-writable,

@@ -1287,7 +1287,19 @@ func SuggestBudgetUnitMistake(totalTokens int64) string {
 type ModeConfig struct {
 	Threshold int                `yaml:"threshold"`
 	Cadences  map[string]Cadence `yaml:"cadences"`
+	// Policies is the per-category shorthand for this mode
+	// (hivecommons/hive#22460): queue_effect → "keep", "pause" or a cadence,
+	// e.g. {produces: pause, resolves: keep, gates: keep}. Config load
+	// compiles it into Cadences for every agent of that category that has no
+	// explicit cadence in this mode (see Config.CompileModePolicies).
+	Policies map[string]string `yaml:"policies,omitempty" json:"policies,omitempty"`
+	// compiled records the Cadences entries CompileModePolicies produced, so
+	// they are not persisted as if the operator had written them.
+	compiled map[string]Cadence
 }
+
+// modePoliciesKey is the reserved ModeConfig key for the category shorthand.
+const modePoliciesKey = "policies"
 
 // UnmarshalYAML implements custom unmarshaling for ModeConfig.
 // The YAML format has threshold and agent cadences as sibling keys:
@@ -1296,13 +1308,30 @@ type ModeConfig struct {
 //	  threshold: 0
 //	  scanner: 15m
 //	  ci-maintainer: 15m
+//	  policies: {produces: pause, resolves: keep}
 //
-// This method separates "threshold" into the Threshold field and collects
-// all other keys into the Cadences map.
+// This method separates "threshold" into the Threshold field, "policies" into
+// the Policies field, and collects all other keys into the Cadences map.
 func (m *ModeConfig) UnmarshalYAML(value *yaml.Node) error {
-	var raw map[string]Cadence
-	if err := value.Decode(&raw); err != nil {
+	var nodes map[string]yaml.Node
+	if err := value.Decode(&nodes); err != nil {
 		return err
+	}
+	if pn, ok := nodes[modePoliciesKey]; ok {
+		var policies map[string]string
+		if err := pn.Decode(&policies); err != nil {
+			return fmt.Errorf("invalid policies: %w", err)
+		}
+		m.Policies = policies
+		delete(nodes, modePoliciesKey)
+	}
+	raw := make(map[string]Cadence, len(nodes))
+	for k, n := range nodes {
+		var c Cadence
+		if err := n.Decode(&c); err != nil {
+			return err
+		}
+		raw[k] = c
 	}
 
 	m.Cadences = make(map[string]Cadence)
@@ -1327,12 +1356,20 @@ func (m *ModeConfig) UnmarshalYAML(value *yaml.Node) error {
 }
 
 // MarshalYAML produces the flat format expected by UnmarshalYAML:
-// threshold as a sibling key alongside agent cadences.
+// threshold as a sibling key alongside agent cadences. Cadences compiled from
+// Policies are left out and Policies is written instead, so a save keeps the
+// operator's one-line rule rather than its expansion.
 func (m ModeConfig) MarshalYAML() (interface{}, error) {
 	out := make(map[string]interface{})
 	out["threshold"] = m.Threshold
 	for k, v := range m.Cadences {
+		if m.CompiledFromPolicy(k) {
+			continue
+		}
 		out[k] = v
+	}
+	if len(m.Policies) > 0 {
+		out[modePoliciesKey] = m.Policies
 	}
 	return out, nil
 }

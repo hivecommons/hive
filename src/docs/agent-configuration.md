@@ -103,6 +103,7 @@ agents:
     emoji: "🔍"                  # dashboard badge
     color: "#3498db"             # dashboard accent color
     role: scanner                # behavioral role; defaults to the agent name
+    queue_effect: produces       # produces | resolves | gates; defaults per agent (see "Queue categories")
     sort_order: 20               # dashboard ordering (supervisors default to 0, others 100)
     aliases: [sc]                # short names accepted in dispatch/commands
     bob:
@@ -1203,6 +1204,31 @@ config key declares CEL rules that kick a named agent directly off a
 source-control event (issue opened, PR opened, a label applied, a comment
 posted), independent of the governor's queue-depth cadence. See
 [CEL-based agent triggers](cel-triggers.md).
+
+### Queue categories and mode policies
+
+Every agent has a **queue category** (`queue_effect`) describing what it does to the work queue:
+
+| Category | Built-in agents |
+| --- | --- |
+| `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, scanner, telemetry |
+| `resolves` — drains existing work | adjudicator, dedupe, ci-maintainer, operations |
+| `gates` — reviews or checks work | reviewer, final-review, supervisor |
+
+The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `queueEffect`.
+
+A mode can then set cadences for a whole category in one line with `policies`:
+
+```yaml
+governor:
+  modes:
+    surge:
+      threshold: 20
+      policies: {produces: pause, resolves: keep, gates: keep}
+      scanner: 4h          # an explicit cadence in the same mode wins over the policy
+```
+
+Each policy value is `keep` (leave the category's cadences as configured), `pause`, `continuous`, or an interval such as `30m`. When the config loads, the policy sets that cadence for every agent in the category that has no cadence of its own in that mode, so hand-tuned configs keep their behaviour. A save writes the `policies` line back, not one cadence per agent. A config without `policies` behaves exactly as before.
 
 ### Continuous scheduling: configure and verify
 
