@@ -22,6 +22,20 @@ package automerge
 // (governor.merge_gate_self_satisfy_max_per_pass) bound the pass, and the head
 // that was labelled is remembered so a new push re-arms it only after the soak
 // has elapsed for the new head.
+//
+// The labels stand for the hive's own approval, so the pass applies them only
+// where that approval exists and Tide is what merges (hivecommons/hive#22476):
+//   - the PR's stage is 080 awaiting-merge-admission, 095 pre-merge-soak or
+//     100 merge-queue — the hive reviewed the current head, approved it and
+//     found nothing left. 050/060 (review pending or gated), 070–074 (sent
+//     back) and 090 (a person's merge) are never labelled;
+//   - the repository's auto-merge is on and the PR carries no
+//     needs-owner-merge label: a person's merge keeps a person's labels;
+//   - Tide reports a `tide` status on the head: a repository that merges
+//     through GitHub's merge queue has no Tide waiting on the labels;
+//   - nobody but the App removed `lgtm`/`approved` after the App applied them
+//     on this head. That is read from the PR's label events, so it survives a
+//     restart that clears the in-memory record of labelled heads.
 
 import (
 	"context"
@@ -135,6 +149,7 @@ func selfSatisfyExcludedLabel(labels []string) string {
 		case strings.HasPrefix(name, selfSatisfyDoNotMergePref):
 			return label
 		case name == "hold", name == "needs-human", name == "conflicts-with-open-pr",
+			name == strings.ToLower(hgithub.HumanMergePathLabel),
 			name == strings.ToLower(stagelabels.NeedsDecision.Label()),
 			name == strings.ToLower(stagelabels.IssueNeedsDecision.Label()),
 			name == "wip", name == "work-in-progress", name == "work in progress",
@@ -143,6 +158,22 @@ func selfSatisfyExcludedLabel(labels []string) string {
 		}
 	}
 	return ""
+}
+
+// selfSatisfyStageSkipReason returns "" when the PR's stage means the hive
+// reviewed and approved its current head and nothing but the merge is left:
+// 080 awaiting-merge-admission, 095 pre-merge-soak or 100 merge-queue. Any
+// other stage — none yet, review pending or gated (050/060), sent back
+// (070–074), parked (085) or a person's merge (090) — is a skip.
+func selfSatisfyStageSkipReason(labels []string) string {
+	switch stage := stagelabels.Current(labels); stage {
+	case stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak, stagelabels.MergeQueue:
+		return ""
+	case stagelabels.None:
+		return "stage:none"
+	default:
+		return "stage:" + stage.Label()
+	}
 }
 
 // selfSatisfySkipReason returns why the PR must not be labelled this pass, or
@@ -169,6 +200,9 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	}
 	if label := selfSatisfyExcludedLabel(f.Labels); label != "" {
 		return "label:" + strings.ToLower(label)
+	}
+	if reason := selfSatisfyStageSkipReason(f.Labels); reason != "" {
+		return reason
 	}
 	if hasLabel(f.Labels, selfSatisfyLGTMLabel) && hasLabel(f.Labels, selfSatisfyApprovedLabel) {
 		return "already-satisfied"
@@ -281,6 +315,84 @@ func (c *Engine) selfSatisfyAdoptersPR(ctx context.Context, owner, repo string, 
 	return false, nil
 }
 
+// selfSatisfyTideGates reports whether Tide reports a status on headSHA. Tide
+// posts its `tide` context on every PR it considers, so its absence means the
+// repository merges some other way (GitHub's merge queue, a person) and
+// lgtm/approved labels would be read as approvals nobody gave.
+func (c *Engine) selfSatisfyTideGates(ctx context.Context, owner, repo, headSHA string) (bool, error) {
+	opts := &gh.ListOptions{PerPage: 100}
+	for {
+		combined, resp, err := c.gh.Repositories.GetCombinedStatus(ctx, owner, repo, headSHA, opts)
+		if err != nil {
+			return false, err
+		}
+		for _, st := range combined.Statuses {
+			if st != nil && strings.EqualFold(strings.TrimSpace(st.GetContext()), prowTideContext) {
+				return true, nil
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			return false, nil
+		}
+		opts.Page = resp.NextPage
+	}
+}
+
+// selfSatisfyLabelsRemovedSince reports whether an account other than the App
+// removed `lgtm` or `approved` after the App applied one of them at or after
+// headPushedAt, i.e. on the current head. A person (or a bot such as Prow's
+// lgtm-stale check) taking back the pass's labels on this head is final for
+// the head; a new push re-arms the pass.
+func (c *Engine) selfSatisfyLabelsRemovedSince(ctx context.Context, owner, repo string, number int, headPushedAt time.Time) (bool, error) {
+	app := strings.TrimSpace(c.transport.AppBotLogin())
+	if app == "" {
+		return false, nil
+	}
+	var appliedAt time.Time
+	var removals []time.Time
+	opts := &gh.ListOptions{PerPage: 100}
+	for {
+		page, resp, err := c.gh.Issues.ListIssueEvents(ctx, owner, repo, number, opts)
+		if err != nil {
+			return false, err
+		}
+		for _, event := range page {
+			if event == nil {
+				continue
+			}
+			name := event.GetLabel().GetName()
+			if !strings.EqualFold(name, selfSatisfyLGTMLabel) && !strings.EqualFold(name, selfSatisfyApprovedLabel) {
+				continue
+			}
+			at := event.GetCreatedAt().Time
+			byApp := strings.EqualFold(hgithub.SafeGetLogin(event.GetActor()), app)
+			switch event.GetEvent() {
+			case "labeled":
+				if byApp && !at.Before(headPushedAt) && at.After(appliedAt) {
+					appliedAt = at
+				}
+			case "unlabeled":
+				if !byApp {
+					removals = append(removals, at)
+				}
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
+	}
+	if appliedAt.IsZero() {
+		return false, nil
+	}
+	for _, at := range removals {
+		if at.After(appliedAt) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // SweepSelfSatisfyMergeGate is the reconciler pass: for every watched repo it
 // finds open, green, clean, soaked, hive-owned or trusted PRs that are missing
 // Prow's `lgtm`+`approved`, and applies the two labels through the normal
@@ -303,6 +415,12 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 		owner, repo := c.transport.SplitRepo(displayRepo)
 		if protectedSelfSatisfyRepo(owner) {
 			c.debug("self-satisfy merge gate skipped repo", "repo", displayRepo, "reason", "protected-repo")
+			continue
+		}
+		if !c.repoAutoMergeAllowed(displayRepo) {
+			// A person merges every PR here: the labels would stand for an
+			// approval only that person can give.
+			c.debug("self-satisfy merge gate skipped repo", "repo", displayRepo, "reason", "auto-merge-off")
 			continue
 		}
 		prs, skipReason, err := c.openPullRequests(ctx, owner, repo, opts.Targets)
@@ -405,6 +523,29 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				continue
 			}
 			if !st.Green || st.Evidence == 0 || len(st.MissingRequired) > 0 {
+				result.Skipped++
+				continue
+			}
+			tide, err := c.selfSatisfyTideGates(ctx, owner, repo, head)
+			if err != nil {
+				c.warn("self-satisfy merge gate could not read commit statuses", "repo", displayRepo, "pr", number, "head", head, "error", err)
+				result.Skipped++
+				continue
+			}
+			if !tide {
+				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", "no-tide-status")
+				result.Skipped++
+				continue
+			}
+			removed, err := c.selfSatisfyLabelsRemovedSince(ctx, owner, repo, number, facts.HeadPushedAt)
+			if err != nil {
+				c.warn("self-satisfy merge gate could not read label events", "repo", displayRepo, "pr", number, "head", head, "error", err)
+				result.Skipped++
+				continue
+			}
+			if removed {
+				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", "labels-removed-on-head")
+				c.recordSelfSatisfyApplied(owner, repo, number, head)
 				result.Skipped++
 				continue
 			}
