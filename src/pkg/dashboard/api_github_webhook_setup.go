@@ -293,17 +293,18 @@ func (s *Server) handleConfigGitHubWebhooksCreate(w http.ResponseWriter, r *http
 		return
 	}
 	orgHooks, repoHooks := ghpkg.WebhookHookPermissions(info)
+	remedyURL := appPermissionsPageURL(info, org, auth.APIURL())
 	remedy := appPermissionRemedyURL(info, org, auth.APIURL())
 	req := ghpkg.WebhookCreateRequest{Org: org, PayloadURL: payloadURL, Secret: secret, Events: ghpkg.WebhookEvents}
 	switch strings.ToLower(strings.TrimSpace(body.Scope)) {
 	case "", "organization", "org":
 		if !orgHooks {
-			jsonError(w, "the App installation lacks organization_hooks: write permission — "+remedy, http.StatusPreconditionFailed)
+			missingHookPermission(w, "the App installation lacks organization_hooks: write permission — "+remedy, remedyURL)
 			return
 		}
 	case "repository", "repo":
 		if !repoHooks {
-			jsonError(w, "the App installation lacks repository_hooks: write permission — "+remedy, http.StatusPreconditionFailed)
+			missingHookPermission(w, "the App installation lacks repository_hooks: write permission — "+remedy, remedyURL)
 			return
 		}
 		repo := strings.TrimSpace(body.Repo)
@@ -346,11 +347,28 @@ func (s *Server) handleConfigGitHubWebhooksCreate(w http.ResponseWriter, r *http
 // installation update, linking the App's Permissions & events page when the
 // installation's slug is known.
 func appPermissionRemedyURL(info *ghpkg.InstallationInfo, org, apiURL string) string {
-	url := ghpkg.AppAuthDiagnosis{ExpectedAccount: org, AppSlug: info.AppSlug, APIURL: apiURL}.AppPermissionsURL()
+	url := appPermissionsPageURL(info, org, apiURL)
 	if url == "" {
 		return "grant it on the App's Permissions & events page and accept the installation update"
 	}
 	return "grant it at " + url + " and accept the installation update"
+}
+
+// appPermissionsPageURL is the App's Permissions & events page for org, or ""
+// when the installation's slug is unknown.
+func appPermissionsPageURL(info *ghpkg.InstallationInfo, org, apiURL string) string {
+	return ghpkg.AppAuthDiagnosis{ExpectedAccount: org, AppSlug: info.AppSlug, APIURL: apiURL}.AppPermissionsURL()
+}
+
+// missingHookPermission writes the webhook-create 412. Besides the error text
+// it carries remedy_url, the App permissions page as a field
+// (hivecommons/hive#22447), so the card can link it without parsing the text.
+func missingHookPermission(w http.ResponseWriter, msg, remedyURL string) {
+	jsonStatusResponse(w, http.StatusPreconditionFailed, map[string]any{
+		"ok":         false,
+		"error":      msg,
+		"remedy_url": remedyURL,
+	})
 }
 
 func containsFold(list []string, v string) bool {

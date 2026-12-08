@@ -209,9 +209,9 @@ type Server struct {
 	// agentActivityDebounce guards the sub-second debounce for activity-driven
 	// agent-status broadcasts (hivecommons/hive#22386).
 	agentActivityDebounce *time.Timer
-	logger       *slog.Logger
-	mux          *http.ServeMux
-	deps         *Dependencies
+	logger                *slog.Logger
+	mux                   *http.ServeMux
+	deps                  *Dependencies
 
 	// benchmarksPub is the hourly hivecommons/benchmarks publisher state
 	// (api_benchmarks.go), built lazily by benchmarks().
@@ -747,6 +747,11 @@ type Server struct {
 	systemAlertsMu sync.RWMutex
 	dataJanitor    atomic.Pointer[dataJanitorHolder] // see data_janitor.go
 	systemAlerts   []SystemAlert
+	// appPermissionAlertRemedyURL is the App's Permissions & events page the
+	// last permission preflight linked (app_permission_alert.go); the
+	// /api/status `alerts` entries carry it as remedy_url. Guarded by
+	// systemAlertsMu.
+	appPermissionAlertRemedyURL string
 
 	hubBannerMu sync.RWMutex
 	hubBanner   *HubBannerState
@@ -4702,7 +4707,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	status := s.status
 	snapshot := s.statusForDashboard(status, now)
 	s.statusMu.RUnlock()
-	payload := statusWithWebhooks{statusWithWriteback: snapshot, Webhooks: github.WebhookHealthSnapshot(), CIFailureSignals: github.CIFailureSignals().Snapshot(), MatrixEnabled: s.currentMatrixConfig().Active(), ReviewQuestionsAutodecided1h: s.reviewQuestionsAutodecided1h(now)}
+	payload := statusWithWebhooks{statusWithWriteback: snapshot, Webhooks: github.WebhookHealthSnapshot(), CIFailureSignals: github.CIFailureSignals().Snapshot(), MatrixEnabled: s.currentMatrixConfig().Active(), ReviewQuestionsAutodecided1h: s.reviewQuestionsAutodecided1h(now), Alerts: s.statusAlerts()}
 	if s.deps != nil && s.deps.EvalLoop != nil {
 		loop := s.deps.EvalLoop()
 		payload.EvalLoopStatus = &loop

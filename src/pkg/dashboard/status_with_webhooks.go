@@ -10,6 +10,9 @@ import (
 // payload at serve time, so neither is a whole eval cycle stale.
 type statusWithWebhooks struct {
 	statusWithWriteback
+	// Alerts is the single list of operator-fixable conditions
+	// (status_alerts.go). Always present, `[]` on a healthy hive.
+	Alerts   []Alert              `json:"alerts"`
 	Webhooks github.WebhookHealth `json:"webhooks"`
 	// CIFailureSignals is the webhook CI-failure signal store: retained
 	// signals, the last one, webhook-triggered kicks and unmatched heads.

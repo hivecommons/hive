@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/apphealth"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // GitHub App permission preflight banners (hivecommons/hive#22441).
@@ -40,6 +41,13 @@ func appPermissionAlertID(permission string) string {
 // Each missing permission gets its own alert naming that grant and the App
 // settings URL, so granting one removes exactly that banner.
 func (s *Server) reconcileAppPermissionAlerts(missing []apphealth.PermissionRequirement, account, appSlug, apiURL string) {
+	remedyURL := ""
+	if len(missing) > 0 {
+		remedyURL = github.AppAuthDiagnosis{ExpectedAccount: account, AppSlug: appSlug, APIURL: apiURL}.AppPermissionsURL()
+	}
+	s.systemAlertsMu.Lock()
+	s.appPermissionAlertRemedyURL = remedyURL
+	s.systemAlertsMu.Unlock()
 	keep := make(map[string]struct{}, len(missing))
 	for _, m := range missing {
 		id := appPermissionAlertID(m.Permission)
