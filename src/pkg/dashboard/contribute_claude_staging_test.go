@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -135,12 +136,31 @@ func TestClaudeStagingWithholdsTheRefreshToken(t *testing.T) {
 			"the container then rotate one single-use login against each other; stage it through claude_refreshless_login (#22403)")
 	}
 
-	src := justfileSource(t)
+	// The writer lives in bin/claude-login-restage.sh so the launch and every
+	// re-stage share it (#22412). The Justfile sources it and, if that fails,
+	// defines a stub that stages nothing.
+	just := justfileSource(t)
+	if !strings.Contains(just, `source "{{justfile_directory()}}/bin/claude-login-restage.sh"`) {
+		t.Error("contribute-hive must source bin/claude-login-restage.sh for claude_refreshless_login (#22412)")
+	}
+	if !strings.Contains(just, "claude_refreshless_login() { return 1; }") {
+		t.Error("when bin/claude-login-restage.sh cannot be sourced, claude_refreshless_login must fail closed (return 1)")
+	}
+
+	raw, err := os.ReadFile("../../../bin/claude-login-restage.sh")
+	if err != nil {
+		t.Fatalf("reading bin/claude-login-restage.sh: %v", err)
+	}
+	src := string(raw)
 	start := strings.Index(src, "claude_refreshless_login() {")
 	if start < 0 {
-		t.Fatal("the claude_refreshless_login helper was not found (#22403)")
+		t.Fatal("the claude_refreshless_login helper was not found in bin/claude-login-restage.sh (#22403)")
 	}
-	refreshless := src[start : start+strings.Index(src[start:], "\n      }")]
+	end := strings.Index(src[start:], "\n}")
+	if end < 0 {
+		t.Fatal("the end of the claude_refreshless_login helper was not found")
+	}
+	refreshless := src[start : start+end]
 	if !strings.Contains(refreshless, "del(.refreshToken, .refreshTokenExpiresAt)") {
 		t.Error("the staged login must drop refreshToken and refreshTokenExpiresAt (#22403)")
 	}
