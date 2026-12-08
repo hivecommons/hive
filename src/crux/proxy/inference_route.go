@@ -50,6 +50,15 @@ type InferenceRoute struct {
 	// default) omits the field so the gateway applies its own default
 	// (hivecommons/hive#21416).
 	ReasoningEffort string
+	// ToolResultMaxBytes caps one tool_result in a translated request,
+	// measured on its JSON-encoded content (hivecommons/hive#22342). 0 uses
+	// DefaultToolResultMaxBytes; a negative value forwards tool results
+	// verbatim. Set from the backend's tool_result_max_bytes.
+	ToolResultMaxBytes int
+	// Workspace is the agent's working directory, where a capped tool
+	// result's full body is spilled under .hive/tool-results/. Empty means
+	// truncate only. Must be a clean absolute path (see ToolResultWorkspace).
+	Workspace string
 }
 
 // DefaultInferencePreamble is injected at the top of the system prompt when

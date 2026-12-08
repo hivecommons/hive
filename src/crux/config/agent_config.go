@@ -547,6 +547,10 @@ type LiteLLMConfig struct {
 	DefaultModel string `yaml:"default_model"` // model used when an agent has none selected
 	CABundle     string `yaml:"ca_bundle"`     // optional PEM path for a private CA (never disables verification)
 	LocalProxy   bool   `yaml:"local_proxy"`   // run the bundled litellm binary as a local translator fallback
+	// ToolResultMaxBytes caps one tool result the inference translator
+	// forwards on this backend (hivecommons/hive#22342); see
+	// GatewayConfig.ToolResultMaxBytes.
+	ToolResultMaxBytes int `yaml:"tool_result_max_bytes,omitempty"`
 }
 
 // InferenceAuthConfig holds optional /v1/models discovery auth for a
@@ -628,6 +632,14 @@ type GatewayConfig struct {
 	// hivecommons/hive#18464). YAML-only; omitempty keeps existing files
 	// byte-identical.
 	TrainsOnInputs bool `yaml:"trains_on_inputs,omitempty" json:"trains_on_inputs,omitempty"`
+	// ToolResultMaxBytes caps one tool result the inference translator
+	// forwards to this gateway, measured on its JSON-encoded content. A
+	// larger result keeps a head and a tail around an elision marker and is
+	// saved in full under the agent's workspace (hivecommons/hive#22342).
+	// 0 uses the default (32 KiB), a negative value turns the cap off, and
+	// a value below 1 KiB is raised to 1 KiB. YAML-only; omitempty keeps
+	// existing files byte-identical.
+	ToolResultMaxBytes int `yaml:"tool_result_max_bytes,omitempty" json:"tool_result_max_bytes,omitempty"`
 }
 
 // GatewayPrices is a gateway's configured price, USD per 1M tokens. The

@@ -108,7 +108,10 @@ governor:
     default_model: gpt-4o
     ca_bundle: /secrets/litellm-ca.pem
     local_proxy: false
+    tool_result_max_bytes: 32768   # optional; 0 = default 32 KiB, negative = no cap
 ```
+
+`tool_result_max_bytes` is accepted on the `governor.litellm` block and on every `governor.gateways[]` entry. It caps each tool result the translator forwards to that backend, measured on the JSON-encoded content. A larger result keeps its head and tail around a `… N bytes elided …` marker, and the full body is saved to `<workspace>/.hive/tool-results/<sha256>.txt` for the agent to read on demand. It is YAML-only; the Model Gateways form keeps it when you save a gateway. See [Oversized tool results](../src/docs/agent-configuration.md#oversized-tool-results-capped-and-saved-to-the-workspace).
 
 Endpoint environment overrides used by v2 include:
 

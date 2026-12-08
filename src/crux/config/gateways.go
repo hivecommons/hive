@@ -38,6 +38,9 @@ func (g AgentRuntimeGovernorConfig) ResolvedGateways() []GatewayConfig {
 		APIKeyFile:   g.LiteLLM.APIKeyFile,
 		DefaultModel: g.LiteLLM.DefaultModel,
 		CABundle:     g.LiteLLM.CABundle,
+		// The tool-result cap rides along so the legacy block configures
+		// it the same way a gateway does (hivecommons/hive#22342).
+		ToolResultMaxBytes: g.LiteLLM.ToolResultMaxBytes,
 	}}
 }
 

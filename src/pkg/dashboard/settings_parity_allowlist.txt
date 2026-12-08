@@ -369,6 +369,7 @@ governor.gateways[].prices.models.<key>.output # TODO #11854
 governor.gateways[].prices.output # TODO #11854
 governor.gateways[].project_id # TODO #11854
 governor.gateways[].region # TODO #11854
+governor.gateways[].tool_result_max_bytes # yaml-only inference tool-result cap (#22342)
 governor.health.healthcheck_interval # TODO #11854
 governor.labels.author.clanker # label-name override; yaml-only (#12581)
 governor.labels.author.hive # label-name override; yaml-only (#12581)
@@ -381,6 +382,7 @@ governor.litellm.api_key_env # TODO #11854
 governor.litellm.api_key_file # TODO #11854
 governor.litellm.ca_bundle # TODO #11854
 governor.litellm.default_model # TODO #11854
+governor.litellm.tool_result_max_bytes # yaml-only inference tool-result cap (#22342)
 governor.llm-d.api_key_env # TODO #11854
 governor.llm-d.api_key_file # TODO #11854
 governor.llm-d.api_key_header # TODO #11854

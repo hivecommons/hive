@@ -258,6 +258,8 @@ func (s *Server) handleGovernorGatewaysUpsert(w http.ResponseWriter, r *http.Req
 		// trains_on_inputs: is YAML-only too; dropping it on a form save
 		// would silently make a training gateway eligible for private repos.
 		gw.TrainsOnInputs = gws[idx].TrainsOnInputs
+		// tool_result_max_bytes: is YAML-only too (hivecommons/hive#22342).
+		gw.ToolResultMaxBytes = gws[idx].ToolResultMaxBytes
 	}
 	if body.APIKeyEnv != nil {
 		gw.APIKeyEnv = strings.TrimSpace(*body.APIKeyEnv)

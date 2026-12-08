@@ -4938,6 +4938,13 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		// backend overrides, which happens well before this point.
 		deps.installInferenceCallbacks(b.agentMgr,
 			func(agentName, backend, model string) {
+				// Every route carries the backend's tool-result cap and the
+				// agent's workspace, where the translator spills an
+				// oversized tool result (hivecommons/hive#22342).
+				setRoute := func(route *proxy.InferenceRoute) {
+					applyInferenceToolResultSpill(b.cfg, agentName, backend, route, b.logger)
+					deps.setInferenceRoute(b.githubProxy, agentName, route)
+				}
 				// Named model gateway (OpenRouter, a second LiteLLM, etc.): resolve
 				// endpoint/key/model from the gateway and route through it. Built-in
 				// backend names (litellm/vllm/llm-d) are handled below; a gateway
@@ -4959,7 +4966,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 					// project id sent as X-IBM-Project-ID. Mint (cached) and set
 					// both here; every other kind sends the resolved key verbatim.
 					apiKey, extraHeaders := resolveGatewayAuth(gw, agentName, backend, b.logger)
-					deps.setInferenceRoute(b.githubProxy, agentName, &proxy.InferenceRoute{
+					setRoute(&proxy.InferenceRoute{
 						Backend:      backend,
 						Endpoint:     endpoint,
 						Model:        model,
@@ -5018,7 +5025,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 							caBundle = gw.CABundle
 						}
 					}
-					deps.setInferenceRoute(b.githubProxy, agentName, &proxy.InferenceRoute{
+					setRoute(&proxy.InferenceRoute{
 						Backend:      backend,
 						Endpoint:     endpoint,
 						Model:        model,
@@ -5057,7 +5064,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 						model = gw.DefaultModel
 					}
 					apiKey, extraHeaders := resolveGatewayAuth(gw, agentName, backend, b.logger)
-					deps.setInferenceRoute(b.githubProxy, agentName, &proxy.InferenceRoute{
+					setRoute(&proxy.InferenceRoute{
 						Backend:      backend,
 						Endpoint:     endpoint,
 						Model:        model,
@@ -5086,7 +5093,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 						"agent", agentName, "model", model, "backend", backend)
 					endpoint = endpoints[0]
 				}
-				deps.setInferenceRoute(b.githubProxy, agentName, &proxy.InferenceRoute{
+				setRoute(&proxy.InferenceRoute{
 					Backend:  backend,
 					Endpoint: endpoint,
 					Model:    model,
@@ -8332,6 +8339,25 @@ func agentReasoningEffort(cfg *config.Config, agentName string) string {
 		return ""
 	}
 	return strings.TrimSpace(cfg.Agents[agentName].ReasoningEffort)
+}
+
+// applyInferenceToolResultSpill sets route's tool-result cap from the
+// backend's tool_result_max_bytes and its spill workspace to the agent's
+// working directory (hivecommons/hive#22342). An agent name that does not
+// resolve to a directory under the work root leaves the workspace empty, so
+// the translator truncates without spilling.
+func applyInferenceToolResultSpill(cfg *config.Config, agentName, backend string, route *proxy.InferenceRoute, logger *slog.Logger) {
+	if cfg != nil && backend != "" {
+		if gw := cfg.Governor.ResolveGateway(backend); gw != nil {
+			route.ToolResultMaxBytes = gw.ToolResultMaxBytes
+		}
+	}
+	ws, err := proxy.ToolResultWorkspace(filepath.Clean(crux.WorkDir()), agentName)
+	if err != nil {
+		logger.Warn("inference tool-result spill disabled for agent", "agent", agentName, "error", err)
+		return
+	}
+	route.Workspace = ws
 }
 
 func resolveWatsonxGateway(cfg *config.Config) *config.GatewayConfig {

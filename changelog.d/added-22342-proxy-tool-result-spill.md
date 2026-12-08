@@ -1,0 +1,1 @@
+- Inference translator caps each tool result it forwards to an OSS model backend (32 KiB by default, `tool_result_max_bytes` per gateway), keeping a head and tail around a `… N bytes elided …` marker and saving the full output to `<workspace>/.hive/tool-results/<sha256>.txt` so one large tool output no longer pushes a turn past the model's context window (#22342).

@@ -22,20 +22,23 @@ var errNoInferenceModel = errors.New("no inference model configured: select an a
 // leave the system prompt unchanged (used by tests and non-inference paths).
 // stream reports whether the CLI asked for a streamed response.
 func translateAnthropicToOpenAI(body []byte, targetModel string, maxContextLen int, preamble string) (out []byte, stream bool, err error) {
-	return translateAnthropicToOpenAIWithEffort(body, targetModel, maxContextLen, preamble, "")
+	return translateAnthropicToOpenAIWithEffort(body, targetModel, maxContextLen, preamble, "", nil)
 }
 
 // translateInferenceRequest translates body for route: the route's model,
-// context window, preamble and reasoning effort.
+// context window, preamble and reasoning effort. Every request the proxy
+// builds for an inference backend goes through here, so this is where an
+// oversized tool_result is capped and spilled (hivecommons/hive#22342).
 func translateInferenceRequest(body []byte, route *InferenceRoute, agentName string) (out []byte, stream bool, err error) {
-	return translateAnthropicToOpenAIWithEffort(body, route.Model, route.MaxContextLen, resolveInferencePreamble(route, agentName), route.ReasoningEffort)
+	return translateAnthropicToOpenAIWithEffort(body, route.Model, route.MaxContextLen, resolveInferencePreamble(route, agentName), route.ReasoningEffort, newToolResultCompactor(route, agentName))
 }
 
 // translateAnthropicToOpenAIWithEffort is translateAnthropicToOpenAI that
 // also sets the OpenAI `reasoning_effort` field when effort is non-empty
 // (hivecommons/hive#21416). Empty effort omits the field, leaving the
-// gateway's default in charge.
-func translateAnthropicToOpenAIWithEffort(body []byte, targetModel string, maxContextLen int, preamble, effort string) (out []byte, stream bool, err error) {
+// gateway's default in charge. tools, when non-nil, caps each tool_result
+// (hivecommons/hive#22342); nil forwards tool results verbatim.
+func translateAnthropicToOpenAIWithEffort(body []byte, targetModel string, maxContextLen int, preamble, effort string, tools *toolResultCompactor) (out []byte, stream bool, err error) {
 	// The CLI's model is a Claude alias, not necessarily a gateway model ID.
 	// Never use it as a fallback or send an empty model to the provider.
 	if strings.TrimSpace(targetModel) == "" {
@@ -81,7 +84,7 @@ func translateAnthropicToOpenAIWithEffort(body []byte, targetModel string, maxCo
 	}
 
 	for _, msg := range req.Messages {
-		translated := translateAnthropicMessage(msg)
+		translated := translateAnthropicMessage(msg, tools)
 		for _, tm := range translated {
 			totalChars += len(tm.Content)
 			if tm.ToolCallID != "" {
@@ -114,8 +117,9 @@ func translateAnthropicToOpenAIWithEffort(body []byte, targetModel string, maxCo
 
 // translateAnthropicMessage converts a single Anthropic message into one or
 // more OpenAI messages. An Anthropic assistant message can contain both text
-// and tool_use blocks; a user message can contain tool_result blocks.
-func translateAnthropicMessage(msg anthropicMessage) []openaiMessage {
+// and tool_use blocks; a user message can contain tool_result blocks, which
+// tools caps when non-nil.
+func translateAnthropicMessage(msg anthropicMessage, tools *toolResultCompactor) []openaiMessage {
 	var str string
 	if json.Unmarshal(msg.Content, &str) == nil {
 		return []openaiMessage{{Role: msg.Role, Content: str}}
@@ -161,7 +165,7 @@ func translateAnthropicMessage(msg anthropicMessage) []openaiMessage {
 			}
 			toolResults = append(toolResults, openaiMessage{
 				Role:       "tool",
-				Content:    content,
+				Content:    tools.compact(content),
 				ToolCallID: block.ToolUseID,
 			})
 		case "text":
