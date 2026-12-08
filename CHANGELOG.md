@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.478.2)
+
+### Fixed
+
+- On a native-merge-queue repository, an approved contributor-lane or trusted-author PR that also carries `lgtm` now stays in GitHub's merge queue. The `lgtm` queued lane used to withdraw the entry every few minutes for lacking a Hive queue approval (`no-hive-queue-approval`), the contributor lane enqueued it again, and each cycle cancelled the merge-group run, so a PR whose merge group takes longer than one cycle never merged. A missing, untrusted or stale queue approval or a removed `lgtm` label now withdraws the entry only when no other lane vouches for it, meaning no other lane queued the current head within the last 30 minutes without finding it ineligible since; a failed GitHub read or pending checks on that lane do not end its vouch. A hold, a change request, a draft or closed PR still withdraws the entry whichever lane holds it ([#22294](https://github.com/hivecommons/hive/issues/22294)).
+
+### Security
+
+- The ok-to-test approver (`hivectl ok-to-test-template`, `.github/workflows/hive-ok-to-test.yml`) now only treats a `<!-- hive-ok-to-test:<sha> -->` dedupe marker as a prior approval when the comment was posted by `github-actions[bot]`, the identity the workflow itself comments as ([#22292](https://github.com/hivecommons/hive/issues/22292)). Previously anyone able to comment on a public repository could post the hidden marker on a Dependabot or generated PR so that a trusted `/ok-to-test` approved nothing and the held runs stayed held until a maintainer approved them by hand. Re-render installed copies of the workflow to pick up the fix.
+
 ## 2026-12-08 (v5.478.1)
 
 ### Fixed
