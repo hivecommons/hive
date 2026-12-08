@@ -1,0 +1,1 @@
+- Parked issues also answer `/hive decision` close instructions written as `Close, superseded by #N`, `Close this; ...`, `close: duplicate of #N` or `Close` followed by a reason on the next line with the explicit-action refusal, instead of recording an approval that leaves the issue open ([#22438](https://github.com/hivecommons/hive/issues/22438)).
