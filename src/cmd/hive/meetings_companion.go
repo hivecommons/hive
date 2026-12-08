@@ -90,4 +90,11 @@ func (d *meetingsDashboard) EndCompanion(ctx context.Context, id, user string, a
 	return m, nil
 }
 
-var _ dashboard.CompanionMeetingsService = (*meetingsDashboard)(nil)
+func (d *meetingsDashboard) CompanionTurn(_ context.Context, id, user string, asOwner bool, channel string, seq int, probability float64) error {
+	return companionDashboardError(d.mgr.CompanionTurn(id, user, asOwner, channel, seq, probability))
+}
+
+var (
+	_ dashboard.CompanionMeetingsService = (*meetingsDashboard)(nil)
+	_ dashboard.CompanionTurnService     = (*meetingsDashboard)(nil)
+)
