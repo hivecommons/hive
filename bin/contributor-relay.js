@@ -3168,6 +3168,8 @@ function sendTo(hub, msg) {
     // that builds a tail: the oversized frame was built by a call site that had
     // no idea a limit existed, and a guard per call site is the shape that lets
     // the next one reintroduce it.
+    // #22331: per-role token usage rides on the frame that ends the task.
+    if (msg && SHUTDOWN_HELD_FRAMES.has(msg.type) && msg.usage === undefined) msg = { ...msg, ...taskUsageFields(msg) };
     const budget = hubFrameBytes(hub);
     const framed = clampFrame(msg, budget);
     const payload = JSON.stringify(framed);
@@ -5484,6 +5486,133 @@ function ompAdvisorSidecarModel(sidecar) {
     }
   } catch (_) {}
   return '';
+}
+
+// --- Per-role token usage on terminal frames (#22331) -----------------------
+//
+// task_complete and task_failed carry an optional `usage` object,
+// { executor, prewalk, advisor }, each { input, output, cache_read,
+// cache_write } token counts for the task that just ended, so the hub can show
+// tokens per run without a pricing table on the contributor's side (the hub
+// derives cost from src/pkg/tokens when it renders). Only the backends whose
+// session transcript the relay already reads for model detection AND whose
+// records carry per-turn token counts are summed: claude (every turn is the
+// executor) and omp (prewalk's planner turns are `prewalk`, the advisor's
+// sidecar is `advisor`, the rest `executor`). Any other backend, a role with
+// no turn in the task's window, or a read that fails sends nothing for it, so
+// the hub stores "unknown" rather than zeros.
+//
+// Privacy, as for model detection: only records at or after the task's start
+// are read, only lines that mention "usage" are parsed, and only the four
+// numeric token fields are copied out. No text, path or model name leaves the
+// host through this object.
+const TASK_USAGE_MAX_BYTES = OMP_SESSION_MAX_BYTES; // per transcript file
+
+// usageCount keeps a transcript's token field only when it is a non-negative
+// integer; anything else counts as 0 for that record.
+function usageCount(v) {
+  return Number.isSafeInteger(v) && v >= 0 ? v : 0;
+}
+
+// addUsage adds one turn's counts to totals[role], creating the role on first use.
+function addUsage(totals, role, input, output, cacheRead, cacheWrite) {
+  const t = totals[role] || (totals[role] = { input: 0, output: 0, cache_read: 0, cache_write: 0 });
+  t.input += usageCount(input);
+  t.output += usageCount(output);
+  t.cache_read += usageCount(cacheRead);
+  t.cache_write += usageCount(cacheWrite);
+}
+
+// usageRecordsSince returns the parsed JSONL records in the last
+// TASK_USAGE_MAX_BYTES of file that mention "usage" and are stamped at or after
+// sinceMs (an ISO `timestamp`, or a millisecond one on the nested message).
+// A file not modified since sinceMs is not read at all.
+function usageRecordsSince(file, sinceMs) {
+  const out = [];
+  let text;
+  try {
+    if (fs.statSync(file).mtimeMs < sinceMs) return out;
+    text = readFileTail(file, TASK_USAGE_MAX_BYTES);
+  } catch (_) { return out; }
+  for (const line of text.split('\n')) {
+    if (!line.includes('"usage"')) continue;
+    let obj;
+    try { obj = JSON.parse(line); } catch (_) { continue; }
+    if (!obj || typeof obj !== 'object') continue;
+    const stamp = obj.timestamp !== undefined ? obj.timestamp : (obj.message && obj.message.timestamp);
+    const at = typeof stamp === 'number' ? stamp : Date.parse(stamp);
+    if (at >= sinceMs) out.push(obj);
+  }
+  return out;
+}
+
+// claudeTaskUsage sums message.usage over claude's assistant records since
+// sinceMs. claude writes one record per content block, each repeating the
+// message's usage, so a message id is counted once.
+function claudeTaskUsage(sinceMs) {
+  const byMessage = new Map();
+  let anon = 0;
+  for (const file of claudeTranscriptFiles()) {
+    for (const obj of usageRecordsSince(file, sinceMs)) {
+      const msg = obj.type === 'assistant' && obj.message;
+      if (!msg || !msg.usage || typeof msg.usage !== 'object') continue;
+      byMessage.set(typeof msg.id === 'string' && msg.id ? msg.id : `#${anon++}`, msg.usage);
+    }
+  }
+  if (!byMessage.size) return null;
+  const totals = {};
+  for (const u of byMessage.values()) {
+    addUsage(totals, 'executor', u.input_tokens, u.output_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens);
+  }
+  return totals;
+}
+
+// ompTaskUsage sums the usage of omp's assistant records since sinceMs. With
+// prewalk on (two distinct models), turns by the planner model are `prewalk`;
+// every other session turn is `executor`; turns in a session's __advisor.jsonl
+// sidecar are `advisor`.
+function ompTaskUsage(sinceMs) {
+  const pair = ompPrewalkPair();
+  const planner = pair && pair.plannerModel !== pair.executorModel ? pair.plannerModel : '';
+  const totals = {};
+  const add = (role, u) => addUsage(totals, role, u.input, u.output, u.cacheRead, u.cacheWrite);
+  const assistantUsage = (obj) => {
+    const rec = obj.message && typeof obj.message === 'object' ? obj.message : obj;
+    if (typeof rec.role === 'string' && rec.role !== 'assistant') return null;
+    return rec.usage && typeof rec.usage === 'object' ? rec.usage : null;
+  };
+  for (const file of ompSessionFiles()) {
+    for (const obj of usageRecordsSince(file, sinceMs)) {
+      if (obj.type !== 'message') continue;
+      const u = assistantUsage(obj);
+      if (!u) continue;
+      const model = splitOmpSelection(ompSessionRecordModel(obj)).model;
+      add(planner && model === planner ? 'prewalk' : 'executor', u);
+    }
+    const sidecar = path.join(file.slice(0, -'.jsonl'.length), '__advisor.jsonl');
+    for (const obj of usageRecordsSince(sidecar, sinceMs)) {
+      const u = assistantUsage(obj);
+      if (u) add('advisor', u);
+    }
+  }
+  return Object.keys(totals).length ? totals : null;
+}
+
+const USAGE_READERS = { claude: claudeTaskUsage, omp: ompTaskUsage };
+
+// taskUsageFields returns { usage } for a terminal frame about the task this
+// relay is running, or {} when the backend has no usage reader, the frame is
+// about another task (a parallel fix-pr session), or nothing was recorded.
+// Never throws.
+function taskUsageFields(msg) {
+  const reader = USAGE_READERS[BACKEND];
+  if (!reader || !msg || !currentTask || !currentTaskStartedAt || msg.task_id !== currentTask.task_id) return {};
+  const sinceMs = Date.parse(currentTaskStartedAt);
+  if (!Number.isFinite(sinceMs)) return {};
+  try {
+    const usage = reader(sinceMs);
+    return usage ? { usage } : {};
+  } catch (_) { return {}; }
 }
 
 const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel, bob: detectBobModel, codex: () => detectCodexSelection().model, omp: () => detectOmpSelection().model };
@@ -12627,6 +12756,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     progressModelFields,
     // omp primary + advisor selection (hivecommons/hive#7760).
     detectOmpSelection,
+    claudeTaskUsage,
+    ompTaskUsage,
+    taskUsageFields,
     splitOmpSelection,
     parseOmpConfig,
     // omp's `Default model <x> not found. Using <y>` startup fallback.
@@ -12681,6 +12813,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    setCurrentTaskStartedAt: (v) => { currentTaskStartedAt = v; },
     // Stage-072 fix-pr interrupt surface (hivecommons/hive#12436).
     FIX_PR_KIND,
     FIX_PR_DONE_MARKER,

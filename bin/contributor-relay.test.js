@@ -20606,3 +20606,127 @@ test('#19932 a windowed reading keeps its window reserve despite auth_mode', () 
     assert.strictEqual(relay.evaluateContributorQuota({ complexity: 'medium' }).admit, false);
   } finally { teardown(relay); }
 });
+
+// ---------------------------------------------------------------------------
+// hivecommons/hive#22331: task_complete / task_failed carry per-role token
+// usage summed from the transcripts the relay already reads for model
+// detection, token counts only, and nothing for a backend it cannot read.
+// ---------------------------------------------------------------------------
+
+const USAGE_TASK_START = '2026-12-01T10:00:00Z';
+const USAGE_SECRET = 'TRANSCRIPT-SECRET-do-not-send';
+
+function claudeUsageTurn(id, at, usage) {
+  return { type: 'assistant', timestamp: at, message: { id, model: 'claude-opus-5', content: [{ type: 'text', text: USAGE_SECRET }], usage } };
+}
+
+const CLAUDE_USAGE_TRANSCRIPT = [
+  // Before the task started: another task's turn, not counted.
+  claudeUsageTurn('msg_old', '2026-12-01T09:59:00Z', { input_tokens: 1000, output_tokens: 1000, cache_read_input_tokens: 1000, cache_creation_input_tokens: 1000 }),
+  { type: 'user', timestamp: '2026-12-01T10:00:01Z', message: { role: 'user', content: `${USAGE_SECRET} usage` } },
+  // One message split over two content-block records: counted once.
+  claudeUsageTurn('msg_a', '2026-12-01T10:00:02Z', { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 40 }),
+  claudeUsageTurn('msg_a', '2026-12-01T10:00:03Z', { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 40 }),
+  claudeUsageTurn('msg_b', '2026-12-01T10:05:00Z', { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: -4 }),
+];
+
+function ompUsageTurn(at, provider, model, usage, nested = true) {
+  const rec = { role: 'assistant', provider, model, content: [{ type: 'text', text: USAGE_SECRET }], usage: { ...usage, totalTokens: 999, cost: { total: 1.5 } } };
+  return nested ? { type: 'message', timestamp: at, message: rec } : { type: 'message', timestamp: at, ...rec };
+}
+
+const OMP_USAGE_SESSION = [
+  ompUsageTurn('2026-12-01T09:00:00Z', 'openai-codex', 'gpt-6-luna', { input: 500, output: 500, cacheRead: 500, cacheWrite: 500 }),
+  { type: 'model_change', model: 'openai-codex/gpt-6-luna', timestamp: '2026-12-01T10:00:01Z' },
+  ompUsageTurn('2026-12-01T10:00:02Z', 'openai-codex', 'gpt-6-luna', { input: 100, output: 10, cacheRead: 1000, cacheWrite: 5 }),
+  { type: 'model_change', model: 'ollama/qwen3.6-35b-a3b-text:64k', timestamp: '2026-12-01T10:10:00Z' },
+  ompUsageTurn('2026-12-01T10:10:01Z', 'ollama', 'qwen3.6-35b-a3b-text:64k', { input: 200, output: 20, cacheRead: 0, cacheWrite: 0 }),
+  ompUsageTurn('2026-12-01T10:11:00Z', 'ollama', 'qwen3.6-35b-a3b-text:64k', { input: 300, output: 30, cacheRead: 7, cacheWrite: 'x' }),
+];
+const OMP_USAGE_ADVISOR = [
+  ompUsageTurn('2026-12-01T10:12:00Z', 'openai-codex', 'gpt-6-luna', { input: 40, output: 4, cacheRead: 400, cacheWrite: 0 }, false),
+];
+
+function sendTerminalFrame(relay, type) {
+  const sent = [];
+  relay.setWs({ readyState: 1, send: (p) => sent.push(JSON.parse(p)) });
+  relay.setCurrentTask({ task_id: 'usage-1', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1 });
+  relay.setCurrentTaskStartedAt(USAGE_TASK_START);
+  relay.sendTo(relay.getHubs()[0], { type, seq: 1, task_id: 'usage-1', task_gen: 1, result: type === 'task_complete' ? 'completed' : 'failed' });
+  return sent.find((m) => m.type === type);
+}
+
+test('#22331: a claude transcript yields executor usage for the task window, each message once', () => {
+  const fx = makeClaudeFixture(CLAUDE_USAGE_TRANSCRIPT);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.deepStrictEqual(relay.claudeTaskUsage(Date.parse(USAGE_TASK_START)), {
+      executor: { input: 11, output: 22, cache_read: 33, cache_write: 40 },
+    }, 'turns before the task are skipped, a split message counts once, a negative count is dropped');
+    assert.strictEqual(relay.claudeTaskUsage(Date.parse('2026-12-02T00:00:00Z')), null, 'no turn in the window means no usage');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: an omp transcript yields prewalk, executor and advisor usage', () => {
+  const fx = makeOmpFixture({ config: OMP_CONFIG_PREWALK, session: OMP_USAGE_SESSION, advisor: OMP_USAGE_ADVISOR });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.ompTaskUsage(Date.parse(USAGE_TASK_START)), {
+      prewalk: { input: 100, output: 10, cache_read: 1000, cache_write: 5 },
+      executor: { input: 500, output: 50, cache_read: 7, cache_write: 0 },
+      advisor: { input: 40, output: 4, cache_read: 400, cache_write: 0 },
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: without prewalk every omp session turn is the executor and an absent advisor is omitted', () => {
+  const fx = makeOmpFixture({ config: 'modelRoles:\n  default: openai-codex/gpt-6-luna\n', session: OMP_USAGE_SESSION });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.ompTaskUsage(Date.parse(USAGE_TASK_START)), {
+      executor: { input: 600, output: 60, cache_read: 1007, cache_write: 5 },
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: task_complete and task_failed carry only the usage shape, never transcript content', () => {
+  const fx = makeClaudeFixture(CLAUDE_USAGE_TRANSCRIPT);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    for (const type of ['task_complete', 'task_failed']) {
+      const frame = sendTerminalFrame(relay, type);
+      assert.ok(frame, `${type} was sent`);
+      assert.deepStrictEqual(frame.usage, { executor: { input: 11, output: 22, cache_read: 33, cache_write: 40 } });
+      assert.deepStrictEqual(Object.keys(frame).sort(), ['result', 'seq', 'task_gen', 'task_id', 'type', 'usage'],
+        'usage is the only field the transcript adds');
+      const raw = JSON.stringify(frame);
+      assert.ok(!raw.includes(USAGE_SECRET), 'no transcript text leaves the host');
+      assert.ok(!raw.includes('claude-opus-5') && !raw.includes('msg_a'), 'no model name or message id leaves through usage');
+    }
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: a backend without a usage reader sends no usage', () => {
+  const fx = makeClaudeFixture(CLAUDE_USAGE_TRANSCRIPT);
+  const relay = loadRelay({ backend: 'codex', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    const frame = sendTerminalFrame(relay, 'task_complete');
+    assert.ok(frame, 'task_complete was sent');
+    assert.ok(!('usage' in frame), JSON.stringify(frame));
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: a frame about another task, or a progress frame, gets no usage', () => {
+  const fx = makeClaudeFixture(CLAUDE_USAGE_TRANSCRIPT);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTask({ task_id: 'usage-1', task_gen: 1 });
+    relay.setCurrentTaskStartedAt(USAGE_TASK_START);
+    assert.deepStrictEqual(relay.taskUsageFields({ type: 'task_complete', task_id: 'fix-pr-other' }), {});
+    const sent = [];
+    relay.setWs({ readyState: 1, send: (p) => sent.push(JSON.parse(p)) });
+    relay.sendTo(relay.getHubs()[0], { type: 'task_progress', seq: 2, task_id: 'usage-1', task_gen: 1, status: 'working' });
+    const progress = sent.find((m) => m.type === 'task_progress');
+    assert.ok(progress && !('usage' in progress), JSON.stringify(sent));
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});

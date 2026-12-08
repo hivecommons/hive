@@ -158,6 +158,84 @@ type TaskRunRecord struct {
 	// handleContributeRuns strips it unless the viewer is owner/read-write
 	// (paneTailViewer), which is the gate #7317 asked for.
 	PaneTail []string `json:"pane_tail,omitempty"`
+	// Usage is the per-role token counts the relay reported on task_complete
+	// or task_failed (hivecommons/hive#22331), already normalized by
+	// TaskTokenUsage. Nil means unknown: a relay or backend that does not
+	// report usage, or an abandoned run. It is never stored as zeros for that.
+	Usage *TaskTokenUsage `json:"usage,omitempty"`
+}
+
+// TaskTokenCounts is one role's raw token counts for one run
+// (hivecommons/hive#22331). Cost is not stored: the hub derives it from the
+// pricing tables in src/pkg/tokens when it renders.
+type TaskTokenCounts struct {
+	Input      int64 `json:"input"`
+	Output     int64 `json:"output"`
+	CacheRead  int64 `json:"cache_read"`
+	CacheWrite int64 `json:"cache_write"`
+}
+
+// TaskTokenUsage is the relay's optional `usage` object on task_complete and
+// task_failed: token counts per role. A role the relay did not report is nil.
+//
+// It is client input, so UnmarshalJSON keeps only what fits this shape and
+// never fails the frame it rides on: role keys other than executor, prewalk
+// and advisor are dropped, and so is any count that is not a non-negative
+// integer. A role left with no valid count is dropped too.
+type TaskTokenUsage struct {
+	Executor *TaskTokenCounts `json:"executor,omitempty"`
+	Prewalk  *TaskTokenCounts `json:"prewalk,omitempty"`
+	Advisor  *TaskTokenCounts `json:"advisor,omitempty"`
+}
+
+// UnmarshalJSON implements the normalization described on TaskTokenUsage.
+func (u *TaskTokenUsage) UnmarshalJSON(data []byte) error {
+	*u = TaskTokenUsage{}
+	var roles map[string]json.RawMessage
+	if json.Unmarshal(data, &roles) != nil {
+		return nil
+	}
+	u.Executor = parseTaskTokenCounts(roles["executor"])
+	u.Prewalk = parseTaskTokenCounts(roles["prewalk"])
+	u.Advisor = parseTaskTokenCounts(roles["advisor"])
+	return nil
+}
+
+// parseTaskTokenCounts reads one role's counts, keeping each field only when
+// it is a non-negative JSON integer. Nil when the role is absent, not an
+// object, or has no valid field.
+func parseTaskTokenCounts(raw json.RawMessage) *TaskTokenCounts {
+	var fields map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	c := &TaskTokenCounts{}
+	valid := false
+	for key, dst := range map[string]*int64{"input": &c.Input, "output": &c.Output, "cache_read": &c.CacheRead, "cache_write": &c.CacheWrite} {
+		v, ok := fields[key]
+		if !ok || string(v) == "null" {
+			continue
+		}
+		var n int64
+		if json.Unmarshal(v, &n) != nil || n < 0 {
+			continue
+		}
+		*dst = n
+		valid = true
+	}
+	if !valid {
+		return nil
+	}
+	return c
+}
+
+// normalized returns u, or nil when it carries no role, so a usage object
+// with nothing usable in it is stored as unknown rather than as zeros.
+func (u *TaskTokenUsage) normalized() *TaskTokenUsage {
+	if u == nil || (u.Executor == nil && u.Prewalk == nil && u.Advisor == nil) {
+		return nil
+	}
+	return u
 }
 
 // Bounds on a stored pane tail. The relay sends TMUX_TAIL_LINES (15) lines per

@@ -680,6 +680,11 @@ type WSMessage struct {
 	// advisor remembered on the contributor profile across reconnects.
 	PrewalkState string `json:"prewalk_state,omitempty"`
 	AdvisorState string `json:"advisor_state,omitempty"`
+	// Usage is the relay's optional per-role token counts on task_complete
+	// and task_failed (hivecommons/hive#22331). Normalized while it is
+	// decoded (see TaskTokenUsage), and stored on the run record; omitted
+	// means unknown.
+	Usage *TaskTokenUsage `json:"usage,omitempty"`
 	// Team is optional contributor-supplied team metadata. It is only accepted
 	// from opt-in relays and is stored as display/leaderboard data, never as
 	// admission or routing authority.
@@ -5632,6 +5637,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				PRURL:          verifiedPR,
 				PRVerified:     verifiedPR != "",
 				PRVerifyReason: strings.TrimSpace(prDetail.Reason),
+				Usage:          msg.Usage.normalized(),
 			}
 			if verdict == completionVerdictNoWorkNeeded {
 				if _, alreadyDone := alreadyDoneVerdictRefs("", 0, verdictReason, msg.VerdictReasonKind, msg.Evidence); alreadyDone {
@@ -5971,6 +5977,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				// report carries the evidence (see failCurrentTask); until now
 				// the hub read it and kept nothing.
 				PaneTail: boundPaneTail(msg.TmuxOutput),
+				Usage:    msg.Usage.normalized(),
 			}
 			if failedTask != nil {
 				runRec.Repo = failedTask.Repo
