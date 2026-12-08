@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.477.0)
+
+### Added
+
+- A hive whose repositories are on GitLab or Gitea now gets the platform pieces a GitHub hive has: webhook receivers at `/api/webhook/gitlab` and `/api/webhook/gitea` (verified per forge, constant-time token for GitLab, HMAC signature for Gitea, both failing closed without a secret) that wake the governor cycle for a managed repo; a dashboard login provider, so a `project.forge: gitlab` or `gitea` hive with an OAuth client id configured offers "Sign in with GitLab"/"Sign in with Gitea" instead of the GitHub device flow, with the same per-user sessions and authorized-users allowlist; and egress-proxy registration for every configured GitLab, Gitea and Forgejo host, so an agent's direct API calls to the forge are mode-enforced and its direct MR/PR create and merge attempts are hard-denied instead of passing through an opaque tunnel (#22087).
+
+### Fixed
+
+- The red-CI fix loop no longer re-dispatches a fixer to a PR parked at `stage/085-needs-decision` once the fixer has said, in a note on the current head, that it cannot fix it without that decision. It resumes when a person answers (the park lifts) or a new head is pushed. A parked red PR with no such note is still repaired as before. When the loop does escalate, the `needs-human` comment now quotes the fixer's latest note on the head, not only the check exit codes, and the fix kick tells the fixer how to report a decision blocker ([#22265](https://github.com/hivecommons/hive/issues/22265)).
+
 ## 2026-12-08 (v5.476.0)
 
 ### Added
