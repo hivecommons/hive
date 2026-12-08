@@ -122,6 +122,12 @@ type attributedPRRecord struct {
 	MergedAt   time.Time     `json:"merged_at,omitzero"`
 	Supersedes int           `json:"supersedes,omitempty"`
 	Rework     PRReworkStats `json:"rework,omitzero"`
+	// Additions, Deletions and ChangedFiles are the PR's size when a single-PR
+	// fetch reported it (SizeKnown); older records leave them unknown.
+	Additions    int  `json:"additions,omitempty"`
+	Deletions    int  `json:"deletions,omitempty"`
+	ChangedFiles int  `json:"changed_files,omitempty"`
+	SizeKnown    bool `json:"size_known,omitempty"`
 	// ReworkKnown marks Rework as the closed PR's measurement (from the
 	// rework cache or a backfill fetch), not a zero left by a failed fetch.
 	ReworkKnown bool `json:"rework_known,omitempty"`
@@ -165,6 +171,10 @@ func (r *attributedPRRecord) pullRequest() PullRequest {
 		HivePrewalkExecutorEffort: r.PWExecEff,
 		Supersedes:                r.Supersedes,
 		Rework:                    r.Rework,
+		DiffAdditions:             r.Additions,
+		DiffDeletions:             r.Deletions,
+		DiffChangedFiles:          r.ChangedFiles,
+		DiffSizeKnown:             r.SizeKnown,
 	}
 }
 
@@ -191,6 +201,11 @@ func attributedPRRecordFrom(pr PullRequest) *attributedPRRecord {
 		MergedAt:   utcOrZero(pr.MergedAt),
 		Supersedes: pr.Supersedes,
 		Rework:     pr.Rework,
+
+		Additions:    pr.DiffAdditions,
+		Deletions:    pr.DiffDeletions,
+		ChangedFiles: pr.DiffChangedFiles,
+		SizeKnown:    pr.DiffSizeKnown,
 	}
 }
 
@@ -406,7 +421,14 @@ func (h *attributedPRHistory) upsert(prs []PullRequest, reworkCache map[string]P
 			h.dirty = true
 			continue
 		}
+		if !rec.SizeKnown && old.SizeKnown {
+			rec.Additions, rec.Deletions, rec.ChangedFiles, rec.SizeKnown = old.Additions, old.Deletions, old.ChangedFiles, true
+		}
 		if !old.closed() && !rec.closed() {
+			if rec.SizeKnown && !sameAttributedPRSize(old, rec) {
+				old.Additions, old.Deletions, old.ChangedFiles, old.SizeKnown = rec.Additions, rec.Deletions, rec.ChangedFiles, true
+				h.dirty = true
+			}
 			if now.Sub(old.LastSeenAt) >= attributedPRHistoryOpenSeenRefresh {
 				old.LastSeenAt = now.UTC()
 				h.dirty = true
@@ -426,6 +448,10 @@ func (h *attributedPRHistory) upsert(prs []PullRequest, reworkCache map[string]P
 			h.dirty = true
 		}
 	}
+}
+
+func sameAttributedPRSize(a, b *attributedPRRecord) bool {
+	return a.SizeKnown == b.SizeKnown && a.Additions == b.Additions && a.Deletions == b.Deletions && a.ChangedFiles == b.ChangedFiles
 }
 
 func sameAttributedPRRecord(a, b *attributedPRRecord) bool {
@@ -821,6 +847,7 @@ func (c *Client) recordAttributedPRHistory(repo string, prs []PullRequest, rewor
 	if reworkCache == nil {
 		reworkCache = loadPRReworkCache()
 	}
+	c.stampAttributedPRDiffSizes(prs)
 	h.upsert(prs, reworkCache, time.Now())
 }
 
@@ -1046,4 +1073,31 @@ func (c *Client) backfillAttributedPRRework(ctx context.Context, h *attributedPR
 		h.setRework(key, rework, true)
 	}
 	return budget, false, cacheChanged
+}
+
+// stampAttributedPRDiffSizes fills each PR's diff size from the PR detail
+// cache EnrichCIStatus keeps, when the PR does not carry one yet. It makes no
+// GitHub call: a PR never fetched one by one keeps an unknown size, and the
+// history then keeps the size an earlier pass recorded.
+func (c *Client) stampAttributedPRDiffSizes(prs []PullRequest) {
+	if c == nil {
+		return
+	}
+	for i := range prs {
+		if prs[i].DiffSizeKnown || !prs[i].HiveAttributed {
+			continue
+		}
+		if full, ok := c.cachedPRDetailAnyAllowUnknown(prs[i].Repo, prs[i].Number); ok {
+			stampPRDiffSize(&prs[i], full)
+		}
+	}
+}
+
+// stampPRDiffSize copies a single-PR GET's size onto pr; a payload without
+// all three counts (a list payload) leaves pr unchanged.
+func stampPRDiffSize(pr *PullRequest, full *gh.PullRequest) {
+	if pr == nil || full == nil || full.ChangedFiles == nil || full.Additions == nil || full.Deletions == nil {
+		return
+	}
+	pr.DiffAdditions, pr.DiffDeletions, pr.DiffChangedFiles, pr.DiffSizeKnown = full.GetAdditions(), full.GetDeletions(), full.GetChangedFiles(), true
 }

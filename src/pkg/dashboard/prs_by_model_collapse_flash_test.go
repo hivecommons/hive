@@ -53,6 +53,7 @@ let govPRModelsColumnSort = { key: '', dir: 'desc' };
 let govPRModelsSplitEffort = false;
 const governorPRModelsSplitEffortButton = () => '';
 let govPRModelsData = null;
+let govPRModelsRankOrder = 'raw';
 let collapsed = true;
 const toggles = [];
 const loads = [];
@@ -72,7 +73,7 @@ function renderGovernor() { renders++; }
 let windowRenders = 0;
 function renderGovernorFromLastStatus() { windowRenders++; }
 `)
-	for _, name := range []string{"normalizeGovernorPRModelsWindowName", "expandGovernorPRModelsSection", "setGovernorPRModelsWindow", "setGovernorPRModelsSort", "renderGovernorPRModelsTile"} {
+	for _, name := range []string{"normalizeGovernorPRModelsWindowName", "expandGovernorPRModelsSection", "setGovernorPRModelsWindow", "setGovernorPRModelsSort", "governorPRModelsDataCurrent", "renderGovernorPRModelsTile"} {
 		script.WriteString(jsFunc(t, html, name) + "\n")
 	}
 	script.WriteString(`

@@ -47,6 +47,11 @@ type governorPRModelsResponse struct {
 	// The applied sample rule (#22317), as the model-level rank
 	// (rankEffectiveModels) resolved it from the request.
 	effectiveModelsSampleReport
+	// Sort is the order each bucket's effectiveness rank and tier follow
+	// ("raw" or "adjusted", ?sort=); ConcentrationThreshold is the share
+	// above which a row is flagged as one setup (#22314).
+	Sort                   string  `json:"sort,omitempty"`
+	ConcentrationThreshold float64 `json:"concentration_threshold,omitempty"`
 }
 
 // governorPRModelBucket is one canonical model (modelfamily.Canonical folds
@@ -256,6 +261,21 @@ type governorPRModelEffectiveness struct {
 	VerifiedPRRunRateN  int `json:"verified_pr_run_rate_n"`
 	FailureRateN        int `json:"failure_rate_n"`
 	NothingToShipRateN  int `json:"nothing_to_ship_rate_n"`
+
+	// Evidence breadth, difficulty, adjusted score and tier: the same values
+	// as the contributeEffectiveModelRow fields of the same names (#22314).
+	DistinctContributors   int                     `json:"distinct_contributors,omitempty"`
+	DistinctRepos          int                     `json:"distinct_repos,omitempty"`
+	DistinctConfigurations int                     `json:"distinct_configurations,omitempty"`
+	TopContributorShare    float64                 `json:"top_contributor_share,omitempty"`
+	TopConfigurationShare  float64                 `json:"top_configuration_share,omitempty"`
+	Concentrated           bool                    `json:"concentrated,omitempty"`
+	DifficultyMix          *effectiveDifficultyMix `json:"difficulty_mix,omitempty"`
+	AdjustedScore          float64                 `json:"adjusted_score,omitempty"`
+	DifficultyFactor       float64                 `json:"difficulty_factor,omitempty"`
+	AdjustedFallback       bool                    `json:"adjusted_fallback,omitempty"`
+	Tier                   int                     `json:"tier,omitempty"`
+	ScoreInterval          []float64               `json:"score_interval,omitempty"`
 }
 
 type governorPRMostReworkedItem struct {
@@ -297,6 +317,9 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&resp.Coverage, history, attributed, windowDur, now)
 	effective, sample := rankEffectiveModels(resp, runs, effectiveModelsFilterAll, sample)
+	order := normalizeEffectiveModelsSort(r.URL.Query().Get("sort"))
+	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, effectiveModelsFilterAll, now), order)
+	resp.Sort, resp.ConcentrationThreshold = effective.Sort, effective.ConcentrationThreshold
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
 	resp.effectiveModelsSampleReport = effective.effectiveModelsSampleReport
 	applyGovernorPRModelEffortEffectiveness(&resp, aggregateEffectiveRunStatsByEffort(runs), sample)
@@ -595,6 +618,18 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		VerifiedPRRunRateN:  row.RunCount,
 		FailureRateN:        row.RunCount,
 		NothingToShipRateN:  row.RunCount,
+		DistinctContributors:   row.DistinctContributors,
+		DistinctRepos:          row.DistinctRepos,
+		DistinctConfigurations: row.DistinctConfigurations,
+		TopContributorShare:    row.TopContributorShare,
+		TopConfigurationShare:  row.TopConfigurationShare,
+		Concentrated:           row.Concentrated,
+		DifficultyMix:          row.DifficultyMix,
+		AdjustedScore:          row.AdjustedScore,
+		DifficultyFactor:       row.DifficultyFactor,
+		AdjustedFallback:       row.AdjustedFallback,
+		Tier:                   row.Tier,
+		ScoreInterval:          row.ScoreInterval,
 	}
 }
 
