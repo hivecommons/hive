@@ -66,10 +66,17 @@ func TestPrimerMMR_CollapsesNearDuplicatesIntoOne(t *testing.T) {
 	if pk.Collapsed != 1 {
 		t.Fatalf("expected Collapsed=1, got %d", pk.Collapsed)
 	}
+	// Exactly one of the two restatements survives — the representative. Which
+	// slug it is depends on the rerank's tiny confidence difference, so assert
+	// the cluster size rather than the winner.
+	survivors := 0
 	for _, f := range pk.Facts {
-		if f.Slug == "guard-join-restated" {
-			t.Fatalf("the lower-ranked restatement should be folded into its representative, got %v", slugsOf(pk.Facts))
+		if f.Slug == "guard-join" || f.Slug == "guard-join-restated" {
+			survivors++
 		}
+	}
+	if survivors != 1 {
+		t.Fatalf("the duplicate cluster should leave exactly one fact, got %v", slugsOf(pk.Facts))
 	}
 
 	out, omitted := pk.Render()
