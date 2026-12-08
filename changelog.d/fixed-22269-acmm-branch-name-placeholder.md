@@ -1,1 +1,0 @@
-- The ACMM "Open Issue" action can file the Correction capture, Session summary and Session continuity gap issues again: their example notes path used a `<branch-name>` placeholder that the hive's own issue-template guard refused, so it now uses a concrete branch name, and the dashboard logs a failed gap-issue create (#22269)
