@@ -18,6 +18,9 @@ The flow has two halves:
    installed in the target repository) checks the request against GitHub,
    applies the diff on a new branch with the repository's own Actions token, and
    opens a pull request. It never merges. A person reviews and merges that PR.
+   Some repositories run the validate-and-hand-off version instead, which checks
+   the diff the same way but never pushes: a maintainer pushes it. See
+   [Two applier versions](#two-applier-versions).
 
 ## Install the applier in a repository
 
@@ -26,6 +29,10 @@ The hive dispatches only to a repository that has the applier at exactly
 file from this repository's default branch
 ([`hive-workflow-applier.yml`](https://github.com/hivecommons/hive/blob/v5/.github/workflows/hive-workflow-applier.yml)).
 Installing it is itself a workflow change, so a person has to commit it.
+
+The rest of this section applies to the push-and-PR version. The
+validate-and-hand-off version asks only for `contents: read` and
+`issues: write` and needs no Actions setting or secret.
 
 The workflow asks for `contents: write` and `pull-requests: write` on its own
 `GITHUB_TOKEN`. If the repository restricts the default token, allow GitHub
@@ -107,7 +114,7 @@ dispatches or refuses the same approval twice. The reply is one of:
 |---|---|---|
 | *Workflow diff refused, nothing dispatched.* | The hive's scope guard refused the diff; the reasons are listed. | Post a corrected diff in a new comment, then approve again. |
 | *Workflow diff not dispatched: … is not installed* | The target repository has no applier. | [Install it](#install-the-applier-in-a-repository), or apply the diff by hand. |
-| *Workflow diff dispatched to the applier* | GitHub accepted the `repository_dispatch`. | Watch the linked **Hive Workflow Applier** run in the target repository's Actions tab. On success it opens a PR on branch `hive/workflow-apply/issue-<N>-<run id>`. |
+| *Workflow diff dispatched to the applier* | GitHub accepted the `repository_dispatch`. | Watch the linked **Hive Workflow Applier** run in the target repository's Actions tab. On success the push-and-PR version opens a PR on branch `hive/workflow-apply/issue-<N>-<run id>`; the validate-and-hand-off version leaves the diff for a maintainer to push (see [Two applier versions](#two-applier-versions)). |
 | *Workflow diff dispatch to … failed* | GitHub refused the dispatch, or the outcome was unclear. The hive does not retry. | Check the target repository's Actions runs before applying the diff by hand, so it is not applied twice. |
 
 A *dispatched* reply does not mean the change applied: the applier can still
@@ -120,3 +127,39 @@ The applier's pull request is titled
 `Approved-by`, `Source-comment`, `Diff-sha256` and `Applier-run` lines, and its
 body ends with `Refs <owner/repo>#<N>`, so merging it does not close the source
 issue. Close the issue yourself once the PR merges.
+
+## Two applier versions
+
+On 2026-12-08 the owner chose to keep the Workflows permission away from both
+the hive's App and the applier
+([#22015](https://github.com/hivecommons/hive/issues/22015), Option C). An
+Actions token cannot push under `.github/workflows/` without that permission,
+so a validate-and-hand-off version of the applier replaces the push with a
+hand-off to a maintainer. Repositories move to it one at a time, so check which
+version the target repository runs:
+
+| | Push-and-PR | Validate-and-hand-off |
+|---|---|---|
+| `permissions:` in the workflow | `contents: write`, `pull-requests: write` | `contents: read`, `issues: write` |
+| Checks before acting | Approval, diff hash, scope guard, `git apply --check` | The same |
+| Result of a green run | A PR titled `ci: apply approved workflow change from <owner/repo>#<N>` | A `validated-diff` artifact and a run summary headed *Workflow diff validated, ready for maintainer push* |
+
+A green run of the validate-and-hand-off version is the validation verdict
+only. Nothing is pushed until a maintainer does it:
+
+1. Open the run from the hive's *dispatched* reply. The run summary lists the
+   approver, the source comment, the diff sha256, the commit the diff was
+   checked against and the paths it touches.
+2. When the source issue is in the same repository as the applier, the run
+   also posts a *ready for maintainer push* comment on the issue. For an issue
+   in another repository the run token cannot comment there, so the summary and
+   the artifact are the only record.
+3. Push the diff with credentials that hold the Workflows permission, using
+   the commands in the run summary. They download the `validated-diff`
+   artifact (`gh run download <run id> -R <target repo> -n validated-diff`),
+   apply `change.diff` on a new branch, commit with `git commit -s`, and push.
+   Copy the summary's `Approved-by`, `Source-comment`, `Diff-sha256` and
+   `Applier-run` lines into the commit message so the audit trail matches the
+   push-and-PR version.
+4. Open a PR from that branch, have it reviewed and merged, then close the
+   source issue.
