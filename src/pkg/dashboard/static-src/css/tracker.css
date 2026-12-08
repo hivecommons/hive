@@ -294,7 +294,7 @@
     /* The portal copy of the tip: one name line, the agent identity, then
        a label / all-time / this-week grid. Quiet by design - the tooltip
        tokens, nothing louder. */
-    .ham-person-tip { width: min(17rem, calc(100vw - var(--sp-8)); }
+    .ham-person-tip { width: min(17rem, calc(100vw - var(--sp-8))); }
     .ham-person-title { font-weight: var(--fw-semibold); color: var(--text); }
     .ham-person-id { margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
     .ham-person-counts { margin-top: var(--sp-2); display: grid; grid-template-columns: minmax(6ch, auto) auto auto; justify-content: start; column-gap: var(--sp-3); row-gap: var(--sp-1); }
