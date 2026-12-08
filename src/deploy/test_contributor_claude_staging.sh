@@ -440,6 +440,61 @@ check "a failing jq writes nothing" "1" "$(PATH="$JQ_FAIL_BIN:$PATH" claude_refr
 check "the staged copy is unchanged" "$BEFORE" "$(cat "$STAGED")"
 check "and no temporary file is left" "host.json staged.json" "$(cd "$RS" && echo *)"
 
+# The container can write its ~/.claude, so a link it plants at the staged
+# path must not redirect the host-side write outside the staging dir.
+PLANT="$WORK/planted"; VICTIM="$WORK/victim"
+mkdir -p "$PLANT"; printf 'host file\n' > "$VICTIM"
+rm -f "$STAGED"; ln -s "$PLANT" "$STAGED"
+CLAUDE_RESTAGE_WARNED_FOR=""
+OUT="$(claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+check "a symlink to a directory at the staged path receives nothing" "" "$(cd "$PLANT" && find . -mindepth 1)"
+lacks "and no re-stage is claimed for it" "$OUT" "Re-staged"
+contains "the refused re-stage is reported" "$OUT" "could not re-stage"
+rm -f "$STAGED"; ln -s "$VICTIM" "$STAGED"
+OUT="$(claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+check "a symlink to a file at the staged path is not written through" "host file" "$(cat "$VICTIM")"
+lacks "and no re-stage is claimed for that either" "$OUT" "Re-staged"
+rm -f "$STAGED"; mkdir "$STAGED"
+OUT="$(claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+check "a directory at the staged path receives nothing" "" "$(cd "$STAGED" && find . -mindepth 1)"
+rmdir "$STAGED"
+# A link swapped in after the check: the rename replaces the link itself.
+printf 'x\n' > "$RS/swap.tmp"; ln -s "$PLANT" "$RS/swap"
+claude_restage_rename "$RS/swap.tmp" "$RS/swap"
+check "the rename does not move into a linked directory" "" "$(cd "$PLANT" && find . -mindepth 1)"
+check "the rename replaces the link with the file" "file x" \
+  "$([ -f "$RS/swap" ] && [ ! -L "$RS/swap" ] && echo file) $(cat "$RS/swap" 2>/dev/null)"
+rm -f "$RS/swap"
+# The temporary file was the same target (#22436): the container can swap any
+# entry of its own ~/.claude for a symlink between mktemp and the write. This
+# mktemp does that to a file it creates in the staged directory, so a
+# temporary file made there sends the token into the host file the link names.
+SWAP_BIN="$WORK/mktemp-swap-bin"
+mkdir -p "$SWAP_BIN"
+cat > "$SWAP_BIN/mktemp" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${REAL_MKTEMP:-}" ] && [ ! "$REAL_MKTEMP" -ef "$0" ] || exit 1
+p="$("$REAL_MKTEMP" "$@")" || exit 1
+if [ "$(cd "$(dirname "$p")" && pwd -P)" = "$SWAP_DIR" ]; then rm -f "$p"; ln -s "$SWAP_TARGET" "$p"; fi
+printf '%s\n' "$p"
+EOF
+chmod +x "$SWAP_BIN/mktemp"
+REAL_MKTEMP="$(command -v mktemp)"; SWAP_DIR="$(cd "$RS" && pwd -P)"; SWAP_TARGET="$VICTIM"
+printf 'host file\n' > "$VICTIM"
+rm -f "$STAGED"
+host_cred tok-7 ref-7 "$(( NOW_MS + 7200000 ))" > "$HOST"
+RC="$(export REAL_MKTEMP SWAP_DIR SWAP_TARGET
+  PATH="$SWAP_BIN:$PATH" claude_refreshless_login "$HOST" "$STAGED"; echo $?)"
+check "a temporary file swapped for a symlink cannot redirect the write" "host file" "$(cat "$VICTIM")"
+check "the temporary file is made outside the staged directory, so the write lands" \
+  "0 file $(staged_cred tok-7 "$(( NOW_MS + 7200000 ))")" \
+  "$RC $([ -f "$STAGED" ] && [ ! -L "$STAGED" ] && echo file) $(cat "$STAGED" 2>/dev/null)"
+check "and no temporary file is left in the stage root" "" "$(find "$WORK" -maxdepth 1 -name '.claude-restage.*')"
+# A stage root others can write is no safer than the staged directory.
+mkdir -p "$WORK/loose/claude"; chmod 777 "$WORK/loose"
+check "a group- or world-writable stage root writes nothing" "1 " \
+  "$(claude_refreshless_login "$HOST" "$WORK/loose/claude/staged.json"; echo "$? $(cd "$WORK/loose" && find . -mindepth 1 ! -name claude)")"
+
 echo ""
 echo "-- nothing left behind --"
 LEFT="$(find "$FAKE_TMP" -maxdepth 1 -name 'hive-cli-stage.*' 2>/dev/null | wc -l | tr -d ' ')"
