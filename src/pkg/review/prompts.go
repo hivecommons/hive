@@ -322,6 +322,9 @@ type PromptOptions struct {
 	// tells the reviewer to record the model as review_model.
 	ReviewBackend string
 	ReviewModel   string
+	// ReviewEffort is the reasoning effort the chosen model must run at,
+	// when the pool entry or perspective pin named one.
+	ReviewEffort string
 	// HeadRecordOnly is set to the head key when this kick is one review
 	// head's independent pass (agents.<name>.review_heads,
 	// hivecommons/hive#13542). The head records its verdict without

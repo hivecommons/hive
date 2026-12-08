@@ -95,8 +95,9 @@ func NewForgejoSweepAPI(token string, opts Options) (SweepAPI, error) {
 	return newForgejoForge(token, opts)
 }
 
-// fjPull is the subset of a Forgejo pull request the sweeps decode. It adds
-// mergeable, body and merged_at to gtPull's fields.
+// fjPull is the subset of a Gitea-family pull request the sweeps and the
+// read views decode. It adds mergeable, body and merged_at to gtPull's
+// fields.
 type fjPull struct {
 	Number    int        `json:"number"`
 	Title     string     `json:"title"`
@@ -110,11 +111,6 @@ type fjPull struct {
 	Labels    []gtLabel  `json:"labels"`
 	Head      gtBranch   `json:"head"`
 	Base      gtBranch   `json:"base"`
-}
-
-func (f *forgejoForge) repoPath(repo string) string {
-	owner, name := f.ownerRepo(repo)
-	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)
 }
 
 func (f *forgejoForge) PullFacts(ctx context.Context, repo string, number int) (PullFacts, error) {

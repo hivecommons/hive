@@ -14,6 +14,7 @@ agent_sandbox.job.inference_proxy.listen_addr # TODO #19619
 agent_sandbox.job.relay_image # TODO #11854
 agent_sandbox.job.relay_run_as_user # TODO #11854
 agent_sandbox.job.runtime_class_name # TODO #11854
+agent_sandbox.job.start_grace_s # TODO #22253 (kick pod start grace; edited in hive.yaml, Settings control pending)
 agent_sandbox.job.volumes[].claim # TODO #11854
 agent_sandbox.job.volumes[].mount_path # TODO #11854
 agent_sandbox.job.volumes[].name # TODO #11854
@@ -112,6 +113,7 @@ agents.<key>.review_models.exclude_author_family # TODO #11854
 agents.<key>.review_models.exclude_author_model # TODO #11854
 agents.<key>.review_models.fallback # TODO #11854
 agents.<key>.review_models.pool[].backend # TODO #11854
+agents.<key>.review_models.pool[].effort # TODO #11854
 agents.<key>.review_models.pool[].model # TODO #11854
 agents.<key>.review_heads[].alias # TODO #13542
 agents.<key>.review_heads[].backend # TODO #13542
@@ -141,6 +143,7 @@ agents.<key>.sandbox.job.relay_run_as_user # TODO #11854
 agents.<key>.sandbox.job.runtime_class_name # TODO #11854
 agents.<key>.sandbox.job.scheduler_name # TODO #11854
 agents.<key>.sandbox.job.service_account # TODO #11854
+agents.<key>.sandbox.job.start_grace_s # TODO #22253 (kick pod start grace; edited in hive.yaml, Settings control pending)
 agents.<key>.sandbox.job.ttl_seconds # TODO #11854
 agents.<key>.sandbox.job.volumes[].claim # TODO #11854
 agents.<key>.sandbox.job.volumes[].mount_path # TODO #11854
@@ -578,7 +581,6 @@ planning.plan_labels[] # TODO #11854
 project.agent_issue_decision_policy # TODO #12851
 project.agents_md_max_bytes # TODO #11854
 project.checkouts_dir # TODO #11854
-project.forge # TODO #11854
 project.style_max_bytes # TODO #14575
 project.issue_filter.agent_proposal.labels[] # agent proposal gate; yaml-only (#15329)
 project.issue_filter.agent_proposal.title_prefixes[] # agent proposal gate; yaml-only (#15329)
@@ -673,6 +675,8 @@ review.bot_authors[] # TODO #14625
 review.delta_max_age # TODO #14621
 review.delta_rereview # TODO #14621
 review.delta_trivial_lines # TODO #14621
+review.final_review.effort # final_review model pin (#21582); yaml-only, the Settings toggle covers enabled
+review.final_review.model # final_review model pin (#21582); yaml-only, the Settings toggle covers enabled
 review.preflight.block_severity # TODO #19069 (review preflight; Settings control pending)
 review.preflight.cache_ttl # TODO #19069 (review preflight; Settings control pending)
 review.preflight.dependencies # TODO #19069 (review preflight; Settings control pending)
@@ -698,6 +702,7 @@ review.preflight.severity_floor # TODO #19069 (review preflight; Settings contro
 review.preflight.vulnerabilities # TODO #19069 (review preflight; Settings control pending)
 review.pending_fix_ttl # TODO #14643
 review.perspective_models.<key>.backend # TODO #13243
+review.perspective_models.<key>.effort # TODO #13243
 review.perspective_models.<key>.model # TODO #13243
 review.perspective_prompts.<key> # TODO #11854
 review.perspectives[] # TODO #11854
@@ -991,7 +996,6 @@ meetings.persona.design_thread_idle_s # config/env-only: how long after a design
 decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot owner writes (#21368)
 evidence.complexity.refactor_beads # TODO #11854
 evidence.complexity.refactor_beads_weekly_cap # TODO #11854
-governor.labels.priority_order[] # tier-0 issue priority order; yaml-only, Settings control pending (#21461)
 agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)
 agent_sandbox.failed_workspace_retention_s # TODO #21499 (failed-kick workspace TTL; edited in hive.yaml, Settings control pending)
 agent_sandbox.venv_cache.enabled # TODO #21499 (shared venv cache; edited in hive.yaml, Settings control pending)

@@ -546,6 +546,9 @@ func TestPlatformSettingsRenderEveryKey(t *testing.T) {
 		{"renderGovSecurity", "intent.alignment_model", `securityModelInput('intentAlignmentModel'`},
 		{"renderGovSecurity", "sentinel.max_actions", `data-change-action="gh82"`},
 		{"renderGovSecurity", "sentinel.trusted_authors_block", `data-action="toggleSentinelTrustedAuthorsBlock"`},
+		{"renderGovSecurity", "sentinel.auto_refine.enabled", `data-action="toggleSentinelAutoRefine"`},
+		{"renderGovSecurity", "sentinel.auto_refine.min_releases", `data-arg0="autoRefineMinReleases" data-arg-types="s,N"`},
+		{"renderGovSecurity", "sentinel.auto_refine.max_shapes", `data-arg0="autoRefineMaxShapes" data-arg-types="s,N"`},
 	} {
 		body := extractJSFunction(t, html, c.fn)
 		if !strings.Contains(body, "yamlHint('"+c.yaml+"')") {

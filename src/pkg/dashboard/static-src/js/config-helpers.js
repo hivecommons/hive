@@ -177,6 +177,14 @@
       const isOn = el.classList.toggle('on');
       markSentinelDirty('trustedAuthorsBlock', isOn);
     }
+    /* sentinel.auto_refine.enabled (#22248): opt-in, default off. Re-renders
+       so the N and cap inputs follow the toggle. */
+    function toggleSentinelAutoRefine(el) {
+      if (!el || el.classList.contains('disabled')) return;
+      const isOn = el.classList.toggle('on');
+      markSentinelDirty('autoRefineEnabled', isOn);
+      renderConfigTab('Security');
+    }
     function resetSentinelPaths() {
       const sn = sentinelState();
       sn.sensitivePaths = (sn.defaultSensitivePaths || []).slice();

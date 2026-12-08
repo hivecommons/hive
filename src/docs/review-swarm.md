@@ -12,9 +12,10 @@ The `pkg/review` package ships five built-in review perspectives:
 - `style` — maintainability, conventions, readability, repository idioms
 - `docs-currency` — documentation, examples, generated docs, operator-facing text that must change with behavior
 
-One more is built in but off by default:
+Two more are built in but off by default:
 
 - `plan_match` — whether the diff implements the approved plan wave named by the PR's `Hive-Run:` / `Hive-Plan:` trailers (hivecommons/hive#8317). See [Plan match](#plan-match) below.
+- `final_review` — one last whole-PR check, asked only after every other perspective approved the head, and required for merge (hivecommons/hive#21582). See [Final review before merge](#final-review-before-merge) below.
 
 Which perspectives run, and what each is told to look for, are per-hive settings under `review:` (Governor → Features → Review Gate → Perspectives in the dashboard):
 
@@ -98,6 +99,31 @@ review:
 ```
 
 The toggle is separate from `review.perspectives` so enabling it never requires spelling out the whole selection; `plan_match` may also be listed there explicitly. It is omitted from the settings UI's built-in list for the same reason. Off by default because the perspective only earns its cost on a hive whose PRs carry run trailers and whose plans live in its bead stores.
+
+### Final review before merge
+
+`final_review` is for a hive that runs its everyday reviewers cheaply and wants one expensive check right before merge (hivecommons/hive#21582). It is a perspective, so it reuses the swarm's dispatch, verdict, fix loop and merge gate, but the swarm treats it differently in two ways:
+
+- **It waits its turn.** The dispatcher holds `final_review` back until every other perspective in the set has reported `approve` for the PR's current head (and body). While any of them is missing, still pending, or asked for changes, it is not dispatched and the head is not recorded as waiting for a reviewer. It has no schedule or cadence of its own: it is asked when a head's regular review completes as approved, once per head, and costs nothing otherwise.
+- **The merge gate waits for it.** With `final_review` in the set, an aggregate is `approve` (and `merge_eligible`) only once `final_review` has approved too. Until then the head stays `incomplete`, so with `review.require_approval` on the PR is not merge-eligible. Without `require_approval` the verdict is recorded but, like every other review verdict, gates nothing.
+
+A `final_review` that requests changes routes to the fixer like any other perspective. The fixed head is reviewed by the regular perspectives first; `final_review` runs again only once they approve it. Its kick is the ordinary perspective kick (the same instructions the regular reviewer gets), with its own focus line; override that with `review.perspective_prompts.final_review`.
+
+Turn it on from Governor -> Features -> Review Gate -> "Final review before merge", or in config, optionally pinning the model and reasoning effort it runs with:
+
+```yaml
+review:
+  require_approval: true
+  final_review:
+    enabled: true        # default false; appends final_review to the perspective set
+    backend: copilot     # optional pin, as a review.perspective_models entry;
+    model: gpt-6.2-astra # it takes precedence over perspective_models.final_review
+    effort: high         # optional; needs model
+```
+
+The pin works like a `review.perspective_models` entry: the kick's independent-review section tells the reviewer to run the pass in a sub-agent on that model at that effort, the reviewer agent's `exclude_author_model` / `exclude_author_family` / `fallback` still apply, and `review.bot_author_model` still replaces it on bot-authored PRs. Without a model the pass runs on the reviewer's own pool or model. The reviewer lanes are the ordinary `review.reviewer_agents`; nothing routes other perspectives onto the pinned model.
+
+Config load refuses `final_review` together with `review.max_perspectives_per_pr` (the cap would stop the final pass from ever being asked) or with `review_heads` (head dispatch asks every perspective at once). The dashboard refuses to switch it on in either case. A delta re-review that re-stamps an earlier verdict onto a trivially changed head carries that verdict's `final_review` approval with it, as it does every other perspective's.
 
 Each reviewer returns a JSON object that extends the `pkg/outputschema.AgentReport` contract — or, for a combined review, a JSON array of one such object per perspective, all for the same PR and head SHA. Required AgentReport fields remain `lane`, `kind`, `findings`, `prs_opened`, `beads_filed`, and `summary`; review reports add `perspective`, `verdict`, `repo`, `number`, and optional `head_sha`. `kind` must be `review`. `head_sha` should be the full 40-character head; an abbreviated one (7+ hex digits, as `git rev-parse --short` or the PR page prints) is accepted and widened by the relay to the dispatch head or the PR's current head it prefixes, so the verdict is stored under the spelling every lane looks it up by.
 

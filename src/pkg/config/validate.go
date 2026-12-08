@@ -170,6 +170,15 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Governor.Labels.Author.Validate(); err != nil {
 		return err
 	}
+	if err := c.Governor.Labels.ValidatePriority(); err != nil {
+		return err
+	}
+	// hivecommons/hive#22215: warn loudly (not fail) when the new
+	// label-to-priority mapping shadows a legacy surface the operator may
+	// still expect to work.
+	for _, w := range c.Governor.Labels.PriorityWarnings() {
+		log.Printf("WARNING: %s", w)
+	}
 	if err := c.Governor.Labels.Stage.Engine.Validate(); err != nil {
 		return err
 	}
@@ -237,6 +246,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := c.validateReviewPerspectiveModels(); err != nil {
+		return err
+	}
+	if err := c.validateReviewFinalReview(); err != nil {
 		return err
 	}
 	if err := c.Review.VerdictLabels.Validate(); err != nil {
@@ -552,6 +564,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 				}
 				if strings.TrimSpace(entry.Model) == "" {
 					return fmt.Errorf("agent %s: review_models.pool[%d]: model is required", label, i)
+				}
+				if err := validateReviewModelEffort(entry.Backend, entry.Effort); err != nil {
+					return fmt.Errorf("agent %s: review_models.pool[%d]: %w", label, i, err)
 				}
 			}
 		}
@@ -952,6 +967,77 @@ func (c *Config) validateReviewPerspectiveModels() error {
 		if strings.TrimSpace(entry.Model) == "" {
 			return fmt.Errorf("review.perspective_models[%s]: model is required", name)
 		}
+		if err := validateReviewModelEffort(entry.Backend, entry.Effort); err != nil {
+			return fmt.Errorf("review.perspective_models[%s]: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// validateReviewModelEffort checks a review model pin's effort. The effort is
+// an instruction to the review sub-agent, not a launch flag, so a backend
+// without a CLI effort control still accepts any level on
+// ReasoningEffortLadder; a backend with one must name a level it accepts.
+func validateReviewModelEffort(backend, effort string) error {
+	effort = strings.TrimSpace(effort)
+	if effort == "" {
+		return nil
+	}
+	backend = strings.TrimSpace(backend)
+	if _, closed := ReasoningEffortsByBackend[backend]; closed {
+		return ValidateReasoningEffort(backend, effort)
+	}
+	if ReasoningEffortRank(effort) < 0 || effort != strings.ToLower(effort) {
+		return fmt.Errorf("invalid reasoning effort %q (accepted: %s)", effort, strings.Join(ReasoningEffortLadder, ", "))
+	}
+	return nil
+}
+
+// validateReviewFinalReview checks review.final_review
+// (hivecommons/hive#21582). The model pin follows the perspective_models
+// rules. Two settings are refused alongside it because either would leave a
+// PR unable to ever receive the final pass: max_perspectives_per_pr caps a
+// head below the full set, and review heads ask every perspective of every
+// head with no plain reviewer left to hold one back.
+func (c *Config) validateReviewFinalReview() error {
+	if !c.Review.FinalReview.Enabled {
+		return nil
+	}
+	return c.finalReviewError(c.Review.FinalReview)
+}
+
+// FinalReviewEnableError reports why turning review.final_review on would
+// fail config load, or nil when it may be turned on. The dashboard toggle
+// asks before it persists, so a switch never writes an overlay the next
+// load refuses.
+func (c *Config) FinalReviewEnableError() error {
+	f := c.Review.FinalReview
+	f.Enabled = true
+	return c.finalReviewError(f)
+}
+
+func (c *Config) finalReviewError(f FinalReviewConfig) error {
+	backend, model := strings.TrimSpace(f.Backend), strings.TrimSpace(f.Model)
+	if model == "" {
+		if backend != "" || strings.TrimSpace(f.Effort) != "" {
+			return fmt.Errorf("review.final_review: backend and effort need a model")
+		}
+	} else {
+		if backend == "" {
+			return fmt.Errorf("review.final_review: backend is required with a model")
+		}
+		if err := c.Governor.ValidateBackend(backend); err != nil {
+			return fmt.Errorf("review.final_review: %w", err)
+		}
+		if err := validateReviewModelEffort(backend, f.Effort); err != nil {
+			return fmt.Errorf("review.final_review: %w", err)
+		}
+	}
+	if c.Review.MaxPerspectivesPerPR > 0 {
+		return fmt.Errorf("review.final_review: cannot be combined with review.max_perspectives_per_pr (%d): the cap would stop the final pass from ever being asked", c.Review.MaxPerspectivesPerPR)
+	}
+	if heads := c.ExpectedReviewHeads(); len(heads) > 0 {
+		return fmt.Errorf("review.final_review: not supported with review_heads (%s): head dispatch asks every perspective at once", strings.Join(heads, ", "))
 	}
 	return nil
 }

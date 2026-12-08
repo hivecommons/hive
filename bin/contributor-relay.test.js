@@ -16811,6 +16811,66 @@ test('#22146 a same-PR fix held behind a parallel worker runs before ready once 
   } finally { console.log = log; teardown(relay); }
 });
 
+// hivecommons/hive#22175: a hub restart reset its dispatch counter and handed
+// a different PR under the task ID a surviving parallel fix still holds. The
+// relay must reject that assignment loudly, keep the survivor, and still
+// treat a true replay of the survivor's own dispatch as a no-op.
+const OTHER_PR = { repo: 'foo/bar', number: 22094, title: 'other red pr', url: 'https://github.com/foo/bar/pull/22094',
+  fix_prs: [{ repo: 'foo/bar', number: 22094, head_sha: 'def', failing_checks: ['lint'] }], prompt: 'Fix PR foo/bar#22094' };
+
+test('#22175 a reused fix task ID for another PR is rejected, a true replay is ignored', () => {
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_MAX_PARALLEL_FIXES: '1' }, execFileResult: { defer: true } });
+  const log = console.log; const warn = console.warn; console.log = () => {}; console.warn = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCurrentTask({ task_id: 't-primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' });
+    const before = relay.__execFileCalls.length;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-dana-1')), hub);
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-dana-1']);
+    // True replay (reconnect) of the same logical dispatch: no second worker, no failure.
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-dana-1')), hub);
+    assert.strictEqual(relay.__execFileCalls.length, before + 1, 'a replay must not spawn another worker');
+    assert.ok(!sent.some(m => m.type === 'task_failed'), `a replay is not a failure: ${JSON.stringify(sent)}`);
+    // Restarted hub reuses the ID for a different PR: rejected, never booked as running.
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-dana-1', { ...OTHER_PR, task_gen: 8 })), hub);
+    const rejected = sent.find(m => m.type === 'task_failed' && m.task_id === 'fix-dana-1');
+    assert.ok(rejected, `the colliding assignment must be rejected: ${JSON.stringify(sent)}`);
+    assert.strictEqual(rejected.task_gen, 8);
+    assert.ok(/foo\/bar#99/.test(rejected.reason) && /foo\/bar#22094/.test(rejected.reason), rejected.reason);
+    assert.strictEqual(relay.__execFileCalls.length, before + 1, 'the colliding assignment must not spawn');
+    assert.strictEqual(relay.fixPRState().preempting, null, 'the colliding assignment must not preempt');
+    assert.deepStrictEqual(relay.fixPRState().deferred, []);
+    assert.deepStrictEqual(relay.fixPRState().parallel, ['fix-dana-1'], 'the surviving fix keeps running');
+    // The same holds with no primary task running.
+    relay.setCurrentTask(null);
+    sent.length = 0;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-dana-1', OTHER_PR)), hub);
+    assert.ok(sent.some(m => m.type === 'task_failed' && m.task_id === 'fix-dana-1'), `idle relay must reject too: ${JSON.stringify(sent)}`);
+    assert.strictEqual(relay.getCurrentTask(), null, 'the colliding assignment must not become the primary');
+    sent.length = 0;
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-dana-1')), hub);
+    assert.strictEqual(sent.length, 0, `idle replay is a no-op: ${JSON.stringify(sent)}`);
+    assert.strictEqual(relay.getCurrentTask(), null, 'an idle replay must not start the fix again as the primary');
+    // A fresh ID for the other PR is accepted normally once the survivor exits.
+    relay.__completeDeferredExecFile(null, 'pushed\n');
+    assert.ok(sent.some(m => m.type === 'task_complete' && m.task_id === 'fix-dana-1'));
+    assert.deepStrictEqual(relay.fixPRState().parallel, []);
+  } finally { console.log = log; console.warn = warn; teardown(relay); }
+});
+
+test('#22175 fixPRIdentity is order-independent and falls back to repo/number', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    const a = relay.fixPRIdentity({ fix_prs: [{ repo: 'Foo/Bar', number: 2 }, { repo: 'foo/bar', number: 1 }] });
+    const b = relay.fixPRIdentity({ fix_prs: [{ repo: 'foo/bar', number: 1 }, { repo: 'foo/bar', number: 2 }] });
+    assert.strictEqual(a, b);
+    assert.strictEqual(relay.fixPRIdentity({ repo: 'foo/bar', number: 7 }), 'foo/bar#7');
+    assert.notStrictEqual(relay.fixPRIdentity({ repo: 'foo/bar', number: 7 }), relay.fixPRIdentity({ repo: 'foo/bar', number: 8 }));
+  } finally { teardown(relay); }
+});
+
 test('#12436 spawn: a non-zero child exit reports task_failed for the fix only', () => {
   const relay = loadRelay({ backend: 'claude', env: { HIVE_MAX_PARALLEL_FIXES: '1' }, execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};

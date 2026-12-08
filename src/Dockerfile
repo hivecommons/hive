@@ -486,9 +486,9 @@ RUN npm install -g --ignore-scripts --no-fund --no-audit @anthropic-ai/claude-co
 # Installs from the OFFICIAL aaif-goose/goose repo, pinned to a fixed release and
 # SHA-256-verified before extraction. Download failures are tolerated because
 # Goose is an optional backend; checksum mismatches must hard-fail the build.
-ARG GOOSE_VERSION=1.61.0
-ARG GOOSE_SHA256_AMD64=442bc7ce579e12f01bc9725295445bfc4ac50ee49a01331a31884abd6e59f7b7
-ARG GOOSE_SHA256_ARM64=ec0cbcb6676dcc4d138fa12ad4bafefdbb989d97734d62a7be91621ec879d3f9
+ARG GOOSE_VERSION=1.62.0
+ARG GOOSE_SHA256_AMD64=816785d30921e8aa116e4492461f53af9d4e5719e769ffeb6e031c8bb78148e2
+ARG GOOSE_SHA256_ARM64=8e6a7b25c2ab982db8d6fde91f31f1e2d76ae80fb43ce3cb98f4ee9ecd8fbcd0
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
     case "$ARCH" in \
       amd64) GOOSE_ARCH=x86_64; GOOSE_SHA256="$GOOSE_SHA256_AMD64" ;; \

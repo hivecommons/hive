@@ -252,7 +252,7 @@ func (c *Client) trySentinelLabelledHead(ctx context.Context, displayRepo, owner
 	if opts.PatchObserver != nil {
 		c.observeSentinelPatch(ctx, owner, repo, pr, files, opts.PatchObserver)
 	}
-	findings := sentinel.Evaluate(sentinel.PR{Author: author, Title: pr.GetTitle(), Files: files}, opts.Evaluator)
+	findings := sentinel.Evaluate(sentinel.PR{Author: author, Title: pr.GetTitle(), Files: files}, c.sentinelEvaluator(opts))
 	if len(findings) == 0 {
 		return c.clearStaleSentinelAlert(ctx, displayRepo, owner, repo, pr, label)
 	}

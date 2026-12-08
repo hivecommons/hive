@@ -252,7 +252,10 @@ umbrella; the adapter's `Receipts()` and `Ready()` are the seams they read.
 
 No config needed. Enumerates open issues on `project.repos` via the existing
 GitHub client (`pkg/worksource/factory.go:17-18`). This is the only source
-type most hives ever need.
+type most hives ever need. GitHub issues carry no native priority; their
+labels resolve to the same normalized scale
+(`urgent`/`high`/`medium`/`low`/`none`) as Jira and Projects through
+`governor.labels.priority` (`docs/labels-and-control-signals.md`, #22215).
 
 ## `type: github_projects` — GitHub Projects (Projects v2)
 

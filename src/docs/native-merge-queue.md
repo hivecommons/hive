@@ -209,6 +209,22 @@ minutes on a twenty-repository hive, up to fifteen): projectbluefin/testsuite#12
 merged 71 seconds after a person added `hold`. The lane still needs a few
 seconds and GitHub may finish the merge group first.
 
+Every lane enqueues as the same App, so the entry alone cannot say which lane
+holds it. A removed merger label or a missing, untrusted or stale queue
+approval speaks only to the queued (`lgtm`) lane's own authority: the queued
+lane withdraws for one of those reasons only when no other lane vouches for
+the entry. A lane vouches when its last pass found the PR's current head
+eligible and in the queue; its vouch lapses when that lane next finds the PR
+ineligible (one of the withdrawal reasons above), or 30 minutes after the
+lane last queued it. A transient outcome on the vouching lane, such as a
+failed GitHub read or pending checks, leaves its vouch in place. So an approved contributor-lane PR
+that also carries `lgtm` stays queued instead of being withdrawn and
+re-enqueued every few minutes, which cancelled its merge group each time
+([#22294](https://github.com/hivecommons/hive/issues/22294)). Vouches live in
+memory, so after a restart the queued lane withdraws as before until the other
+lane's next pass. A hold, a change request, a draft or closed PR and the other
+eligibility losses above withdraw the entry whichever lane holds it.
+
 A queue-required base reports `mergeable_state: blocked` (or `behind`) until
 the PR merges through the queue, so on a queue-enabled base the queued lane
 does not treat those states as `not-mergeable`. A failed queue read keeps the

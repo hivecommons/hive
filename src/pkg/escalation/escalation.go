@@ -223,6 +223,19 @@ type Entry struct {
 	// "no-failed-runs"); "" when the failed jobs were re-run. It is only
 	// read together with TransientRerunSHA.
 	TransientRerunSkipped string `json:"transient_rerun_skipped,omitempty"`
+
+	// AwaitingDecision mirrors Observation.AwaitingDecision from the latest
+	// ObserveRed pass. DecisionBlockedSHA is the head an agent reported, in a
+	// note on the PR, it cannot fix without a person's decision. While both
+	// hold for the current red head no fix is re-dispatched
+	// (hivecommons/hive#22265); a person's reply lifts the park and clears
+	// DecisionBlockedSHA, and a new head no longer matches it.
+	AwaitingDecision   bool   `json:"awaiting_decision,omitempty"`
+	DecisionBlockedSHA string `json:"decision_blocked_sha,omitempty"`
+	// AgentNote is the latest note a hive agent posted on the PR while its
+	// red head was CurRedSHA, quoted in the escalation comment so the person
+	// sees what the fixer said, not only the check annotations.
+	AgentNote *AgentNote `json:"agent_note,omitempty"`
 }
 
 // Store is the on-PVC attempt ledger. All methods are safe for concurrent use.
@@ -352,6 +365,13 @@ type Observation struct {
 	// as CI has settled on the head, instead of spending the re-dispatch
 	// budget on agents whose pushes are refused.
 	NoPushCapableFixer bool
+	// AwaitingDecision marks a PR parked for a person's decision
+	// (stage/085-needs-decision). On its own it does not stop repair: a
+	// parked red PR is still its fixer's to fix. Together with the fixer's
+	// own report that the current head is blocked on that decision
+	// (Entry.DecisionBlockedSHA) it stops the re-dispatches
+	// (hivecommons/hive#22265).
+	AwaitingDecision bool
 }
 
 // MarkSharedFailures classifies each red observation's failing checks as
@@ -1194,6 +1214,9 @@ func (s *Store) ObserveRed(obs []Observation) {
 	now := s.now()
 	for _, o := range obs {
 		key := Key(o.Repo, o.Number)
+		if e := s.entries[key]; e != nil {
+			e.observeDecisionPark(o.AwaitingDecision)
+		}
 		if o.Pending || (o.Red && o.Shared) {
 			// Inconclusive pass (checks running, the check fetch failed, or
 			// every failing check is shared/base breakage rather than this
@@ -1220,7 +1243,7 @@ func (s *Store) ObserveRed(obs []Observation) {
 		}
 		e := s.entries[key]
 		if e == nil {
-			e = &Entry{Machinery: MachineryVersion}
+			e = &Entry{Machinery: MachineryVersion, AwaitingDecision: o.AwaitingDecision}
 			s.entries[key] = e
 		}
 		if o.HeadSHA != e.CurRedSHA {
@@ -1408,6 +1431,11 @@ func (s *Store) reEngageEligibleLocked(repo string, number int, headSHA string, 
 	if e.Escalated || e.ReporterTrustReason != "" {
 		return false
 	}
+	// The fixer said this head cannot be fixed without the decision the PR
+	// is parked on: another kick would only re-ask it (hivecommons/hive#22265).
+	if decisionBlockedLocked(e) {
+		return false
+	}
 	if e.ReEngagements >= MaxReEngagements {
 		return false
 	}
@@ -1505,6 +1533,10 @@ type Evidence struct {
 	// NoPusher selects the wording for an escalation raised because no agent
 	// of this hive can push a repair to the PR (hivecommons/hive#20677).
 	NoPusher bool
+	// AgentNote is the latest note an agent left on the escalated head,
+	// quoted so the person sees the blocker the fixer named, not only the
+	// check annotations (hivecommons/hive#22265). nil when there is none.
+	AgentNote *AgentNote
 }
 
 // CommentBody renders the escalation comment posted on the PR. It leads with
@@ -1605,6 +1637,7 @@ func commentBody(ev Evidence, h *ReviewerHandoff) string {
 		b.WriteString("ladder: the reviewer work list excludes `" + ReviewerPassedLabel + "` rows permanently, so from\n")
 		b.WriteString("here this PR is a human's or it is nobody's.\n\n")
 	}
+	writeAgentNote(&b, ev.AgentNote)
 	if len(ev.FailingChecks) > 0 {
 		local, shared := splitShared(ev.FailingChecks, ev.SharedChecks)
 		if len(local) > 0 {

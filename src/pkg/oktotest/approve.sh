@@ -69,7 +69,7 @@ if gh api "repos/${repo}/issues/${issue_number}" --jq '.labels[].name' | grep -F
 fi
 
 marker="<!-- hive-ok-to-test:${head_sha} -->"
-if gh api --paginate "repos/${repo}/issues/${issue_number}/comments?per_page=100" --jq '.[].body' | grep -Fq -- "$marker"; then
+if gh api --paginate "repos/${repo}/issues/${issue_number}/comments?per_page=100" --jq '.[] | select(.user.login == "github-actions[bot]") | .body' | grep -Fq -- "$marker"; then
   echo "ok-to-test: runs for ${head_sha} were already approved by this workflow; acknowledging only"
   react '+1'
   exit 0

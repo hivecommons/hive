@@ -101,6 +101,9 @@ type acmmRecommendFacts struct {
 	// ActiveAgents counts enabled, kick-driven base agents: paused,
 	// on-demand and replica entries do not count.
 	ActiveAgents int
+	// KnowledgeNotIndexed: the hive does not index this repository's
+	// docs/knowledge/ (#22276), so cross-session knowledge is not read here.
+	KnowledgeNotIndexed bool
 }
 
 // acmmRecommendFactsFor collects the facts for one repository from the
@@ -135,6 +138,7 @@ func acmmRecommendFactsFor(cfg *config.Config, fullRepo string, dirCache map[str
 	active := cfg.KickedBaseAgents()
 	f.ActiveAgents = len(active)
 	_, f.Scanner = active["scanner"]
+	f.KnowledgeNotIndexed = !acmmKnowledgeIndexed(cfg, fullRepo)
 	return f
 }
 
@@ -359,6 +363,9 @@ func acmmRecommendFor(c ACMMCriterion, passed bool, failing map[string]bool, f a
 	}
 
 	use, _ := c.HiveUse()
+	if c.ID == acmmCrossSessionKnowledgeID && f.KnowledgeNotIndexed {
+		use = ACMMHiveUseInformational
+	}
 	if use == ACMMHiveUseOtherTool {
 		if t, ok := acmmToolSignsByID[c.ID]; ok {
 			used := false
