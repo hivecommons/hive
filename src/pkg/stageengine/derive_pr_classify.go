@@ -215,8 +215,41 @@ func VerdictNeedsHuman(d stageDetail) bool {
 }
 
 func TrustedHumanApprovedRequiresHuman(d stageDetail, head string) bool {
+	return VerdictNeedsHuman(d) && TrustedHumanApprovedHead(d, head)
+}
+
+// TrustedHumanApprovedHead reports whether a trusted human's approval stands
+// against head whatever the swarm's verdict on that head says: an APPROVED
+// review on the head, or a `/hive decision approve` recorded for it, folded
+// into Detail.HumanApprover / HumanApprovalHead. Such an approval releases a
+// requires_human question (TrustedHumanApprovedRequiresHuman) and, since
+// hivecommons/hive#22430, the swarm's reject / changes_requested on the same
+// head too: the person read the objection and accepted the head, so the PR
+// follows the merge path (the maintainer decision on #22430, option A). A
+// newer head drops the override.
+func TrustedHumanApprovedHead(d stageDetail, head string) bool {
 	d = NormalizeStageDetail(d)
-	return VerdictNeedsHuman(d) && strings.TrimSpace(d.HumanApprover) != "" && strings.TrimSpace(d.HumanApprovalHead) != "" && strings.TrimSpace(d.HumanApprovalHead) == strings.TrimSpace(head)
+	return strings.TrimSpace(d.HumanApprover) != "" && strings.TrimSpace(d.HumanApprovalHead) != "" && strings.TrimSpace(d.HumanApprovalHead) == strings.TrimSpace(head)
+}
+
+// verdictBlocksHead is VerdictBlocks for o's head once a trusted human's
+// approval of that head is honoured (TrustedHumanApprovedHead): the approval
+// overrides the blocking verdict, so the head reads as cleared toward the
+// merge path instead of parking in fixing (hivecommons/hive#22430).
+func verdictBlocksHead(o stageObservation) bool {
+	return VerdictBlocks(o.Detail) && !TrustedHumanApprovedHead(o.Detail, o.HeadSHA)
+}
+
+// headReviewApproved reports whether o's head reads as review-approved: the
+// swarm approved it, or a trusted human's approval stands on a head the
+// swarm rejected or asked changes of and overrides that verdict there
+// (hivecommons/hive#22430). A requires_human question a person answered is
+// not this: its stage contract stays the one the goldens record.
+func headReviewApproved(o stageObservation) bool {
+	if o.Detail.VerdictKnown && o.Detail.Verdict.Approved && !VerdictBlocks(o.Detail) {
+		return true
+	}
+	return VerdictBlocks(o.Detail) && TrustedHumanApprovedHead(o.Detail, o.HeadSHA)
 }
 
 // TrustedHumanChangeRequested reports whether a trusted human's change
@@ -576,7 +609,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// (hivecommons/hive#15825): the train seats only heads the lane
 		// found green and reviewed, and a seat never outranks what this
 		// head's own evidence says.
-		if VerdictBlocks(o.Detail) {
+		if verdictBlocksHead(o) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
 		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
@@ -648,7 +681,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if v, ok := RequiresHumanStage(o, stageRankOwned); ok {
 			return v
 		}
-		if VerdictBlocks(o.Detail) {
+		if verdictBlocksHead(o) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
 		if name := o.Detail.RedCheck(o.HeadSHA); name != "" {
@@ -670,7 +703,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if v, ok := HumanChangeRequestStage(o); ok {
 			return v
 		}
-		if VerdictBlocks(o.Detail) {
+		if verdictBlocksHead(o) {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
 		}
 		if v, ok := RequiresHumanStage(o, stageRankOwned); ok {
@@ -746,7 +779,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	if stageFixingReasons[reason] || closingLink || strings.HasPrefix(reason, "label:") && strings.Contains(reason, "rebase") {
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 	}
-	if VerdictBlocks(o.Detail) {
+	if verdictBlocksHead(o) {
 		// The swarm asked for changes at this head; the lane's own reason
 		// (CI pending, no-verdict, …) is not what the author has to act on.
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}
@@ -798,7 +831,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		return v
 	}
 	if ClassifyCIReason(reason) == CIReasonPending {
-		if o.Detail.VerdictKnown && o.Detail.Verdict.Approved {
+		if headReviewApproved(o) {
 			return stageVerdict{Stage: stagelabels.Reviewed, Rank: stageRankOwned}
 		}
 		return stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
@@ -1013,7 +1046,7 @@ func unclearableBlockerStands(obs stageObservation, verdict stageVerdict) bool {
 // do: the reviewer verdict for this head is approve and the lane's reason
 // is not a CI state.
 func AuthorSideDone(o stageObservation) bool {
-	return o.Detail.VerdictKnown && o.Detail.Verdict.Approved && !VerdictBlocks(o.Detail) && ClassifyCIReason(o.Reason) == CIReasonNone
+	return headReviewApproved(o) && ClassifyCIReason(o.Reason) == CIReasonNone
 }
 
 func HasLabelFold(labels []string, want string) bool {

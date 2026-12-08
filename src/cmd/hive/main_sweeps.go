@@ -2003,9 +2003,6 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 		// A PR whose verdict asks a person takes the answer whatever its
 		// stage label says.
 		PRDecisionAsked: prDecisionAskedFunc(cfg, logger),
-		// An approval on a head the swarm rejected is recorded, but its
-		// reply names the verdict that still holds the PR.
-		PRVerdictBlocking: prVerdictBlockingFunc(cfg, logger),
 		PRAudit: func(event github.PullRequestDecisionEvent) {
 			if dashSrv == nil {
 				return
@@ -3233,6 +3230,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 			// on this head (hivecommons/hive#13041): the planner kicks the
 			// fix lane with it instead of reviewing the head again.
 			HumanChangeRequest: review.HumanChangeRequestFor(changeRequests, fullRepo, pr.Number, pr.HeadSHA),
+			// A maintainer's bare `/hive decision approve` on this head
+			// (hivecommons/hive#22430): the planner reads it as the head
+			// answered-approved, so no fix is kicked and no person is held.
+			HumanApproval: review.HumanApprovalFor(changeRequests, fullRepo, pr.Number, pr.HeadSHA),
 			// The compare from the last judged head, for the delta
 			// re-review, its trivial skip and the hive base-sync carry
 			// (review.delta_rereview).
