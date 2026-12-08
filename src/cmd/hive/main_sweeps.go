@@ -1609,6 +1609,8 @@ func sentinelSweepOptions(cfg *config.Config, ghClient *github.Client, dashSrv *
 		TrustedAuthorsBlock: sc.TrustedAuthorsBlock,
 		RepoAllowed:         sc.RepoAllowed,
 		MaxActions:          sc.MaxActionsOrDefault(),
+		// sentinel.auto_refine (#22248): opt-in, default off.
+		AutoRefine: sc.AutoRefine,
 		Audit: func(event github.SentinelSweepEvent) {
 			if dashSrv == nil {
 				return
@@ -1630,6 +1632,18 @@ func sentinelSweepOptions(cfg *config.Config, ghClient *github.Client, dashSrv *
 				detail := fmt.Sprintf("repo=%s, pr=%d, author=%s, head=%s, released_by=%s, paths=%s",
 					event.Repo, event.Number, event.Author, event.HeadSHA, event.ReleasedBy, event.ReleaseRecordSummary())
 				dashSrv.AuditLogRecord("system", "sentinel-release", detail, "", event.Repo, event.Number)
+				// Opt-in auto-refinement (#22248): every pair refined
+				// because of this release is audited with the releases
+				// at distinct heads that backed it; the journal on the
+				// Security tab carries the same list and its Revert.
+				for _, auto := range event.AutoRefined {
+					supporting := make([]string, 0, len(auto.Releases))
+					for _, rel := range auto.Releases {
+						supporting = append(supporting, fmt.Sprintf("%s#%d@%s by %s", rel.Repo, rel.Number, rel.Head, rel.ReleasedBy))
+					}
+					autoDetail := fmt.Sprintf("path=%s, shape=%s, releases=%s", auto.Path, auto.Shape, strings.Join(supporting, "; "))
+					dashSrv.AuditLogRecord("system", "sentinel-auto-refine", autoDetail, "", event.Repo, event.Number)
+				}
 				return
 			}
 			// Findings the write-back gate refused still reach the Security

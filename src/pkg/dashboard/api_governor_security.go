@@ -82,6 +82,10 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 			TrustedAuthorsBlock *bool     `json:"trustedAuthorsBlock"`
 			Repos               *[]string `json:"repos"`
 			MaxActions          *int      `json:"maxActions"`
+			// sentinel.auto_refine (#22248): opt-in, default off.
+			AutoRefineEnabled     *bool `json:"autoRefineEnabled"`
+			AutoRefineMinReleases *int  `json:"autoRefineMinReleases"`
+			AutoRefineMaxShapes   *int  `json:"autoRefineMaxShapes"`
 		} `json:"sentinel"`
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -125,6 +129,15 @@ func (s *Server) handleGovernorSecurity(w http.ResponseWriter, r *http.Request) 
 		}
 		if body.Sentinel.MaxActions != nil {
 			sc.MaxActions = *body.Sentinel.MaxActions
+		}
+		if body.Sentinel.AutoRefineEnabled != nil {
+			sc.AutoRefine.Enabled = *body.Sentinel.AutoRefineEnabled
+		}
+		if body.Sentinel.AutoRefineMinReleases != nil {
+			sc.AutoRefine.MinReleases = *body.Sentinel.AutoRefineMinReleases
+		}
+		if body.Sentinel.AutoRefineMaxShapes != nil {
+			sc.AutoRefine.MaxShapes = *body.Sentinel.AutoRefineMaxShapes
 		}
 		if err := config.ValidateSentinel(sc); err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
@@ -499,6 +512,13 @@ func sentinelSectionResponse(sc config.SentinelConfig) map[string]interface{} {
 		// through the proposals panel's Confirm and Revert (the leaves are
 		// also valid by hand in hive.yaml).
 		"refinements": nonNilSentinelRefinements(sc.Refinements),
+		// sentinel.auto_refine.enabled / .min_releases / .max_shapes
+		// (#22248): opt-in auto-refinement after N releases at distinct
+		// heads, capped at max_shapes pairs (never above the ceiling).
+		"autoRefineEnabled":          sc.AutoRefine.Enabled,
+		"autoRefineMinReleases":      sc.AutoRefine.MinReleasesOrDefault(),
+		"autoRefineMaxShapes":        sc.AutoRefine.MaxShapesOrDefault(),
+		"autoRefineMaxShapesCeiling": config.MaxSentinelAutoRefineShapes,
 	}
 }
 

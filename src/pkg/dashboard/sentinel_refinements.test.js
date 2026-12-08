@@ -94,3 +94,40 @@ test('action: a refused action surfaces the error, never silently', async () => 
   await P.act('dismiss', 'p', 's');
   assert.match(host.injected, /owner access required/);
 });
+
+test('panel: auto-refinement journal lists supporting releases and Revert (#22248)', () => {
+  const P = loadPanel();
+  const html = P.render({
+    proposals: [],
+    confirmed: [],
+    auto_refine: { enabled: true, min_releases: 3, max_shapes: 5 },
+    auto: [
+      {
+        path: 'discord/package.json',
+        shape: 'package.json scripts-only',
+        applied_at: '2026-12-08T10:00:00Z',
+        releases: [
+          { repo: 'o/r', number: 1, head: 'h1', released_by: 'alice', at: '2026-12-08T09:00:00Z' },
+          { repo: 'o/r', number: 2, head: 'h2', released_by: '<b>bob', at: '2026-12-08T09:10:00Z' },
+          { repo: 'o/r', number: 3, head: 'h3', released_by: 'carol', at: '2026-12-08T09:20:00Z' },
+        ],
+      },
+      {
+        path: '.github/workflows/ci.yml',
+        shape: 'workflow non-permission hunks',
+        applied_at: '2026-12-01T10:00:00Z',
+        releases: [],
+        reverted_at: '2026-12-02T10:00:00Z',
+        reverted_by: 'dana',
+      },
+    ],
+  });
+  assert.match(html, /Automatic refinements/);
+  assert.match(html, /Auto-refinement is on: a pair released at 3 distinct heads/);
+  assert.match(html, /from 3 release\(s\) at distinct heads/);
+  assert.match(html, /o\/r#1 by @alice/);
+  assert.ok(!html.includes('<b>'), 'logins are escaped');
+  assert.equal((html.match(/data-arg0="revert"/g) || []).length, 1, 'only the active entry can be reverted');
+  assert.match(html, /data-arg0="revert" data-arg1="discord\/package\.json" data-arg2="package\.json scripts-only"/);
+  assert.match(html, /Reverted by @dana/);
+});

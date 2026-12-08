@@ -284,7 +284,25 @@
       const confirmedTable = confirmed.length === 0
         ? ''
         : `<div class="qa-schedule-label">Confirmed refinements ${yamlHint('sentinel.refinements[]')}</div><table class="qa-table"><thead><tr><th>Refinement</th><th>State</th><th>Actions</th></tr></thead><tbody>${confirmedRows}</tbody></table>`;
-      return proposalTable + confirmedTable;
+      // Opt-in auto-refinement journal (#22248, sentinel.auto_refine):
+      // every automatic refinement with the releases at distinct heads
+      // that backed it; an active one carries Revert, a reverted one
+      // names who reverted it and when.
+      const auto = data.auto || [];
+      const autoRows = auto.map(a => `
+          <tr>
+            <td>${a.reverted_at ? 'Was not alerting' : 'Not alerting'} on <code>${esc(a.shape)}</code> under <code>${esc(a.path)}</code></td>
+            <td>Auto-refined${a.applied_at ? ' ' + esc(formatDashboardDateTime(a.applied_at)) : ''} from ${esc(String((a.releases || []).length))} release(s) at distinct heads:<br>${(a.releases || []).map(releaseLine).join('<br>')}${a.reverted_at ? '<br>Reverted' + (a.reverted_by ? ' by @' + esc(a.reverted_by) : '') + ' (' + esc(formatDashboardDateTime(a.reverted_at)) + ')' : ''}</td>
+            <td>${a.reverted_at ? '' : `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="sentinelRefinementAction" data-arg0="revert" data-arg1="${esc(a.path)}" data-arg2="${esc(a.shape)}" data-arg-types="s,s,s">Revert</button>`}</td>
+          </tr>`).join('');
+      const policy = data.auto_refine || {};
+      const autoNote = policy.enabled
+        ? `<div class="qa-note">Auto-refinement is on: a pair released at ${esc(String(policy.min_releases || 3))} distinct heads is refined automatically, at most ${esc(String(policy.max_shapes || 5))} pair(s) at once.</div>`
+        : '';
+      const autoTable = auto.length === 0
+        ? autoNote
+        : `<div class="qa-schedule-label">Automatic refinements ${yamlHint('sentinel.auto_refine.enabled')}</div>${autoNote}<table class="qa-table"><thead><tr><th>Refinement</th><th>Journal</th><th>Actions</th></tr></thead><tbody>${autoRows}</tbody></table>`;
+      return proposalTable + confirmedTable + autoTable;
     }
 
     // loadSentinelRefinements fetches the proposals and confirmed
@@ -305,7 +323,7 @@
 
     // sentinelRefinementAction runs one Confirm, Dismiss or Revert from the
     // proposals panel and repaints it from the response. The server audits
-    // every action; only a maintainer's confirmation ever refines a rule.
+    // every action; Revert also reverts an automatic refinement (#22248).
     async function sentinelRefinementAction(action, path, shape) {
       try {
         const resp = await fetch('/api/sentinel/refinements/' + encodeURIComponent(action), {
