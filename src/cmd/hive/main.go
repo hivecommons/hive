@@ -4884,6 +4884,13 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 		inferenceSink := tokens.NewInferenceSink(b.cfg.Data.MetricsDir, b.logger)
 		b.githubProxy.SetTokenSink(inferenceSink)
 		b.setInferenceSink(inferenceSink)
+		// Oversized tool results on proxy-built inference requests are spilled
+		// to <workspace>/.hive/tool-results so the agent can read the full
+		// output on demand (#22342). The per-agent workspace is the agent's
+		// own directory under the work dir, the path the manager launches it
+		// in; an agent whose directory cannot be resolved falls back to
+		// truncate-only.
+		b.githubProxy.SetToolResultWorkspaceRoot(crux.WorkDir())
 		// ADR-0027 P1 (#21093): opt-in, metadata-only, append-only wire usage
 		// ledger. Off by default; nothing below runs unless the operator sets
 		// tokens.wire_ledger.enabled or HIVE_WIRE_USAGE_LEDGER. It is additive
@@ -4968,6 +4975,9 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 						CABundle:     gw.CABundle,
 						ExtraHeaders: extraHeaders,
 						KeyResolver:  gatewayInferenceKeyResolver(b.cfg, gw, backend),
+						// Per-backend tool-result cap (#22342); 0 falls back
+						// to the hive-wide setting, then the 32 KiB default.
+						ToolResultMaxBytes: gw.ToolResultMaxBytes,
 					})
 					return
 				}
@@ -5018,14 +5028,21 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 							caBundle = gw.CABundle
 						}
 					}
+					// A gateway literally named "litellm" carries the
+					// per-backend tool-result cap when one is set (#22342).
+					toolResultMaxBytes := 0
+					if gw := b.cfg.Governor.ResolveGateway(backend); gw != nil {
+						toolResultMaxBytes = gw.ToolResultMaxBytes
+					}
 					deps.setInferenceRoute(b.githubProxy, agentName, &proxy.InferenceRoute{
-						Backend:      backend,
-						Endpoint:     endpoint,
-						Model:        model,
-						DefaultModel: defaultModel,
-						APIKey:       apiKey,
-						CABundle:     caBundle,
-						KeyResolver:  litellmInferenceKeyResolver(b.cfg, backend),
+						Backend:            backend,
+						Endpoint:           endpoint,
+						Model:              model,
+						DefaultModel:       defaultModel,
+						APIKey:             apiKey,
+						CABundle:           caBundle,
+						KeyResolver:        litellmInferenceKeyResolver(b.cfg, backend),
+						ToolResultMaxBytes: toolResultMaxBytes,
 						// The agent's chosen effort is sent on each request;
 						// empty keeps the gateway default (#21416).
 						ReasoningEffort: agentReasoningEffort(b.cfg, agentName),
@@ -5065,6 +5082,8 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 						APIKey:       apiKey,
 						CABundle:     gw.CABundle,
 						ExtraHeaders: extraHeaders,
+						// Per-backend tool-result cap (#22342).
+						ToolResultMaxBytes: gw.ToolResultMaxBytes,
 					})
 					return
 				}

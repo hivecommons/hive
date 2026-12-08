@@ -41,6 +41,19 @@ const (
 	DefaultInferenceRetryMaxDelayS = 20
 	// MaxInferenceTimeoutS bounds any configured timeout or delay in seconds.
 	MaxInferenceTimeoutS = 3600
+
+	// DefaultInferenceToolResultMaxBytes is the default cap on one
+	// tool_result block on a proxy-built inference request, measured on the
+	// serialized content (hivecommons/hive#22342). It mirrors
+	// proxy.DefaultToolResultMaxBytes; the config package stays dependency-free
+	// of the proxy, so the value is repeated with a test pinning the two equal.
+	DefaultInferenceToolResultMaxBytes = 32 * 1024
+	// MinInferenceToolResultMaxBytes is the smallest accepted cap. A smaller
+	// one would leave a tool result unreadable.
+	MinInferenceToolResultMaxBytes = 1024
+	// MaxInferenceToolResultMaxBytes bounds a configured cap (1 MiB) so a typo
+	// cannot make compaction unbounded.
+	MaxInferenceToolResultMaxBytes = 1 << 20
 )
 
 // Environment overrides. An env var that holds a valid value wins over the
@@ -53,6 +66,7 @@ const (
 	EnvInferenceRetryMaxRetries        = "HIVE_INFERENCE_RETRY_MAX_RETRIES"
 	EnvInferenceRetryBaseDelayMS       = "HIVE_INFERENCE_RETRY_BASE_DELAY_MS"
 	EnvInferenceRetryMaxDelayS         = "HIVE_INFERENCE_RETRY_MAX_DELAY_S"
+	EnvInferenceToolResultMaxBytes     = "HIVE_INFERENCE_TOOL_RESULT_MAX_BYTES"
 )
 
 // InferenceResilienceConfig is `governor.inference_resilience:`. All fields are
@@ -78,6 +92,12 @@ type InferenceResilienceConfig struct {
 	// RetryMaxDelayS caps one wait and the honored Retry-After, in seconds
 	// (default 20).
 	RetryMaxDelayS int `yaml:"retry_max_delay_s,omitempty" json:"retry_max_delay_s,omitempty"`
+	// ToolResultMaxBytes caps one tool_result block on a proxy-built
+	// inference request, measured on the serialized content. The full body is
+	// spilled to the agent's workspace and a path appended to the compacted
+	// block (hivecommons/hive#22342). Zero uses the 32 KiB default; a named
+	// gateway's tool_result_max_bytes overrides this per backend.
+	ToolResultMaxBytes int `yaml:"tool_result_max_bytes,omitempty" json:"tool_result_max_bytes,omitempty"`
 }
 
 // InferenceResilience is the resolved, ready-to-use form of the config: plain
@@ -90,6 +110,9 @@ type InferenceResilience struct {
 	MaxRetries            int
 	BaseDelay             time.Duration
 	MaxDelay              time.Duration
+	// ToolResultMaxBytes is the hive-wide tool_result cap; 0 means the
+	// proxy's own default (32 KiB).
+	ToolResultMaxBytes int
 }
 
 // TimeoutsEnabled reports whether any of the three timeouts is on.
@@ -130,6 +153,15 @@ func (c *InferenceResilienceConfig) Resolve(getenv func(string) string) (Inferen
 	retries := pickInt(EnvInferenceRetryMaxRetries, cfg.RetryMaxRetries)
 	baseMS := pickInt(EnvInferenceRetryBaseDelayMS, cfg.RetryBaseDelayMS)
 	maxDelayS := clampInferenceSeconds(pickInt(EnvInferenceRetryMaxDelayS, cfg.RetryMaxDelayS))
+	// 0 keeps the "use the proxy default" meaning; any other value is held to
+	// the readable-to-bounded range.
+	toolResultMaxBytes := pickInt(EnvInferenceToolResultMaxBytes, cfg.ToolResultMaxBytes)
+	if toolResultMaxBytes > 0 && toolResultMaxBytes < MinInferenceToolResultMaxBytes {
+		toolResultMaxBytes = MinInferenceToolResultMaxBytes
+	}
+	if toolResultMaxBytes > MaxInferenceToolResultMaxBytes {
+		toolResultMaxBytes = MaxInferenceToolResultMaxBytes
+	}
 
 	enabled := cfg.RetryEnabled
 	if raw := strings.TrimSpace(getenv(EnvInferenceRetryEnabled)); raw != "" {
@@ -164,6 +196,7 @@ func (c *InferenceResilienceConfig) Resolve(getenv func(string) string) (Inferen
 		MaxRetries:            retries,
 		BaseDelay:             time.Duration(baseMS) * time.Millisecond,
 		MaxDelay:              time.Duration(maxDelayS) * time.Second,
+		ToolResultMaxBytes:    toolResultMaxBytes,
 	}, ignored
 }
 
@@ -176,7 +209,7 @@ func clampInferenceSeconds(v int) int {
 
 // Summary is a log-safe one-line description (numbers only).
 func (r InferenceResilience) Summary() string {
-	return fmt.Sprintf("connect=%s header=%s idle=%s retry=%t max_retries=%d base=%s max_delay=%s",
+	return fmt.Sprintf("connect=%s header=%s idle=%s retry=%t max_retries=%d base=%s max_delay=%s tool_result_max_bytes=%d",
 		r.ConnectTimeout, r.ResponseHeaderTimeout, r.IdleStreamTimeout,
-		r.RetryEnabled, r.MaxRetries, r.BaseDelay, r.MaxDelay)
+		r.RetryEnabled, r.MaxRetries, r.BaseDelay, r.MaxDelay, r.ToolResultMaxBytes)
 }

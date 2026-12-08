@@ -403,7 +403,7 @@ func (p *GitHubProxy) inferenceTranslatorHandlerFor(identify func(*http.Request)
 		}
 		p.logger.Info("inference request body", "agent", agentName, "len", len(body), "tool_count", toolCount, "preview", truncateBytes(body, 200))
 
-		openaiBody, streamRequested, err := translateInferenceRequest(body, route, agentName)
+		openaiBody, streamRequested, err := translateInferenceRequestCompacting(body, route, agentName, p.newToolResultCompactor(route, agentName))
 		if err != nil {
 			p.logTranslateFailure(agentName, err)
 			p.recordAgentInferenceError(agentName, "translation error: "+err.Error(), 0)
