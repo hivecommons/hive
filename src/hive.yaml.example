@@ -1690,6 +1690,7 @@ data:
   #   node_modules_retention_days: 14 # node_modules of idle projects with a lockfile
   #   codex_session_retention_days: 30 # Codex session *.jsonl (never auth.json)
   #   idle_clone_retention_days: 0    # opt-in: remove idle, clean, pushed per-agent clones
+  #   agent_node_modules_retention_h: 24 # deps of an idle agent (node_modules, web/.next, .cache); hours
   #   orphan_max_fraction_percent: 50 # refuse to remove more agent dirs than this in one run
   #   size_guard_percent: 80          # run now and warn when /data passes this; 0 disables
   #   size_guard_files: 150000        # file count that trips the guard (pod starts relabel every file); 0 disables

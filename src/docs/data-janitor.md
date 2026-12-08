@@ -30,6 +30,7 @@ item, so an item still being written to is never selected.
 | `node_modules` | The `node_modules` directory of a project (clone or worktree under `/data/home/*`, `/data/agents/*` or `/data/agents/*/*`) that has a `package.json` and a lockfile, when nothing in the project outside `node_modules` and `.git/objects` was written within the retention. An install restores it. | 14 days |
 | `codex_sessions` | Codex session logs (`*.jsonl`) under `/data/home/.codex/sessions` and `/data/agents/*/.codex/sessions`, plus the empty directories they leave. Only that subtree is carved out of the `.codex` protection: `auth.json`, `history.jsonl`, config and plugins are never selected. | 30 days |
 | `idle_clones` | **Opt-in (off by default).** Whole per-agent clones at `/data/agents/*/<repo>` that are untouched for the retention, clean, have no unpushed commits or stashes, no linked worktrees and nothing named like a credential. Needs `idle_clone_retention_days` > 0. Never touches `/data/checkouts` or the protected paths. | off |
+| `agent_node_modules` | Dependency and build trees inside a **configured** agent's home: `/data/agents/<name>/node_modules`, `node_modules` one project level down (`/data/agents/<name>/<project>/node_modules`), `/data/agents/<name>/web/.next` and `/data/agents/<name>/.cache`. Only when the agent has no live process (its tmux session is down and no kick is running) and nothing in the tree was written within the retention. The agent's own `src/`, the agent home itself, and any symlinked tree are never selected. An install rebuilds the tree on the next kick ([#22446](https://github.com/hivecommons/hive/issues/22446)). | 24 hours |
 
 The `caches` rule also removes whole entries, once idle for the cache retention, from the
 tool caches `.cache/ms-playwright/*` and `.cache/puppeteer/*/*` (the two newest are kept),
@@ -45,6 +46,14 @@ These cache rules require the janitor to traverse the homes. Agent-owned homes
 with mode `0700` are inaccessible to the `dev` user, so their caches cannot be
 cleaned by a janitor running as `dev`. A usage walk that encounters such a home
 is marked partial.
+
+The `agent_node_modules` rule is the one rule that depends on runtime state, so
+it fails closed. Liveness comes from the manager through a callback
+(`datajanitor.WithAgentBusy`); when that callback is absent — a test wiring, or
+a boot path that did not install it — the rule selects nothing, and a
+dependency tree stays large rather than being deleted under a working agent.
+The rule also never treats a tombstoned agent as idle: that agent's whole
+directory is the `orphan_agents` rule's, and the two do not overlap.
 
 The same rule owns the shared sandbox venv cache
 (`/data/cache/sandbox-venvs/<hash>`, see
@@ -230,6 +239,7 @@ retention of `0` turns that rule off.
 | `node_modules_retention_days` | `14` | See `node_modules`. `0` disables. |
 | `codex_session_retention_days` | `30` | See `codex_sessions`. `0` disables. |
 | `idle_clone_retention_days` | `0` | See `idle_clones`. `0` (default) disables. |
+| `agent_node_modules_retention_h` | `24` | See `agent_node_modules`. Hours, not days, because the tree regrows on the next kick. `0` disables. |
 | `orphan_max_fraction_percent` | `50` | Maximum share of one root's agent directories the orphan rule may remove in one run. |
 | `size_guard_percent` | `80` | Fill level that triggers an immediate run and the warnings. `0` disables the guard. |
 | `size_guard_files` | `150000` | File count that trips the guard. `0` disables it. Env `HIVE_DATA_JANITOR_SIZE_GUARD_FILES` overrides. |
