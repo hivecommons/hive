@@ -677,7 +677,7 @@ if [ "$KIND" = "comment" ]; then
     echo "hive-open-issue: will record the $NOT_AGENT_WORK verdict and park the issue on needs-human (an identical repeat is dropped)"
   fi
 elif [ "$KIND" = "claim" ]; then
-  echo "hive-open-issue: requested claim of $REPO#$NUMBER (hive/claimed-by-$AGENT label)"
+  echo "hive-open-issue: requested claim of $REPO#$NUMBER (hive/claimed-by-$AGENT label; a correlated child is claimed as its work bundle on the root: read redirected_from, bundle_children and bundle_note in the result)"
 elif [ "$KIND" = "close" ]; then
   echo "hive-open-issue: requested close of $REPO#$NUMBER as the App bot"
 elif [ "$KIND" = "label" ]; then

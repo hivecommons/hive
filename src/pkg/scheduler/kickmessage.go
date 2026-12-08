@@ -172,7 +172,9 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 	}
 	// A bundle is one offer anchored on its root, so it takes one cap slot
 	// and sits at the root's position in the priority order.
-	entries := bundleEntries(ready, bundles)
+	// Correlated work goes first (#22416): a work package outranks the
+	// unrelated singles, so the cap keeps it and the agent takes it first.
+	entries := bundlesFirst(bundleEntries(ready, bundles))
 	shown := fairShareByRepo(entries, s.issueCap(), func(e workEntry) string { return e.entryIssue().Repo })
 	if refsOnly {
 		for _, e := range shown {
@@ -191,6 +193,9 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 		return b.String(), failClosed
 	}
 	b.WriteString(issuePriorityNote)
+	if hasBundleEntry(shown) {
+		b.WriteString(bundlePriorityNote)
+	}
 	for _, e := range shown {
 		if e.bundle != nil {
 			rendered, bundleFailClosed := s.renderWorkBundle(*e.bundle)
@@ -429,7 +434,7 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 				Repo:      repo,
 				Forge:     s.cfg.ForgeKindForRepo(repo),
 				Message:   msg,
-				IssueRefs: issueRefsForAgent(agentName, s.kickIssueRefs(targetIssues), s.issueCap()),
+				IssueRefs: issueRefsForAgent(agentName, s.kickIssueRefs(s.withoutBundleHeld(agentName, targetIssues, targetActionable)), s.issueCap()),
 
 				supervisorFaults: faults,
 			})

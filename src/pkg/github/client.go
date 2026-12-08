@@ -329,6 +329,11 @@ type Client struct {
 	// the same demand snapshot. Nil keeps the legacy label-first path for
 	// clients with no ledger (standalone use, tests).
 	issueClaimCommit IssueClaimCommit
+	// issueClaimBundle is the claim-time correlation gate
+	// (issue_claim_bundle.go, hivecommons/hive#22416): a `claim` on a child
+	// whose work bundle is formable lands on the family root instead. Nil
+	// claims every issue as asked.
+	issueClaimBundle IssueClaimBundle
 	// issueClaimLane maps a materialized replica's agent name to its lane base
 	// ("scanner-2" -> "scanner"); see claimLabel. Nil means identity: every
 	// holder keeps its own label.

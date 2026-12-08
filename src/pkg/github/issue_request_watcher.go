@@ -265,6 +265,15 @@ type IssueResponse struct {
 	// reads it here instead of assuming the claim landed.
 	Claimed    bool   `json:"claimed,omitempty"`
 	ClaimError string `json:"claim_error,omitempty"`
+	// RedirectedFrom is the issue a "claim" request asked for when the claim
+	// landed on its work bundle's root instead (hivecommons/hive#22416):
+	// Number is then the root. BundleChildren lists the children the root
+	// claim covers, in implementation order, and BundleNote is the work
+	// package instruction (one PR, a Fixes keyword per child). A claim on a
+	// root that anchors a package reports the package without a redirect.
+	RedirectedFrom int    `json:"redirected_from,omitempty"`
+	BundleChildren []int  `json:"bundle_children,omitempty"`
+	BundleNote     string `json:"bundle_note,omitempty"`
 }
 
 // IssueRequestAuthorizer mirrors PRRequestAuthorizer: it receives the claimed
@@ -832,10 +841,35 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				verificationClaimCooldown.String()+" ago and nothing has changed since; do not re-verify it, and open a PR without a claim if you intend to fix it", nowFn)
 			return
 		}
+		// Correlation-first dispatch (#22416): a child whose work bundle is
+		// formable is claimed as that bundle, on its root. Once the root is
+		// claimed, req names it, so the start is booked on the root.
+		bundle, bundled := c.claimBundleFor(ctx, req)
+		if bundled && bundle.HeldFor != "" {
+			c.denyIssueRequest(path, req, "issue claim refused: "+bundle.HeldFor+"; back off and pick other work", nowFn)
+			return
+		}
+		if bundled && bundle.Root != req.Number {
+			var redirected bool
+			redirected, err = c.claimBundleRoot(ctx, req, bundle, nowFn)
+			if err != nil {
+				break
+			}
+			if redirected {
+				resp.OK, resp.Number, resp.RedirectedFrom = true, bundle.Root, req.Number
+				resp.BundleChildren, resp.BundleNote = bundle.Children, bundle.Note
+				req.Number = bundle.Root
+				break
+			}
+			bundled = false
+		}
 		err = c.claimIssueForAgent(ctx, req.Repo, req.Number, req.Agent, nowFn)
 		if err == nil {
 			resp.OK = true
 			resp.Number = req.Number
+			if bundled {
+				resp.BundleChildren, resp.BundleNote = bundle.Children, bundle.Note
+			}
 		} else {
 			var held *claimHeldError
 			if errors.As(err, &held) {
@@ -1394,6 +1428,9 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		"reused", strconv.FormatBool(resp.AlreadyExisted),
 		"consolidated", strconv.FormatBool(resp.Consolidated),
 		"override_reason", req.OverrideReason,
+	}
+	if resp.RedirectedFrom > 0 {
+		extra = append(extra, "redirected_from", strconv.Itoa(resp.RedirectedFrom))
 	}
 	if kind == "comment" && req.NeedsDecision && !issueDecisionDowngrade.Active {
 		extra = append(extra, "parked", c.needsDecisionLabel())
