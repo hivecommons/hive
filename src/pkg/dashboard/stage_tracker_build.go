@@ -703,6 +703,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveHumanAttention(resp.Items)
 	stageTrackerResolveHumanGates(resp.Items, now)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
+	// The per-person clanker tallies behind the hover popover last, so the
+	// claimants the resolve passes recorded are already on the items
+	// (stage_tracker_people.go, hivecommons/hive#22383).
+	resp.People = s.stageTrackerPeople(resp.Items, now)
 	return resp
 }
 

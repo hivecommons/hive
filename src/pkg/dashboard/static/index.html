@@ -1765,6 +1765,31 @@
     .ham-group-n, .ham-group-attn { flex: 0 0 auto; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-group-attn { color: var(--amber); }
     .ham-group-collapsed .ham-group-name { color: var(--muted); }
+    /* ---- tracker-people (CSS): per-person clanker counts ----------------
+       See the JS block of the same name (hivecommons/hive issue 22383). The
+       trigger is the shared config-info hover portal wearing a neutraliser:
+       no chip look, no box, no layout shift - rows stay byte for byte what
+       they were, and the counts render only in the body-level portal. */
+    .config-info.ham-person-trigger { display: inline; width: auto; height: auto; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; cursor: help; }
+    .config-info.ham-person-trigger::before { content: none; }
+    .config-info.ham-person-trigger:hover { background: transparent; border: 0; color: inherit; }
+    .config-info.ham-person-trigger:focus-visible { outline: var(--focus-ring-width) solid var(--line-strong); outline-offset: 1px; border-radius: var(--r-sm); }
+    /* The portal copy of the tip: one name line, the agent identity, then
+       a label / all-time / this-week grid. Quiet by design - the tooltip
+       tokens, nothing louder. */
+    .ham-person-tip { width: min(17rem, calc(100vw - var(--sp-8)); }
+    .ham-person-title { font-weight: var(--fw-semibold); color: var(--text); }
+    .ham-person-id { margin-top: var(--sp-1); font-size: var(--fs-xs); color: var(--muted); }
+    .ham-person-counts { margin-top: var(--sp-2); display: grid; grid-template-columns: minmax(6ch, auto) auto auto; justify-content: start; column-gap: var(--sp-3); row-gap: var(--sp-1); }
+    .ham-person-row { display: contents; }
+    .ham-person-k { font-size: var(--fs-xs); color: var(--muted); }
+    .ham-person-n { font-size: var(--fs-xs); color: var(--text); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; text-align: right; }
+    .ham-person-wk { font-size: var(--fs-xs); color: var(--text-faint); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+    /* Group-by-contributor header: the person's kind icon beside the name
+       (the repo chip's slot) and one muted merged-count chip. */
+    .ham-person-group-ico { stroke-width: 2; }
+    .ham-person-group-name { font-family: var(--font-ui); }
+    .ham-person-chip { flex: 0 0 auto; }
     /* Workflow-model columns (RFC 17620): the model badge on a
        bound repository's group header, its own column header, and the
        "Not covered" chevron for a stage the model has no state for. */
@@ -10866,7 +10891,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
         <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items parked on you: a decision asked at 045 / 085, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. Same rows as the sidebar's orange badge and the topbar's Waiting on you pill">Waiting on you</button>
         <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: parked on a person, no action recorded yet. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
         <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option><optgroup label="Column — its rows first (or click a column header)" id="activity-monitor-sort-columns"></optgroup></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
-        <label class="ham-repo-filter"><span>Group</span><select id="activity-monitor-group" class="ham-select" data-change-action="hamGroup" data-arg-types="v" title="Group rows under one collapsible header per repository"><option value="none">None</option><option value="repo">Repo</option></select></label>
+        <label class="ham-repo-filter"><span>Group</span><select id="activity-monitor-group" class="ham-select" data-change-action="hamGroup" data-arg-types="v" title="Group rows under one collapsible header per repository, or per person / clanker (the header carries one muted merged-count chip; hover the name for the full counts)"><option value="none">None</option><option value="repo">Repo</option><option value="contributor">Contributor</option></select></label>
         <label class="ham-repo-filter"><span>Per page</span><select id="activity-monitor-size" class="ham-select" data-change-action="hamFilter" data-arg0="size" data-arg-types="s,v"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select></label>
         <button type="button" class="ham-chip ham-reset" id="activity-monitor-reset" data-action="hamFilter" data-arg0="reset" hidden>Clear filters</button>
         <button type="button" class="ham-chip ham-sound" id="activity-monitor-sound" data-action="hamSoundToggle" aria-pressed="false" aria-label="Sound off — turn on (merge zap + new-item buzz; plays a test of each)" title="Sound off — turn on (merge zap + new-item buzz; plays a test of each)">🔇</button>
@@ -19450,7 +19475,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_REPO_CHIP_DEFAULT = 'multi';
     const STAGE_TRACKER_GROUP_KEY = 'hive.tracker.group';
     const STAGE_TRACKER_GROUP_COLLAPSED_KEY = 'hive.tracker.group.collapsed';
-    const STAGE_TRACKER_GROUPS = ['none', 'repo'];
+    // 'contributor' groups rows under one header per person / clanker
+    // (hivecommons/hive#22383); off by default like every group mode.
+    const STAGE_TRACKER_GROUPS = ['none', 'repo', 'contributor'];
     const STAGE_TRACKER_GROUP_DEFAULT = 'none';
     const STAGE_TRACKER_GROUP_KEY_PREFIX = 'group:';
     // Palette slots --ham-repo-tint-0..N-1 in tokens.css.
@@ -20717,6 +20744,82 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (from === 60) from = 50;
       return STAGE_TRACKER_PATH.indexOf(from) >= 0 ? from : 0;
     }
+    /* ---- tracker-people (JS): per-person clanker counts ----------------
+       See the CSS block of the same name. Pure helpers, run under node by
+       stage_tracker_people_ui_test.go. The payload's people[] (one entry
+       per login the feed names) backs a deliberately quiet display
+       (hivecommons/hive#22383): rows are unchanged, and hovering a
+       person's avatar / name opens the shared config-tooltip portal with
+       the clanker's worked counts (issues filed, PRs opened, PRs merged,
+       claims; all-time and this week) plus its agent identity (backend,
+       model). A person without a registered clanker gets the same tallies
+       under their own login - the plain human counts. */
+    // people[] keyed by lowercased login; {} when the payload predates the
+    // field or names nobody.
+    function stageTrackerPeopleMap(d) {
+      const out = {};
+      const list = d && Array.isArray(d.people) ? d.people : [];
+      for (const p of list) {
+        if (p && typeof p === 'object' && p.login) out[String(p.login).trim().toLowerCase()] = p;
+      }
+      return out;
+    }
+    function stageTrackerPeopleFind(people, login) {
+      const key = String(login || '').trim().toLowerCase();
+      return (people && key && people[key]) || null;
+    }
+    // The popover's name for a person: the claimant vocabulary, so
+    // "@bob's clanker" here reads exactly as the lit chevron spells it.
+    function stageTrackerPersonTitle(p) {
+      if (!p) return '';
+      return '@' + String(p.login || '') + (p.clanker ? "'s clanker" : '');
+    }
+    // The tooltip body: one title line, the agent identity when known,
+    // then one row per count with its all-time figure and this week's.
+    function stageTrackerPersonTipHtml(p) {
+      if (!p) return '';
+      const n = v => String(Number(v) || 0);
+      const rows = [
+        ['Issues filed', p.issues_filed, p.issues_filed_week],
+        ['PRs opened', p.prs_opened, p.prs_opened_week],
+        ['PRs merged', p.prs_merged, p.prs_merged_week],
+        ['Claims', p.claims, p.claims_week],
+      ].map(r => `<div class="ham-person-row"><span class="ham-person-k">${esc(r[0])}</span><span class="ham-person-n">${esc(n(r[1]))}</span><span class="ham-person-wk">${esc(n(r[2]))} this week</span></div>`).join('');
+      const identity = [p.backend, p.model].filter(Boolean).map(v => String(v).trim()).filter(Boolean);
+      const idHtml = p.clanker && identity.length ? `<div class="ham-person-id">${esc(identity.join(' · '))}</div>` : '';
+      return `<div class="ham-person-title">${esc(stageTrackerPersonTitle(p))}</div>${idHtml}<div class="ham-person-counts">${rows}</div>`;
+    }
+    // Wraps a person's existing inline markup (an author icon, a holder
+    // name) in the shared hover-tooltip trigger. Rows are unchanged: the
+    // trigger is display:inline and the tip is the portal's, so nothing
+    // shifts. Returns the markup untouched when the login has no people
+    // entry (an older payload, a hive or bot author).
+    function stageTrackerPersonWrap(html, login, people) {
+      const p = stageTrackerPeopleFind(people, login);
+      if (!html || !p) return html || '';
+      // title="" suppresses the native tooltip of whatever the trigger sits
+      // inside (a chevron's seg, a PR ref's link): the portal is the one
+      // hover text over the person, the same contract ham-chevron-info uses.
+      return `<span class="ham-person-trigger config-info" tabindex="0" title="" aria-label="${esc(stageTrackerPersonTitle(p) + ': worked counts')}">${html}<span class="config-tooltip ham-person-tip" role="tooltip">${stageTrackerPersonTipHtml(p)}</span></span>`;
+    }
+    // The group-by-contributor header's one muted count chip: the
+    // person's all-time merged figure, nothing more - the popover carries
+    // the breakdown. '' when the payload names no entry.
+    function stageTrackerPersonChipHtml(p) {
+      if (!p) return '';
+      const n = String(Number(p.prs_merged) || 0);
+      return `<span class="ham-badge ham-person-chip" title="${esc('PRs merged all time by ' + stageTrackerPersonTitle(p) + '; hover the name for the full counts')}">${esc(n)} merged</span>`;
+    }
+    // A row's person for grouping and the popover: the claimant when a
+    // person or clanker holds it, else the item's author. Via-PR issue
+    // rows keep their own author: the claimant (who is working it now)
+    // outranks whoever filed it.
+    function stageTrackerPersonLogin(item) {
+      if (!item) return '';
+      const c = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;
+      if (c && (c.kind === 'clanker' || c.kind === 'person') && c.login) return String(c.login).replace(/^@/, '').trim();
+      return String(item.author || '').replace(/^@/, '').trim();
+    }
 
     // Segment list for one item: path segments with done/active state plus a
     // detour badge when the item sits on a side stage, and the merged end-cap.
@@ -20894,10 +20997,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // "[author icon] #N title" for the PR in progress column of the title line.
     // tip, when given, replaces the default "title / Author" hover text.
-    function stageTrackerPRRef(number, url, authorKind, author, title, tip) {
+    // people, when given, turns a human / clanker author's icon into the
+    // per-person counts trigger (tracker-people.js, hivecommons/hive#22383);
+    // hive and bot icons stay plain.
+    function stageTrackerPRRef(number, url, authorKind, author, title, tip, people) {
       const ak = authorKind || 'hive';
       const who = ak + (author ? ' · @' + author : '');
-      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${title ? `<span class="ham-pr-title">${esc(title)}</span>` : ''}</a>`;
+      let ico = stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who);
+      if ((ak === 'human' || ak === 'clanker') && typeof stageTrackerPersonWrap === 'function') {
+        ico = stageTrackerPersonWrap(ico, author, people);
+      }
+      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${ico}<span class="ham-pr-num">#${Number(number) || 0}</span>${title ? `<span class="ham-pr-title">${esc(title)}</span>` : ''}</a>`;
     }
 
     // Author kind of whoever must move on the item's current stage ('' = none).
@@ -21835,9 +21945,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const claimant = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;
       const holderShort = claimant ? stageTrackerClaimantShort(claimant) : '';
       // "· @odttlnt's clanker · ■ offline 3h": the holder's live state
-      // rides after the holder when the row's presence is theirs.
+      // rides after the holder when the row's presence is theirs. A person
+      // or clanker holder's name is the per-person counts trigger
+      // (tracker-people.js, hivecommons/hive#22383); a hive agent's is not.
       const holderPresence = holderShort && typeof stageTrackerHolderPresenceHtml === 'function' ? stageTrackerHolderPresenceHtml(item, claimant, nowMs) : '';
-      const holderHtml = holderShort ? `<span class="ham-holder"> · ${esc(holderShort)}${holderPresence}</span>` : '';
+      const holderName = holderShort && claimant && (claimant.kind === 'clanker' || claimant.kind === 'person') && typeof stageTrackerPersonWrap === 'function'
+        ? stageTrackerPersonWrap(esc(holderShort), claimant.login, ctx && ctx.people)
+        : esc(holderShort);
+      const holderHtml = holderShort ? `<span class="ham-holder"> · ${holderName}${holderPresence}</span>` : '';
       // A row whose next mover is nobody (an unclassified PR under its
       // issue reads "PR in progress") still shows WHO holds it: the
       // holder's own kind icon stands where the actor icon would
@@ -23413,7 +23528,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const pr = stageTrackerLinkedPRItem(issue, lp);
       if (typeof stageTrackerPreparationMark === 'function') stageTrackerPreparationMark(pr);
       const superseded = typeof stageTrackerLinkedSupersededText === 'function' ? stageTrackerLinkedSupersededText(lp, issue) : '';
-      let ref = stageTrackerPRRef(pr.number, pr.url, pr.author_kind, pr.author, pr.title, (pr.title ? pr.title + ' · ' : '') + (superseded ? superseded + ' · ' + stageTrackerLinkedSupersededTip(lp) : stageTrackerTooltip(pr, nowMs)) + ' · ' + stageTrackerLinkedTip(issue, pr.number, ctx));
+      let ref = stageTrackerPRRef(pr.number, pr.url, pr.author_kind, pr.author, pr.title, (pr.title ? pr.title + ' · ' : '') + (superseded ? superseded + ' · ' + stageTrackerLinkedSupersededTip(lp) : stageTrackerTooltip(pr, nowMs)) + ' · ' + stageTrackerLinkedTip(issue, pr.number, ctx), ctx && ctx.people);
       // Connector, repo chip, author icon + #N + title, lineage /
       // adopted-from chip and base pill share the wrapping PR-side cell.
       // A superseded original wears neither pill — it closes as superseded,
@@ -23606,17 +23721,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const st = (stages || []).find(s => Number(s.number) === n) || {};
       return n === 0 ? 'Open' : (st.short || st.label || String(n));
     }
-    // Rows grouped by repo: [{ repo, key, rows, count, attention, cols,
-    // collapsed }], the primary repo first, then by row count (desc), then
-    // by name. cols is the per-column row count (a covered issue rides its
-    // furthest PR, as the strip draws it); needs-attention is counted over
-    // the rows. opts: { primary, collapsed: { repo: true }, stages }.
+    // Rows grouped by repo or by contributor: [{ repo, key, rows, count,
+    // attention, cols, collapsed }], the primary repo first, then by row
+    // count (desc), then by name. cols is the per-column row count (a
+    // covered issue rides its furthest PR, as the strip draws it);
+    // needs-attention is counted over the rows. opts: { primary, collapsed:
+    // { key: true }, stages, by: 'repo' (default) | 'contributor' }. A
+    // contributor group carries person: true and its repo field holds the
+    // login the rows' people share (hivecommons/hive#22383).
     function stageTrackerGroups(rows, opts) {
       opts = opts || {};
       const by = {};
       for (const it of rows || []) {
-        const r = it.repo || '';
-        if (!by[r]) by[r] = { repo: r, key: STAGE_TRACKER_GROUP_KEY_PREFIX + r, rows: [], count: 0, attention: 0, cols: Array.from({ length: STAGE_TRACKER_PATH.length + 1 }, () => 0), collapsed: !!(opts.collapsed && opts.collapsed[r]) };
+        let r = it.repo || '';
+        if (opts.by === 'contributor') r = (typeof stageTrackerPersonLogin === 'function' ? stageTrackerPersonLogin(it) : '') || '(no person)';
+        if (!by[r]) by[r] = { repo: r, key: STAGE_TRACKER_GROUP_KEY_PREFIX + r, rows: [], count: 0, attention: 0, cols: Array.from({ length: STAGE_TRACKER_PATH.length + 1 }, () => 0), collapsed: !!(opts.collapsed && opts.collapsed[r]), person: opts.by === 'contributor' };
         const g = by[r];
         g.rows.push(it);
         g.count++;
@@ -23663,6 +23782,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Group header row: caret toggle, repo chip, owner/repo, row count,
     // needs-attention count and a mini per-column distribution. Keyed
     // `group:owner/repo` by the render so the reconcile keeps it stable.
+    // A contributor group (g.person) swaps the repo chip for the person's
+    // kind icon and hover-popover name plus one muted merged-count chip;
+    // the popover carries the breakdown (hivecommons/hive#22383).
     function stageTrackerGroupHeaderHtml(g, stages, ctx) {
       const groupWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, g.repo) : null;
       const max = Math.max(1, ...g.cols);
@@ -23670,9 +23792,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const attn = g.attention ? `<span class="ham-group-attn">${g.attention} need${g.attention === 1 ? 's' : ''} attention</span>` : '';
       // The header always carries the chip, whatever the row setting.
       const chipCtx = { repoChips: Object.assign({}, (ctx && ctx.repoChips) || {}) };
+      let lead;
+      if (g.person && typeof stageTrackerPeopleFind === 'function') {
+        const p = stageTrackerPeopleFind(ctx && ctx.people, g.repo);
+        const kind = p && p.clanker ? 'clanker' : 'human';
+        const name = '@' + g.repo;
+        lead = `${stageTrackerIcon(kind, 'ham-ico ham-person-group-ico', name)}<span class="ham-group-name ham-person-group-name">${typeof stageTrackerPersonWrap === 'function' ? stageTrackerPersonWrap(esc(name), g.repo, ctx && ctx.people) : esc(name)}</span>${typeof stageTrackerPersonChipHtml === 'function' ? stageTrackerPersonChipHtml(p) : ''}`;
+      } else {
+        lead = `${stageTrackerRepoChipHtml(g.repo, chipCtx)}<span class="ham-group-name">${esc(g.repo)}</span>`;
+      }
       return `<div class="ham-group${g.collapsed ? ' ham-group-collapsed' : ''}" data-ham-repo="${esc(g.repo)}" role="row">
         <button type="button" class="ham-group-toggle" data-action="hamGroupToggle" data-arg0="${esc(g.repo)}" data-stop="1" aria-expanded="${g.collapsed ? 'false' : 'true'}" aria-label="${esc((g.collapsed ? 'Expand ' : 'Collapse ') + g.repo)}"><span class="ham-group-caret" aria-hidden="true">${g.collapsed ? '▸' : '▾'}</span></button>
-        ${stageTrackerRepoChipHtml(g.repo, chipCtx)}<span class="ham-group-name">${esc(g.repo)}</span>${groupWorkflow ? stageTrackerWorkflowBadgeHtml(groupWorkflow) : ''}
+        ${lead}${groupWorkflow ? stageTrackerWorkflowBadgeHtml(groupWorkflow) : ''}
         <span class="ham-group-n">${g.count} ${g.count === 1 ? 'row' : 'rows'}</span>${attn}
         ${groupWorkflow ? '' : `<span class="ham-group-dist" role="img" aria-label="${esc(g.cols.map((c, i) => stageTrackerColName(i, stages) + ' ' + c).join(', '))}">${dist}</span>`}
       </div>${typeof stageTrackerGroupColumnsHtml === 'function' ? stageTrackerGroupColumnsHtml(g, groupWorkflow, stages, ctx) : ''}`;
@@ -23734,7 +23865,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             prTargetKey = stageTrackerItemKey(pr);
             const who = (lp.author_kind || 'hive') + (lp.author ? ' · @' + lp.author : '');
             const lineage = (lp.lineage && typeof stageTrackerLineageChipHtml === 'function' ? stageTrackerLineageChipHtml(lp, nowMs) : '') || (typeof stageTrackerAdoptedFromChipHtml === 'function' ? stageTrackerAdoptedFromChipHtml(lp, nowMs) : '');
-            prRefs = [STAGE_TRACKER_LINKED_GLYPH + stageTrackerPRPillsHtml(stageTrackerPRRef(lp.number, lp.url, lp.author_kind || '', lp.author, lp.title, (lp.title ? lp.title + '\n' : '') + 'Author: ' + who + ' · ' + stageTrackerLinkedTip(item, lp.number, ctx)), typeof stageTrackerLinkedChipsHtml === 'function' ? stageTrackerLinkedChipsHtml(lp, lineage, sharedGroup && ctx.shared.prs && ctx.shared.prs[sharedGroup.key] && ctx.shared.prs[sharedGroup.key][Number(lp.number)] ? sharedGroup : null) : (lineage || null))];
+            prRefs = [STAGE_TRACKER_LINKED_GLYPH + stageTrackerPRPillsHtml(stageTrackerPRRef(lp.number, lp.url, lp.author_kind || '', lp.author, lp.title, (lp.title ? lp.title + '\n' : '') + 'Author: ' + who + ' · ' + stageTrackerLinkedTip(item, lp.number, ctx), ctx && ctx.people), typeof stageTrackerLinkedChipsHtml === 'function' ? stageTrackerLinkedChipsHtml(lp, lineage, sharedGroup && ctx.shared.prs && ctx.shared.prs[sharedGroup.key] && ctx.shared.prs[sharedGroup.key][Number(lp.number)] ? sharedGroup : null) : (lineage || null))];
           }
           const fin = lp.finisher ? lp : item;
           shown = Object.assign({}, item, { via_pr: true, stage: stageTrackerLeadStage(lp), stage_since: lp.stage_since || item.stage_since, modifiers: lp.modifiers || item.modifiers, deferred_modifiers: lp.deferred_modifiers || item.deferred_modifiers || [], caption: lp.caption || item.caption, reason: lp.reason || item.reason, preparation: lp.preparation || null,
@@ -23780,7 +23911,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           </div>`;
       } else {
         const li = stageTrackerPRIssueSlot(item);
-        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs)) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '')];
+        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), ctx && ctx.people) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '')];
         leadHtml = li.number
           ? `<div class="ham-head-main${li.closed ? ' ham-issue-closed' : ''}">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
@@ -26634,6 +26765,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ctx.noteTuck = stageTrackerNoteTuckSetting();
       ctx.sharedPRs = stageTrackerSharedPRs(d.items);
       ctx.items = d.items;
+      // Per-person clanker counts (tracker-people.js, hivecommons/hive#22383):
+      // the hover popover and the group-by-contributor headers read this.
+      ctx.people = typeof stageTrackerPeopleMap === 'function' ? stageTrackerPeopleMap(d) : {};
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
@@ -26650,11 +26784,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // A TV display (display=1&density=tv) shows the rows that fit the
       // screen, ungrouped, with "+N more" in place of the pager.
       const tv = typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv();
-      const grouping = _stageTrackerGroup === 'repo' && !tv;
+      const grouping = (_stageTrackerGroup === 'repo' || _stageTrackerGroup === 'contributor') && !tv;
       const page = tv
         ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap())
         : grouping
-          ? stageTrackerGroupPage(stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages }), f)
+          ? stageTrackerGroupPage(stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages, by: _stageTrackerGroup === 'contributor' ? 'contributor' : 'repo' }), f)
           : stageTrackerPage(ordered, f);
       if (!tv && page.page !== f.page) f.page = page.page;
       // Rows bound to a workflow model wear its columns (tracker-workflows.js),
@@ -32759,7 +32893,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <div class="overview-settings-card-title" id="sts-repos-title">Repositories</div>
           <p class="sts-hint">Each row can carry a small chip naming its repository before the number (the primary repo's chip is muted; hover for owner/repo, click to filter the list to that repo).</p>
           <div class="overview-settings-grid" role="radiogroup" aria-label="Show repo chip">${opts}</div>
-          <div class="sts-row"><label class="overview-settings-field">Group rows by <select class="ham-select" id="sts-group" data-change-action="hamGroup" data-arg-types="v"><option value="none"${group === 'repo' ? '' : ' selected'}>None</option><option value="repo"${group === 'repo' ? ' selected' : ''}>Repo</option></select></label></div>
+          <div class="sts-row"><label class="overview-settings-field">Group rows by <select class="ham-select" id="sts-group" data-change-action="hamGroup" data-arg-types="v"><option value="none"${group === 'repo' || group === 'contributor' ? '' : ' selected'}>None</option><option value="repo"${group === 'repo' ? ' selected' : ''}>Repo</option><option value="contributor"${group === 'contributor' ? ' selected' : ''}>Contributor</option></select></label></div>
         </section>`;
     }
     function stageTrackerRenderSettings() {

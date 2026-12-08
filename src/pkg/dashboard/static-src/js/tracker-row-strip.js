@@ -509,9 +509,14 @@
       const claimant = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;
       const holderShort = claimant ? stageTrackerClaimantShort(claimant) : '';
       // "· @odttlnt's clanker · ■ offline 3h": the holder's live state
-      // rides after the holder when the row's presence is theirs.
+      // rides after the holder when the row's presence is theirs. A person
+      // or clanker holder's name is the per-person counts trigger
+      // (tracker-people.js, hivecommons/hive#22383); a hive agent's is not.
       const holderPresence = holderShort && typeof stageTrackerHolderPresenceHtml === 'function' ? stageTrackerHolderPresenceHtml(item, claimant, nowMs) : '';
-      const holderHtml = holderShort ? `<span class="ham-holder"> · ${esc(holderShort)}${holderPresence}</span>` : '';
+      const holderName = holderShort && claimant && (claimant.kind === 'clanker' || claimant.kind === 'person') && typeof stageTrackerPersonWrap === 'function'
+        ? stageTrackerPersonWrap(esc(holderShort), claimant.login, ctx && ctx.people)
+        : esc(holderShort);
+      const holderHtml = holderShort ? `<span class="ham-holder"> · ${holderName}${holderPresence}</span>` : '';
       // A row whose next mover is nobody (an unclassified PR under its
       // issue reads "PR in progress") still shows WHO holds it: the
       // holder's own kind icon stands where the actor icon would

@@ -100,6 +100,9 @@
       ctx.noteTuck = stageTrackerNoteTuckSetting();
       ctx.sharedPRs = stageTrackerSharedPRs(d.items);
       ctx.items = d.items;
+      // Per-person clanker counts (tracker-people.js, hivecommons/hive#22383):
+      // the hover popover and the group-by-contributor headers read this.
+      ctx.people = typeof stageTrackerPeopleMap === 'function' ? stageTrackerPeopleMap(d) : {};
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
@@ -116,11 +119,11 @@
       // A TV display (display=1&density=tv) shows the rows that fit the
       // screen, ungrouped, with "+N more" in place of the pager.
       const tv = typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv();
-      const grouping = _stageTrackerGroup === 'repo' && !tv;
+      const grouping = (_stageTrackerGroup === 'repo' || _stageTrackerGroup === 'contributor') && !tv;
       const page = tv
         ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap())
         : grouping
-          ? stageTrackerGroupPage(stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages }), f)
+          ? stageTrackerGroupPage(stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages, by: _stageTrackerGroup === 'contributor' ? 'contributor' : 'repo' }), f)
           : stageTrackerPage(ordered, f);
       if (!tv && page.page !== f.page) f.page = page.page;
       // Rows bound to a workflow model wear its columns (tracker-workflows.js),

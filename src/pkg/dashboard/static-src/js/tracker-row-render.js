@@ -5,17 +5,21 @@
       const st = (stages || []).find(s => Number(s.number) === n) || {};
       return n === 0 ? 'Open' : (st.short || st.label || String(n));
     }
-    // Rows grouped by repo: [{ repo, key, rows, count, attention, cols,
-    // collapsed }], the primary repo first, then by row count (desc), then
-    // by name. cols is the per-column row count (a covered issue rides its
-    // furthest PR, as the strip draws it); needs-attention is counted over
-    // the rows. opts: { primary, collapsed: { repo: true }, stages }.
+    // Rows grouped by repo or by contributor: [{ repo, key, rows, count,
+    // attention, cols, collapsed }], the primary repo first, then by row
+    // count (desc), then by name. cols is the per-column row count (a
+    // covered issue rides its furthest PR, as the strip draws it);
+    // needs-attention is counted over the rows. opts: { primary, collapsed:
+    // { key: true }, stages, by: 'repo' (default) | 'contributor' }. A
+    // contributor group carries person: true and its repo field holds the
+    // login the rows' people share (hivecommons/hive#22383).
     function stageTrackerGroups(rows, opts) {
       opts = opts || {};
       const by = {};
       for (const it of rows || []) {
-        const r = it.repo || '';
-        if (!by[r]) by[r] = { repo: r, key: STAGE_TRACKER_GROUP_KEY_PREFIX + r, rows: [], count: 0, attention: 0, cols: Array.from({ length: STAGE_TRACKER_PATH.length + 1 }, () => 0), collapsed: !!(opts.collapsed && opts.collapsed[r]) };
+        let r = it.repo || '';
+        if (opts.by === 'contributor') r = (typeof stageTrackerPersonLogin === 'function' ? stageTrackerPersonLogin(it) : '') || '(no person)';
+        if (!by[r]) by[r] = { repo: r, key: STAGE_TRACKER_GROUP_KEY_PREFIX + r, rows: [], count: 0, attention: 0, cols: Array.from({ length: STAGE_TRACKER_PATH.length + 1 }, () => 0), collapsed: !!(opts.collapsed && opts.collapsed[r]), person: opts.by === 'contributor' };
         const g = by[r];
         g.rows.push(it);
         g.count++;
@@ -62,6 +66,9 @@
     // Group header row: caret toggle, repo chip, owner/repo, row count,
     // needs-attention count and a mini per-column distribution. Keyed
     // `group:owner/repo` by the render so the reconcile keeps it stable.
+    // A contributor group (g.person) swaps the repo chip for the person's
+    // kind icon and hover-popover name plus one muted merged-count chip;
+    // the popover carries the breakdown (hivecommons/hive#22383).
     function stageTrackerGroupHeaderHtml(g, stages, ctx) {
       const groupWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, g.repo) : null;
       const max = Math.max(1, ...g.cols);
@@ -69,9 +76,18 @@
       const attn = g.attention ? `<span class="ham-group-attn">${g.attention} need${g.attention === 1 ? 's' : ''} attention</span>` : '';
       // The header always carries the chip, whatever the row setting.
       const chipCtx = { repoChips: Object.assign({}, (ctx && ctx.repoChips) || {}) };
+      let lead;
+      if (g.person && typeof stageTrackerPeopleFind === 'function') {
+        const p = stageTrackerPeopleFind(ctx && ctx.people, g.repo);
+        const kind = p && p.clanker ? 'clanker' : 'human';
+        const name = '@' + g.repo;
+        lead = `${stageTrackerIcon(kind, 'ham-ico ham-person-group-ico', name)}<span class="ham-group-name ham-person-group-name">${typeof stageTrackerPersonWrap === 'function' ? stageTrackerPersonWrap(esc(name), g.repo, ctx && ctx.people) : esc(name)}</span>${typeof stageTrackerPersonChipHtml === 'function' ? stageTrackerPersonChipHtml(p) : ''}`;
+      } else {
+        lead = `${stageTrackerRepoChipHtml(g.repo, chipCtx)}<span class="ham-group-name">${esc(g.repo)}</span>`;
+      }
       return `<div class="ham-group${g.collapsed ? ' ham-group-collapsed' : ''}" data-ham-repo="${esc(g.repo)}" role="row">
         <button type="button" class="ham-group-toggle" data-action="hamGroupToggle" data-arg0="${esc(g.repo)}" data-stop="1" aria-expanded="${g.collapsed ? 'false' : 'true'}" aria-label="${esc((g.collapsed ? 'Expand ' : 'Collapse ') + g.repo)}"><span class="ham-group-caret" aria-hidden="true">${g.collapsed ? '▸' : '▾'}</span></button>
-        ${stageTrackerRepoChipHtml(g.repo, chipCtx)}<span class="ham-group-name">${esc(g.repo)}</span>${groupWorkflow ? stageTrackerWorkflowBadgeHtml(groupWorkflow) : ''}
+        ${lead}${groupWorkflow ? stageTrackerWorkflowBadgeHtml(groupWorkflow) : ''}
         <span class="ham-group-n">${g.count} ${g.count === 1 ? 'row' : 'rows'}</span>${attn}
         ${groupWorkflow ? '' : `<span class="ham-group-dist" role="img" aria-label="${esc(g.cols.map((c, i) => stageTrackerColName(i, stages) + ' ' + c).join(', '))}">${dist}</span>`}
       </div>${typeof stageTrackerGroupColumnsHtml === 'function' ? stageTrackerGroupColumnsHtml(g, groupWorkflow, stages, ctx) : ''}`;
@@ -133,7 +149,7 @@
             prTargetKey = stageTrackerItemKey(pr);
             const who = (lp.author_kind || 'hive') + (lp.author ? ' · @' + lp.author : '');
             const lineage = (lp.lineage && typeof stageTrackerLineageChipHtml === 'function' ? stageTrackerLineageChipHtml(lp, nowMs) : '') || (typeof stageTrackerAdoptedFromChipHtml === 'function' ? stageTrackerAdoptedFromChipHtml(lp, nowMs) : '');
-            prRefs = [STAGE_TRACKER_LINKED_GLYPH + stageTrackerPRPillsHtml(stageTrackerPRRef(lp.number, lp.url, lp.author_kind || '', lp.author, lp.title, (lp.title ? lp.title + '\n' : '') + 'Author: ' + who + ' · ' + stageTrackerLinkedTip(item, lp.number, ctx)), typeof stageTrackerLinkedChipsHtml === 'function' ? stageTrackerLinkedChipsHtml(lp, lineage, sharedGroup && ctx.shared.prs && ctx.shared.prs[sharedGroup.key] && ctx.shared.prs[sharedGroup.key][Number(lp.number)] ? sharedGroup : null) : (lineage || null))];
+            prRefs = [STAGE_TRACKER_LINKED_GLYPH + stageTrackerPRPillsHtml(stageTrackerPRRef(lp.number, lp.url, lp.author_kind || '', lp.author, lp.title, (lp.title ? lp.title + '\n' : '') + 'Author: ' + who + ' · ' + stageTrackerLinkedTip(item, lp.number, ctx), ctx && ctx.people), typeof stageTrackerLinkedChipsHtml === 'function' ? stageTrackerLinkedChipsHtml(lp, lineage, sharedGroup && ctx.shared.prs && ctx.shared.prs[sharedGroup.key] && ctx.shared.prs[sharedGroup.key][Number(lp.number)] ? sharedGroup : null) : (lineage || null))];
           }
           const fin = lp.finisher ? lp : item;
           shown = Object.assign({}, item, { via_pr: true, stage: stageTrackerLeadStage(lp), stage_since: lp.stage_since || item.stage_since, modifiers: lp.modifiers || item.modifiers, deferred_modifiers: lp.deferred_modifiers || item.deferred_modifiers || [], caption: lp.caption || item.caption, reason: lp.reason || item.reason, preparation: lp.preparation || null,
@@ -179,7 +195,7 @@
           </div>`;
       } else {
         const li = stageTrackerPRIssueSlot(item);
-        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs)) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '')];
+        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), ctx && ctx.people) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '')];
         leadHtml = li.number
           ? `<div class="ham-head-main${li.closed ? ' ham-issue-closed' : ''}">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}

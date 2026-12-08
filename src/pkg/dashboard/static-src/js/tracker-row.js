@@ -175,10 +175,17 @@
 
     // "[author icon] #N title" for the PR in progress column of the title line.
     // tip, when given, replaces the default "title / Author" hover text.
-    function stageTrackerPRRef(number, url, authorKind, author, title, tip) {
+    // people, when given, turns a human / clanker author's icon into the
+    // per-person counts trigger (tracker-people.js, hivecommons/hive#22383);
+    // hive and bot icons stay plain.
+    function stageTrackerPRRef(number, url, authorKind, author, title, tip, people) {
       const ak = authorKind || 'hive';
       const who = ak + (author ? ' · @' + author : '');
-      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${title ? `<span class="ham-pr-title">${esc(title)}</span>` : ''}</a>`;
+      let ico = stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who);
+      if ((ak === 'human' || ak === 'clanker') && typeof stageTrackerPersonWrap === 'function') {
+        ico = stageTrackerPersonWrap(ico, author, people);
+      }
+      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${ico}<span class="ham-pr-num">#${Number(number) || 0}</span>${title ? `<span class="ham-pr-title">${esc(title)}</span>` : ''}</a>`;
     }
 
     // Author kind of whoever must move on the item's current stage ('' = none).

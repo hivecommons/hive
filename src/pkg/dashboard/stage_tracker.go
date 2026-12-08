@@ -122,6 +122,11 @@ type StageTrackerResponse struct {
 	// modal edits (hivecommons/hive#15813), so every viewer — not only the
 	// owner who may read /api/config/dashboard — sees the live values.
 	Settings StageTrackerSettings `json:"settings"`
+	// People carries one StageTrackerPerson per login the feed names (an
+	// item's author, a linked PR's author, a person / clanker claimant):
+	// the clanker's tallies and agent identity behind the hover popover
+	// (hivecommons/hive#22383). Absent when no row names a person.
+	People []StageTrackerPerson `json:"people,omitempty"`
 }
 
 // StageTrackerSettings is the live value of the timing knobs the Activity
