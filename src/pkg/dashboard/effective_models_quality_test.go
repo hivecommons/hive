@@ -64,7 +64,7 @@ func qualityFixture(now time.Time) ([]ghpkg.PullRequest, []TaskRunRecord) {
 func TestEffectiveModelsQualityColumns(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	prs, runs := qualityFixture(now)
-	got := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", effectiveModelsSample{MinMergedPRs: 1}, now)
+	got := aggregateContributeEffectiveModelsSample(prs, runs, "7d", "all", effectiveModelsSample{MinMergedPRs: 1}, now, effectiveModelsFailureAttributionAll)
 	rows := append(append([]contributeEffectiveModelRow(nil), got.Ranked...), got.Insufficient...)
 	if len(rows) != 1 {
 		t.Fatalf("rows = %+v, want one quality-model row", rows)
@@ -104,7 +104,7 @@ func TestGovernorPRModelEffectivenessMirrorsQualityColumns(t *testing.T) {
 	applyGovernorPRModelCloseReasons(&resp, prs, superseded, now)
 	runStats := aggregateEffectiveRunStats(runs, effectiveModelsFilterAll)
 	addEffectiveClaimToPR(runStats, runs, prs, effectiveRunStatsModelKey)
-	effective := aggregateEffectiveModelsFromPRAggregationSample(resp, runStats, effectiveModelsFilterAll, sample)
+	effective := aggregateEffectiveModelsFromPRAggregationSample(resp, runStats, effectiveModelsFilterAll, sample, effectiveModelsFailureAttributionAll)
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
 
 	if len(resp.Buckets) != 1 {
@@ -138,7 +138,7 @@ func TestGovernorPRModelEffectivenessMirrorsQualityColumns(t *testing.T) {
 func TestEffectiveModelsQualityColumnsEmptyWhenUnmeasured(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	prs := []ghpkg.PullRequest{{Repo: "org/repo", Number: 1, HiveAttributed: true, HiveModel: "bare", HiveBackend: "pi", CreatedAt: now.Add(-time.Hour)}}
-	got := aggregateContributeEffectiveModelsSample(prs, nil, "7d", "all", effectiveModelsSample{MinMergedPRs: 1}, now)
+	got := aggregateContributeEffectiveModelsSample(prs, nil, "7d", "all", effectiveModelsSample{MinMergedPRs: 1}, now, effectiveModelsFailureAttributionAll)
 	rows := append(append([]contributeEffectiveModelRow(nil), got.Ranked...), got.Insufficient...)
 	if len(rows) != 1 {
 		t.Fatalf("rows = %+v", rows)
