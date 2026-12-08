@@ -123,7 +123,7 @@ var cardBandDefs = map[string]cardBandDef{
 		rule: "Add the admission label to let agents work on it, or close it."},
 	cardBandTurnOther: {label: "Other reason", group: cardGroupYourTurn, hideZero: true,
 		rule:   "Needs a person for a known reason that has no band of its own; the export's card_reason names it.",
-		prRule: "Needs a person for a known reason that has no band of its own, such as a red base branch, nobody to fix it, a dependency-bot PR still red after the hand-off time, a bot's red or conflicting PR labelled needs-human, or a required check GitHub still shows unfinished though its job finished; the export's card_reason names it."},
+		prRule: "Needs a person for a known reason that has no band of its own, such as a red base branch, nobody to fix it, a dependency-bot PR still red after the hand-off time, a bot's red or conflicting PR labelled needs-human, a required check GitHub still shows unfinished though its job finished, or a PR ready for a person's merge whose merge state was not read yet; the export's card_reason names it."},
 	cardBandCheckFinished: {label: "Check if finished", group: cardGroupYourTurn, hideZero: true,
 		rule: "Several PRs merged or were closed on it and it is still open. Close it if it is done, or add " + churnTriagedMarker + " so agents keep going."},
 	cardBandToClose: {label: "Yours to close", group: cardGroupYourTurn,
@@ -1307,6 +1307,15 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 				return cardBand(cardBandAuthorUpdate, cardStageCode(stage, "not_mergeable"), "Not mergeable: "+cause+"; it waits until its author updates the PR.")
 			}
 		}
+		// A 090 PR whose merge verdict or GitHub mergeability this pass did
+		// not read (a GitHub read failed, such as a secondary rate limit or a
+		// restart's cold cache, or GitHub is still computing it): nothing yet
+		// says whether a person merges it or its author updates it first, so
+		// it is named as not read rather than No rule matched, and the next
+		// refresh that reads it places it (hivecommons/hive#22405).
+		if stage == trackerNumberReadyForHuman && cardPRMergeStateUnread(row) {
+			return cardBand(cardBandTurnOther, cardStageCode(stage, "merge_state_unread"), cardMergeStateUnreadReason)
+		}
 		reason := fmt.Sprintf("At stage %03d, but the hive did not put it in your turn.", stage)
 		if row.suppressedStage != "" {
 			reason += " The hive holds it at " + row.suppressedStage + "; the write-back gate kept the label off GitHub."
@@ -1314,6 +1323,19 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		return cardUnexplained(fmt.Sprintf("stage_%03d_not_your_turn", stage), reason)
 	}
 	return cardUnexplained("stage_unknown", fmt.Sprintf("At stage %03d, which the card does not know for a PR.", stage))
+}
+
+// cardMergeStateUnreadReason is the card reason of a 090 PR whose merge
+// state was not read (cardPRMergeStateUnread).
+const cardMergeStateUnreadReason = "Ready for a person's merge, but its merge state was not read on this refresh (a GitHub read failed or GitHub is still computing it); the next refresh says whether a person merges it or its author updates it first."
+
+// cardPRMergeStateUnread reports a PR row with no merge verdict, an unknown
+// one, or GitHub's mergeability unknown.
+func cardPRMergeStateUnread(row cardPRRow) bool {
+	if v := row.verdict; v == nil || v.State == "" || v.State == github.MergeVerdictUnknown {
+		return true
+	}
+	return row.pr.Mergeable == github.MergeableUnknown
 }
 
 // cardAuthorStageBand is 071/072: the author must push, unless this

@@ -1173,16 +1173,23 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 	return mergeBucketEligible, github.MergeVerdict{State: github.MergeVerdictEligible, Reason: reason}, ""
 }
 
-// handMergeVerdict marks an outstanding verdict in a repo whose auto-merge
-// switch is off as a hand merge too, its reason naming both what the sweep
-// still wants and that a person merges it. Outstanding means GitHub would
-// take the merge and only Hive's own gates (a contributor-lane refusal, a red
-// check nobody declared required, a soak) hold it, and no Hive sweep ever
-// merges in that repo. Without this only a PR that passed every gate carried
-// HandMerge, so those PRs fell out of the your-turn inbox with no reason
-// (projectbluefin/documentation#1668, projectbluefin/actions#697). A blocked
-// verdict (GitHub itself refuses: a conflict, a failing required check) is
-// still the author's CI work, and an unknown one is left alone.
+// handMergeVerdict marks an outstanding or unknown verdict in a repo whose
+// auto-merge switch is off as a hand merge too, its reason naming both what
+// the sweep still wants and that a person merges it. Outstanding means GitHub
+// would take the merge and only Hive's own gates (a contributor-lane refusal,
+// a red check nobody declared required, a soak) hold it, and no Hive sweep
+// ever merges in that repo. Without this only a PR that passed every gate
+// carried HandMerge, so those PRs fell out of the your-turn inbox with no
+// reason (projectbluefin/documentation#1668, projectbluefin/actions#697). A
+// blocked verdict (GitHub itself refuses: a conflict, a failing required
+// check) is still the author's CI work.
+//
+// An unknown verdict (GitHub's mergeability, or a forge's CI, not read yet)
+// is a hand merge there too: no Hive sweep merges in that repo whatever
+// GitHub would say, so a read that failed (a secondary rate limit, a
+// restart's cold cache) must not take the PR out of the inbox until the next
+// pass reads it (hivecommons/hive#22405). Once read, a PR GitHub blocks is
+// blocked again and goes back to its author.
 //
 // A head the hive's own review returned for changes (ReviewChangesRequested,
 // whichever gate stopped it) is not a hand merge either: the review asked for
@@ -1191,7 +1198,10 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 // requires_human or reject head: the review's own hold brings it to a person
 // first, and after a person releases that hold the hand merge is the ask.
 func handMergeVerdict(v github.MergeVerdict, repoAutoMergeOff bool) github.MergeVerdict {
-	if !repoAutoMergeOff || v.HandMerge || v.ReviewChangesRequested || v.State != github.MergeVerdictOutstanding {
+	if !repoAutoMergeOff || v.HandMerge || v.ReviewChangesRequested {
+		return v
+	}
+	if v.State != github.MergeVerdictOutstanding && v.State != github.MergeVerdictUnknown {
 		return v
 	}
 	v.HandMerge = true

@@ -552,7 +552,7 @@
           <div class="overview-settings-card-title" id="sts-repos-title">Repositories</div>
           <p class="sts-hint">Each row can carry a small chip naming its repository before the number (the primary repo's chip is muted; hover for owner/repo, click to filter the list to that repo).</p>
           <div class="overview-settings-grid" role="radiogroup" aria-label="Show repo chip">${opts}</div>
-          <div class="sts-row"><label class="overview-settings-field">Group rows by <select class="ham-select" id="sts-group" data-change-action="hamGroup" data-arg-types="v"><option value="none"${group === 'repo' ? '' : ' selected'}>None</option><option value="repo"${group === 'repo' ? ' selected' : ''}>Repo</option></select></label></div>
+          <div class="sts-row"><label class="overview-settings-field">Group rows by <select class="ham-select" id="sts-group" data-change-action="hamGroup" data-arg-types="v"><option value="none"${group === 'repo' || group === 'contributor' ? '' : ' selected'}>None</option><option value="repo"${group === 'repo' ? ' selected' : ''}>Repo</option><option value="contributor"${group === 'contributor' ? ' selected' : ''}>Contributor</option></select></label></div>
         </section>`;
     }
     function stageTrackerRenderSettings() {

@@ -37,7 +37,7 @@ func TestStageTrackerRepoGroupingWiring(t *testing.T) {
 		`function hamGroup(value)`,
 		`if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();`,
 		`if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };`,
-		`? { key: e.group.key, html: stageTrackerGroupHeaderHtml(e.group, stages, ctx) }`,
+		`? { key: e.group.key, html: byPerson ? stageTrackerPersonGroupHeaderHtml(e.group, d) : stageTrackerGroupHeaderHtml(e.group, stages, ctx) }`,
 		`.ham-repo-chip {`,
 		`.ham-repo-chip.ham-repo-primary {`,
 		`.ham-group {`,

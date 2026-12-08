@@ -11,6 +11,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/decisionpolicy"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -928,4 +929,28 @@ func buildStandbyTaskPrompt(base, lane, policy string) string {
 		b.WriteString(policy)
 	}
 	return b.String()
+}
+
+// bundleTaskPromptSection tells a contributor that claimed a decomposed root
+// what its work package is (hivecommons/hive#22408): the same package the
+// hive's implementing lanes render for that family (scheduler.WorkBundle) -
+// the root claim covers every bundled child, the children are implemented
+// together in dependency order, and the ONE PR carries a closing keyword for
+// each child. Children are named by number only; the agent reads each one
+// itself, as it reads the root.
+func bundleTaskPromptSection(repoFull string, root int, w scheduler.WorkBundle) string {
+	if len(w.Children) == 0 {
+		return ""
+	}
+	order := make([]string, 0, len(w.Children))
+	reads := make([]string, 0, len(w.Children))
+	for _, child := range w.Children {
+		order = append(order, fmt.Sprintf("#%d", child.Number))
+		reads = append(reads, fmt.Sprintf("'gh issue view %d --repo %s --comments'", child.Number, repoFull))
+	}
+	return fmt.Sprintf(" This task is a WORK PACKAGE: #%d is a decomposed root and %d of its child issues were bundled with it at dispatch (%s)."+
+		" Your claim on #%d covers the whole bundle; do not claim the children separately."+
+		" Read every child with its comments (%s) and implement them together in this order, dependencies first: %s."+
+		" Open ONE PR for the whole bundle; its body must carry a closing keyword for EVERY child: %s.",
+		root, len(w.Children), w.Reason, root, strings.Join(reads, ", "), strings.Join(order, " -> "), w.FixesKeywords())
 }

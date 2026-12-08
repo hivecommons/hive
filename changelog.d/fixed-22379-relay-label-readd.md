@@ -1,1 +1,0 @@
-- The issue relay's `label` command re-applies a label that was added once and later removed, instead of reporting it added while making no GitHub call ([#22379](https://github.com/hivecommons/hive/issues/22379)).
