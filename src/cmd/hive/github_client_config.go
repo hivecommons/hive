@@ -278,6 +278,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// replicas of one lane can both see an issue as unclaimed, so the winner
 	// must be chosen before either writes its label (hivecommons/hive#21860).
 	client.SetIssueClaimCommit(issueClaimCommit(func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
+	// Correlation-first dispatch (hivecommons/hive#22416): a claim on a child
+	// whose work bundle is formable lands on the bundle's root.
+	client.SetIssueClaimBundle(issueClaimBundle(b.claimBundleScheduler, func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
 	// Every replica of a lane shares one claimed-by label, so a sibling sees
 	// the hold instead of checking only its own per-replica label.
 	client.SetIssueClaimLane(issueClaimLane(b.cfg))
@@ -664,6 +667,11 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 		// boundary the per-repo SLA metrics read. Recorded whether or not the
 		// claims ledger is on.
 		recordStarted(b.dashSrv, b.cfg.Project.Org, agentName, repo, issue, signal)
+		// Trigger activity-driven agent-status broadcast for claims (hivecommons/hive#22386).
+		select {
+		case b.agentActivityCh <- struct{}{}:
+		default:
+		}
 	})
 	// hivecommons/hive#14705: a recorded dispatched verdict frees its head,
 	// so the governor re-plans now instead of at the next eval cycle.
@@ -688,7 +696,16 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 		// PR already covers in the gap between (hivecommons/hive#14472).
 		client.RecordOpenedPRClaims(getClaimLedger(b.logger), d, hiveIdentity(b.cfg), time.Now())
 	})
-	client.SetAgentActionHook(func(a github.AgentAction) { kickOutcomeAgentAction(kickOutcomesFor(b.cfg, b.logger), a) })
+	client.SetAgentActionHook(func(a github.AgentAction) {
+		kickOutcomeAgentAction(kickOutcomesFor(b.cfg, b.logger), a)
+		// Trigger activity-driven agent-status broadcast (hivecommons/hive#22386).
+		select {
+		case b.agentActivityCh <- struct{}{}:
+		default:
+			// Channel full, drop the signal. The periodic agentTickCh will
+			// catch up on the next interval.
+		}
+	})
 	client.SetCanaryScanner(b.cfg.Ioscan.IsEnabled() && b.cfg.Ioscan.CanariesEnabled(), b.cfg.Ioscan.FailClosedAtLevel(b.cfg.ACMMLevelOrZero()), ioscan.DefaultCanaries, b.handleCanaryLeak)
 	// Observe-only session taint (#18987, phase 0): nil unless enabled.
 	client.SetSessionTaint(b.sessionTaintObserver())

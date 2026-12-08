@@ -1,1 +1,0 @@
-- A trusted maintainer's `CHANGES_REQUESTED` review on a contributor PR's head is now recorded in the decision store as well as on the stage, so the your-turn card shows the PR waiting on its author instead of "Hive's review needs a human decision", and a later pass stopped at the workflow-path fence keeps it at 072 instead of flipping it back to 085 (#22404).

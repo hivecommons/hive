@@ -17,15 +17,17 @@ import (
 	"github.com/hivecommons/hive/crux/sandbox"
 )
 
-// reviewRunner is a fake git for review kicks: it records every fetch and
-// checkout, answers rev-parse for pr-<n> branches with "head<n>", and can
-// fail the fetch of one PR or report commits the reviewer left behind.
+// reviewRunner is a fake git for review kicks: it records every fetch,
+// checkout and sparse-checkout set, answers rev-parse for pr-<n> branches
+// with "head<n>", and can fail the fetch of one PR or report commits the
+// reviewer left behind.
 type reviewRunner struct {
-	mu        sync.Mutex
-	fetches   []string
-	checkouts []string
-	pushed    bool
-	failFetch int
+	mu         sync.Mutex
+	fetches    []string
+	checkouts  []string
+	sparseSets []string
+	pushed     bool
+	failFetch  int
 	// leftCommits makes HEAD differ from the checked-out PR head after the
 	// sandbox ran, as if the reviewer committed.
 	leftCommits bool
@@ -55,6 +57,9 @@ func (r *reviewRunner) Run(_ context.Context, _ string, _ []string, name string,
 		return []byte("head" + strings.TrimPrefix(joined, "rev-parse refs/heads/pr-") + "\n"), nil
 	case strings.HasPrefix(joined, "checkout "):
 		r.checkouts = append(r.checkouts, strings.TrimPrefix(joined, "checkout "))
+		return nil, nil
+	case strings.HasPrefix(joined, "sparse-checkout set "):
+		r.sparseSets = append(r.sparseSets, strings.TrimPrefix(joined, "sparse-checkout set "))
 		return nil, nil
 	case joined == "rev-parse HEAD":
 		r.headReads++
@@ -192,6 +197,37 @@ func TestReviewTargetsFromKickMessage(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A review kick on a repo that opted into sparse checkout still gets the
+// full tree (hivecommons/hive#22388): a changed file under an ignored path
+// is part of the PR and must be reviewed (#22244), so it has to be on disk.
+func TestSandboxReviewKickIgnoresSparseCheckoutPatterns(t *testing.T) {
+	runner := &reviewRunner{}
+	var runs int32
+	var prompt string
+	exec := &SandboxExecutor{
+		Runner:   runner,
+		Launcher: countingSandboxLauncher{runs: &runs, prompt: &prompt},
+		Minter:   sandboxFakeMinter{},
+		PRClient: &sandboxFakePR{},
+		PRReader: &fakePRReader{prs: map[int]crux.PRReviewContext{7: forkPR(7)}},
+		Logger:   discardLogger(),
+	}
+	_, err := exec.Run(context.Background(), SandboxKickSpec{
+		Agent: "reviewer", AgentConfig: configSnapshot{Backend: "claude"}, Message: "Review PR o/r#7.\nrun gh pr diff 7\n",
+		Org: "o", Repo: "r", WorkspaceDir: t.TempDir(), Image: "agent-image", ReviewPRs: []int{7},
+		SparseCheckout: sparsePatterns,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(runner.sparseSets) != 0 {
+		t.Fatalf("review kick ran sparse-checkout set %q; a review checkout must stay full", runner.sparseSets)
+	}
+	if fmt.Sprint(runner.checkouts) != "[pr-7]" {
+		t.Fatalf("checkouts = %v, want the PR head pr-7", runner.checkouts)
 	}
 }
 

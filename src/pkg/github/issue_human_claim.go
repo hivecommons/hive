@@ -28,12 +28,12 @@ const humanClaimCacheTTL = time.Minute
 // is reused.
 const maintainerPermissionTTL = 10 * time.Minute
 
-// Via phrases of claims.HumanClaimReason.
+// Via phrases of claims.HumanClaimReason. An assignment renders through
+// claims.HumanClaimAssignedReason so the reason names the assignee too.
 const (
-	humanClaimViaAssignee = "assigned"
-	humanClaimViaComment  = "/claim comment"
-	humanClaimViaLabel    = claimedByHumanLabel + " label"
-	humanClaimViaLedger   = "claimed in the ledger"
+	humanClaimViaComment = "/claim comment"
+	humanClaimViaLabel   = claimedByHumanLabel + " label"
+	humanClaimViaLedger  = "claimed in the ledger"
 )
 
 var (
@@ -46,9 +46,26 @@ var (
 )
 
 type humanClaimCacheEntry struct {
-	reason  string
-	at      time.Time
+	claim   HumanClaim
 	expires time.Time
+}
+
+// HumanClaim is a claim a person holds on an issue as the claim gate reads
+// it (IssueHumanClaim).
+type HumanClaim struct {
+	// Reason is the claims.HumanClaimReason the gate refuses with, or a
+	// claims.ReasonHiveClaim reason for one of the hive's own agents; ""
+	// when nobody holds the issue. claims.ParseHumanClaimReason returns
+	// the person holding it: the assignee, the commenter, the labeler.
+	Reason string
+	// At is when the person made the claim on the forge: the assignment,
+	// the label, or the first standing `/claim` comment. Zero for a claim
+	// read from the ledger, or when the forge did not date the event.
+	At time.Time
+	// Forge reports that the claim was read from a forge signal (an
+	// assignment, a `/claim` comment, a hand-applied label) rather than from
+	// a ledger entry: the one the claim gate records in the ledger.
+	Forge bool
 }
 
 type maintainerCacheEntry struct {
@@ -85,31 +102,30 @@ type humanClaimState struct {
 // counts against it. An open issue only; a closed issue holds nothing.
 // A lookup error is returned so the caller keeps the claim it has.
 func (c *Client) IssueHumanClaimReason(ctx context.Context, repo string, number int, holder string) (string, error) {
-	reason, _, err := c.IssueHumanClaimComment(ctx, repo, number, holder)
-	return reason, err
+	hc, err := c.IssueHumanClaim(ctx, repo, number, holder)
+	return hc.Reason, err
 }
 
-// IssueHumanClaimComment is IssueHumanClaimReason that also returns when the
-// person posted the standing `/claim` comment the reason rests on, so the
-// caller can record that claim in the ledger with its own timestamp
-// (hivecommons/hive#22182). at is zero when the claim is not a comment (an
-// assignee, a hand-applied label, a ledger entry) or there is no claim.
-func (c *Client) IssueHumanClaimComment(ctx context.Context, repo string, number int, holder string) (reason string, at time.Time, err error) {
+// IssueHumanClaim is IssueHumanClaimReason that also says whether the claim
+// came from a forge signal and when the person made it, so the claim gate
+// can register it in the ledger under the person's login, dated by the
+// signal (hivecommons/hive#22182, hivecommons/hive#22377).
+func (c *Client) IssueHumanClaim(ctx context.Context, repo string, number int, holder string) (HumanClaim, error) {
 	if c == nil || c.client == nil {
-		return "", time.Time{}, ErrNoGitHubClient
+		return HumanClaim{}, ErrNoGitHubClient
 	}
 	key := strings.ToLower(repo) + "#" + fmt.Sprint(number) + "|" + strings.ToLower(strings.TrimSpace(holder))
 	now := time.Now()
 	c.humanClaims.mu.Lock()
 	if e, ok := c.humanClaims.verdicts[key]; ok && now.Before(e.expires) {
 		c.humanClaims.mu.Unlock()
-		return e.reason, e.at, nil
+		return e.claim, nil
 	}
 	c.humanClaims.mu.Unlock()
 
-	reason, at, err = c.readHumanClaim(ctx, repo, number, holder)
+	hc, err := c.readHumanClaim(ctx, repo, number, holder)
 	if err != nil {
-		return "", time.Time{}, err
+		return HumanClaim{}, err
 	}
 	c.humanClaims.mu.Lock()
 	if c.humanClaims.verdicts == nil {
@@ -118,9 +134,9 @@ func (c *Client) IssueHumanClaimComment(ctx context.Context, repo string, number
 	if len(c.humanClaims.verdicts) > humanClaimCacheMax {
 		c.humanClaims.verdicts = map[string]humanClaimCacheEntry{}
 	}
-	c.humanClaims.verdicts[key] = humanClaimCacheEntry{reason: reason, at: at, expires: now.Add(humanClaimCacheTTL)}
+	c.humanClaims.verdicts[key] = humanClaimCacheEntry{claim: hc, expires: now.Add(humanClaimCacheTTL)}
 	c.humanClaims.mu.Unlock()
-	return reason, at, nil
+	return hc, nil
 }
 
 // IssueHumanUnclaimedSince reports whether login withdrew their claim with a
@@ -174,7 +190,7 @@ func (c *Client) IssueHumanUnclaimedSince(ctx context.Context, repo string, numb
 // humanClaimCacheMax bounds the verdict cache.
 const humanClaimCacheMax = 512
 
-func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, holder string) (string, time.Time, error) {
+func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, holder string) (HumanClaim, error) {
 	owner, name := c.splitRepo(repo)
 	// A claim the ledger already holds by a person (dashboard, hivectl) or by
 	// one of the hive's own agents counts for the readers that do not consult
@@ -182,102 +198,122 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 	if claim, ok := c.ledgerClaimFor(owner, name, number, time.Now()); ok && !strings.EqualFold(claim.Identity, strings.TrimSpace(holder)) {
 		switch strings.ToLower(claim.Kind) {
 		case string(claims.KindHuman):
-			return claims.HumanClaimReason(humanClaimViaLedger, claim.Identity), time.Time{}, nil
+			return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaLedger, claim.Identity)}, nil
 		case string(claims.KindAgent):
-			return claims.ReasonHiveClaim + ": " + claim.Identity, time.Time{}, nil
+			return HumanClaim{Reason: claims.ReasonHiveClaim + ": " + claim.Identity}, nil
 		}
 	}
 	issue, _, err := c.client.Issues.Get(ctx, owner, name, number)
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("checking issue for a human claim: %w", err)
+		return HumanClaim{}, fmt.Errorf("checking issue for a human claim: %w", err)
 	}
 	if issue.IsPullRequest() || strings.EqualFold(issue.GetState(), "closed") {
-		return "", time.Time{}, nil
+		return HumanClaim{}, nil
 	}
 	holder = strings.TrimSpace(holder)
-	assignees := map[string]bool{}
+	// Issue order, so the same issue always names the same assignee.
+	var assignees []string
+	wanted := map[string]bool{}
 	for _, login := range extractAssignees(issue.Assignees) {
-		if login = strings.TrimSpace(login); login != "" && !strings.EqualFold(login, holder) && !c.isBotLogin(login) {
-			assignees[strings.ToLower(login)] = true
+		if login = strings.TrimSpace(login); login != "" && !strings.EqualFold(login, holder) && !c.isBotLogin(login) && !wanted[strings.ToLower(login)] {
+			assignees = append(assignees, login)
+			wanted[strings.ToLower(login)] = true
 		}
 	}
 	hasLabel := graceHasLabel(extractLabels(issue.Labels), claimedByHumanLabel)
 
-	assigner, labeler, err := c.timelineClaimActors(ctx, owner, name, number, assignees, hasLabel)
+	actors, err := c.timelineClaimActors(ctx, owner, name, number, wanted, hasLabel)
 	if err != nil {
-		return "", time.Time{}, err
+		return HumanClaim{}, err
 	}
-	for login := range assignees {
-		by := assigner[login]
-		if by == "" || strings.EqualFold(by, holder) || c.isBotLogin(by) {
+	for _, login := range assignees {
+		ev := actors.assigned[strings.ToLower(login)]
+		if ev.actor == "" || strings.EqualFold(ev.actor, holder) || c.isBotLogin(ev.actor) {
 			continue
 		}
-		ok, err := c.isMaintainerLogin(ctx, owner, name, by)
+		ok, err := c.isMaintainerLogin(ctx, owner, name, ev.actor)
 		if err != nil {
-			return "", time.Time{}, err
+			return HumanClaim{}, err
 		}
 		if ok {
-			return claims.HumanClaimReason(humanClaimViaAssignee, by), time.Time{}, nil
+			return HumanClaim{Reason: claims.HumanClaimAssignedReason(login, ev.actor), At: ev.at, Forge: true}, nil
 		}
 	}
-	if labeler != "" && !strings.EqualFold(labeler, holder) && !c.isBotLogin(labeler) {
-		ok, err := c.isMaintainerLogin(ctx, owner, name, labeler)
+	if by := actors.labeled.actor; by != "" && !strings.EqualFold(by, holder) && !c.isBotLogin(by) {
+		ok, err := c.isMaintainerLogin(ctx, owner, name, by)
 		if err != nil {
-			return "", time.Time{}, err
+			return HumanClaim{}, err
 		}
 		if ok {
-			return claims.HumanClaimReason(humanClaimViaLabel, labeler), time.Time{}, nil
+			return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaLabel, by), At: actors.labeled.at, Forge: true}, nil
 		}
 	}
 	comments, err := c.listIssueComments(ctx, owner, name, number)
 	if err != nil {
-		return "", time.Time{}, err
+		return HumanClaim{}, err
 	}
 	if who, at := c.humanClaimCommenter(comments, holder); who != "" {
-		return claims.HumanClaimReason(humanClaimViaComment, who), at, nil
+		return HumanClaim{Reason: claims.HumanClaimReason(humanClaimViaComment, who), At: at, Forge: true}, nil
 	}
-	return "", time.Time{}, nil
+	return HumanClaim{}, nil
+}
+
+// claimEvent is who made a timeline claim event and when.
+type claimEvent struct {
+	actor string
+	at    time.Time
+}
+
+// claimActors is what timelineClaimActors read: per current assignee
+// (lower-cased login) the event that last assigned them, and the event that
+// last applied `hive/claimed-by-human` while that label is still on.
+type claimActors struct {
+	assigned map[string]claimEvent
+	labeled  claimEvent
 }
 
 // timelineClaimActors reads the issue timeline once and returns, per current
-// assignee (lower-cased login), who last assigned them, and who last applied
-// `hive/claimed-by-human` when that label is still on the issue. It reads
-// nothing when there is no assignee and no such label.
-func (c *Client) timelineClaimActors(ctx context.Context, owner, repo string, number int, assignees map[string]bool, hasLabel bool) (assigner map[string]string, labeler string, err error) {
-	assigner = map[string]string{}
+// assignee (lower-cased login), who last assigned them and when, and who last
+// applied `hive/claimed-by-human` and when, if that label is still on the
+// issue. It reads nothing when there is no assignee and no such label.
+func (c *Client) timelineClaimActors(ctx context.Context, owner, repo string, number int, assignees map[string]bool, hasLabel bool) (claimActors, error) {
+	out := claimActors{assigned: map[string]claimEvent{}}
 	if len(assignees) == 0 && !hasLabel {
-		return assigner, "", nil
+		return out, nil
 	}
 	opts := &gh.ListOptions{PerPage: 100}
 	for {
 		events, resp, lerr := c.client.Issues.ListIssueTimeline(ctx, owner, repo, number, opts)
 		if lerr != nil {
-			return nil, "", fmt.Errorf("listing timeline for %s/%s#%d: %w", owner, repo, number, lerr)
+			return claimActors{}, fmt.Errorf("listing timeline for %s/%s#%d: %w", owner, repo, number, lerr)
 		}
 		for _, ev := range events {
 			if ev == nil {
 				continue
 			}
-			actor := strings.TrimSpace(ev.GetActor().GetLogin())
+			made := claimEvent{actor: strings.TrimSpace(ev.GetActor().GetLogin()), at: ev.GetCreatedAt().Time}
 			switch strings.ToLower(ev.GetEvent()) {
 			case "assigned":
 				if login := strings.ToLower(strings.TrimSpace(ev.GetAssignee().GetLogin())); assignees[login] {
-					assigner[login] = actor
+					out.assigned[login] = made
 				}
 			case "unassigned":
-				delete(assigner, strings.ToLower(strings.TrimSpace(ev.GetAssignee().GetLogin())))
+				delete(out.assigned, strings.ToLower(strings.TrimSpace(ev.GetAssignee().GetLogin())))
 			case "labeled":
 				if strings.EqualFold(ev.GetLabel().GetName(), claimedByHumanLabel) {
-					labeler = actor
+					out.labeled = made
 				}
 			case "unlabeled":
 				if strings.EqualFold(ev.GetLabel().GetName(), claimedByHumanLabel) {
-					labeler = ""
+					out.labeled = claimEvent{}
 				}
 			}
 		}
 		if resp == nil || resp.NextPage == 0 {
-			return assigner, labeler, nil
+			if !hasLabel {
+				out.labeled = claimEvent{}
+			}
+			return out, nil
 		}
 		opts.Page = resp.NextPage
 	}

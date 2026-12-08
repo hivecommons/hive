@@ -117,7 +117,8 @@ type ProjectContext struct {
 	// clones for (agent, repo) (hivecommons/hive#22190), or nil when that
 	// checkout must stay full: the repo has not opted in, it declares no
 	// ignore paths, or agent is a lane that needs the whole tree
-	// (ci-maintainer, test lanes). repo is "owner/name". Live, like
+	// (ci-maintainer, test lanes). A review kick stays full whatever this
+	// returns (hivecommons/hive#22388). repo is "owner/name". Live, like
 	// RepoPaused, so a key saved in the dashboard reaches the next kick
 	// without a restart. Nil means every checkout is full, which is every
 	// hive that does not use the feature.

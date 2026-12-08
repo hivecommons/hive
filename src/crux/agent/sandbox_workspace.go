@@ -54,10 +54,12 @@ func (e *SandboxExecutor) prepareWorkspace(ctx context.Context, spec *SandboxKic
 	}
 	// The sparse patterns (opt-in per repo, hivecommons/hive#22197) are
 	// applied while the clone still has no working tree, so the first
-	// checkout below (a work branch, a review PR head, or a target PR head)
-	// writes only the paths they keep and the ignore paths never reach the
-	// disk the agent sees.
-	if len(spec.SparseCheckout) > 0 {
+	// checkout below (a work branch or a target PR head) writes only the
+	// paths they keep and the ignore paths never reach the disk the agent
+	// sees. A review kick keeps the full tree (hivecommons/hive#22388): a
+	// changed file under an ignored path is still part of the PR and must
+	// be reviewed (#22244), so it has to be on disk.
+	if len(spec.SparseCheckout) > 0 && !spec.reviewOnly() {
 		if err := e.applySparseCheckout(ctx, workspace, spec.SparseCheckout); err != nil {
 			return "", "", err
 		}

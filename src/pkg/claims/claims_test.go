@@ -701,3 +701,28 @@ func TestTwoReplicasRaceOneIssue(t *testing.T) {
 		t.Fatalf("winning claim not persisted: %+v (present=%v)", c, ok)
 	}
 }
+
+// hivecommons/hive#22377: an assignment claim names its assignee as the
+// holder; a maintainer assigning someone else still parses to the assignee.
+func TestHumanClaimAssignedReasonParsesToAssignee(t *testing.T) {
+	cases := []struct {
+		reason, want string
+	}{
+		{HumanClaimAssignedReason("andy", "andy"), "andy"},
+		{HumanClaimAssignedReason("bob", "andy"), "bob"},
+		{HumanClaimAssignedReason("", "andy"), "andy"},
+		{HumanClaimReason("/claim comment", "dana"), "dana"},
+		{HumanClaimReason("hive/claimed-by-human label", "carol"), "carol"},
+	}
+	for _, tc := range cases {
+		if got, ok := ParseHumanClaimReason(tc.reason); !ok || got != tc.want {
+			t.Errorf("ParseHumanClaimReason(%q) = %q, %v; want %q", tc.reason, got, ok, tc.want)
+		}
+	}
+	if got, want := HumanClaimAssignedReason("andy", "andy"), "human claim: assigned by andy"; got != want {
+		t.Errorf("self-assignment reason = %q, want %q", got, want)
+	}
+	if got, want := HumanClaimAssignedReason("bob", "andy"), "human claim: assigned to bob by andy"; got != want {
+		t.Errorf("assignment for someone else = %q, want %q", got, want)
+	}
+}

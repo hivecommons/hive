@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.107.0)
+
+### Added
+
+- The "Most effective models" score no longer charges harness, credential, environment and disconnect failures to the model: a relay that declares a task_failed `environment` now also sends an allowlisted `failure_reason` code (`cli_exit_before_first_turn`, `auth_required`, `missing_credentials`, `quota_or_rate_limit`, `provider_5xx`, `idle_timeout`, `container_or_toolchain`), detected from the pane tail or the exit condition, and the hub stores it on the run record next to `failure_kind`. The score, the failure rate and the run-rate intervals count only model-attributable failures (task failures plus nothing-to-ship) by default, with the 30 `unspecified` failures that sank claude-sonnet-5.5 on knuckle moved to a setup-reliability column; rows report task, unspecified, environment, setup and nothing-to-ship counts separately, and a `?failures=all` toggle on the contributor Operations card and the governor PRs-by-model card restores the old count-everything view (the choice rides the query string on both pages). Runs older than the closed-PR history are never scored: both `/api/contribute/effective-models` and `/api/governor/pr-models` clamp scoring to `max(runs_since, closed_prs_since)` and the coverage block reports how many runs were excluded and from when scoring starts ([#22313](https://github.com/hivecommons/hive/issues/22313), [#22321](https://github.com/hivecommons/hive/issues/22321), [#22323](https://github.com/hivecommons/hive/issues/22323), [#22324](https://github.com/hivecommons/hive/issues/22324), [#22325](https://github.com/hivecommons/hive/issues/22325)).
+- Work bundles are now living work packages: every kick to the lane holding a bundle re-runs the bundler over the root's children, so a child filed after dispatch that overlaps the bundle's files joins it and the holder is told the delta ("your bundle grew: #N joined"). When the bundle already has an open PR, the delta asks for one more commit on that PR plus the new `Fixes` keywords instead of a second PR, and other lanes no longer form a second batch from those late children. The bundle stops growing when its PR closes (later children start a fresh batch), when the holder releases it or its 30-minute lease lapses, or while a maintainer's `<!-- hive:bundle freeze -->` marker is on the root. Contributor bundle claims renew through the same `RenewWorkBundles` entry point ([#22411](https://github.com/hivecommons/hive/issues/22411)).
+
+### Changed
+
+- The workflow-applier lane now runs validate-and-hand-off instead of apply-and-push (Option C): the applier workflow installed in each managed repo keeps the payload validation, diff sha256 check, scope guard and attested-approval verification, then drops the push-and-PR steps that could never work (the run's ephemeral token cannot be granted the Workflows permission GitHub requires for pushing `.github/workflows/`, and the owner declined it for the App). A green run now uploads the validated diff as the run's `validated-diff` artifact and writes the verdict, audit lines and maintainer push steps to the job summary; when the source issue lives in the same repo, a ready-for-maintainer-push comment is posted on it. The hive's dispatch reply on the source issue now describes the run as validation, not application ([#22015](https://github.com/hivecommons/hive/issues/22015)).
+
+### Fixed
+
+- A trusted maintainer's `CHANGES_REQUESTED` review on a contributor PR's head is now recorded in the decision store as well as on the stage, so the your-turn card shows the PR waiting on its author instead of "Hive's review needs a human decision", and a later pass stopped at the workflow-path fence keeps it at 072 instead of flipping it back to 085 (#22404).
+- Parked issues now answer explicit `/hive decision Close ...` instructions with a clear refusal and the dashboard close actions instead of recording an approval that leaves the issue open, including when a lifecycle bot owns `needs-human` ([#22418](https://github.com/hivecommons/hive/issues/22418)).
+
 ## 2026-12-08 (v6.106.0)
 
 ### Added
