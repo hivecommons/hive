@@ -5748,6 +5748,194 @@ let detectedPrewalkHandoff = '';
 // keeping its last-reported model.
 let detectedRoleStates = { prewalk: '', advisor: '' };
 
+// --- Per-role token usage on terminal reports (#22331, #22349) -------------
+//
+// The relay's terminal frames (task_complete / task_failed) carry an optional
+// `usage` object: { executor: {input_tokens, output_tokens,
+// cache_read_tokens, cache_write_tokens}, prewalk: {...}, advisor: {...} },
+// each role omitted when its transcript exposed no token fields and the whole
+// object omitted for backends with no usage reader. The numbers come from the
+// SAME local session transcripts model auto-detection reads (#4117) - the
+// claude projects tree and omp's sessions, including the __advisor.jsonl
+// sidecar - reading ONLY the token-count fields, never prompt text, and only
+// the turns written since THIS task was assigned (currentTaskStartedAt), so a
+// session that served several tasks never reports the earlier ones' tokens.
+//
+// Token counts only, never cost: pricing lives in the hub's own tables
+// (src/pkg/tokens), so the hub derives cost where it renders it and local
+// models stay comparable on tokens (#22331 decision).
+//
+// USAGE_SCAN_MAX_BYTES bounds how far back in one transcript the sum reads.
+// A task's turns are normally all near the end of the file; the cap only
+// bounds a session whose recent records are one huge tool result.
+const USAGE_SCAN_MAX_BYTES = 8 * 1024 * 1024;
+// USAGE_MAX_TOKENS is a single field's sanity ceiling, mirroring the hub's
+// bound (maxRunUsageTokens in task_run_usage.go): anything beyond it is not a
+// count a CLI would record and is dropped rather than forwarded.
+const USAGE_MAX_TOKENS = 2_000_000_000;
+
+// usageNumber reads one token count out of a usage block: a non-negative
+// integer within USAGE_MAX_TOKENS, else null (dropped, never forwarded).
+function usageNumber(v) {
+  if (typeof v !== 'number' || !Number.isInteger(v)) return null;
+  if (v < 0 || v > USAGE_MAX_TOKENS) return null;
+  return v;
+}
+
+// recordUsageBlock extracts the token-count block a transcript record carries:
+// claude nests it under message.usage, omp under usage or message.usage; the
+// accepted key spellings are the ones the hub-side scanners document
+// (claude_scanner.go, bob_scanner.go). Null when the record carries none, so
+// backends that do not expose usage simply report nothing.
+function recordUsageBlock(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const holders = [obj.message && typeof obj.message === 'object' ? obj.message.usage : null, obj.usage, obj.tokens];
+  for (const holder of holders) {
+    if (!holder || typeof holder !== 'object') continue;
+    const input = usageNumber(holder.input_tokens ?? holder.inputTokens ?? holder.prompt_tokens ?? holder.input);
+    const output = usageNumber(holder.output_tokens ?? holder.outputTokens ?? holder.completion_tokens ?? holder.output);
+    const cacheRead = usageNumber(holder.cache_read_input_tokens ?? holder.cacheReadTokens ?? holder.cache_read ?? holder.cached);
+    const cacheWrite = usageNumber(holder.cache_creation_input_tokens ?? holder.cacheWriteTokens ?? holder.cache_write);
+    if (input === null && output === null && cacheRead === null && cacheWrite === null) continue;
+    return { input: input || 0, output: output || 0, cacheRead: cacheRead || 0, cacheWrite: cacheWrite || 0 };
+  }
+  return null;
+}
+
+// recordTimestampMs is a transcript record's timestamp, or null when it
+// carries none. Used only to place a record inside this task's window.
+function recordTimestampMs(obj) {
+  const raw = obj && (obj.timestamp || obj.ts || (obj.message && obj.message.timestamp));
+  const t = typeof raw === 'string' ? Date.parse(raw) : (typeof raw === 'number' ? raw : NaN);
+  return Number.isFinite(t) ? t : null;
+}
+
+// sumUsageSince scans a JSONL transcript backwards (newest first, the same
+// minimal-read direction as lastJsonlMatch) and sums the token-count fields
+// of the records that belong to this task: a record with a timestamp counts
+// when it is at or after sinceMs, and the scan STOPS at the first record
+// stamped before the task began (transcripts are append-only and
+// chronological, so everything after it is older). A record without a
+// timestamp counts only while no pre-task record has been seen. classify
+// names the role a record belongs to ('executor' | 'prewalk' | 'advisor', ''
+// to skip it); usageOf extracts the record's token block. Returns per-role
+// sums keyed by role, only for roles that saw at least one count, or null
+// when the file holds nothing usable.
+function sumUsageSince(file, sinceMs, classify, usageOf) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    let end = fs.fstatSync(fd).size;
+    const floor = Math.max(0, end - USAGE_SCAN_MAX_BYTES);
+    let carry = Buffer.alloc(0);
+    const totals = {};
+    let pastStart = false;
+    const fold = (line) => {
+      let obj;
+      try { obj = JSON.parse(line.toString('utf8')); } catch (_) { return; }
+      const at = recordTimestampMs(obj);
+      if (at !== null && at < sinceMs) { pastStart = true; return; }
+      if (pastStart) return;
+      const block = usageOf(obj);
+      if (!block) return;
+      const role = classify(obj);
+      if (!role) return;
+      const t = totals[role] || (totals[role] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+      t.input += block.input;
+      t.output += block.output;
+      t.cacheRead += block.cacheRead;
+      t.cacheWrite += block.cacheWrite;
+    };
+    while (end > floor) {
+      const start = Math.max(floor, end - MODEL_DETECT_TAIL_BYTES);
+      const chunk = Buffer.alloc(end - start);
+      fs.readSync(fd, chunk, 0, chunk.length, start);
+      const data = Buffer.concat([chunk, carry]);
+      let lineEnd = data.length;
+      while (lineEnd > 0) {
+        const nl = data.lastIndexOf(0x0a, lineEnd - 1);
+        if (nl < 0) break;
+        if (pastStart) break;
+        fold(data.subarray(nl + 1, lineEnd));
+        lineEnd = nl;
+      }
+      if (pastStart) break;
+      carry = data.subarray(0, lineEnd);
+      end = start;
+    }
+    if (!pastStart && carry.length) fold(carry);
+    return Object.keys(totals).length ? totals : null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// claudeUsageSince sums the executor's token usage over the newest claude
+// session's turns written since the task began (#22331). The usage block is
+// claude's own message.usage shape, the same one claude_scanner.go reads for
+// cost attribution.
+function claudeUsageSince(sinceMs) {
+  const newest = newestByMtime(claudeTranscriptFiles());
+  if (!newest) return null;
+  return sumUsageSince(newest, sinceMs, () => 'executor', recordUsageBlock);
+}
+
+// ompUsageSince sums omp's per-role token usage since the task began: the
+// main session's assistant turns (the planner's turns are prewalk when
+// prewalk is on, everything else is the executor) and the __advisor.jsonl
+// sidecar's turns for the advisor (#22349). omp records carry usage when the
+// version writes it; one that does not reports no usage at all.
+function ompUsageSince(sinceMs) {
+  let newest = null;
+  try { newest = newestByMtime(ompSessionFiles()); } catch (_) { return null; }
+  if (!newest) return null;
+  const planner = detectedPrewalk.plannerModel;
+  const out = sumUsageSince(newest, sinceMs, (obj) => {
+    const model = ompSessionRecordModel(obj);
+    if (!model) return '';
+    return planner && model === planner ? 'prewalk' : 'executor';
+  }, recordUsageBlock) || {};
+  const sidecar = path.join(newest.slice(0, -'.jsonl'.length), '__advisor.jsonl');
+  try {
+    if (fs.statSync(sidecar).isFile()) {
+      const advisor = sumUsageSince(sidecar, sinceMs, () => 'advisor', recordUsageBlock);
+      if (advisor && advisor.advisor) out.advisor = advisor.advisor;
+    }
+  } catch (_) {}
+  return Object.keys(out).length ? out : null;
+}
+
+// USAGE_DETECTORS: the backends whose transcripts expose per-turn token
+// counts. Every other backend omits `usage` entirely (#22331: omit a role,
+// or the whole object, when the backend does not expose it).
+const USAGE_DETECTORS = { claude: claudeUsageSince, omp: ompUsageSince };
+
+// usageFields returns the optional per-role token usage for a terminal frame:
+// { usage: { executor, prewalk, advisor } } with each role present only when
+// its transcript yielded at least one count, and nothing at all for a backend
+// without a usage reader or a task whose start time is unknown. Older hubs
+// ignore the field; nothing but token counts ever leaves the host.
+function usageFields() {
+  const detector = USAGE_DETECTORS[BACKEND];
+  if (!detector || !currentTaskStartedAt) return {};
+  const sinceMs = Date.parse(currentTaskStartedAt);
+  if (!Number.isFinite(sinceMs)) return {};
+  let usage = null;
+  try { usage = detector(sinceMs); } catch (_) { return {}; }
+  if (!usage) return {};
+  const out = {};
+  for (const role of ['executor', 'prewalk', 'advisor']) {
+    const u = usage[role];
+    if (!u) continue;
+    const r = {};
+    if (u.input > 0) r.input_tokens = u.input;
+    if (u.output > 0) r.output_tokens = u.output;
+    if (u.cacheRead > 0) r.cache_read_tokens = u.cacheRead;
+    if (u.cacheWrite > 0) r.cache_write_tokens = u.cacheWrite;
+    if (Object.keys(r).length > 0) out[role] = r;
+  }
+  return Object.keys(out).length > 0 ? { usage: out } : {};
+}
+
 // detectRunningModel reads the transcript once and returns the model, or ''.
 // Never throws; never runs at all when AGENT_MODEL is set (explicit intent
 // wins, so there is nothing to detect) or the backend has no known transcript.
@@ -7209,7 +7397,7 @@ function runHeadlessTask(task) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: 'Headless one-shot invocation exited 0', tmux_output: outTail, pr_url: prURL, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: 'Headless one-shot invocation exited 0', tmux_output: outTail, pr_url: prURL, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -10644,6 +10832,7 @@ function failCurrentTask(reason, opts) {
     failure_reason: failureReason,
     tmux_output: tmuxLines,
     ...effectiveSelectionFields(),
+    ...usageFields(),
   });
   // #7779: a prompt still queued for this task must not be typed into the
   // relaunched CLI after the task has been handed back.
@@ -10978,7 +11167,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // launches in flight. Its credential is still dropped.
   const bobAlreadyExited = BACKEND === 'bob' && !bobIsRunning();
   stopAgentForTaskExit({ skipCLI: bobAlreadyExited });
-  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }) });
+  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...usageFields() });
   // bob exits after each turn, so the pane is now a bare shell. Bring it
   // back up before the next task, or the prompt would be typed into bash
   // ("-bash: <prompt>: command not found") and silently lost.
@@ -13473,6 +13662,10 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     effectiveProvider,
     effectiveSelectionFields,
     modelVersionOf,
+    // Per-role token usage on terminal frames (#22331, #22349).
+    usageFields,
+    recordUsageBlock,
+    usageNumber,
     PI_SELECTION,
     __setDetectedModel: (v) => { detectedModel = v; },
     MAX_TASK_CLI_RESTARTS,
@@ -13508,6 +13701,8 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    // Task-start stamp the usage sum scopes its transcript reads to (#22331).
+    setCurrentTaskStartedAt: (v) => { currentTaskStartedAt = v; },
     // Stage-072 fix-pr interrupt surface (hivecommons/hive#12436).
     FIX_PR_KIND,
     FIX_PR_DONE_MARKER,

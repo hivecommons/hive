@@ -988,11 +988,17 @@ type WSMessage struct {
 	// EvalDurationS is the eval run's wall-clock duration in seconds, on
 	// eval_result only.
 	EvalDurationS float64 `json:"duration_s,omitempty"`
-	// EvalUsage is the per-role token usage of the eval run (executor, prewalk
-	// planner, advisor), on eval_result only and optional: a relay that cannot
-	// measure usage omits it. The same shape #22315's relay usage child
-	// specifies, so a relay reporting usage for production runs reports it for
-	// eval runs the same way.
+	// EvalUsage is the per-role token usage (executor, prewalk planner,
+	// advisor), optional on eval_result and on the terminal task_complete /
+	// task_failed frames: a relay that cannot measure usage omits it. The
+	// same shape #22315's relay usage child specifies, so a relay reporting
+	// usage for production runs reports it for eval runs the same way.
+	// Advisory like FailureKind: stored on the run record and shown to
+	// operators, never an input to selection or admission. Values are
+	// bounded at parse time (EvalRoleUsage.UnmarshalJSON drops negative,
+	// non-numeric and absurd counts without failing the frame), and the
+	// terminal-frame consumers keep only the three known roles
+	// (runUsageFromEvalRoles).
 	EvalUsage map[string]*EvalRoleUsage `json:"usage,omitempty"`
 	// EvalViolation marks an eval_result whose run broke the eval sandbox
 	// contract (the relay caught the agent attempting or achieving an outward
@@ -1011,12 +1017,44 @@ type EvalTestReport struct {
 	ExitCode int    `json:"exit_code,omitempty"`
 }
 
-// EvalRoleUsage is one role's token usage for an eval run (#22336, shaped
-// after #22315's relay usage child): input and output tokens, as the relay
-// measured them.
+// EvalRoleUsage is one role's token usage (#22336, shaped after #22315's
+// relay usage child): input and output tokens as the relay measured them,
+// plus the cache splits the cost derivation needs (#22331), each omitted
+// when the relay's measurement does not expose it.
 type EvalRoleUsage struct {
-	InputTokens  int64 `json:"input_tokens,omitempty"`
-	OutputTokens int64 `json:"output_tokens,omitempty"`
+	InputTokens      int64 `json:"input_tokens,omitempty"`
+	OutputTokens     int64 `json:"output_tokens,omitempty"`
+	CacheReadTokens  int64 `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
+}
+
+// UnmarshalJSON parses one role's token counts defensively (#22331): a
+// count survives only as a non-negative integer within maxRunUsageTokens;
+// negative, fractional, non-numeric or absurd values are dropped rather
+// than rejected, so a junk usage object never fails the frame carrying it.
+func (e *EvalRoleUsage) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil // an unparseable role object reads as "not reported"
+	}
+	*e = EvalRoleUsage{}
+	for field, value := range raw {
+		n, ok := parseBoundedRunTokenCount(value)
+		if !ok {
+			continue
+		}
+		switch field {
+		case "input_tokens":
+			e.InputTokens = n
+		case "output_tokens":
+			e.OutputTokens = n
+		case "cache_read_tokens":
+			e.CacheReadTokens = n
+		case "cache_write_tokens":
+			e.CacheWriteTokens = n
+		}
+	}
+	return nil
 }
 
 type VerdictEvidence struct {
@@ -5780,7 +5818,11 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			)
 			// Durable per-run record (task_run_log.go) — the same
 			// normalized fields the slog line above carries, plus the
-			// duration nothing recorded before. DECLARE only.
+			// duration nothing recorded before. DECLARE only. The detailed
+			// per-role usage (#22331) is converted from the frame's
+			// role-keyed usage map once, here, so the record and the
+			// derived per-role totals (#22335) read the same values.
+			completedUsage := runUsageFromEvalRoles(msg.EvalUsage)
 			runRec := TaskRunRecord{
 				TaskID:              msg.TaskID,
 				TaskGen:             msg.TaskGen,
@@ -5793,6 +5835,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				AdvisorModel:        s.contributor.advisorModel,
 				AdvisorEffort:       s.contributor.advisorEffort,
 				RunConfig:           completedRunConfig,
+				Usage:               completedUsage,
 				Role:                s.contributor.role,
 				Outcome:             "completed",
 				CompletionSignal:    normalizeCompletionSignal(msg.CompletionSignal),
@@ -5811,7 +5854,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				PRVerified:     verifiedPR != "",
 				PRVerifyReason: strings.TrimSpace(prDetail.Reason),
 				ModelVersion:   strings.TrimSpace(msg.ModelVersion),
-				TokenUsage:     msg.TokenUsage,
+				TokenUsage:     runTokenUsageOf(msg.TokenUsage, completedUsage),
 			}
 			if verdict == completionVerdictNoWorkNeeded {
 				if _, alreadyDone := alreadyDoneVerdictRefs("", 0, verdictReason, msg.VerdictReasonKind, msg.Evidence); alreadyDone {
@@ -6142,7 +6185,10 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			)
 			// Durable per-run record (task_run_log.go). The reason is
 			// the same bounded, fleet-view-displayed text stored on
-			// lastFailure above; failure_kind is already normalized.
+			// lastFailure above; failure_kind is already normalized. The
+			// detailed per-role usage (#22331) is converted from the
+			// frame's role-keyed usage map once, here.
+			failedUsage := runUsageFromEvalRoles(msg.EvalUsage)
 			runRec := TaskRunRecord{
 				TaskID:        msg.TaskID,
 				TaskGen:       msg.TaskGen,
@@ -6154,6 +6200,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				AdvisorModel:  s.contributor.advisorModel,
 				AdvisorEffort: s.contributor.advisorEffort,
 				RunConfig:     failedRunConfig,
+				Usage:         failedUsage,
 				Role:          s.contributor.role,
 				Outcome:       "failed",
 				FailureKind:   failureKind,
@@ -6166,7 +6213,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				// the hub read it and kept nothing.
 				PaneTail:     boundPaneTail(msg.TmuxOutput),
 				ModelVersion: strings.TrimSpace(msg.ModelVersion),
-				TokenUsage:   msg.TokenUsage,
+				TokenUsage:   runTokenUsageOf(msg.TokenUsage, failedUsage),
 			}
 			if failedTask != nil {
 				runRec.Repo = failedTask.Repo

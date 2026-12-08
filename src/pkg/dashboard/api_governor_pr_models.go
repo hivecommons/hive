@@ -328,6 +328,13 @@ type governorPRModelEffectiveness struct {
 	// Quality and timing columns, the same values as the effective-models
 	// row (#22347).
 	effectiveModelQualityColumns
+	// Per-role token totals and tokens per merged PR (#22335), the same
+	// values as the effective-models row.
+	TokenUsage        *RunTokenUsage `json:"token_usage,omitempty"`
+	TokensPerMergedPR *float64       `json:"tokens_per_merged_pr,omitempty"`
+	// Detailed per-role token and cost columns, the same values as the
+	// effective-models row (#22331 family: #22334, #22353).
+	effectiveModelUsageColumns
 }
 
 type governorPRMostReworkedItem struct {
@@ -726,6 +733,9 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		Tier:                         row.Tier,
 		ScoreInterval:                row.ScoreInterval,
 		effectiveModelQualityColumns: row.effectiveModelQualityColumns,
+		TokenUsage:                   row.TokenUsage,
+		TokensPerMergedPR:            row.TokensPerMergedPR,
+		effectiveModelUsageColumns:   row.effectiveModelUsageColumns,
 	}
 }
 

@@ -495,6 +495,9 @@ func TestContributeOperationsEffectiveModelsRendersAttributionValues(t *testing.
 		"function effectiveSampledPct(v,n){",
 		"function effectiveSampledMinutes(m,n){",
 		"function effectiveSampledValue(v,n){",
+		"function effectiveFmtTokens(n){",
+		"function effectiveUsageTokens(split){",
+		"function effectiveUsageCost(split){",
 		"function effectiveCloseReasons(x){",
 		"function effectiveTokensCell(x){",
 		"function effectiveConfigRows(list){",
@@ -526,7 +529,10 @@ var FIXTURE={
     runs:12,verified_pr_runs:10,verified_pr_run_rate:10/12,
     failure_rate:0,task_failed_runs:1,unspecified_failed_runs:30,environment_failed_runs:2,
     setup_failed_runs:32,setup_reliability:12/44,
-    nothing_to_ship_runs:2,nothing_to_ship_rate:2/12,most_reworked:[]}],
+    nothing_to_ship_runs:2,nothing_to_ship_rate:2/12,most_reworked:[],
+    usage_known_runs:10,median_tokens_per_run:{executor:900000,prewalk:100000,advisor:50000,total:1050000},
+    token_usage:{executor:900000,prewalk:100000,advisor:50000},tokens_per_merged_pr:175000,
+    cost_per_merged_pr_usd:{executor:2.25,prewalk:0.25,advisor:0.13,total:2.63}}],
   insufficient:[],
   configurations:{ranked:[{configuration:'claude | executor: claude-sonnet-5.5',legacy:false,mode:'solo',runtime:'hosted',
     merged_prs:6,prs:6,first_pass_merge_rate:1,runs:12,verified_pr_run_rate:10/12,failure_rate:0,
@@ -564,6 +570,15 @@ console.log(JSON.stringify({html:html,cov:cov,count:count}));
 		"27% (32 setup)</td>", // setup_reliability 12/44 with the failed count beside it
 		">30</td>",            // unspecified_failed_runs
 		"Scoring starts 2026-10-21: 37 older run(s) are excluded",
+		// Token and cost columns (#22331 family): the model row renders the
+		// fixture's role-split values, the configuration row (no usage in
+		// the fixture) renders the unknown dash.
+		"Tokens/run",
+		"Tokens / merged PR",
+		"Cost/PR",
+		">1.1M<div class=\"effective-sub\">e 900.0k",
+		"175,000<div class=\"effective-sub\">exec 900,000",
+		"$2.63<div class=\"effective-sub\">e $2.25",
 	} {
 		if !strings.Contains(got.HTML, want) && !strings.Contains(got.Cov, want) {
 			t.Fatalf("rendered card missing %q: html=%s cov=%s", want, got.HTML, got.Cov)
