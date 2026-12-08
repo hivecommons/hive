@@ -1605,6 +1605,10 @@ knowledge:
       - pattern
       - decision
     merge_strategy: precedence               # personal > project > org > community
+    # MMR diversification weight (0 < λ <= 1; 0 means the default 0.7).
+    # 1 ranks by relevance alone; lower values prefer a different source over
+    # a restatement. Near-duplicates always collapse before selection.
+    mmr_lambda: 0.7
 
 # Write-back containment — what the platform may say on GitHub unasked.
 # Applies to comments/labels/reviews on PRs and issues hive did not open and

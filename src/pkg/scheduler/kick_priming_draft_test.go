@@ -19,22 +19,25 @@ import (
 // stays the default for every other agent.
 func TestPrimeKnowledge_DraftsReachTheirAuthor(t *testing.T) {
 	dir := t.TempDir()
-	write := func(name, title, state, author string) {
+	// Distinct bodies: a shared boilerplate body would make these facts
+	// near-duplicates and the primer now collapses those before the cap
+	// (#22340). This test is about which drafts reach which agent.
+	write := func(name, title, state, author, body string) {
 		t.Helper()
 		content := "---\ntitle: " + title + "\ntype: gotcha\nlayer: project\nstate: " + state + "\n"
 		if author != "" {
 			content += "author: " + author + "\n"
 		}
-		content += "---\nRelevant to the webhook retry path.\n"
+		content += "---\n" + body + "\n"
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("approved.md", "Webhook retry approved fact", "approved", "")
-	write("dev-draft.md", "Webhook retry developer draft", "draft", "developer")
-	write("owner-draft.md", "Webhook retry owner draft", "draft", "alice")
-	write("other-draft.md", "Webhook retry scanner draft", "draft", "scanner")
-	write("anon-draft.md", "Webhook retry anonymous draft", "draft", "")
+	write("approved.md", "Webhook retry approved fact", "approved", "", "Drain the webhook retry queue before restarting the worker.")
+	write("dev-draft.md", "Webhook retry developer draft", "draft", "developer", "Report the webhook retry backoff in the developer dashboard.")
+	write("owner-draft.md", "Webhook retry owner draft", "draft", "alice", "Owner notes the webhook retry budget is shared across tenants.")
+	write("other-draft.md", "Webhook retry scanner draft", "draft", "scanner", "Scanner flags the webhook retry starvation risk nightly.")
+	write("anon-draft.md", "Webhook retry anonymous draft", "draft", "", "Anonymous tips about the webhook retry jitter are recorded.")
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	store, err := knowledge.NewFileStore(dir, "vault", logger)
