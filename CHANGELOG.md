@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.108.0)
+
+### Added
+
+- Hosted `pi` agents on a `kiro-api-key/*` model now get `KIRO_API_KEY` from a mounted secret file, so the `pi` wrapper script is no longer needed. The default file is `/secrets/kiro_api_key`, and `HIVE_KIRO_API_KEY_FILE` can point to another file under `/secrets` or `/data/secrets`. Hive reads the file at launch only for those agents. The key goes to that agent's tmux session as a secret, so it never appears in argv, logs, `hive.yaml`, the container-wide environment, or any other agent. If the file is missing or empty, the agent does not launch, and its pane names the path to fix ([#22037](https://github.com/hivecommons/hive/issues/22037)).
+- Correlated issues now hold for their work bundle before any individual implementation starts: a `hive-open-issue claim` on a child whose same-file bundle is formable lands on the family root and returns the bundle (`redirected_from`, `bundle_children`, `bundle_note`), while a claim whose root or siblings are already claimed or parked proceeds on the single issue; correlated children of a root another holder has claimed, or that has an open bundle PR, are held for that bundle - refused at claim time, withheld from every other lane's kick and from the contributor relay - and work packages are listed ahead of single issues, behind only human-filed priority-labelled issues ([#22416](https://github.com/hivecommons/hive/issues/22416)).
+- `just contribute-hive claude` now re-stages the host's Claude login into the running contributor container when the host holds a newer access token, still without the refresh token, so a task that runs past the staged token's expiry continues without a login wall. Each re-stage is logged without token material, and the launcher warns ahead of expiry when the host has not refreshed its login. `HIVE_CLAUDE_RESTAGE_SECONDS` sets the check interval (default 60, `0` turns it off) (#22412)
+
+### Fixed
+
+- `hive-open-issue`: an explicitly set `project.agent_issue_decision_policy: resolve` now lifts a needs-decision park that came only from the "What I need from you" wording (no `--needs-decision`, no risk category); explicit `--needs-decision`, `escalate` and an unset policy park as before ([#22304](https://github.com/hivecommons/hive/issues/22304)).
+- Opt-in sparse checkout (`sparse_checkout_ignore_paths`) now leaves out the same paths every other lane treats as out of scope — the operator's `ignore_paths` plus the repo's committed `.hiveignore` — so a repo with only a `.hiveignore` is no longer checked out in full, and review kicks always get the full tree so a PR's changed files under ignored paths are on disk for the reviewer (#22388).
+- `/hive decision approve` on a hive PR whose head the review swarm rejected (or asked changes of) is still recorded, but the reply now says that verdict keeps the PR in fixing and how to move it, instead of promising the merge path while the PR sits at 070 (#22430).
+
 ## 2026-12-08 (v6.107.0)
 
 ### Added
