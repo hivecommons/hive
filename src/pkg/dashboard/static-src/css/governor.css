@@ -68,6 +68,7 @@
     .gov-pr-model-seg.closed { background:var(--yellow); }
     .gov-pr-model-metrics { display:grid; grid-template-columns:repeat(6, minmax(42px, 1fr)); gap:5px; }
     .gov-pr-model-metric { color:var(--text); font-variant-numeric:tabular-nums; text-align:right; }
+    .gov-pr-model-ci { display:block; color:var(--muted); font-size:var(--fs-2xs); white-space:nowrap; }
     /* Column labels live once in the sticky header row; per-cell data-label is
        surfaced only at the narrow breakpoint where the header is hidden. */
     .gov-pr-model-head { position:sticky; top:0; z-index:1; margin:0 0 var(--sp-1); padding-block:var(--sp-1); background:var(--surface-3); border-bottom:1px solid var(--border); color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; font-weight:700; }
