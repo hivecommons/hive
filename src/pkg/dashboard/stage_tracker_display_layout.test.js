@@ -64,7 +64,8 @@ test('wiring: density and shift are honoured only with display=1; TV replaces th
   assert.ok(html.includes('window.HIVE_DISPLAY_SHIFT=window.HIVE_DISPLAY&&shift;'));
   assert.ok(html.includes("if(window.HIVE_DISPLAY_DENSITY==='tv') document.body.classList.add('display-density-tv');"));
   assert.ok(html.includes("if(window.HIVE_DISPLAY_SHIFT) document.body.classList.add('display-shift');"));
-  assert.ok(html.includes("const grouping = _stageTrackerGroup === 'repo' && !tv;"));
+  assert.ok(html.includes("const byPerson = _stageTrackerGroup === 'contributor' && typeof stageTrackerPersonGroups === 'function';"), 'contributor grouping only when tracker-people.js is loaded');
+  assert.ok(html.includes("const grouping = (_stageTrackerGroup === 'repo' || byPerson) && !tv;"));
   assert.ok(html.includes('? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap())'));
   assert.ok(html.includes('if (foot) setIfChanged(foot, tv ? stageTrackerDisplayMoreHtml(page.more) : '));
   assert.ok(html.includes("if (typeof stageTrackerDisplayEffect === 'function') effect = stageTrackerDisplayEffect(effect);"));
