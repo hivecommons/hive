@@ -1,0 +1,288 @@
+name: Hive Workflow Applier
+
+# Validates a maintainer-approved diff bound for .github/workflows/ and hands
+# it to a maintainer, who pushes it (Option C, hivecommons/hive#22015).
+# Triggered only by the hive after `/hive approve` (hivecommons/hive#22004).
+#
+# This workflow never pushes and never opens a PR. Its ephemeral GITHUB_TOKEN
+# cannot be granted the Workflows permission that GitHub requires of any
+# identity pushing under .github/workflows/, and the hive App does not hold
+# that permission either (owner decision, 2026-12-08). The applier is the
+# validation layer:
+#
+#   1. payload validation, and the diff sha256 verified against the payload;
+#   2. the #22272 attested-approval verification: the diff must hash to the
+#      last fenced diff block at the source comment, and the named approver
+#      (a maintainer or admin here) must have approved on the source issue
+#      after the diff was posted;
+#   3. the scope guard: only .github/workflows/, refusing .github/actions/**
+#      and action.yml/action.yaml anywhere in the tree, binary patches, and
+#      symlink or submodule modes;
+#   4. a git apply --check dry run against the current default branch.
+#
+# Hand-off on success: the run conclusion is the validation verdict, the
+# validated diff is uploaded as the run's `validated-diff` artifact, and the
+# job summary records the verdict, the audit lines and the maintainer push
+# steps. A maintainer downloads the artifact and pushes the diff with
+# credentials that hold the Workflows permission. When the source issue
+# lives in this repository, a ready-for-maintainer-push comment is posted on
+# it; the run token can comment only on its own repo, so for a cross-repo
+# source the summary and the artifact are the record (the hive's dispatch
+# reply on the source issue links to this workflow's runs). On validation
+# failure the run fails loudly with the reason; nothing is handed off.
+
+on:
+  repository_dispatch:
+    types: [hive.workflow-apply.v1]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: hive-workflow-applier-${{ github.event.client_payload.issue }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate approved workflow diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APPLY_ISSUE: ${{ github.event.client_payload.issue }}
+      APPLY_ISSUE_REPO: ${{ github.event.client_payload.issue_repo }}
+      APPLY_COMMENT_URL: ${{ github.event.client_payload.comment_url }}
+      APPLY_APPROVER: ${{ github.event.client_payload.approver }}
+      APPLY_DIFF: ${{ github.event.client_payload.diff }}
+      APPLY_DIFF_SHA256: ${{ github.event.client_payload.diff_sha256 }}
+      APPLY_SENDER: ${{ github.event.sender.login }}
+      APPLY_BASE: ${{ github.event.repository.default_branch }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Validate and record the request
+        run: |
+          set -euo pipefail
+          [[ "$APPLY_ISSUE" =~ ^[0-9]+$ ]] || { echo "::error::issue must be a number"; exit 1; }
+          [[ "$APPLY_ISSUE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "::error::issue_repo invalid"; exit 1; }
+          [[ "$APPLY_APPROVER" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::approver invalid"; exit 1; }
+          [[ "$APPLY_DIFF_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::diff_sha256 invalid"; exit 1; }
+          [ -n "$APPLY_DIFF" ] || { echo "::error::empty diff"; exit 1; }
+          echo "Approved by: $APPLY_APPROVER"
+          echo "Source issue: $APPLY_ISSUE_REPO#$APPLY_ISSUE"
+          echo "Source comment: $APPLY_COMMENT_URL"
+          echo "Dispatched by: $APPLY_SENDER"
+          echo "Diff sha256: $APPLY_DIFF_SHA256"
+
+      # The payload is only the caller's claim. Check it against GitHub before
+      # anything is validated further (hivecommons/hive#22272): comment_url is
+      # where the hive found the diff, so its last fenced diff block must hash
+      # to diff_sha256, and the issue must carry an approval command by the
+      # named approver, a person with maintain or admin here, posted after the
+      # diff. A dashboard approval leaves no such comment and is refused.
+      - name: Verify the approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$APPLY_ISSUE_REPO" =~ ^hivecommons/[A-Za-z0-9_.-]+$ ]] || { echo "::error::issue_repo must be in the hivecommons org"; exit 1; }
+          re="^https://github\.com/${APPLY_ISSUE_REPO//./\\.}/(issues|pull)/${APPLY_ISSUE}(#issuecomment-([0-9]+))?$"
+          [[ "$APPLY_COMMENT_URL" =~ $re ]] || { echo "::error::comment_url must be ${APPLY_ISSUE_REPO}#${APPLY_ISSUE} or a comment on it"; exit 1; }
+          cid="${BASH_REMATCH[3]}"
+          v="$RUNNER_TEMP/verify"; mkdir -p "$v"
+          if [ -n "$cid" ]; then
+            gh api "repos/${APPLY_ISSUE_REPO}/issues/comments/${cid}" > "$v/source.json"
+          else
+            gh api "repos/${APPLY_ISSUE_REPO}/issues/${APPLY_ISSUE}" > "$v/source.json"
+          fi
+          gh api --paginate --slurp "repos/${APPLY_ISSUE_REPO}/issues/${APPLY_ISSUE}/comments?per_page=100" > "$v/comments.json"
+          python3 -I - "$v/source.json" "$v/comments.json" > "$v/approval.txt" <<'PY'
+          import hashlib, json, os, re, sys
+          src = json.load(open(sys.argv[1]))
+          comments = [c for page in json.load(open(sys.argv[2])) for c in page]
+          if src.get("html_url") != os.environ["APPLY_COMMENT_URL"]:
+              sys.exit("::error::comment_url is not a comment on the source issue")
+          # Same normalisation and block choice as the hive sender
+          # (lastWorkflowDiffBlock in src/pkg/github/workflow_apply_dispatch.go).
+          lines = (src.get("body") or "").replace("\r\n", "\n").split("\n")
+          last, i = "", 0
+          while i < len(lines):
+              m = re.match(r"^(`{3,}|~{3,})(.*)$", lines[i].strip())
+              if not m or m.group(2).strip().lower() != "diff":
+                  i += 1
+                  continue
+              fence, block, closed = m.group(1), [], False
+              for j in range(i + 1, len(lines)):
+                  t = lines[j].strip()
+                  if t.startswith(fence) and t.strip(fence[0]) == "":
+                      closed, i = True, j
+                      break
+                  block.append(lines[j])
+              if not closed:
+                  break
+              d = "\n".join(block).replace("\r\n", "\n").rstrip("\n")
+              if d:
+                  last = d + "\n"
+              i += 1
+          if hashlib.sha256(last.encode()).hexdigest() != os.environ["APPLY_DIFF_SHA256"]:
+              sys.exit("::error::diff_sha256 does not match the last diff block in comment_url")
+          # First non-empty line only, never quoted, as the hive parses it.
+          cmd = re.compile(r"^/hive\s+(approve(\s|$)|decision\s+(approve|approved|lgtm)\b|decision\s+yes\s*$)", re.I)
+          who = os.environ["APPLY_APPROVER"].lower()
+          for c in comments:
+              user = c.get("user") or {}
+              if (user.get("login") or "").lower() != who or user.get("type") != "User":
+                  continue
+              if c["created_at"] < src["created_at"]:
+                  continue
+              first = next((l.strip() for l in (c.get("body") or "").splitlines() if l.strip()), "")
+              if cmd.match(first):
+                  print(c["html_url"])
+                  sys.exit(0)
+          sys.exit("::error::no /hive approve by %s on the issue after the diff was posted" % os.environ["APPLY_APPROVER"])
+          PY
+          perm=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${APPLY_APPROVER}/permission" --jq '.permission')
+          case "$perm" in
+            admin|maintain) ;;
+            *) echo "::error::${APPLY_APPROVER} has '${perm}' on ${GITHUB_REPOSITORY}; approval needs maintain or admin"; exit 1 ;;
+          esac
+          echo "Verified approval: $(cat "$v/approval.txt")"
+
+      # Validation only: nothing is pushed from this run, so the checkout
+      # keeps no credentials either.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pinned v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Write diff and verify digest
+        run: |
+          set -euo pipefail
+          # Normalise: strip trailing newlines, then end with exactly one.
+          diff_text=$(printf '%s' "$APPLY_DIFF")
+          printf '%s\n' "$diff_text" > "$RUNNER_TEMP/change.diff"
+          got=$(sha256sum "$RUNNER_TEMP/change.diff" | cut -d' ' -f1)
+          if [ "$got" != "$APPLY_DIFF_SHA256" ]; then
+            echo "::error::diff sha256 mismatch (got $got)"; exit 1
+          fi
+          echo "----- diff -----"
+          cat "$RUNNER_TEMP/change.diff"
+
+      - name: Scope guard (only .github/workflows/)
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/change.diff"
+          if grep -qE '^(GIT binary patch|Binary files )' "$d"; then
+            echo "::error::binary patches are refused"; exit 1
+          fi
+          if grep -qE '^(new file mode|new mode|old mode|deleted file mode) (120000|160000)' "$d"; then
+            echo "::error::symlink or submodule changes are refused"; exit 1
+          fi
+          {
+            sed -nE 's#^diff --git a/(.*) b/(.*)$#\1\n\2#p' "$d"
+            sed -nE 's#^(---|\+\+\+) (a/|b/)?([^\t]*).*$#\3#p' "$d" | grep -vx '/dev/null' || true
+            sed -nE 's#^(rename|copy) (from|to) (.*)$#\3#p' "$d"
+          } | sort -u > "$RUNNER_TEMP/paths.txt"
+          [ -s "$RUNNER_TEMP/paths.txt" ] || { echo "::error::no paths found in diff"; exit 1; }
+          echo "Paths touched:"; cat "$RUNNER_TEMP/paths.txt"
+          bad=0
+          while IFS= read -r p; do
+            case "$p" in
+              *..*) echo "::error::refused path (dot-dot): $p"; bad=1 ;;
+              .github/workflows/*) ;;
+              .github/actions/*) echo "::error::refused path (composite action): $p"; bad=1 ;;
+              action.yml|action.yaml) echo "::error::refused path (action definition): $p"; bad=1 ;;
+              */action.yml|*/action.yaml) echo "::error::refused path (action definition): $p"; bad=1 ;;
+              *) echo "::error::refused path outside .github/workflows/: $p"; bad=1 ;;
+            esac
+          done < "$RUNNER_TEMP/paths.txt"
+          [ "$bad" -eq 0 ] || exit 1
+          # Cross-check with git's own view of the touched paths.
+          git apply --numstat "$d" | cut -f3- | while IFS= read -r p; do
+            case "$p" in
+              .github/workflows/*) ;;
+              *) echo "::error::git reports a path outside scope: $p"; exit 1 ;;
+            esac
+          done
+
+      # Check only: the applier validates, a maintainer pushes, so nothing is
+      # applied to the tree even on success.
+      - name: Dry-run the diff
+        run: |
+          set -euo pipefail
+          git apply --check "$RUNNER_TEMP/change.diff"
+          echo "Diff applies cleanly to $APPLY_BASE at $(git rev-parse HEAD)."
+
+      # The run summary is the validation verdict record and the maintainer's
+      # hand-off: what was validated, and how to push it.
+      - name: Record the validation verdict
+        run: |
+          set -euo pipefail
+          base_sha=$(git rev-parse HEAD)
+          {
+            echo '## Workflow diff validated, ready for maintainer push'
+            echo
+            echo 'Option C (hivecommons/hive#22015): the applier validates and never pushes.'
+            echo 'This green run is the validation verdict. A maintainer pushes the validated'
+            echo 'diff with credentials that hold the Workflows permission.'
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| Approved by | ${APPLY_APPROVER} |"
+            echo "| Source | ${APPLY_ISSUE_REPO}#${APPLY_ISSUE} |"
+            echo "| Diff posted at | ${APPLY_COMMENT_URL} |"
+            echo "| Diff sha256 | ${APPLY_DIFF_SHA256} |"
+            echo "| Dispatched by | ${APPLY_SENDER} |"
+            echo "| Validated against | ${APPLY_BASE} @ ${base_sha} |"
+            echo
+            echo 'Paths touched:'
+            sed 's/^/- /' "$RUNNER_TEMP/paths.txt"
+            echo
+            echo "The validated diff is attached to this run as the \`validated-diff\` artifact"
+            echo '(change.diff). Maintainer push:'
+            echo
+            echo '```bash'
+            echo "gh run download ${GITHUB_RUN_ID} -R ${GITHUB_REPOSITORY} -n validated-diff -D /tmp/hive-validated"
+            echo "git switch -c hive/workflow-apply/issue-${APPLY_ISSUE}"
+            echo 'git apply /tmp/hive-validated/change.diff'
+            echo 'git add -A .github/workflows'
+            echo 'git commit -s  # keep the audit lines below in the message'
+            echo 'git push -u origin HEAD'
+            echo '```'
+            echo
+            echo 'Audit lines for the commit message:'
+            echo
+            echo '```'
+            echo "Approved-by: ${APPLY_APPROVER}"
+            echo "Source-comment: ${APPLY_COMMENT_URL}"
+            echo "Diff-sha256: ${APPLY_DIFF_SHA256}"
+            echo "Applier-run: ${RUN_URL}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the validated diff
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validated-diff
+          path: ${{ runner.temp }}/change.diff
+          if-no-files-found: error
+
+      # The run token can comment only on issues of its own repository, so
+      # the comment lands only when the source issue lives here; otherwise
+      # the summary and artifact above are the hand-off record.
+      - name: Hand off on the source issue (same repo only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$APPLY_ISSUE_REPO" != "$GITHUB_REPOSITORY" ]; then
+            echo "Source issue lives in ${APPLY_ISSUE_REPO}; this run's token can comment"
+            echo "only on ${GITHUB_REPOSITORY}, so the run summary and the validated-diff"
+            echo "artifact are the hand-off record."
+            exit 0
+          fi
+          gh issue comment "$APPLY_ISSUE" --body "$(cat <<EOF
+          Workflow diff validated by the applier and ready for maintainer push (Option C, hivecommons/hive#22015). Approved by @${APPLY_APPROVER}; diff sha256 \`${APPLY_DIFF_SHA256}\`; run: ${RUN_URL}.
+
+          The validated diff is the run's \`validated-diff\` artifact, and the run summary carries the maintainer push steps. The applier validates and never pushes: a maintainer downloads the artifact and pushes the diff.
+          EOF
+          )"
