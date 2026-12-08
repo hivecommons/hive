@@ -135,6 +135,8 @@ type AskConfig struct {
 	// Relay is read by the hub only, from env (HIVE_ASK_RELAY_*); the hub has
 	// no hive.yaml, so it is not a hive.yaml key.
 	Relay AskRelayConfig `yaml:"-" json:"-"`
+	// Discord is the Discord front-end (#22099), off by default.
+	Discord AskDiscordConfig `yaml:"discord,omitempty" json:"discord,omitempty"`
 }
 
 // AskKapaConfig is ask.kapa.

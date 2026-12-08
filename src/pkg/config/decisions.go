@@ -50,6 +50,59 @@ type DelegateDecisionConfig struct {
 	// reason and the concrete options, and a follow-up comment says so on
 	// the PR (hivecommons/hive#14822). A Go duration string; default 30m.
 	EffectTimeout string `yaml:"effect_timeout,omitempty" json:"effect_timeout,omitempty"`
+	// RequiresHumanDefaultApprove (`decisions.delegate.requires_human_default_approve`)
+	// extends the delegate's default-approve to a PR the review swarm parked
+	// on `requires_human` with nothing left to answer: zero findings and no
+	// open question on the current head, a role/trusted author, green
+	// checks, DCO passing, no sentinel alert, no provenance or licence call,
+	// and a soak with no new findings (hivecommons/hive#22003). A pointer
+	// so an unset block leaves the serialised config unchanged. Default OFF:
+	// it loosens a human gate, so an operator opts in.
+	RequiresHumanDefaultApprove *RequiresHumanDefaultApproveConfig `yaml:"requires_human_default_approve,omitempty" json:"requires_human_default_approve,omitempty"`
+}
+
+// RequiresHumanDefaultApproveConfig is
+// `decisions.delegate.requires_human_default_approve:`.
+type RequiresHumanDefaultApproveConfig struct {
+	// Enabled turns the rule on. nil = false.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// Soak is how long the head's requires_human verdict must stand with
+	// no new findings before the delegate approves it. A Go duration
+	// string; default 1h.
+	Soak string `yaml:"soak,omitempty" json:"soak,omitempty"`
+	// SensitiveSoak is the soak for a head that changes a sensitive path
+	// (sentinel / security sensitive paths). A Go duration string; default
+	// 4h, and never shorter than Soak.
+	SensitiveSoak string `yaml:"sensitive_soak,omitempty" json:"sensitive_soak,omitempty"`
+}
+
+// Defaults for RequiresHumanDefaultApproveConfig.
+const (
+	DefaultRequiresHumanDefaultApproveSoak          = time.Hour
+	DefaultRequiresHumanDefaultApproveSensitiveSoak = 4 * time.Hour
+)
+
+// RequiresHumanDefaultApproveEnabled reports whether the rule is on
+// (default off). The hive-wide / per-repo delegate switch still gates it.
+func (c DelegateDecisionConfig) RequiresHumanDefaultApproveEnabled() bool {
+	r := c.RequiresHumanDefaultApprove
+	return r != nil && r.Enabled != nil && *r.Enabled
+}
+
+// RequiresHumanDefaultApproveSoaks returns the normal and sensitive-path
+// soaks, falling back to the defaults when unset or unparsable. The
+// sensitive soak is never shorter than the normal one.
+func (c DelegateDecisionConfig) RequiresHumanDefaultApproveSoaks() (normal, sensitive time.Duration) {
+	var r RequiresHumanDefaultApproveConfig
+	if c.RequiresHumanDefaultApprove != nil {
+		r = *c.RequiresHumanDefaultApprove
+	}
+	normal = parseDurationOr(r.Soak, DefaultRequiresHumanDefaultApproveSoak)
+	sensitive = parseDurationOr(r.SensitiveSoak, DefaultRequiresHumanDefaultApproveSensitiveSoak)
+	if sensitive < normal {
+		sensitive = normal
+	}
+	return normal, sensitive
 }
 
 // DefaultDelegateDecisionEffectTimeout is the effect_timeout default.

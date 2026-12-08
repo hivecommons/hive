@@ -13,6 +13,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -70,6 +71,13 @@ type SupersessionSweepOptions struct {
 	// closed as superseded instead of waiting on the fix lane for a rebase
 	// that no longer serves anything (hivecommons/hive#14965). nil means on.
 	AutoCloseSuperseded func() bool
+	// HumanChangeRequests, when set, lets a trusted merger's recorded
+	// `/hive decision approve` for a contributor PR's current head count as
+	// SupersessionKeepOpenLabel would: the park clears and the sweep will
+	// not re-escalate or auto-close it. Without this the approval reply
+	// promises the merge path but the supersession park never lifts
+	// (hivecommons/hive#22165). nil disables the check.
+	HumanChangeRequests review.HumanChangeRequestStore
 }
 
 // autoCloseSupersededOn resolves AutoCloseSuperseded (nil → on).
@@ -326,7 +334,7 @@ func (c *Client) trySweepSupersededPR(ctx context.Context, prRepo, prOwner, prRe
 		detected.Action = SupersessionActionDetectedContributor
 		opts.Audit(detected)
 	}
-	if supersessionHasLabel(pr, SupersessionKeepOpenLabel) {
+	if supersessionHasLabel(pr, SupersessionKeepOpenLabel) || supersessionApprovedForHead(opts.HumanChangeRequests, prRepo, pr) {
 		if opts.Audit != nil {
 			event.Action = SupersessionActionKeptOpen
 			opts.Audit(event)
@@ -675,6 +683,23 @@ func (c *Client) prFileSet(ctx context.Context, owner, repo string, number int) 
 	return out, nil
 }
 
+// supersessionApprovedForHead reports whether store carries a recorded
+// `/hive decision approve` for pr's current head: the maintainer's answer to
+// "is this still wanted" (hivecommons/hive#22165). A stale approval recorded
+// against an earlier head does not count — the sweep must re-ask once the
+// head moves. A nil store (not wired, or no approval on file) is "no".
+func supersessionApprovedForHead(store review.HumanChangeRequestStore, prRepo string, pr *gh.PullRequest) bool {
+	if store == nil || pr == nil || pr.GetHead() == nil {
+		return false
+	}
+	head := strings.TrimSpace(pr.GetHead().GetSHA())
+	if head == "" {
+		return false
+	}
+	req, ok := store.For(prRepo, pr.GetNumber(), head)
+	return ok && req.IsApproval()
+}
+
 // supersessionDecisionNotice leads a contributor PR's notice with the one call
 // the repo operator has to make, not a request for code review
 // (hivecommons/hive#13116). operator is the repository owner, who can merge or
@@ -688,7 +713,7 @@ func supersessionDecisionNotice(operator string, closer supersessionCloser, note
 	switch note {
 	case supersessionReasonKeptOpen:
 		// The decision is already recorded on the PR; do not reopen it.
-		return fmt.Sprintf("An operator chose to keep this PR open (label `%s`), so the sweep will not close it even though #%d already merged and closed the claimed issue. Remove the label to let the sweep decide again.", SupersessionKeepOpenLabel, closer.Number)
+		return fmt.Sprintf("An operator chose to keep this PR open (label `%s`, or `/hive decision approve`), so the sweep will not close it even though #%d already merged and closed the claimed issue. Remove the label, or reply `/hive decision close superseded by #%d`, to let the sweep decide again.", SupersessionKeepOpenLabel, closer.Number, closer.Number)
 	case supersessionReasonExtraFiles:
 		return fmt.Sprintf("**Decision needed (%s):** #%d already merged and closed the claimed issue, but %s. Recommended: **keep open** until the extra changes are reviewed, or close as superseded if they are not wanted. Another option: merge anyway.", addressee, closer.Number, note)
 	}

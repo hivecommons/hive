@@ -8646,6 +8646,81 @@
       }
     }
 
+    /* Touch devices: ensure all popup/modal close controls meet the 44×44 CSS px
+       minimum touch target (WCAG 2.5.5 / Apple HIG). The visual glyph stays
+       small; the tappable area is enlarged via a pseudo-element for absolutely
+       positioned close buttons, and via min-size for flex-contained ones.
+       This applies only on coarse-pointer (touch) devices so desktop is unchanged. */
+    @media (pointer: coarse) {
+      /* .config-close — dialog header ✕ in config, ACMM, welcome, overview, stage tracker */
+      .config-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+
+      /* .hive-chat-close — chat panel ✕ */
+      .hive-chat-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+
+      /* .modal-sheet-close — mobile sheet dialog ✕ (added by hiveModalSheetDecorate).
+         Already sized to --modal-sheet-close-size (44px) but ensure hit area. */
+      .modal-sheet-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+      }
+
+      /* .toast-close — error toast dismiss ✕ (added by makeToastSticky).
+         Absolutely positioned; expand hit area with ::before without moving glyph. */
+      .toast-close {
+        position: relative;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .toast-close::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--sp-2));
+        border-radius: var(--radius);
+      }
+
+      /* .merge-banner-close — merge notification banner dismiss ✕ (added by tracker-merged.js).
+         Absolutely positioned in the banner grid; expand hit area with ::before. */
+      .merge-banner-close {
+        position: relative;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+      }
+      .merge-banner-close::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--sp-2));
+        border-radius: var(--r);
+      }
+    }
+
     /* ══ Input system (Phase 2) ══
        One recipe for text inputs/selects/textareas (derived from the old
        .config-field input): --bg-soft field on --line border (the token
@@ -9358,7 +9433,9 @@ body.reader-mode #hive-reader {
 }
 body.reader-mode .reader-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); padding: var(--sp-3) var(--sp-5); color: var(--reader-muted); font-size: var(--fs-touch); overflow-wrap: anywhere; }
 body.reader-mode .reader-status { flex: 1 1 auto; color: var(--reader-text); }
-body.reader-mode .reader-pause { font: inherit; color: var(--reader-text); background: var(--reader-surface); border: 1px solid var(--reader-muted); border-radius: var(--radius-sm); padding: var(--sp-2) var(--sp-6); cursor: pointer; }
+body.reader-mode .reader-pause,
+body.reader-mode .reader-close { font: inherit; color: var(--reader-text); background: var(--reader-surface); border: 1px solid var(--reader-muted); border-radius: var(--radius-sm); padding: var(--sp-2) var(--sp-6); cursor: pointer; }
+body.reader-mode .reader-close { margin-left: auto; }
 body.reader-mode .reader-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-0) var(--sp-5) var(--reader-tail); }
 body.reader-mode .reader-card { max-width: 80rem; margin: 0 auto 1.5rem; padding: var(--sp-3) var(--sp-5); background: var(--reader-surface); border-radius: var(--radius); }
 body.reader-mode .reader-meta { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; color: var(--reader-muted); font-size: var(--fs-touch); overflow-wrap: anywhere; }
@@ -9428,6 +9505,24 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     element('span', 'reader-source', 'Source: changes pushed by hive · public allowlisted repos', bar);
     var status = element('span', 'reader-status', 'Waiting for pushed changes…', bar);
     status.setAttribute('role', 'status');
+    // Close button: tries window.close(), falls back to navigating to the dashboard root
+    var closeBtn = element('button', 'reader-close', 'Close', bar);
+    closeBtn.setAttribute('type', 'button');
+    closeBtn.setAttribute('title', 'Close code activity and return to the dashboard');
+    closeBtn.setAttribute('aria-label', 'Close code activity');
+    closeBtn.addEventListener('click', function(){
+      try { window.close(); } catch {}
+      if (!window.closed) {
+        try {
+          var url = new URL(window.location.href);
+          url.searchParams.delete('kiosk');
+          url.searchParams.delete('view');
+          window.location.assign(url.toString());
+        } catch (e) {
+          window.location.href = '/';
+        }
+      }
+    });
     var button = element('button', 'reader-pause', 'Pause', bar);
     button.setAttribute('type', 'button');
     button.setAttribute('aria-pressed', 'false');
@@ -11458,10 +11553,14 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     }
     function dashboardWakeRender() {
       if (document.hidden || _dashboardRenderScheduled || !_dashboardRenderJobs.size) return;
+      // Defer renders while the feedback modal is open to prevent the
+      // description field from losing focus during background refreshes.
+      if (window._feedbackModalOpen) return;
       _dashboardRenderScheduled = true;
       dashboardIdle(function() {
         _dashboardRenderScheduled = false;
         if (document.hidden) return;
+        if (window._feedbackModalOpen) return;
         const job = dashboardNextWork(_dashboardRenderJobs);
         if (!job) return;
         _dashboardRenderJobs.delete(job.key);
@@ -11572,6 +11671,28 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       const d = { request_type: feedbackVal('feedback-type'), target_repo: feedbackVal('feedback-target'), title: feedbackVal('feedback-title'), description: feedbackVal('feedback-description'), include_diagnostics: document.getElementById('feedback-include-diagnostics')?.checked !== false, include_project_repos: document.getElementById('feedback-include-projects')?.checked === true };
       try { localStorage.setItem(FEEDBACK_DRAFT_KEY, JSON.stringify(d)); } catch {}
     }
+    function clearFeedbackForm() {
+      const overlay = document.getElementById('feedback-overlay'); if (!overlay) return;
+      const titleEl = document.getElementById('feedback-title');
+      const descEl = document.getElementById('feedback-description');
+      const typeRadios = overlay.querySelectorAll('input[name="feedback-kind"]');
+      const targetEl = document.getElementById('feedback-target');
+      const includeDiagEl = document.getElementById('feedback-include-diagnostics');
+      const includeProjEl = document.getElementById('feedback-include-projects');
+      if (titleEl) titleEl.value = '';
+      if (descEl) descEl.value = '';
+      typeRadios.forEach(function(r) { r.checked = r.value === 'bug'; });
+      if (targetEl) targetEl.value = 'hive';
+      if (includeDiagEl) includeDiagEl.checked = true;
+      if (includeProjEl) includeProjEl.checked = false;
+      window._feedbackScreenshots = [];
+      renderFeedbackThumbs();
+      updateFeedbackPreview();
+      const hiddenType = document.getElementById('feedback-type');
+      if (hiddenType) hiddenType.value = 'bug';
+      document.getElementById('feedback-description').placeholder = feedbackPlaceholder('bug');
+      renderFeedbackDiagnosticsDisclosure();
+    }
     function feedbackVal(id) { const el = document.getElementById(id); return el ? el.value : ''; }
     function feedbackMention(login) { login = feedbackGitHubLogin(login); return login ? '@' + login : ''; }
     function feedbackHubLabel(status) { return status && status.hub_linked ? ('hub-linked: ' + (status.hub_name || 'hub')) : 'hub-less'; }
@@ -11661,6 +11782,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       document.body.appendChild(overlay);
       overlay.addEventListener('click', function(e) { if (e.target === overlay) closeFeedbackModal(); });
       document.body.classList.add('modal-open'); document.documentElement.classList.add('modal-open');
+      window._feedbackModalOpen = true;
       const type = (tab === 'feature' || draft.request_type === 'feature') ? 'feature' : 'bug';
       overlay.querySelector('input[name="feedback-kind"][value="' + type + '"]').checked = true;
       document.getElementById('feedback-type')?.remove();
@@ -11696,7 +11818,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       ['feedback-submit-tab','feedback-reports-tab'].forEach(function(id) { const el = document.getElementById(id); if (!el) return; const active = (id === 'feedback-submit-tab') === (tab === 'submit'); el.classList.toggle('active', active); el.setAttribute('aria-selected', active ? 'true' : 'false'); });
       if (tab === 'reports') await loadFeedbackReports(true);
     }
-    function closeFeedbackModal() { const el = document.getElementById('feedback-overlay'); if (el) el.remove(); }
+    function closeFeedbackModal() { const el = document.getElementById('feedback-overlay'); if (el) el.remove(); document.body.classList.remove('modal-open'); document.documentElement.classList.remove('modal-open'); window._feedbackModalOpen = false; }
 
     // ---- iPhone widget (Scriptable) hand-off -------------------------------
     // Opens Scriptable in context: first `scriptable:///add` imports the widget
@@ -11920,6 +12042,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
         if (!r.ok) throw new Error('HTTP ' + r.status + (r.statusText ? ' ' + r.statusText : '') + ' from /api/feedback/report: ' + (data.error || String(raw).replace(/\s+/g, ' ').trim().slice(0, 200) || 'no error detail returned; check the hive server logs'));
         if (!data.prefill_url) throw new Error('the hive did not return a prefilled issue link');
         try { localStorage.removeItem(FEEDBACK_DRAFT_KEY); } catch {}
+        clearFeedbackForm();
         renderFeedbackPrefillResult(data);
         loadFeedbackReports(false);
       } catch (e) { console.error('feedback submission failed', e); showToast('Feedback failed: ' + ((e && e.message) || String(e)) + (responded ? '' : ' (before the request completed; see the browser console)'), 'error'); }

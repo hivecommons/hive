@@ -54,14 +54,16 @@ func TestDirectGateIgnoresPreamble(t *testing.T) {
 			t.Errorf("%q: no direct answer", text)
 		}
 	}
-	// The gate is regexps over a short string, well inside its 50 ms budget:
-	// 200 checks stay far below one check's budget even on a slow CI runner.
-	start := time.Now()
-	for i := 0; i < 200; i++ {
+}
+
+// The gate's 50 ms budget is a property of its construction (Go's RE2
+// regexps run in time linear in the input, over a short utterance), not
+// something a wall-clock assertion can check: a loaded or -race CI runner
+// stalled the old "200 checks under 500 ms" assertion (#22209). The cost is
+// tracked here instead, where a regression shows in `go test -bench`.
+func BenchmarkDirectGate(b *testing.B) {
+	for i := 0; i < b.N; i++ {
 		DirectLocal("hey betty, quick question, what's 12 times 7 and the weather in Boston", directNow)
-	}
-	if d := time.Since(start); d > 500*time.Millisecond {
-		t.Fatalf("200 gate checks took %v, want well under one check's 50ms budget each", d)
 	}
 }
 

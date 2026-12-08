@@ -3088,7 +3088,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// after projectConfigForHiveID would re-send an api_url that has already
 	// landed. No-op (and silent) for every hive with no outstanding switch,
 	// which is all of them until an operator runs one.
-	s.adoptSpokeForge(payload.HiveID, payload.GitHubHost)
+	s.adoptSpokeForgeFromHeartbeat(&payload)
 
 	// Retroactively mint the vanity host for a hive CLAIMED BEFORE the vanity
 	// feature existed. VanityURL is otherwise written only at assign time, so

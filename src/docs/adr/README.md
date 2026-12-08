@@ -85,6 +85,7 @@ sequencing; ADR-0019/0025 give their current action/mode contract first.
 - [ADR-0025: One stage engine derives and writes every `stage/*` label](0025-central-stage-engine.md)
 - [ADR-0026: Sandbox runtime selection](0026-sandbox-runtime-selection.md) (Accepted — phase 1 implemented, runtime opt-in)
 - [ADR-0027: Hybrid wire and transcript cost accounting](0027-hybrid-wire-and-transcript-cost-accounting.md) — **Proposed**, design only; no phase is started.
+- [ADR-0028: Position on interoperable context](0028-interoperable-context-position.md) — **Proposed**, documentation and vocabulary only; no format ships until a normative external schema exists.
 
 ### v6-only ADRs (`0100`+)
 

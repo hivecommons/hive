@@ -787,6 +787,7 @@ func (b *boot) writebackGate() *writeback.Gate {
 		deps := b.cfg.WritebackGateDeps()
 		deps.Logger = b.logger
 		b.writeback = writeback.New(b.cfg.WritebackPolicy(), deps, writebackStatePath())
+		bindForgeStageGate(b.cfg, b.writeback)
 		for _, repo := range b.cfg.Project.Repos {
 			b.writeback.ObserveRepo(repo)
 		}

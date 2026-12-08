@@ -1,0 +1,28 @@
+name: Python cache guard
+
+on:
+  pull_request:
+    paths:
+      - '**/*.pyc'
+      - '**/__pycache__/**'
+      - '.github/workflows/python-cache-guard.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  tracked-python-cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reject tracked Python cache files
+        run: |
+          tracked=$(git ls-files -- '*.pyc' ':(glob)**/__pycache__/**')
+          if [ -n "$tracked" ]; then
+            echo 'Untrack these Python cache files with git rm --cached:'
+            printf '%s\n' "$tracked" | sed 's/^/  /'
+            exit 1
+          fi

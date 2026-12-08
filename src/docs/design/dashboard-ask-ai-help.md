@@ -632,6 +632,34 @@ button: Settings, Hub; secondary link: the hub registration docs) and a small
 "use your own key" link to Settings, Features for operators on direct mode.
 Serving registered self-hosted hives on the relay is separate work (#19177).
 
+## Discord front-end (#22099)
+
+The community Discord gets a second front-end on the same server-side path,
+not a new integration. `pkg/askdiscord` runs in the hive process and calls the
+dashboard's own asker (`dashboard.Server.AskAsker`), so direct mode, hub
+relay, limits, breaker, daily budget and the content-free audit line are the
+panel's. What differs, and why it stays isolated:
+
+- **Trigger and read surface.** The bot connects to the gateway with the
+  Guilds and Guild Messages intents only, neither privileged. Without Message
+  Content, Discord delivers message text only when the bot is mentioned, so
+  the hive never receives unaddressed chat. A mention in a watched channel (or
+  a thread under one) is the only trigger.
+- **Consent.** The pinned notice plus the explicit mention stand in for the
+  consent dialog. `askai.Request.TriggerConsent` carries that; it is
+  `json:"-"`, and `handleAsk` clears it, so no dashboard request can claim it.
+- **Identity.** The person key is a hash of `discord:<user id>`; no Discord id,
+  name or server reaches Kapa.ai or the hub. Follow-ups reuse the
+  conversation only for the person who asked.
+- **Secrets.** The bot token is a keystore-sealed file under an allowed secret
+  dir, read at connect time. It is separate from `notifications.discord`, the
+  operator bot, so a community bot never holds operator command access.
+- **Abuse.** Credential-shaped text is refused before the asker; a
+  per-channel hourly cap sits on top of the per-person limits; at most eight
+  questions are handled at once and more are dropped.
+- **Escalation.** No cited answer: a 🙋 reaction and, optionally, a message
+  link in a maintainers' channel; the question text is not copied.
+
 ## Open questions
 
 The recommended defaults are stated; the operator may overrule any.

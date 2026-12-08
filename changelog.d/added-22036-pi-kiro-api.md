@@ -1,1 +1,0 @@
-- Hosted pi agents now resolve `kiro-api-key/*` models out of the box: the hub image ships a pinned `pi-kiro-api` provider package and the pi launcher loads it with `-e` when present, without touching any agent's `~/.pi`.
