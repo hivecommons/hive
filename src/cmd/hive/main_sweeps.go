@@ -462,7 +462,7 @@ func redPRFixKickFor(o escalation.Observation, rerouted, ownerCannotPush, held b
 		b.WriteString("The automerge sweep merges the PR once it is green; if the failure is infrastructure\n")
 	}
 	b.WriteString("(runner lost, no space left, checks still queued) leave one comment and end the turn.\n")
-	b.WriteString("If the fix needs something only a person can decide (an instruction on the PR rules it out), push nothing: leave one comment that names the decision and gives the exact `/hive decision …` reply that unblocks it, then end the turn. While the PR is parked for that decision, this head is not re-dispatched.\n")
+	b.WriteString("If the fix needs something only a person can decide (an instruction on the PR rules it out), push nothing: leave one comment that names the decision and ends with \"Reply `/hive decision …` to unblock it.\" (the exact reply), then end the turn. While the PR is parked for that decision, this head is not re-dispatched.\n")
 	if o.HeadSHA != "" {
 		fmt.Fprintf(&b, "\nhead: %s\n", o.HeadSHA)
 	}

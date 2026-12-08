@@ -33,15 +33,21 @@ const agentNoteMaxRunes = 1000
 // decisionBlockedRE matches an agent saying it is held on a person's
 // decision: "blocked on the owner's decision", "needs a maintainer
 // decision", "a person must decide", or the `/hive decision …` reply it
-// offers to unblock the head. Quoting a decision someone already gave
-// ("per the owner's /hive decision") does not match.
+// offers "to unblock" the head. Quoting a decision someone already gave
+// ("per the owner's reply `/hive decision …`", "the owner's /hive decision
+// unblocked this") does not match.
 var decisionBlockedRE = regexp.MustCompile(`(?is)` +
 	`\b(blocked|waiting|parked|held|stuck|paused)\s+(on|for|until)\s+(a|an|the|your|their|this|that)?\s*([\w'’-]+\s+){0,2}?(decision|ruling)\b` +
 	`|\bneeds?\s+(a|an|the|your|their)\s+([\w'’-]+\s+){0,2}?(decision|ruling)\b` +
 	`|\b(maintainer|owner|person|human|author|reviewer)s?\s+(must|needs?\s+to|has\s+to)\s+decide\b` +
-	`|\bunblock[^\n]{0,120}/hive\s+decision\b` +
-	`|/hive\s+decision\b[^\n]{0,200}\bunblock` +
-	`|\breply\b[^\n]{0,60}/hive\s+decision\b`)
+	`|\bunblock\b[^\n]{0,120}/hive\s+decision\b` +
+	`|/hive\s+decision\b[^\n]{0,200}\bto\s+unblock\b`)
+
+// noteNegationRE matches a clause prefix that ends in a negation ("does
+// not", "doesn't", "no longer", "never"), so "does not need a maintainer
+// decision" or "no longer blocked on the owner's decision" is not read as a
+// blocker. RE2 has no lookbehind, so the prefix is checked separately.
+var noteNegationRE = regexp.MustCompile(`(?i)(\bnot|n't|\bno\s+longer|\bnever|\bno)\s*$`)
 
 var (
 	noteHTMLCommentRE = regexp.MustCompile(`(?s)<!--.*?-->`)
@@ -50,9 +56,25 @@ var (
 
 // NoteBlocksOnDecision reports whether an agent note says the PR's head
 // cannot be fixed until a person decides something. Hidden markers are
-// ignored.
+// ignored, and a match negated in its own clause does not count.
 func NoteBlocksOnDecision(body string) bool {
-	return decisionBlockedRE.MatchString(noteHTMLCommentRE.ReplaceAllString(body, " "))
+	text := noteHTMLCommentRE.ReplaceAllString(body, " ")
+	for _, m := range decisionBlockedRE.FindAllStringIndex(text, -1) {
+		if !negatedBefore(text[:m[0]]) {
+			return true
+		}
+	}
+	return false
+}
+
+// negatedBefore reports whether the clause that ends at the end of prefix
+// ends in a negation. The clause starts after the last sentence or clause
+// break.
+func negatedBefore(prefix string) bool {
+	if i := strings.LastIndexAny(prefix, ".;:,!?\n"); i >= 0 {
+		prefix = prefix[i+1:]
+	}
+	return noteNegationRE.MatchString(prefix)
 }
 
 // noteExcerpt is the note as a person should read it in the escalation
@@ -108,7 +130,7 @@ func (s *Store) RecordAgentNote(repo string, number int, agent, body string) {
 	blocked := NoteBlocksOnDecision(body)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.entries[Key(repo, number)]
+	e := s.noteEntryLocked(repo, number)
 	if e == nil || e.CurRedSHA == "" {
 		return
 	}
@@ -117,6 +139,22 @@ func (s *Store) RecordAgentNote(repo string, number int, agent, body string) {
 		e.DecisionBlockedSHA = e.CurRedSHA
 	}
 	s.saveLocked()
+}
+
+// noteEntryLocked is the ledger entry for a note's PR. The ledger keys on the
+// repo as the GitHub API spells it, while a relayed note carries the repo as
+// the agent typed it, so a case-only mismatch still finds the entry.
+func (s *Store) noteEntryLocked(repo string, number int) *Entry {
+	if e := s.entries[Key(repo, number)]; e != nil {
+		return e
+	}
+	want := Key(repo, number)
+	for k, e := range s.entries {
+		if strings.EqualFold(k, want) {
+			return e
+		}
+	}
+	return nil
 }
 
 // AgentNoteOn returns the latest agent note recorded on headSHA ("" means

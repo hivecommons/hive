@@ -15,6 +15,12 @@ func TestNoteBlocksOnDecision(t *testing.T) {
 		{"needs a decision", "The fix needs a product decision: keep the old endpoint or drop it?", true},
 		{"a person must decide", "A maintainer must decide whether the docs table may grow.", true},
 		{"quotes a decision already given", "Per the owner's /hive decision I pushed the two docs edits.", false},
+		{"quotes a past reply", "Following the owner's reply `/hive decision docs only`, I pushed the two docs edits.", false},
+		{"quotes the reply it followed", "As your reply /hive decision asked, CI is green now.", false},
+		{"quotes a decision that unblocked it", "The owner's /hive decision unblocked this; restored the test.", false},
+		{"denies needing a decision", "This does not need a maintainer decision; pushing the one-line test fix.", false},
+		{"no longer blocked", "No longer blocked on the owner's decision: they replied, applying it now.", false},
+		{"negated clause then a real blocker", "The lint fix doesn't need a decision; the test edit is blocked on the owner's decision.", true},
 		{"plain CI triage", "The `test` failure is a flaky shard; retriggered CI.", false},
 		{"marker only", "Rebased.\n<!-- hive:note blocked on a decision -->", false},
 	} {
@@ -43,5 +49,17 @@ func TestAgentNoteOnTracksTheRedHead(t *testing.T) {
 	s.ObserveRed([]Observation{{Repo: "o/r", Number: 1, HeadSHA: "bbb", Red: true}})
 	if _, ok := s.AgentNoteOn("o/r", 1, "bbb"); ok {
 		t.Error("a note on the old head is quoted for the new one")
+	}
+}
+
+// The relay carries the repo as the agent typed it; the ledger keys on the
+// API's spelling. A case-only difference must still mark the tracked head.
+func TestRecordAgentNoteRepoCaseMismatch(t *testing.T) {
+	s := Load("")
+	s.ObserveRed([]Observation{{Repo: "Danathar/goodreads-mcp", Number: 513, HeadSHA: "aaa", Red: true}})
+	s.RecordAgentNote("danathar/goodreads-mcp", 513, "scanner", "Reply `/hive decision x` to unblock it.")
+	n, ok := s.AgentNoteOn("Danathar/goodreads-mcp", 513, "aaa")
+	if !ok || !n.DecisionBlocked {
+		t.Fatalf("AgentNoteOn = %+v, %v; want the decision-blocked note recorded despite the repo case", n, ok)
 	}
 }
