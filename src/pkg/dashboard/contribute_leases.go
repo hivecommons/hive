@@ -106,6 +106,11 @@ type taskLease struct {
 	// (#9143).
 	stageRetries     int
 	stageEscalatedAt time.Time
+	// bundleKeys are the bundled children a bundle claim covers
+	// (hivecommons/hive#22408): one lease on the root holds the whole family,
+	// so leasedIssueKeys withholds each child exactly as it withholds key.
+	// Persisted, so the hold survives a restart with the lease.
+	bundleKeys []string
 }
 
 // leaseTTL is how long a hub-issued task lease remains re-adoptable after the last
@@ -1126,6 +1131,9 @@ type persistedLease struct {
 	AssignedAt *time.Time `json:"assigned_at,omitempty"`
 	// Retirement tombstones share the atomic lease ledger, but never expire.
 	RetiredReason string `json:"retired_reason,omitempty"`
+	// BundleKeys (#22408); omitempty keeps a single-issue lease's record
+	// unchanged.
+	BundleKeys []string `json:"bundle_keys,omitempty"`
 }
 
 // setLeaseClaim records an issue claim on an existing lease (#8380). A lease
@@ -1239,6 +1247,7 @@ func (h *ContributeWSHub) saveLeasesLocked() error {
 			ClaimedBy:       l.claimedBy,
 			ClaimPosted:     l.claimPosted,
 			StageRetries:    l.stageRetries,
+			BundleKeys:      l.bundleKeys,
 		}
 		if !l.claimExpiresAt.IsZero() {
 			exp := l.claimExpiresAt
@@ -1413,6 +1422,7 @@ func (h *ContributeWSHub) loadLeases() {
 			claimedBy:       rec.ClaimedBy,
 			claimPosted:     rec.ClaimPosted,
 			stageRetries:    rec.StageRetries,
+			bundleKeys:      rec.BundleKeys,
 		}
 		if rec.ClaimExpiresAt != nil {
 			l.claimExpiresAt = *rec.ClaimExpiresAt
@@ -1701,8 +1711,35 @@ func (h *ContributeWSHub) leasedIssueKeys(exceptIdentity string, now time.Time) 
 		if l.key != "" {
 			keys[l.key] = true
 		}
+		for _, child := range l.bundleKeys {
+			keys[child] = true
+		}
 	}
 	return keys
+}
+
+// attachLeaseBundle extends the task's lease to cover a bundle claim's
+// children (hivecommons/hive#22408) and persists it. A bundle hold that did
+// not reach disk is withdrawn and the error returned, so the caller refuses
+// the grant rather than hand out a package the next process would not know
+// it holds (the #8287 rule for the lease itself).
+func (h *ContributeWSHub) attachLeaseBundle(identity, taskID string, childKeys []string) error {
+	if h == nil || identity == "" || taskID == "" || len(childKeys) == 0 {
+		return nil
+	}
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
+	l := h.leases[leaseKey(identity, taskID)]
+	if l == nil {
+		return fmt.Errorf("no lease for %s to attach the bundle to", taskID)
+	}
+	prev := l.bundleKeys
+	l.bundleKeys = append([]string(nil), childKeys...)
+	if err := h.saveLeasesLocked(); err != nil {
+		l.bundleKeys = prev
+		return fmt.Errorf("persisting bundle lease for %s: %w", taskID, err)
+	}
+	return nil
 }
 
 // leaseItemKey is the canonical repo#number key: lower-cased, with a bare
