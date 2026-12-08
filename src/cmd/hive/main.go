@@ -8495,7 +8495,7 @@ func (b *boot) chatDashboardToken() string {
 	if b != nil && b.cfg != nil && b.cfg.Dashboard.AuthToken != "" {
 		return b.cfg.Dashboard.AuthToken
 	}
-	return os.Getenv("HIVE_DASHBOARD_TOKEN")
+	return strings.TrimSpace(os.Getenv("HIVE_DASHBOARD_TOKEN"))
 }
 
 func knowledgeContext7FromHive(c config.KnowledgeContext7) knowledge.Context7Config {
