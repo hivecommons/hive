@@ -109,7 +109,7 @@ similarity to an already-kept, higher-ranked fact into that representative
 (`primerDuplicateSimilarity`), reporting the folded count as
 `K near-duplicates collapsed` on the omission marker. The survivors are then
 ordered by maximal marginal relevance: each next fact maximizes
-`λ·confidence − (1−λ)·max similarity to the facts already picked`, so a
+`λ·rank relevance − (1−λ)·max similarity to the facts already picked`, so a
 lower-ranked but dissimilar source beats a restated higher-ranked one
 (`mmrSelect` in `primer.go`). λ is `knowledge.primer.mmr_lambda`, default
 **0.7** (`DefaultPrimerMMRLambda`): 1 is pure relevance, lower values favor

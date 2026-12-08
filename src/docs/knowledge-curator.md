@@ -572,8 +572,8 @@ the log rather than silently thinning what agents are told.
 Before that budget is spent the primer spends it on *distinct* knowledge: a
 fact whose title+body is >= 0.85 TF cosine similar to an already-kept,
 higher-ranked fact folds into that representative, and the survivors are
-ordered by maximal marginal relevance (`λ·confidence − (1−λ)·max similarity
-to what was picked`, default λ 0.7) so a lower-ranked but dissimilar source
+ordered by maximal marginal relevance (`λ·rank relevance − (1−λ)·max
+similarity to what was picked`, default λ 0.7) so a lower-ranked but dissimilar source
 beats a restatement. The marker names what folded:
 `_… truncated: N facts / M bytes omitted (size cap); K near-duplicates
 collapsed._` (or just the collapsed clause when nothing hit the size cap).

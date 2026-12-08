@@ -354,10 +354,12 @@ func (p *Primer) mmrLambda() float64 {
 }
 
 // mmrSelect orders facts by maximal marginal relevance. The first pick is the
-// highest relevance; each later pick maximizes λ·relevance − (1−λ)·max
-// similarity to the selection so far. Ties break toward the earlier candidate
-// in rank order, so the output is deterministic for a given input. Relevance
-// is the fact's confidence, already clamped to [0, 1] by the rerank.
+// candidate the primer already ranked first; each later pick maximizes
+// λ·relevance − (1−λ)·max similarity to the selection so far. Relevance is the
+// candidate's rank (n−i)/n, so the type-priority-then-confidence order the
+// caller established stays the dominant signal and MMR only breaks near ties
+// toward a different source. Ties break toward the earlier candidate in rank
+// order, so the output is deterministic for a given input.
 func (p *Primer) mmrSelect(candidates []Fact, embs [][]float64, lambda float64) []Fact {
 	n := len(candidates)
 	if n < 2 {
@@ -374,7 +376,8 @@ func (p *Primer) mmrSelect(candidates []Fact, embs [][]float64, lambda float64) 
 			if chosen[i] {
 				continue
 			}
-			score := lambda*candidates[i].Confidence - (1-lambda)*maxSim[i]
+			relevance := float64(n-i) / float64(n)
+			score := lambda*relevance - (1-lambda)*maxSim[i]
 			if best < 0 || score > bestScore {
 				best, bestScore = i, score
 			}
