@@ -230,7 +230,7 @@ By default the chip appears only when the list spans more than one repository; t
 
 The **Group** control next to **Sort** switches between **None** (one flat list, the default), **Repo** and **Contributor**. Grouped by repo, rows sit under a sticky header per repository showing the `owner/repo`, its row count, how many of those rows need attention, and a mini distribution of rows across the pipeline columns; the primary repo's group comes first, then groups by row count. The chosen **Sort** still orders rows within each group.
 
-A header's chevron collapses that group to its header alone; collapsed repos are remembered across reloads (`hive.tracker.group.collapsed`), as is the Group choice itself (`hive.tracker.group`), which is also available in the settings modal. Group headers are keyed by repo so a refresh keeps them in place while rows move, and a header leaves only after the last row in its group has played its exit animation.
+A header's chevron collapses that group to its header alone; collapsed groups are remembered across reloads (`hive.tracker.group.collapsed`), as is the Group choice itself (`hive.tracker.group`), which is also available in the settings modal. Group headers are keyed by repo (by `@login` under **Contributor**) so a refresh keeps them in place while rows move, and a header leaves only after the last row in its group has played its exit animation.
 
 Grouped by **Contributor**, rows sit under one header per person: a PR's author, an issue's covering PR author, else the issue's claim holder, else whoever filed it. The header carries the person's `@login` and one muted chip with their row count, nothing else; the breakdown is the header's hover card.
 
