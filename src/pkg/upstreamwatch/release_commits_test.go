@@ -86,7 +86,7 @@ func TestList_ReleaseDropsForkOriginCommits(t *testing.T) {
 		t.Errorf("fork-origin = %d truncated = %v all = %v", rel.ForkOriginCommits, rel.CommitsTruncated, rel.AllForkOrigin())
 	}
 
-	body := RenderIssue("upstream/widgets", rel, Judgement{Class: ClassOther, Difficulty: DifficultyModerate}, "").Body
+	body := RenderIssue("upstream/widgets", rel, Judgement{Class: ClassFeature, Difficulty: DifficultyModerate}, "").Body
 	for _, want := range []string{"### Commits to port (3)", "- `bbb222` feat: upstream change", "1 commit was left out as fork-origin"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %q:\n%s", want, body)

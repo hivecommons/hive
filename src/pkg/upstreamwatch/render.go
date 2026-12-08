@@ -21,8 +21,6 @@ const (
 	maxSummaryRunes = 1500
 	// maxRenderedCommits bounds a release's commit list; the rest are counted.
 	maxRenderedCommits = 100
-	// shortSHALen is how many SHA characters a rendered commit shows.
-	shortSHALen = 9
 )
 
 // Issue is one fork issue the watch files.
@@ -128,10 +126,7 @@ func renderReleaseCommits(b *strings.Builder, item Item) {
 			fmt.Fprintf(b, "- ... and %d more\n", len(item.Commits)-i)
 			break
 		}
-		sha := c.SHA
-		if len(sha) > shortSHALen {
-			sha = sha[:shortSHALen]
-		}
+		sha := shortSHA(c.SHA)
 		if c.Subject != "" {
 			fmt.Fprintf(b, "- `%s` %s\n", sha, c.Subject)
 		} else {
