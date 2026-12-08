@@ -1,1 +1,0 @@
-- Effect ledger: an issue comment left Unknown by an ambiguous GitHub response now expires to NotApplied after the default unresolved TTL, like issue creates, so the next attempt can post instead of the op being refused forever and reported as `effect_ledger_op_stuck` ([#22400](https://github.com/hivecommons/hive/issues/22400)).

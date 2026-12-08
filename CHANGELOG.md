@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.480.2)
+
+### Fixed
+
+- Effect ledger: an issue comment left Unknown by an ambiguous GitHub response now expires to NotApplied after the default unresolved TTL, like issue creates, so the next attempt can post instead of the op being refused forever and reported as `effect_ledger_op_stuck` ([#22400](https://github.com/hivecommons/hive/issues/22400)).
+- Contribute verdict settle: a cited reference that is an issue rather than a pull request (404 on the pulls endpoint) is now logged as a plain "not a pull request" non-settling outcome instead of a WARN "reference check failed" that the fleet self-reporter escalated; other GitHub API errors still warn ([#22367](https://github.com/hivecommons/hive/issues/22367)).
+
 ## 2026-12-08 (v5.480.1)
 
 ### Fixed
