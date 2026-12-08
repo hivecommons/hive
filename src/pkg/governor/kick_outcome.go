@@ -75,6 +75,7 @@ func (g *Governor) RecordKickOutcome(agentName, kind, reason string, kickAt, at 
 	}
 	g.mu.Lock()
 
+	prevRec, hadPrevRec := g.kickOutcomes[agentName]
 	rec := KickOutcomeRecord{Agent: agentName, Kind: kind, Reason: reason, At: at, KickAt: kickAt}
 	if prev, ok := g.kickOutcomes[agentName]; ok && kind == KickOutcomeQuestion &&
 		prev.Kind == KickOutcomeQuestion && prev.Rekicked && at.Sub(prev.At) < questionRekickCooldown {
@@ -97,10 +98,15 @@ func (g *Governor) RecordKickOutcome(agentName, kind, reason string, kickAt, at 
 		break
 	}
 
-	// #22337: compare this outcome with the agent's recent ones. An
-	// escalation is reported after the lock is released, because the
-	// observer parks an item over the network.
-	escalation, escalated := g.observeNoProgressLocked(agentName, kind, kickAt, at)
+	// #22337: compare this outcome with the agent's recent ones. A repeated
+	// report of the same turn end is not a second kick and must not count
+	// twice. An escalation is reported after the lock is released, because
+	// the observer parks an item over the network.
+	alreadyReported := hadPrevRec && prevRec.Kind == kind && prevRec.KickAt.Equal(kickAt)
+	escalation, escalated := NoProgressEscalation{}, false
+	if !alreadyReported {
+		escalation, escalated = g.observeNoProgressLocked(agentName, kind, kickAt, at)
+	}
 	observer := g.noProgressObserver
 	g.mu.Unlock()
 

@@ -304,3 +304,20 @@ func TestKickNoProgressTable(t *testing.T) {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+func TestKickNoProgressDuplicateOutcomeCountsOnce(t *testing.T) {
+	cfg, agents := standardConfig("scanner")
+	g := New(cfg, agents, testLogger())
+	var got []NoProgressEscalation
+	g.SetKickNoProgressObserver(func(e NoProgressEscalation) { got = append(got, e) })
+
+	at := time.Unix(1700000000, 0)
+	key := noProgressKey("prompt-1", "head-1")
+	g.RecordKickWithKey("scanner", "org/repo", key, nil, at)
+	for i := 0; i < 5; i++ {
+		g.RecordKickOutcome("scanner", KickOutcomeNoOp, "nothing", at, at.Add(time.Second))
+	}
+	if len(got) != 0 {
+		t.Fatalf("a repeated report of one turn end counted as %d kicks", len(got))
+	}
+}
