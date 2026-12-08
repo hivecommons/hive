@@ -510,7 +510,7 @@ jobs:
         sudo apt-get install -y -qq python3-yaml && exit 0
         python3 -m pip install --user -q --break-system-packages pyyaml \
           || { curl -sS https://bootstrap.pypa.io/get-pip.py | python3 - --user -q --break-system-packages && python3 -m pip install --user -q --break-system-packages pyyaml; }
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -978,7 +978,7 @@ jobs:
         key: hive-go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
         restore-keys: |
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       if: steps.select.outputs.run == 'true'
       with:
         node-version: '22'
@@ -1160,7 +1160,7 @@ jobs:
         key: hive-go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
         restore-keys: |
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       if: steps.select.outputs.run == 'true'
       with:
         node-version: '22'
@@ -1509,7 +1509,7 @@ jobs:
       with:
         cache: false
         go-version-file: src/go.mod
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       if: steps.select.outputs.run == 'true'
       with:
         node-version: '22'
@@ -1657,7 +1657,7 @@ jobs:
       with:
         cache: false
         go-version-file: src/go.mod
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       if: steps.select.outputs.run == 'true'
       with:
         node-version: '22'

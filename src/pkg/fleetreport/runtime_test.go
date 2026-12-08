@@ -549,6 +549,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassSHAPollCommitMsgUnavail, message: "SHA poll: commit message fetch non-200"},
 		{class: ClassKickFreshnessWithheld, message: "kick withheld: every ref failed the freshness check"},
 		{class: ClassOpenPRGuardLabelFailed, message: "open-PR guard: could not label issue"},
+		{class: ClassOpenPRGuardListingFailed, message: "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"},
 		{class: ClassModelsEndpointEmpty, message: "no models found from any endpoint"},
 		{class: ClassAgentLoginRequired, message: "login required detected"},
 		{class: ClassPRRequestHeadUnpushed, message: "pr-request watcher: head branch is not on the remote"},
@@ -1080,6 +1081,29 @@ func TestIsBenignMessageModelIDRewrite(t *testing.T) {
 	}
 }
 
+// TestIsBenignMessageResumeKickGate pins hivecommons/hive#21958: the
+// governor's resume-kick gate holding a restarted agent until its next slot
+// is a designed gate that repeats every eval cycle, so it must not
+// self-report as unclassified_error_repeated. Kick failures stay reportable.
+func TestIsBenignMessageResumeKickGate(t *testing.T) {
+	for _, msg := range []string{
+		"restarted agent NOT resume-kicked (cadence/budget gate); it idles until its next scheduled slot",
+		"restarted agent NOT resume-kicked (cadence/budget gate); budget exhausted, kicks suspended",
+	} {
+		if !IsBenignMessage(msg) {
+			t.Errorf("resume-kick gate notice %q not benign", msg)
+		}
+	}
+	for _, m := range []string{
+		"failed to send kick",
+		"restarted agent kick failed",
+	} {
+		if IsBenignMessage(m) {
+			t.Errorf("%q wrongly treated as benign", m)
+		}
+	}
+}
+
 func TestIsBenignMessagePolicySeedDivergence(t *testing.T) {
 	const msg = "policies: seeded policy differs from the embedded default with no seed record; leaving it in place — resave it from the dashboard to take a new edit, or delete it to pick up the embedded default"
 	if !IsBenignMessage(msg) {
@@ -1396,6 +1420,7 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"kick withheld: every ref failed the freshness check":                                            ClassKickFreshnessWithheld,
 		"open-PR guard: could not label issue":                                                           ClassOpenPRGuardLabelFailed,
 		"open-PR guard: could not ensure label":                                                          ClassOpenPRGuardLabelFailed,
+		"open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone":           ClassOpenPRGuardListingFailed,
 		"no models found from any endpoint":                                                              ClassModelsEndpointEmpty,
 		"login required detected":                                                                        ClassAgentLoginRequired,
 		"pr-request watcher: head branch is not on the remote":                                           ClassPRRequestHeadUnpushed,

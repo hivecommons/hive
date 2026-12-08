@@ -51,6 +51,10 @@ var errForgeNotOffGitHub = errors.New("forge enumeration: repo is on GitHub")
 // own block's host (CheckForgeTokenHost). It is a variable so tests can
 // substitute a fake.
 var forgeListerForRepo = func(cfg *config.Config, repo string) (forgeLister, error) {
+	return nonGitHubForgeForRepo(cfg, repo)
+}
+
+func nonGitHubForgeForRepo(cfg *config.Config, repo string) (forge.Forge, error) {
 	var kind forge.Kind
 	var gov cruxconfig.TokenSource
 	switch cfg.ForgeKindForRepo(repo) {
@@ -166,7 +170,8 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 		return enum, fmt.Errorf("listing change requests for %s: %w", repo, err)
 	}
 	enum.counts = github.RepoCounts{Issues: len(issues), PRs: len(crs)}
-	// Only the Forgejo adapter serves the per-PR reads (forge.ReadAPI).
+	// The Forgejo and GitLab adapters serve the per-PR reads (forge.ReadAPI;
+	// GitLab: hivecommons/hive#22107).
 	reader, _ := lister.(forge.ReadAPI)
 
 	for _, is := range issues {
@@ -259,7 +264,9 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 // fillForgePRState sets pr's CIStatus, FailingChecks, CIRealCheckRuns and
 // Mergeable from the forge's own pull request and commit status reads
 // (hivecommons/hive#20364), so the merge classifier gives a Forgejo PR a real
-// verdict instead of "CI unknown". On a read failure, or when the head moved
+// verdict instead of "CI unknown"; a GitLab merge request gets the same from
+// the GitLab adapter, which maps its pipeline job statuses onto these
+// states (#22107). On a read failure, or when the head moved
 // between the list and the read, pr is left as it was: unknown, which the
 // classifier fails closed on.
 //

@@ -111,6 +111,7 @@ var reviewSettingsFields = []reviewSettingsField{
 	{key: "event_driven_mode", read: "event_driven", kind: rsEventMode},
 	{key: "event_debounce_s", kind: rsInt},
 	{key: "pending_ttl", kind: rsString},
+	{key: "spare_ci_pending", kind: rsString},
 	{key: "max_redispatch", kind: rsInt},
 	{key: "head_max_retries", kind: rsInt},
 	{key: "out_of_scope_backlog_disabled", kind: rsBool},

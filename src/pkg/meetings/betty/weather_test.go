@@ -171,3 +171,57 @@ func TestBareCityWeatherNamesClosePlace(t *testing.T) {
 		t.Fatalf("the forecast did not name the place it used: %s", prompt)
 	}
 }
+
+// albanyCA is the other far-apart "Albany" in the reopened live turn.
+const albanyCA = `{"name":"Albany","admin1":"California","country":"United States","country_code":"US","latitude":37.88687,"longitude":-122.29775}`
+
+// TestAmbiguousCityNoteGovernsAndSlotFills is the reopened live turn: "what
+// is the weather in Albany?" retrieved the which-one note, but knowledge
+// lines and the meeting thread reached the model with it, so she answered
+// "Assuming Albany, California, from our earlier mix-up". The note alone is
+// the answer's context, and the speaker's "Albany, California." is read as
+// the choice, so the forecast is fetched for Albany, California.
+func TestAmbiguousCityNoteGovernsAndSlotFills(t *testing.T) {
+	web := newWeatherWeb(t, map[string]string{
+		"albany": `{"results":[` + albanyNY + `,` + albanyCA + `]}`,
+	})
+	rec := &queryRecorder{inner: web.direct()}
+	llm := &fakeLLM{reply: func(_, p string) (string, error) {
+		if strings.Contains(p, "celsius") {
+			return `{"answer":"In Albany, California it is 1 celsius with clear sky.","confidence":0.9}`, nil
+		}
+		return `{"answer":"Which Albany, California or New York?","confidence":1}`, nil
+	}}
+	r := newRig(t, oneOnOneSettings(), llm, fakeRetriever{hits: weatherNoise()}, rec)
+	r.e.ObserveParticipants([]string{"andy"})
+	if rep := r.reply(); rep.Trigger != TriggerMode {
+		t.Fatalf("mode note %+v", rep)
+	}
+
+	r.e.Observe(Line{Who: "andy", Text: "What is the weather in Albany?", Spoken: true})
+	_ = answeredAddressed(t, r)
+	first := llm.last().prompt
+	if !strings.Contains(first, WeatherAmbiguousSource) || !strings.Contains(first, "never say the choice comes from anything said earlier") {
+		t.Fatalf("the which-one note and its instruction never reached the model: %s", first)
+	}
+	if strings.Contains(first, "code map") || strings.Contains(first, "a weather doc") {
+		t.Fatalf("knowledge lines competed with the which-one note: %s", first)
+	}
+	if strings.Contains(first, "Recent transcript:") {
+		t.Fatalf("the meeting thread was context for the which-one question: %s", first)
+	}
+
+	r.e.Observe(Line{Who: "andy", Text: "Albany, California.", Spoken: true})
+	rep := answeredAddressed(t, r)
+	qs := rec.queries()
+	if len(qs) != 2 || qs[1] != "weather in albany california" {
+		t.Fatalf("the choice must run a weather query for Albany, California, got %v", qs)
+	}
+	last := llm.last().prompt
+	if !strings.Contains(last, "Albany, California") || !strings.Contains(last, "celsius") {
+		t.Fatalf("the forecast for Albany, California never reached the model: %s", last)
+	}
+	if !strings.Contains(rep.Text, "celsius") {
+		t.Fatalf("the choice was not answered with the forecast: %+v", rep)
+	}
+}

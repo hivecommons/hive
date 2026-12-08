@@ -5,9 +5,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hivecommons/hive/crux/gitidentity"
@@ -180,6 +183,85 @@ func TestForgeRelayPushesBranchToForgeRemote(t *testing.T) {
 		t.Errorf("resp = %+v", resp)
 	}
 	assertExists(t, path, false)
+}
+
+// A Gitea-only hive serves push-requests the same way (#22079): the branch
+// goes to the gitea block's instance with the gitea token, scoped to that
+// remote, and the default branch and open pull requests the relay checks are
+// read from Gitea's REST API with the same token.
+func TestForgeRelayPushesBranchToGiteaRemote(t *testing.T) {
+	realDef, realCRs := forgeRepoDefaultBranch, forgeRepoOpenChangeRequests
+	h := newPushHarness(t)
+	forgeRepoDefaultBranch, forgeRepoOpenChangeRequests = realDef, realCRs
+
+	const giteaTokenEnv, giteaToken = "HIVE_TEST_GITEA_PUSH_TOKEN", "gt-push-token"
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		mu.Unlock()
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected %s %s: the push relay only reads the forge", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/repos/acme/widgets":
+			_, _ = w.Write([]byte(`{"name": "widgets", "full_name": "acme/widgets", "default_branch": "main", "owner": {"login": "acme"}}`))
+		case "/api/v1/repos/acme/widgets/pulls":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message": "not found"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(giteaTokenEnv, giteaToken)
+	h.cfg.Project.Forge = config.ForgeGitea
+	h.cfg.Forgejo = config.ForgejoConfig{}
+	h.cfg.Gitea.URL = srv.URL
+	h.cfg.Gitea.TokenEnv = giteaTokenEnv
+
+	path := writeRelayRequest(t, h.relay.pushDir, "a.json", h.goodPush())
+	h.relay.scanOnce(context.Background())
+
+	var resp github.PushBranchResponse
+	readRelayResult(t, path, &resp)
+	if !resp.OK || resp.Branch != "fix-1" {
+		t.Fatalf("resp = %+v, calls = %+v", resp, h.calls)
+	}
+	pushes := h.pushCalls()
+	if len(pushes) != 1 {
+		t.Fatalf("git calls = %+v, want one push", h.calls)
+	}
+	remote := srv.URL + "/acme/widgets.git"
+	if want := []string{"push", remote, "refs/heads/fix-1:refs/heads/fix-1"}; strings.Join(pushes[0].args, " ") != strings.Join(want, " ") {
+		t.Errorf("push args = %v, want %v", pushes[0].args, want)
+	}
+	env := strings.Join(pushes[0].env, "\n")
+	header := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+giteaToken))
+	if !strings.Contains(env, "http."+remote+".extraHeader") || !strings.Contains(env, header) {
+		t.Errorf("push env does not scope the gitea token to the remote:\n%s", env)
+	}
+	if strings.Contains(env, forgePushTestToken) {
+		t.Errorf("the forgejo block's token reached a gitea push:\n%s", env)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{
+		"GET /api/v1/repos/acme/widgets token " + giteaToken,
+		"GET /api/v1/repos/acme/widgets/pulls token " + giteaToken,
+	} {
+		found := false
+		for _, s := range seen {
+			found = found || s == want
+		}
+		if !found {
+			t.Errorf("fake gitea saw %q, want %q", seen, want)
+		}
+	}
 }
 
 func TestForgeRelayPushRefusals(t *testing.T) {
@@ -513,19 +595,17 @@ func TestForgeRelayAuditsPushedBranch(t *testing.T) {
 	}
 }
 
-// Review and merge requests are answered with a reason on a forge-only hive,
-// so the agent does not wait on a queue nothing reads (#19916).
-//
-// Only record_verdict is served on the review queue (#20292): every review
-// event that writes to the forge, thread events included, is still rejected
-// with the same reason.
+// Review events that post to the forge and merge requests fail closed on a
+// relay without their authorizers (#22074), and resolve_thread, whose guard
+// reads GitHub thread nodes, is rejected with a reason so the agent does not
+// wait on a queue nothing serves (#19916, #22074).
 func TestForgeRelayRejectsReviewAndMergeRequests(t *testing.T) {
 	h := newPushHarness(t)
 	reviews := map[string]github.ReviewRequest{
 		"approve.json":         {Repo: "widgets", Number: 7, Event: "approve", Agent: "worker"},
 		"request_changes.json": {Repo: "widgets", Number: 7, Event: "request_changes", Body: "fix it", Agent: "worker"},
 		"comment.json":         {Repo: "widgets", Number: 7, Event: "comment", Body: "looks fine", Agent: "worker"},
-		"reply.json":           {Repo: "widgets", Number: 7, Event: "comment", Body: "done", ThreadID: "PRRT_1", Agent: "worker"},
+		"reply.json":           {Repo: "widgets", Number: 7, Event: "comment", Body: "done", ThreadID: "12", Agent: "worker"},
 		"resolve.json":         {Repo: "widgets", Number: 7, Event: "resolve_thread", ThreadID: "PRRT_1", Agent: "worker"},
 	}
 	reviewPaths := map[string]string{}
@@ -538,19 +618,26 @@ func TestForgeRelayRejectsReviewAndMergeRequests(t *testing.T) {
 	for name, review := range reviewPaths {
 		var rr github.ReviewResponse
 		readRelayResult(t, review, &rr)
-		if rr.OK || rr.Number != 7 || rr.Error != forgeRelayReviewUnsupported {
-			t.Errorf("%s: review resp = %+v", name, rr)
+		if name == "resolve.json" {
+			if rr.OK || rr.Number != 7 || rr.Error != forgeRelayThreadUnsupported {
+				t.Errorf("%s: review resp = %+v", name, rr)
+			}
+			assertExists(t, review+".rejected", true)
+			continue
 		}
-		assertExists(t, review+".rejected", true)
+		if rr.OK || rr.Number != 7 || !strings.Contains(rr.Error, "no authorizer configured") {
+			t.Errorf("%s: review resp = %+v, want a fail-closed denial", name, rr)
+		}
+		assertExists(t, review+".denied", true)
 	}
 	var mr github.MergeResponse
 	readRelayResult(t, merge, &mr)
-	if mr.OK || mr.Number != 8 || mr.Error != forgeRelayMergeUnsupported {
-		t.Errorf("merge resp = %+v", mr)
+	if mr.OK || mr.Number != 8 || !strings.Contains(mr.Error, "no authorizer configured") {
+		t.Errorf("merge resp = %+v, want a fail-closed denial", mr)
 	}
-	assertExists(t, merge+".rejected", true)
+	assertExists(t, merge+".denied", true)
 	if len(h.writer.comments)+len(h.writer.specs) != 0 {
-		t.Errorf("a rejected request wrote to the forge: %+v", h.writer)
+		t.Errorf("a refused request wrote to the forge: %+v", h.writer)
 	}
 }
 

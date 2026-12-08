@@ -1063,6 +1063,18 @@ func IsBenignMessage(msg string) bool {
 		"provider spending limit: withholding all but the probe kick":
 		return true
 	}
+	// The governor's resume-kick gate refusing a crash-restarted agent
+	// (mergeResumeKicks, cmd/hive) is the cadence/budget policy working as
+	// designed (#2573, #2627): the held agent is surfaced as a dashboard alert
+	// (interval throttle) or under the fleet-wide budget banner, and the
+	// notice repeats every eval cycle until the next scheduled slot, so it
+	// crossed the repeat threshold on its own (hivecommons/hive#21958). Match
+	// only the complete gate notices; kick delivery failures stay reportable.
+	switch strings.TrimSpace(m) {
+	case "restarted agent not resume-kicked (cadence/budget gate); it idles until its next scheduled slot",
+		"restarted agent not resume-kicked (cadence/budget gate); budget exhausted, kicks suspended":
+		return true
+	}
 	// Contributor tier limits are normal policy enforcement on each poll,
 	// not runtime failures (#14414). Match the complete notices so failures
 	// to enforce or persist a limit remain reportable.

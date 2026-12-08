@@ -230,6 +230,11 @@ type Request struct {
 	TTL time.Duration
 	// Force transfers a same-rank claim instead of warning.
 	Force bool
+	// ClaimedAt backdates a new KindHuman claim to when the person made it
+	// outside the ledger (a `/claim` comment's time; hivecommons/hive#22182).
+	// Zero, a future time, or any other Kind means now. The expiry still
+	// runs from now, so an old claim is not recorded already lapsed.
+	ClaimedAt time.Time
 }
 
 // Outcome is what a Request did.
@@ -501,12 +506,16 @@ func (l *Ledger) Claim(req Request) (Result, error) {
 	expired := l.expireLocked(now)
 	key := Key(req.Repo, req.Issue)
 	ttl := l.policy.ttlFor(req.Kind, req.TTL)
+	claimedAt := now
+	if req.Kind == KindHuman && !req.ClaimedAt.IsZero() && req.ClaimedAt.Before(now) {
+		claimedAt = req.ClaimedAt
+	}
 	next := Claim{
 		Repo: req.Repo, Issue: req.Issue,
 		Holder: req.Holder, HolderID: req.HolderID, Kind: req.Kind,
 		Session: req.Session, Hive: l.hive,
 		Tier: req.Tier, Verified: req.Verified, PRStarted: req.PRStarted,
-		ClaimedAt: now, ExpiresAt: now.Add(ttl),
+		ClaimedAt: claimedAt, ExpiresAt: now.Add(ttl),
 	}
 	prev, held := l.claims[key]
 	newHolder := !held || (!sameHolder(prev, req) &&
@@ -1075,6 +1084,29 @@ func (l *Ledger) MarkListed(repo string, issue int, holder string) (Listing, boo
 	return li, ok
 }
 
+// Unlist drops a kick listing this holder owns, so an issue a claim attempt
+// listed but could not claim (admission refused it) is not withheld from other
+// workers until the listing TTL. It returns whether a listing was removed.
+func (l *Ledger) Unlist(repo string, issue int, holder string) bool {
+	if l == nil {
+		return false
+	}
+	repo, holder = strings.TrimSpace(repo), strings.TrimSpace(holder)
+	if repo == "" || issue <= 0 || holder == "" {
+		return false
+	}
+	l.mu.Lock()
+	key := Key(repo, issue)
+	li, ok := l.listed[key]
+	removed := ok && li.Holder == holder
+	if removed {
+		delete(l.listed, key)
+		_ = l.saveLocked()
+	}
+	l.mu.Unlock()
+	return removed
+}
+
 // Listed returns the live kick listing on an issue, if any.
 func (l *Ledger) Listed(repo string, issue int) (Listing, bool) {
 	if l == nil {
@@ -1118,6 +1150,52 @@ func (l *Ledger) ClaimOnStart(repo string, issue int, agent string, prStarted bo
 	}
 	res, err := l.Claim(Request{Repo: repo, Issue: issue, Holder: agent, HolderID: agent, Kind: KindAgent, PRStarted: prStarted})
 	return res, true, err
+}
+
+// ClaimOnStartOrList is ClaimOnStart for a producer whose claim request can
+// arrive before the kick-delivery notification recorded the listing. When the
+// issue is neither live-claimed nor listed, it lists the issue to agent and
+// claims it; MarkListed is serialised by the ledger, so exactly one of several
+// racing replicas becomes the lister/claimer and every other replica observes
+// the winner's claim or listing and backs off (hivecommons/hive#21860).
+//
+// An attempt that listed the issue but was then refused by admission drops
+// the listing it made, so the issue is not withheld for the listing TTL. A
+// transient error leaves the listing in place for the caller's retry.
+func (l *Ledger) ClaimOnStartOrList(repo string, issue int, agent string, prStarted bool) (Result, bool, error) {
+	res, started, err := l.ClaimOnStart(repo, issue, agent, prStarted)
+	if err != nil || started {
+		return res, started, err
+	}
+	holderResult := func(holder string) (Result, bool, error) {
+		c := Claim{Repo: strings.TrimSpace(repo), Issue: issue, Holder: holder, Kind: KindAgent}
+		return Result{Outcome: OutcomeHeld, Claim: c, Previous: &c}, false, nil
+	}
+	if c, held := l.Lookup(repo, issue); held {
+		return holderResult(c.Holder)
+	}
+	if li, listed := l.Listed(repo, issue); listed {
+		return holderResult(li.Holder)
+	}
+	if _, ok := l.MarkListed(repo, issue, agent); !ok {
+		// The winner may already have claimed, which deletes its listing.
+		if c, held := l.Lookup(repo, issue); held {
+			return holderResult(c.Holder)
+		}
+		if li, listed := l.Listed(repo, issue); listed {
+			return holderResult(li.Holder)
+		}
+		return Result{}, false, nil
+	}
+	res, started, err = l.ClaimOnStart(repo, issue, agent, prStarted)
+	if err != nil {
+		return res, false, err
+	}
+	if !started || !res.Outcome.Changed() {
+		l.Unlist(repo, issue, agent)
+		return res, false, nil
+	}
+	return res, true, nil
 }
 
 // LastAttempt returns the most recent agent claim recorded on the issue, by

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/review/autoscale"
@@ -51,16 +52,22 @@ func providerGuardInputsFrom(reporter rotation.HeadroomReporter) (budgetExceeded
 }
 
 // logSpareCIPendingHeld writes the one line per cycle that says the provider
-// floor kept pending-CI heads out of the spare review slots, e.g.
-// "review dispatch: skipped ci-pending heads" skipped=3 reason="provider
-// headroom 9% < 10%".
-func logSpareCIPendingHeld(logger *slog.Logger, held []review.ReviewWait, headroomPct float64) {
+// floor or review.spare_ci_pending kept pending-CI heads out of the spare
+// review slots, e.g. "review dispatch: skipped ci-pending heads" skipped=3
+// reason="provider headroom 9% < 10%".
+func logSpareCIPendingHeld(logger *slog.Logger, held []review.ReviewWait, headroomPct float64, setting config.SpareCIPending) {
 	if logger == nil || len(held) == 0 {
 		return
 	}
 	reason := "provider inference budget exceeded"
-	if held[0].Reason == autoscale.GuardProviderHeadroom {
+	switch held[0].Reason {
+	case autoscale.GuardProviderHeadroom:
 		reason = fmt.Sprintf("provider headroom %g%% < %g%%", headroomPct, autoscale.MinProviderHeadroomPct)
+	case review.SpareCIPendingSettingHold:
+		reason = fmt.Sprintf("review.spare_ci_pending %s (provider headroom %g%%)", string(setting), headroomPct)
+		if headroomPct < 0 {
+			reason = fmt.Sprintf("review.spare_ci_pending %s (no provider headroom reading)", string(setting))
+		}
 	}
 	prs := make([]string, 0, len(held))
 	for _, w := range held {

@@ -801,6 +801,47 @@ func pendingForgeAPIURL(h *SaaSHive, curAPIURL string) string {
 // stable, public, product-level constant.
 const defaultPublicAPIURL = "https://api.github.com"
 
+// adoptSpokeForgeFromHeartbeat closes the forge handshake on a heartbeat,
+// picking the spoke report that can actually evidence the delivery.
+//
+// A GitHub hive (the only kind that could latch before #22076) delegates to
+// adoptSpokeForge with the spoke's github_host. A hive whose requested forge
+// is NOT GitHub - a Forgejo claim from the get-started flow (#22076), or an
+// operator forge switch to a non-GitHub forge - never changes its github
+// block, so its github_host report stays the spoke's own "github.com" default
+// forever and the GitHub comparison could never close; those hives are matched
+// against the forge the spoke reports RUNNING (forge_kind plus
+// forge_base_url, HeartbeatPayload's own non-GitHub report) instead. This is
+// also what stops the "still delivering" log from firing on every beat for a
+// delivered non-GitHub forge: the GitHub-host comparison was structurally
+// unable to succeed for those hives.
+//
+// Returns true when it changed and persisted the record.
+func (s *HubServer) adoptSpokeForgeFromHeartbeat(payload *HeartbeatPayload) bool {
+	if payload == nil {
+		return false
+	}
+	h := loadSaaSHive(payload.HiveID)
+	if h == nil || !isNonGitHubForgeKind(sanitizeHeartbeatForgeKind(h.Forge)) {
+		// GitHub hive, unknown record, or no forge family recorded: the
+		// original host-based handshake, unchanged.
+		return s.adoptSpokeForge(payload.HiveID, payload.GitHubHost)
+	}
+	// Non-GitHub forge: the spoke must report BOTH the family we recorded and
+	// an instance host that is the one we asked for. A kind alone (a forgejo
+	// hive on the wrong instance) or a host alone is not delivery evidence,
+	// and a silent spoke (empty kind, unparsable base URL) is unknown, not a
+	// match - the same rule adoptSpokeForge applies to an empty github_host.
+	if sanitizeHeartbeatForgeKind(payload.ForgeKind) != h.Forge {
+		return false
+	}
+	host := normalizeForgeHostInput(sanitizeHeartbeatForgeBaseURL(payload.ForgeKind, payload.ForgeBaseURL))
+	if host == "" || !sameGitHubHost(host, h.RequestedGitHubHost) {
+		return false
+	}
+	return s.adoptSpokeForge(payload.HiveID, h.RequestedGitHubHost)
+}
+
 // adoptSpokeForge closes the forge handshake: once the spoke reports the host
 // the operator asked for, delivery is complete and the hub stops pushing.
 //

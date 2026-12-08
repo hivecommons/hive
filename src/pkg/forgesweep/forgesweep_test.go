@@ -344,6 +344,20 @@ func TestCloseOnMergeClosesTheGap(t *testing.T) {
 	}
 }
 
+// The close comment names the forge the sweeper runs on (#22114); an
+// unnamed sweeper keeps saying Forgejo.
+func TestCloseOnMergeCommentNamesTheForge(t *testing.T) {
+	for _, c := range []struct{ forgeName, want string }{{"", "but Forgejo left it open"}, {"GitLab", "but GitLab left it open"}} {
+		api := closeAPI()
+		s := closeSweeper(api)
+		s.ForgeName = c.forgeName
+		s.CloseOnMerge(context.Background())
+		if len(api.posted[5]) != 1 || !strings.Contains(api.posted[5][0], c.want) {
+			t.Errorf("ForgeName %q: posted %v, want %q", c.forgeName, api.posted, c.want)
+		}
+	}
+}
+
 func TestCloseOnMergeSkips(t *testing.T) {
 	for _, c := range []struct {
 		name   string

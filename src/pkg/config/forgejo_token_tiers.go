@@ -3,24 +3,32 @@ package config
 import (
 	"fmt"
 	"strings"
+
+	cruxconfig "github.com/hivecommons/hive/crux/config"
 )
 
 // UsesForgejo reports whether any repo of the hive resolves to Forgejo:
 // project.forge is forgejo, or a repo_policies entry moves a repo there.
 func (c *Config) UsesForgejo() bool {
+	return c.usesForgeKind(ForgeForgejo)
+}
+
+// usesForgeKind reports whether any repo of the hive resolves to kind:
+// project.forge names it, or a repo_policies entry moves a repo there.
+func (c *Config) usesForgeKind(kind string) bool {
 	if c == nil {
 		return false
 	}
-	if c.Project.ForgeKind() == ForgeForgejo {
+	if c.Project.ForgeKind() == kind {
 		return true
 	}
 	for _, repo := range c.Project.Repos {
-		if c.ForgeKindForRepo(repo) == ForgeForgejo {
+		if c.ForgeKindForRepo(repo) == kind {
 			return true
 		}
 	}
 	for _, rp := range c.Project.RepoPolicies {
-		if c.ForgeKindForRepo(rp.Repo) == ForgeForgejo {
+		if c.ForgeKindForRepo(rp.Repo) == kind {
 			return true
 		}
 	}
@@ -43,14 +51,14 @@ func (c *Config) ForgejoSharedWriteTokenWarning() string {
 		return ""
 	}
 	return fmt.Sprintf("forgejo.integration is not set, so git on every Forgejo repo uses %s for every token tier, the read-only tiers (advisor, shared-uid-read) included: those agents' clones can push with a write token. Set forgejo.integration to give each tier its own short-lived token (docs/forge-app-setup.md, \"Forgejo git credentials\").",
-		forgejoTokenDescription(c.Forgejo))
+		forgeTokenDescription(c.Forgejo.Credentials()))
 }
 
-// forgejoTokenDescription names where the forgejo block's access token is
-// read from, without reading it: token_file when set (it wins over
-// token_env), else the env var.
-func forgejoTokenDescription(f ForgejoConfig) string {
-	src := f.Credentials().Governor()
+// forgeTokenDescription names where a forge block's access token is read
+// from, without reading it: token_file when set (it wins over token_env),
+// else the env var.
+func forgeTokenDescription(creds cruxconfig.ForgeCredentials) string {
+	src := creds.Governor()
 	if file := strings.TrimSpace(src.TokenFile); file != "" {
 		return "the token in token_file " + file
 	}

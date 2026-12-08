@@ -1924,10 +1924,32 @@ contribute-hive backend="" mode="docker": check-version
          && "$RUNTIME" info --format '{{ "{{" }}.SecurityOptions{{ "}}" }}' 2>/dev/null | grep -q 'name=rootless'; then
         DOCKER_ROOTLESS=1
       fi
+      # Contributor image bookkeeping (#21924). The pull replaces the tag, so
+      # the image it pointed at is left untagged in the store on every launch.
+      # Record that ID first, then after a successful pull have the helper
+      # remove the superseded image and sweep only the Hive-owned IDs it
+      # recorded earlier. The removal never forces: an image used by any
+      # container (this agent or another) or referenced by another tag is kept.
+      # Sourcing and bookkeeping failures are ignored — cleanup must never
+      # block or fail a launch.
+      CONTRIBUTOR_IMAGE_OLD_ID=""
+      if source "{{justfile_directory()}}/bin/hive-contributor-image.sh" 2>/dev/null; then
+        CONTRIBUTOR_IMAGE_OLD_ID="$(hive_contributor_image_id "$RUNTIME" "{{hive_image}}")"
+      fi
       if [[ "${HIVE_SKIP_PULL:-}" != "true" ]]; then
         echo "Pulling {{hive_image}} (${RUNTIME})..."
-        "$RUNTIME" pull {{hive_image}} 2>/dev/null || echo "Pull failed — using local image"
+        if "$RUNTIME" pull "{{hive_image}}" 2>/dev/null; then
+          if declare -F hive_contributor_image_maintain >/dev/null 2>&1; then
+            hive_contributor_image_maintain "$RUNTIME" "{{hive_image}}" "$CONTRIBUTOR_IMAGE_OLD_ID" || true
+          fi
+        else
+          echo "Pull failed — using local image"
+        fi
         echo ""
+      elif declare -F hive_contributor_image_maintain >/dev/null 2>&1; then
+        # No pull: still register the image in use and sweep stale Hive-owned
+        # entries from earlier launches.
+        hive_contributor_image_maintain "$RUNTIME" "{{hive_image}}" "" || true
       fi
       if [[ "$KRUN_MODE" == "true" ]]; then
         # Guest check in a FRESH throwaway krun container — never via exec

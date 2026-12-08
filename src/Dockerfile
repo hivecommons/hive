@@ -21,9 +21,9 @@
 # stage, so placing it after builder's FROM hijacked the builder steps and
 # left /hive, /bd, /hivectl unbuilt (v5 docker build broke on 470c2002).
 ARG BASE_REGISTRY=mirror.gcr.io/library
-FROM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:f2c872bcee949b7be9c490efd02b48a8a2fbf947cdf533f1c58525ec9d8170fd AS agent-go
+FROM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS agent-go
 
-FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:f2c872bcee949b7be9c490efd02b48a8a2fbf947cdf533f1c58525ec9d8170fd AS builder
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 RUN apk add --no-cache git
 WORKDIR /src
 
@@ -103,7 +103,7 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
 # `go install pkg@version` writes to $GOPATH/bin/${GOOS}_${GOARCH}/ when
 # cross-compiling and to $GOPATH/bin/ when the target equals the host, and it
 # refuses GOBIN for cross builds, so the copy below checks both locations.
-FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:f2c872bcee949b7be9c490efd02b48a8a2fbf947cdf533f1c58525ec9d8170fd AS go-sec-tools
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go-sec-tools
 ARG GOVULNCHECK_VERSION=1.1.4
 ARG GOSEC_VERSION=2.29.0
 ARG TARGETOS
@@ -699,6 +699,20 @@ ARG PI_VERSION=1.8.0
 RUN npm install -g --ignore-scripts --no-fund --no-audit \
     "@earendil-works/pi-coding-agent@${PI_VERSION}" && npm cache clean --force || \
     echo "WARN: pi CLI install failed — skipping"
+
+# pi-kiro-api: the Kiro API-key provider (kiro-api-key/* models). pi only
+# auto-discovers packages under each agent's ~/.pi/agent, so the image ships
+# one global copy and the crux launcher loads it with `pi -e <dir>` when
+# /usr/local/lib/node_modules/pi-kiro-api/package.json exists (piLaunchCmd).
+# No agent home is seeded or overwritten. --legacy-peer-deps keeps npm from
+# installing the @earendil-works/pi-ai peer: pi supplies it at load time, and
+# a physical copy would bypass pi's extension module mapping. Tolerant of
+# failure like the pi layer above: pi still launches, Kiro models stay
+# unavailable.
+ARG PI_KIRO_API_VERSION=0.3.1
+RUN npm install -g --ignore-scripts --legacy-peer-deps --no-fund --no-audit \
+    "pi-kiro-api@${PI_KIRO_API_VERSION}" && npm cache clean --force || \
+    echo "WARN: pi-kiro-api install failed, skipping"
 
 # --- Layer 9: Bob CLI (IBM bobshell — backend: bob) ---
 # bobshell is NOT published to the public npm registry; it is distributed as a

@@ -20,6 +20,7 @@ import (
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/mergelane"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/upstreamwatch"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -261,6 +262,13 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// in-progress sweep: a ledger claim whose 🔒 comment was budget-suppressed
 	// must still read as a claim (claimswire.go, ledgerClaimLookup).
 	client.SetIssueClaimLedger(ledgerClaimLookup(func() *claims.Ledger { return b.issueClaims }))
+	// The ledger is the atomic guard for a `claim` request: two autoscaled
+	// replicas of one lane can both see an issue as unclaimed, so the winner
+	// must be chosen before either writes its label (hivecommons/hive#21860).
+	client.SetIssueClaimCommit(issueClaimCommit(func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
+	// Every replica of a lane shares one claimed-by label, so a sibling sees
+	// the hold instead of checking only its own per-replica label.
+	client.SetIssueClaimLane(issueClaimLane(b.cfg))
 	// The bound workflow model lookup the stage engine derives through: the
 	// in-progress sweep and the out-of-cycle stage facts must agree with the
 	// sweeps on a model-bound repository (hivecommons/hive#18434,
@@ -535,6 +543,13 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 		return getEscalationStore().IsEscalated(repo, number)
 	})
 	client.SetReporterTrustEscalation(getEscalationStore().SetReporterTrustReason)
+	// #22012: a hive-applied needs-human lifts once the head moved after it
+	// and the swarm approves the new head, read from the same
+	// review-verdicts.json the merge gates use. Unreadable reads as unapproved.
+	client.SetHeadApproved(func(repo string, number int, head string) bool {
+		artifact, err := review.LoadArtifact("")
+		return err == nil && artifact.HasAggregateApproval(repo, number, head)
+	})
 	// Fix #2: on a terminal merge failure caused by a failing REQUIRED check,
 	// re-engage the fix loop instead of abandoning the PR. The hook records a
 	// re-engagement under the escalation store's per-red-SHA cap (shared with
@@ -776,6 +791,7 @@ func (b *boot) writebackGate() *writeback.Gate {
 		deps := b.cfg.WritebackGateDeps()
 		deps.Logger = b.logger
 		b.writeback = writeback.New(b.cfg.WritebackPolicy(), deps, writebackStatePath())
+		bindForgeStageGate(b.cfg, b.writeback)
 		for _, repo := range b.cfg.Project.Repos {
 			b.writeback.ObserveRepo(repo)
 		}

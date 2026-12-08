@@ -8646,6 +8646,81 @@
       }
     }
 
+    /* Touch devices: ensure all popup/modal close controls meet the 44×44 CSS px
+       minimum touch target (WCAG 2.5.5 / Apple HIG). The visual glyph stays
+       small; the tappable area is enlarged via a pseudo-element for absolutely
+       positioned close buttons, and via min-size for flex-contained ones.
+       This applies only on coarse-pointer (touch) devices so desktop is unchanged. */
+    @media (pointer: coarse) {
+      /* .config-close — dialog header ✕ in config, ACMM, welcome, overview, stage tracker */
+      .config-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+
+      /* .hive-chat-close — chat panel ✕ */
+      .hive-chat-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+      }
+
+      /* .modal-sheet-close — mobile sheet dialog ✕ (added by hiveModalSheetDecorate).
+         Already sized to --modal-sheet-close-size (44px) but ensure hit area. */
+      .modal-sheet-close {
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+      }
+
+      /* .toast-close — error toast dismiss ✕ (added by makeToastSticky).
+         Absolutely positioned; expand hit area with ::before without moving glyph. */
+      .toast-close {
+        position: relative;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .toast-close::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--sp-2));
+        border-radius: var(--radius);
+      }
+
+      /* .merge-banner-close — merge notification banner dismiss ✕ (added by tracker-merged.js).
+         Absolutely positioned in the banner grid; expand hit area with ::before. */
+      .merge-banner-close {
+        position: relative;
+        min-width: var(--tap-target-touch);
+        min-height: var(--tap-target-touch);
+        width: var(--tap-target-touch);
+        height: var(--tap-target-touch);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0;
+      }
+      .merge-banner-close::before {
+        content: "";
+        position: absolute;
+        inset: calc(-1 * var(--sp-2));
+        border-radius: var(--r);
+      }
+    }
+
     /* ══ Input system (Phase 2) ══
        One recipe for text inputs/selects/textareas (derived from the old
        .config-field input): --bg-soft field on --line border (the token
@@ -9358,7 +9433,9 @@ body.reader-mode #hive-reader {
 }
 body.reader-mode .reader-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); padding: var(--sp-3) var(--sp-5); color: var(--reader-muted); font-size: var(--fs-touch); overflow-wrap: anywhere; }
 body.reader-mode .reader-status { flex: 1 1 auto; color: var(--reader-text); }
-body.reader-mode .reader-pause { font: inherit; color: var(--reader-text); background: var(--reader-surface); border: 1px solid var(--reader-muted); border-radius: var(--radius-sm); padding: var(--sp-2) var(--sp-6); cursor: pointer; }
+body.reader-mode .reader-pause,
+body.reader-mode .reader-close { font: inherit; color: var(--reader-text); background: var(--reader-surface); border: 1px solid var(--reader-muted); border-radius: var(--radius-sm); padding: var(--sp-2) var(--sp-6); cursor: pointer; }
+body.reader-mode .reader-close { margin-left: auto; }
 body.reader-mode .reader-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-0) var(--sp-5) var(--reader-tail); }
 body.reader-mode .reader-card { max-width: 80rem; margin: 0 auto 1.5rem; padding: var(--sp-3) var(--sp-5); background: var(--reader-surface); border-radius: var(--radius); }
 body.reader-mode .reader-meta { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; color: var(--reader-muted); font-size: var(--fs-touch); overflow-wrap: anywhere; }
@@ -9428,6 +9505,24 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     element('span', 'reader-source', 'Source: changes pushed by hive · public allowlisted repos', bar);
     var status = element('span', 'reader-status', 'Waiting for pushed changes…', bar);
     status.setAttribute('role', 'status');
+    // Close button: tries window.close(), falls back to navigating to the dashboard root
+    var closeBtn = element('button', 'reader-close', 'Close', bar);
+    closeBtn.setAttribute('type', 'button');
+    closeBtn.setAttribute('title', 'Close code activity and return to the dashboard');
+    closeBtn.setAttribute('aria-label', 'Close code activity');
+    closeBtn.addEventListener('click', function(){
+      try { window.close(); } catch {}
+      if (!window.closed) {
+        try {
+          var url = new URL(window.location.href);
+          url.searchParams.delete('kiosk');
+          url.searchParams.delete('view');
+          window.location.assign(url.toString());
+        } catch (e) {
+          window.location.href = '/';
+        }
+      }
+    });
     var button = element('button', 'reader-pause', 'Pause', bar);
     button.setAttribute('type', 'button');
     button.setAttribute('aria-pressed', 'false');
@@ -11458,10 +11553,14 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     }
     function dashboardWakeRender() {
       if (document.hidden || _dashboardRenderScheduled || !_dashboardRenderJobs.size) return;
+      // Defer renders while the feedback modal is open to prevent the
+      // description field from losing focus during background refreshes.
+      if (window._feedbackModalOpen) return;
       _dashboardRenderScheduled = true;
       dashboardIdle(function() {
         _dashboardRenderScheduled = false;
         if (document.hidden) return;
+        if (window._feedbackModalOpen) return;
         const job = dashboardNextWork(_dashboardRenderJobs);
         if (!job) return;
         _dashboardRenderJobs.delete(job.key);
@@ -11572,6 +11671,28 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       const d = { request_type: feedbackVal('feedback-type'), target_repo: feedbackVal('feedback-target'), title: feedbackVal('feedback-title'), description: feedbackVal('feedback-description'), include_diagnostics: document.getElementById('feedback-include-diagnostics')?.checked !== false, include_project_repos: document.getElementById('feedback-include-projects')?.checked === true };
       try { localStorage.setItem(FEEDBACK_DRAFT_KEY, JSON.stringify(d)); } catch {}
     }
+    function clearFeedbackForm() {
+      const overlay = document.getElementById('feedback-overlay'); if (!overlay) return;
+      const titleEl = document.getElementById('feedback-title');
+      const descEl = document.getElementById('feedback-description');
+      const typeRadios = overlay.querySelectorAll('input[name="feedback-kind"]');
+      const targetEl = document.getElementById('feedback-target');
+      const includeDiagEl = document.getElementById('feedback-include-diagnostics');
+      const includeProjEl = document.getElementById('feedback-include-projects');
+      if (titleEl) titleEl.value = '';
+      if (descEl) descEl.value = '';
+      typeRadios.forEach(function(r) { r.checked = r.value === 'bug'; });
+      if (targetEl) targetEl.value = 'hive';
+      if (includeDiagEl) includeDiagEl.checked = true;
+      if (includeProjEl) includeProjEl.checked = false;
+      window._feedbackScreenshots = [];
+      renderFeedbackThumbs();
+      updateFeedbackPreview();
+      const hiddenType = document.getElementById('feedback-type');
+      if (hiddenType) hiddenType.value = 'bug';
+      document.getElementById('feedback-description').placeholder = feedbackPlaceholder('bug');
+      renderFeedbackDiagnosticsDisclosure();
+    }
     function feedbackVal(id) { const el = document.getElementById(id); return el ? el.value : ''; }
     function feedbackMention(login) { login = feedbackGitHubLogin(login); return login ? '@' + login : ''; }
     function feedbackHubLabel(status) { return status && status.hub_linked ? ('hub-linked: ' + (status.hub_name || 'hub')) : 'hub-less'; }
@@ -11661,6 +11782,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       document.body.appendChild(overlay);
       overlay.addEventListener('click', function(e) { if (e.target === overlay) closeFeedbackModal(); });
       document.body.classList.add('modal-open'); document.documentElement.classList.add('modal-open');
+      window._feedbackModalOpen = true;
       const type = (tab === 'feature' || draft.request_type === 'feature') ? 'feature' : 'bug';
       overlay.querySelector('input[name="feedback-kind"][value="' + type + '"]').checked = true;
       document.getElementById('feedback-type')?.remove();
@@ -11696,7 +11818,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       ['feedback-submit-tab','feedback-reports-tab'].forEach(function(id) { const el = document.getElementById(id); if (!el) return; const active = (id === 'feedback-submit-tab') === (tab === 'submit'); el.classList.toggle('active', active); el.setAttribute('aria-selected', active ? 'true' : 'false'); });
       if (tab === 'reports') await loadFeedbackReports(true);
     }
-    function closeFeedbackModal() { const el = document.getElementById('feedback-overlay'); if (el) el.remove(); }
+    function closeFeedbackModal() { const el = document.getElementById('feedback-overlay'); if (el) el.remove(); document.body.classList.remove('modal-open'); document.documentElement.classList.remove('modal-open'); window._feedbackModalOpen = false; }
 
     // ---- iPhone widget (Scriptable) hand-off -------------------------------
     // Opens Scriptable in context: first `scriptable:///add` imports the widget
@@ -11920,6 +12042,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
         if (!r.ok) throw new Error('HTTP ' + r.status + (r.statusText ? ' ' + r.statusText : '') + ' from /api/feedback/report: ' + (data.error || String(raw).replace(/\s+/g, ' ').trim().slice(0, 200) || 'no error detail returned; check the hive server logs'));
         if (!data.prefill_url) throw new Error('the hive did not return a prefilled issue link');
         try { localStorage.removeItem(FEEDBACK_DRAFT_KEY); } catch {}
+        clearFeedbackForm();
         renderFeedbackPrefillResult(data);
         loadFeedbackReports(false);
       } catch (e) { console.error('feedback submission failed', e); showToast('Feedback failed: ' + ((e && e.message) || String(e)) + (responded ? '' : ' (before the request completed; see the browser console)'), 'error'); }
@@ -44320,7 +44443,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       { value: 'claude-sonnet-4.6', label: 'Sonnet 4.6' },
       { value: 'claude-sonnet-4.5', label: 'Sonnet 4.5' },
       { value: 'claude-haiku-4.5', label: 'Haiku 4.5' },
-      { value: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+      { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
       { value: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' },
       { value: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
       { value: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
@@ -44334,8 +44457,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
       { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
       { value: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview' },
-      { value: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-      { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+      { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' },
       // Gemini CLI aliases: they follow whatever model the installed CLI maps
       // them to (see geminiAlwaysIncludeModels in cli_models.go and the
       // Gemini note in docs/cli-pins.md). `auto` routes each turn between a
@@ -64893,8 +65015,9 @@ function burnAreaChart() {
       'aborted': 'Voice note stopped before any text was recognised.'
     });
 
-    let _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {} };
+    let _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
     let _sessionsRole = '';
+    let _sessionsUser = '';
     let _sessionsSelected = '';
     let _sessionsCollapsed = {};
     let _sessionsLoaded = false;
@@ -64912,6 +65035,14 @@ function burnAreaChart() {
     // "Seed from..." providers) register {id, label, title, run(ctx)} here and
     // get an entry in the bar's "More" menu. Empty registry renders no menu.
     const SESSIONS_INPUT_ACTIONS = [];
+    // Publish (POST /api/sessions/{id}/publish-request, #22045): the session
+    // hands its RFC over as .hive/outbound/publish-NAME.json and the person
+    // clicking Publish in the dashboard is the confirmation. Offered only when
+    // GET /api/sessions says dashboard.sessions.publish is on; off, the
+    // guidance keeps the manual path (`spektacular publish <name>` with the
+    // person's own login) and the dashboard offers nothing.
+    const SESSIONS_PUBLISH_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+    const SESSIONS_PUBLISH_NAME_MAX = 100;
 
     // ── Pure helpers (unit-tested) ──
     function sessionsRoleCanWrite(role) {
@@ -65111,6 +65242,31 @@ function burnAreaChart() {
       if (max > 0 && running >= max) return { ok: false, reason: 'This hive is at its limit of ' + max + ' running sessions. Close one first.' };
       return { ok: true, reason: '' };
     }
+    // The Publish action: the hive has dashboard.sessions.publish on, the
+    // caller has a write role and created the session (the server enforces
+    // all of it again), and the session has a repository to publish to.
+    function sessionsCanPublish(data, role, user, session) {
+      if (!data || data.publish !== true || !sessionsRoleCanWrite(role) || !session || !session.workspace_repo) return false;
+      if (session.status !== SESSIONS_STATUS_RUNNING && session.status !== SESSIONS_STATUS_ENDED) return false;
+      return !user || session.creator === user;
+    }
+    function sessionsCheckPublishName(name) {
+      const n = String(name || '').trim();
+      if (!n) return 'Enter the name of the spec the session handed over.';
+      if (n.length > SESSIONS_PUBLISH_NAME_MAX || !SESSIONS_PUBLISH_NAME_PATTERN.test(n)) return 'Use letters, digits, dot, dash or underscore (up to ' + SESSIONS_PUBLISH_NAME_MAX + ' characters), starting with a letter or digit.';
+      return true;
+    }
+    // One line for the toast from the 201 {publish: {repo, push, rfc, children}}.
+    function sessionsPublishResultText(pub) {
+      const p = pub || {};
+      const children = Array.isArray(p.children) ? p.children.length : 0;
+      const filed = [];
+      if (p.rfc && p.rfc.number) filed.push('RFC #' + p.rfc.number + (p.rfc.existed ? ' (already open)' : ''));
+      if (children) filed.push(children + ' child issue' + (children === 1 ? '' : 's'));
+      let text = 'Published to ' + (p.repo || 'the session\'s repository') + (filed.length ? ': ' + filed.join(' and ') : '');
+      if (p.push && p.push.branch) text += '; pushed ' + p.push.branch;
+      return text + '.';
+    }
     // Where a session's CLI runs: the hive's shared checkout (repo + path) or,
     // without one, the session's own empty directory.
     function sessionsWorkspaceLabel(ws) {
@@ -65230,7 +65386,8 @@ function burnAreaChart() {
         const resp = await fetch('/api/role');
         const data = await resp.json();
         _sessionsRole = data.role || '';
-      } catch (e) { _sessionsRole = ''; }
+        _sessionsUser = data.user || '';
+      } catch (e) { _sessionsRole = ''; _sessionsUser = ''; }
     }
     async function loadSessions() {
       try {
@@ -65243,9 +65400,10 @@ function burnAreaChart() {
           vendors: Array.isArray(data.vendors) ? data.vendors : [],
           limits: data.limits || {},
           workspace: data.workspace || {},
+          publish: data.publish === true,
         };
       } catch (e) {
-        if (!_sessionsLoaded) _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {} };
+        if (!_sessionsLoaded) _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
         else return;
       }
       const wasEnabled = sessionsIsEnabled();
@@ -65392,6 +65550,7 @@ function burnAreaChart() {
         ? '<details class="sessions-menu"><summary class="hv-btn btn-secondary btn-sm" aria-label="Session actions">⋯</summary><div class="sessions-menu-items">'
           + '<button type="button" data-action="sessionsRename" data-arg0="' + esc(s.id) + '">Rename</button>'
           + '<button type="button" data-action="sessionsRegroup" data-arg0="' + esc(s.id) + '">Change group</button>'
+          + (sessionsCanPublish(_sessionsData, _sessionsRole, _sessionsUser, s) ? '<button type="button" data-action="sessionsPublish" data-arg0="' + esc(s.id) + '" title="File the RFC and child issues this session handed over in ' + esc(s.workspace_repo) + ', with the hive\'s credential">Publish spec…</button>' : '')
           + closeItem + '</div></details>'
         : '';
       return '<div class="sessions-pane-head"><span class="sessions-pane-title">' + esc(s.name || s.id) + '</span>'
@@ -65860,6 +66019,20 @@ function burnAreaChart() {
         showToast('Resuming session…', 'success');
         await loadSessions();
       } catch (e) { showToast('Could not resume the session: ' + e.message, 'error'); }
+    }
+
+    // ── Publish ──
+    async function sessionsPublish(id) {
+      const s = (_sessionsData.sessions || []).find(function(x) { return x.id === id; });
+      if (!sessionsCanPublish(_sessionsData, _sessionsRole, _sessionsUser, s)) return;
+      const name = await hivePrompt({ title: 'Publish spec', label: 'Name of the spec the session handed over (.hive/outbound/publish-NAME.json). The hive pushes ' + 'hive-session/' + s.id + ' and files the RFC and its child issues in ' + s.workspace_repo + '.', confirmLabel: 'Publish', validate: sessionsCheckPublishName });
+      if (!name) return;
+      try {
+        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim() });
+        const pub = data.publish || {};
+        const url = pub.rfc && pub.rfc.url ? String(pub.rfc.url) : '';
+        showToast(sessionsPublishResultText(pub), 'success', url ? { actionLabel: 'Open RFC', onAction: function() { window.open(url, '_blank', 'noopener'); } } : false);
+      } catch (e) { showToast('Could not publish: ' + e.message, 'error'); }
     }
 
     // ── Input bar ──
@@ -72193,7 +72366,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Agents & tooling', label: 'Re-entrant turns and PR follow-up windows', key: 'turn.reentrant.enabled', text: 'reentrant re-entrant turn envelope background fleet pr follow-up resume window retention turn.reentrant.enabled turn.reentrant.background_fleet_enabled turn.pr_follow_up.max_age turn.pr_follow_up.resume_id_max_age turn.pr_follow_up.retention' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Data directories and session retention', key: 'data.metrics_dir', text: 'data directories metrics logs agent configs claude copilot bob sessions retention prune janitor data.agents_dir data.bob_sessions_dir data.claude_sessions_dir data.copilot_sessions_dir data.logs_dir data.metrics_dir data.session_retention_days' },
       { tab: 'Features', section: 'Integrations & observability', label: 'Standalone deployment upgrades', key: 'deployment.podman_mode', text: 'deployment podman quadlet rootless rootful docker compose upgrade helper request dir deployment.podman_mode deployment.upgrade_helper deployment.upgrade_request_dir' },
-      { tab: 'Features', section: 'Review gate', label: 'Review gate: comments, dispatch and out-of-scope findings', key: 'review.post_comments', text: 'review swarm post comments fan out parallel perspectives combined all authors fix human prs acknowledge no findings confidence score priority labels fixer agent human decision label self authored decision policy reviews per head revise verdicts webhook event driven debounce pending ttl redispatch out of scope backlog issues recommendations review.post_comments review.self_authored_decision_policy review.event_driven review.event_debounce_s review.pending_ttl review.max_redispatch review.head_max_retries review.max_reviews_per_head review.revise_verdicts_before review.out_of_scope_backlog_disabled review.max_out_of_scope_backlog_issues review.recommendations.enabled review.recommendations.min_ready_to_open' },
+      { tab: 'Features', section: 'Review gate', label: 'Review gate: comments, dispatch and out-of-scope findings', key: 'review.post_comments', text: 'review swarm post comments fan out parallel perspectives combined all authors fix human prs acknowledge no findings confidence score priority labels fixer agent human decision label self authored decision policy reviews per head revise verdicts webhook event driven debounce pending ttl redispatch out of scope backlog issues recommendations review.post_comments review.self_authored_decision_policy review.event_driven review.event_debounce_s spare ci pending headroom review.pending_ttl review.spare_ci_pending review.max_redispatch review.head_max_retries review.max_reviews_per_head review.revise_verdicts_before review.out_of_scope_backlog_disabled review.max_out_of_scope_backlog_issues review.recommendations.enabled review.recommendations.min_ready_to_open' },
       { tab: 'Features', section: 'Review gate', label: 'Review evidence bundles', key: 'evidence.enabled', text: 'review evidence bundles audit signing key ed25519 evidence.enabled evidence.signing_key_file' },
       { tab: 'Features', section: 'Review gate', label: 'Benchmarks', key: 'benchmarks.publish', text: 'benchmarks leaderboard publish anonymized hive hash repo consent benchmarks.publish benchmarks.repo_consent hivecommons.dev/benchmarks' },
       { tab: 'Features', section: 'Integrations & observability', label: 'GitLab, Gitea and Forgejo forges', key: 'gitlab.gitlab_url', text: 'gitlab gitea forgejo codeberg forge instance url token env token file gitlab.gitlab_url gitlab.token_env gitlab.token_file gitea.gitea_url gitea.token_env gitea.token_file forgejo.forgejo_url forgejo.token_env forgejo.token_file' },
@@ -79427,6 +79600,7 @@ function burnAreaChart() {
       const attrib = (_configState.data || {}).attribution || {};
       const genAdv = (_configState.data || {}).general_advanced || {};
       const attribOn = genAdv.attribution_trailer !== undefined ? genAdv.attribution_trailer !== false : attrib.attributionTrailer !== false; // default on
+      const plainFooterOn = genAdv.plain_text_agent_footer === true; // default off
       const evalInterval = genAdv.eval_interval_s || 0;
       const explainMode = genAdv.explain_mode || '';
       return `
@@ -79467,6 +79641,10 @@ function burnAreaChart() {
           <span class="config-toggle-label">Show attribution trailer on PRs/issues ${settingHelpMark('settings', 'general', 'Show attribution trailer on PRs/issues', `Append attribution trailer (agent, backend, model) to agent-created PRs and issues &mdash; audit log always records regardless. Hive-wide: one setting for all agents.`)}</span>
         </div>
         ${renderGovWriteForFloorTier(genAdv)}
+        <div class="config-toggle mt-5" data-setting-key="project.plain_text_agent_footer">
+          <div class="config-toggle-switch ${plainFooterOn ? 'on' : ''}" data-action="togglePlainTextAgentFooter" data-arg-types="t"></div>
+          <span class="config-toggle-label">Plain-text agent footer (no emoji) ${yamlHint('project.plain_text_agent_footer')} ${settingHelpMark('settings', 'general', 'Plain-text agent footer (no emoji)', `Write the footer on agent comments, PRs and issues without the emoji, for projects that ask for plain text. Hive-wide: one setting for all agents. New agent sessions read it at launch, so no restart is needed.`)}</span>
+        </div>
         ${renderGovLoopPacing(genAdv)}`;
     }
 
@@ -79640,6 +79818,25 @@ function burnAreaChart() {
         el.classList.toggle('on'); // revert on failure
         el.setAttribute('aria-checked', turningOn ? 'false' : 'true');
         showToast('Failed to update issue writing for the weakest model contributors use: ' + err.message, 'error');
+      }
+    }
+
+    async function togglePlainTextAgentFooter(el) {
+      const turningOn = !el.classList.contains('on');
+      el.classList.toggle('on');
+      try {
+        const res = await fetch('/api/config/governor/general-advanced', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ plain_text_agent_footer: turningOn }),
+        });
+        if (!res.ok) throw new Error(await saveErrorMessage(res));
+        const data = await res.json();
+        _configState.data.general_advanced = data;
+        showToast('Plain-text agent footer ' + (turningOn ? 'enabled' : 'disabled') + ' for new agent sessions');
+      } catch (err) {
+        el.classList.toggle('on'); // revert on failure
+        showToast('Failed to update plain-text agent footer: ' + err.message, 'error');
       }
     }
 
@@ -89887,6 +90084,10 @@ function burnAreaChart() {
             <div class="config-field"><label>Max re-dispatches ${yamlHint('review.max_redispatch')} ${settingHelpMark('review-swarm', 'configuration', 'Max re-dispatches', `How many times one PR head's pending reviews may expire before the planner stops re-kicking and holds the PR for a human (default 3). 0 uses the default.`)}</label><input type="number" min="0" step="1" value="${esc(String(rv.max_redispatch || ''))}" placeholder="3" data-change-action="markDirty" data-arg0="review" data-arg1="max_redispatch" data-arg-types="s,s,N"></div>
             <div class="config-field"><label>Max head retries ${yamlHint('review.head_max_retries')} ${settingHelpMark('review-swarm', 'configuration', 'Max head retries', `With agents.<name>.review_heads, how many times one head's review of a perspective may be re-sent when it posts no verdict. 0 uses Max re-dispatches.`)}</label><input type="number" min="0" step="1" value="${esc(String(rv.head_max_retries || ''))}" placeholder="0" data-change-action="markDirty" data-arg0="review" data-arg1="head_max_retries" data-arg-types="s,s,N"></div>
           </div>
+          <div class="config-field-row">
+            <div class="config-field"><label>Spare slots on CI-pending heads ${yamlHint('review.spare_ci_pending')} ${settingHelpMark('review-swarm', 'configuration', 'Spare slots on CI-pending heads', `Whether a reviewer slot nothing else wanted this cycle goes to a PR whose CI is still running, the head most likely to be pushed again. always (the default) spends it: a faster first verdict. never leaves those heads until their CI settles, then reviews them in the normal order. when headroom above spends it only while the lowest provider headroom (the usage gauge) is above the percentage; with no headroom reading the slot stays idle.`)}</label><select id="rv-spare-ci-pending-mode" data-change-action="markDirtyReviewSpareCIPending">${['always', 'never', 'when_headroom_above'].map(v => `<option value="${v}"${reviewSpareCIPendingParts(rv.spare_ci_pending).mode === v ? ' selected' : ''}>${v === 'when_headroom_above' ? 'when headroom above' : v}</option>`).join('')}</select></div>
+            <div class="config-field" id="rv-spare-ci-pending-pct-field" ${reviewSpareCIPendingParts(rv.spare_ci_pending).mode === 'when_headroom_above' ? '' : 'hidden'}><label>Headroom above (%) ${settingHelpMark('review-swarm', 'configuration', 'Headroom above', `With when headroom above: the lowest provider headroom percentage, 0 to 100, a CI-pending head needs before it may take a spare slot. Equal to it is not above. Blank uses 20.`)}</label><input type="number" id="rv-spare-ci-pending-pct" min="0" max="100" step="1" value="${esc(reviewSpareCIPendingParts(rv.spare_ci_pending).pct)}" placeholder="20" data-change-action="markDirtyReviewSpareCIPending"></div>
+          </div>
           <div class="config-subgroup">Out-of-scope findings</div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${rv.out_of_scope_backlog_disabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="review" data-key="out_of_scope_backlog_disabled"></div>
@@ -93450,6 +93651,25 @@ function burnAreaChart() {
 
     function markDirtyReviewFixerFallbackAgents(text) {
       markDirty('review', 'fixer_fallback_agents', String(text || '').split(',').map(s => s.trim()).filter(Boolean));
+    }
+
+    // review.spare_ci_pending (#21829): always (stored as unset), never, or
+    // when_headroom_above:<pct>.
+    function reviewSpareCIPendingParts(value) {
+      const raw = String(value || '').trim().toLowerCase();
+      const m = raw.match(/^when_headroom_above\s*:\s*([0-9.]+)$/);
+      if (m) return { mode: 'when_headroom_above', pct: m[1] };
+      return { mode: raw === 'never' ? 'never' : 'always', pct: '' };
+    }
+    function markDirtyReviewSpareCIPending() {
+      const modeEl = document.getElementById('rv-spare-ci-pending-mode');
+      const pctEl = document.getElementById('rv-spare-ci-pending-pct');
+      const field = document.getElementById('rv-spare-ci-pending-pct-field');
+      const mode = modeEl ? modeEl.value : 'always';
+      const threshold = mode === 'when_headroom_above';
+      if (field) field.hidden = !threshold;
+      if (threshold && pctEl && pctEl.value === '') pctEl.value = '20';
+      markDirty('review', 'spare_ci_pending', threshold ? 'when_headroom_above:' + Number(pctEl ? pctEl.value : 20) : mode);
     }
 
     // Reviewer agents pick-list (Settings → Features → Review Gate →

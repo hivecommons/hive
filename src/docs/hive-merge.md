@@ -2915,12 +2915,13 @@ landed via #N (merged)" — never the author's standing
 ```sh
 hive-merge --repo <owner/repo> --number <N> [--method squash|merge|rebase] \
            [--expect-sha <sha>] [--update-branch]
+# <N> may also be given bare: hive-merge <N> --repo <owner/repo> ...
 ```
 
 | Flag | Required | Default |
 | --- | :---: | --- |
 | `--repo` | yes | — |
-| `--number` (alias `--pr`) | yes | — |
+| `--number` (alias `--pr`, or a bare `<N>`) | yes | — |
 | `--method` | no | `squash` |
 | `--expect-sha` | no | auto-resolved (see below) |
 | `--update-branch` | no | off |
@@ -2929,8 +2930,9 @@ Both `--flag value` and `--flag=value` forms work. `--squash`, `--merge`, and
 `--rebase` are accepted as method shorthands. `--admin` is accepted and
 **ignored** — the hive never admin-bypasses branch protection.
 
-`--repo` and `--number` must resolve, or the script exits `2`. `--number` must
-be an integer, or the script exits `2`.
+`--repo` and the PR number (`--number`, or a bare numeric argument) must
+resolve, or the script exits `2`. The number must be an integer, or the script
+exits `2`.
 
 ### `--expect-sha` is auto-resolved, not optional in effect
 

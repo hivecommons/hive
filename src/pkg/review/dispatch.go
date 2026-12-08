@@ -339,16 +339,37 @@ type DispatchOptions struct {
 	// hive that does not require review approval was recorded, the PR moved
 	// to 070-fixing, and no agent was ever told (Danathar/dns-failover#155).
 	AnsweredHeadsOnly bool
+
+	// WithholdCIPendingSpare keeps review kicks off PR heads whose CI is
+	// still running (ReviewPriorityCIPendingSpare) even above the provider
+	// floor; such a head is reviewed once its CI settles and it falls into a
+	// normal band. The caller decides it from review.spare_ci_pending and
+	// provider headroom (hivecommons/hive#21829). False keeps the historical
+	// behaviour.
+	WithholdCIPendingSpare bool
 }
 
-// spareCIPendingGuard names the autoscale provider guard that holds the
-// ci-pending-spare band this cycle, or "" when spare slots may go to it.
+// SpareCIPendingSettingHold is the SpareCIPendingHeld reason when
+// review.spare_ci_pending, not the provider floor, holds a pending-CI head
+// (hivecommons/hive#21829).
+const SpareCIPendingSettingHold = "review.spare_ci_pending"
+
+// spareCIPendingGuard names what holds the ci-pending-spare band this cycle:
+// the autoscale provider guard when the floor is down, else
+// SpareCIPendingSettingHold when the setting withholds it, else "" when spare
+// slots may go to it.
 func (o DispatchOptions) spareCIPendingGuard() string {
 	headroom := float64(-1)
 	if o.ProviderHeadroomKnown {
 		headroom = o.ProviderHeadroomPct
 	}
-	return autoscale.ProviderGuard(o.ProviderBudgetExceeded, headroom)
+	if guard := autoscale.ProviderGuard(o.ProviderBudgetExceeded, headroom); guard != "" {
+		return guard
+	}
+	if o.WithholdCIPendingSpare {
+		return SpareCIPendingSettingHold
+	}
+	return ""
 }
 
 type DispatchState struct {
@@ -706,7 +727,9 @@ type DispatchPlan struct {
 	// SpareCIPendingHeld are the pending-CI heads that still owed
 	// perspectives but were kept out of this cycle's spare review slots
 	// because the provider floor is down (DispatchOptions.ProviderBudgetExceeded,
-	// ProviderHeadroomPct). Reason names the autoscale guard. They are not
+	// ProviderHeadroomPct) or review.spare_ci_pending withholds them
+	// (DispatchOptions.WithholdCIPendingSpare). Reason names the autoscale
+	// guard, or SpareCIPendingSettingHold for the setting. They are not
 	// Waiting: the hold is deliberate, not a reviewer shortage.
 	SpareCIPendingHeld []ReviewWait
 	// Promoted are the heads this cycle walked ahead of the rest of the
@@ -1094,6 +1117,8 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		// Below the provider floor the autoscaler adds no reviewer, so the
 		// ones there are not spent on a head whose CI is still running: it
 		// is the head most likely to be pushed again (hivecommons/hive#21830).
+		// review.spare_ci_pending (#21829) can withhold those slots above the
+		// floor too; the head waits for its CI and returns in a normal band.
 		if spareGuard != "" && pr.Priority == ReviewPriorityCIPendingSpare {
 			if len(pendingMissingPerspectives(plan.State, pr, opts.Perspectives.List(), delivered)) > 0 {
 				plan.SpareCIPendingHeld = append(plan.SpareCIPendingHeld, ReviewWait{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: spareGuard})

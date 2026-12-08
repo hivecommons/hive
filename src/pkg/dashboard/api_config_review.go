@@ -214,6 +214,9 @@ type reviewConfigPutBody struct {
 	// PendingTTL is a Go duration; empty or "0" uses the default and a
 	// negative value disables expiry, exactly as the loader reads it.
 	PendingTTL                 *string `json:"pending_ttl"`
+	// SpareCIPending is review.spare_ci_pending (hivecommons/hive#21829):
+	// always | never | when_headroom_above:<pct>.
+	SpareCIPending             *string `json:"spare_ci_pending"`
 	MaxRedispatch              *int    `json:"max_redispatch"`
 	HeadMaxRetries             *int    `json:"head_max_retries"`
 	OutOfScopeBacklogDisabled  *bool   `json:"out_of_scope_backlog_disabled"`
@@ -515,6 +518,14 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	if body.PendingTTL != nil {
 		dispatch.PendingTTL = strings.TrimSpace(*body.PendingTTL)
 	}
+	if body.SpareCIPending != nil {
+		spare, err := config.ParseSpareCIPending(*body.SpareCIPending)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		dispatch.SpareCIPending = spare
+	}
 	if err := dispatch.ValidateReviewEventDispatch(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -691,6 +702,7 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.Review.EventDebounceS = dispatch.EventDebounceS
 	cfg.Review.PendingTTL = dispatch.PendingTTL
+	cfg.Review.SpareCIPending = dispatch.SpareCIPending
 	if body.MaxRedispatch != nil {
 		cfg.Review.MaxRedispatch = *body.MaxRedispatch
 	}

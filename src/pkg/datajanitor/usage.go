@@ -133,7 +133,7 @@ func satSub(total, free uint64) int64 {
 // where statfs statistics belong to the server rather than to the mount.
 func isNetworkFS(t uint32) bool {
 	switch t {
-	case unix.NFS_SUPER_MAGIC, unix.SMB_SUPER_MAGIC, unix.SMB2_SUPER_MAGIC, unix.CIFS_SUPER_MAGIC:
+	case nfsSuperMagic, smbSuperMagic, smb2SuperMagic, cifsSuperMagic:
 		return true
 	}
 	return false

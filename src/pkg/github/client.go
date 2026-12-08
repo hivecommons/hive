@@ -321,6 +321,17 @@ type Client struct {
 	// Resolved per call: the ledger is built after the client, and until it
 	// exists nothing is "released in the ledger".
 	issueClaimLedgerHive func() string
+	// issueClaimCommit is the atomic claim gate for a `claim` request
+	// (issue_request_watcher.go, SetIssueClaimCommit). It records the claim
+	// in the hub's issue-claim ledger BEFORE any forge label is written, so
+	// two autoscaled replicas cannot both win an issue they saw unclaimed in
+	// the same demand snapshot. Nil keeps the legacy label-first path for
+	// clients with no ledger (standalone use, tests).
+	issueClaimCommit IssueClaimCommit
+	// issueClaimLane maps a materialized replica's agent name to its lane base
+	// ("scanner-2" -> "scanner"); see claimLabel. Nil means identity: every
+	// holder keeps its own label.
+	issueClaimLane func(agent string) string
 	// inProgress resolves the hive/in-progress start-signal setting (see
 	// issue_inprogress.go). Nil → the label is not applied or swept.
 	inProgress func() InProgressSetting
@@ -434,6 +445,9 @@ type Client struct {
 	reporterTrustHoldEnabled func(repo string) bool
 	reporterTrusted          func(login, association string) bool
 	otherNeedsHumanReason    func(repo string, number int) bool
+	// headApproved reports whether the swarm's aggregate approves repo#number
+	// at head (pr_executed_decision_release.go). nil approves nothing.
+	headApproved func(repo string, number int, head string) bool
 	// relayContributor reports whether a login holds a live contributor
 	// (relay) claim, the provenance that exempts its PRs from the
 	// clanker-requested parking (pr_clanker_requested.go). nil knows no relay
@@ -2678,6 +2692,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		labels = c.parkClankerRequestedPR(ctx, repo, pr, labels, clankerBudget)
 		labels, reporterTrustReason := c.reconcileReporterTrustSignal(ctx, repo, pr, labels)
 		labels = c.clearReleasedReporterTrustNeedsHuman(ctx, repo, pr.GetNumber(), labels)
+		labels = c.clearExecutedDecisionNeedsHuman(ctx, repo, pr, labels)
 		attrMeta, hasAttr := ParseAttributionTrailer(pr.GetBody())
 		runKey, planRef := ParseRunTrailers(pr.GetBody())
 		headRef, _, _ := prHeadOrigin(pr)
@@ -3822,7 +3837,7 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 		c.recordWriteAudit(AuditActionSentinelBlockedApproval, InvocationMeta{Agent: AttributionAgentGovernor},
 			WriteTarget{Repo: full, Number: number},
 			"agent", queuedBy, "label", blocked)
-		return res, fmt.Errorf("approving PR: %s label blocks Hive approval and auto-merge", blocked)
+		return res, fmt.Errorf("approving PR: %w", sentinelBlockedApprovalError{label: blocked})
 	}
 	if err := c.gateChangesRequested(ctx, full, number, ChangesRequestedGateActionApprove, PRAuditPathQueue,
 		changesRequestedGateOptions{allowOverride: true, supersedesOwn: true}); err != nil {

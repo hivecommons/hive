@@ -241,7 +241,19 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		// claims do not — the holder's own PR is the open PR. A hive
 		// agent's own dispatch (Holder is the agent name) also refuses an
 		// issue that agent filed for outside help (hivecommons/hive#17299).
-		_, held := ledger.Lookup(req.Repo, req.Issue)
+		prev, held := ledger.Lookup(req.Repo, req.Issue)
+		if held && req.Kind == claims.KindAgent && prev.Kind == claims.KindHuman && !strings.EqualFold(prev.Holder, req.Holder) {
+			// The person withdrew their claim with `/unclaim` after the
+			// ledger recorded it: release it now rather than refusing
+			// agents until its TTL runs out (hivecommons/hive#22182). A
+			// lookup failure keeps the claim: unknown is not a verdict.
+			if unclaimed, uerr := gh.IssueHumanUnclaimedSince(ctx, req.Repo, req.Issue, prev.Holder, prev.ClaimedAt); uerr == nil && unclaimed {
+				if _, _, rerr := ledger.Release(req.Repo, req.Issue, prev.Holder, claims.KindHuman, "/unclaim comment by "+prev.Holder); rerr != nil {
+					slog.Warn("[claims] owner /unclaim comment not applied to the ledger", "repo", req.Repo, "issue", req.Issue, "by", prev.Holder, "error", rerr)
+				}
+				prev, held = ledger.Lookup(req.Repo, req.Issue)
+			}
+		}
 		var reason string
 		var err error
 		switch {
@@ -257,8 +269,50 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		default:
 			reason, err = gh.IssueClaimBlockReason(ctx, req.Repo, req.Issue)
 		}
-		if err != nil || reason != "" || req.Kind != claims.KindContributor {
+		if err != nil || reason != "" {
 			return reason, err
+		}
+		if req.Kind == claims.KindAgent {
+			// An agent never supersedes a person: an owner or maintainer
+			// claim made outside the ledger (assignee, `/claim` comment,
+			// hand-applied hive/claimed-by-human) refuses an agent's new
+			// claim exactly as a KindHuman ledger entry would, whatever
+			// order the scanner pass and the person's claim arrived in
+			// (hivecommons/hive#22153). A renewal is left alone: the agent
+			// already holds the issue. A lookup failure admits, as for a
+			// contributor: unknown is not a verdict.
+			if held {
+				// A person's ledger claim refuses the agent with a reason
+				// that names them, not the ledger's bare rank refusal
+				// (hivecommons/hive#22182).
+				if prev.Kind == claims.KindHuman && !strings.EqualFold(prev.Holder, req.Holder) {
+					return claims.HumanClaimReason("claimed in the ledger", prev.Holder), nil
+				}
+				return "", nil
+			}
+			human, at, herr := gh.IssueHumanClaimComment(ctx, req.Repo, req.Issue, req.Holder)
+			if herr != nil {
+				return "", nil
+			}
+			login, ok := claims.ParseHumanClaimReason(human)
+			if !ok {
+				return "", nil
+			}
+			if !at.IsZero() {
+				// The owner's `/claim` comment becomes a KindHuman ledger
+				// entry dated by the comment, so every later pass, the
+				// dashboard and the claim history see the person's claim,
+				// not only this refusal (hivecommons/hive#22182). A
+				// KindHuman request skips this admission check, so this
+				// does not recurse.
+				if _, cerr := ledger.Claim(claims.Request{Repo: req.Repo, Issue: req.Issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: at}); cerr != nil {
+					slog.Warn("[claims] owner /claim comment not recorded in the ledger", "repo", req.Repo, "issue", req.Issue, "by", login, "error", cerr)
+				}
+			}
+			return human, nil
+		}
+		if req.Kind != claims.KindContributor {
+			return "", nil
 		}
 		// A person's claim outside the ledger (assignee, `/claim` comment,
 		// hand-applied hive/claimed-by-human) outranks a contributor: it
@@ -435,15 +489,16 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 					// stage is the engine's: the release is a fact and the
 					// engine re-derives the issue (010 while it is open,
 					// nothing once it closed).
-					remove := claims.ClaimedByLabels(c)
-					if c.TakenFrom != "" {
-						remove = append(remove, claims.PreemptedLabel(c.TakenFrom))
-					}
-					if len(remove) > 0 {
-						run("remove claim labels", c, func(ctx context.Context, gh *github.Client) error {
-							return gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, remove...)
-						})
-					}
+					run("remove claim labels", c, func(ctx context.Context, gh *github.Client) error {
+						remove := gh.ClaimedByLabels(c)
+						if c.TakenFrom != "" {
+							remove = append(remove, claims.PreemptedLabel(c.TakenFrom))
+						}
+						if len(remove) == 0 {
+							return nil
+						}
+						return gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, remove...)
+					})
 					run("released stage", c, func(ctx context.Context, gh *github.Client) error {
 						return gh.StageFacts().ClaimReleased(ctx, gh.IssueStageRef(c.Repo, c.Issue), c.Holder)
 					})
@@ -612,6 +667,14 @@ func recordAgentStart(ledger *claims.Ledger, org, agentName, repo string, issue 
 		return
 	}
 	qualified := qualifyClaimRepo(org, repo)
+	if signal == github.AgentStartSignalClaim {
+		// The pre-write atomic gate (issueClaimCommit) already recorded this
+		// exact claim: renewing it again would repeat the admission read for
+		// no state change and re-fire the label hook.
+		if c, held := ledger.Lookup(qualified, issue); held && c.Kind == claims.KindAgent && c.Holder == agentName {
+			return
+		}
+	}
 	if signal == github.AgentStartSignalFiledClaim {
 		if _, listed := ledger.MarkListed(qualified, issue, agentName); !listed && logger != nil {
 			logger.Debug("issue-claims: self-filed issue someone else holds; not listed", "agent", agentName, "repo", repo, "issue", issue)
@@ -644,6 +707,56 @@ func qualifyClaimRepo(org, repo string) string {
 		return org + "/" + repo
 	}
 	return repo
+}
+
+// issueClaimCommit adapts the ledger to the GitHub client's pre-write atomic
+// claim guard (github.Client.SetIssueClaimCommit). A `claim` request calls it
+// BEFORE writing an ownership label or stage fact, so two autoscaled replicas
+// that both saw the issue as unclaimed cannot both proceed. The gate is
+// serialised by the ledger: it admits the agent a kick already listed, or
+// lists an unheld issue to the first claimant. The loser gets won=false and
+// the winner's name, and its request is denied. With no ledger installed the
+// legacy label-first path is preserved.
+func issueClaimCommit(ledger func() *claims.Ledger, org string) github.IssueClaimCommit {
+	if ledger == nil {
+		return nil
+	}
+	return func(_ context.Context, repo string, number int, agent string) (bool, string, error) {
+		l := ledger()
+		if l == nil {
+			return true, "", nil
+		}
+		qualified := qualifyClaimRepo(org, repo)
+		res, started, err := l.ClaimOnStartOrList(qualified, number, agent, false)
+		if err != nil {
+			return false, "", err
+		}
+		if started && res.Outcome.Changed() {
+			return true, "", nil
+		}
+		return false, res.Claim.Holder, nil
+	}
+}
+
+// issueClaimLane resolves an agent to the lane that owns its claim label: a
+// materialized replica ("scanner-2") to its base ("scanner"), an ordinary
+// agent to itself, and a replica already scaled out of the config to its
+// derived base (claims.ReplicaBase). Every replica of a lane therefore writes
+// and recognises ONE `hive/claimed-by-<lane>` label.
+func issueClaimLane(cfg *config.Config) func(string) string {
+	return func(agent string) string {
+		agent = strings.TrimSpace(agent)
+		if cfg == nil || agent == "" {
+			return agent
+		}
+		if ac, ok := cfg.Agents[agent]; ok {
+			if ac.ReplicaOf != "" {
+				return ac.ReplicaOf
+			}
+			return agent
+		}
+		return claims.ReplicaBase(agent)
+	}
 }
 
 // ledgerClaimLookup adapts the ledger to the GitHub client's fallback claim

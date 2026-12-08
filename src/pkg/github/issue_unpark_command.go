@@ -885,6 +885,11 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 			body = renderUnparkLabelDrivenReply(parking) + "\n\n" + maintainerCommandReference()
 		case unparkCommandApprove, unparkCommandDecision, unparkCommandDone:
 			if la.enabled {
+				if isWorkflowApplyApproval(command) {
+					if err := c.dispatchApprovedWorkflowDiff(ctx, owner, repo, issue, comments, candidate, actor); err != nil {
+						return false, err
+					}
+				}
 				return c.unparkLabelDrivenCommand(ctx, displayRepo, owner, repo, issue, candidate, command, result, audit)
 			}
 		}
@@ -937,6 +942,14 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	}
 	if command.NoAgentWork() {
 		return c.recordNoAgentWorkDecision(ctx, displayRepo, owner, repo, number, labels, candidate, command, result)
+	}
+	// An approved workflow diff goes to the applier before the park labels
+	// come off, so a failed read retries the whole approval next pass
+	// (hivecommons/hive#22018).
+	if isWorkflowApplyApproval(command) {
+		if err := c.dispatchApprovedWorkflowDiff(ctx, owner, repo, issue, comments, candidate, actor); err != nil {
+			return false, err
+		}
 	}
 	needsHuman := unparkNeedsHumanOutcome{}
 	hasNeedsHuman := c.hasNeedsHumanLabel(labels)

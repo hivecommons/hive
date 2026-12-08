@@ -246,6 +246,11 @@ type Prefill struct {
 	Footer string
 	// BundleURL links the stored diagnostic bundle; empty when storing failed.
 	BundleURL string
+	// BundleMarkdown carries the full diagnostic report markdown when the bundle
+	// could not be stored (e.g., self-hosted hive without App installation token
+	// access to the target repo). It is included directly in the issue body so
+	// the user doesn't have to copy-paste it manually.
+	BundleMarkdown string
 	// Labels, when non-empty, becomes the `labels=` parameter.
 	Labels []string
 }
@@ -255,8 +260,11 @@ type Prefill struct {
 // follows a failed write (a hub-less hive's App installation token cannot
 // write to a repo the App is not installed on, #21468), and claiming "no
 // installation token" read as "your GitHub App is not connected".
-func bundleLine(bundleURL string) string {
+func bundleLine(bundleURL, bundleMarkdown string) string {
 	if strings.TrimSpace(bundleURL) == "" {
+		if strings.TrimSpace(bundleMarkdown) != "" {
+			return "Diagnostic bundle (not stored - included below):\n\n" + strings.TrimSpace(bundleMarkdown)
+		}
 		return "Diagnostic bundle: not stored (the hive could not save it to this repository). Please paste the diagnostics shown in the feedback dialog, or any relevant details, below."
 	}
 	return "Diagnostic bundle: " + strings.TrimSpace(bundleURL)
@@ -265,7 +273,7 @@ func bundleLine(bundleURL string) string {
 // PrefillBody renders the issue body, truncating Description so the whole body
 // stays within MaxPrefillBodyBytes. The bundle line is never dropped.
 func PrefillBody(p Prefill) string {
-	fixed := strings.TrimSpace(p.OpenedBy) + "\n\n%s\n\n---\n" + strings.TrimSpace(p.Footer) + "\n\n" + bundleLine(p.BundleURL) + "\n"
+	fixed := strings.TrimSpace(p.OpenedBy) + "\n\n%s\n\n---\n" + strings.TrimSpace(p.Footer) + "\n\n" + bundleLine(p.BundleURL, p.BundleMarkdown) + "\n"
 	desc := strings.TrimSpace(p.Description)
 	body := fmt.Sprintf(fixed, desc)
 	if len(body) <= MaxPrefillBodyBytes {
@@ -273,7 +281,7 @@ func PrefillBody(p Prefill) string {
 	}
 	overhead := len(body) - len(desc)
 	room := MaxPrefillBodyBytes - overhead
-	const marker = "\n\n… (truncated — the full description is in the diagnostic bundle)"
+	const marker = "\n\n… (truncated - the full description is in the diagnostic bundle)"
 	room -= len(marker)
 	if room < 0 {
 		room = 0

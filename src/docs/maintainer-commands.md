@@ -307,8 +307,11 @@ a bare `reject` keeps its ordinary meaning (changes requested, nudging the
 author), while an explicit `close superseded by #N` is answered with why the
 PR stays open. The sweep's
 `hive/supersession-pending` cause label keeps the unresolved decision at 085
-through CI or rebase failures; reopening the issue, rewriting the claim, or
-choosing `hive/keep-open` clears the sweep's park on its next pass.
+through CI or rebase failures; reopening the issue, rewriting the claim,
+choosing `hive/keep-open`, or a trusted maintainer's `/hive decision approve`
+on the PR's current head clears the sweep's park on its next pass — the same
+`approve` reply used to answer the review swarm
+([#22165](https://github.com/hivecommons/hive/issues/22165)).
 
 On a **hive-authored** PR (`author/hive`) parked at `stage/085-needs-decision`
 the same trusted human has a second lever

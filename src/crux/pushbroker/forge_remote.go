@@ -17,8 +17,8 @@ import (
 const DefaultForgeBaseURL = "https://github.com"
 
 // credentialUsername is the user name git sends with a minted token. GitHub
-// requires a non-empty one and ignores its value; Forgejo authenticates the
-// token in the password field and ignores the user name too.
+// requires a non-empty one and ignores its value; Gitea and Forgejo
+// authenticate the token in the password field and ignore the user name too.
 const credentialUsername = "x-access-token"
 
 // ForgeRemote is where one repo is cloned from and pushed to, and the minter

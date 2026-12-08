@@ -76,6 +76,13 @@ type phrases struct {
 	// goodbye is the one light line for a farewell in a 1:1 meeting
 	// (chitchat.go). Empty falls back to English.
 	goodbye string
+	// confirmAsk asks which details to confirm when a confirmation request
+	// names none (confirm.go). Empty falls back to English.
+	confirmAsk string
+	// confirmHeard reads back the details she just heard before a bare
+	// confirmation request; "%s" is what she heard (confirm.go). Empty
+	// falls back to English.
+	confirmHeard string
 }
 
 // rateLimitedLine is the rate-limit line, in the persona's language.
@@ -140,6 +147,24 @@ func (p phrases) goodbyeLine() string {
 		return p.goodbye
 	}
 	return localized["en"].goodbye
+}
+
+// confirmAskLine is the question she asks when a confirmation request names
+// no subject, in the persona's language.
+func (p phrases) confirmAskLine() string {
+	if p.confirmAsk != "" {
+		return p.confirmAsk
+	}
+	return localized["en"].confirmAsk
+}
+
+// confirmHeardLine reads back the details she heard, in the persona's
+// language; "%s" is what she heard.
+func (p phrases) confirmHeardLine() string {
+	if p.confirmHeard != "" {
+		return p.confirmHeard
+	}
+	return localized["en"].confirmHeard
 }
 
 // unsourcedText is the not-sure line for an unsourced research figure.
@@ -214,6 +239,8 @@ var localized = map[string]phrases{
 		sttDown:       "I've stopped getting the audio transcript, so type in chat if you need me.",
 		ttsChat:       "(I couldn't say this out loud, so here it is in chat.) ",
 		goodbye:       "Bye for now!",
+		confirmAsk:    "Which details should I confirm?",
+		confirmHeard:  "Here's what I heard: %s. Is that right?",
 	},
 	"es": {
 		acks:          []string{"Déjame revisarlo.", "Un segundo.", "Lo averiguo.", "A ver."},
@@ -234,6 +261,8 @@ var localized = map[string]phrases{
 		sttDown:       "He dejado de recibir la transcripción de audio; escríbeme en el chat si me necesitas.",
 		ttsChat:       "(No he podido decirlo en voz alta, así que lo pongo en el chat.) ",
 		goodbye:       "¡Hasta luego!",
+		confirmAsk:    "¿Qué detalles debo confirmar?",
+		confirmHeard:  "Esto es lo que oí: %s. ¿Es correcto?",
 	},
 	"fr": {
 		acks:          []string{"Je vérifie.", "Un instant.", "Je vais voir.", "Voyons voir."},
@@ -254,6 +283,8 @@ var localized = map[string]phrases{
 		sttDown:       "Je ne reçois plus la transcription audio ; écrivez dans le chat si vous avez besoin de moi.",
 		ttsChat:       "(Je n'ai pas pu le dire à voix haute, donc je l'écris dans le chat.) ",
 		goodbye:       "À bientôt !",
+		confirmAsk:    "Quels détails dois-je confirmer ?",
+		confirmHeard:  "Voici ce que j'ai entendu : %s. Est-ce exact ?",
 	},
 	"de": {
 		acks:          []string{"Ich schaue kurz nach.", "Einen Moment.", "Ich finde es heraus.", "Mal sehen."},
@@ -274,6 +305,8 @@ var localized = map[string]phrases{
 		sttDown:       "Ich bekomme das gesprochene Wort nicht mehr mit; schreib im Chat, wenn du mich brauchst.",
 		ttsChat:       "(Ich konnte das nicht laut sagen, deshalb steht es im Chat.) ",
 		goodbye:       "Bis bald!",
+		confirmAsk:    "Welche Details soll ich bestätigen?",
+		confirmHeard:  "Das habe ich gehört: %s. Stimmt das?",
 	},
 	"pt": {
 		acks:          []string{"Deixa eu verificar.", "Só um instante.", "Vou descobrir.", "Vamos ver."},
@@ -289,6 +322,8 @@ var localized = map[string]phrases{
 		modeAutoAck:   "De volta ao modo automático.",
 		rateLimited:   "Meu acesso ao modelo está limitado por alguns minutos; vou usar o que tenho.",
 		goodbye:       "Até logo!",
+		confirmAsk:    "Quais detalhes devo confirmar?",
+		confirmHeard:  "Foi isto que ouvi: %s. Está correto?",
 	},
 	"it": {
 		acks:          []string{"Controllo subito.", "Un attimo.", "Lo scopro.", "Vediamo."},
@@ -304,6 +339,8 @@ var localized = map[string]phrases{
 		modeAutoAck:   "Torno alla modalità automatica.",
 		rateLimited:   "Il mio accesso al modello ha un limite per qualche minuto; userò quello che ho.",
 		goodbye:       "A presto!",
+		confirmAsk:    "Quali dettagli devo confermare?",
+		confirmHeard:  "Ho sentito questo: %s. È corretto?",
 	},
 }
 

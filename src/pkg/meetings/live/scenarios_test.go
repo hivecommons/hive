@@ -901,6 +901,8 @@ func simScenarios() []simRun {
 			name: "3 People: a group farewell gets the fixed goodbye with no ack",
 			steps: []simStep{
 				{desc: "three people", join: []string{"Ana", "Bo", "Cyr"}},
+				{desc: "a mid-sentence vocative statement is answered, not dropped", say: &simSay{who: "Ana", text: "Right, Betty, it's Albany, California. Not New York.", spoken: true},
+					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "Albany"}}},
 				{desc: "a farewell in the group", say: &simSay{who: "Ana", text: "Okay Betty, we're good, bye.", spoken: true},
 					wantSays:  []string{simGoodbye},
 					wantEvent: []simEventWant{{trigger: betty.TriggerAddressed, question: "we're good"}}},
