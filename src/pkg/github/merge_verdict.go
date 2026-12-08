@@ -59,6 +59,9 @@ type MergeVerdict struct {
 	// human-merge rule keeps for a person (a human-merge label, the
 	// human-merge-path label, or a breaking-change title); those two also
 	// leave the eligible bucket, so merge-eligible.json does not list them.
+	// In a repo whose auto-merge is off it also marks a verdict that is
+	// outstanding for a Hive-side gate, or unknown because GitHub's
+	// mergeability was not read: no sweep merges there either way.
 	// Only the dashboard reads the flag itself.
 	HandMerge bool `json:"hand_merge,omitempty"`
 	// ReviewChangesRequested marks a verdict for a PR whose current head the
