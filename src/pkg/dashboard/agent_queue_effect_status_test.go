@@ -13,13 +13,13 @@ import (
 // wins over the built-in classification, so the badges, Drain mode and the
 // auto-balancer all see the same category.
 func TestBuildMissingRuntimeAgent_QueueEffect(t *testing.T) {
-	cfg := &config.Config{Agents: map[string]config.AgentConfig{
+	cfg := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{
 		"scanner":    {Role: "scanner", Enabled: true},
 		"dedupe":     {Role: "dedupe", Enabled: true},
 		"reviewer":   {Role: "reviewer", Enabled: true},
 		"pinned":     {Role: "scanner", QueueEffect: "gates", Enabled: true},
 		"custom-bot": {Role: "custom", Enabled: true},
-	}}
+	}}}
 	cases := map[string]string{
 		"scanner":    config.QueueEffectProduces,
 		"dedupe":     config.QueueEffectResolves,

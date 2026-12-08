@@ -40,7 +40,7 @@ func TestDefaultQueueEffectForRole(t *testing.T) {
 }
 
 func TestAgentQueueEffect(t *testing.T) {
-	cfg := &Config{Agents: map[string]AgentConfig{
+	cfg := &Config{AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
 		"scanner":     {Role: "scanner"},
 		"scanner-2":   {Role: "scanner", ReplicaOf: "scanner"},
 		"reviewer":    {}, // role empty: falls back to the name
@@ -50,7 +50,7 @@ func TestAgentQueueEffect(t *testing.T) {
 		"scout-2":     {Role: "scanner", ReplicaOf: "scout"},
 		"helper":      {Role: "guide"},
 		"helper-pin":  {Role: "guide", QueueEffect: " Gates "},
-	}}
+	}}}
 	cases := []struct {
 		agent string
 		want  string
@@ -99,7 +99,7 @@ func TestCompileModePolicies_MatchesHandEdits(t *testing.T) {
 	}
 
 	cfg := &Config{
-		Agents: queueEffectFleet(),
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: queueEffectFleet()},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {Threshold: 40, Policies: map[string]string{
 				QueueEffectProduces: "pause",
@@ -130,13 +130,13 @@ func TestCompileModePolicies_MatchesHandEdits(t *testing.T) {
 
 func TestCompileModePolicies_ExplicitCadenceWins(t *testing.T) {
 	cfg := &Config{
-		Agents: map[string]AgentConfig{
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
 			"scanner":   {Role: "scanner"},
 			"scanner-2": {Role: "scanner", ReplicaOf: "scanner"},
 			"quality":   {Role: "quality"},
 			"dedupe":    {Role: "dedupe"},
 			"reviewer":  {Role: "reviewer"},
-		},
+		}},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {
 				Cadences: map[string]Cadence{"scanner": "4h", "reviewer": "continuous"},
@@ -162,10 +162,10 @@ func TestCompileModePolicies_ExplicitCadenceWins(t *testing.T) {
 
 func TestCompileModePolicies_PerAgentOverride(t *testing.T) {
 	cfg := &Config{
-		Agents: map[string]AgentConfig{
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
 			"scanner":   {Role: "scanner", QueueEffect: "resolves"},
 			"architect": {Role: "architect"},
-		},
+		}},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {Policies: map[string]string{"produces": "pause", "resolves": "keep"}},
 		}},
@@ -179,7 +179,7 @@ func TestCompileModePolicies_PerAgentOverride(t *testing.T) {
 
 func TestCompileModePolicies_IdempotentAndRecompiles(t *testing.T) {
 	cfg := &Config{
-		Agents: map[string]AgentConfig{"scanner": {Role: "scanner"}, "quality": {Role: "quality"}},
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{"scanner": {Role: "scanner"}, "quality": {Role: "quality"}}},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {Policies: map[string]string{"produces": "pause"}},
 		}},
@@ -268,8 +268,8 @@ func TestModeConfigYAML_WithoutPoliciesUnchanged(t *testing.T) {
 		t.Fatalf("policies = %v, want nil", m.Policies)
 	}
 	cfg := &Config{
-		Agents:   map[string]AgentConfig{"scanner": {Role: "scanner"}, "quality": {Role: "quality"}},
-		Governor: GovernorConfig{Modes: map[string]ModeConfig{"idle": m}},
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{"scanner": {Role: "scanner"}, "quality": {Role: "quality"}}},
+		Governor:           GovernorConfig{Modes: map[string]ModeConfig{"idle": m}},
 	}
 	cfg.CompileModePolicies()
 	want := map[string]Cadence{"scanner": "15m", "ci-maintainer": "15m"}
