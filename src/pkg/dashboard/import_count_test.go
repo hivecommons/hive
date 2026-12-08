@@ -107,8 +107,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// so dashboard releases record the reviewed head in the same ledger used
 	// by the governor (hivecommons/hive#20164), plus pkg/taskworkflow, whose
 	// engine, store and token store the /api/task-workflows handlers answer
-	// from once SetTaskWorkflows hands them over (hivecommons/hive#20645).
-	const maxDashboardInternalImports = 83
+	// from once SetTaskWorkflows hands them over (hivecommons/hive#20645),
+	// plus pkg/apphealth, whose permission requirement table and App settings
+	// URL the App permission preflight banners share with the 412 remedy, so
+	// the two cannot drift (hivecommons/hive#22441).
+	const maxDashboardInternalImports = 84
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
