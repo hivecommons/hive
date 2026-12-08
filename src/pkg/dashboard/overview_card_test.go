@@ -456,7 +456,13 @@ func TestDecidePRCardPrecedence(t *testing.T) {
 			return p
 		}()}, cardBandAuthorUpdate, "stage:072:author"},
 		{"085 not your turn", cardPRRow{repoFull: cardTestRepo, pr: cardPR(1, "alice", "stage/085-needs-decision")}, cardBandUnexplained, "unexplained:stage_085_not_your_turn"},
-		{"090 with no your-turn decision", cardPRRow{repoFull: cardTestRepo, pr: cardPR(1, "alice", "stage/090-ready-for-human-merge")}, cardBandUnexplained, "unexplained:stage_090_not_your_turn"},
+		// The merge state was read (hivecommons/hive#22405: an unread one is
+		// stage:090:merge_state_unread), and nothing made it your turn.
+		{"090 with no your-turn decision", cardPRRow{repoFull: cardTestRepo, pr: func() github.PullRequest {
+			p := cardPR(1, "alice", "stage/090-ready-for-human-merge")
+			p.Mergeable = github.MergeableYes
+			return p
+		}(), verdict: &github.MergeVerdict{State: github.MergeVerdictOutstanding, Reason: "awaiting review approval"}}, cardBandUnexplained, "unexplained:stage_090_not_your_turn"},
 		// A trust refusal of the merge relay in an auto-merge-on repo: the
 		// classifier marks it a hand merge, so the stored decision is
 		// hand_merge_required and the row is Merge by hand, not Unexplained.
