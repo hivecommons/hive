@@ -331,18 +331,17 @@ func (f *giteaForge) CreateIssueComment(ctx context.Context, repo string, number
 // AddLabels lives in gitea_labels.go: it verifies what the forge applied
 // and creates a label the repo lacks (#19910).
 
-// RemoveLabel removes a single label via
-// DELETE /repos/{owner}/{repo}/issues/{index}/labels/{label}. Modern
-// Gitea/Forgejo accept the label name in the path. A 404 (label not present) is
-// treated as success to satisfy the interface's idempotent-remove contract.
-// RemoveLabel removes a label from an issue or pull request by name. Gitea's
+// RemoveLabel removes a label from an issue or pull request. Gitea's
 // DELETE /repos/{owner}/{repo}/issues/{index}/labels/{id} takes the label's
 // numeric id, not its name (Forgejo also accepts a name there, which is why
 // the old name-based delete passed the Forgejo lane while silently removing
 // nothing on Gitea: the 404 an unmatched path produces was treated as
-// idempotent success). The name is resolved against the repo's label list
-// first; a label the repo does not define is a successful no-op, and Gitea
-// itself treats deleting an unattached label as a no-op, so the call stays
+// idempotent success). The label argument may therefore be either a name,
+// which is resolved against the repo's label list first, or the label's id
+// as a decimal string, which the stage-engine labeler
+// (giteaForge.OpenIssueLabeler) passes straight from its fresh issue read.
+// A label the repo does not define is a successful no-op, and Gitea itself
+// treats deleting an unattached label as a no-op, so the call stays
 // idempotent on both forges.
 func (f *giteaForge) RemoveLabel(ctx context.Context, repo string, number int, label string) error {
 	owner, name := f.ownerRepo(repo)
@@ -350,12 +349,16 @@ func (f *giteaForge) RemoveLabel(ctx context.Context, repo string, number int, l
 	if label == "" {
 		return nil
 	}
-	id, found, err := f.repoLabelID(ctx, owner, name, label)
-	if err != nil {
-		return fmt.Errorf("%s: remove label from %s/%s#%d: %w", f.label, owner, name, number, err)
-	}
-	if !found {
-		return nil
+	id, err := strconv.ParseInt(label, 10, 64)
+	if err != nil || id <= 0 {
+		var found bool
+		id, found, err = f.repoLabelID(ctx, owner, name, label)
+		if err != nil {
+			return fmt.Errorf("%s: remove label from %s/%s#%d: %w", f.label, owner, name, number, err)
+		}
+		if !found {
+			return nil
+		}
 	}
 	endpoint := fmt.Sprintf("/repos/%s/%s/issues/%d/labels/%d",
 		url.PathEscape(owner), url.PathEscape(name), number, id)

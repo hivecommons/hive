@@ -672,6 +672,37 @@ func TestGiteaRemoveLabelNotFoundIsOK(t *testing.T) {
 	}
 }
 
+// TestGiteaRemoveLabelByIDString verifies that a decimal id passed as the
+// label argument (the stage-engine labeler's spelling, taken from its fresh
+// issue read) deletes by that id directly, without the repo-labels lookup a
+// name needs.
+func TestGiteaRemoveLabelByIDString(t *testing.T) {
+	var gotMethod, gotPath string
+	var listedLabels bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/repos/hivecommons/hive/labels"):
+			listedLabels = true
+			_, _ = w.Write([]byte(`[{"id": 42, "name": "hold"}]`))
+		default:
+			gotMethod, gotPath = r.Method, r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer srv.Close()
+
+	f := newTestGitea(t, srv.URL, "hivecommons")
+	if err := f.RemoveLabel(context.Background(), "hive", 7, "42"); err != nil {
+		t.Fatalf("RemoveLabel by id string: %v", err)
+	}
+	if gotMethod != http.MethodDelete || !strings.HasSuffix(gotPath, "/repos/hivecommons/hive/issues/7/labels/42") {
+		t.Errorf("RemoveLabel sent %s %s, want DELETE .../issues/7/labels/42", gotMethod, gotPath)
+	}
+	if listedLabels {
+		t.Error("RemoveLabel by id string should not list the repo labels")
+	}
+}
+
 func TestGiteaSetHold(t *testing.T) {
 	var lastMethod, lastPath, lastBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
