@@ -32,13 +32,24 @@ claude_refreshless_login() {
   local src="$1" dst="$2" tmp
   command -v jq >/dev/null 2>&1 || return 1
   [ -f "$src" ] || return 1
+  # The staged dir is writable from inside the container: never write
+  # through a symlink or into a directory planted at the target (#22412).
+  if [ -L "$dst" ] || [ -d "$dst" ]; then return 1; fi
   tmp="$(umask 077; mktemp "${dst}.restage.XXXXXX" 2>/dev/null)" || return 1
   if ( umask 077; jq -ce '.claudeAiOauth as $o | select(($o | type) == "object" and (($o.accessToken // "") | type) == "string" and ($o.accessToken // "") != "") | {claudeAiOauth: ($o | del(.refreshToken, .refreshTokenExpiresAt))}' "$src" > "$tmp" 2>/dev/null ) \
-     && chmod 600 "$tmp" 2>/dev/null && mv -f "$tmp" "$dst" 2>/dev/null; then
+     && chmod 600 "$tmp" 2>/dev/null && claude_restage_rename "$tmp" "$dst"; then
     return 0
   fi
   rm -f "$tmp"
   return 1
+}
+
+# claude_restage_rename <tmp> <dst> : rename <tmp> over <dst> without
+# following a symlink to a directory at <dst>, which plain `mv -f` would move
+# <tmp> into. This closes the window between the check above and the rename.
+# GNU mv takes -T, BSD/macOS mv takes -h; with neither, the write fails closed.
+claude_restage_rename() {
+  mv -fT "$1" "$2" 2>/dev/null || mv -fh "$1" "$2" 2>/dev/null
 }
 
 # claude_restage_state <host-credentials> <staged-credentials> [now-ms] :

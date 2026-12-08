@@ -440,6 +440,32 @@ check "a failing jq writes nothing" "1" "$(PATH="$JQ_FAIL_BIN:$PATH" claude_refr
 check "the staged copy is unchanged" "$BEFORE" "$(cat "$STAGED")"
 check "and no temporary file is left" "host.json staged.json" "$(cd "$RS" && echo *)"
 
+# The container can write its ~/.claude, so a link it plants at the staged
+# path must not redirect the host-side write outside the staging dir.
+PLANT="$WORK/planted"; VICTIM="$WORK/victim"
+mkdir -p "$PLANT"; printf 'host file\n' > "$VICTIM"
+rm -f "$STAGED"; ln -s "$PLANT" "$STAGED"
+CLAUDE_RESTAGE_WARNED_FOR=""
+OUT="$(claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+check "a symlink to a directory at the staged path receives nothing" "" "$(cd "$PLANT" && find . -mindepth 1)"
+lacks "and no re-stage is claimed for it" "$OUT" "Re-staged"
+contains "the refused re-stage is reported" "$OUT" "could not re-stage"
+rm -f "$STAGED"; ln -s "$VICTIM" "$STAGED"
+OUT="$(claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+check "a symlink to a file at the staged path is not written through" "host file" "$(cat "$VICTIM")"
+lacks "and no re-stage is claimed for that either" "$OUT" "Re-staged"
+rm -f "$STAGED"; mkdir "$STAGED"
+OUT="$(claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+check "a directory at the staged path receives nothing" "" "$(cd "$STAGED" && find . -mindepth 1)"
+rmdir "$STAGED"
+# A link swapped in after the check: the rename replaces the link itself.
+printf 'x\n' > "$RS/swap.tmp"; ln -s "$PLANT" "$RS/swap"
+claude_restage_rename "$RS/swap.tmp" "$RS/swap"
+check "the rename does not move into a linked directory" "" "$(cd "$PLANT" && find . -mindepth 1)"
+check "the rename replaces the link with the file" "file x" \
+  "$([ -f "$RS/swap" ] && [ ! -L "$RS/swap" ] && echo file) $(cat "$RS/swap" 2>/dev/null)"
+rm -f "$RS/swap"
+
 echo ""
 echo "-- nothing left behind --"
 LEFT="$(find "$FAKE_TMP" -maxdepth 1 -name 'hive-cli-stage.*' 2>/dev/null | wc -l | tr -d ' ')"

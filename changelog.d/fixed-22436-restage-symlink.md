@@ -1,0 +1,1 @@
+- `just contribute-hive claude` no longer follows a symlink or writes into a directory that the container plants at its staged `.credentials.json` when it re-stages the host's Claude login. The re-stage is skipped and reported as `could not re-stage`, and the rename never follows a link at the target ([#22436](https://github.com/hivecommons/hive/issues/22436)).
