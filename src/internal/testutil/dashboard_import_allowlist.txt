@@ -50,6 +50,8 @@ github.com/hivecommons/hive/pkg/adminmcp
 github.com/hivecommons/hive/pkg/advisor
 github.com/hivecommons/hive/pkg/advisory
 github.com/hivecommons/hive/pkg/agentaudit
+# apphealth: the App permission preflight (#22441) uses the same table-driven requirement set and settings-URL builder the App health classifiers use, so the banner and the 412 remedy cannot drift; a leaf importing only config and github.
+github.com/hivecommons/hive/pkg/apphealth
 github.com/hivecommons/hive/pkg/askai
 # atomicfile: the merged ledger persists through the one shared stdlib-only temp-file + fsync + rename write instead of its own drifted copy (hivecommons/hive#20136).
 github.com/hivecommons/hive/pkg/atomicfile

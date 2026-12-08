@@ -24,7 +24,7 @@ func TestNoFleetWideWebhookSecretConfigKey(t *testing.T) {
 
 func walkYAMLKeys(t *testing.T, typ reflect.Type, path string, seen map[reflect.Type]bool, visit func(path, key string)) {
 	t.Helper()
-	for typ.Kind() == reflect.Ptr || typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array || typ.Kind() == reflect.Map {
+	for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array || typ.Kind() == reflect.Map {
 		if typ.Kind() == reflect.Map {
 			typ = typ.Elem()
 			continue
