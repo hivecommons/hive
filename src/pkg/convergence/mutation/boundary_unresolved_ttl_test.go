@@ -78,6 +78,56 @@ func TestBoundaryExpiresRefusedUnknownIssueCreatePastTTL(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#22400: an issue comment posted through plain Execute (no
+// observation of its own) and left Unknown by an ambiguous response was
+// refused and reported stuck forever. Past the default unresolved TTL the
+// refused call must expire it, report it resolved instead of stuck, and let
+// the next attempt post.
+func TestBoundaryExpiresRefusedUnknownIssueCommentPastTTL(t *testing.T) {
+	b := testBoundary(t, "enforce")
+	now := time.Unix(100, 0)
+	b.Executor.Now = func() time.Time { return now }
+	stuck := 0
+	var resolved []string
+	b.OnStuck = func(Operation, time.Duration) { stuck++ }
+	b.OnResolved = func(id string) { resolved = append(resolved, id) }
+	claim := effects.Claim{Repo: "acme/widget", Kind: effects.KindIssueComment, Target: "1192"}
+	id := boundaryEffect(claim).LogicalID()
+
+	ambiguous := errors.New("502 Bad Gateway")
+	if _, err := b.Execute(context.Background(), claim, func(context.Context) (effects.Result, error) {
+		return effects.Result{}, ambiguous
+	}); !errors.Is(err, ambiguous) {
+		t.Fatalf("first execute err = %v", err)
+	}
+
+	now = now.Add(effects.DefaultUnresolvedTTL + DefaultStuckAfter)
+	_, err := b.Execute(context.Background(), claim, func(context.Context) (effects.Result, error) {
+		t.Fatal("effect must not run on a refused attempt")
+		return effects.Result{}, nil
+	})
+	if !errors.Is(err, effects.ErrNeedsReconciliation) || !errors.Is(err, effects.ErrUnresolvedExpired) {
+		t.Fatalf("past TTL err = %v, want refusal carrying ErrUnresolvedExpired", err)
+	}
+	if op, _ := b.Executor.Journal.Get(id); op.Status != StatusNotApplied {
+		t.Fatalf("past TTL status = %s, want NotApplied", op.Status)
+	}
+	if stuck != 0 {
+		t.Fatalf("stuck = %d after expiry, want no report", stuck)
+	}
+	if len(resolved) != 1 || resolved[0] != id {
+		t.Fatalf("resolved = %v, want [%s]", resolved, id)
+	}
+
+	ran := false
+	if _, err := b.Execute(context.Background(), claim, func(context.Context) (effects.Result, error) {
+		ran = true
+		return effects.Result{Provenance: "https://github.example/acme/widget/issues/1192#issuecomment-1"}, nil
+	}); err != nil || !ran {
+		t.Fatalf("retry err=%v ran=%v, want the comment to post", err, ran)
+	}
+}
+
 // Reconciliation still wins inside the TTL: an issue found externally
 // resolves the op Applied (replayed without creating), one definitively
 // absent releases a retry.
