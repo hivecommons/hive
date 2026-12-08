@@ -224,3 +224,75 @@ func TestBindProwLgtmWarningNamesPermissionOnlyOn403(t *testing.T) {
 		})
 	}
 }
+
+// Without Commit statuses write the App is in a configuration state, not a
+// fault (#22303): the first 403 is logged once, later bindings on the repo
+// skip the write GitHub would refuse and still return the reporting error,
+// and the once-per-PR comment stands in for the binding.
+func TestBindProwLgtmDegradesAfterStatuses403(t *testing.T) {
+	rec := &prowQueueRecorder{}
+	api := prowQueueServer(t, "lgtm", http.StatusForbidden, rec)
+	defer api.Close()
+	var logBuf bytes.Buffer
+	c := NewClient("token", "acme", []string{"widget"}, slog.New(slog.NewTextHandler(&logBuf, nil)), api.URL)
+	for i := range 3 {
+		err := c.bindProwLgtm(context.Background(), "acme", "widget", 7, "0123456789abcdef", "alice")
+		if err == nil {
+			t.Fatalf("pass %d: want the reporting error returned", i)
+		}
+		if i > 0 && !errors.Is(err, ErrStatusesWriteSkipped) {
+			t.Fatalf("pass %d: err = %v, want ErrStatusesWriteSkipped", i, err)
+		}
+	}
+	if len(rec.statuses) != 1 {
+		t.Fatalf("status writes = %d, want 1 (later passes skip the refused write)", len(rec.statuses))
+	}
+	if got := strings.Count(logBuf.String(), prowLgtmStatusForbiddenMsg); got != 1 {
+		t.Fatalf("permission WARN logged %d times, want once per run:\n%s", got, logBuf.String())
+	}
+	if rec.comments != 1 {
+		t.Fatalf("warning comments = %d, want 1", rec.comments)
+	}
+}
+
+// A non-403 failure is not a missing grant: the next binding writes again.
+func TestBindProwLgtmRetriesAfterNon403(t *testing.T) {
+	rec := &prowQueueRecorder{}
+	api := prowQueueServer(t, "lgtm", http.StatusBadGateway, rec)
+	defer api.Close()
+	c := NewClient("token", "acme", []string{"widget"}, nil, api.URL)
+	for i := range 2 {
+		if err := c.bindProwLgtm(context.Background(), "acme", "widget", 7, "0123456789abcdef", "alice"); err == nil || errors.Is(err, ErrStatusesWriteSkipped) {
+			t.Fatalf("pass %d: err = %v, want the 502 returned", i, err)
+		}
+	}
+	if len(rec.statuses) != 2 {
+		t.Fatalf("status writes = %d, want 2", len(rec.statuses))
+	}
+}
+
+// The boot grant check marks the whole installation; the cooldown lets one
+// write probe again, and a write that succeeds lifts every mark.
+func TestStatusesGrantMemo(t *testing.T) {
+	var m statusesGrantMemo
+	now := time.Date(2026, 12, 8, 14, 0, 0, 0, time.UTC)
+	if m.denied("acme/widget", now) {
+		t.Fatal("zero memo denies")
+	}
+	if !m.markDenied(statusesInstallationKey, now) {
+		t.Fatal("first mark is not the run's first")
+	}
+	if !m.denied("Acme/Widget", now) || !m.denied("other/repo", now.Add(statusesDeniedCooldown-time.Second)) {
+		t.Fatal("installation mark does not cover every repository within the cooldown")
+	}
+	if m.denied("acme/widget", now.Add(statusesDeniedCooldown)) {
+		t.Fatal("mark outlived the cooldown")
+	}
+	if m.markDenied("acme/widget", now) {
+		t.Fatal("second mark reported as the run's first")
+	}
+	m.allowed("ACME/widget")
+	if m.denied("acme/widget", now) || m.denied("other/repo", now) {
+		t.Fatal("a successful write did not lift the marks")
+	}
+}

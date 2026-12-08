@@ -1840,6 +1840,11 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 			b.githubAppDiag, b.githubAppState = diag, state
 			b.logger.Warn("GitHub App installation does not cover every configured repo", "state", state.String(), "detail", diag)
 		}
+		// The App is not granted Commit statuses write by default (#22015):
+		// say once at boot which status paths run degraded without it.
+		grantCtx, cancelGrant := context.WithTimeout(b.ctx, advisoryEnsureBudget)
+		deps.checkStatusesGrant(grantCtx, b.ghClient)
+		cancelGrant()
 	}
 
 	b.advisoryStore = advisory.NewStore()

@@ -192,9 +192,21 @@ func (g *Gate) escalateMissingGrant(ctx context.Context, b BackstopAPI, repo str
 	if len(missing) == 0 {
 		return false
 	}
-	h := g.HealthFor([]string{repo})
-	g.Log.Warn(GrantMissingEscalationMsg, "repo", repo, "installation", h.Installation, "granted", h.Granted,
-		"heads", strings.Join(missing, ","), "hint", MissingGrantHint)
+	// A missing grant is a configuration state (hivecommons/hive#22303):
+	// the escalation is logged once per repository per run, not every sweep.
+	g.mu.Lock()
+	key := strings.ToLower(repo)
+	first := !g.escalated[key]
+	if g.escalated == nil {
+		g.escalated = map[string]bool{}
+	}
+	g.escalated[key] = true
+	g.mu.Unlock()
+	if first {
+		h := g.HealthFor([]string{repo})
+		g.Log.Warn(GrantMissingEscalationMsg, "repo", repo, "installation", h.Installation, "granted", h.Granted,
+			"heads", strings.Join(missing, ","), "hint", MissingGrantHint)
+	}
 	return true
 }
 
