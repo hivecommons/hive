@@ -275,6 +275,14 @@ type IssueUnparkSweepOptions struct {
 	// posted since askedAt answers it. It must not call GitHub. nil admits
 	// PRs by stage label only.
 	PRDecisionAsked func(repo string, number int) (head string, askedAt time.Time, ok bool)
+	// PRVerdictBlocking reports the review verdict on repo#number (owner/repo)
+	// at head when it asks for changes (reject, changes_requested): a
+	// `/hive decision approve` answers a review question, but the stage
+	// engine never lets an approval override a rejection, so the reply to an
+	// approval on such a head names the verdict that still holds the PR
+	// instead of promising the merge path (hivecommons/hive#22430). It must
+	// not call GitHub. nil reads every head as not blocked.
+	PRVerdictBlocking func(repo string, number int, head string) (verdict string, blocking bool)
 	// TrustedMerger is the automerge lane's merger trust test. A PR-side
 	// `/hive decision` needs it on top of repo write access, the same bar
 	// the self-authored lane sets for a human approval or changes_requested
@@ -863,6 +871,14 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 
 	if command.Kind == unparkCommandFixed {
 		return c.closeParkedIssueAsFixed(ctx, displayRepo, owner, repo, issue, candidate, command, labelDriven, result, closedAudit)
+	}
+
+	if command.RequestsIssueClose() {
+		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), unparkCloseDecisionReply); err != nil {
+			return false, err
+		}
+		result.Replies++
+		return true, nil
 	}
 
 	// `/hive approve` records what the menu says it accepts, and is refused

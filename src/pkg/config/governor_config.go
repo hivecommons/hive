@@ -392,6 +392,27 @@ type LabelsConfig struct {
 	// priority/important-soon); an explicit empty list turns the ordering
 	// off. It does not admit issues to tier 0 on its own.
 	PriorityOrder []string `yaml:"priority_order,omitempty"`
+	// Priority maps GitHub labels onto the normalised priority scale
+	// (urgent/high/medium/low/none) shared with the Jira and Projects work
+	// sources, and replaces both legacy surfaces: the mapped labels are the
+	// tier-0 membership, and inside tier 0 issues are ordered by mapped
+	// priority (urgent first, then config order), then oldest first
+	// (hivecommons/hive#22215). Absent keeps the legacy behaviour: the
+	// mapping is seeded from HIVE_ACTIONABLE_PRIORITY_LABELS (membership)
+	// and PriorityOrder (ranking). An explicit empty list turns the
+	// ranking off while membership keeps its legacy source, exactly as
+	// priority_order: [] does. Labels mapped to none stay in tier 0
+	// unranked. When this key and a legacy surface are both set the legacy
+	// one is ignored and a boot warning is logged.
+	Priority []LabelPriorityConfig `yaml:"priority,omitempty"`
+}
+
+// LabelPriorityConfig is one governor.labels.priority entry: a label and
+// the normalised priority (urgent/high/medium/low/none) an issue carrying
+// it resolves to (hivecommons/hive#22215).
+type LabelPriorityConfig struct {
+	Label    string `yaml:"label" json:"label"`
+	Priority string `yaml:"priority" json:"priority"`
 }
 
 // Default hive gate label names (hivecommons/hive#18468); they match

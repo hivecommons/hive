@@ -404,6 +404,9 @@ type Engine struct {
 	integrationOptions     Options
 	nativeQueueProbeMu     sync.Mutex
 	nativeQueueProbes      map[string]nativeQueueProbe
+	// nativeQueueVouches records which lanes vouch for a PR's queue entry;
+	// nil shares the process-wide set (automerge_native_queue_vouch.go).
+	nativeQueueVouches *nativeQueueVouches
 
 	selfSkipWarnedMu sync.Mutex
 	selfSkipWarned   map[string]struct{}

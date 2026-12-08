@@ -124,6 +124,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// Tier-0 issue order by priority label (governor.labels.priority_order,
 	// hivecommons/hive#21461): process-wide, nil keeps the default.
 	github.SetActionablePriorityOrder(b.cfg.Governor.Labels.PriorityOrder)
+	// Label-to-priority mapping (governor.labels.priority,
+	// hivecommons/hive#22215): process-wide, nil keeps the legacy seeding
+	// from HIVE_ACTIONABLE_PRIORITY_LABELS and priority_order; an explicit
+	// empty list turns the ranking off.
+	github.SetLabelPriorityMapping(b.cfg.Governor.Labels.NormalizedLabelPriorities())
 	// Umbrella issues no automated claim may take and no claim stages
 	// (governor.claims.never_claim_labels, default `epic`).
 	client.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
@@ -158,6 +163,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// so the PRs-by-model 30d/All windows rest on the same sample for every
 	// model; the store also carries the one-time backfill's cursor.
 	client.SetAttributedPRHistoryPath(github.AttributedPRHistoryPath)
+	// The maintainer-release corpus behind the Security tab's sentinel
+	// refinement proposals persists the same way (#22246): without it a
+	// restart would forget every recorded (path, shape) pair.
+	client.SetSentinelReleasesPath(sentinelReleasesStatePath)
 	client.SetAPIBudgetThresholds(b.cfg.GitHub.APIReserve, b.cfg.GitHub.APICritical)
 	// The conditional-request cache is process-wide, not per client; size it
 	// from github.etag_cache_max_mb / _max_entries so a hive that evicts
@@ -215,7 +224,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// issues.write_for_floor_tier on relayed issue creates: the models
 	// marker and the missing-parts note, from the resolver the scheduler uses.
 	client.SetIssueWritingResolver(b.issueWritingResolver())
-	client.SetAgentIssueDecisionPolicy(b.cfg.Project.EffectiveAgentIssueDecisionPolicy())
+	// The raw value, not EffectiveAgentIssueDecisionPolicy(): the client
+	// applies the "resolve" default itself, and only an explicit "resolve"
+	// lifts a Summary-wording needs-decision park (hivecommons/hive#22304).
+	client.SetAgentIssueDecisionPolicy(b.cfg.Project.AgentIssueDecisionPolicy)
 	// A lane that cannot push .github/workflows/** hands a workflow-only park
 	// to the lane that can, instead of the owner (issue_workflows_handoff.go).
 	// Live predicate over the shared config, like the scope funcs above.
@@ -567,6 +579,10 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 	// the hive had already seen when it was posted: the merge lanes' durable
 	// first sightings of PR heads, never the pusher-written commit date.
 	client.SetHeadFirstSeen(automerge.SightHead)
+	// #22265: agent notes the relay posts are recorded against the PR's red
+	// head, so the fix loop stops re-dispatching a head the fixer said is
+	// blocked on a person's decision and the escalation quotes the note.
+	client.SetAgentNoteHook(agentNoteHook(b.cfg))
 	// Merge-request CIWaits/attempts, poll backoff and "exhausted on this
 	// SHA" records live on the PVC so a restart cannot reset them (#11894).
 	client.SetMergeRequestStatePath(github.MergeRequestStatePath)

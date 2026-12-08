@@ -39,8 +39,11 @@ func repoListSet(repos []string) map[string]bool {
 // pinned model is returned so the caller can still name it, but the review
 // should be marked for a person instead of dispatched as independent.
 type ReviewModelSelection struct {
-	Backend       string
-	Model         string
+	Backend string
+	Model   string
+	// Effort is the chosen pool entry's reasoning effort; empty under a
+	// fallback, which runs the reviewer's own model as launched.
+	Effort        string
 	Fallback      bool
 	Skip          bool
 	RequiresHuman bool
@@ -69,7 +72,7 @@ func SelectReviewModel(r ReviewModelsConfig, authorModel, pinnedBackend, pinnedM
 		if r.ExcludeAuthorFamily && modelfamily.Family(candidate) == authorFamily {
 			continue
 		}
-		return ReviewModelSelection{Backend: strings.TrimSpace(entry.Backend), Model: strings.TrimSpace(entry.Model)}
+		return ReviewModelSelection{Backend: strings.TrimSpace(entry.Backend), Model: strings.TrimSpace(entry.Model), Effort: strings.TrimSpace(entry.Effort)}
 	}
 	switch r.EffectiveFallback() {
 	case ReviewModelsFallbackSkip:
@@ -88,6 +91,45 @@ func ValidateReviewModelsFallback(v string) bool {
 	default:
 		return false
 	}
+}
+
+// FinalReviewConfig is review.final_review, the opt-in last pass before merge
+// (hivecommons/hive#21582). Backend/Model/Effort pin the model the final pass
+// runs with, the same way a review.perspective_models entry does (and they
+// take precedence over a perspective_models entry for final_review). Model
+// empty runs it on the reviewer's own pool or model; the focus text is the
+// built-in one unless review.perspective_prompts.final_review overrides it.
+type FinalReviewConfig struct {
+	Enabled bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Backend string `yaml:"backend,omitempty" json:"backend,omitempty"`
+	Model   string `yaml:"model,omitempty" json:"model,omitempty"`
+	Effort  string `yaml:"effort,omitempty" json:"effort,omitempty"`
+}
+
+// FinalReviewPerspective is the perspective name review.final_review adds.
+// pkg/review defines the same constant (PerspectiveFinalReview); pkg/config
+// cannot import it.
+const FinalReviewPerspective = "final_review"
+
+// EffectivePerspectiveModels is review.perspective_models with the
+// review.final_review pin applied: when final review is on and names a
+// model, its entry replaces any perspective_models entry for final_review.
+// The result is a copy; the configured map is never modified.
+func (r ReviewConfig) EffectivePerspectiveModels() map[string]ReviewModelPoolEntry {
+	f := r.FinalReview
+	if !f.Enabled || strings.TrimSpace(f.Model) == "" {
+		return r.PerspectiveModels
+	}
+	out := make(map[string]ReviewModelPoolEntry, len(r.PerspectiveModels)+1)
+	for k, v := range r.PerspectiveModels {
+		out[k] = v
+	}
+	out[FinalReviewPerspective] = ReviewModelPoolEntry{
+		Backend: strings.TrimSpace(f.Backend),
+		Model:   strings.TrimSpace(f.Model),
+		Effort:  strings.TrimSpace(f.Effort),
+	}
+	return out
 }
 
 // ReviewConfig gates the optional structured review-swarm merge gate. The zero
@@ -115,6 +157,11 @@ type ReviewConfig struct {
 	// report PRs (hivecommons/hive#19074); see review_factcheck.go. Off by
 	// default.
 	AnalysisFactCheck  AnalysisFactCheckConfig `yaml:"analysis_factcheck,omitempty" json:"analysis_factcheck,omitempty"`
+	// FinalReview is the opt-in last pass before merge (review.final_review,
+	// hivecommons/hive#21582). The swarm holds it back until every other
+	// perspective has approved the head, and an aggregate is approve only
+	// once final_review has approved too.
+	FinalReview FinalReviewConfig `yaml:"final_review,omitempty" json:"final_review,omitzero"`
 	MaxParallelReviews int                     `yaml:"max_parallel_reviews,omitempty" json:"max_parallel_reviews,omitempty"`
 	ReviewerAgents     []string                `yaml:"reviewer_agents,omitempty" json:"reviewer_agents,omitempty"`
 	FixerAgent         string                  `yaml:"fixer_agent,omitempty" json:"fixer_agent,omitempty"`

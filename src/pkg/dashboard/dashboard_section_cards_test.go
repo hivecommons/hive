@@ -365,7 +365,7 @@ func TestGovernorPRModelsNestedSubsectionIsCollapsible(t *testing.T) {
 		`gov-pr-models-subtitle`,
 		`gov-pr-models-summary`,
 		`#1 ${escapeHtml(topModel)} · ${modelCount} model`,
-		`<span class="gov-pr-models-toggle" data-stop="1">${buttons}${sortButtons}</span>`,
+		`<span class="gov-pr-models-toggle" data-stop="1">${buttons}${failureButtons}${sortButtons}</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("Governor PRs-by-model subsection missing %q", want)

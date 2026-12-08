@@ -852,6 +852,14 @@
           renderConfigTab('Work Source');
           return;
         }
+        // governor.labels.priority (#22215): the staged table must be valid
+        // before anything is saved; the server re-validates either way.
+        const lpError = dirty.labels ? govLabelPriorityErrors() : null;
+        if (lpError) {
+          showToast(lpError, 'error');
+          renderConfigTab('Labels');
+          return;
+        }
       }
 
       if (_configState.isCreate) {

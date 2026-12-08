@@ -79,11 +79,17 @@ type ForkPRAutomationResult struct {
 // SweepForkPRAutomation runs the fork-PR ok-to-test action over every watched
 // repository. It is independent of the merge lanes: a fork PR that cannot
 // merge yet still deserves its presubmits.
+//
+// A repository whose open-PR listing fails is skipped for this pass so it
+// cannot stop the others (one repo timing out used to abort the whole pass);
+// the first such error is still returned once every repository was visited
+// so the caller's warning and transient classification keep seeing it.
 func (c *Engine) SweepForkPRAutomation(ctx context.Context, targets SweepTargets) (ForkPRAutomationResult, error) {
 	var result ForkPRAutomationResult
 	if !c.ready() {
 		return result, hgithub.ErrNoGitHubClient
 	}
+	var firstErr error
 	policy := c.currentForkPRAutomationPolicy()
 	if !policy.OKToTestEnabled {
 		return result, nil
@@ -98,7 +104,10 @@ func (c *Engine) SweepForkPRAutomation(ctx context.Context, targets SweepTargets
 			if isGitHubStatus(err, http.StatusNotFound) {
 				continue
 			}
-			return result, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if skipReason != "" {
 			c.info("fork-pr automation skipped repo", "repo", displayRepo, "reason", skipReason)
@@ -126,7 +135,7 @@ func (c *Engine) SweepForkPRAutomation(ctx context.Context, targets SweepTargets
 			}
 		}
 	}
-	return result, nil
+	return result, firstErr
 }
 
 // forkOKToTestInput is the eligibility picture for one PR. It is separated

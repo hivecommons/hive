@@ -97,7 +97,8 @@ jobs:
             fi
             if timeout "$FETCH_ATTEMPT_TIMEOUT_SECS" git fetch --no-tags --filter=blob:none ${unshallow[@]+"${unshallow[@]}"} origin \
                 "$HEAD_SHA" "$BASE_SHA" \
-                "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"; then
+                "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" \
+                "+refs/heads/v5:refs/remotes/origin/v5"; then
               break
             fi
             if [ "$attempt" = "$FETCH_ATTEMPTS" ]; then
@@ -116,7 +117,12 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
-          LANDED_REFS: origin/${{ github.event.repository.default_branch }}
+          # A v5->v6 forward-merge carries commits already gated on v5 itself.
+          # v5 is not an ancestor of v6, so origin/v6 alone does not exclude
+          # them and the gate would re-flag bot/other-author sign-offs that
+          # already passed on their own v5 PRs (the same reason the script
+          # hardcodes the v4 exclusion). Include v5's landed line too.
+          LANDED_REFS: origin/${{ github.event.repository.default_branch }} origin/v5
           # contents: read (workflow permissions) also covers the commit
           # author-login lookup in lib-dco-identity.sh. Tokenless, that call
           # is rate-limited from the runner's shared IP and returns nothing,

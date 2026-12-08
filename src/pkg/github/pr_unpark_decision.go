@@ -228,8 +228,16 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		if adopted && mode == prDecisionChangesRequested {
 			reply = renderPRDecisionAdoptedReply(actor, head, req.Body)
 		}
-		if mode == prDecisionApprove && prMergeableStateDirty(pr) {
-			reply += renderPRDecisionApprovedConflictNote()
+		if mode == prDecisionApprove {
+			if verdict, blocking := prVerdictBlocking(opts, owner, repo, number, head); blocking {
+				// The swarm rejected this head, and a recorded approval
+				// clears only a requires_human question: the PR stays in
+				// fixing, so the reply must not promise the merge path
+				// (hivecommons/hive#22430).
+				reply = renderPRDecisionApprovedOverBlockingReply(actor, head, verdict)
+			} else if prMergeableStateDirty(pr) {
+				reply += renderPRDecisionApprovedConflictNote()
+			}
 		}
 	case command.Kind == unparkCommandDecision && selfAuthored:
 		reply = renderPRDecisionNoHeadReply()
@@ -685,6 +693,32 @@ func renderPRDecisionAdoptedReply(actor, head, decision string) string {
 func renderPRDecisionApprovedReply(actor, head string) string {
 	return fmt.Sprintf("%s\nApproval recorded by @%s for %s. The hive is treating it as your answer to the review swarm's question: nothing is sent back to the author, and the PR follows the merge path on the next pass (merged when the merge gates pass, or handed to you at the ready-for-merge stage where a person has to press the button).",
 		prDecisionHeadMarkerLine(head, prDecisionApprove), actor, prHeadRef(head))
+}
+
+// prVerdictBlocking is opts.PRVerdictBlocking for the head, normalized: the
+// verdict in lower case, and false when nothing is wired or the head is
+// unknown.
+func prVerdictBlocking(opts IssueUnparkSweepOptions, owner, repo string, number int, head string) (string, bool) {
+	head = strings.TrimSpace(head)
+	if opts.PRVerdictBlocking == nil || head == "" {
+		return "", false
+	}
+	verdict, blocking := opts.PRVerdictBlocking(owner+"/"+repo, number, head)
+	return strings.ToLower(strings.TrimSpace(verdict)), blocking
+}
+
+// renderPRDecisionApprovedOverBlockingReply answers a `/hive decision
+// approve` on a head the review swarm rejected or asked changes of. The
+// approval is recorded (its head marker lets a restart rebuild it), but it
+// answers a review question only: a rejection still holds the PR in fixing,
+// so the reply says that, and what moves the PR, instead of promising the
+// merge path (hivecommons/hive#22430).
+func renderPRDecisionApprovedOverBlockingReply(actor, head, verdict string) string {
+	if verdict == "" {
+		verdict = "changes_requested"
+	}
+	return fmt.Sprintf("%s\nApproval recorded by @%s for %s, but it does not move this PR: the review swarm's verdict on this head is `%s`, and a recorded approval answers a review question without overriding a rejection. The PR stays in the fixing stage until a new head is reviewed. To have the hive change it, reply `/hive decision <instruction>`; to drop it, close the PR.",
+		prDecisionHeadMarkerLine(head, prDecisionApprove), actor, prHeadRef(head), verdict)
 }
 
 // renderPRDecisionApprovedConflictNote ends the approval reply on a PR that

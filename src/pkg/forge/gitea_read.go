@@ -11,8 +11,11 @@ import (
 // ReadAPI is the read surface an agent's `hive-gh pr view` / `issue view` /
 // `pr checks` (hivecommons/hive#20230) and `pr reviews` / `pr comments` /
 // `issue comments` / `run view --log` (hivecommons/hive#20277) are served
-// from on a Forgejo or GitLab repo. The Forgejo and GitLab adapters
-// implement it (GitLab: hivecommons/hive#22110, gitlab_read.go).
+// from on a Gitea, Forgejo or GitLab repo. The Gitea family implements it on
+// the shared adapter base (gitea_read.go and gitea_read_discussion.go, so a
+// gitea and a forgejo repo get the same reads: hivecommons/hive#22079) and
+// the GitLab adapter separately (GitLab: hivecommons/hive#22110,
+// gitlab_read.go).
 type ReadAPI interface {
 	// PullView reads one pull request with the fields an agent works from.
 	PullView(ctx context.Context, repo string, number int) (PullView, error)
@@ -76,9 +79,20 @@ type CommitStatus struct {
 	TargetURL   string
 }
 
-var _ ReadAPI = (*forgejoForge)(nil)
+var (
+	_ ReadAPI = (*giteaForge)(nil)
+	_ ReadAPI = (*forgejoForge)(nil)
+)
 
-func (f *forgejoForge) PullView(ctx context.Context, repo string, number int) (PullView, error) {
+// repoPath is the /repos/{owner}/{repo} prefix of every Gitea-family REST
+// call that names one repository, shared by the read views here and by the
+// Forgejo sweeps (forgejo_sweep_api.go).
+func (f *giteaForge) repoPath(repo string) string {
+	owner, name := f.ownerRepo(repo)
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)
+}
+
+func (f *giteaForge) PullView(ctx context.Context, repo string, number int) (PullView, error) {
 	var pr struct {
 		fjPull
 		HTMLURL   string    `json:"html_url"`
@@ -105,7 +119,7 @@ func (f *forgejoForge) PullView(ctx context.Context, repo string, number int) (P
 	}, nil
 }
 
-func (f *forgejoForge) IssueView(ctx context.Context, repo string, number int) (IssueView, error) {
+func (f *giteaForge) IssueView(ctx context.Context, repo string, number int) (IssueView, error) {
 	var is gtIssue
 	if err := f.getJSON(ctx, fmt.Sprintf("%s/issues/%d", f.repoPath(repo), number), nil, &is); err != nil {
 		return IssueView{}, fmt.Errorf("%s: read issue %s#%d: %w", f.label, repo, number, err)
@@ -125,7 +139,7 @@ func (f *forgejoForge) IssueView(ctx context.Context, repo string, number int) (
 	}, nil
 }
 
-func (f *forgejoForge) CommitStatuses(ctx context.Context, repo, sha string) (string, []CommitStatus, error) {
+func (f *giteaForge) CommitStatuses(ctx context.Context, repo, sha string) (string, []CommitStatus, error) {
 	if strings.TrimSpace(sha) == "" {
 		return "", nil, fmt.Errorf("%s: commit statuses: sha is required", f.label)
 	}

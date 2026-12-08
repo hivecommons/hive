@@ -87,6 +87,8 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_NPS_ENABLED` | No | `hub.nps_enabled`; when both are unset, on for hosted spokes (`hub.hive_type: hosted`) and off otherwise | Turns the dashboard NPS feedback prompt on or off. Accepts `1/true/yes/on` and `0/false/no/off`; other values are ignored. Responses are forwarded over the spoke's hub link or, for a standalone hive with a relay configured, to the NPS relay, never to anyone else. See [NPS feedback prompt](nps.md). |
 | `HIVE_NPS_RELAY_URL` | No | `hub.nps_relay_url`; empty (relay disabled) | Base URL of the NPS relay for standalone hives (the hivecommons relay is `https://docs.hivecommons.dev/api/nps`). A spoke with NPS enabled and no hub link self-registers a generated Ed25519 key at `<url>/register` and POSTs signed responses here, with no token to configure; a hub pulls from `<url>/pending` and acks at `<url>/ack`. Must be `https` (plain `http` only to a loopback host). See [NPS feedback prompt](nps.md#standalone-hives-the-nps-relay). |
 | `HIVE_NPS_RELAY_PULL_SECRET` | No | `hub.nps_relay_pull_secret`; empty | Secret, hub only. Authenticates the hub's periodic pull from the NPS relay. Without it (or without a relay URL) the hub does not pull. Never logged. |
+| `HIVE_NPS_GA4_MEASUREMENT_ID` | No | empty (no GA4 tag) | GA4 measurement ID (`G-…`) for the hosted dashboard's NPS prompt. When set, the Go server and the proxy widen the CSP to allow `gtag.js` from the same source, so the two never disagree ([nps.md](nps.md)). |
+| `HIVE_EFFECTIVE_MODELS_CONCENTRATION` | No | `0.8` | Share above which an effective-models row is flagged as resting on one contributor or one run configuration. Parsed as a float in `(0.5, 1]`; anything else falls back to `0.8` (`src/pkg/dashboard/effective_models_evidence.go`). |
 | `HIVE_HUB_TASK_STATUS_PUSH` | No | `hub.task_status_push`, default `true` | Enable the separate spoke task-status push loop. Accepts `1/true/yes/on` or `0/false/no/off` (case-insensitive); empty/invalid values fall back to config. Read at startup; restart after changing. Core heartbeat and hub-managed upgrade/config delivery remain enabled. |
 | `HIVE_HUB_PUBLIC_URL` | No | compiled fallback `https://hive.hivecommons.dev` (`defaultHubPublicURL`, `src/pkg/hub/saas_auth.go`) | Hub canonical public origin used to derive OAuth/OIDC callback URLs, hub Open Graph/notification links, same-origin checks, and the registrable-domain scope for hub SSO cookies (`HIVE_HUB_SESSION_COOKIE_DOMAIN` can narrow it). Public hub operators should set this to `https://hive.hivecommons.dev` for the cutover; leave the legacy value only while deliberately serving the redirect hostname. **Changing the registrable domain here signs users out of every first-party sibling product left on the old one** — the `hive_hub_user` cookie is scoped to this URL's registrable domain and a browser will not send it anywhere else. See [Moving a public hostname](hivecommons-migration.md#moving-a-public-hostname). |
 | `HIVE_HUB_SPOKE_DOMAIN` | No | compiled fallback `hive.hivecommons.dev` (`defaultHubSpokeDomain`, `src/pkg/hub/saas_auth.go`) | Parent domain used for hub-provisioned spoke ingress hostnames (for example `<hive-id>.<domain>`). Kept separate from `HIVE_HUB_PUBLIC_URL` because the wildcard spoke domain may differ from the hub's own hostname. |
@@ -191,6 +193,7 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_CONVERGENCE_MODE` | No | `convergence.mode` in `hive.yaml`, else `shadow` | Process-level override of the convergence mode (`off`, `shadow`, `enforce`) so an operator can flip the mode without editing `hive.yaml`. An **unset** mode takes the default, `shadow`, which computes and records admission decisions without withholding any work. A **non-empty but unrecognised** value — a typo, or a mode this build does not know — still resolves to `off`. |
 | `HIVE_RELEASE_LINE_LAG_MAX` | No | `5` | Alarm threshold for the release-line drift surface ([#6960](https://github.com/hivecommons/hive/issues/6960)): how many commits the hosted edge line (`v5`) may sit behind the stable default branch (`v4`) before the dashboard status flags the line as drifting (`releaseLineLag.exceeded`). An unset, empty, non-numeric, or negative value falls back to the default — it can never silently disable the alarm. An unknown lag (tips unresolved or the compare failed) is reported as `unknown`, never a healthy zero. |
 | `HIVE_WATCHDOG_PAUSE` | No | unset (not paused) | Fleet-wide watchdog kill switch (`1`, `true`, `yes`, `on`). Read at every config resolve, so it takes effect without a restart. It can only ever REDUCE authority: it never turns a watchdog on and never promotes observe to heal. |
+| `HIVE_FORK_PR_AUTOMATION` | No | unset (both actions follow `auto_merge.fork_prs.*`, default on) | Process-wide kill switch for [fork PR automation](fork-pr-automation.md): `0`, `false`, `off`, `no` or `disabled` (case-insensitive) turns off both the automatic `ok-to-test` label and the fork-head re-home. Any other value leaves the config in charge. |
 | `HIVE_DELEGATION_CHAIN_ENABLED` | No | disabled | Enables delegation chain minting (`1`, `true`, `yes`, `on` — same spelling as `HIVE_METRICS_ENABLED`). Read on each call rather than cached, so disabling it on a misbehaving spoke does not require a pod roll. |
 | `HIVE_ALLOW_PRIVATE_GIT_SOURCE` | No | `false` | Exact `true` opt-in read by `pkg/knowledge/gitsource.go` to allow knowledge Git sources whose host resolves to a private/internal address (self-hosted GitLab and similar). Off by default as SSRF protection. |
 | `HIVE_SHARED_AGENT_HOME` | No | per-agent HOME | Escape hatch (`1`) restoring the legacy shared-HOME layout for agents. |
@@ -241,6 +244,10 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_WHISPER_ENGINE_DIR` | No | `/opt/hive-whisper/bin` | Directory holding the bundled `whisper-cli` and LGPL `ffmpeg`. |
 | `HIVE_WHISPER_RUN_AS` | No | `hive-transcribe` | User the sandbox runs as (through su-exec). `self` runs it as the hive's own uid: weaker isolation, for development hosts without su-exec or the sandbox user. |
 | `HIVE_WHISPER_MEMORY_MB` | No | `3072` | Address-space limit (RLIMIT_AS) for each sandboxed engine process, in MiB. |
+| `HIVE_ADMIN_MCP_ENABLE_WRITES` | No | off | Turns on the admin MCP endpoint's write tools when `admin_mcp.writes_enabled` is unset. An owner-set config value overrides it in both directions once set; the stdio `hive-admin-mcp` binary keeps its own variable. Never a secret. |
+| `HIVE_ADMIN_MCP_PENDING_FILE` | No | `/data/admin-mcp-pending-confirmations.json` | Where pending admin MCP write confirmations are stored, so a restart keeps an unexpired confirmation. |
+| `HIVE_MUTATION_STATE_DIR` | No | `/data/convergence/mutation` | Directory the mutation-wire keeps its per-key state under. |
+| `HIVE_AGENT_CACHE_DIR` | No | `<nous root>/cache/deps` | Agent cache root that Nous dependency setup reuses, so a prepared dependency tree survives a relaunch. |
 
 ## Crux durable lanes
 
@@ -260,6 +267,8 @@ project capabilities, deployment requirements and recovery.
 | `HIVE_LANES_GROUP` | Yes when `HIVE_LANES_ADDRESS` is set | none | Registered delivery-group ID for Hive's claim loop; the configured project must have that group's work capability. |
 | `HIVE_LANES_TOKEN` | Yes when `HIVE_LANES_ADDRESS` is set | none | Secret bearer token bound to Hive's ordinary project principal in the Crux registry. Supply it through Hive's launch environment/secret configuration; never print it or use the agent-control/admin token as an implicit lane grant. |
 | `HIVE_LANES_SNAPSHOT_PROJECTS` | No | none (no snapshot handler registered) | Comma-separated explicit publisher-project allowlist for read-only `hive-governor-snapshot-request-v1` work. Use subject-safe IDs without surrounding whitespace. Requests must contain `{}`; this does not mirror events, execute prompts/tools or grant forge writes. |
+
+| `HIVE_ADVISOR_ENDPOINT` | No | `http://127.0.0.1:18447` | Advise endpoint base URL carried to advised agents, the way `HIVE_JEV_ENDPOINT` carries the Jev endpoint. |
 
 ## Generating and rotating `HIVE_DASHBOARD_TOKEN`
 
@@ -472,6 +481,7 @@ and [network/credential controls](security-model.md#5-network-and-credentials).
 | `HIVE_LITELLM_MODELS` | No | static fallback aliases | Comma-separated LiteLLM model IDs used when discovery returns none. |
 | `HIVE_BOB_API_KEY` | Required only for Bob agents in pods unless a key file is mounted or saved on `/data` | `/secrets/bob_api_key` or `/data/secrets/bob_api_key` may be used first | Hive-side Bob API key source. The value is injected into Bob as `BOBSHELL_API_KEY`; Bob HTTP 401 / invalid-or-expired verification failures are surfaced as credential refresh / login-required problems. |
 | `HIVE_BOB_API_URL` | No | `https://api.us-east.bob.ibm.com` | Bob key-test endpoint base URL override. |
+| `HIVE_KIRO_API_KEY_FILE` | No | `/secrets/kiro_api_key` | Path (never the value) of the Kiro API key file that Hive reads when it launches a `pi` agent on a `kiro-api-key/*` model. The path must be under `/secrets` or `/data/secrets`. The file is read only when such an agent exists, and that agent does not launch if the file is missing or empty. See [Kiro on hosted pi agents](../../docs/backend-setup.md#kiro-on-hosted-pi-agents). |
 | `BOBSHELL_API_KEY` | Required by Bob CLI when Hive injects or contributor mode uses Bob | none | API key name read by bobshell itself. |
 | `COPILOT_GITHUB_TOKEN` | No | dashboard device-flow token file, if present | Copilot completion/model-discovery token and explicit agent injection. |
 | `HIVE_CLAUDE_OAUTH_TOKEN` | No | none | Hive-side secret from `claude setup-token`; takes precedence over the secret file and dashboard sign-in for Claude agents. See [Claude setup-token](agent-configuration.md#claude-setup-token). |
@@ -499,6 +509,7 @@ and [network/credential controls](security-model.md#5-network-and-credentials).
 | `HIVE_INFERENCE_STREAM_PING_INTERVAL` | No | `10s` | Go duration between the Anthropic `ping` events the inference translator writes to the Claude CLI on a streamed request while nothing else is sent, so the CLI's idle watchdogs do not abort a request that waits in a gateway queue (`src/crux/proxy/anthropic_stream.go`). Read once; invalid or non-positive values fall back to the default with a warning. See [Streamed responses and the Claude CLI's idle timers](agent-configuration.md#streamed-responses-and-the-claude-clis-idle-timers). |
 | `HIVE_INFERENCE_PASS_CONTEXT_WINDOW` | No | on | Set to `0`, `false`, `no` or `off` to stop the agent manager from exporting `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to inference-routed Claude CLI sessions (`src/crux/agent/inference_context_window.go`). Read at each agent launch. See [Context window for inference-routed agents](agent-configuration.md#context-window-for-inference-routed-agents). |
 | `HIVE_INFERENCE_AUTO_COMPACT_PERCENT` | No | unset (off) | Opt in inference-routed Claude CLI agents to compaction at an integer percentage `1`–`100` of `(effective window - 20000)` tokens. Invalid or unset values are ignored. An agent's `auto_compact_window_tokens` takes priority. The percentage requires a known exported context window, so it is unavailable when context-window passing is disabled or the model ID contains `claude`; discovery limitations also apply. See [Earlier auto-compaction](agent-configuration.md#earlier-auto-compaction-opt-in). |
+| `HIVE_INFERENCE_TOOL_RESULT_MAX_BYTES` | No | `32768` (32 KiB) | Cap on one tool-result block of a proxy-built inference request (`governor.inference_resilience.tool_result_max_bytes`). Must be `1024`–`1048576` (1 MiB); anything else is ignored and the cap is reported as invalid by `Resolve` ([oversized tool results](agent-configuration.md#oversized-tool-results-cap-and-spill)). |
 | `HIVE_WIRE_USAGE_LEDGER` | No | unset (off) | `1`/`true`/`yes`/`on` enables, `0`/`false`/`no`/`off` disables, overriding `tokens.wire_ledger.enabled` (ADR-0027 phases P1-P2, #21093, #21094). Enables an append-only, metadata-only per-request usage ledger at `<data.metrics_dir>/wire-usage/ledger.jsonl`; it records no prompt, header, URL or credential, changes no policy decision, and a write failure never affects the proxied request. With the ledger present, the token collector counts each request once from either the wire or its transcript; transcript-only totals stay byte-identical. Read once at boot. See [Wire usage ledger](operator-reference/runtime-and-quota.md#wire-usage-ledger-adr-0027-phase-p1) and [Merge and precedence](operator-reference/runtime-and-quota.md#merge-and-precedence-phase-p2-21094). |
 | `HIVE_START_FAILURE_BACKOFF_LADDER` | No | `1m,5m,15m,30m` | Comma-separated positive Go durations pacing the **automatic** relaunch loop after start failures, indexed by consecutive-failure count and capped at the last entry. Any invalid entry discards the whole override. Explicit relaunches (a saved key, the dashboard restart button) clear the backoff outright. |
 | `HIVE_COPILOT_SESSION_REFRESH_INTERVAL` | No | `10m` | Go duration overriding the Copilot session refresh interval. |
@@ -700,6 +711,7 @@ Set conditionally:
 | `BOBSHELL_API_KEY`, `BOB_API_KEY`, `BOBSHELL_DEFAULT_AUTH_TYPE` | bob backend only | The resolved Bob API key for Bob 1.x / 2.x (**secret**) and the literal `api-key` auth-type selector (non-secret by design - see the #2228 relaunch note in code). |
 | `HIVE_BOB_SESSION_LABEL` | bob backend only when `governor.bob.session_prefix` or `agents.<name>.bob.session_label` is set | The Bob session label also passed to Bob as `--instance-id`. A label only: `HIVE_AGENT` and all functional Hive identity are unchanged. See [agent-configuration.md](agent-configuration.md). |
 | `HIVE_BOB_DISPLAY_NAME` | bob backend only | Legacy alias for the Bob session label, falling back to the agent name for older scripts. Prefer `HIVE_BOB_SESSION_LABEL` when present. |
+| `KIRO_API_KEY` | pi backend on a `kiro-api-key/*` model only | The Kiro API key read from `HIVE_KIRO_API_KEY_FILE` (default `/secrets/kiro_api_key`) at launch (**secret**). |
 | `BD_DIR` | When the agent has a configured `beads_dir` | Beads data directory for the `bd` CLI. |
 | `HIVE_CAVEMAN_MODE` | When set in the agent's config | Passed through from `caveman_mode`. |
 | `HIVE_JEV_MODE`, `HIVE_JEV_ENDPOINT` | Only when the agent's `jev_mode` is `assist` | The mode (`assist`) and the hive's loopback Jev decision endpoint (`http://127.0.0.1:18446`) that `hive jev decide` calls. The Jev API key itself is never exported — the hive attaches it server-side. |
@@ -785,6 +797,8 @@ section requires for lookups.
 | `HIVE_VANITY_MINT_BUDGET` | No | `20` | Fleet-wide cap (positive integer) on vanity-host certificate **mints** from the repair path per window — sized well under Let's Encrypt's 50 certificates / registered domain / 168h limit so the remainder stays reserved for claim-time provisioning. |
 | `HIVE_VANITY_MINT_WINDOW` | No | `168h` | Go duration of the rolling window `HIVE_VANITY_MINT_BUDGET` is counted over. |
 | `HIVE_IMAGE_BUILD_STALE_AFTER` | No | `90m` | Go duration a branch HEAD may stay non-ready (docker workflow queued/building, image not yet on GHCR) before the hub reports its `latest_sha_image_status` as `stale` on the dashboard (`pkg/hub/saas.go`). |
+| `HIVE_FLEET_RUN_WAIT_AMBER_SECONDS` | No | `3600` | Seconds a run must wait on a human before its fleet-health verdict ambers. `fleet.run_wait_amber_seconds` overrides it; in both sources `0` (or anything unparseable/negative) means "unset, use the default" (`pkg/hub/health_verdict.go`). |
+| `HIVE_HUB_UPGRADE_HISTORY_MAX` | No | `14` | Attempts and held windows the hub keeps per hive in `/data/saas/upgrade-history/<hive>.json`, so the upgrade history survives a restart (`pkg/hub/upgrade_history.go`). |
 | `HIVE_ADVISORY_POST_RETRY_BACKOFF_S` | No | `3600` | Seconds the spoke pauses advisory digest writes after a `403 Resource not accessible by integration`, when `governor.advisory.post_retry_backoff_s` is unset. Negative disables the pause. |
 | `HIVE_ADVISORY_PER_REPO` | No | `false` | When `governor.advisory.per_repo` is absent from `hive.yaml`, `true` gives every monitored repo its own Hive Advisory Report in addition to the one in the primary repo. An explicit `per_repo` (or the Settings toggle) wins. See [advisory.md](advisory.md#one-report-or-one-per-repo). |
 | `HIVE_ADVISORY_ISSUE_AGING_AFTER` | No | `45m` | Age (Go duration) after which a hive's advisory digest is bucketed `aging` in hub fleet-row freshness reporting (`pkg/hub/advisory_issue_activity.go`). Must be set **below** `HIVE_ADVISORY_ISSUE_STALE_AFTER`: if stale ≤ aging, **both** thresholds silently revert to their defaults. |
@@ -999,6 +1013,9 @@ The same client id and secret also serve GitHub sign-in to the hub, if that is e
 | `SLACK_WEBHOOK` | No | none | Slack incoming webhook for top-level script notifications. |
 | `DISCORD_WEBHOOK` | No | none | Discord webhook for top-level script notifications. |
 
+| `HIVE_CONTRIBUTOR_CONFIG_DIR` | No | `$HOME/.config/hive` | Isolated instance directory for relay management commands (`hivectl` profiles). Deliberately does not honour `XDG_CONFIG_HOME`. |
+| `HIVE_RELAY_ACTIVITY_FILE` | No | `<profile dir>/relay-activity.jsonl` | Where the relay records terminal task attempts, so `hivectl` can report activity without the live process. |
+
 ## Issue triage
 
 | Variable | Required | Default | Purpose |
@@ -1039,9 +1056,23 @@ constants, config-resolved struct fields, injected `getenv` parameters, and
 local wrapper helpers, so no static check can enumerate the full set of
 variables the code reads.
 
-**The converse is therefore not enforced: adding a lookup without adding a row
-here will not fail CI.** Keeping this file complete remains a human
-responsibility, which is what the rest of this section is for.
+A second guard (`TestEnvVarsDocDocumentsEveryLiteralLookup`, in the same file)
+enforces the converse for the lookups it can see without guessing: a `HIVE_*`
+name passed as a string literal to `os.Getenv` or `os.LookupEnv`, or bound to a
+literal by a constant whose identifier contains `Env`, in non-test Go under
+`src/`. **Adding such a lookup without adding a row here fails CI**, and the
+error names the variable and the file that reads it; the fix is one table row.
+Variables that already lacked a row when the guard landed are grandfathered in
+`envVarsUndocumentedBaseline`
+(`src/pkg/config/env_vars_doc_undocumented_baseline_test.go`), each with a
+justification. That list only shrinks: the guard fails when a listed variable
+gains a row or stops being read, so add the row and delete the entry in the same
+PR, and never add a new lookup to it.
+
+Lookups reached through indirection (struct fields, injected `getenv`
+parameters, wrapper helpers) are not checked by either guard. Keeping this file
+complete for those remains a human responsibility, which is what the rest of
+this section is for.
 
 What counts as a change that needs an entry:
 

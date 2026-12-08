@@ -60,3 +60,32 @@ func TestParseBundleDirectiveProseForm(t *testing.T) {
 		t.Fatalf("ordinary prose: ParseBundleDirective = %q, want empty", got)
 	}
 }
+
+// A freeze marker on the root stops a held bundle growing (#22411); the
+// last freeze/unfreeze marker wins, and it never reads as a grouping
+// directive.
+func TestParseBundleFreeze(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"freeze marker", "Family tracker.\n\n<!-- hive:bundle freeze -->", true},
+		{"unfreeze after freeze", "<!-- hive:bundle freeze -->\n<!-- hive:bundle unfreeze -->", false},
+		{"freeze after unfreeze", "<!-- hive:bundle unfreeze -->\n<!-- hive:bundle freeze -->", true},
+		{"freeze alongside consolidate", "<!-- hive:bundle consolidate -->\n<!-- hive:bundle freeze -->", true},
+		{"prose is not a freeze", "please freeze this bundle", false},
+		{"no marker", "", false},
+	}
+	for _, c := range cases {
+		if got := ParseBundleFreeze(c.body); got != c.want {
+			t.Errorf("%s: ParseBundleFreeze = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if got := ParseBundleDirective("<!-- hive:bundle freeze -->"); got != "" {
+		t.Fatalf("a freeze marker parsed as grouping directive %q", got)
+	}
+	if got := ParseBundleDirective("<!-- hive:bundle consolidate -->\n<!-- hive:bundle freeze -->"); got != BundleDirectiveConsolidate {
+		t.Fatalf("freeze must not override consolidate: got %q", got)
+	}
+}

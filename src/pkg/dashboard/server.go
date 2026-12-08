@@ -486,6 +486,14 @@ type Server struct {
 	// any anonymous poller could race the operator and steal the session).
 	deviceFlowID string
 
+	// forgeOAuthFlows holds the pending GitLab/Gitea sign-in states
+	// (api_forge_oauth.go, hivecommons/hive#22087), the authorization-code
+	// analogue of the device flow above: the start route mints a single-use
+	// state, the public callback must present it, and each entry expires on
+	// its own so an abandoned browser cannot grow the map.
+	forgeOAuthMu    sync.Mutex
+	forgeOAuthFlows map[string]forgeOAuthFlow
+
 	// ownerIdentityFlow is the in-progress consent for the hive owner's
 	// GitHub identity (hivecommons/hive#18197, api_github_owner_identity.go);
 	// separate from the login device flow above because it asks for a scope
@@ -3045,6 +3053,22 @@ func (s *Server) isPublicPath(path string) bool {
 		// signature (X-Hive-Relay-Delivery, skew and replay checks) over the
 		// raw body before reading it.
 		return true
+	case path == gitlabWebhookPath || path == giteaWebhookPath:
+		// GitLab and Gitea webhooks (hivecommons/hive#22087): the forge's
+		// servers cannot hold a dashboard session. NOT actually open: the
+		// handlers fail closed without gitlab.webhook_secret_env /
+		// gitea.webhook_secret_env and verify GitLab's X-Gitlab-Token
+		// (constant-time) or Gitea's HMAC X-Gitea-Signature over the raw
+		// body before reading it.
+		return true
+	case path == gitlabAuthStartPath || path == gitlabAuthCallbackPath ||
+		path == giteaAuthStartPath || path == giteaAuthCallbackPath:
+		// GitLab/Gitea sign-in (hivecommons/hive#22087): the start and
+		// callback legs run before any session exists. NOT actually open:
+		// the callback must present the single-use state the start route
+		// minted, and the session is issued only after the allowlist
+		// authorizes the resolved identity.
+		return true
 	case path == githubWebhookPath:
 		// GitHub App webhooks (direct or relayed by the hub): GitHub cannot
 		// hold a dashboard session. NOT actually open — the handler fails
@@ -3213,9 +3237,14 @@ async function poll(interval,flowId){
 </script></body></html>`
 
 // signInPage returns the page served to an unauthenticated browser: the
-// GitHub device-flow loginPage, or hubSignInPage when the operator turned
-// GitHub sign-in off with dashboard.github_sign_in: false (#19618).
+// forge's own OAuth page when this hive's project.forge is GitLab or Gitea
+// with a configured OAuth client (hivecommons/hive#22087), else the GitHub
+// device-flow loginPage, else hubSignInPage when the operator turned GitHub
+// sign-in off with dashboard.github_sign_in: false (#19618).
 func (s *Server) signInPage() string {
+	if kind := s.forgeSignInProvider(); kind != "" {
+		return forgeSignInPageFor(kind, "")
+	}
 	if s.githubSignInEnabled() {
 		return loginPage
 	}
@@ -3224,10 +3253,14 @@ func (s *Server) signInPage() string {
 
 // signInPageFor is signInPage with a post-login return path. next must be a
 // same-origin path (see isSafeLocalNext); anything else, and the dashboard
-// root itself, serves the unchanged page. Only the device-flow page can carry
-// a return path — the hub sign-in page hands the browser to the hub's /open
-// route, which currently always lands on the dashboard root.
+// root itself, serves the unchanged page. The device-flow page carries the
+// return path in its body tag and the forge pages in the start link; the hub
+// sign-in page hands the browser to the hub's /open route, which currently
+// always lands on the dashboard root.
 func (s *Server) signInPageFor(next string) string {
+	if kind := s.forgeSignInProvider(); kind != "" {
+		return forgeSignInPageFor(kind, next)
+	}
 	if !s.githubSignInEnabled() || !isSafeLocalNext(next) {
 		return s.signInPage()
 	}

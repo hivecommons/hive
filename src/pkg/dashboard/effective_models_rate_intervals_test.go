@@ -94,9 +94,11 @@ func TestHandleGovernorPRModelsReportsRateSampleSizes(t *testing.T) {
 }
 
 func TestEffectiveModelRateIntervalsUseRowCounts(t *testing.T) {
+	// The failures are the model's own (task kind), so the interval the
+	// model-attributable default computes (#22323) is the one over all runs.
 	base := contributeEffectiveModelRow{
 		Model: "opus", MergedPRs: 4, FirstPassMerged: 3, FirstPassMergeRate: 0.75,
-		RunCount: 10, VerifiedPRRuns: 6, VerifiedPRRunRate: 0.6, FailedRuns: 3, FailureRate: 0.3, NothingToShipRuns: 1, NothingToShipRate: 0.1,
+		RunCount: 10, VerifiedPRRuns: 6, VerifiedPRRunRate: 0.6, FailedRuns: 3, TaskFailedRuns: 3, FailureRate: 0.3, NothingToShipRuns: 1, NothingToShipRate: 0.1,
 	}
 	resp := contributeEffectiveModelsResponse{
 		Ranked:         []contributeEffectiveModelRow{base},

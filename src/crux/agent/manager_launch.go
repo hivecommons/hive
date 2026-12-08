@@ -89,6 +89,9 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 		// Bob's shared-home repair and key/state-dir probes run in Start's
 		// unlocked launch-prep phase before this method reacquires m.mu.
 	}
+	if m.refuseKiroLaunchWithoutKeyLocked(agent, backend) {
+		return nil
+	}
 
 	var launchCmd string
 	model := agent.Config.Model

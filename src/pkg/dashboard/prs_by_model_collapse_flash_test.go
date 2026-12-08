@@ -48,6 +48,7 @@ func TestGovernorPRModelsPillsExpandCollapsedSubsectionWithoutFlash(t *testing.T
 	script.WriteString(`
 const assert = require('node:assert/strict');
 let govPRModelsWindow = '7d';
+let govPRModelsFailures = 'model';
 let govPRModelsSort = 'effectiveness';
 let govPRModelsColumnSort = { key: '', dir: 'desc' };
 let govPRModelsSplitEffort = false;

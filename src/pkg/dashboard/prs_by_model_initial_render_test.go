@@ -46,6 +46,7 @@ func TestGovernorPRModelsLoaderRerendersInitialStatusPayload(t *testing.T) {
 	script.WriteString(`
 const assert = require('node:assert/strict');
 let govPRModelsWindow = '7d';
+let govPRModelsFailures = 'model';
 let govPRModelsLoading = false;
 let govPRModelsData = null;
 let govPRModelsRankOrder = 'raw';
@@ -70,7 +71,7 @@ function toggleSection() { throw new Error('an expanded subsection must not be t
 	script.WriteString(`
 (async () => {
   await loadGovernorPRModels(false, govPRModelsWindow);
-  assert.deepEqual(fetchURLs, ['/api/governor/pr-models?window=7d&sort=raw']);
+  assert.deepEqual(fetchURLs, ['/api/governor/pr-models?window=7d&sort=raw&failures=model']);
   assert.equal(govPRModelsData.window, '7d');
   assert.equal(renders.length, 1, 'initial load completion must repaint the panel');
   assert.deepEqual(renders[0].gov, {}, 'status payloads without a governor object still repaint the rendered governor tile');
@@ -78,7 +79,7 @@ function toggleSection() { throw new Error('an expanded subsection must not be t
 
   await setGovernorPRModelsWindow('30d');
   assert.equal(govPRModelsWindow, '30d');
-  assert.equal(fetchURLs[1], '/api/governor/pr-models?window=30d&sort=raw');
+  assert.equal(fetchURLs[1], '/api/governor/pr-models?window=30d&sort=raw&failures=model');
   assert.equal(govPRModelsData.window, '30d');
   // A window pill repaints at once (the new window shows as loading), then the
   // loader repaints again when the data lands: the same loader/rerender path.

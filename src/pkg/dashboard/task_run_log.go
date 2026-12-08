@@ -121,18 +121,23 @@ type TaskRunRecord struct {
 	// AbandonCause is set only when Outcome is "abandoned": "handback" or
 	// "disconnect". Hub-observed; it is what deriveScenario keys on, so the
 	// scenario never has to be parsed back out of Reason's free text.
-	AbandonCause        string  `json:"abandon_cause,omitempty"`
-	CompletionSignal    string  `json:"completion_signal,omitempty"`
-	Verdict             string  `json:"verdict,omitempty"`
-	VerdictReason       string  `json:"verdict_reason,omitempty"`
-	NeedsDecisionLabel  string  `json:"needs_decision_label,omitempty"`
-	VerdictReasonKind   string  `json:"verdict_reason_kind,omitempty"`
-	VerdictTargetBranch string  `json:"verdict_target_branch,omitempty"`
-	VerdictDisposition  string  `json:"verdict_disposition,omitempty"`
-	FailureKind         string  `json:"failure_kind,omitempty"`
-	Reason              string  `json:"reason,omitempty"`
-	Permanent           bool    `json:"permanent,omitempty"`
-	DurationS           float64 `json:"duration_s,omitempty"`
+	AbandonCause        string `json:"abandon_cause,omitempty"`
+	CompletionSignal    string `json:"completion_signal,omitempty"`
+	Verdict             string `json:"verdict,omitempty"`
+	VerdictReason       string `json:"verdict_reason,omitempty"`
+	NeedsDecisionLabel  string `json:"needs_decision_label,omitempty"`
+	VerdictReasonKind   string `json:"verdict_reason_kind,omitempty"`
+	VerdictTargetBranch string `json:"verdict_target_branch,omitempty"`
+	VerdictDisposition  string `json:"verdict_disposition,omitempty"`
+	FailureKind         string `json:"failure_kind,omitempty"`
+	// FailureReason is the closed reason code refining an "environment"
+	// FailureKind (#22321, part of #22313): which environment failed. Stored
+	// already-normalized (NormalizeTaskFailureReason); empty on records
+	// written before the field existed or by relays that send none.
+	FailureReason string  `json:"failure_reason,omitempty"`
+	Reason        string  `json:"reason,omitempty"`
+	Permanent     bool    `json:"permanent,omitempty"`
+	DurationS     float64 `json:"duration_s,omitempty"`
 	// ReportedPRURL is the relay-reported PR before server-side verification.
 	// PRURL remains the verified URL used by older consumers.
 	ReportedPRURL string `json:"reported_pr_url,omitempty"`
@@ -452,12 +457,7 @@ func (s *Server) handleContributeRunStats(w http.ResponseWriter, r *http.Request
 			days = n
 		}
 	}
-	path := taskRunLogPath
-	if s != nil && s.contributeHub != nil {
-		path = s.contributeHub.taskRunLogPath()
-	} else if s != nil {
-		path = filepath.Join(s.contributorsDirOrDefault(), taskRunLogFileName)
-	}
+	path := s.taskRunLogPathOrDefault()
 	stats, total, err := readTaskRunStats(path, time.Duration(days)*24*time.Hour)
 	if err != nil {
 		http.Error(w, "task-run log unreadable", http.StatusInternalServerError)
@@ -546,6 +546,60 @@ func readTaskRunsForUser(path, username string, window time.Duration, limit int)
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// readRecentRunCredits counts one contributor's credited completions and
+// verified-PR completions in the live run log at or after since (#22187). The
+// predicates mirror the cumulative profile counters exactly: a completed run
+// counts toward TasksCompleted unless isEvidenceLessCompletion, and toward
+// TasksWithPR only when its PR was verified. That is what lets the "Your
+// contribution" 24h figures be reconstructed from durable, timestamped records
+// when the hourly rings lost buckets (restarts before baselines were persisted).
+//
+// covers reports whether the log actually reaches back to since: the file must
+// exist, and either it was never rotated (it holds the whole history) or its
+// oldest record is not newer than since. A log that does not cover the window
+// can only under-count, so callers must not present its numbers as a full day.
+func readRecentRunCredits(path, username string, since time.Time) (done, prs int, covers bool) {
+	want := strings.ToLower(strings.TrimSpace(username))
+	if want == "" {
+		return 0, 0, false
+	}
+	taskRunMu.Lock()
+	data, err := os.ReadFile(path)
+	_, rotErr := os.Stat(path + ".1")
+	taskRunMu.Unlock()
+	if err != nil {
+		return 0, 0, false
+	}
+	cutoff := since.UTC().Format(time.RFC3339)
+	covers = os.IsNotExist(rotErr)
+	first := true
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var rec TaskRunRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue
+		}
+		if first {
+			first = false
+			if rec.TS != "" && rec.TS <= cutoff {
+				covers = true
+			}
+		}
+		if rec.TS < cutoff || rec.Outcome != outcomeCompleted || strings.ToLower(rec.Username) != want {
+			continue
+		}
+		if !isEvidenceLessCompletion(rec.PRURL, rec.Verdict, rec.CompletionSignal) {
+			done++
+		}
+		if rec.PRVerified && rec.PRURL != "" {
+			prs++
+		}
+	}
+	return done, prs, covers
 }
 
 func countPriorTaskRunsForIssue(path, repo string, number int) int {
@@ -645,6 +699,18 @@ const taskRunLogFileName = "task_runs.jsonl"
 func (h *ContributeWSHub) taskRunLogPath() string {
 	if h != nil && h.taskRunLogFile != "" {
 		return h.taskRunLogFile
+	}
+	return taskRunLogPath
+}
+
+// taskRunLogPathOrDefault resolves the run log this Server's hub writes to:
+// the hub's own path when there is a hub, else the contributors dir.
+func (s *Server) taskRunLogPathOrDefault() string {
+	if s != nil && s.contributeHub != nil {
+		return s.contributeHub.taskRunLogPath()
+	}
+	if s != nil {
+		return filepath.Join(s.contributorsDirOrDefault(), taskRunLogFileName)
 	}
 	return taskRunLogPath
 }

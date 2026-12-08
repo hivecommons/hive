@@ -37,6 +37,13 @@ const (
 	// DefaultSandboxScheduleTimeoutS is how long a kick's pod may stay
 	// Unschedulable before the kick fails with waiting_for_node.
 	DefaultSandboxScheduleTimeoutS = 600
+	// DefaultSandboxJobStartGraceS is how long a SCHEDULED kick pod may go
+	// without starting its sandbox or any container before the kick fails with
+	// job_never_started (hivecommons/hive#22253). It is far longer than a
+	// normal image pull and far shorter than any kick timeout, so a node or
+	// storage backend that cannot start the pod is reported instead of
+	// consuming the whole deadline.
+	DefaultSandboxJobStartGraceS = 300
 
 	// MaxSandboxPreflightCommands and MaxSandboxPreflightCommandBytes bound
 	// operator-supplied preflight lists.
@@ -107,10 +114,17 @@ func ValidateSandboxPreflight(p *SandboxPreflightConfig) error {
 	return nil
 }
 
-// ValidateSandboxJobScheduleTimeout rejects a negative job.schedule_timeout_s.
+// ValidateSandboxJobScheduleTimeout rejects a negative job.schedule_timeout_s
+// or job.start_grace_s.
 func ValidateSandboxJobScheduleTimeout(job *SandboxJobConfig) error {
-	if job != nil && job.ScheduleTimeoutS < 0 {
+	if job == nil {
+		return nil
+	}
+	if job.ScheduleTimeoutS < 0 {
 		return fmt.Errorf("job.schedule_timeout_s must not be negative, got %d", job.ScheduleTimeoutS)
+	}
+	if job.StartGraceS < 0 {
+		return fmt.Errorf("job.start_grace_s must not be negative, got %d", job.StartGraceS)
 	}
 	return nil
 }

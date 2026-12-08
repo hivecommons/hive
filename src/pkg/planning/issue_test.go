@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/beads"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -666,5 +667,72 @@ func TestPlanIssuesFromLabelsWithConfig_ApprovalLabelCannotSkipInitialDesign(t *
 	epic := store.FindByExternalRef("gh-a/b#21")
 	if planningStatus := DesignStatus(epic); planningStatus != DesignStatusRequested {
 		t.Fatalf("design status = %q, want requested", planningStatus)
+	}
+}
+
+// The epic bead priority is computed from the issue's labels via
+// governor.labels.priority, never chosen: each default label resolves to
+// its mapped priority and an unmapped label keeps the medium default
+// (hivecommons/hive#22215).
+func TestEpicFromIssue_BeadPriorityFromLabelMapping(t *testing.T) {
+	github.SetLabelPriorityMapping(nil)
+	t.Cleanup(func() { github.SetLabelPriorityMapping(nil) })
+	cases := []struct {
+		label string
+		want  beads.Priority
+	}{
+		{"priority/critical-urgent", beads.PriorityCritical},
+		{"priority/important-soon", beads.PriorityHigh},
+		{"triage/accepted", beads.PriorityMedium},
+		{"ai-fix-requested", beads.PriorityMedium},
+		{"approved-direction", beads.PriorityMedium},
+		{"kind/bug", beads.PriorityMedium},
+		{"bug", beads.PriorityMedium},
+		{"help wanted", beads.PriorityMedium},
+		{"good first issue", beads.PriorityMedium},
+		{"P0", beads.PriorityMedium},
+	}
+	for i, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			store := newStore(t)
+			issue := github.Issue{Repo: "org/repo", Number: 100 + i, Title: "priority from label " + tc.label, Labels: []string{tc.label}}
+			epic, err := EpicFromIssue(store, issue, "")
+			if err != nil {
+				t.Fatalf("EpicFromIssue: %v", err)
+			}
+			if epic.Priority != tc.want {
+				t.Fatalf("epic priority for %q = %d, want %d", tc.label, epic.Priority, tc.want)
+			}
+		})
+	}
+}
+
+// A configured mapping overrides the bead priority deterministically:
+// urgent ranks above the medium default, none leaves it.
+func TestEpicFromIssue_BeadPriorityFromConfiguredMapping(t *testing.T) {
+	github.SetLabelPriorityMapping([]config.LabelPriorityConfig{
+		{Label: "sev1", Priority: github.PriorityUrgent},
+		{Label: "cleanup", Priority: github.PriorityNone},
+	})
+	t.Cleanup(func() { github.SetLabelPriorityMapping(nil) })
+
+	store := newStore(t)
+	urgent := github.Issue{Repo: "org/repo", Number: 1, Title: "sev1 issue", Labels: []string{"sev1"}}
+	epic, err := EpicFromIssue(store, urgent, "")
+	if err != nil {
+		t.Fatalf("EpicFromIssue: %v", err)
+	}
+	if epic.Priority != beads.PriorityCritical {
+		t.Fatalf("sev1 epic priority = %d, want %d (urgent)", epic.Priority, beads.PriorityCritical)
+	}
+
+	store2 := newStore(t)
+	none := github.Issue{Repo: "org/repo", Number: 2, Title: "cleanup issue", Labels: []string{"cleanup"}}
+	epic2, err := EpicFromIssue(store2, none, "")
+	if err != nil {
+		t.Fatalf("EpicFromIssue: %v", err)
+	}
+	if epic2.Priority != beads.PriorityMedium {
+		t.Fatalf("none-mapped epic priority = %d, want %d (medium default)", epic2.Priority, beads.PriorityMedium)
 	}
 }

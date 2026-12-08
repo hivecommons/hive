@@ -79,7 +79,9 @@ func TestHandleGovernorPRModelsIncludesEffectiveMetrics(t *testing.T) {
 	for _, rec := range []TaskRunRecord{
 		{TS: now.Format(time.RFC3339), Backend: "copilot", Model: "opus", Outcome: outcomeCompleted, PRVerified: true, PRURL: "https://github.com/org/repo/pull/1"},
 		{TS: now.Format(time.RFC3339), Backend: "copilot", Model: "opus", Outcome: outcomeCompleted},
-		{TS: now.Format(time.RFC3339), Backend: "copilot", Model: "opus", Outcome: outcomeFailed},
+		// A task failure: charged to the model in both attribution modes
+		// (#22323), so the rates below hold under the model default.
+		{TS: now.Format(time.RFC3339), Backend: "copilot", Model: "opus", Outcome: outcomeFailed, FailureKind: TaskFailureKindTask},
 	} {
 		line, err := json.Marshal(rec)
 		if err != nil {

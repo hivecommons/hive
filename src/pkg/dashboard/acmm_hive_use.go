@@ -147,10 +147,9 @@ func (c ACMMCriterion) HiveUse() (ACMMHiveUse, string) {
 	return ACMMHiveUseInformational, ""
 }
 
-// acmmHiveUseIssueLine is the line a filed gap issue carries so whoever
-// picks it up knows whether the hive will read the file it adds.
-func acmmHiveUseIssueLine(c *ACMMCriterion) string {
-	use, note := c.HiveUse()
+// acmmHiveUseLine is the line a filed gap issue carries so whoever picks it
+// up knows whether the hive will read the file it adds.
+func acmmHiveUseLine(use ACMMHiveUse, note string) string {
 	switch use {
 	case ACMMHiveUseUsed:
 		return "**Used by the hive:** " + note
