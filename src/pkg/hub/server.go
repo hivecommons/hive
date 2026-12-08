@@ -1406,6 +1406,13 @@ type HubServer struct {
 	pendingWebhooks   map[string]*pendingWebhookEntry
 	pendingWebhooksMu sync.Mutex
 
+	// installationGrants records the permissions each GitHub App installation
+	// has actually granted, as reported by verified installation webhooks
+	// (#22482). Key: installation ID. In memory only, like pendingWebhooks:
+	// GitHub re-reports the grant on the next installation event.
+	installationGrants   map[int64]*installationGrant
+	installationGrantsMu sync.Mutex
+
 	// pendingGitHubAppConfigs stores GitHub App config to deliver to spokes
 	// via heartbeat response (bypasses OAuth proxies). Key: hive ID.
 	pendingGitHubAppConfigs   map[string]*HeartbeatGitHubAppConfig
@@ -1678,6 +1685,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 		heartbeatSwitchSent:          make(map[string]switchSend),
 		clusterUnreachableUntil:      make(map[string]time.Time),
 		pendingWebhooks:              make(map[string]*pendingWebhookEntry),
+		installationGrants:           make(map[int64]*installationGrant),
 		pendingGitHubAppConfigs:      make(map[string]*HeartbeatGitHubAppConfig),
 		pendingGateways:              make(map[string]*HeartbeatGatewayConfig),
 		hubBanners:                   make(map[string]*HubBannerEntry),
