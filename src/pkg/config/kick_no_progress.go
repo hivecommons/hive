@@ -29,6 +29,9 @@ func (c KickNoProgressConfig) Effective() (enabled bool, escalateAfter int) {
 	if c.Enabled != nil {
 		enabled = *c.Enabled
 	}
+	if !enabled {
+		return false, 0
+	}
 	switch {
 	case c.EscalateAfter < 0:
 		enabled = false
