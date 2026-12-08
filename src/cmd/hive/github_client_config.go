@@ -415,6 +415,10 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 	// is the loop-safety authority that decides when to STOP nudging.
 	client.SetMergeReEngageHook(mergeReEngageHook(b.cfg, agentKicker{mgr: b.agentMgr},
 		agentAvailability(b.cfg, b.agentMgr), b.logger))
+	// #22265: agent notes the relay posts are recorded against the PR's red
+	// head, so the fix loop stops re-dispatching a head the fixer said is
+	// blocked on a person's decision and the escalation quotes the note.
+	client.SetAgentNoteHook(agentNoteHook(b.cfg))
 	// Merge-request CIWaits/attempts, poll backoff and "exhausted on this
 	// SHA" records live on the PVC so a restart cannot reset them (#11894).
 	client.SetMergeRequestStatePath(github.MergeRequestStatePath)

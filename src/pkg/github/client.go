@@ -554,6 +554,9 @@ type Client struct {
 	// falls back to the original quarantine behavior. Set by
 	// SetMergeReEngageHook.
 	mergeReEngage MergeReEngageFunc
+	// agentNote receives every agent comment the issue-request relay posted
+	// (see SetAgentNoteHook). nil is a no-op.
+	agentNote AgentNoteFunc
 	// mergePolicyGate is the merge-request relay's lane-policy gate (see
 	// MergeRequestPolicyGate). nil installs no gate: the relay then applies
 	// only its own authz, label and CI checks, as before the gate existed.

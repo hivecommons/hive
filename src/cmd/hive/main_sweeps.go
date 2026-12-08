@@ -126,6 +126,7 @@ func escalationObservation(cfg *config.Config, pr github.PullRequest, owners map
 		SharedCIIncident:   pr.SharedCIIncident,
 		Agent:              owners[escalation.Key(repo, pr.Number)],
 		IndependentControl: isIndependentCIControl(cfg, pr),
+		AwaitingDecision:   needsDecisionParkLabel(pr.Labels) != "",
 	}
 }
 
@@ -461,6 +462,7 @@ func redPRFixKickFor(o escalation.Observation, rerouted, ownerCannotPush, held b
 		b.WriteString("The automerge sweep merges the PR once it is green; if the failure is infrastructure\n")
 	}
 	b.WriteString("(runner lost, no space left, checks still queued) leave one comment and end the turn.\n")
+	b.WriteString("If the fix needs something only a person can decide (an instruction on the PR rules it out), push nothing: leave one comment that names the decision and ends with \"Reply `/hive decision …` to unblock it.\" (the exact reply), then end the turn. While the PR is parked for that decision, this head is not re-dispatched.\n")
 	if o.HeadSHA != "" {
 		fmt.Fprintf(&b, "\nhead: %s\n", o.HeadSHA)
 	}
@@ -518,6 +520,32 @@ func mergeReEngageHook(cfg *config.Config, kicker fixKicker, available func(stri
 		// allows the first MaxReEngagements nudges.
 		return deliverReEngagement(cfg, getEscalationStore(), o, "", kicker, available, logger)
 	}
+}
+
+// agentNoteHook records every agent note the issue-request relay posts in the
+// escalation store, against the PR's tracked red head: a note saying that
+// head is blocked on a person's decision holds re-dispatch while the PR is
+// parked for it, and the escalation comment quotes the latest note
+// (hivecommons/hive#22265). A disabled escalation subsystem yields nil.
+func agentNoteHook(cfg *config.Config) github.AgentNoteFunc {
+	if cfg.Escalation.Disabled {
+		return nil
+	}
+	return func(repo string, number int, agent, body string) {
+		if !strings.Contains(repo, "/") && cfg.Project.Org != "" {
+			repo = cfg.Project.Org + "/" + repo
+		}
+		getEscalationStore().RecordAgentNote(repo, number, agent, body)
+	}
+}
+
+// agentNoteOn is the latest agent note recorded on the observed head, nil
+// when there is none.
+func agentNoteOn(o escalation.Observation) *escalation.AgentNote {
+	if n, ok := getEscalationStore().AgentNoteOn(o.Repo, o.Number, o.HeadSHA); ok {
+		return &n
+	}
+	return nil
 }
 
 // deliverReEngagement is the one place a fix re-dispatch is both SENT and
@@ -745,6 +773,7 @@ func runEscalationSweep(
 			Exhausted:     r.Exhausted,
 			ReEngagements: r.ReEngagements,
 			NoPusher:      r.NoPusher,
+			AgentNote:     agentNoteOn(o),
 		}
 		body := escalation.CommentBody(ev)
 		afterReviewerPass := false
