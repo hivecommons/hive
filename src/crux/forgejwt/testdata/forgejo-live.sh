@@ -18,7 +18,7 @@ set -euo pipefail
 
 RUNTIME=${RUNTIME:-podman}
 SRC=$(cd "$(dirname "$0")/../../.." && pwd)
-FORGEJO_IMAGE=${FORGEJO_IMAGE:-codeberg.org/forgejo/forgejo:17.0.2}
+FORGEJO_IMAGE=${FORGEJO_IMAGE:-data.forgejo.org/forgejo/forgejo:17.0.2}
 GO_IMAGE=${GO_IMAGE:-docker.io/library/golang:1.27.4}
 NGINX_IMAGE=${NGINX_IMAGE:-docker.io/library/nginx:1.29-alpine}
 NET=fjjwt-live-net FJ=fjjwt-live-forgejo KEYS=fjjwt-live-keys DATA=fjjwt-live-data
