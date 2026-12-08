@@ -149,7 +149,26 @@ case "${1:-}" in
       *) exit 1 ;;
     esac
     ;;
-  logs|rm|pull) exit 0 ;;
+  logs)
+    # #22412: simulate the host's Claude Code refreshing its login while the
+    # container runs. The recipe's re-stage watcher is already running when it
+    # tails the relay logs, so rewrite the host credential here and wait (up
+    # to ~10s) for the staged copy the container reads to follow it.
+    if [ -n "${RESTAGE_HOST_FIXTURE:-}" ]; then
+      src="$(grep -E ':/home/dev/\.claude(:|$)' "$RUNTIME_CAPTURE" | head -n 1)"
+      src="${src%%:/home/dev/.claude*}"
+      printf '%s\n' "$RESTAGE_HOST_FIXTURE" > "$HOME/.claude/.credentials.json"
+      for _ in $(seq 1 100); do
+        [ "$(cat "$src/.credentials.json" 2>/dev/null)" = "${RESTAGE_WANT:-}" ] && break
+        command -p sleep 0.1
+      done
+      cat "$src/.credentials.json" > "$RUNTIME_CAPTURE.restaged" 2>/dev/null
+      ( stat -c %a "$src/.credentials.json" 2>/dev/null || stat -f %Lp "$src/.credentials.json" ) > "$RUNTIME_CAPTURE.restaged-mode"
+      ( cd "$src" && find . -mindepth 1 | LC_ALL=C sort ) > "$RUNTIME_CAPTURE.restaged-tree"
+    fi
+    exit 0
+    ;;
+  rm|pull) exit 0 ;;
   *) exit 1 ;;
 esac
 EOF
@@ -171,7 +190,8 @@ chmod +x "$STUB_BIN/gh" "$STUB_BIN/sleep"
 run_contributor() {
   local runtime="$1"
   shift
-  rm -f "$CAPTURE" "$CAPTURE.claude-tree" "$CAPTURE.claude-cred" "$CAPTURE.claude-mode"
+  rm -f "$CAPTURE" "$CAPTURE.claude-tree" "$CAPTURE.claude-cred" "$CAPTURE.claude-mode" \
+    "$CAPTURE.restaged" "$CAPTURE.restaged-mode" "$CAPTURE.restaged-tree"
   (
     cd "$ROOT" || exit 1
     # ANTHROPIC_API_KEY would short-circuit the credential gate; CONTRIBUTOR_MODE
@@ -317,6 +337,108 @@ echo "-- headless with no credential (#5088) --"
 OUT="$(run_contributor docker CONTRIBUTOR_MODE=headless)"; RC=$?
 check "a headless run with nothing to stage refuses to start" "1" "$RC"
 check "no container was started" "" "$(cat "$CAPTURE" 2>/dev/null)"
+
+echo ""
+echo "-- the host refreshes its login while the container runs (#22412) --"
+# A later access token than the staged one, with a NEW refresh token: what the
+# host's Claude Code writes after a refresh.
+FUTURE_MS="$(( ($(date +%s) + 7200) * 1000 ))"
+REFRESHED_HOST='{"claudeAiOauth":{"accessToken":"stub-access-token-2","refreshToken":"stub-refresh-token-2","refreshTokenExpiresAt":0,"expiresAt":'"$FUTURE_MS"',"scopes":["user:inference"]},"mcpOAuth":{"srv":{"refreshToken":"stub-mcp-refresh"}}}'
+RESTAGED_WANT='{"claudeAiOauth":{"accessToken":"stub-access-token-2","expiresAt":'"$FUTURE_MS"',"scopes":["user:inference"]}}'
+populate_claude_home
+OUT="$(run_contributor docker RESTAGE_HOST_FIXTURE="$REFRESHED_HOST" RESTAGE_WANT="$RESTAGED_WANT")"; RC=$?
+check "the run succeeds" "0" "$RC"
+contains "the launch says the login is re-staged while it runs" "$OUT" "Re-stage: the host's Claude login is checked every 60s"
+check "the container was launched with the first access token" "$STAGED_CRED_WANT" "$(cat "$CAPTURE.claude-cred" 2>/dev/null)"
+check "the running container now holds the host's new access token, refresh-less" \
+  "$RESTAGED_WANT" "$(cat "$CAPTURE.restaged" 2>/dev/null)"
+lacks "still no refresh token in the container" "$(cat "$CAPTURE.restaged" 2>/dev/null)" "refresh"
+check "the re-staged credential keeps mode 0600" "600" "$(cat "$CAPTURE.restaged-mode" 2>/dev/null)"
+check "the re-stage leaves no temporary file behind in the container's ~/.claude" \
+  "./.credentials.json
+./settings.json" "$(cat "$CAPTURE.restaged-tree" 2>/dev/null)"
+contains "the re-stage is audited" "$OUT" "Re-staged the host's Claude login into the container: access token only"
+lacks "the audit carries no token material" "$OUT" "stub-access-token-2"
+lacks "the audit carries no refresh token" "$OUT" "stub-refresh-token"
+
+populate_claude_home
+OUT="$(run_contributor docker HIVE_CLAUDE_RESTAGE_SECONDS=0)"; RC=$?
+check "re-staging can be turned off" "0" "$RC"
+contains "the launch says re-staging is off" "$OUT" "Re-stage: off (HIVE_CLAUDE_RESTAGE_SECONDS=0)"
+
+echo ""
+echo "-- bin/claude-login-restage.sh, one pass at a time (#22412) --"
+# shellcheck source=bin/claude-login-restage.sh
+. "$ROOT/bin/claude-login-restage.sh"
+RS="$WORK/restage"
+mkdir -p "$RS"
+NOW_MS="$(( $(date +%s) * 1000 ))"
+HOST="$RS/host.json"; STAGED="$RS/staged.json"
+host_cred() { printf '{"claudeAiOauth":{"accessToken":"%s","refreshToken":"%s","expiresAt":%s}}\n' "$1" "$2" "$3"; }
+staged_cred() { printf '{"claudeAiOauth":{"accessToken":"%s","expiresAt":%s}}\n' "$1" "$2"; }
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+# A host refresh during a run.
+host_cred tok-1 ref-1 "$(( NOW_MS + 60000 ))" > "$HOST"
+claude_refreshless_login "$HOST" "$STAGED"
+host_cred tok-2 ref-2 "$(( NOW_MS + 3600000 ))" > "$HOST"
+CLAUDE_RESTAGE_WARNED_FOR=""
+OUT="$(claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+check "a newer host access token is re-staged" "$(staged_cred tok-2 "$(( NOW_MS + 3600000 ))")" "$(cat "$STAGED")"
+check "the re-staged file is 0600" "600" "$(mode_of "$STAGED")"
+contains "the re-stage prints an audit line" "$OUT" "Re-staged the host's Claude login"
+lacks "the audit line has no access token" "$OUT" "tok-2"
+lacks "the audit line has no refresh token" "$OUT" "ref-2"
+check "a second pass finds it current" "current" "$(claude_restage_state "$HOST" "$STAGED" "$NOW_MS" | cut -d' ' -f1)"
+check "no temporary file is left beside it" "host.json staged.json" "$(cd "$RS" && echo *)"
+
+# A host whose own login has expired, with a refresh token: nothing to stage.
+host_cred tok-3 ref-3 1000 > "$HOST"
+staged_cred tok-2 "$(( NOW_MS + 300000 ))" > "$STAGED"
+BEFORE="$(cat "$STAGED")"
+CLAUDE_RESTAGE_WARNED_FOR=""
+OUT="$(claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+check "an expired host token is not staged over a live one" "$BEFORE" "$(cat "$STAGED")"
+contains "the operator is warned ahead of the staged expiry" "$OUT" "the host's own access token has expired too"
+contains "the warning names starting claude on the host" "$OUT" "Start claude on this host once"
+check "the launcher does not touch the host's login" "$(host_cred tok-3 ref-3 1000)" "$(cat "$HOST")"
+check "the warning fires once per staged expiry" "" \
+  "$(CLAUDE_RESTAGE_WARNED_FOR="$(( NOW_MS + 300000 ))"; claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+
+# A host whose login has expired with no refresh token.
+printf '{"claudeAiOauth":{"accessToken":"tok-3","expiresAt":1000}}\n' > "$HOST"
+CLAUDE_RESTAGE_WARNED_FOR=""
+OUT="$(claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+contains "with no refresh token the warning asks for /login on the host" "$OUT" "Run claude on this host and /login"
+check "the staged copy is still untouched" "$BEFORE" "$(cat "$STAGED")"
+
+# Far from expiry: no warning.
+host_cred tok-2 ref-2 "$(( NOW_MS + 3600000 ))" > "$HOST"
+staged_cred tok-2 "$(( NOW_MS + 3600000 ))" > "$STAGED"
+CLAUDE_RESTAGE_WARNED_FOR=""
+check "a staged token far from expiry raises nothing" "" "$(claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" 2>&1)"
+
+# A token from a /login inside the container that outlives the host's.
+host_cred tok-5 ref-5 "$(( NOW_MS + 600000 ))" > "$HOST"
+printf '{"claudeAiOauth":{"accessToken":"container-login","refreshToken":"container-ref","expiresAt":%s}}\n' "$(( NOW_MS + 7200000 ))" > "$STAGED"
+BEFORE="$(cat "$STAGED")"
+check "a later container /login token is kept" "kept" "$(claude_restage_state "$HOST" "$STAGED" "$NOW_MS" | cut -d' ' -f1)"
+claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" >/dev/null 2>&1
+check "and left as it is" "$BEFORE" "$(cat "$STAGED")"
+
+# Claude Code in the container emptied its credential file after a failed
+# login: the host's live token is staged again.
+: > "$STAGED"
+claude_restage_once "$HOST" "$STAGED" 600000 "$NOW_MS" >/dev/null 2>&1
+check "an emptied staged file is re-staged from the host" "$(staged_cred tok-5 "$(( NOW_MS + 600000 ))")" "$(cat "$STAGED")"
+
+# Fail closed: a jq that cannot strip the refresh token leaves the staged
+# copy as it was rather than writing the host's file.
+host_cred tok-6 ref-6 "$(( NOW_MS + 7200000 ))" > "$HOST"
+BEFORE="$(cat "$STAGED")"
+check "a failing jq writes nothing" "1" "$(PATH="$JQ_FAIL_BIN:$PATH" claude_refreshless_login "$HOST" "$STAGED"; echo $?)"
+check "the staged copy is unchanged" "$BEFORE" "$(cat "$STAGED")"
+check "and no temporary file is left" "host.json staged.json" "$(cd "$RS" && echo *)"
 
 echo ""
 echo "-- nothing left behind --"
