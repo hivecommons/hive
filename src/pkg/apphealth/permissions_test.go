@@ -71,7 +71,7 @@ func TestRequiredPermissionsFollowEnabledFeatures(t *testing.T) {
 	// Disable the contributor lane: workflows: write is no longer needed.
 	off := false
 	cfg := cfgWithRepos()
-	cfg.Review.ContributorLane.Enabled = &off
+	cfg.AutoMerge.ContributorLane.Enabled = &off
 	reqs = RequiredPermissions(cfg)
 	if hasRequirement(reqs, PermissionWorkflows) {
 		t.Fatalf("workflows required with the contributor lane disabled: %+v", reqs)

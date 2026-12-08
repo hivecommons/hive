@@ -101,7 +101,7 @@ var permissionRules = []permissionRule{
 		// The contributor lane may merge or push a PR that edits
 		// .github/workflows/**; GitHub rejects that without workflows: write.
 		req:     PermissionRequirement{Permission: PermissionWorkflows, Level: PermissionLevelWrite, Feature: "merging or pushing changes under .github/workflows/"},
-		enabled: func(cfg *config.Config) bool { return hasRepos(cfg) && cfg.Review.ContributorLane.IsEnabled() },
+		enabled: func(cfg *config.Config) bool { return hasRepos(cfg) && cfg.AutoMerge.ContributorLane.IsEnabled() },
 	},
 	{
 		// Needed only for the one-click "Create webhook for me" action; a
