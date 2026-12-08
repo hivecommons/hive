@@ -41,6 +41,9 @@ type contributeEffectiveModelsResponse struct {
 	// Configurations ranks run configurations on their own (#21933).
 	ModelRollup    string                            `json:"model_rollup"`
 	Configurations contributeEffectiveConfigurations `json:"configurations"`
+	// The applied sample rule (#22317): min_sample, sample_basis,
+	// sample_fallback and hidden_rows.
+	effectiveModelsSampleReport
 }
 
 // contributeEffectiveModelsCoverage reports how much history fed the table.
@@ -239,10 +242,22 @@ func aggregateContributeEffectiveModelsSample(prs []ghpkg.PullRequest, runs []Ta
 		filtered = append(filtered, pr)
 	}
 	prAgg := aggregateGovernorPRModels(filtered, window, now)
-	resp := aggregateEffectiveModelsFromPRAggregationSample(prAgg, aggregateEffectiveRunStats(runs, filter), filter, sample)
+	resp, sample := rankEffectiveModels(prAgg, runs, filter, sample)
 	resp.ModelRollup = runStatsModelRollup
 	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now)
 	return resp
+}
+
+// rankEffectiveModels is the one model-level aggregation path behind both
+// /api/contribute/effective-models and /api/governor/pr-models (#22317): it
+// rolls the run log up for filter, resolves the sample rule against it (the
+// runs basis falls back to merged PRs when there is no run data) and ranks
+// the rows. The resolved sample is returned so the per-effort and
+// per-configuration splits apply the same rule.
+func rankEffectiveModels(prAgg governorPRModelsResponse, runs []TaskRunRecord, filter string, sample effectiveModelsSample) (contributeEffectiveModelsResponse, effectiveModelsSample) {
+	runStats := aggregateEffectiveRunStats(runs, filter)
+	sample = sample.resolved(runStats)
+	return aggregateEffectiveModelsFromPRAggregationSample(prAgg, runStats, filter, sample), sample
 }
 
 // aggregateEffectiveRunStats is the model-only rollup of the run log, keyed
@@ -294,7 +309,7 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 
 func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsResponse, runStats map[string]*effectiveRunStats, filter string, sample effectiveModelsSample) contributeEffectiveModelsResponse {
 	filter = normalizeEffectiveModelsFilter(filter)
-	sample = sample.normalized()
+	sample = sample.resolved(runStats)
 	rows := map[string]*contributeEffectiveModelRow{}
 	for _, b := range prAgg.Buckets {
 		row := effectiveRowForModel(rows, b.Model)
@@ -330,6 +345,7 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 	}
 
 	resp := contributeEffectiveModelsResponse{Window: prAgg.Window, Filter: filter, MinMergedPRs: sample.MinMergedPRs, MinRuns: sample.MinRuns}
+	hidden := 0
 	for _, row := range rows {
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)
 		row.Unattributed = row.Model == modelfamily.Unknown
@@ -338,8 +354,12 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 			resp.Ranked = append(resp.Ranked, *row)
 		} else {
 			resp.Insufficient = append(resp.Insufficient, *row)
+			if !row.Unattributed {
+				hidden++
+			}
 		}
 	}
+	resp.effectiveModelsSampleReport = sample.report(hidden)
 	sortEffectiveModelRows(resp.Ranked, true)
 	sortEffectiveModelRows(resp.Insufficient, false)
 	for i := range resp.Ranked {
