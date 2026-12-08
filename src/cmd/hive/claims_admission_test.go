@@ -451,8 +451,8 @@ func TestAgentClaimRefusedByOutOfLedgerOwnerClaim(t *testing.T) {
 	}
 	ledger.MarkListed("o/r", 5, "scanner")
 	recordAgentStart(ledger, "o", "scanner", "r", 5, github.AgentStartSignalClaim, logger)
-	if c, ok := ledger.Lookup("o/r", 5); ok {
-		t.Fatalf("scanner start signal claimed an owner-claimed issue: %+v", c)
+	if c, ok := ledger.Lookup("o/r", 5); !ok || c.Kind != claims.KindHuman || c.Holder != "andy" {
+		t.Fatalf("ledger after the scanner start signal = %+v (held=%v), want andy's KindHuman claim", c, ok)
 	}
 	// The refusal recorded the owner's claim; their own ledger claim renews it.
 	if res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 5, Holder: "andy", Kind: claims.KindHuman}); err != nil || res.Outcome != claims.OutcomeRenewed {
