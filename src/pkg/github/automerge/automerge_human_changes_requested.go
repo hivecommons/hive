@@ -206,13 +206,29 @@ func (c *Engine) humanChangesRequestedForHeadRead(ctx context.Context, owner, re
 		rv, carriedFrom = carried, from
 	}
 	c.noteStageHumanChangeRequest(owner, repo, number, head, hgithub.SafeGetLogin(rv.GetUser()))
-	if c.humanChangeRequests == nil {
-		return true, true
+	c.recordHumanChangesRequestedReview(owner, repo, number, head, rv, carriedFrom)
+	return true, true
+}
+
+// recordHumanChangesRequestedReview writes a trusted maintainer's standing
+// CHANGES_REQUESTED review on head to the durable decision store, once per
+// (head, review id). Every lane that notes the request on the stage detail
+// (noteStageHumanChangeRequest) records it here too: the tracker's note
+// lasts one drain, while the stage pass (foldRecordedDecision), the planner
+// and the dashboard's your-turn card (answeredChangeRequest) read the
+// store. A note without the record moved a fork PR to 072 while the card
+// still said the review needed a human decision, and the next pass whose
+// lane read no reviews re-derived 085 from the workflow-path fence
+// (hivecommons/hive#22404). A no-op without a store (an observe-only or
+// probe engine, which must not hand the planner a request).
+func (c *Engine) recordHumanChangesRequestedReview(owner, repo string, number int, head string, rv *gh.PullRequestReview, carriedFrom string) {
+	if c == nil || c.humanChangeRequests == nil || rv == nil || strings.TrimSpace(head) == "" {
+		return
 	}
 	req := review.HumanChangeRequest{
 		Repo:            owner + "/" + repo,
 		Number:          number,
-		HeadSHA:         head,
+		HeadSHA:         strings.TrimSpace(head),
 		Source:          review.HumanChangeRequestSourceReview,
 		SourceID:        rv.GetID(),
 		Actor:           strings.TrimSpace(hgithub.SafeGetLogin(rv.GetUser())),
@@ -222,16 +238,15 @@ func (c *Engine) humanChangesRequestedForHeadRead(ctx context.Context, owner, re
 		CarriedFromHead: carriedFrom,
 	}
 	if existing, found := c.humanChangeRequests.For(req.Repo, number, req.HeadSHA); found && existing.Source == req.Source && existing.SourceID == req.SourceID {
-		return true, true
+		return
 	}
 	if err := c.humanChangeRequests.Record(req); err != nil {
-		c.warn("automerge self lane could not record human changes_requested", "owner", owner, "repo", repo, "pr", number, "head", head, "error", err)
-		return true, true
+		c.warn("automerge could not record human changes_requested", "owner", owner, "repo", repo, "pr", number, "head", head, "error", err)
+		return
 	}
 	if carriedFrom != "" {
 		c.info(humanChangesRequestedCarriedMessage, "repo", owner+"/"+repo, "pr", number, "from_head", carriedFrom, "head", head, "by", req.Actor, "review", req.SourceID)
 	}
-	return true, true
 }
 
 // humanChangesRequestedCarriedMessage is the one INFO line logged when a

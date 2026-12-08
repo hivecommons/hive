@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.105.0)
+
+### Added
+
+- Model rankings (Operations > Most effective models and Governor > PRs by model) now show how far each row's evidence reaches and how sure the order is: distinct contributors, repos and run configurations with a **single setup** badge when one contributor or configuration produced more than 80% of the row (`HIVE_EFFECTIVE_MODELS_CONCENTRATION`), each row's merged PRs as easy / medium / hard / unknown (from size and complexity labels, then the PR's diff size, now kept in the attributed PR history), a **difficulty-adjusted** score selectable with `sort=adjusted` beside the raw score (still the default), and **tiers** that group rows whose score intervals overlap so small differences no longer read as a strict order. `docs/model-rankings.md` explains the scores, ties and known limits ([#22314](https://github.com/hivecommons/hive/issues/22314)).
+- knowledge: MMR + near-duplicate collapse in the kick primer (#22363)
+- Lanes now bundle same-file decomposed children into one work package at dispatch time: a kick offers a root's children that edit overlapping files (the same file-set rule the PR-overlap guard applies) as a single item to claim on the root, implemented in one PR carrying a Fixes keyword for every child, sequenced by dependency - instead of one PR per child that the overlap guard then serializes into a slow merge train. Unrelated children still get separate offers. A maintainer directive on the root (`<!-- hive:bundle consolidate -->` / `<!-- hive:bundle separate -->`, or the plain-language "Dispatch directive ... CONSOLIDATE ... one PR per root") is honored as the grouping instruction, and every grouping decision is logged to the lane log naming the issues and the reason ([#22364](https://github.com/hivecommons/hive/issues/22364)).
+- A maintainer can now leave a self-closing workflow issue (`<!-- hive:closes-on-next-run -->`) for its workflow's next run with no fix merged: reply `/hive wait-for-run [why]` (the "What to reply" notice offers it on such an issue). Hive clears its park labels, records the decision in a marked reply, and from then on keeps the issue off the agent and contributor queues and shows it under **Waiting on another item** ("Its workflow closes it after the next run passes."), the same as after a merged fix, instead of re-queueing it for scanners or parking it as **Review** until the run. A new comment from a maintainer puts it back in the queue; the workflow's own comments do not ([#22381](https://github.com/hivecommons/hive/issues/22381)).
+
+### Fixed
+
+- The governor now keeps a bounded per-agent no-progress ledger keyed on `(prompt hash, head SHA, outcome kind)`. When the same kick produces the same non-progressing outcome (`no-op` or `question`) three times in a row, the agent's item is labelled `needs-human` with one comment naming the repeated key and outcome, and an identical kick is withheld until the prompt or head changes. A new head, a new prompt or a progressing outcome resets the run; `governor.kick_no_progress` turns it off or changes the threshold. The ring is in memory, so a restart forgets it (#22337)
+- The issue relay's `label` command re-applies a label that was added once and later removed, instead of reporting it added while making no GitHub call ([#22379](https://github.com/hivecommons/hive/issues/22379)).
+
 ## 2026-12-08 (v6.104.0)
 
 ### Added
