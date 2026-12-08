@@ -25,7 +25,10 @@ func filterKickNoProgress(gov *governor.Governor, messages []scheduler.KickMessa
 		key := kickoutcome.Key{PromptHash: kickoutcome.PromptHash(msg.Message), HeadSHA: msg.HeadSHA}
 		if reason, suppressed := gov.KickNoProgressSuppressed(msg.Agent, key); suppressed {
 			if logger != nil {
-				logger.Info("kick withheld by no-progress ledger", "agent", msg.Agent, "repo", msg.Repo, "reason", reason)
+				// Debug, not Info: an interval-cadence lane stays due until
+				// the key changes, so this repeats every eval while the item
+				// is parked. The escalation itself was logged once, at WARN.
+				logger.Debug("kick withheld by no-progress ledger", "agent", msg.Agent, "repo", msg.Repo, "reason", reason)
 			}
 			continue
 		}
