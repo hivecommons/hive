@@ -478,6 +478,9 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 		}
 		vars = append(vars, agentEnvPair{"HIVE_BOB_DISPLAY_NAME", bobDisplayName(agent, m.project.BobSessionPrefix), false})
 	}
+	// pi on a kiro-api-key/* model reads KIRO_API_KEY (hivecommons/hive#22037);
+	// see kiroAPIKeyEnvPairs. No other backend or model receives it.
+	vars = append(vars, kiroAPIKeyEnvPairs(agent, backend)...)
 	// BD_DIR tells the `bd` CLI where to read/write beads. Without this,
 	// bd falls back to cwd (/data/agents/<name>) instead of the configured
 	// beads_dir (/data/beads/<name>), causing a path mismatch with the
