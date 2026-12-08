@@ -253,7 +253,9 @@ line. Whether the policy can lift that park depends on how it was asked for
   `project.agent_issue_decision_policy` is set to `resolve` explicitly in
   `hive.yaml`, the watcher treats that wording as a hint and files the issue
   in its ordinary queue, unless the title or body names a risk category (a
-  `Risk:` line or a risk term), which still parks. With `escalate`, or with
+  `Risk:` line or a risk term), which still parks. A lifted park is
+  recorded like any downgrade: the body gets a `Decision taken by hive: …`
+  line and the decision-resolved audit is written. With `escalate`, or with
   the key unset, the park stays as before.
 
 To keep an engineering question actionable under any policy, take the

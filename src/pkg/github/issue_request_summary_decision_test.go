@@ -1,6 +1,9 @@
 package github
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A hive-filed issue whose Summary block asks a maintainer or owner to
 // decide, confirm or accept is created parked, as if --needs-decision had
@@ -120,5 +123,26 @@ func TestSummaryAsksMaintainerDecision(t *testing.T) {
 		if got := summaryAsksMaintainerDecision(body); got != want {
 			t.Errorf("summaryAsksMaintainerDecision(%q) = %v, want %v", body, got, want)
 		}
+	}
+}
+
+// A Summary park lifted by "resolve" is recorded like any downgrade: the
+// Decision-taken note goes in the body and d.Active drives the audit.
+func TestIssueCreateLabels_SummaryParkLiftedRecordsDecisionTaken(t *testing.T) {
+	c := &Client{}
+	c.SetAgentIssueDecisionPolicy("resolve")
+	body := "**Summary:** Ship the recipes.\n\n**What I need from you:** A maintainer should confirm the direction before work starts.\n\n---\n\n### Evidence\nsee the plan"
+	labels, createBody, d := c.issueCreateLabels(IssueRequest{
+		Repo: "o/r", Title: "[architect] Ship recipes", Body: body,
+		Labels: []string{"agent/architect"}, Agent: "architect",
+	}, body)
+	if !d.Active || d.Question == "" || d.Note == "" {
+		t.Fatalf("lifted Summary park returned no active downgrade: %+v", d)
+	}
+	if !strings.Contains(createBody, "Decision taken by hive:") {
+		t.Errorf("lifted Summary park body lacks the Decision-taken note: %q", createBody)
+	}
+	if hasLabelFold(labels, NeedsDecisionStageLabel) {
+		t.Errorf("lifted Summary park still carries the park label: %v", labels)
 	}
 }

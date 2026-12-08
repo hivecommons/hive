@@ -1457,14 +1457,20 @@ func hiveDecisionDowngradeNote(question string) string {
 // the create call; the stage engine owns them from the first sweep on.
 func (c *Client) issueCreateLabels(req IssueRequest, body string) (labels []string, createBody string, d issueDecisionDowngrade) {
 	labels, createBody = req.Labels, body
-	if hiveIssueRequestActor(req.Agent, req.Labels) && summaryAsksMaintainerDecision(body) &&
-		(req.NeedsDecision || !c.summaryDecisionAskResolvedByPolicy(req.Title, body)) {
+	if hiveIssueRequestActor(req.Agent, req.Labels) && summaryAsksMaintainerDecision(body) {
 		// A hive-filed issue whose Summary asks a maintainer to decide,
 		// confirm or accept is parked on the configured decision label
 		// (hivecommons/hive#21747). With --needs-decision the park is
 		// never downgraded; without it, only an explicitly configured
-		// "resolve" policy lifts it (hivecommons/hive#22304).
-		return appendLabelIfMissing(labels, c.needsDecisionLabel()), createBody, d
+		// "resolve" policy lifts it (hivecommons/hive#22304), and the
+		// lift is recorded like any other downgrade: a Decision-taken
+		// note in the body and the decision-resolved audit.
+		if req.NeedsDecision || !c.summaryDecisionAskResolvedByPolicy(req.Title, body) {
+			return appendLabelIfMissing(labels, c.needsDecisionLabel()), createBody, d
+		}
+		question := decisionQuestionSummary(req.Title, body)
+		d = issueDecisionDowngrade{Active: true, Question: question, Note: hiveDecisionDowngradeNote(question)}
+		return labels, appendHiveDecisionTaken(createBody, question), d
 	}
 	if !req.NeedsDecision {
 		return labels, createBody, d
