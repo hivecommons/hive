@@ -290,26 +290,15 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 				}
 				return "", nil
 			}
-			human, at, herr := gh.IssueHumanClaimComment(ctx, req.Repo, req.Issue, req.Holder)
+			human, herr := gh.IssueHumanClaim(ctx, req.Repo, req.Issue, req.Holder)
 			if herr != nil {
 				return "", nil
 			}
-			login, ok := claims.ParseHumanClaimReason(human)
-			if !ok {
+			if _, ok := claims.ParseHumanClaimReason(human.Reason); !ok {
 				return "", nil
 			}
-			if !at.IsZero() {
-				// The owner's `/claim` comment becomes a KindHuman ledger
-				// entry dated by the comment, so every later pass, the
-				// dashboard and the claim history see the person's claim,
-				// not only this refusal (hivecommons/hive#22182). A
-				// KindHuman request skips this admission check, so this
-				// does not recurse.
-				if _, cerr := ledger.Claim(claims.Request{Repo: req.Repo, Issue: req.Issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: at}); cerr != nil {
-					slog.Warn("[claims] owner /claim comment not recorded in the ledger", "repo", req.Repo, "issue", req.Issue, "by", login, "error", cerr)
-				}
-			}
-			return human, nil
+			recordForgeHumanClaim(ledger, req.Repo, req.Issue, human)
+			return human.Reason, nil
 		}
 		if req.Kind != claims.KindContributor {
 			return "", nil
@@ -319,12 +308,38 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		// refuses a fresh claim and a renewal, and the release tick then
 		// drops the live lease and yanks the task (hivecommons/hive#18899).
 		// A lookup failure keeps the claim held: unknown is not a verdict.
-		human, herr := gh.IssueHumanClaimReason(ctx, req.Repo, req.Issue, req.Holder)
+		human, herr := gh.IssueHumanClaim(ctx, req.Repo, req.Issue, req.Holder)
 		if herr != nil {
 			return "", nil
 		}
-		return human, nil
+		if !held {
+			// A refused fresh claim releases nothing, so no release hook
+			// records the person's claim: record it here. A held issue's
+			// claim is recorded when the release drops the contributor
+			// (dashboard contributorReleasedForHumanClaim).
+			recordForgeHumanClaim(ledger, req.Repo, req.Issue, human)
+		}
+		return human.Reason, nil
 	})
+}
+
+// recordForgeHumanClaim registers a person's forge claim signal the claim gate
+// detected (an assignment, a `/claim` comment, a hand-applied
+// hive/claimed-by-human) as a KindHuman ledger claim held by that person and
+// dated by the signal, the same claim the dashboard or `hivectl claim`
+// records: the tracker row, the activity monitor and the claim history then
+// name who holds the issue rather than showing a bare "claimed"
+// (hivecommons/hive#22182, hivecommons/hive#22377). A claim read from the
+// ledger is not recorded again, so a refusal never renews it. A KindHuman
+// request skips the admission check, so this does not recurse.
+func recordForgeHumanClaim(ledger *claims.Ledger, repo string, issue int, human github.HumanClaim) {
+	login, ok := claims.ParseHumanClaimReason(human.Reason)
+	if !ok || !human.Forge {
+		return
+	}
+	if _, err := ledger.Claim(claims.Request{Repo: repo, Issue: issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: human.At}); err != nil {
+		slog.Warn("[claims] forge human claim not recorded in the ledger", "repo", repo, "issue", issue, "holder", login, "reason", human.Reason, "error", err)
+	}
 }
 
 // githubClaimHooks returns the hooks that mirror ledger transitions onto the
