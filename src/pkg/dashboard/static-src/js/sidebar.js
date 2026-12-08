@@ -700,7 +700,7 @@
     function ocDrainFormatUntil(iso) {
       const d = new Date(iso);
       if (isNaN(d.getTime())) return iso;
-      return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      return formatDashboardDateTime(d, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }, iso);
     }
 
     async function ocRefreshDrainState(force) {
