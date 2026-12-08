@@ -82,6 +82,7 @@ test('sidebar agent rows render the queue-effect badge, enabled and disabled', (
   const { ctx } = load();
   vm.runInContext(`
     var _ocSelectedAgent = null, AGENT_DESCRIPTIONS = {};
+    var window = { _drainState: null };
     function agentHeldByMode(a) { return a.offByCadence === true; }
     function agentSessionDown() { return false; }
     function _agentNeedsLogin() { return false; }

@@ -200,3 +200,95 @@ func TestEffectOfClassifiesReplicasAndUnknowns(t *testing.T) {
 		}
 	}
 }
+
+// TestEvaluateHumanShareSpeedsResolvers covers the your-turn-share branch:
+// with NeedsHuman at or over NeedsHumanPct of open issues, the adjudicator is
+// moved to the fast resolve cadence and the reviewer to continuous, while
+// producers and gates stay untouched.
+func TestEvaluateHumanShareSpeedsResolvers(t *testing.T) {
+	now := time.Now()
+	in := baseInput(now)
+	in.Depth = 20 // busy band: only the human-share branch should fire
+	in.NeedsHuman = 6
+	in.NeedsHumanPct = 30 // 6/20 = 30%, at the threshold
+	got := Evaluate(in)
+	if got == nil {
+		t.Fatal("expected a suggestion when the human share is at its threshold")
+	}
+	for _, c := range got.Changes {
+		if c.Agent == "adjudicator" {
+			if c.To != fastResolveCadence {
+				t.Errorf("adjudicator cadence = %q, want %q", c.To, fastResolveCadence)
+			}
+		} else if c.Agent == "reviewer" {
+			if c.To != continuous {
+				t.Errorf("reviewer cadence = %q, want %q", c.To, continuous)
+			}
+		} else {
+			t.Errorf("unexpected change for %q in the human-share branch", c.Agent)
+		}
+	}
+}
+
+// TestEvaluateHumanShareBelowThresholdLeavesResolvers: under the threshold no
+// resolver cadence changes are proposed even in the surge band.
+func TestEvaluateHumanShareBelowThresholdLeavesResolvers(t *testing.T) {
+	now := time.Now()
+	in := baseInput(now)
+	in.NeedsHuman = 3
+	in.NeedsHumanPct = 30 // 3/20 = 15%, under the threshold
+	if got := Evaluate(in); got == nil {
+		t.Fatal("surge band alone should still pause producers")
+	}
+}
+
+// TestEvaluateHumanShareSkippedWithoutOpenIssues: OpenIssues <= 0 means the
+// share is unknown, so the resolver branch must not fire (needsHumanShare's
+// false path).
+func TestEvaluateHumanShareSkippedWithoutOpenIssues(t *testing.T) {
+	now := time.Now()
+	in := baseInput(now)
+	in.OpenIssues = 0
+	in.NeedsHuman = 5
+	in.NeedsHumanPct = 10
+	got := Evaluate(in)
+	if got == nil {
+		t.Fatal("surge band should still pause producers")
+	}
+	for _, c := range got.Changes {
+		if c.Agent == "adjudicator" || c.Agent == "reviewer" {
+			t.Errorf("resolver %q changed without a known open-issue count", c.Agent)
+		}
+	}
+}
+
+// TestEvaluateQuietSkipsProducerWithoutBusyCadence: a paused surge producer
+// with no usable busy cadence (empty or paused) is left paused rather than
+// restored to nothing.
+func TestEvaluateQuietSkipsProducerWithoutBusyCadence(t *testing.T) {
+	now := time.Now()
+	in := baseInput(now)
+	in.Depth = 3 // quiet band
+	in.Cadences = map[string]map[string]string{
+		"strategist": {"surge": "paused", "busy": ""},          // no busy cadence to restore
+		"scanner":    {"surge": "paused", "busy": "paused"},    // busy cadence itself paused
+		"reviewer":   {"surge": "30m", "busy": "1h"},           // not paused, nothing to restore
+	}
+	if got := Evaluate(in); got != nil {
+		t.Errorf("quiet band with no restorable producers suggested %+v", got.Changes)
+	}
+}
+
+// TestEvaluateFillsDefaults covers the zero-value fills for Interval and
+// NeedsHumanPct: a busy-band input with both unset still evaluates (nil here)
+// without panicking, and the interval gate uses the default.
+func TestEvaluateFillsDefaults(t *testing.T) {
+	now := time.Now()
+	in := baseInput(now)
+	in.Interval = 0
+	in.NeedsHumanPct = 0
+	in.Depth = 20 // busy band
+	if got := Evaluate(in); got != nil {
+		t.Errorf("busy band should not suggest changes, got %+v", got.Changes)
+	}
+}

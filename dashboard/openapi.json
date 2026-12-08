@@ -8161,6 +8161,60 @@
         }
       }
     },
+    "/api/producers/hold": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Drain mode state",
+        "description": "Returns the producer hold (Drain mode) state: engaged, until, reason and the saved cadence count (hivecommons/hive#22459).",
+        "responses": {
+          "200": {
+            "description": "Producer hold state"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Engage or release Drain mode",
+        "description": "Engages (pause, with an until) or releases the producer hold. While engaged, producers are held and the dashboard shows the standby banner.",
+        "responses": {
+          "200": {
+            "description": "Updated producer hold state"
+          }
+        }
+      }
+    },
+    "/api/flow-balance": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Deterministic flow-balance suggestion",
+        "description": "Returns the auto-balancer's latest suggestion: per-agent queue-effect classification and the cadence changes it proposes (hivecommons/hive#22459). A person applies them from the banner.",
+        "responses": {
+          "200": {
+            "description": "Flow-balance suggestion"
+          }
+        }
+      }
+    },
+    "/api/flow-balance/apply": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Apply the flow-balance suggestion",
+        "description": "Applies the proposed cadence changes from the deterministic balancer's suggestion.",
+        "responses": {
+          "200": {
+            "description": "Applied cadence changes"
+          }
+        }
+      }
+    },
     "/api/governor/pr-models": {
       "get": {
         "tags": [
