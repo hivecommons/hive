@@ -460,12 +460,18 @@
   "GitLab": {
     "URL": "",
     "TokenEnv": "",
-    "TokenFile": ""
+    "TokenFile": "",
+    "OAuthClientID": "",
+    "OAuthClientSecretEnv": "",
+    "WebhookSecretEnv": ""
   },
   "Gitea": {
     "URL": "",
     "TokenEnv": "",
-    "TokenFile": ""
+    "TokenFile": "",
+    "OAuthClientID": "",
+    "OAuthClientSecretEnv": "",
+    "WebhookSecretEnv": ""
   },
   "Forgejo": {
     "URL": "",

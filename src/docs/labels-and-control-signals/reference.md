@@ -875,6 +875,8 @@ The stage reconciler strips a stray `agent/*` or `hive/<hive-id>` from any open 
 
 Queue label for human/owner merge action; the sweep also requires its normal authorization and skips held/exempt PRs. Adding by hand is not enough if the App approval/authorization is absent.
 
+**Dashboard:** **Settings → Labels → Auto-merge queue label → Queue label** changes which label queues a PR (default `lgtm`; applies after a restart). The file-level equivalent is `governor.labels.automerge` in `hive.yaml`.
+
 **Who applies it:** Dashboard/merger.
 
 **Checked by:** Queued auto-merge sweep. **When:** Auto-merge sweep.
@@ -967,6 +969,8 @@ With `reporter_trust.enabled: true`, an issue whose reporter's GitHub `author_as
 
 When the triage label appears, the same poll loop removes `needs-triage` only if the marker records that Hive added it, then the issue enters the backlog. Independently of the marker, the stage sweep removes `needs-triage` once the issue reaches 020 or later (claiming settles triage; see `stage/015-triage-needed` below) — this is what retires the `needs-triage` that `fleetreport` stamps on hive-filed self-reports at filing. It does so at most once per issue: if anything puts the label back afterwards (a repository's own triage tooling, such as Prow's `require-matching-label` action, or a person), the hive leaves it on that issue from then on and logs one line saying so (hivecommons/hive#18387). The label coming back is only judged while the issue sits at 020 or later, so a claim released back to 015 does not count. The yield lives on the issue's stage record: an issue that drops out of staging entirely (closed, or no stage derived) loses that record, and if it re-enters staging the hive may remove the label once more. Trusted reporters' issues pass untouched.
 
+**Dashboard:** **Settings → Labels → Reporter trust** turns the gate on and sets the trusted associations, extra trusted logins and the triage labels. The file-level equivalent is `project.issue_filter.reporter_trust` in `hive.yaml`.
+
 Runs after holds/exempts and before `require_labels`, so the ordinary allow-list still applies afterwards. Hive- and bot-filed issues are not judged here (#5117 owns them). Counted as "needs triage" on the repo card, not as a generic filter refusal.
 
 **Who applies it:** Human; Hive App for the visibility comment/label.
@@ -1008,6 +1012,8 @@ A child the issue-request relay itself linked as a GitHub sub-issue inherits ack
 #### Priority labels (`triage/accepted`, `ai-fix-requested`, `approved-direction`, `kind/bug`, `bug`, `priority/critical-urgent`, `priority/important-soon`, `help wanted`, `good first issue`)
 
 **Applies to:** Human-filed issues. **Kind:** Soft ordering.
+
+**Dashboard:** **Settings → Labels → Label priorities** edits the label-to-priority table (**+ Add label**, **Restore defaults**); a change applies without a restart. The file-level equivalent is `governor.labels.priority` in `hive.yaml`.
 
 Human-filed issues with these labels go to tier 0 in kick lists. The label-to-priority mapping is `governor.labels.priority`, an ordered list of `{label, priority}` entries on the normalised scale (`urgent`/`high`/`medium`/`low`/`none`) shared with the Jira and Projects work sources: the mapped labels are the tier-0 membership, and inside tier 0 issues are ordered by mapped priority (urgent first, then high, medium, low; equal priorities keep table order), then oldest first. `none` keeps a label in tier 0 unranked. The default mapping reproduces the legacy behaviour exactly: membership is the default `HIVE_ACTIONABLE_PRIORITY_LABELS` list, the ranking is `priority/critical-urgent` (urgent) then `priority/important-soon` (high), and every other tier-0 label is unranked. An explicit empty list turns the ranking off while membership keeps its legacy source. The kick line names the ranking label and the resolved priority, for example `[human, priority/critical-urgent, urgent]` (#21461, #22215); the dashboard issue pill shows the resolved priority, and the scanner passes the mapped priority to `bd create --priority` deterministically (urgent=0 through low=3) instead of choosing a number.
 
