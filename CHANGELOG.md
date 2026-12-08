@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.110.0)
+
+### Added
+
+- Dashboard: every agent row in the left menu now shows its queue-effect category — `▲` produces, `▼` resolves, `◆` gates, with the word in the tooltip — and a chip row above the list filters it to Producers, Drainers, Checkers or Paused agents (the choice is remembered per browser). Settings → Agents lists each agent's mode, cadence and category side by side. The category is read from the agent's `queue_effect` field, falling back to the role's default until that field ships ([#22462](https://github.com/hivecommons/hive/issues/22462), part of [#22459](https://github.com/hivecommons/hive/issues/22459)).
+
+### Fixed
+
+- The Prow merge-gate self-satisfaction pass no longer applies `lgtm`+`approved` to a PR the hive has not approved: it now requires the PR to be at stage 080, 095 or 100 (never review pending, returned to its author or waiting on a person's merge), skips repositories with auto-merge off and PRs labelled `needs-owner-merge`, acts only where Tide reports a `tide` status on the head, and does not re-apply labels someone else removed on the same head ([#22476](https://github.com/hivecommons/hive/issues/22476)).
+
 ## 2026-12-08 (v6.109.1)
 
 ### Changed
