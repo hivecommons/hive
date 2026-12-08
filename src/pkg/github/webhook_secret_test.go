@@ -3,7 +3,13 @@ package github
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 func TestWebhookSecret_FileFallbackAndGenerate(t *testing.T) {
@@ -76,6 +82,101 @@ func TestWebhookSecret_EnvWinsAndBlocksGenerate(t *testing.T) {
 	if _, err := GenerateWebhookSecret(); err != ErrWebhookSecretFromEnv {
 		t.Fatalf("GenerateWebhookSecret with env set: err=%v, want ErrWebhookSecretFromEnv", err)
 	}
+}
+
+// The webhook secret is per hive (hivecommons/hive#22449): each hive mints
+// its own into its own data dir, and one hive never reads another's file.
+func TestWebhookSecret_PerHiveDataDirs(t *testing.T) {
+	t.Setenv(WebhookSecretEnvVar, "")
+	pathA := filepath.Join(t.TempDir(), "github-webhook-secret.key")
+	pathB := filepath.Join(t.TempDir(), "github-webhook-secret.key")
+
+	restoreA := SetWebhookSecretPathForTest(pathA)
+	defer restoreA()
+	secretA, err := GenerateWebhookSecret()
+	if err != nil {
+		t.Fatalf("hive A GenerateWebhookSecret: %v", err)
+	}
+
+	restoreB := SetWebhookSecretPathForTest(pathB)
+	defer restoreB()
+	if got := WebhookSecret(); got != "" {
+		t.Fatalf("hive B before generating: WebhookSecret() = %q, want empty (must not read hive A's file)", got)
+	}
+	secretB, err := GenerateWebhookSecret()
+	if err != nil {
+		t.Fatalf("hive B GenerateWebhookSecret: %v", err)
+	}
+	if secretA == secretB {
+		t.Fatal("two hives generated the same webhook secret")
+	}
+	if got := WebhookSecret(); got != secretB {
+		t.Fatalf("hive B WebhookSecret() = %q, want its own secret", got)
+	}
+
+	// Each file holds only its own hive's secret.
+	for path, want := range map[string]string{pathA: secretA, pathB: secretB} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if got := strings.TrimSpace(string(data)); got != want {
+			t.Fatalf("%s holds %q, want %q", path, got, want)
+		}
+	}
+
+	// Pointing back at hive A reads A's file, not B's.
+	restoreA2 := SetWebhookSecretPathForTest(pathA)
+	defer restoreA2()
+	if got := WebhookSecret(); got != secretA {
+		t.Fatalf("hive A reloaded WebhookSecret() = %q, want %q", got, secretA)
+	}
+}
+
+// hive.yaml has no github.webhook_secret key (hivecommons/hive#22449): the
+// loader's yaml.Unmarshal silently ignores it, so a value written there never
+// reaches WebhookSecret(), and no config field carries a webhook secret value,
+// only *_env names.
+func TestWebhookSecret_NotCarriedByConfig(t *testing.T) {
+	t.Setenv(WebhookSecretEnvVar, "")
+	restore := SetWebhookSecretPathForTest(filepath.Join(t.TempDir(), "github-webhook-secret.key"))
+	defer restore()
+
+	raw := "github:\n  webhook_secret: fleet-shared-secret\n"
+	var cfg config.Config
+	if err := yaml.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatalf("unmarshal config with github.webhook_secret: %v", err)
+	}
+	if got := WebhookSecret(); got != "" {
+		t.Fatalf("WebhookSecret() = %q after config with github.webhook_secret, want empty", got)
+	}
+
+	seen := map[reflect.Type]bool{}
+	var walk func(reflect.Type, string)
+	walk = func(typ reflect.Type, path string) {
+		for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array || typ.Kind() == reflect.Map {
+			typ = typ.Elem()
+		}
+		if typ.Kind() != reflect.Struct || seen[typ] {
+			return
+		}
+		seen[typ] = true
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			name := strings.Split(f.Tag.Get("yaml"), ",")[0]
+			if name == "" {
+				name = f.Name
+			}
+			lower := strings.ToLower(name)
+			if strings.Contains(lower, "webhook_secret") || strings.Contains(lower, "webhooksecret") {
+				if !strings.HasSuffix(lower, "_env") && !strings.HasSuffix(lower, "env") {
+					t.Errorf("config field %s.%s (yaml %q) carries a webhook secret value; only *_env names are allowed", path, f.Name, name)
+				}
+			}
+			walk(f.Type, path+"."+name)
+		}
+	}
+	walk(reflect.TypeOf(config.Config{}), "config")
 }
 
 func TestWebhookHookPermissions(t *testing.T) {
