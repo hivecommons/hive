@@ -451,6 +451,88 @@
       transition: width 0.5s ease, background 0.5s ease;
     }
 
+
+    /* ── Drain mode (#22459) ─────────────────────────────────────────────── */
+    .oc-drain {
+      margin: var(--sp-2) var(--sp-3) var(--sp-3);
+      padding: var(--sp-3) var(--sp-4);
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      background: var(--surface);
+      font-size: var(--fs-sm);
+    }
+    .oc-drain.drain-engaged {
+      border-color: var(--yellow);
+      background: color-mix(in srgb, var(--yellow) 10%, transparent);
+    }
+    .oc-drain-toggle {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-3);
+      cursor: pointer;
+      user-select: none;
+    }
+    .oc-drain-toggle input {
+      margin: 0;
+      cursor: pointer;
+    }
+    .oc-drain-text {
+      flex: 1;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .oc-drain-until {
+      color: var(--muted);
+      font-size: var(--fs-2xs);
+      white-space: nowrap;
+    }
+    .oc-drain-controls {
+      display: flex;
+      gap: var(--sp-2);
+      margin-top: var(--sp-3);
+    }
+    .oc-drain-controls select,
+    .oc-drain-controls input {
+      min-width: 0;
+      padding: var(--sp-1) var(--sp-2);
+      border: 1px solid var(--border);
+      border-radius: var(--r-sm);
+      background: var(--bg);
+      color: var(--text);
+      font-size: var(--fs-2xs);
+    }
+    .oc-drain-controls input {
+      flex: 1;
+    }
+    /* A producer the engaged Drain mode has paused. */
+    .oc-nav-item.drain-paused .oc-nav-text {
+      opacity: 0.55;
+    }
+    .oc-effect-badge {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 1;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .oc-effect-badge.oc-effect-produces {
+      color: var(--yellow);
+      border-color: var(--yellow);
+    }
+    .oc-effect-badge.oc-effect-resolves {
+      color: var(--green);
+      border-color: var(--green);
+    }
+    .oc-effect-badge.oc-effect-gates {
+      color: var(--muted);
+    }
     /* Topbar — fixed blurred header (hub .site-header recipe). */
     /* The center track's floor is the fleet breaker chip's own width
        (--topbar-center-min, kept by topbar-strip.js). .oc-topbar-center is a
@@ -10251,6 +10333,24 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     </div>
     <div class="oc-nav-group" id="oc-agent-nav-group">
       <div class="oc-nav-label">Agents</div>
+      <!-- Drain mode (#22459): one control that pauses every producing agent
+           in every governor mode until released. Producers below render dimmed
+           while engaged. State and toggle live in sidebar.js. -->
+      <div class="oc-drain" id="oc-drain">
+        <label class="oc-drain-toggle" title="Drain mode pauses every producing agent (strategist, outreach, architect, quality, sec-check, redteam, scanner, telemetry) in every governor mode. Resume restores their saved cadences.">
+          <input type="checkbox" id="oc-drain-toggle" data-change-action="toggleDrainMode" data-arg-types="t" data-stop="1" aria-label="Drain mode: pause every producing agent">
+          <span class="oc-drain-text">Drain mode</span>
+          <span class="oc-drain-until" id="oc-drain-until" hidden></span>
+        </label>
+        <div class="oc-drain-controls">
+          <select id="oc-drain-duration" title="How long producers stay paused" aria-label="Drain duration">
+            <option value="7200">2h</option>
+            <option value="28800">8h</option>
+            <option value="0">until off</option>
+          </select>
+          <input type="text" id="oc-drain-reason" placeholder="reason (optional)" aria-label="Drain reason" maxlength="200" />
+        </div>
+      </div>
       <!-- The control panel and activity links sit outside the collapsible
            tree body, so collapsing "All agents" keeps them visible. -->
       <a class="oc-nav-item" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section"><span class="oc-nav-emoji">🎛</span><span class="oc-nav-text">Control panel</span></a>
@@ -15642,7 +15742,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const label = a.displayName || a.name;
       const emojiHtml = a.emoji ? `<span class="oc-nav-emoji">${a.emoji}</span>` : '';
       const modeHtml = (a.modeEmoji || a.mode) ? `<span class="oc-nav-mode" title="${esc(a.mode || '')}">${a.modeEmoji || modeEmoji(a.mode)}</span>` : '';
-      return `<a class="oc-nav-item${isActive}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></a>`;
+      // #22459: while Drain mode is engaged, producers are dimmed so the
+      // paused set is obvious. The badge itself is agent-queue-effect.js.
+      const drainPaused = !!(window._drainState && window._drainState.engaged && agentQueueEffect(a) === 'produces');
+      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></a>`;
     }
 
     // variant 'stat' renders the tile as a Governor-section .gov-stat; the
@@ -16200,6 +16303,88 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
       });
       _sidebarAttachDragHandlers();
+      // Refresh Drain mode state (throttled) so an automatic expiry release is
+      // reflected here without its own poller.
+      ocRefreshDrainState(false);
+    }
+
+    // ── Drain mode (#22459) ────────────────────────────────────────────────
+    let _drainStateFetchedAt = 0;
+
+    function ocDrainRender() {
+      const el = document.getElementById('oc-drain');
+      const toggle = document.getElementById('oc-drain-toggle');
+      if (!el || !toggle) return;
+      const st = window._drainState || {};
+      const engaged = st.engaged === true;
+      toggle.checked = engaged;
+      el.classList.toggle('drain-engaged', engaged);
+      const until = document.getElementById('oc-drain-until');
+      if (until) {
+        if (engaged) {
+          until.hidden = false;
+          until.textContent = st.until ? ('until ' + ocDrainFormatUntil(st.until)) : 'until off';
+        } else {
+          until.hidden = true;
+          until.textContent = '';
+        }
+      }
+    }
+
+    function ocDrainFormatUntil(iso) {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return iso;
+      return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+
+    async function ocRefreshDrainState(force) {
+      const now = Date.now();
+      if (!force && now - _drainStateFetchedAt < 60000) return;
+      _drainStateFetchedAt = now;
+      try {
+        window._drainState = await (await fetch('/api/producers/hold')).json();
+      } catch (_) {
+        return;
+      }
+      ocDrainRender();
+      if (window._lastAgents) ocUpdateSidebarAgents();
+    }
+
+    async function toggleDrainMode(el) {
+      const engaged = el.checked;
+      const durationEl = document.getElementById('oc-drain-duration');
+      const reasonEl = document.getElementById('oc-drain-reason');
+      let body;
+      if (engaged) {
+        body = { action: 'hold' };
+        const forS = parseInt((durationEl && durationEl.value) || '0', 10);
+        if (forS > 0) body.for_s = forS;
+        const reason = ((reasonEl && reasonEl.value) || '').trim();
+        if (reason) body.reason = reason;
+      } else {
+        body = { action: 'release' };
+      }
+      el.disabled = true;
+      try {
+        const resp = await fetch('/api/producers/hold', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        if (!resp.ok) throw new Error(await resp.text());
+        window._drainState = await resp.json();
+        showToast(engaged ? 'Drain mode engaged — producers paused' : 'Drain mode released — producers resumed', 'success');
+        if (typeof refreshStatus === 'function') refreshStatus();
+      } catch (err) {
+        showToast('Drain mode failed: ' + (err && err.message ? err.message : err), 'error');
+        // Re-sync the checkbox to the server's truth rather than the click.
+        await ocRefreshDrainState(true);
+        return;
+      } finally {
+        el.disabled = false;
+        ocDrainRender();
+        if (window._lastAgents) ocUpdateSidebarAgents();
+      }
     }
 
     function _sidebarAgents() {
@@ -16214,6 +16399,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     applyLayout(getLayout());
+    // Paint Drain mode's persisted state on first load.
+    ocRefreshDrainState(true);
 
     // ── Sparkline helper ──
     const SPARKLINE_STORAGE_KEY = 'hive_sparkline_history';
@@ -36483,9 +36670,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissSystemAlert" data-arg0="' + esc(alertID) + '" data-stop="1" title="Dismiss this alert">Dismiss</button>'
           : '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="hideSystemAlertForSession" data-arg0="' + esc(alertID) + '" data-stop="1" title="Hide this alert for this browser session">Dismiss</button>';
         var guideTip = a.onboarding ? '<div class="onboarding-guide-tip">' + onboardingGuideTipHtml(a.guideStep || 'github-app') + '</div>' : '';
+        // #22459: the auto-balancer suggests cadence changes (Apply), and Drain
+        // mode shows one Resume button that restores the saved cadences.
+        var actionBtn = '';
+        if (alertID === 'flow-balance') {
+          actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="applyFlowBalanceSuggestion" data-stop="1" title="Apply the suggested cadence changes">Apply</button>';
+        } else if (alertID === 'producer-hold') {
+          actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="resumeProducerHold" data-stop="1" title="Restore saved cadences and resume producers">Resume</button>';
+        }
         return '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px;font-size:0.85rem">'
           + '<span style="font-size:1.3rem">⚠️</span>'
           + '<span style="color:' + textColor + ';flex:1">' + linkifyGitHubRefs(a.message, window._githubBaseUrl) + guideTip + (alertID === 'data-janitor-size-guard' ? '<span data-janitor-stuck></span>' : '') + '</span>'
+          + actionBtn
           + dismiss
           + '</div>';
       }).join('');
@@ -36508,6 +36704,49 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       sessionStorage.setItem('hive-system-alerts-dismissed', JSON.stringify(list));
       var last = window._lastStatus;
       renderSystemAlerts((last && last.systemAlerts) || []);
+    }
+
+    // #22459: apply the outstanding auto-balancer suggestion. The id is read
+    // fresh from GET /api/flow-balance so a suggestion that moved under us is
+    // refused as stale (409) rather than applied blind.
+    async function applyFlowBalanceSuggestion() {
+      try {
+        const cur = await (await fetch('/api/flow-balance')).json();
+        if (!cur || cur.none || !cur.id) { showToast('No current suggestion to apply', 'info'); return; }
+        const resp = await fetch('/api/flow-balance/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: cur.id })
+        });
+        if (resp.status === 409) {
+          showToast('The suggestion changed — refreshing the banner', 'info');
+          if (typeof refreshStatus === 'function') refreshStatus();
+          return;
+        }
+        if (!resp.ok) throw new Error(await resp.text());
+        const data = await resp.json();
+        const n = data.applied || 0;
+        showToast('Applied ' + n + ' cadence change' + (n === 1 ? '' : 's'), 'success');
+        if (typeof refreshStatus === 'function') refreshStatus();
+      } catch (err) {
+        showToast('Could not apply suggestion: ' + (err && err.message ? err.message : err), 'error');
+      }
+    }
+
+    // #22459: Drain mode's single Resume button.
+    async function resumeProducerHold() {
+      try {
+        const resp = await fetch('/api/producers/hold', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'release' })
+        });
+        if (!resp.ok) throw new Error(await resp.text());
+        showToast('Drain mode released — producers resumed', 'success');
+        if (typeof refreshStatus === 'function') refreshStatus();
+      } catch (err) {
+        showToast('Could not release Drain mode: ' + (err && err.message ? err.message : err), 'error');
+      }
     }
 
     async function dismissSystemAlert(id) {

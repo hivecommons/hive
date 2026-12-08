@@ -202,6 +202,9 @@ type Server struct {
 	sweepCadence map[string]sweepCadence
 	statusMu     sync.RWMutex
 	status       *StatusPayload
+	// flowBalance is the auto-balancer's in-memory last-suggestion state
+	// (flow_balance.go, hivecommons/hive#22459). Deliberately not persisted.
+	flowBalance flowBalanceState
 	sseClients   map[chan []byte]struct{}
 	sseMu        sync.Mutex
 	sseDropped   int       // events dropped since the last summary warning; guarded by sseMu
@@ -1165,15 +1168,18 @@ type InferenceBackend struct {
 }
 
 type FrontendAgent struct {
-	Name         string `json:"name"`
-	ID           string `json:"id"`
-	DisplayName  string `json:"displayName,omitempty"`
-	Description  string `json:"description,omitempty"`
-	Role         string `json:"role,omitempty"`
-	SortOrder    int    `json:"sortOrder"`
-	Emoji        string `json:"emoji,omitempty"`
-	Color        string `json:"color,omitempty"`
-	BeadRole     string `json:"beadRole,omitempty"`
+	Name        string `json:"name"`
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName,omitempty"`
+	Description string `json:"description,omitempty"`
+	Role        string `json:"role,omitempty"`
+	SortOrder   int    `json:"sortOrder"`
+	Emoji       string `json:"emoji,omitempty"`
+	Color       string `json:"color,omitempty"`
+	BeadRole    string `json:"beadRole,omitempty"`
+	// Effect is the agent's queue effect (produces/resolves/gates), the class
+	// the auto-balancer and Drain mode act on (hivecommons/hive#22459).
+	Effect       string `json:"effect,omitempty"`
 	Managed      bool   `json:"managed,omitempty"`
 	ReplicaBase  string `json:"replicaBase,omitempty"`
 	ReplicaIndex int    `json:"replicaIndex,omitempty"`
@@ -3543,6 +3549,11 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	s.reconcileKnowledgeGitSyncAlerts()
 	s.reconcileDataJanitorAlert()
 	s.reconcileWebhookAlerts()
+	// Drain mode (producer hold) and the deterministic auto-balancer
+	// (hivecommons/hive#22459): both are alerted from the same assembled
+	// snapshot, and both only reassert/clear their alert on a steady state.
+	s.reconcileProducerHold()
+	s.reconcileFlowBalance(status)
 	s.systemAlertsMu.RLock()
 	if len(s.systemAlerts) > 0 {
 		status.SystemAlerts = make([]SystemAlert, len(s.systemAlerts))

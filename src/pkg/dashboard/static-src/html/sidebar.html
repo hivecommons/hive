@@ -26,6 +26,24 @@
     </div>
     <div class="oc-nav-group" id="oc-agent-nav-group">
       <div class="oc-nav-label">Agents</div>
+      <!-- Drain mode (#22459): one control that pauses every producing agent
+           in every governor mode until released. Producers below render dimmed
+           while engaged. State and toggle live in sidebar.js. -->
+      <div class="oc-drain" id="oc-drain">
+        <label class="oc-drain-toggle" title="Drain mode pauses every producing agent (strategist, outreach, architect, quality, sec-check, redteam, scanner, telemetry) in every governor mode. Resume restores their saved cadences.">
+          <input type="checkbox" id="oc-drain-toggle" data-change-action="toggleDrainMode" data-arg-types="t" data-stop="1" aria-label="Drain mode: pause every producing agent">
+          <span class="oc-drain-text">Drain mode</span>
+          <span class="oc-drain-until" id="oc-drain-until" hidden></span>
+        </label>
+        <div class="oc-drain-controls">
+          <select id="oc-drain-duration" title="How long producers stay paused" aria-label="Drain duration">
+            <option value="7200">2h</option>
+            <option value="28800">8h</option>
+            <option value="0">until off</option>
+          </select>
+          <input type="text" id="oc-drain-reason" placeholder="reason (optional)" aria-label="Drain reason" maxlength="200" />
+        </div>
+      </div>
       <!-- The control panel and activity links sit outside the collapsible
            tree body, so collapsing "All agents" keeps them visible. -->
       <a class="oc-nav-item" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section"><span class="oc-nav-emoji">🎛</span><span class="oc-nav-text">Control panel</span></a>

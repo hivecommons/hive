@@ -1276,6 +1276,51 @@ agents:
   `/api/config/governor/cadence-scope` routes read and set the hive-level
   scope at runtime; see the [API reference](api-reference.md).
 
+## Queue-effect classes, Drain mode and the auto-balancer
+
+Every agent belongs to one of three queue-effect classes ([#22459](https://github.com/hivecommons/hive/issues/22459)). The class is derived from the agent's role, so replicas (`scanner-2`) inherit it from their base name; an unclassified agent is `unknown`.
+
+| Class | Agents | What it does to the queue |
+| --- | --- | --- |
+| `produces` | strategist, outreach, architect, quality, sec-check, redteam, scanner, telemetry | Adds work: proposals, findings, reports |
+| `resolves` | adjudicator, dedupe, ci-maintainer, operations | Removes or advances work: decisions, dedupe, CI fixes |
+| `gates` | reviewer, final-review, supervisor, guide | Judges work without changing the queue: reviews, watchdogs |
+
+The left-menu agent list shows each agent's class as a one-letter badge (`P`/`R`/`G`), and `/api/status` carries the class as `agents[].effect`. The classes exist so the single "pause everything that produces" control has a definition to act on.
+
+### Drain mode (producer hold)
+
+**Drain mode** is the producer kill switch. It pauses every `produces` agent, **in every governor mode**, in one click. It lives at the top of the **Agents** list in the left menu: a toggle with a `2h` / `8h` / `until off` duration selector and an optional reason. While engaged the untimed producers render dimmed with their class badge, the until-time shows inline, and a system alert carries one **Resume** button. Settings → Agents shows the same state in the header.
+
+- **Exact restore.** The first engage saves the cadence every `(mode, agent)` producer had in `governor.producer_hold.saved`; Resume (or the automatic expiry) writes each one back byte-for-byte and clears the snapshot. It is a recorded cadence edit, not a process stop: the dashboard, heartbeats and polling keep running.
+- **Idempotent and concurrency-safe.** A second engage while already engaged is a no-op that returns the current state and never overwrites the saved originals, so two clicks or two tabs converge instead of fighting. Release while not engaged is likewise a no-op.
+- **Bounded or unbounded.** `for_s` sets a duration, `until` sets an explicit RFC 3339 deadline, and neither means "until released". An expired `until` releases automatically on the next status reconcile and is audited as `expired`.
+- **Audited.** `producer_hold` / `producer_release` record the span paused/restored and any conflict: a cadence a person or the balancer changed while the hold was engaged is still restored to its saved value, and the conflict is logged and counted.
+- **Never automatic.** The auto-balancer below never engages Drain mode; at most it suggests a pause.
+
+Owner-only API: `GET /api/producers/hold` reports `{engaged, until, reason, saved_count}`; `POST /api/producers/hold` takes `{"action":"hold"|"release","for_s":7200,"until":"<RFC3339>","reason":"..."}` and returns the current state either way.
+
+### The deterministic auto-balancer
+
+`governor.flow_balance` watches the same queue depth the governor uses and suggests cadence changes by class ([#22459](https://github.com/hivecommons/hive/issues/22459)). It is deliberately **not** a model: the same inputs always yield the same suggestion, every rule is a named constant, and it never applies anything by itself. When it has a suggestion the dashboard shows a `flow-balance` alert with the reasons and each change ("pause strategist in surge") and one **Apply** button.
+
+The rules:
+
+- **Surge** (depth over the surge threshold): pause every producer whose surge cadence is not already paused.
+- **Quiet** (depth under the quiet threshold): restore a paused producer to its busy cadence.
+- **Your-turn share** (`NeedsHuman` over its share of open issues): speed `adjudicator` to `30m` and `reviewer` to `continuous`.
+
+Noise controls keep a steady hive silent: a suggestion is repeated only when its **fingerprint** (the depth band, the paused/active shape of each class, and the human-share band) changes, and never more often than **`interval_s`** (default 4h). Same inputs produce the same suggestion id.
+
+```yaml
+governor:
+  flow_balance:
+    enabled: true      # nil/true = on
+    interval_s: 14400  # minimum spacing between suggestions (4h)
+```
+
+Owner-only API: `GET /api/flow-balance` returns the outstanding suggestion or `{"none":true}`; `POST /api/flow-balance/apply {"id":"..."}` applies it through the same cadence write path as the Governor grid, refuses a stale id with `409` and the current suggestion, and is audited as `flow_balance_apply`. The last-suggestion memory is in-process only, so a restart may let the balancer speak once more.
+
 ## ACMM levels: agent rosters as packs
 
 You don't have to design a roster. Hive ships six **ACMM packs** (see [What is a pack?](acmm-policy-matrix.md#what-is-a-pack); `level-1.yaml` … `level-6.yaml`, embedded in the binary and forkable) that pair a curated agent roster with governor cadences and a merge policy:

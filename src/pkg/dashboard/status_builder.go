@@ -20,6 +20,7 @@ import (
 	"github.com/hivecommons/hive/crux/paneclass"
 	"github.com/hivecommons/hive/crux/skillreg"
 	"github.com/hivecommons/hive/crux/watchdog"
+	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forgestate"
@@ -1238,6 +1239,7 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 			Emoji:           agentCfg.Emoji,
 			Color:           agentCfg.Color,
 			BeadRole:        agentCfg.GetBeadRole(),
+			Effect:          string(autobalance.EffectOf(name)),
 			Managed:         agentCfg.Managed,
 			Enabled:         agentEnabled,
 			ReplicaBase:     agentCfg.ReplicaOf,
@@ -1550,6 +1552,7 @@ func buildMissingRuntimeAgent(name string, agentCfg config.AgentConfig, cfg *con
 		Emoji:           agentCfg.Emoji,
 		Color:           agentCfg.Color,
 		BeadRole:        agentCfg.GetBeadRole(),
+		Effect:          string(autobalance.EffectOf(name)),
 		Managed:         agentCfg.Managed,
 		ReplicaBase:     agentCfg.ReplicaOf,
 		ReplicaIndex:    agentCfg.ReplicaIndex,
