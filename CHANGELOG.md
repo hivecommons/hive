@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.476.0)
+
+### Added
+
+- The Forgejo close-on-merge sweep now says why it refuses a pull request author it can only find on the repo's assignee list ([#22075](https://github.com/hivecommons/hive/issues/22075)). A hive whose Forgejo user has write but not admin access cannot read another user's permission ([#19914](https://github.com/hivecommons/hive/issues/19914)), and the sweep honours closing keywords only from the hive's own user or an author whose permission reads as write, admin or owner; it now logs one WARN per refused author naming that requirement and the fix, a repository-admin hive user. The refusal itself is a recorded decision, documented in the Forgejo integration and forge setup pages: the assignee list also holds members of a team with write on any one unit or read on pull requests, and a merged pull request only proves its author could open one, so it is not enough evidence to close someone's issue. The automerge sweep still accepts the list, because the label add it acts on takes write on pull requests.
+
 ## 2026-12-08 (v5.475.0)
 
 ### Added

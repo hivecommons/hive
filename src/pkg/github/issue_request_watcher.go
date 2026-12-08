@@ -905,6 +905,9 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		if err == nil {
 			resp.OK = true
 			resp.Number = req.Number
+			if c.agentNote != nil {
+				c.agentNote(req.Repo, req.Number, req.Agent, body)
+			}
 		}
 	case "label":
 		// A re-park on a decision a maintainer already gave is refused; a
