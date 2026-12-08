@@ -193,7 +193,7 @@ func TestContributeOperationsEffectiveModelsDefaultCollapsedBehaviour(t *testing
 	}
 	script := `
 var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
-var effectiveModelsWindow='7d',effectiveModelsFilter='all',effectiveModelsRequested=false,effectiveModelsLoadSeq=0;
+var effectiveModelsWindow='7d',effectiveModelsFilter='all',effectiveModelsSort='raw',effectiveModelsRequested=false,effectiveModelsLoadSeq=0;
 function effSampleQuery(){return '';}
 var fetches=0;function fetch(){fetches++;return new Promise(function(){});}
 var store={},lsThrows=false;
@@ -216,7 +216,8 @@ var secs={'effective-models-card':section('effective-models-card',true),'other-c
 var mount=new El();
 var document={
   getElementById:function(id){if(id==='effective-models-ranked')return mount;return secs[id]?secs[id].root:null;},
-  querySelector:function(sel){for(var id in secs){if(sel==='[data-ops-section="'+id+'"]')return secs[id].btn;}return null;}
+  querySelector:function(sel){for(var id in secs){if(sel==='[data-ops-section="'+id+'"]')return secs[id].btn;}return null;},
+  querySelectorAll:function(){return [];}
 };
 ` + src.String() + `
 var M='effective-models-card',KEY='hive-section-collapsed-'+M,OK='hive-section-collapsed-other-card';
