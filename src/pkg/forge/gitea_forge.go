@@ -339,11 +339,24 @@ func (f *giteaForge) CreateIssueComment(ctx context.Context, repo string, number
 // the PR stayed held (#9180). A label that is not on the issue is already
 // removed, which satisfies the interface's idempotent-remove contract; a 404
 // on the DELETE (removed concurrently) is treated the same way.
+//
+// label may also be a label's numeric id as a decimal string, which the stage
+// engine's labeler (giteaForge.OpenIssueLabeler) passes straight from its
+// fresh issue read; a name is resolved as above. The two forms must stay
+// distinct: the stage labeler passes an id, and resolving "42" as a label
+// *name* silently removed nothing.
 func (f *giteaForge) RemoveLabel(ctx context.Context, repo string, number int, label string) error {
 	owner, name := f.ownerRepo(repo)
-	labelID, err := f.issueLabelID(ctx, owner, name, number, label)
-	if err != nil {
-		return err
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return nil
+	}
+	labelID, err := strconv.ParseInt(label, 10, 64)
+	if err != nil || labelID <= 0 {
+		labelID, err = f.issueLabelID(ctx, owner, name, number, label)
+		if err != nil {
+			return err
+		}
 	}
 	if labelID == 0 {
 		return nil
