@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.104.0)
+
+### Added
+
+- Operators can now queue issues as head-to-head eval tasks with `POST /api/contribute/eval/tasks` (owner/read-write; `GET` lists the queue). The hub hands an eval entry only to a relay that declared `capabilities.eval.opt_in`, is under its daily cap (counted by the hub too), and has no production task to take. Each entry goes to distinct run configurations (backend/model/effort) and retires after `wanted_configurations` results, default 2. Eval dispatch never claims, assigns, labels or comments on the GitHub issue ([#22339](https://github.com/hivecommons/hive/issues/22339)).
+- Inference-routed agents no longer lose a turn to one large tool output. On requests Hive's proxy builds for a vLLM, llm-d, LiteLLM or named-gateway backend, each `tool_result` block is now capped at 32 KiB of serialized content and cut to a head and tail around a visible `… N bytes elided …` marker; the full original output is spilled to `<agent workspace>/.hive/tool-results/<sha256>.txt` (mode 0600) and its path appended to the compacted block, so the agent can read or grep the complete result on demand. The cap is tunable hive-wide with `governor.inference_resilience.tool_result_max_bytes` (or `HIVE_INFERENCE_TOOL_RESULT_MAX_BYTES`) and per backend with a gateway's `tool_result_max_bytes`; an unresolvable workspace falls back to truncate-only with one warning per agent, and requests that are not proxy-built (a CLI talking to its provider directly) are never modified ([#22342](https://github.com/hivecommons/hive/issues/22342)).
+- `/api/contribute/effective-models` and `/api/governor/pr-models` now take `?min_sample=N&sample_basis=runs|merged_prs` through one shared aggregation path (`min_merged_prs` stays an alias for the merged-PR basis with unchanged output); filters without run data, such as hive agents, fall back to merged PRs, and both responses report the applied `min_sample`, `sample_basis`, `sample_fallback` and `hidden_rows` ([#22317](https://github.com/hivecommons/hive/issues/22317)).
+- Operations → Most effective models and Governor → PRs by model now share a minimum-sample selector (5 / 25 / 50 / 100 / 200 or a custom value, counted in runs or merged PRs) and a split/collapse grouping toggle; the selection is kept in the page URL, a fallback to merged PRs when no runs are recorded is spelled out, and rows hidden below the threshold are counted (#22320).
+- Most effective models now shows the sample size and the Wilson 95% interval beside each primary rate (First-pass, PR run rate, Failure, Nothing to ship) on the Operations page and the dashboard governor view, compact inline with the full interval on hover, so a high rate on a small sample no longer reads as strong. `/api/contribute/effective-models` rows and `/api/governor/pr-models` effectiveness add `*_n` sample sizes, and the effective-models rows add the `*_ci` intervals the governor endpoint already returned; existing keys are unchanged ([#22319](https://github.com/hivecommons/hive/issues/22319)).
+
+### Fixed
+
+- Hive keeps an issue blocked while the PR or issue it is waiting on is open, even if an unrelated PR mentions the issue and merges ([#22380](https://github.com/hivecommons/hive/issues/22380)).
+
 ## 2026-12-08 (v6.103.1)
 
 ### Fixed
