@@ -197,6 +197,20 @@ that are paused or have automerge disabled. Every enqueue and dequeue uses the
 existing mutation boundary, including its write denials. Reconciliation is
 periodic/event-driven, so a gate change can race GitHub's eventual merge.
 
+Every lane enqueues as the same App, so the entry alone cannot say which lane
+holds it. A removed merger label or a missing, untrusted or stale queue
+approval speaks only to the queued (`lgtm`) lane's own authority: the queued
+lane withdraws for one of those reasons only when no other lane vouches for
+the entry. A lane vouches when its last pass found the PR's current head
+eligible and in the queue; its vouch lapses when that lane next rejects the
+PR, or after 30 minutes without a pass. So an approved contributor-lane PR
+that also carries `lgtm` stays queued instead of being withdrawn and
+re-enqueued every few minutes, which cancelled its merge group each time
+([#22294](https://github.com/hivecommons/hive/issues/22294)). Vouches live in
+memory, so after a restart the queued lane withdraws as before until the other
+lane's next pass. A hold, a change request, a draft or closed PR and the other
+eligibility losses above withdraw the entry whichever lane holds it.
+
 A queue-required base reports `mergeable_state: blocked` (or `behind`) until
 the PR merges through the queue, so on a queue-enabled base the queued lane
 does not treat those states as `not-mergeable`. A failed queue read keeps the
