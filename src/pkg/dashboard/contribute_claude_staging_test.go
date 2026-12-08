@@ -118,3 +118,57 @@ func TestClaudeStagingIsReportedToTheOperator(t *testing.T) {
 		t.Error("stage_claude_home must print what it staged, so the exposure is visible at launch rather than silent (#7836)")
 	}
 }
+
+// TestClaudeStagingWithholdsTheRefreshToken pins hivecommons/hive#22403.
+//
+// Claude's OAuth refresh token rotates: each refresh spends it. A full copy of
+// .credentials.json made the host and the container two holders of one
+// single-use credential, so the host refreshing logged the running container
+// out mid-task (and a container refreshing first left the host's own Claude
+// Code at a login prompt). The container now gets the access token only; the
+// host stays the login's single refresh holder, the rule #18728 set for
+// hive-server user sessions.
+func TestClaudeStagingWithholdsTheRefreshToken(t *testing.T) {
+	helper := contributeHiveClaudeStagingHelper(t)
+	if !strings.Contains(helper, `claude_refreshless_login "${src}/${f}" "${dst}/${f}"`) {
+		t.Error("stage_claude_home copies .credentials.json verbatim, refresh token included: the host and " +
+			"the container then rotate one single-use login against each other; stage it through claude_refreshless_login (#22403)")
+	}
+
+	src := justfileSource(t)
+	start := strings.Index(src, "claude_refreshless_login() {")
+	if start < 0 {
+		t.Fatal("the claude_refreshless_login helper was not found (#22403)")
+	}
+	refreshless := src[start : start+strings.Index(src[start:], "\n      }")]
+	if !strings.Contains(refreshless, "del(.refreshToken, .refreshTokenExpiresAt)") {
+		t.Error("the staged login must drop refreshToken and refreshTokenExpiresAt (#22403)")
+	}
+	// Only the claudeAiOauth block travels, as for sessionClaudeLogin: other
+	// top-level entries (MCP OAuth logins) are not the container's either.
+	if !strings.Contains(refreshless, "{claudeAiOauth: ") {
+		t.Error("the staged login must be rebuilt from the claudeAiOauth block alone, not the whole file")
+	}
+	// Fail closed: no jq means no way to strip the token, so nothing is
+	// staged rather than the full file.
+	if !strings.Contains(refreshless, "command -v jq >/dev/null 2>&1 || return 1") {
+		t.Error("without jq the helper must stage nothing, never fall back to a full copy")
+	}
+	if !strings.Contains(refreshless, "umask 077") {
+		t.Error("the staged login must be written 0600 from the start (umask 077)")
+	}
+}
+
+// TestClaudeContainerIsToldItsLoginIsAccessOnly: the relay reports a login wall
+// in a container as the staged access token expiring, with the restart that
+// re-stages the host's login as the fix (#22403). It can only do that if the
+// launcher says the login was staged that way.
+func TestClaudeContainerIsToldItsLoginIsAccessOnly(t *testing.T) {
+	block := contributeHiveClaudeStagingBlock(t)
+	if !strings.Contains(block, "CLI_ENV_ARGS=(-e HIVE_CLAUDE_LOGIN_STAGING=access-only)") {
+		t.Error("the claude case must set HIVE_CLAUDE_LOGIN_STAGING=access-only for the relay (#22403)")
+	}
+	if !strings.Contains(justfileSource(t), `"${CLI_ENV_ARGS[@]}" \`) {
+		t.Error("CLI_ENV_ARGS is never passed to the container run")
+	}
+}
