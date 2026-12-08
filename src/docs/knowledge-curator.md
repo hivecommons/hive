@@ -552,7 +552,7 @@ Runtime status and toggle: `GET /api/knowledge/bead-synthesizer` and
 ## Kick primer size cap (`knowledge.primer.max_bytes`)
 
 `knowledge.primer.max_facts` (default 25) bounds how many facts a kick may
-receive; `knowledge.primer.max_bytes` (default 4096, minimum 512) bounds
+receive; `knowledge.primer.max_bytes` (default 8192, minimum 512) bounds
 how many bytes the rendered `# Relevant Knowledge` block may take
 (`pkg/knowledge/primer_render.go`). Facts are visited in the primer's rank
 order (type priority, then confidence) and each is kept only if its whole
@@ -569,11 +569,24 @@ When anything was dropped the block ends with a visible one-line marker,
 cap, so a cap that is too tight for the vault is visible in the kick and in
 the log rather than silently thinning what agents are told.
 
+Before that budget is spent the primer spends it on *distinct* knowledge: a
+fact whose title+body is >= 0.85 TF cosine similar to an already-kept,
+higher-ranked fact folds into that representative, and the survivors are
+ordered by maximal marginal relevance (`λ·confidence − (1−λ)·max similarity
+to what was picked`, default λ 0.7) so a lower-ranked but dissimilar source
+beats a restatement. The marker names what folded:
+`_… truncated: N facts / M bytes omitted (size cap); K near-duplicates
+collapsed._` (or just the collapsed clause when nothing hit the size cap).
+`knowledge.primer.mmr_lambda` sets λ (0, or unset, means the 0.7 default; 1
+ranks by relevance alone). See
+[agent-knowledge-and-memory.md](agent-knowledge-and-memory.md).
+
 ```yaml
 knowledge:
   primer:
     max_facts: 25
-    max_bytes: 4096        # 0 = default; values under 512 are raised to 512
+    max_bytes: 8192        # 0 = default; values under 512 are raised to 512
+    mmr_lambda: 0.7        # 0 = default; lower favors diversity
 ```
 
 ### Context7 content cap

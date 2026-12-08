@@ -18,7 +18,16 @@ import (
 // the kick text is bounded, whole facts are dropped (never clipped), the
 // render ends with the "omitted" marker, and the scheduler logs the drop.
 func TestPrimeKnowledge_ByteCapIsVisibleInKickAndLog(t *testing.T) {
-	const factBody = "Always use (arr || []).join() because undefined.join throws at runtime. "
+	// Distinct bodies: near-identical ones would now collapse before the cap
+	// (#22340), and this test is about the byte cap, not deduplication.
+	words := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",
+		"india", "juliet", "kilo", "lima", "mike", "november", "oscar", "papa",
+		"quebec", "romeo", "sierra", "tango"}
+	bodies := make([]string, 20)
+	for i := range bodies {
+		bodies[i] = strings.Repeat(words[i]+" widget keeps "+words[(i+7)%20]+" state stable while "+
+			words[(i+13)%20]+" renders across "+words[(i+3)%20]+" boundaries. ", 6)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		var results []map[string]interface{}
@@ -26,7 +35,7 @@ func TestPrimeKnowledge_ByteCapIsVisibleInKickAndLog(t *testing.T) {
 			results = append(results, map[string]interface{}{
 				"slug": "guard-join-" + string(rune('a'+i)), "title": "Guard .join() variant " + string(rune('A'+i)),
 				"score": 0.95 - float64(i)*0.01, "type": "gotcha", "confidence": 0.95 - float64(i)*0.01,
-				"tags": []string{"typescript"}, "snippet": strings.Repeat(factBody, 4),
+				"tags": []string{"typescript"}, "snippet": bodies[i],
 			})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"total": len(results), "results": results})
@@ -57,10 +66,16 @@ func TestPrimeKnowledge_ByteCapIsVisibleInKickAndLog(t *testing.T) {
 	if !strings.Contains(got, "facts / ") || !strings.Contains(got, "bytes omitted (size cap)") {
 		t.Errorf("marker should name facts and bytes omitted:\n%s", got)
 	}
-	// Whole-entry drop: every rendered body is the full snippet.
-	full := strings.Repeat(factBody, 4)
-	if kept := strings.Count(got, "**Guard .join()"); kept == 0 || strings.Count(got, full) != kept {
-		t.Errorf("kept=%d but %d intact bodies; a fact was clipped:\n%s", kept, strings.Count(got, full), got)
+	// Whole-entry drop: every kept fact carries its full snippet.
+	kept := strings.Count(got, "**Guard .join()")
+	intact := 0
+	for _, body := range bodies {
+		if strings.Contains(got, body) {
+			intact++
+		}
+	}
+	if kept == 0 || intact != kept {
+		t.Errorf("kept=%d but %d intact bodies; a fact was clipped:\n%s", kept, intact, got)
 	}
 	if !strings.Contains(logBuf.String(), "dropped facts over the byte cap") {
 		t.Errorf("scheduler should log the drop, got:\n%s", logBuf.String())
