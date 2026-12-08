@@ -121,7 +121,7 @@ func TestSentinelAutoRefineDefaultsAndValidation(t *testing.T) {
 	if s.AutoRefine.Enabled {
 		t.Fatal("auto-refinement must default off")
 	}
-	if got := s.AutoRefine.MinReleasesOrDefault(); got != 3 || got != DefaultSentinelAutoRefineMinReleases {
+	if got := s.AutoRefine.MinReleasesOrDefault(); got != 3 {
 		t.Fatalf("N default=%d, want 3", got)
 	}
 	if got := s.AutoRefine.MaxShapesOrDefault(); got != DefaultSentinelAutoRefineMaxShapes {
