@@ -553,6 +553,86 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	}
 }
 
+// evalAssignType is the frame an eval dispatch is sent as
+// (hivecommons/hive#22339). It is deliberately NOT task_assign: handleReady's
+// task_assign path mints a scoped token, books pickup and lease state and may
+// write to GitHub, and none of that may happen for an eval task. A relay that
+// has not opted in never receives one.
+const evalAssignType = "eval_assign"
+
+// selectTaskOrEval is selectTask with the eval queue as the lowest priority
+// (hivecommons/hive#22339). Production selection always runs first; an eval
+// entry is considered only when it found nothing for this connection — no
+// fix task, no admissible issue (no_matching_work or queue_empty) — and every
+// other answer, including a production task and every operator or policy
+// refusal, is returned unchanged.
+func (h *ContributeWSHub) selectTaskOrEval(c *ContributorConnection) *WSMessage {
+	selectProduction := h.evalSelectProduction
+	if selectProduction == nil {
+		selectProduction = h.selectTask
+	}
+	msg := selectProduction(c)
+	if msg == nil || msg.Type != "task_unavailable" {
+		return msg
+	}
+	if msg.Reason != taskUnavailableNoMatchingWork && msg.Reason != taskUnavailableQueueEmpty {
+		return msg
+	}
+	if ev := h.offerEvalTask(c, time.Now()); ev != nil {
+		return ev
+	}
+	return msg
+}
+
+// offerEvalTask hands c an eval entry when it is eligible, or returns nil.
+// Eligible means: the relay declared capabilities.eval.opt_in, it is under
+// both its declared daily cap and the hub-side count of eval tasks it was
+// given in the last 24 hours, it is an otherwise idle task-driven relay (no
+// role lane, standby, quota hold or task from another hive), and its run
+// configuration differs from every configuration the entry already went to.
+//
+// It touches only the eval queue: no claim, lease, currentTask, scoped token,
+// rate-window slot, label or comment, so the GitHub issue never learns an
+// eval run happened.
+func (h *ContributeWSHub) offerEvalTask(c *ContributorConnection, now time.Time) *WSMessage {
+	if h == nil || c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	var decl *ContributorEvalDeclaration
+	if c.capabilities != nil {
+		decl = c.capabilities.Eval
+	}
+	idle := c.currentTask == nil && c.role == "" && !c.standbyDeclared && !c.quotaHeld && !c.busyElsewhere
+	c.mu.Unlock()
+	dailyCap := decl.dailyCap()
+	if dailyCap <= 0 || !idle {
+		return nil
+	}
+	identity := identityOf(c)
+	if _, held := h.contributorQuotaHoldActive(identity, now); held {
+		return nil
+	}
+	configuration := evalConfigurationKey(c)
+	entry, ok := h.evalQueueStore().Offer(identity, configuration, dailyCap, now)
+	if !ok {
+		return nil
+	}
+	h.logger.Info("[contribute-ws] eval task offered",
+		"username", identity, "eval_id", entry.EvalID, "repo", entry.Repo,
+		"number", entry.Number, "configuration", configuration)
+	return &WSMessage{
+		Type:    evalAssignType,
+		Seq:     h.nextSeq(),
+		Kind:    "eval",
+		TaskID:  entry.EvalID,
+		EvalID:  entry.EvalID,
+		Repo:    entry.Repo,
+		Number:  entry.Number,
+		BaseSHA: entry.BaseSHA,
+	}
+}
+
 // selectTaskPass is one selection scan. It returns nil ONLY when it dropped a
 // candidate for a repo-scoped mint failure and the caller should scan again
 // (#7869); every other outcome is a message.

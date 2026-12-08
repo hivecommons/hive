@@ -44,6 +44,9 @@ type governorPRModelsResponse struct {
 	// each bucket mixes every run configuration of its model. Each bucket's
 	// Configurations is the per-configuration split (#21933).
 	ModelRollup string `json:"model_rollup,omitempty"`
+	// The applied sample rule (#22317), as the model-level rank
+	// (rankEffectiveModels) resolved it from the request.
+	effectiveModelsSampleReport
 }
 
 // governorPRModelBucket is one canonical model (modelfamily.Canonical folds
@@ -248,6 +251,11 @@ type governorPRModelEffectiveness struct {
 	VerifiedPRRunRateCI  []float64 `json:"verified_pr_run_rate_ci,omitempty"`
 	FailureRateCI        []float64 `json:"failure_rate_ci,omitempty"`
 	NothingToShipRateCI  []float64 `json:"nothing_to_ship_rate_ci,omitempty"`
+	// Sample size (n) behind each interval above (#22319).
+	FirstPassMergeRateN int `json:"first_pass_merge_rate_n"`
+	VerifiedPRRunRateN  int `json:"verified_pr_run_rate_n"`
+	FailureRateN        int `json:"failure_rate_n"`
+	NothingToShipRateN  int `json:"nothing_to_ship_rate_n"`
 }
 
 type governorPRMostReworkedItem struct {
@@ -275,7 +283,7 @@ type governorPRModelAgentBucket struct {
 
 func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) {
 	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
-	sample := s.effectiveModelsSample()
+	sample := s.effectiveModelsSample().withQuery(r.URL.Query())
 	actionable := s.lastActionableForPRModels()
 	// Live attributed PRs plus the persisted history's closed ones, so the
 	// 30d/All windows keep PRs the bounded live scan no longer lists.
@@ -288,8 +296,9 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
 	resp.Coverage = effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&resp.Coverage, history, attributed, windowDur, now)
-	effective := aggregateEffectiveModelsFromPRAggregationSample(resp, aggregateEffectiveRunStats(runs, effectiveModelsFilterAll), effectiveModelsFilterAll, sample)
+	effective, sample := rankEffectiveModels(resp, runs, effectiveModelsFilterAll, sample)
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
+	resp.effectiveModelsSampleReport = effective.effectiveModelsSampleReport
 	applyGovernorPRModelEffortEffectiveness(&resp, aggregateEffectiveRunStatsByEffort(runs), sample)
 	applyGovernorPRModelConfigurations(&resp, attributed, runs, sample, now)
 	launchCost, launchCostReady := s.launchCostSnapshotForPRModels()
@@ -581,6 +590,11 @@ func governorPRModelEffectivenessFor(row contributeEffectiveModelRow) governorPR
 		VerifiedPRRunRateCI:  wilsonCI(rateCount(row.VerifiedPRRunRate, row.RunCount), row.RunCount),
 		FailureRateCI:        wilsonCI(rateCount(row.FailureRate, row.RunCount), row.RunCount),
 		NothingToShipRateCI:  wilsonCI(rateCount(row.NothingToShipRate, row.RunCount), row.RunCount),
+
+		FirstPassMergeRateN: row.MergedPRs,
+		VerifiedPRRunRateN:  row.RunCount,
+		FailureRateN:        row.RunCount,
+		NothingToShipRateN:  row.RunCount,
 	}
 }
 

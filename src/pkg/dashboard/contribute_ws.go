@@ -699,6 +699,11 @@ type WSMessage struct {
 	Number  int    `json:"number,omitempty"`
 	Title   string `json:"title,omitempty"`
 	URL     string `json:"url,omitempty"`
+	// EvalID and BaseSHA carry an eval_assign (hivecommons/hive#22339): the
+	// queue entry the relay runs in eval mode and the commit it must check
+	// out. Additive and omitempty; never set on a production task_assign.
+	EvalID  string `json:"eval_id,omitempty"`
+	BaseSHA string `json:"base_sha,omitempty"`
 	// Forge and Host identify the forge an assignment's Repo belongs to, in the
 	// same terms as the repository-scope ids this hub advertises
 	// (forge/host/owner/name). Additive and omitempty.
@@ -1329,6 +1334,17 @@ func (c *ContributorConnection) advisor() advisorInfo {
 type ContributeWSHub struct {
 	connections map[string]*ContributorConnection
 	mu          sync.RWMutex
+	// evalQueue is the operator eval queue (hivecommons/hive#22339;
+	// contribute_eval.go), loaded from evalQueueFile on first use.
+	// evalSelectProduction is a test hook standing in for selectTask in
+	// selectTaskOrEval; nil means selectTask.
+	evalQueue            *evalQueue
+	evalQueueOnce        sync.Once
+	evalQueueFile        string
+	evalSelectProduction func(*ContributorConnection) *WSMessage
+	// evalBaseResolver is a test hook for the base-commit lookup; nil means
+	// the read-only GitHub resolver.
+	evalBaseResolver evalBaseResolver
 	// fixSched is the per-contributor red-PR fix scheduler behind stage 072
 	// (hivecommons/hive#12436; contribute_fixqueue.go). fixOwners maps a
 	// lower-cased username to the PR keys in their queue so Resolve can find
@@ -1786,6 +1802,7 @@ func NewContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
 		taskRunLogFile:            contributorStatePath(contributorsDir, taskRunLogPath, taskRunLogFileName),
 		startedAt:                 time.Now(),
 		noWorkVerdictsFile:        filepath.Join(contributorsDir, noWorkVerdictsFileName),
+		evalQueueFile:             filepath.Join(contributorsDir, evalQueueFileName),
 		standbyOutcomesFile:       filepath.Join(contributorsDir, standbyOutcomesFileName),
 		asyncActivitySave:         asyncActivitySave,
 		persistActivity:           activityPersistenceEnabled,
@@ -4381,7 +4398,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		"username", s.contributor.profile.GitHubUsername,
 		"role", s.contributor.role,
 	)
-	task := h.selectTask(s.contributor)
+	task := h.selectTaskOrEval(s.contributor)
 	switch {
 	case task == nil:
 		// Reached when the claim selectTask committed was released while its
@@ -4411,6 +4428,14 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 			"username", s.contributor.profile.GitHubUsername,
 			"reason", task.Reason,
 		)
+	case task.Type == evalAssignType:
+		// hivecommons/hive#22339: an eval dispatch is only this frame. It
+		// holds no claim, lease or credential, so there is nothing to roll
+		// back if the send fails beyond the slot it took in the eval queue.
+		if err := s.contributor.send(*task); err != nil {
+			h.logger.Warn("[contribute-ws] failed to send eval_assign", "error", err, "eval_id", task.EvalID)
+			return true
+		}
 	case task.Type == "task_assign_external":
 		if err := s.contributor.send(*task); err != nil {
 			h.logger.Warn("[contribute-ws] failed to send external task assignment ack; releasing the claim", "error", err, "task", task.TaskID)

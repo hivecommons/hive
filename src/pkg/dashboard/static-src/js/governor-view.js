@@ -677,21 +677,25 @@
     async function loadGovernorPRModels(force, windowName = govPRModelsWindow) {
       const requestedWindow = normalizeGovernorPRModelsWindowName(windowName);
       if (govPRModelsLoading) return;
-      if (!force && govPRModelsData && govPRModelsData.window === requestedWindow) return;
+      // The minimum-sample / grouping selection (#22320) is part of the request.
+      const sampleQuery = governorPRModelsSampleQuery();
+      if (!force && govPRModelsData && govPRModelsData.window === requestedWindow && govPRModelsData._sampleQuery === sampleQuery) return;
       govPRModelsWindow = requestedWindow;
       govPRModelsLoading = true;
       try {
-        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}`);
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}${sampleQuery}`);
         if (res.ok) {
           const data = await res.json();
-          govPRModelsData = { ...data, window: data?.window || requestedWindow };
+          govPRModelsData = { ...data, window: data?.window || requestedWindow, _sampleQuery: sampleQuery };
         }
       } catch (_) {
-        govPRModelsData = { window: requestedWindow, total: 0, buckets: [] };
+        govPRModelsData = { window: requestedWindow, total: 0, buckets: [], _sampleQuery: sampleQuery };
       } finally {
         govPRModelsLoading = false;
         renderGovernorFromLastStatus();
       }
+      // A control changed while this request was in flight: fetch again for it.
+      if (governorPRModelsSampleQuery() !== sampleQuery || govPRModelsWindow !== requestedWindow) loadGovernorPRModels(true, govPRModelsWindow);
     }
 
     async function loadReviewerAccuracy(force) {
@@ -958,7 +962,9 @@
       const topModel = topRow && ((topRow.model || 'unknown') + (topRow.effort ? ` · ${topRow.effort}` : ''));
       const collapsedSummary = topModel ? `#1 ${escapeHtml(topModel)} · ${modelCount} model${modelCount === 1 ? '' : 's'}` : `${modelCount} model${modelCount === 1 ? '' : 's'}`;
       const minRuns = data?.min_runs || 0;
-      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
+      const applied = governorPRModelsAppliedSample(data);
+      const rankRule = data?.sample_basis === 'runs' ? `${applied.min} runs` : `${data?.min_sample || minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
+      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}`;
       // Emit the saved collapse state in the markup itself. renderGovernor
       // replays sparklines (a layout read) before applySectionCollapse runs on
       // this subsection, so a body emitted expanded and collapsed afterwards
@@ -992,7 +998,21 @@
                 no_ship: runPct(eff.nothing_to_ship_rate),
                 runs: measured ? String(eff.runs) : runPct(0),
               };
-              const metrics = `<div class="gov-pr-model-metrics" role="group" aria-label="Model effectiveness metrics">${GOV_PR_MODEL_COLUMNS.map(([key, label]) => `<div class="gov-pr-model-metric" data-label="${label}">${values[key]}</div>`).join('')}</div>`;
+              // Sample size and compact Wilson 95% interval under each primary
+              // rate, the full interval on hover (#22319). No interval, no change.
+              const rateCI = (v, r, n) => {
+                if (!Array.isArray(r) || r.length !== 2) return v;
+                const size = Number(n) || 0;
+                return `<span class="gov-pr-model-rate" title="95% Wilson interval ${pct(r[0])} to ${pct(r[1])} over n=${size}">${v}<span class="gov-pr-model-ci">n=${size} · ${Math.round((Number(r[0]) || 0) * 100)}-${pct(r[1])}</span></span>`;
+              };
+              const cells = {
+                ...values,
+                first_pass: rateCI(values.first_pass, eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci, eff.first_pass_merge_rate_n ?? eff.merged_prs ?? rw.sample_prs),
+                pr_runs: measured ? rateCI(values.pr_runs, eff.verified_pr_run_rate_ci, eff.verified_pr_run_rate_n ?? eff.runs) : values.pr_runs,
+                fail: measured ? rateCI(values.fail, eff.failure_rate_ci, eff.failure_rate_n ?? eff.runs) : values.fail,
+                no_ship: measured ? rateCI(values.no_ship, eff.nothing_to_ship_rate_ci, eff.nothing_to_ship_rate_n ?? eff.runs) : values.no_ship,
+              };
+              const metrics = `<div class="gov-pr-model-metrics" role="group" aria-label="Model effectiveness metrics">${GOV_PR_MODEL_COLUMNS.map(([key, label]) => `<div class="gov-pr-model-metric" data-label="${label}">${cells[key]}</div>`).join('')}</div>`;
               const backends = Array.isArray(b.backends) && b.backends.length ? b.backends : String(b.backend || 'unknown').split(',').map(x => x.trim()).filter(Boolean);
               const backendChips = backends.map(x => `<span class="gov-pr-model-backend">${escapeHtml(x)}</span>`).join('');
               const sliceRework = s => `${s.prs || 0} PRs (${s.merged || 0} merged, ${s.open || 0} open, ${s.closed_unmerged || 0} closed-unmerged) · first pass ${s.first_pass_merged || 0}/${s.sample_prs || 0} · avg rounds ${(s.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(s.avg_fix_attempts || 0).toFixed(1)}`;
@@ -1047,6 +1067,8 @@
           <span class="gov-pr-models-toggle" data-stop="1">${buttons}${sortButtons}</span>
         </div>
         <div class="section-body${collapsedCls}" id="governor-pr-models-section-body"><div class="gov-pr-models">
+          ${governorPRModelsSampleControlsHtml(data)}
+          ${governorPRModelsSampleNoteHtml(data)}
           ${coverageNote}
           ${hiveCostNote}
           ${header}

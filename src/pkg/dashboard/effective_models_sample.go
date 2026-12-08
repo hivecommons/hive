@@ -13,15 +13,42 @@ import (
 const (
 	effectiveModelsMinRunsEnv = "HIVE_CONTRIBUTE_EFFECTIVE_MODELS_MIN_RUNS"
 	effectiveModelsMaxSample  = 1000
+
+	// effectiveModelsBasisMergedPRs and effectiveModelsBasisRuns are the
+	// ?sample_basis= values: what ?min_sample= counts (#22317).
+	effectiveModelsBasisMergedPRs = "merged_prs"
+	effectiveModelsBasisRuns      = "runs"
 )
 
 // effectiveModelsSample is the minimum evidence a row needs before the
 // effectiveness rank ranks it (hivecommons/hive#21606): merged PRs (default
 // 5) and recorded task runs (default 0, so nothing changes until an operator
 // sets it). A row under either minimum goes to "Not enough data yet".
+//
+// Basis picks what the threshold counts (#22317): "merged_prs" (the default,
+// and the only basis before ?sample_basis= existed) gates on MinMergedPRs
+// plus MinRuns; "runs" gates on MinSampleRuns recorded runs (and MinRuns)
+// alone. Fallback is set when the runs basis was asked for but the active
+// filter has no run data (hive agents never have contributor runs), so the
+// rows were ranked on merged PRs instead.
 type effectiveModelsSample struct {
-	MinMergedPRs int
-	MinRuns      int
+	MinMergedPRs  int
+	MinRuns       int
+	Basis         string
+	MinSampleRuns int
+	Fallback      bool
+}
+
+// effectiveModelsSampleReport is the applied sample rule as both
+// /api/contribute/effective-models and /api/governor/pr-models report it
+// (#22317): the threshold, the basis it counts, whether the runs basis fell
+// back to merged PRs, and how many attributed rows the threshold kept out of
+// the rank.
+type effectiveModelsSampleReport struct {
+	MinSample      int    `json:"min_sample,omitempty"`
+	SampleBasis    string `json:"sample_basis,omitempty"`
+	SampleFallback bool   `json:"sample_fallback,omitempty"`
+	HiddenRows     int    `json:"hidden_rows,omitempty"`
 }
 
 // effectiveModelsSample resolves the minimums: the saved
@@ -47,11 +74,24 @@ func effectiveModelsMinRunsFromEnv() int {
 	return 0
 }
 
-// withQuery applies the ?min_merged_prs= and ?min_runs= overrides of
-// /api/contribute/effective-models; out-of-range values are ignored.
+// withQuery applies the request overrides shared by
+// /api/contribute/effective-models and /api/governor/pr-models:
+// ?min_sample= with ?sample_basis=runs|merged_prs, the legacy
+// ?min_merged_prs= (an alias for min_sample on the merged_prs basis) and
+// ?min_runs=. Out-of-range values and unknown bases are ignored.
 func (sample effectiveModelsSample) withQuery(q url.Values) effectiveModelsSample {
+	if basis := strings.ToLower(strings.TrimSpace(q.Get("sample_basis"))); basis == effectiveModelsBasisRuns || basis == effectiveModelsBasisMergedPRs {
+		sample.Basis = basis
+	}
 	if n, err := strconv.Atoi(q.Get("min_merged_prs")); err == nil && n >= 1 && n <= effectiveModelsMaxSample {
 		sample.MinMergedPRs = n
+	}
+	if n, err := strconv.Atoi(q.Get("min_sample")); err == nil && n >= 1 && n <= effectiveModelsMaxSample {
+		if sample.Basis == effectiveModelsBasisRuns {
+			sample.MinSampleRuns = n
+		} else {
+			sample.MinMergedPRs = n
+		}
 	}
 	if n, err := strconv.Atoi(q.Get("min_runs")); err == nil && n >= 0 && n <= effectiveModelsMaxSample {
 		sample.MinRuns = n
@@ -65,13 +105,64 @@ func (sample effectiveModelsSample) normalized() effectiveModelsSample {
 	}
 	sample.MinMergedPRs = min(sample.MinMergedPRs, effectiveModelsMaxSample)
 	sample.MinRuns = max(0, min(sample.MinRuns, effectiveModelsMaxSample))
+	if sample.Basis != effectiveModelsBasisRuns {
+		sample.Basis = effectiveModelsBasisMergedPRs
+	}
+	if sample.MinSampleRuns < 1 {
+		sample.MinSampleRuns = effectiveModelsDefaultMinMergedPRs
+	}
+	sample.MinSampleRuns = min(sample.MinSampleRuns, effectiveModelsMaxSample)
 	return sample
 }
 
+// resolved applies the runs-basis fallback: when no row of runStats has a
+// recorded run (the hive filter, or an empty run log), the runs basis cannot
+// rank anything, so the rows are ranked on merged PRs and Fallback says so.
+func (sample effectiveModelsSample) resolved(runStats map[string]*effectiveRunStats) effectiveModelsSample {
+	sample = sample.normalized()
+	if sample.Basis != effectiveModelsBasisRuns {
+		return sample
+	}
+	for _, st := range runStats {
+		if st != nil && st.Runs > 0 {
+			return sample
+		}
+	}
+	sample.Basis = effectiveModelsBasisMergedPRs
+	sample.Fallback = true
+	return sample
+}
+
+// threshold is the minimum the basis counts: merged PRs or recorded runs.
+func (sample effectiveModelsSample) threshold() int {
+	if sample.Basis == effectiveModelsBasisRuns {
+		return sample.MinSampleRuns
+	}
+	return sample.MinMergedPRs
+}
+
+// report is the applied rule for a response; hiddenRows is filled by the
+// caller that ranked the rows.
+func (sample effectiveModelsSample) report(hiddenRows int) effectiveModelsSampleReport {
+	return effectiveModelsSampleReport{MinSample: sample.threshold(), SampleBasis: sample.Basis, SampleFallback: sample.Fallback, HiddenRows: hiddenRows}
+}
+
 // ranks reports whether row has enough evidence to be ranked. Unattributed
-// rows (model unknown) are listed but never ranked.
+// rows (model unknown) are listed but never ranked. On the merged_prs basis a
+// row needs MinMergedPRs merged PRs and MinRuns runs; after a fallback the
+// run minimum is dropped, since the filter has no runs to count. On the runs
+// basis it needs max(MinSampleRuns, MinRuns) runs.
 func (sample effectiveModelsSample) ranks(row contributeEffectiveModelRow) bool {
-	return !row.Unattributed && row.MergedPRs >= sample.MinMergedPRs && row.RunCount >= sample.MinRuns
+	if row.Unattributed {
+		return false
+	}
+	if sample.Basis == effectiveModelsBasisRuns {
+		return row.RunCount >= max(sample.MinSampleRuns, sample.MinRuns)
+	}
+	if sample.Fallback {
+		return row.MergedPRs >= sample.MinMergedPRs
+	}
+	return row.MergedPRs >= sample.MinMergedPRs && row.RunCount >= sample.MinRuns
 }
 
 // dashboardEffectiveModelsPayload is dashboard.effective_models as the
