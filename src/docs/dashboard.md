@@ -128,6 +128,24 @@ The light dashboard topbar keeps high-signal operational state only: project nam
 
 Build/version details live in the bottom-left sidebar chip. The collapsed chip shows the short SHA, release channel, and an orange `↑` marker only when an upgrade is available. Open the chip for the full commit link, channel/tracking state, compare/release-notes links, last upgrade status when reported, copy-version, and the manual upgrade action. On small screens the sidebar is reachable through the hamburger drawer, so the version menu remains available without returning the long version strip to the topbar. On phones (≤768px wide) the topbar drops the 🐛 feedback chip, which stays reachable from the drawer and the account (avatar) menu, and the ⚙ Settings chip while the account menu is shown, since it carries Settings too; on the narrowest phones (≤360px) Settings goes regardless. The Waiting on you chip shows only its dot and count (the words stay in its tooltip). If the right-hand chips still don't fit, for example while an upgrade and a provider warning both show, the strip scrolls sideways: it starts at the end, so Help and the account menu stay in view, and keeps that place as chips come and go until you swipe it.
 
+### System alert banners
+
+`/api/status.systemAlerts` drives the warning banners shown above the sections
+and in the topbar. Each alert has a stable `id`, a `severity`, and a `message`;
+level-triggered producers reassert or clear their own ids each reconciliation
+pass, so a banner never duplicates and disappears as soon as its condition
+does. Two alert families come from the GitHub integration:
+
+- `webhook-not-configured` and `webhook-no-deliveries` — the hive has no
+  webhook secret/relay key, or has one but has accepted no delivery for 30
+  minutes and fallen back to polling. Both messages carry the numbered setup
+  steps, the per-hive-secret explanation, and the API-budget cost of polling.
+  See [webhooks.md](webhooks.md#dashboard-banners-for-missing-or-dead-webhooks).
+- `github-app-missing-permission:<name>` — one banner per permission the App
+  installation has not granted that an enabled feature needs, naming the grant
+  and linking the App permission settings. See
+  [github-app-setup.md](github-app-setup.md#permission-preflight-banner).
+
 ## Übersicht widget
 
 The account/avatar menu's **Export → ⬇ Widget** row downloads `GET /api/widget`

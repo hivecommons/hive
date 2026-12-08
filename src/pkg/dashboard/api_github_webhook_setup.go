@@ -293,16 +293,17 @@ func (s *Server) handleConfigGitHubWebhooksCreate(w http.ResponseWriter, r *http
 		return
 	}
 	orgHooks, repoHooks := ghpkg.WebhookHookPermissions(info)
+	remedy := appPermissionRemedyURL(info, org, auth.APIURL())
 	req := ghpkg.WebhookCreateRequest{Org: org, PayloadURL: payloadURL, Secret: secret, Events: ghpkg.WebhookEvents}
 	switch strings.ToLower(strings.TrimSpace(body.Scope)) {
 	case "", "organization", "org":
 		if !orgHooks {
-			jsonError(w, "the App installation lacks organization_hooks: write permission — grant it on the App and accept the installation update", http.StatusPreconditionFailed)
+			jsonError(w, "the App installation lacks organization_hooks: write permission — "+remedy, http.StatusPreconditionFailed)
 			return
 		}
 	case "repository", "repo":
 		if !repoHooks {
-			jsonError(w, "the App installation lacks repository_hooks: write permission — grant it on the App and accept the installation update", http.StatusPreconditionFailed)
+			jsonError(w, "the App installation lacks repository_hooks: write permission — "+remedy, http.StatusPreconditionFailed)
 			return
 		}
 		repo := strings.TrimSpace(body.Repo)
@@ -338,6 +339,18 @@ func (s *Server) handleConfigGitHubWebhooksCreate(w http.ResponseWriter, r *http
 	s.audit.LogRecord(user, auditWebhookCreated, auditDetail("scope", res.Scope, "target", res.Target, "payload_url", payloadURL, "hook_id", strconv.FormatInt(res.ID, 10)), "", res.Target, 0)
 	s.webhookLogger().Info("github webhook created through the App", "user", user, "scope", res.Scope, "target", res.Target, "hook_id", res.ID)
 	jsonResponse(w, res)
+}
+
+// appPermissionRemedyURL is the 412 remedy shared with the permission
+// preflight banners (#22441): grant the permission on the App and accept the
+// installation update, linking the App's Permissions & events page when the
+// installation's slug is known.
+func appPermissionRemedyURL(info *ghpkg.InstallationInfo, org, apiURL string) string {
+	url := ghpkg.AppAuthDiagnosis{ExpectedAccount: org, AppSlug: info.AppSlug, APIURL: apiURL}.AppPermissionsURL()
+	if url == "" {
+		return "grant it on the App's Permissions & events page and accept the installation update"
+	}
+	return "grant it at " + url + " and accept the installation update"
 }
 
 func containsFold(list []string, v string) bool {
