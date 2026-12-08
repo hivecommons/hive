@@ -1446,6 +1446,34 @@ func cardRepoFull(rowRepo, repoName string) string {
 	return repoName
 }
 
+// cardHeldBackStage is the stage label the hive holds row's PR at but the
+// write-back gate kept off GitHub: the snapshot's stamp, or else the stage
+// facts the card stashed with the snapshot, when they hold this stage with
+// the gate's refusal and the PR carries no stage label of its own.
+func cardHeldBackStage(row cardPRRow, stage int, facts cardStageFacts, hasFacts bool) string {
+	if row.suppressedStage != "" {
+		return row.suppressedStage
+	}
+	if !hasFacts || !facts.LabelsSuppressed || !facts.Stage.Applies(stagelabels.PRItem) || facts.Stage.Number() != stage {
+		return ""
+	}
+	if cardPRStageNumber(row.pr.Labels) != 0 {
+		return ""
+	}
+	return facts.Stage.Label()
+}
+
+// cardHeldBackDecisionReason is the Decide reason of a PR parked at 085
+// whose label the gate held back: the question the Activity monitor asks
+// (stage_tracker_decision_pr.go), and where the label went.
+func cardHeldBackDecisionReason(facts cardStageFacts, hasFacts bool, held string) string {
+	clause := "the hive parked it"
+	if hasFacts && strings.TrimSpace(facts.Reason) != "" {
+		clause = decisionPlainReason(facts.Reason)
+	}
+	return "A person must decide (" + clause + "). Approve, give direction, or close? The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
+}
+
 // overviewCardResult is one classification of a snapshot: each row's band
 // and the card block counted from them.
 type overviewCardResult struct {

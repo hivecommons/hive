@@ -72,22 +72,32 @@ func restampSuppressedStages(repo *FrontendRepo, store *stagelabels.Store) {
 // stampedPR is a snapshot PR entry (a FrontendPR, by value or pointer)
 // carrying the stage its record holds while the gate keeps labels off it.
 // A pointer entry comes back as a new pointer; the old one is left as is.
-// The record is keyed as the Overview card's stage facts are
-// (cardRepoFull), so the stamp and the card read the same record.
+// The record is keyed by suppressedStageRepo, as the Overview card keys its
+// stage facts, so the stamp and the card read the same record.
 func stampedPR(raw any, store *stagelabels.Store, repoName string) (any, bool) {
 	switch v := raw.(type) {
 	case FrontendPR:
-		v.SuppressedStage, v.SuppressedStageReason = suppressedStageFor(store, cardRepoFull(v.Repo, repoName), v.Number)
+		v.SuppressedStage, v.SuppressedStageReason = suppressedStageFor(store, suppressedStageRepo(v.Repo, repoName), v.Number)
 		return v, true
 	case *FrontendPR:
 		if v == nil {
 			return nil, false
 		}
 		cp := *v
-		cp.SuppressedStage, cp.SuppressedStageReason = suppressedStageFor(store, cardRepoFull(cp.Repo, repoName), cp.Number)
+		cp.SuppressedStage, cp.SuppressedStageReason = suppressedStageFor(store, suppressedStageRepo(cp.Repo, repoName), cp.Number)
 		return &cp, true
 	}
 	return nil, false
+}
+
+// suppressedStageRepo is the owner/name a PR's stage record is keyed by:
+// the entry's own repo when it is a full owner/name, else the snapshot
+// repo's. It must match the Overview card's key for the same row.
+func suppressedStageRepo(rowRepo, repoName string) string {
+	if strings.Contains(rowRepo, "/") {
+		return rowRepo
+	}
+	return repoName
 }
 
 // stampChanged reports whether next carries another stamp than raw.
@@ -106,34 +116,6 @@ func stampChanged(raw, next any) bool {
 	a, ar := stampOf(raw)
 	b, br := stampOf(next)
 	return a != b || ar != br
-}
-
-// cardHeldBackStage is the stage label the hive holds row's PR at but the
-// write-back gate kept off GitHub: the snapshot's stamp, or else the stage
-// facts the card stashed with the snapshot, when they hold this stage with
-// the gate's refusal and the PR carries no stage label of its own.
-func cardHeldBackStage(row cardPRRow, stage int, facts cardStageFacts, hasFacts bool) string {
-	if row.suppressedStage != "" {
-		return row.suppressedStage
-	}
-	if !hasFacts || !facts.LabelsSuppressed || !facts.Stage.Applies(stagelabels.PRItem) || facts.Stage.Number() != stage {
-		return ""
-	}
-	if cardPRStageNumber(row.pr.Labels) != 0 {
-		return ""
-	}
-	return facts.Stage.Label()
-}
-
-// cardHeldBackDecisionReason is the Decide reason of a PR parked at 085
-// whose label the gate held back: the question the Activity monitor asks
-// (stage_tracker_decision_pr.go), and where the label went.
-func cardHeldBackDecisionReason(facts cardStageFacts, hasFacts bool, held string) string {
-	clause := "the hive parked it"
-	if hasFacts && strings.TrimSpace(facts.Reason) != "" {
-		clause = decisionPlainReason(facts.Reason)
-	}
-	return "A person must decide (" + clause + "). Approve, give direction, or close? The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
 }
 
 // suppressedStageFor is the PR stage label the record holds while the gate
