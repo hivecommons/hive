@@ -183,12 +183,13 @@ func (c *Client) findOverlappingBotPR(ctx context.Context, owner, repo, head, ba
 	for _, pr := range candidates {
 		login := pr.GetUser().GetLogin()
 		// Hive-agent PRs are always candidates (the guard exists so two agents
-		// do not race on one change). Any other bot is only a candidate when
-		// the body names it with Supersedes: that is the deliberate
-		// dependency-bot takeover (#22013), and an unnamed dependency PR must
-		// never refuse the head (projectbluefin/server#637).
+		// do not race on one change). Any other bot joins them only when the
+		// body carries a Supersedes claim at all: a head taking over a
+		// dependency PR (hivecommons/hive#22013) must see its siblings and be
+		// refused when it names the wrong one, while a plain head with no claim
+		// never refuses over a dependency PR (projectbluefin/server#637).
 		if !isHiveBotLogin(hiveBots, login) &&
-			!(strings.HasSuffix(login, "[bot]") && supersedesSameRepoPR(body, owner, repo, pr.GetNumber())) {
+			!(strings.HasSuffix(login, "[bot]") && supersedesRefRe.MatchString(body)) {
 			continue
 		}
 		if reason := c.unmergeableLabelReason(pr); reason != "" {
