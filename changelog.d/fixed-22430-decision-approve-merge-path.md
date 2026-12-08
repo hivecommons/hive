@@ -1,1 +1,0 @@
-- A `/hive decision approve` recorded for a hive PR head the review swarm rejected or asked changes of now moves the PR onto the merge path instead of leaving it parked at 070-fixing: the stage engine, the merge review gate, the review-verdict hold and the fixer planner all honour the recorded approval for that head, and any new head drops the override (#22430).

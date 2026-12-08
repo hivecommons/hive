@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v6.109.1)
+
+### Changed
+
+- docs(hub): link recent talks under the Watch section (#22452)
+
+### Fixed
+
+- A `/hive decision approve` recorded for a hive PR head the review swarm rejected or asked changes of now moves the PR onto the merge path instead of leaving it parked at 070-fixing: the stage engine, the merge review gate, the review-verdict hold and the fixer planner all honour the recorded approval for that head, and any new head drops the override (#22430).
+- The dashboard now raises a banner when a hive has no GitHub webhook configured, or has one that has delivered nothing for 30 minutes and fallen back to polling, with the numbered per-hive setup steps and the API-budget cost inline; and it preflights the GitHub App installation's granted permissions against the ones the enabled features need, raising one banner per missing grant with a link to the App's permission settings ([#22441](https://github.com/hivecommons/hive/issues/22441)). The webhook-create 412 links the same remedy, and the per-hive secret invariant (two hives never share a secret) is pinned by tests.
+
 ## 2026-12-08 (v6.109.0)
 
 ### Added
