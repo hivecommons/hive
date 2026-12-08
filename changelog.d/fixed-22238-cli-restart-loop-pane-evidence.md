@@ -1,1 +1,0 @@
-- The `agent CLI crashed or stuck on consent screen, restarting before kick` warning now logs the agent's backend and the tail of its pane, so the `agent_cli_restart_loop` self-report shows why the CLI keeps crashing (#22238)

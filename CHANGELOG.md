@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-08 (v5.474.0)
+
+### Added
+
+- `review.final_review`: opt-in `final_review` perspective (Settings toggle) that runs only after every other perspective approves a head, is required for merge eligibility, and can pin its own backend/model/effort; review model pins now accept `effort` (#21582)
+
+### Changed
+
+- mobile: enlarge decision popover buttons to 44x44 touch target (#22021)
+- Label-to-priority mapping is now a first-class, configurable setting: governor.labels.priority maps GitHub labels onto the normalized scale (urgent/high/medium/low/none) shared with Jira and Projects, decides tier-0 membership and the ranking inside it, is edited from Settings (Labels tab: table with defaults, restore defaults and validation), shows the resolved priority on the kick line and the dashboard issue pill, and is passed to bd create --priority deterministically for scanner beads and issue epics; the default mapping reproduces today's behaviour exactly, HIVE_ACTIONABLE_PRIORITY_LABELS and governor.labels.priority_order stay honoured when the new key is absent (a conflict logs a boot warning), and an explicit empty list turns the ranking off (#22215).
+- The sentinel's `sensitive_path` rule now reads `package.json` and `.github/workflows/*` changes hunk by hunk: a scripts-only `package.json` edit (no lifecycle hook, no remote fetch) or a workflow edit confined to job logic no longer raises a hold, while dependency, permission, secret, trigger, action, runner and egress changes, and anything ambiguous, still do.
+
+### Fixed
+
+- The Forgejo e2e, smoke, hive e2e and JWT live checks now pull the pinned Forgejo image from `data.forgejo.org`, Forgejo's own registry, instead of `codeberg.org`. The digests are unchanged; codeberg.org's registry returned `503 Service Unavailable` for hours and failed these checks on every open PR before any PR code ran ([#22161](https://github.com/hivecommons/hive/issues/22161)).
+- "Your contribution" now rebuilds its "Issues worked (24h)" and "PRs produced (24h)" counts from the hub run log when hourly buckets were lost, so counts undercounted by earlier hub restarts match the verified completions in /api/contribute/runs right away.
+- Forgejo e2e, smoke, hive e2e and JWT live lanes now pull the pinned Forgejo image with retry and exponential backoff (6 attempts, 5s/10s/20s/... delays) so transient codeberg.org registry 503s do not fail the whole CI run (#22192)
+- The `agent CLI crashed or stuck on consent screen, restarting before kick` warning now logs the agent's backend and the tail of its pane, so the `agent_cli_restart_loop` self-report shows why the CLI keeps crashing (#22238)
+- A sandbox kick whose pod is placed but never starts (a hung container-runtime sandbox, a hung NFS/RWX volume mount) now fails after `job.start_grace_s` (default 300 s) as `job_never_started` instead of burning the whole `activeDeadlineSeconds` and reporting an ordinary timeout, and the failed Job is deleted so the agent's slot is free for the next governor pass. The failure names the pod phase, last waiting reason and node, and self-reports under the new `sandbox_job_never_started` class once per (agent, node, pod-start detail), so a bad node or storage backend becomes a filed issue rather than "timeouts in the deps and reviewer agents" ([#22253](https://github.com/hivecommons/hive/issues/22253)).
+- The fork-PR automation sweep now skips a repository whose open-PR listing fails (for example a GitHub timeout) and keeps going, so one slow repository no longer stops ok-to-test and re-home for every repository after it; the error is still reported (#22228).
+
 ## 2026-12-08 (v5.473.2)
 
 ### Fixed
