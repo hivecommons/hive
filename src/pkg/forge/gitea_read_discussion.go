@@ -11,7 +11,14 @@ import (
 	"time"
 )
 
-// The reviews, comments and job logs half of ReadAPI (hivecommons/hive#20277).
+// The reviews, comments and job logs half of ReadAPI
+// (hivecommons/hive#20277), implemented on the shared Gitea-family adapter
+// base so a gitea and a forgejo repo get the same reads
+// (hivecommons/hive#22079). Gitea and Forgejo serve the same endpoints and
+// shapes here; the one divergence is age, not API: the Actions runs and job
+// log endpoints arrived in Gitea later than in Forgejo, so an older Gitea
+// answers them 404, which the read relay settles as a refusal rather than a
+// retry (isPermanentForgeRefusal).
 
 // Review is one pull request review as an agent reads it.
 type Review struct {
@@ -73,7 +80,7 @@ func gtLogin(u *gtUser) string {
 	return u.Login
 }
 
-func (f *forgejoForge) PullReviews(ctx context.Context, repo string, number, maxCommentReads int) ([]Review, error) {
+func (f *giteaForge) PullReviews(ctx context.Context, repo string, number, maxCommentReads int) ([]Review, error) {
 	base := fmt.Sprintf("%s/pulls/%d/reviews", f.repoPath(repo), number)
 	var reviews []Review
 	err := f.paginate(ctx, base, nil, func(body []byte) (int, error) {
@@ -149,7 +156,7 @@ func (f *forgejoForge) PullReviews(ctx context.Context, repo string, number, max
 	return reviews, nil
 }
 
-func (f *forgejoForge) IssueComments(ctx context.Context, repo string, number int) ([]IssueComment, error) {
+func (f *giteaForge) IssueComments(ctx context.Context, repo string, number int) ([]IssueComment, error) {
 	var comments []IssueComment
 	err := f.paginate(ctx, fmt.Sprintf("%s/issues/%d/comments", f.repoPath(repo), number), nil, func(body []byte) (int, error) {
 		var page []struct {
@@ -174,7 +181,7 @@ func (f *forgejoForge) IssueComments(ctx context.Context, repo string, number in
 	return comments, nil
 }
 
-func (f *forgejoForge) RunJobs(ctx context.Context, repo string, runID int64) ([]ActionJob, error) {
+func (f *giteaForge) RunJobs(ctx context.Context, repo string, runID int64) ([]ActionJob, error) {
 	var jobs []ActionJob
 	err := f.paginate(ctx, fmt.Sprintf("%s/actions/runs/%d/jobs", f.repoPath(repo), runID), nil, func(body []byte) (int, error) {
 		var page struct {
@@ -202,7 +209,7 @@ func (f *forgejoForge) RunJobs(ctx context.Context, repo string, runID int64) ([
 	return jobs, nil
 }
 
-func (f *forgejoForge) JobLog(ctx context.Context, repo string, jobID int64, limit int) (string, bool, error) {
+func (f *giteaForge) JobLog(ctx context.Context, repo string, jobID int64, limit int) (string, bool, error) {
 	if limit <= 0 {
 		return "", false, fmt.Errorf("%s: job log: limit must be > 0", f.label)
 	}
@@ -220,7 +227,7 @@ const tailChunk = 32 << 10
 // getTail issues a GET and keeps only the last limit bytes of the body, so a
 // log of any size is read in bounded memory. A cut tail starts after its
 // first newline, so it begins on a whole line.
-func (f *forgejoForge) getTail(ctx context.Context, endpoint string, limit int) (string, bool, error) {
+func (f *giteaForge) getTail(ctx context.Context, endpoint string, limit int) (string, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.baseURL+giteaAPIPath+endpoint, nil)
 	if err != nil {
 		return "", false, fmt.Errorf("building request: %w", err)
