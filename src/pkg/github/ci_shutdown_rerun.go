@@ -37,8 +37,16 @@ import (
 // Nor does it re-run while the repository's runner queue is saturated
 // (the CI pressure level published each eval cycle, #22649): a re-run
 // there only lengthens the queue that cancelled the run, so the head is
-// skipped as "queue-saturated" without spending its budget, and a later
-// pass re-runs it once the queue drains.
+// skipped as "queue-saturated" without spending its budget, the caller
+// holds the contributor nudge, and a later pass re-runs it once the queue
+// drains.
+
+// CIShutdownRerunSkippedQueueSaturated is the Skipped reason for a head
+// whose re-run is deferred because the repository's runner queue is
+// saturated. Unlike the other skips it is not a hand-off to the
+// contributor: the caller holds the nudge, since the head is re-run on a
+// later pass once the queue drains.
+const CIShutdownRerunSkippedQueueSaturated = "queue-saturated"
 
 // ciShutdownRerunMaxPerHead bounds how many API re-runs one head gets.
 // Two covers the single retry that distinguishes a dead runner from a
@@ -153,7 +161,7 @@ func (c *Client) RerunShutDownCIHead(ctx context.Context, repo string, number in
 	// keeps waiting; the budget is untouched, so the head is re-run on a
 	// later pass once the queue drains.
 	if CIPressureSaturatedFor(repo) {
-		return CIShutdownRerunOutcome{Skipped: "queue-saturated"}, nil
+		return CIShutdownRerunOutcome{Skipped: CIShutdownRerunSkippedQueueSaturated}, nil
 	}
 	out := CIShutdownRerunOutcome{}
 	for _, run := range runs {

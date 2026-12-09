@@ -1,1 +1,1 @@
-- The runner-shutdown CI re-run no longer re-runs a head's cancelled runs while the repository's runner queue is saturated; it skips as `queue-saturated` without spending the head's re-run budget and re-runs once the queue drains (#22708).
+- The runner-shutdown CI re-run no longer re-runs a head's cancelled runs while the repository's runner queue is saturated; it skips as `queue-saturated` without spending the head's re-run budget, holds the contributor nudge, and re-runs once the queue drains (#22708).
