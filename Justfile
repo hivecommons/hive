@@ -2721,6 +2721,12 @@ contribute-hive backend="" mode="docker": check-version
             exec "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}"
         fi
         CONTAINER_EXIT=$("$RUNTIME" inspect -f '{{ "{{" }}.State.ExitCode{{ "}}" }}' "${CONTAINER_NAME}" 2>/dev/null || echo "unknown")
+        CONTAINER_LOGS="$("$RUNTIME" logs "${CONTAINER_NAME}" 2>&1 || echo "(no logs captured)")"
+        # #22606: this is the launcher's own failure output for a startup that
+        # never reached the relay (the "CLI not found" case below included), so
+        # it goes through _console_launcher too — otherwise an opted-in hive's
+        # spool is silent on exactly the runs most worth diagnosing.
+        {
         echo ""
         echo "ERROR: the contributor container exited during startup."
         echo "  Container: ${CONTAINER_NAME}"
@@ -2729,7 +2735,6 @@ contribute-hive backend="" mode="docker": check-version
         report_container_termination "$CONTAINER_EXIT"
         echo ""
         echo "── Container logs ──"
-        CONTAINER_LOGS="$("$RUNTIME" logs "${CONTAINER_NAME}" 2>&1 || echo "(no logs captured)")"
         echo "${CONTAINER_LOGS}"
         echo "────────────────────"
         echo ""
@@ -2768,9 +2773,10 @@ contribute-hive backend="" mode="docker": check-version
         fi
         echo ""
         echo "Re-run with HIVE_KEEP_CONTAINER=true to keep the container for inspection."
+        } | _console_launcher
         if [[ "${HIVE_KEEP_CONTAINER:-}" == "true" ]]; then
           trap - EXIT
-          echo "Container kept: ${RUNTIME} logs ${CONTAINER_NAME}"
+          echo "Container kept: ${RUNTIME} logs ${CONTAINER_NAME}" | _console_launcher
         fi
         exit 1
       fi
@@ -2910,9 +2916,13 @@ contribute-hive backend="" mode="docker": check-version
       fi
       FINAL_EXIT=$("$RUNTIME" inspect -f '{{ "{{" }}.State.ExitCode{{ "}}" }}' "${CONTAINER_NAME}" 2>/dev/null || echo "unknown")
       if [[ "$FINAL_EXIT" != "0" && "$FINAL_EXIT" != "unknown" ]]; then
+        # #22606: launcher failure output, piped through _console_launcher like
+        # the startup-failure report above.
+        {
         echo ""
         echo "Container ${CONTAINER_NAME} exited with code ${FINAL_EXIT}."
         report_container_termination "$FINAL_EXIT"
+        } | _console_launcher
       fi
     fi
 
