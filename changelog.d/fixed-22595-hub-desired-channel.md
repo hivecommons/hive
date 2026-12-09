@@ -1,1 +1,0 @@
-- The release panel shows a hub-managed hive's desired channel instead of "Channel unknown" when its image tag is a moving branch tag (e.g. `v6-latest`), and keeps the channel selector enabled ([#22595](https://github.com/hivecommons/hive/issues/22595)).
