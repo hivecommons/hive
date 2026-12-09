@@ -1,0 +1,1 @@
+- Sandbox Job kicks: the agent CLI's output now streams while it runs (claude as stream-json) and is teed to the container log and to a capped `.hive/agent-<kick>.log` in the workspace, so a kick killed at its deadline still shows what it was doing ([#22527](https://github.com/hivecommons/hive/issues/22527), part of [#22520](https://github.com/hivecommons/hive/issues/22520)).

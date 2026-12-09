@@ -92,6 +92,11 @@ func buildSandboxRun(runtime, agentName, repo string, timeoutS int, started, end
 // first and stderr only when stdout had nothing to say.
 func sandboxTranscriptTail(stdout, stderr string) string {
 	src := stdout
+	if text, ok := claudeStreamResultText(stdout); ok {
+		// A Job kick's stdout is claude stream-json (#22527): its final
+		// answer is the result record's text, not the last NDJSON lines.
+		src = text
+	}
 	if strings.TrimSpace(src) == "" {
 		src = stderr
 	}
