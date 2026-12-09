@@ -261,7 +261,10 @@ func TestAgentCadencesOpContinuousRefusesStalePreview(t *testing.T) {
 	p := newCadenceWBProvider()
 	h := cadenceWBHandler(p)
 	_, id := capPreview(t, h, WriteOpAgentCadences, map[string]any{"agent": "scanner", "modes": map[string]any{"surge": "continuous"}})
-	p.agents["scanner"]["cadences"].(map[string]any)["surge"] = "continuous"
+	// Somebody edits surge on the dashboard in between. Setting it to
+	// continuous itself would make the change a no-op, which the recheck
+	// refuses as "changes nothing" rather than as stale.
+	p.agents["scanner"]["cadences"].(map[string]any)["surge"] = 7200
 	if _, err := h.ConfirmWrite(context.Background(), map[string]any{"confirmation_id": id}); !errors.Is(err, ErrConfirmationStale) {
 		t.Fatalf("stale confirm err = %v, want ErrConfirmationStale", err)
 	}
