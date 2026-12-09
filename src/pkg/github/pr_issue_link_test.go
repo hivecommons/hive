@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -664,6 +665,68 @@ func TestRewriteRefsIssueLinkToClosingWithoutTrailerAppendsMarker(t *testing.T) 
 			got, ok := rewriteRefsIssueLinkToClosing(tc.body, "hivecommons/hive", 7)
 			if !ok || got != tc.want {
 				t.Fatalf("rewrite = %v %q, want %q", ok, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLinkClosingIssuesForPRSkipsCodeExamples covers hivecommons/hive#22664:
+// the CreatePR hook must look up only the real closing target, never a number
+// a PR body shows inside a code span or fenced example.
+func TestLinkClosingIssuesForPRSkipsCodeExamples(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want []int
+	}{
+		{"example beside a real trailer", "`Fixes #12`, `hivecommons/hive#12` and `Fixes the bug in #12` are unchanged.\n\nCloses #22654", []int{22654}},
+		{"example only", "Usage:\n\n```\nFixes #12\n```\n`closes #13`", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				mu      sync.Mutex
+				queried []int
+			)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				var req struct {
+					Query     string         `json:"query"`
+					Variables map[string]any `json:"variables"`
+				}
+				_ = json.Unmarshal(raw, &req)
+				w.Header().Set("Content-Type", "application/json")
+				if strings.Contains(req.Query, "addCloseIssueReferences") {
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+						"addCloseIssueReferences": map[string]any{"issue": map[string]any{"number": 22654}},
+					}})
+					return
+				}
+				n, _ := req.Variables["issue"].(float64)
+				mu.Lock()
+				queried = append(queried, int(n))
+				mu.Unlock()
+				if int(n) != 22654 {
+					t.Errorf("looked up issue #%d, which only appears in a code example", int(n))
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+					"repository": map[string]any{
+						"defaultBranchRef": map[string]any{"name": "main"},
+						"pullRequest": map[string]any{
+							"id": "PR_1", "state": "OPEN", "baseRefName": "v6",
+							"closingIssuesReferences": map[string]any{"nodes": []any{}},
+						},
+						"issue": map[string]any{"id": "I_1", "state": "OPEN"},
+					},
+				}})
+			}))
+			t.Cleanup(srv.Close)
+			c := NewClientForTest(srv.URL, "hivecommons", []string{"hive"}, testLogger())
+			c.linkClosingIssuesForPR(context.Background(), "hivecommons", "hive", 22662, tt.body)
+			mu.Lock()
+			defer mu.Unlock()
+			if len(queried) != len(tt.want) || (len(tt.want) == 1 && queried[0] != tt.want[0]) {
+				t.Fatalf("looked up issues %v, want %v", queried, tt.want)
 			}
 		})
 	}
