@@ -1,0 +1,1 @@
+- Push coalescing: the push relay now parks a branch push while the PR's workflow run is queued or running and releases it when the run completes, unless the push answers a failed check or a changes-requested review; a parked request is released after two hours and a failed lookup never blocks a push (#22652).

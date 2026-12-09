@@ -459,6 +459,11 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		return
 	}
 
+	// Park, do not fail, while the PR's own workflow run is in flight (#22652).
+	if c.parkPushBranchRequest(ctx, path, req, owner, repoName, branch, nowFn) {
+		return
+	}
+
 	remote := pushBranchRemoteURL(owner, repoName)
 	// Commands that read the agent's checkout run without the auth header:
 	// only the push, from a hive-owned GIT_DIR, carries it (#19959).
