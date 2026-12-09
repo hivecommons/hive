@@ -1,0 +1,1 @@
+- chore: record the pre-squash v5 lineage as an ancestry merge on v6 (tree unchanged) (#22435)
