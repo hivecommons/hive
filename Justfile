@@ -1033,6 +1033,17 @@ contribute-hive backend="" mode="docker": check-version
     source "{{config_dir}}/gh-auth.env"
     source "{{config_dir}}/contributor.env"
     set +a
+    # Launcher diagnostics (#22606): with HIVE_CONSOLE_DIAGNOSTICS opting a hive
+    # in, the launch summary also goes, sanitized, to a contributor-private
+    # spool. The terminal text is unchanged; without the opt-in (or without
+    # node on the host) this is a plain pass-through.
+    _console_launcher() {
+      if [[ -n "${HIVE_CONSOLE_DIAGNOSTICS:-}" ]] && command -v node >/dev/null 2>&1; then
+        node "{{justfile_directory()}}/bin/lib/contributor-console.js" launcher "{{config_dir}}/contributor-console-launcher.jsonl" || true
+      else
+        cat
+      fi
+    }
     # Retired hosted-hive apex: a contributor.env written before the
     # *.hive.kubestellar.io -> *.hive.hivecommons.dev move names a host the
     # certificate no longer covers. Relocate in-memory (label intact) so the
@@ -1718,23 +1729,25 @@ contribute-hive backend="" mode="docker": check-version
       export HIVE_RELAY_LOG_FILE="{{config_dir}}/contributor-relay.log"
       node "$RELAY" &
       RELAY_PID=$!
-      echo ""
-      echo "✓ Contributor running in local mode."
-      if [[ "${CONTRIBUTOR_MODE:-}" == "headless" ]]; then
-        echo "  CLI:    $CMD (headless: no tmux session)"
-      else
-        echo "  CLI:    $CMD (tmux session: $TMUX_SESSION)"
-      fi
-      echo "  Relay:  PID $RELAY_PID"
-      echo "  Watch it: just contribute-watch"
-      if [[ -n "$QUOTA_PUBLISHER_PID" ]]; then
-        echo "  Quota:  publisher PID $QUOTA_PUBLISHER_PID (HIVE_CONTRIBUTOR_QUOTA_PUBLISH=0 to opt out)"
-      fi
-      if [[ "${CONTRIBUTOR_MODE:-}" != "headless" ]]; then
-        echo "  Attach: tmux attach -t $TMUX_SESSION"
-      fi
-      echo ""
-      echo "Relay logs:"
+      {
+        echo ""
+        echo "✓ Contributor running in local mode."
+        if [[ "${CONTRIBUTOR_MODE:-}" == "headless" ]]; then
+          echo "  CLI:    $CMD (headless: no tmux session)"
+        else
+          echo "  CLI:    $CMD (tmux session: $TMUX_SESSION)"
+        fi
+        echo "  Relay:  PID $RELAY_PID"
+        echo "  Watch it: just contribute-watch"
+        if [[ -n "$QUOTA_PUBLISHER_PID" ]]; then
+          echo "  Quota:  publisher PID $QUOTA_PUBLISHER_PID (HIVE_CONTRIBUTOR_QUOTA_PUBLISH=0 to opt out)"
+        fi
+        if [[ "${CONTRIBUTOR_MODE:-}" != "headless" ]]; then
+          echo "  Attach: tmux attach -t $TMUX_SESSION"
+        fi
+        echo ""
+        echo "Relay logs:"
+      } | _console_launcher
       wait "$RELAY_PID"
     else
       # ── Container mode: stop existing, start fresh ──
@@ -2663,25 +2676,27 @@ contribute-hive backend="" mode="docker": check-version
       # ^ HIVE_CONTRIBUTOR_QUOTA_GUARD is forwarded for the same reason: the
       #   guard banner tells the operator to set it at launch to opt out.
 
-      echo "Container: ${CONTAINER_NAME}"
-      echo "Limits:    ${CONTAINER_MEMORY} memory, ${CONTAINER_CPUS} CPUs"
-      if [[ "$KRUN_MODE" == "true" ]]; then
-        if [[ -n "$KRUN_RAM_MIB" ]]; then
-          KRUN_MEM_DESC="${KRUN_RAM_MIB} MiB guest of a ${CONTAINER_MEMORY} container limit"
-        else
-          KRUN_MEM_DESC="krun's 1 GiB default (no container memory limit)"
+      {
+        echo "Container: ${CONTAINER_NAME}"
+        echo "Limits:    ${CONTAINER_MEMORY} memory, ${CONTAINER_CPUS} CPUs"
+        if [[ "$KRUN_MODE" == "true" ]]; then
+          if [[ -n "$KRUN_RAM_MIB" ]]; then
+            KRUN_MEM_DESC="${KRUN_RAM_MIB} MiB guest of a ${CONTAINER_MEMORY} container limit"
+          else
+            KRUN_MEM_DESC="krun's 1 GiB default (no container memory limit)"
+          fi
+          if [[ -n "$KRUN_CPUS" ]]; then
+            KRUN_CPU_DESC="${KRUN_CPUS} vCPUs"
+          else
+            KRUN_CPU_DESC="vCPUs follow the host's CPU count (at most 16)"
+          fi
+          echo "Isolation: microVM (krun), guest kernel ${KRUN_GUEST_KERNEL}, ${KRUN_MEM_DESC}, ${KRUN_CPU_DESC}"
+          if [[ -n "$KRUN_NESTED" ]]; then
+            echo "WARNING:   this host is itself a virtual machine (${KRUN_NESTED}); nested krun is untested and may be unstable."
+          fi
         fi
-        if [[ -n "$KRUN_CPUS" ]]; then
-          KRUN_CPU_DESC="${KRUN_CPUS} vCPUs"
-        else
-          KRUN_CPU_DESC="vCPUs follow the host's CPU count (at most 16)"
-        fi
-        echo "Isolation: microVM (krun), guest kernel ${KRUN_GUEST_KERNEL}, ${KRUN_MEM_DESC}, ${KRUN_CPU_DESC}"
-        if [[ -n "$KRUN_NESTED" ]]; then
-          echo "WARNING:   this host is itself a virtual machine (${KRUN_NESTED}); nested krun is untested and may be unstable."
-        fi
-      fi
-      echo "Waiting for CLI session to start..."
+        echo "Waiting for CLI session to start..."
+      } | _console_launcher
       # Grace period for the container entrypoint to bring up the tmux
       # session before we try to attach to it.
       readonly STARTUP_GRACE_SECONDS=3
