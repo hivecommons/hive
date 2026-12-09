@@ -45,7 +45,7 @@ Shapes are selected by an optional leading positional keyword (`comment`,
 keyword is `issue`):
 
 ```sh
-hive-open-issue --repo <owner/repo> --title "<t>" [--body "<b>"|--body-file f] [--label a,b] [--parent <n|owner/repo#n>] [--blocked-by <n[,n]>] [--needs-decision] [--no-consolidate <reason>] [--step-kind release --release-tag <tag> --release-target <sha>] [--claim]
+hive-open-issue --repo <owner/repo> --title "<t>" [--body "<b>"|--body-file f] [--label a,b] [--parent <n|owner/repo#n>] [--blocked-by <n[,n]>] [--needs-decision] [--no-consolidate <reason>] [--bundle-directive <consolidate|separate|parallel>] [--step-kind release --release-tag <tag> --release-target <sha>] [--claim]
 hive-open-issue comment --repo <owner/repo> <number|url> --body "<b>" [--needs-decision|--withdraw-decision] [--blocked-by <n[,n]>] [--blocked-on-pr <n|owner/repo#n>] [--not-agent-work <verdict>]
 hive-open-issue claim   --repo <owner/repo> <number|url>
 hive-open-issue label   --repo <owner/repo> <number|url> [--label a,b] [--remove-label c]
@@ -72,6 +72,7 @@ hive-open-issue edit-pr --repo <owner/repo> <number|url> [--title "<t>"] [--body
 | `--withdraw-decision` | — | comment | take back a decision park you placed yourself; see [Withdrawing your own park](#withdrawing-your-own-park). Cannot be combined with `--needs-decision` |
 | `--claim` | — | issue | file the new issue **and** claim it for this agent in the same request (see [Filing your own next step](#filing-your-own-next-step)). The request carries `"claim": true`; the result reports `claimed`, or `claim_error` when the claim did not land |
 | `--no-consolidate` | — | issue | requires a non-empty reason; the watcher skips open-issue consolidation (same-subject, file-set and component folds) and files a new issue, echoing the reason as `consolidation_skipped_reason` in the result and logging it. Use it for unrelated work that only shares a file or component with an open issue ([#14360](https://github.com/hivecommons/hive/issues/14360)). The request carries `"no_consolidate_reason"`. A request that declares `--parent` or `--blocked-by` needs no reason: it is a distinct DAG node and never takes the file-set, component or canonical-subject folds, and a genuine create reports `consolidation_skipped_reason` as `parent` or `blocked_by` ([#16065](https://github.com/hivecommons/hive/issues/16065)) |
+| `--bundle-directive` | — | issue | requires `--parent`; rules how the family being decomposed groups at dispatch time ([#22364](https://github.com/hivecommons/hive/issues/22364)). The watcher stamps the directive on the ROOT when it files this child, so the family is one work package (one claim on the root, one PR carrying a Fixes keyword per child) from the moment the children exist - that is also the default with no flag. Pass `separate` (or `parallel`, its synonym for deliberately parallel concerns) to stamp the separate marker instead, so every child stays its own PR. A root that already carries a directive is left alone unless the instruction is explicit; the last marker wins, so a maintainer can always re-rule (see [A decomposition stamps the root's bundle directive](#a-decomposition-stamps-the-roots-bundle-directive)) |
 | `--blocked-on-pr` | — | comment | park the issue on open PR `<n>` in the same repo, or on `owner/repo#n` in another repository (the request then also carries `"blocked_on_pr_repo"`): the watcher prefixes the note with `<!-- hive:blocked-on pr=owner/repo#n -->`, strips `@`-mentions from it, adds the `blocked` label and removes `help wanted` (see [Blocked on an unmerged PR](#blocked-on-an-unmerged-pr)) |
 | `--not-agent-work` | — | comment | record a triage verdict that the issue is not agent work (`not-a-defect`, `needs-human` or `needs-environment`, hivecommons/hive#18675): the watcher posts the note once with `<!-- hive:not-agent-work verdict=<v> -->` and adds `needs-human`, so the issue leaves the Actionable lane and the scanner's work list; the same verdict with no human comment since is dropped (`already_existed`), and a person's later comment re-queues the issue |
 | `--number` | — | comment, claim, close, label, request-review, edit-pr | the issue/PR number; a bare positional number or a `.../issues/N` or `.../pull/N` URL is also accepted |
@@ -211,6 +212,37 @@ the child through. The refusal is audited as
 `agent_issue_repeat_breakdown_refused`
 ([#21062](https://github.com/hivecommons/hive/issues/21062)). In the kick's
 issue list such a parent carries an `already broken down` line.
+
+## A decomposition stamps the root's bundle directive
+
+Filing a `--parent` child is a decomposition, and a decomposed family is
+dispatch work that belongs together: the moment the watcher files a child it
+also stamps the consolidator's grouping instruction on the ROOT issue's body
+as the typed marker `<!-- hive:bundle consolidate -->`
+([#22364](https://github.com/hivecommons/hive/issues/22364)). The
+dispatch-time bundler reads exactly that marker, so the whole family bundles
+into ONE work package - one claim on the root, one PR carrying a Fixes
+keyword per child, sequenced by dependency - from the moment the children
+exist, with no waiting on a maintainer ruling and regardless of whether the
+children's files overlap. Roots decomposed before this stamp carry no marker
+and keep the default overlap rule; non-decomposed issues are untouched.
+
+The stamp is best-effort exactly like the sub-issue link (it never fails the
+child's create; the result reports `root_bundle_directive` on success and
+`root_bundle_directive_error` on failure) and idempotent: the first child of
+a breakdown stamps the root, the rest find it present. A root that already
+carries a directive - the stamp from an earlier child, a maintainer's typed
+marker, or the plain-language "Dispatch directive" form - is left alone.
+
+When the children are deliberately parallel concerns (the author asked for
+independent pieces), pass `--bundle-directive separate` (or its synonym
+`parallel`) on the child filings: the watcher stamps
+`<!-- hive:bundle separate -->` instead, and every child stays its own PR
+even where files overlap. That is the only decision the decomposing agent
+makes; with no flag the default is consolidate. An explicit instruction also
+flips the root's earlier stamp, because the typed markers' precedence is
+last-wins - the same way a maintainer re-rules a family by appending a new
+marker.
 
 `--blocked-by <n[,n]>` records that the new issue must wait for issue(s) `n`
 in the same repo, as GitHub "blocked by" dependencies

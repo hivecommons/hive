@@ -311,6 +311,58 @@ func TestBundleWorkPackages_ProseDirectiveOnRootIsHonored(t *testing.T) {
 	}
 }
 
+// The decompose-time stamp (#22364): the issue relay appends the marker the
+// directive parser reads to the root's body when it files the children, so a
+// root body shaped exactly like the relay's output - plain tracker prose
+// plus github.BundleDirectiveMarker - bundles the whole family, children
+// editing disjoint files included.
+func TestBundleWorkPackages_DecomposeTimeStampBundlesFamily(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	root := github.Issue{Repo: "test-org/console", Number: 100, Title: "effective models family", AgeMinutes: 30,
+		Body: "Tracker for the effective-models work.\n\n" + github.BundleDirectiveMarker(github.BundleDirectiveConsolidate)}
+	issues := append([]github.Issue{root},
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(103, 15, "widget fix in src/pkg/other/widget.go"),
+	)
+	for i := range issues {
+		if i == 0 {
+			continue
+		}
+		issues[i].Repo = "test-org/console"
+		issues[i].Body = strings.TrimRight(issues[i].Body, "\n") + "\n\n<!-- hive:parent 100 -->"
+	}
+
+	_, bundles := s.bundleWorkPackages(issues)
+	if len(bundles) != 1 || len(bundles[0].Children) != 2 {
+		t.Fatalf("bundles = %+v, want one package carrying both children though their files are disjoint", bundles)
+	}
+	if bundles[0].Directive != github.BundleDirectiveConsolidate {
+		t.Fatalf("bundle directive = %q, want consolidate read off the stamped marker", bundles[0].Directive)
+	}
+}
+
+// A root decomposed before the stamp existed carries no marker: the default
+// overlap rule still decides for it, same-file children bundling and
+// disjoint-file children staying separate.
+func TestBundleWorkPackages_PreStampRootFallsBackToOverlapRule(t *testing.T) {
+	s := newSchedulerWithIoscan(false)
+	sameFile := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
+	)
+	if _, bundles := s.bundleWorkPackages(sameFile); len(bundles) != 1 {
+		t.Fatalf("same-file children of an unmarked root: bundles = %d, want 1 by the overlap rule", len(bundles))
+	}
+	disjoint := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(103, 15, "widget fix in src/pkg/other/widget.go"),
+	)
+	singles, bundles := s.bundleWorkPackages(disjoint)
+	if len(bundles) != 0 || len(singles) != 3 {
+		t.Fatalf("disjoint-file children of an unmarked root: bundles = %d, singles = %d; want 0 and 3 by the overlap rule", len(bundles), len(singles))
+	}
+}
+
 func TestBundleWorkPackages_SplitFamilyYieldsOnePackagePerFileGroup(t *testing.T) {
 	s := newSchedulerWithIoscan(false)
 	issues := bundleFamily(t, "",
