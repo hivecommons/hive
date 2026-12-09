@@ -263,6 +263,15 @@ type FleetWorkItem struct {
 	// surfaced read-only in the ops Task panel so the instruction is legible
 	// before/as it runs. It NEVER contains the github_token. Empty if unknown.
 	PromptPreview string `json:"prompt_preview,omitempty"`
+	// WorkKind is "new" or "rework" (FleetWorkKind*), mirrored from the
+	// contributor's in-flight list so the "Reworking PRs" filter can select
+	// active repairs (hivecommons/hive#22587). Empty when unknown.
+	WorkKind string `json:"work_kind,omitempty"`
+	// Mode is the fix-pr dispatch mode (spawn / preempt / boundary) for a
+	// repair running beside or instead of the primary task; empty otherwise.
+	Mode string `json:"mode,omitempty"`
+	// URL links the row to its issue or PR when the task carried one.
+	URL string `json:"url,omitempty"`
 }
 
 // FleetSnapshot is the read-only payload the Management & Operations tab hydrates
@@ -285,6 +294,9 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		Clankers: make([]FleetClanker, 0, len(h.connections)),
 		Work:     make([]FleetWorkItem, 0),
 	}
+	// One Fleet work row per contributor and target, however many sockets or
+	// in-flight entries name it (hivecommons/hive#22588).
+	seenWork := map[string]bool{}
 	// Fix-pr task IDs held per contributor across all their live sockets,
 	// gathered before any row lock is taken so no two connections are ever
 	// locked at once (fleetReworkFor names a dispatch nobody holds).
@@ -411,7 +423,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		fc.CurrentTask = task
 		fc.PromptPreview = promptPreview
 		if task != nil {
-			snap.Work = append(snap.Work, FleetWorkItem{
+			item := FleetWorkItem{
 				TaskID:         task.TaskID,
 				Kind:           task.Kind,
 				Repo:           task.Repo,
@@ -423,6 +435,52 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 				Status:         "in-progress",
 				Labels:         taskLabels,
 				PromptPreview:  promptPreview,
+				URL:            task.URL,
+			}
+			for _, in := range fc.FleetRework.InFlight {
+				if in.TaskID == task.TaskID && in.Mode == "" {
+					item.WorkKind = in.Kind
+					break
+				}
+			}
+			// Listed once even when another of this contributor's sockets
+			// reports the same target.
+			if key := fleetWorkKey(fc.ContributorID+"/"+fc.GitHubUsername, item.Repo, item.Number, item.TaskID); !seenWork[key] {
+				seenWork[key] = true
+				snap.Work = append(snap.Work, item)
+			}
+		}
+		// hivecommons/hive#22588: a spawned (or preempting) fix-pr repair is
+		// dispatched work the relay is running, yet only the primary task used
+		// to become a Fleet work row, so a relay repairing a PR with no primary
+		// task showed an empty card. Every dispatched repair on the in-flight
+		// list gets its own row, once. Queued but undispatched repairs are not
+		// on InFlight (they are PendingReworkPRs) and so never count.
+		for _, in := range fc.FleetRework.InFlight {
+			if task != nil && in.TaskID == task.TaskID && in.Mode == "" {
+				continue
+			}
+			if task != nil && in.Repo == task.Repo && in.Number == task.Number {
+				continue
+			}
+			key := fleetWorkKey(fc.ContributorID+"/"+fc.GitHubUsername, in.Repo, in.Number, in.TaskID)
+			if seenWork[key] {
+				continue
+			}
+			seenWork[key] = true
+			snap.Work = append(snap.Work, FleetWorkItem{
+				TaskID:         in.TaskID,
+				Kind:           in.TaskKind,
+				Repo:           in.Repo,
+				Number:         in.Number,
+				Title:          in.Title,
+				ContributorID:  fc.ContributorID,
+				GitHubUsername: fc.GitHubUsername,
+				CLIBackend:     fc.CLIBackend,
+				Status:         "in-progress",
+				WorkKind:       in.Kind,
+				Mode:           in.Mode,
+				URL:            in.URL,
 			})
 		}
 		snap.Clankers = append(snap.Clankers, fc)
@@ -441,6 +499,15 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		return snap.Work[i].Number < snap.Work[j].Number
 	})
 	return snap
+}
+
+// fleetWorkKey identifies one Fleet work row: the contributor plus the
+// target PR or issue, or the task ID when the task names no target.
+func fleetWorkKey(who, repo string, number int, taskID string) string {
+	if repo == "" || number == 0 {
+		return strings.ToLower(who) + "|task:" + taskID
+	}
+	return strings.ToLower(who) + "|" + strings.ToLower(repo) + "#" + fmt.Sprint(number)
 }
 
 // CooldownCounts returns two read-only tallies the Operations/Management tabs
