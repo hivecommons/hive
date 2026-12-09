@@ -3,6 +3,9 @@ package github
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -136,4 +139,55 @@ func TestMergeRequestPolicyGateAllowsAndNilGateKeepsBehaviour(t *testing.T) {
 		var c *Client
 		c.SetMergeRequestPolicyGate(func(context.Context, string, int, string) (string, error) { return "", nil })
 	})
+}
+
+// A BEHIND PR on a queue-gated base is not synced by the relay's
+// --update-branch when queue_aware_base_sync is enforce (#22648).
+func TestMergeRequestUpdateBranchSkippedOnQueueGatedBase(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, state string
+		gated             bool
+		wantUpdates       int
+	}{
+		{"enforce, gated, behind", QueueAwareBaseSyncEnforce, "behind", true, 0},
+		{"shadow still syncs", QueueAwareBaseSyncShadow, "behind", true, 1},
+		{"ungated base still syncs", QueueAwareBaseSyncEnforce, "behind", false, 1},
+		{"dirty PR still syncs", QueueAwareBaseSyncEnforce, "dirty", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			updates, merges := 0, 0
+			green := greenFixture()
+			green.mergeableState = tc.state
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if green.serveCI(w, r) {
+					return
+				}
+				switch {
+				case r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/update-branch"):
+					updates++
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = io.WriteString(w, `{"message":"Updating pull request branch."}`)
+				case r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/merge"):
+					merges++
+					_, _ = io.WriteString(w, `{"sha":"deadbeef","merged":true}`)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			c := testMergeClient(t, srv.URL)
+			p, _, _ := fakeQueueGateProbe(tc.mode, tc.gated)
+			c.queueGateOnce.Do(func() { c.queueGate = p })
+			dir := t.TempDir()
+			mergeRequestDirForTest = dir
+			t.Cleanup(func() { mergeRequestDirForTest = "" })
+			if _, err := WriteMergeRequest(dir, MergeRequest{Repo: "o/r", Number: 42, Agent: "scanner", ExpectSHA: "abc", UpdateBranch: true}); err != nil {
+				t.Fatal(err)
+			}
+			c.ProcessMergeRequestsOnce(context.Background())
+			if updates != tc.wantUpdates {
+				t.Fatalf("update-branch calls = %d, want %d", updates, tc.wantUpdates)
+			}
+		})
+	}
 }

@@ -636,6 +636,15 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 		if DependencyBotBranch(headRef, author) {
 			c.logger.Info("merge-request watcher: update-branch skipped; the branch belongs to a dependency bot (continuing to merge attempt)",
 				slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("head_ref", headRef), slog.String("author", author))
+		} else if d := c.ShouldSkipBaseSync(ctx, BaseSyncCandidate{
+			Repo: req.Repo, Base: destination.GetBase().GetRef(), Number: req.Number,
+			MergeState: destination.GetMergeableState(),
+		}); d.Skip {
+			// Queue-gated base (auto_merge.queue_aware_base_sync=enforce): the
+			// merge queue re-tests on the current base, so a BEHIND-but-clean
+			// PR needs no base sync (and the push would only restart its CI).
+			c.logger.Info("merge-request watcher: update-branch skipped; "+d.Reason,
+				slog.String("repo", req.Repo), slog.Int("number", req.Number))
 		} else if err := c.UpdateBranch(ctx, req.Repo, req.Number); err != nil {
 			c.logger.Info("merge-request watcher: update-branch failed (continuing to merge attempt)",
 				slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", err.Error()))

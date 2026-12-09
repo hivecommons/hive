@@ -401,3 +401,13 @@ func (c *Client) readQueueGate(ctx context.Context, repo, base string) (QueueGat
 	g.RunnerMinutes = minutes
 	return g, nil
 }
+
+// QueueAwareBaseSyncEnforced reports whether auto_merge.queue_aware_base_sync
+// is enforce, the only mode in which writers refuse a base sync.
+func (c *Client) QueueAwareBaseSyncEnforced() bool {
+	if c == nil {
+		return false
+	}
+	mode, _, _, _, _ := c.queueGateProbe().settings()
+	return mode == QueueAwareBaseSyncEnforce
+}

@@ -1,0 +1,170 @@
+package dashboard
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+)
+
+// #22642: head-kind classification of a workflow run.
+func TestClassifyCIHeadKind(t *testing.T) {
+	tests := []struct {
+		name string
+		run  ciCostRun
+		want string
+	}{
+		{"plain change", ciCostRun{Event: "pull_request", Base: "main", Message: "fix: thing", Attempt: 1}, ciHeadKindChange},
+		{"update branch merge of base", ciCostRun{Event: "pull_request", Base: "main", Message: "Merge branch 'main' into feat", Attempt: 1}, ciHeadKindBaseSync},
+		{"remote-tracking merge of base", ciCostRun{Event: "push", Base: "v6", Message: "Merge remote-tracking branch 'origin/v6' into x\n\nbody", Attempt: 1}, ciHeadKindBaseSync},
+		{"hive merge-forward", ciCostRun{Event: "pull_request", Base: "main", Message: "Merge main into scanner/fix-1", Attempt: 1}, ciHeadKindBaseSync},
+		{"merge of another branch is a change", ciCostRun{Event: "pull_request", Base: "main", Message: "Merge branch 'feature-b' into feat", Attempt: 1}, ciHeadKindChange},
+		{"empty tree change", ciCostRun{Event: "pull_request", Base: "main", Message: "retrigger CI", TreeID: "t1", ParentTreeID: "t1", Attempt: 1}, ciHeadKindRetrigger},
+		{"tree changed", ciCostRun{Event: "pull_request", Base: "main", Message: "x", TreeID: "t2", ParentTreeID: "t1", Attempt: 1}, ciHeadKindChange},
+		{"rerun attempt", ciCostRun{Event: "pull_request", Base: "main", Message: "Merge branch 'main' into feat", Attempt: 2}, ciHeadKindRerun},
+		{"merge group", ciCostRun{Event: "merge_group", Attempt: 3}, ciHeadKindMergeGroup},
+		{"schedule", ciCostRun{Event: "schedule", Attempt: 1}, ciHeadKindSchedule},
+		{"dispatch", ciCostRun{Event: "workflow_dispatch", Attempt: 1}, ciHeadKindOther},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyCIHeadKind(tc.run); got != tc.want {
+				t.Fatalf("classifyCIHeadKind(%+v) = %q, want %q", tc.run, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCICostRunFromGitHubBase(t *testing.T) {
+	withPR := ciCostRunFromGitHub(&gh.WorkflowRun{
+		Event:        gh.Ptr("pull_request"),
+		RunAttempt:   gh.Ptr(1),
+		HeadCommit:   &gh.HeadCommit{Message: gh.Ptr("Merge branch 'v6' into x"), TreeID: gh.Ptr("t")},
+		PullRequests: []*gh.PullRequest{{Base: &gh.PullRequestBranch{Ref: gh.Ptr("v6")}}},
+		Repository:   &gh.Repository{DefaultBranch: gh.Ptr("main")},
+	})
+	if withPR.Base != "v6" || classifyCIHeadKind(withPR) != ciHeadKindBaseSync {
+		t.Fatalf("PR run = %+v, want base v6 classified base_sync", withPR)
+	}
+	noPR := ciCostRunFromGitHub(&gh.WorkflowRun{Repository: &gh.Repository{DefaultBranch: gh.Ptr("main")}})
+	if noPR.Base != "main" {
+		t.Fatalf("base without PR = %q, want default branch main", noPR.Base)
+	}
+}
+
+func TestBuildCICost(t *testing.T) {
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	at := func(m int) time.Time { return since.Add(time.Duration(m) * time.Minute) }
+	runs := []ciCostRun{
+		// Before the window: ignored.
+		{WorkflowID: 1, Event: "pull_request", HeadBranch: "a", HeadSHA: "old", Base: "main", Attempt: 1, Status: "completed", Conclusion: "success", CreatedAt: since.Add(-time.Hour), StartedAt: since.Add(-time.Hour), UpdatedAt: since},
+		// Cancelled by a newer push on the same branch.
+		{WorkflowID: 1, Event: "pull_request", HeadBranch: "a", HeadSHA: "s1", Base: "main", Message: "x", Attempt: 1, Status: "completed", Conclusion: "cancelled", CreatedAt: at(0), StartedAt: at(0), UpdatedAt: at(4)},
+		{WorkflowID: 1, Event: "pull_request", HeadBranch: "a", HeadSHA: "s2", Base: "main", Message: "Merge branch 'main' into a", Attempt: 1, Status: "completed", Conclusion: "success", CreatedAt: at(5), StartedAt: at(5), UpdatedAt: at(25)},
+		// Cancelled by hand: no newer head.
+		{WorkflowID: 1, Event: "pull_request", HeadBranch: "b", HeadSHA: "s3", Base: "main", Message: "y", Attempt: 1, Status: "completed", Conclusion: "cancelled", CreatedAt: at(10), StartedAt: at(10), UpdatedAt: at(16)},
+		// Still running: counted, no minutes.
+		{WorkflowID: 2, Event: "merge_group", HeadBranch: "gh-readonly-queue/main/pr-1", HeadSHA: "s4", Attempt: 1, Status: "in_progress", CreatedAt: at(30), StartedAt: at(30)},
+	}
+	got := buildCICost(runs, 2, "o/r", 24, since)
+	if got.Runs != 4 || got.CompletedRuns != 3 {
+		t.Fatalf("runs = %d completed = %d, want 4 and 3", got.Runs, got.CompletedRuns)
+	}
+	if got.WallMinutes != 30 {
+		t.Fatalf("wall minutes = %v, want 30", got.WallMinutes)
+	}
+	if got.WallMinutesPerMergedPR == nil || *got.WallMinutesPerMergedPR != 15 {
+		t.Fatalf("wall minutes per merged PR = %v, want 15", got.WallMinutesPerMergedPR)
+	}
+	if got.Cancelled != 2 || got.Superseded != 1 {
+		t.Fatalf("cancelled = %d superseded = %d, want 2 and 1", got.Cancelled, got.Superseded)
+	}
+	if got.SupersededShare == nil || *got.SupersededShare != 1.0/3 {
+		t.Fatalf("superseded share = %v, want 1/3", got.SupersededShare)
+	}
+	if k := got.ByHeadKind[ciHeadKindBaseSync]; k.Runs != 1 || k.WallMinutes != 20 {
+		t.Fatalf("base_sync = %+v, want 1 run, 20 min", k)
+	}
+	if k := got.ByHeadKind[ciHeadKindChange]; k.Runs != 2 || k.WallMinutes != 10 {
+		t.Fatalf("change = %+v, want 2 runs, 10 min", k)
+	}
+	if k := got.ByHeadKind[ciHeadKindMergeGroup]; k.Runs != 1 || k.WallMinutes != 0 {
+		t.Fatalf("merge_group = %+v, want 1 run, 0 min", k)
+	}
+	if none := buildCICost(nil, 0, "o/r", 24, since); none.WallMinutesPerMergedPR != nil || none.CancelledShare != nil {
+		t.Fatalf("empty window = %+v, want no ratios", none)
+	}
+}
+
+func TestHandleCICost(t *testing.T) {
+	prevList := ciCostListRuns
+	t.Cleanup(func() {
+		ciCostListRuns = prevList
+		ciCostCacheMu.Lock()
+		ciCostCache = map[string]ciCostCacheEntry{}
+		ciCostCacheMu.Unlock()
+	})
+	ciCostCacheMu.Lock()
+	ciCostCache = map[string]ciCostCacheEntry{}
+	ciCostCacheMu.Unlock()
+	calls := 0
+	ciCostListRuns = func(_ context.Context, _ *Server, owner, repo string, since time.Time) ([]ciCostRun, bool, error) {
+		calls++
+		if owner != "o" || repo != "r" {
+			t.Fatalf("listed %s/%s, want o/r", owner, repo)
+		}
+		start := since.Add(time.Minute)
+		return []ciCostRun{{WorkflowID: 1, Event: "pull_request", HeadBranch: "a", HeadSHA: "s", Base: "main", Attempt: 1,
+			Status: "completed", Conclusion: "success", CreatedAt: start, StartedAt: start, UpdatedAt: start.Add(12 * time.Minute)}}, true, nil
+	}
+	prevAudit := prThroughputAuditPath
+	prThroughputAuditPath = filepath.Join(t.TempDir(), "missing-audit.jsonl")
+	t.Cleanup(func() { prThroughputAuditPath = prevAudit })
+	audit := &AuditLog{}
+	now := time.Now().UTC()
+	audit.LogRecordAt(now.Add(-time.Hour).Format(time.RFC3339), "system", ghpkg.AuditActionPRMerged, "repo=o/r, number=7, path=sweep", "governor", "o/r", 7)
+	audit.LogRecordAt(now.Add(-time.Hour).Format(time.RFC3339), "system", ghpkg.AuditActionPRMerged, "repo=o/other, number=8, path=sweep", "governor", "o/other", 8)
+	s := &Server{audit: audit, deps: &Dependencies{Config: &config.Config{Project: config.ProjectConfig{Repos: []string{"o/r"}}}}}
+
+	get := func(query string) (int, CICost) {
+		req := httptest.NewRequest(http.MethodGet, "/api/ci-cost"+query, nil)
+		rec := httptest.NewRecorder()
+		s.handleCICost(rec, req)
+		var body CICost
+		if rec.Code == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("response is not JSON: %v; body=%q", err, rec.Body.String())
+			}
+		}
+		return rec.Code, body
+	}
+	for _, q := range []string{"", "?repo=bare", "?repo=o/r&hours=0", "?repo=o/r&hours=x"} {
+		if code, _ := get(q); code != http.StatusBadRequest {
+			t.Fatalf("GET /api/ci-cost%s = %d, want 400", q, code)
+		}
+	}
+	if code, _ := get("?repo=x/unmanaged"); code != http.StatusForbidden {
+		t.Fatalf("unmanaged repo = %d, want 403", code)
+	}
+	code, body := get("?repo=o/r&hours=9999")
+	if code != http.StatusOK {
+		t.Fatalf("GET = %d, want 200", code)
+	}
+	if body.Hours != ciCostMaxHours || body.MergedPRs != 1 || body.Runs != 1 || !body.Truncated {
+		t.Fatalf("body = %+v, want clamped hours, 1 merged PR, 1 run, truncated", body)
+	}
+	if body.WallMinutesPerMergedPR == nil || *body.WallMinutesPerMergedPR != 12 {
+		t.Fatalf("wall minutes per merged PR = %v, want 12", body.WallMinutesPerMergedPR)
+	}
+	if _, again := get("?repo=o/r&hours=168"); again.Runs != 1 || calls != 1 {
+		t.Fatalf("second read made %d listing calls, want 1 (cached)", calls)
+	}
+}

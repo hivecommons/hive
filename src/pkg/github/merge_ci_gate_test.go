@@ -19,16 +19,17 @@ import (
 // must weigh before it is allowed to call PUT /merge.
 type ciFixture struct {
 	// heads maps PR number to head SHA; defaultHead applies otherwise.
-	heads       map[int]string
-	defaultHead string
-	author      string
-	authorType  string
-	headRepo    string
-	headRef     string
-	baseRepo    string
-	statuses    []ciStatus
-	checks      []ciCheck
-	runs        []ciRun
+	heads          map[int]string
+	defaultHead    string
+	mergeableState string
+	author         string
+	authorType     string
+	headRepo       string
+	headRef        string
+	baseRepo       string
+	statuses       []ciStatus
+	checks         []ciCheck
+	runs           []ciRun
 	// branchProtectionStatus is the HTTP status for GET
 	// /branches/{base}/protection. Zero means 200 protected.
 	branchProtectionStatus int
@@ -117,6 +118,9 @@ func (f *ciFixture) serveCI(w http.ResponseWriter, r *http.Request) bool {
 			"user":   map[string]any{"login": author, "type": authorType},
 			"head":   map[string]any{"sha": head, "ref": f.headRef, "repo": map[string]any{"full_name": headRepo}},
 			"base":   map[string]any{"ref": "main", "repo": map[string]any{"full_name": baseRepo}},
+		}
+		if f.mergeableState != "" {
+			pr["mergeable_state"] = f.mergeableState
 		}
 		if f.updatedAt != "" {
 			pr["updated_at"] = f.updatedAt

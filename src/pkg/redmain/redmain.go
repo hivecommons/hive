@@ -64,6 +64,10 @@ const (
 type RedRun struct {
 	// URL is the failing check run's page.
 	URL string
+	// SHA is the commit the red result settled at: the failing run's head
+	// SHA. It is the tip unless the tip had no settled result and an older
+	// base commit's run was read instead (#22641). Empty when unknown.
+	SHA string
 	// CompletedAt is when that run concluded; zero when unknown. It bounds
 	// how far back the red is dated on first sight.
 	CompletedAt time.Time
@@ -90,12 +94,15 @@ type FixPR struct {
 // Fact is a repo whose default branch has had a required check red for
 // longer than its threshold.
 type Fact struct {
-	Repo          string    `json:"repo"`
-	Branch        string    `json:"branch,omitempty"`
-	Check         string    `json:"check"`
-	Since         time.Time `json:"since"`
-	RunURL        string    `json:"run_url,omitempty"`
-	TrackingIssue int       `json:"tracking_issue,omitempty"`
+	Repo   string    `json:"repo"`
+	Branch string    `json:"branch,omitempty"`
+	Check  string    `json:"check"`
+	Since  time.Time `json:"since"`
+	RunURL string    `json:"run_url,omitempty"`
+	// SettledSHA is the commit the check's red result settled at (see
+	// RedRun.SHA), which may be older than the branch tip.
+	SettledSHA    string `json:"settled_sha,omitempty"`
+	TrackingIssue int    `json:"tracking_issue,omitempty"`
 	// Paths are the failing run's annotated files (see RedRun.Paths).
 	Paths []string `json:"paths,omitempty"`
 	// FixPRs are the open PRs detected as fixing main, best first.
@@ -140,13 +147,34 @@ func (f *Fact) fixText() string {
 	return fmt.Sprintf("#%d waiting on %s", fix.Number, firstNonEmpty(fix.WaitingOn, "review"))
 }
 
+// ShortSHA is SettledSHA cut to its first seven characters, "" when unknown.
+func (f *Fact) ShortSHA() string {
+	if f == nil {
+		return ""
+	}
+	sha := strings.TrimSpace(f.SettledSHA)
+	if len(sha) > 7 {
+		sha = sha[:7]
+	}
+	return sha
+}
+
+// settledText is " (settled at <sha>)", or "" when the commit is unknown.
+func (f *Fact) settledText() string {
+	if sha := f.ShortSHA(); sha != "" {
+		return " (settled at " + sha + ")"
+	}
+	return ""
+}
+
 // CardLine is the repo-card summary:
-// "main red since <time> on <check>; fix: #N waiting on <who>".
+// "main red since <time> on <check> (settled at <sha>); fix: #N waiting on <who>".
+// The settled-at part is left out when the commit is unknown.
 func (f *Fact) CardLine() string {
 	if f == nil {
 		return ""
 	}
-	return fmt.Sprintf("main red since %s on %s; fix: %s", f.sinceText(), f.Check, f.fixText())
+	return fmt.Sprintf("main red since %s on %s%s; fix: %s", f.sinceText(), f.Check, f.settledText(), f.fixText())
 }
 
 // PauseReason is the message an agent gets when the hive refuses to open a
@@ -446,6 +474,7 @@ func (t *Tracker) Active(repo string, threshold time.Duration, now time.Time) *F
 			Check:         check,
 			Since:         e.since,
 			RunURL:        e.run.URL,
+			SettledSHA:    e.run.SHA,
 			TrackingIssue: e.run.TrackingIssue,
 			Paths:         append([]string(nil), e.run.Paths...),
 		}

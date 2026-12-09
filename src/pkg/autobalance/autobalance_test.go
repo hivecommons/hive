@@ -1,16 +1,17 @@
 package autobalance
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
 
-// baseInput is a surge-band state with one producer per class plus a resolver
-// and a gate, all sharing the same cadence shape. Individual tests adjust it.
+// baseInput is a surge-band state with two produce lanes plus a drain lane and
+// a check lane, all sharing the same cadence shape. Individual tests adjust it.
 func baseInput(now time.Time) Input {
 	return Input{
 		Depth:          40,
-		OpenIssues:     20,
+		OpenItems:      20,
 		NeedsHuman:     0,
 		SurgeThreshold: 30,
 		BusyThreshold:  10,
@@ -19,6 +20,7 @@ func baseInput(now time.Time) Input {
 		BusyMode:       "busy",
 		Cadences: map[string]map[string]string{
 			"strategist":  {"surge": "30m", "busy": "1h"},
+			"architect":   {"surge": "30m", "busy": "1h"},
 			"scanner":     {"surge": "15m", "busy": "1h"},
 			"adjudicator": {"surge": "30m", "busy": "1h"},
 			"reviewer":    {"surge": "30m", "busy": "1h"},
@@ -28,7 +30,7 @@ func baseInput(now time.Time) Input {
 	}
 }
 
-func changeAgents(changes []Change) []string {
+func changedAgentNames(changes []Change) []string {
 	out := make([]string, 0, len(changes))
 	for _, c := range changes {
 		out = append(out, c.Agent)
@@ -45,28 +47,37 @@ func contains(list []string, want string) bool {
 	return false
 }
 
-// TestEvaluateSurgePausesProducersOnly proves that a surge-band state pauses
-// every producing agent whose surge cadence is not already paused, and that
-// resolvers and gates are left alone.
+func pauseTargets(changes []Change) []string {
+	var out []string
+	for _, c := range changes {
+		if c.To == "pause" {
+			out = append(out, c.Agent)
+		}
+	}
+	return out
+}
+
+// TestEvaluateSurgePausesProducersOnly proves a surge-band state pauses the
+// active produce lanes and leaves drain and check lanes alone. The scanner is
+// a drain lane: with it paused the queue cannot drain.
 func TestEvaluateSurgePausesProducersOnly(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	in := baseInput(now)
 	in.Cadences["scanner-1"] = map[string]string{"surge": "15m", "busy": "1h"}
+	in.Cadences["scanner-2"] = map[string]string{"surge": "15m", "busy": "1h"}
 	in.Cadences["strategist"]["surge"] = "pause" // already paused: not a change
 
 	got := Evaluate(in)
 	if got == nil {
 		t.Fatal("Evaluate returned nil for a surge-band state with active producers")
 	}
-	agents := changeAgents(got.Changes)
-	for _, want := range []string{"scanner", "scanner-1"} {
-		if !contains(agents, want) {
-			t.Errorf("surge suggestion does not pause producer %q: changes=%v", want, got.Changes)
-		}
+	agents := changedAgentNames(got.Changes)
+	if !contains(agents, "architect") {
+		t.Errorf("surge suggestion does not pause producer %q: changes=%v", "architect", got.Changes)
 	}
-	for _, unwanted := range []string{"strategist", "adjudicator", "reviewer"} {
+	for _, unwanted := range []string{"strategist", "scanner", "scanner-1", "scanner-2", "adjudicator", "reviewer"} {
 		if contains(agents, unwanted) {
-			t.Errorf("surge suggestion changed %q, but it is paused or not a producer: %v", unwanted, got.Changes)
+			t.Errorf("surge suggestion changed %q, but it is paused, a drain lane or a check lane: %v", unwanted, got.Changes)
 		}
 	}
 	for _, c := range got.Changes {
@@ -77,17 +88,24 @@ func TestEvaluateSurgePausesProducersOnly(t *testing.T) {
 			t.Errorf("change %+v: Mode=%q, want surge", c, c.Mode)
 		}
 	}
+	if strings.Contains(got.Summary, "scanner") {
+		t.Errorf("summary names a drain lane: %q", got.Summary)
+	}
+	if !strings.Contains(got.Summary, "pause producer lanes (architect)") {
+		t.Errorf("summary = %q, want the one safe producer named", got.Summary)
+	}
 }
 
 // TestEvaluateQuietRestoresPausedProducerToBusy proves that once the queue is
-// quiet a producer paused in surge is restored to its busy cadence, and an
-// already-active producer is left alone.
+// quiet a producer paused in surge is restored to its busy cadence, while a
+// paused drain lane is not the balancer's to restore.
 func TestEvaluateQuietRestoresPausedProducerToBusy(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	in := baseInput(now)
 	in.Depth = 2 // below QuietThreshold
+	in.Cadences["strategist"]["surge"] = "pause"
+	in.Cadences["strategist"]["busy"] = "45m"
 	in.Cadences["scanner"]["surge"] = "pause"
-	in.Cadences["scanner"]["busy"] = "45m"
 
 	got := Evaluate(in)
 	if got == nil {
@@ -97,12 +115,13 @@ func TestEvaluateQuietRestoresPausedProducerToBusy(t *testing.T) {
 		t.Fatalf("expected exactly one change, got %v", got.Changes)
 	}
 	c := got.Changes[0]
-	if c.Agent != "scanner" || c.To != "45m" || c.Mode != "surge" {
-		t.Errorf("change = %+v, want scanner surge restored to 45m", c)
+	if c.Agent != "strategist" || c.To != "45m" || c.Mode != "surge" {
+		t.Errorf("change = %+v, want strategist surge restored to 45m", c)
 	}
 }
 
-// TestEvaluateBusyBandYieldsNothing proves the middle band suggests nothing.
+// TestEvaluateBusyBandYieldsNothing proves the middle band suggests nothing
+// when no bottleneck is present.
 func TestEvaluateBusyBandYieldsNothing(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	in := baseInput(now)
@@ -133,7 +152,7 @@ func TestEvaluateFingerprintGatesRepeat(t *testing.T) {
 	changed := baseInput(now.Add(3 * DefaultInterval))
 	changed.LastFingerprint = first.Fingerprint
 	changed.LastSuggestedAt = now
-	// Pausing another producer changes the paused/active fingerprint shape.
+	// Any lane's paused/active shape changes the fingerprint.
 	changed.Cadences["scanner"]["surge"] = "pause"
 	if got := Evaluate(changed); got == nil {
 		t.Fatal("a changed fingerprint did not clear the repeat gate")
@@ -183,16 +202,32 @@ func TestEvaluateSameInputsIdenticalID(t *testing.T) {
 	}
 }
 
-// TestEffectOfClassifiesReplicasAndUnknowns pins the class map used by both the
-// rules and the UI badges.
-func TestEffectOfClassifiesReplicasAndUnknowns(t *testing.T) {
+// TestLaneKindTable classifies every lane explicitly and pins that the
+// scanner, including its replicas, is a drain lane rather than a producer.
+func TestLaneKindTable(t *testing.T) {
 	cases := map[string]Effect{
-		"scanner":       Produces,
-		"scanner-2":     Produces,
+		// produce
+		"strategist": Produces,
+		"outreach":   Produces,
+		"architect":  Produces,
+		"quality":    Produces,
+		"sec-check":  Produces,
+		"redteam":    Produces,
+		"telemetry":  Produces,
+		// drain
+		"scanner":       Resolves,
+		"scanner-2":     Resolves,
+		"scanner-3":     Resolves,
 		"adjudicator":   Resolves,
+		"dedupe":        Resolves,
 		"ci-maintainer": Resolves,
-		"reviewer":      Gates,
-		"not-an-agent":  UnknownEffect,
+		"operations":    Resolves,
+		// check
+		"reviewer":     Gates,
+		"final-review": Gates,
+		"supervisor":   Gates,
+		"guide":        Gates,
+		"not-an-agent": UnknownEffect,
 	}
 	for name, want := range cases {
 		if got := EffectOf(name); got != want {
@@ -201,21 +236,135 @@ func TestEffectOfClassifiesReplicasAndUnknowns(t *testing.T) {
 	}
 }
 
-// TestEvaluateHumanShareSpeedsResolvers covers the your-turn-share branch:
-// with NeedsHuman at or over NeedsHumanPct of open issues, the adjudicator is
+// TestEvaluateNeverPausesDrainOrCheckLanes is the structural guard: even when
+// a configured queue_effect calls a drain or check lane a producer, no pause
+// change may name it. Replica-suffixed names are covered too.
+func TestEvaluateNeverPausesDrainOrCheckLanes(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	in := baseInput(now)
+	for _, lane := range []string{"scanner", "scanner-2", "scanner-3", "adjudicator", "dedupe", "ci-maintainer", "operations", "reviewer", "final-review", "supervisor", "guide"} {
+		in.Cadences[lane] = map[string]string{"surge": "15m", "busy": "1h"}
+	}
+	// Misconfigure every non-produce lane as a producer.
+	in.Effects = map[string]Effect{}
+	for _, lane := range []string{"scanner", "scanner-2", "scanner-3", "adjudicator", "dedupe", "ci-maintainer", "operations", "reviewer", "final-review", "supervisor", "guide"} {
+		in.Effects[lane] = Produces
+	}
+
+	got := Evaluate(in)
+	if got == nil {
+		t.Fatal("expected a suggestion for the active produce lanes")
+	}
+	paused := pauseTargets(got.Changes)
+	for _, lane := range []string{"scanner", "scanner-2", "scanner-3", "adjudicator", "dedupe", "ci-maintainer", "operations", "reviewer", "final-review", "supervisor", "guide"} {
+		if contains(paused, lane) {
+			t.Errorf("drain or check lane %q was recommended for pause: %v", lane, paused)
+		}
+		if strings.Contains(got.Summary, lane) {
+			t.Errorf("summary names non-produce lane %q: %q", lane, got.Summary)
+		}
+	}
+	if !contains(paused, "strategist") || !contains(paused, "architect") {
+		t.Errorf("produce lanes were not paused: %v", paused)
+	}
+}
+
+// TestEvaluateDrainBottleneckRecommendsNoPause proves that when the queue is
+// dominated by actionable pull requests, flow balance names drain as the
+// bottleneck instead of pausing producers that cannot empty it.
+func TestEvaluateDrainBottleneckRecommendsNoPause(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	in := baseInput(now)
+	in.Depth = 40
+	in.ActionablePRs = 30 // 75% of the actionable queue
+	in.BlockedPRs = 4
+
+	got := Evaluate(in)
+	if got == nil {
+		t.Fatal("expected a drain-bottleneck advisory")
+	}
+	if len(got.Changes) != 0 {
+		t.Errorf("drain-bottleneck advisory carried cadence changes: %+v", got.Changes)
+	}
+	if !strings.Contains(got.Summary, "Drain is the bottleneck: 30 PRs actionable, 4 blocked") {
+		t.Errorf("summary = %q, want the drain bottleneck counts", got.Summary)
+	}
+	if strings.Contains(strings.ToLower(got.Summary), "pause producer") && !strings.Contains(got.Summary, "no producer pause") {
+		t.Errorf("summary recommends a pause: %q", got.Summary)
+	}
+}
+
+// TestEvaluateDecisionShareClampsAboveHundred pins the impossible-share fix:
+// a raw your-turn/open-items ratio above 100% renders as a clamped count with
+// the denominator named, never as a percentage above 100.
+func TestEvaluateDecisionShareClampsAboveHundred(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	in := baseInput(now)
+	in.Depth = 40
+	in.OpenItems = 4
+	in.NeedsHuman = 25 // raw ratio 25/4 = 625%
+	in.NeedsHumanPct = 30
+
+	if pct, shown, total, ok := in.decisionShare(); !ok || pct != 100 || shown != 4 || total != 4 {
+		t.Fatalf("decisionShare() = %d%%, %d of %d, %v; want 100%%, 4 of 4, true", pct, shown, total, ok)
+	}
+
+	got := Evaluate(in)
+	if got == nil {
+		t.Fatal("expected a decision-bottleneck advisory")
+	}
+	if !strings.Contains(got.Summary, "4 of 4 open items need your decision") {
+		t.Errorf("summary = %q, want the clamped count and its denominator", got.Summary)
+	}
+	if strings.Contains(got.Summary, "625") || strings.Contains(got.Summary, "%") {
+		t.Errorf("summary still presents an impossible share: %q", got.Summary)
+	}
+	if strings.Contains(got.Summary, "share") {
+		t.Errorf("summary still uses share jargon: %q", got.Summary)
+	}
+	if len(pauseTargets(got.Changes)) != 0 {
+		t.Errorf("decision bottleneck recommended a pause: %+v", got.Changes)
+	}
+}
+
+// TestEvaluateSummaryStatesTestedDepth proves the alert states the same queue
+// quantity the rules compared to the surge threshold.
+func TestEvaluateSummaryStatesTestedDepth(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	in := baseInput(now)
+	in.Depth = 21
+	in.SurgeThreshold = 15
+
+	got := Evaluate(in)
+	if got == nil {
+		t.Fatal("expected a surge suggestion")
+	}
+	want := "Queue depth 21 is over the surge threshold 15"
+	if !strings.Contains(got.Summary, want) {
+		t.Errorf("summary = %q, want it to state %q", got.Summary, want)
+	}
+}
+
+// TestEvaluateHumanShareSpeedsResolvers covers the decision-bottleneck branch:
+// with NeedsHuman at or over NeedsHumanPct of open items, the adjudicator is
 // moved to the fast resolve cadence and the reviewer to continuous, while
-// producers and gates stay untouched.
+// produce and drain lanes are not paused.
 func TestEvaluateHumanShareSpeedsResolvers(t *testing.T) {
 	now := time.Now()
 	in := baseInput(now)
-	in.Depth = 20 // busy band: only the human-share branch should fire
+	in.Depth = 20 // busy band: only the bottleneck branch should fire
+	in.OpenItems = 20
 	in.NeedsHuman = 6
 	in.NeedsHumanPct = 30 // 6/20 = 30%, at the threshold
+	in.Cadences["adjudicator"]["surge"] = "1h" // slower than the fast resolve cadence
 	got := Evaluate(in)
 	if got == nil {
-		t.Fatal("expected a suggestion when the human share is at its threshold")
+		t.Fatal("expected a suggestion when the decision share is at its threshold")
 	}
 	for _, c := range got.Changes {
+		if c.To == "pause" {
+			t.Errorf("decision bottleneck paused %q", c.Agent)
+		}
 		if c.Agent == "adjudicator" {
 			if c.To != fastResolveCadence {
 				t.Errorf("adjudicator cadence = %q, want %q", c.To, fastResolveCadence)
@@ -225,30 +374,39 @@ func TestEvaluateHumanShareSpeedsResolvers(t *testing.T) {
 				t.Errorf("reviewer cadence = %q, want %q", c.To, continuous)
 			}
 		} else {
-			t.Errorf("unexpected change for %q in the human-share branch", c.Agent)
+			t.Errorf("unexpected change for %q in the decision-bottleneck branch", c.Agent)
 		}
+	}
+	if !strings.Contains(got.Summary, "6 of 20 open items need your decision") {
+		t.Errorf("summary = %q, want the decision count", got.Summary)
 	}
 }
 
 // TestEvaluateHumanShareBelowThresholdLeavesResolvers: under the threshold no
-// resolver cadence changes are proposed even in the surge band.
+// resolver cadence changes are proposed even in the surge band; producers are
+// paused instead.
 func TestEvaluateHumanShareBelowThresholdLeavesResolvers(t *testing.T) {
 	now := time.Now()
 	in := baseInput(now)
 	in.NeedsHuman = 3
 	in.NeedsHumanPct = 30 // 3/20 = 15%, under the threshold
-	if got := Evaluate(in); got == nil {
+	got := Evaluate(in)
+	if got == nil {
 		t.Fatal("surge band alone should still pause producers")
+	}
+	for _, c := range got.Changes {
+		if c.Agent == "adjudicator" || c.Agent == "reviewer" {
+			t.Errorf("resolver %q changed below the decision threshold", c.Agent)
+		}
 	}
 }
 
-// TestEvaluateHumanShareSkippedWithoutOpenIssues: OpenIssues <= 0 means the
-// share is unknown, so the resolver branch must not fire (needsHumanShare's
-// false path).
-func TestEvaluateHumanShareSkippedWithoutOpenIssues(t *testing.T) {
+// TestEvaluateHumanShareSkippedWithoutOpenItems: OpenItems <= 0 means the
+// share is unknown, so the decision branch must not fire.
+func TestEvaluateHumanShareSkippedWithoutOpenItems(t *testing.T) {
 	now := time.Now()
 	in := baseInput(now)
-	in.OpenIssues = 0
+	in.OpenItems = 0
 	in.NeedsHuman = 5
 	in.NeedsHumanPct = 10
 	got := Evaluate(in)
@@ -257,7 +415,7 @@ func TestEvaluateHumanShareSkippedWithoutOpenIssues(t *testing.T) {
 	}
 	for _, c := range got.Changes {
 		if c.Agent == "adjudicator" || c.Agent == "reviewer" {
-			t.Errorf("resolver %q changed without a known open-issue count", c.Agent)
+			t.Errorf("resolver %q changed without a known open-item count", c.Agent)
 		}
 	}
 }
@@ -271,7 +429,7 @@ func TestEvaluateQuietSkipsProducerWithoutBusyCadence(t *testing.T) {
 	in.Depth = 3 // quiet band
 	in.Cadences = map[string]map[string]string{
 		"strategist": {"surge": "paused", "busy": ""},       // no busy cadence to restore
-		"scanner":    {"surge": "paused", "busy": "paused"}, // busy cadence itself paused
+		"architect":  {"surge": "paused", "busy": "paused"}, // busy cadence itself paused
 		"reviewer":   {"surge": "30m", "busy": "1h"},        // not paused, nothing to restore
 	}
 	if got := Evaluate(in); got != nil {
@@ -294,31 +452,30 @@ func TestEvaluateFillsDefaults(t *testing.T) {
 }
 
 // TestEvaluateHonoursConfiguredEffects proves Input.Effects (a configured
-// queue_effect, hivecommons/hive#22460) moves an agent between classes: a
-// scanner configured as a gate is not paused in surge, and an unclassified
-// agent configured as a producer is.
+// queue_effect, hivecommons/hive#22460) moves an unclassified agent between
+// classes, while a known drain lane stays unpausable.
 func TestEvaluateHonoursConfiguredEffects(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	in := baseInput(now)
 	in.Cadences["custom-bot"] = map[string]string{"surge": "15m", "busy": "1h"}
-	in.Effects = map[string]Effect{"scanner": Gates, "custom-bot": Produces}
+	in.Effects = map[string]Effect{"scanner": Produces, "custom-bot": Produces}
 
 	got := Evaluate(in)
 	if got == nil {
 		t.Fatal("Evaluate returned nil for a surge-band state with active producers")
 	}
-	agents := changeAgents(got.Changes)
+	agents := changedAgentNames(got.Changes)
 	if contains(agents, "scanner") {
-		t.Errorf("scanner configured as a gate was paused: %v", agents)
+		t.Errorf("scanner was paused even though it is a drain lane: %v", agents)
 	}
-	if !contains(agents, "custom-bot") || !contains(agents, "strategist") {
-		t.Errorf("changes = %v, want custom-bot and strategist paused", agents)
+	if !contains(agents, "custom-bot") || !contains(agents, "architect") {
+		t.Errorf("changes = %v, want custom-bot and architect paused", agents)
 	}
 }
 
 func TestRoleEffectExactLookup(t *testing.T) {
-	if e, ok := RoleEffect(" Scanner "); !ok || e != Produces {
-		t.Errorf("RoleEffect(scanner) = %q, %v", e, ok)
+	if e, ok := RoleEffect(" Scanner "); !ok || e != Resolves {
+		t.Errorf("RoleEffect(scanner) = %q, %v, want %q", e, ok, Resolves)
 	}
 	if _, ok := RoleEffect("scanner-2"); ok {
 		t.Error("RoleEffect must not strip a replica suffix")
