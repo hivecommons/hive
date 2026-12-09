@@ -665,6 +665,12 @@ func (c *Client) tryAnnotateNonTaskListRefs(ctx context.Context, owner, repo str
 	if err := c.ensureRefsRemainderComment(ctx, owner, repo, number, comments, renderRefsRemainderComment(refs, partial, untouched)); err != nil {
 		return err
 	}
+	// A remainder that can only land after other open work is not workable
+	// either: block it on that work instead of leaving it actionable
+	// (hivecommons/hive#22571).
+	if err := c.tryBlockPartialRemainder(ctx, owner, repo, number, labels, refs, comments); err != nil {
+		return err
+	}
 	// #13516: a maintainer answer recorded after a PR merged settles that
 	// PR's needs-human marker; only a PR merged after the answer re-parks.
 	answeredAt := c.lastMaintainerAcceptanceAt(comments)
