@@ -17,8 +17,9 @@
 // mirrorRelayOutput does (no tee child, same PID and signals), and a capture or
 // storage failure only drops spool records, never terminal output.
 //
-// Scope: the relay's own stdout/stderr, and the launcher's launch summary (the
-// echo blocks piped through `launcher` below), not the whole launcher recipe.
+// Scope: the relay's own stdout/stderr, and the launcher's own diagnostic
+// output (the launch summary and the container startup/exit failure reports,
+// each piped through `launcher` below), not the whole launcher recipe.
 //
 // One spool serves the whole process, and lines are not attributed to a hive.
 // Consent is per hive, so the start record lists the hubs that opted in, but a
