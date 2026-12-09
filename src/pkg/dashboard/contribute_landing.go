@@ -6036,6 +6036,9 @@ function renderClankers(list){
     // EVERY run (not just the last failure) lives.
     var failLine=clankerFailureLine(c.last_failure);
     var histLink=c.github_username?('<div class="clanker-sub"><button type="button" class="clanker-link" data-role="runs" data-user="'+esc(c.github_username)+'">run history &rarr;</button></div>'):'';
+    // #22612: console history stays reachable after a handoff, revocation or
+    // reconnect; the read itself is read-write/owner gated server-side.
+    var consLink=(adminEnabled&&c.github_username)?('<div class="clanker-sub">'+ccConsoleLinks(c.github_username,'')+'</div>'):'';
     // The agent's terminal, as the relay last reported it, while a task is in
     // flight. Server-gated: the field is absent for a viewer the hub does not
     // admit, and then nothing renders — no "sign in" nag on every row.
@@ -6088,7 +6091,7 @@ function renderClankers(list){
     var rowTitle=c.role_mismatch?(' title="'+esc(c.role_mismatch)+'"'):'';
     return '<div class="'+rowCls+'" data-clanker="'+esc(key)+'"'+rowTitle+'><span class="clanker-dot'+(c.stale?' stale':'')+'"></span>'+av+
       '<div class="clanker-main"><div class="clanker-user">'+esc(user)+statusPill+tierPill+trustedBadge+'</div>'+
-      '<div class="clanker-sub">'+(sub||'&mdash;')+'</div>'+task+knowLine+failLine+capsLine+protoLine+interestsLine+paneBlock+histLink+'</div>'+
+      '<div class="clanker-sub">'+(sub||'&mdash;')+'</div>'+task+knowLine+failLine+capsLine+protoLine+interestsLine+paneBlock+histLink+consLink+'</div>'+
       (actions||('<span class="feed-time">'+esc(rel(c.connected_at))+'</span>'))+'</div>';
   }).join('');
   ccPaneScrollsRestore(el,paneScrolls);
@@ -6439,6 +6442,14 @@ function safeRender(name,fn){try{fn();}catch(e){console.error('opsPoll render fa
 // answer is re-fetched with one click. ccRunsUser remembers the last lookup so
 // the fleet-row link and the form share one path.
 var ccRunsUser='';
+// #22612: the contributor's shared launcher/relay console diagnostics, from
+// the same GET /api/logs/read the admin MCP log_read wraps, so the view, the
+// download and MCP return the same records under the same read-write gate.
+function ccConsoleLinks(user,task){
+  if(!user)return '';
+  var q='/api/logs/read?source=contributor-console&contributor='+encodeURIComponent(user)+(task?'&task='+encodeURIComponent(task):'');
+  return 'console diagnostics: <a href="'+esc(q+'&format=text')+'" target="_blank" rel="noopener noreferrer">view</a> &middot; <a href="'+esc(q+'&download=1&format=text')+'">download</a> &middot; <a href="'+esc(q+'&download=1&format=jsonl')+'">jsonl</a>';
+}
 function ccFmtDuration(sec){
   if(typeof sec!=='number'||!(sec>0))return '';
   if(sec<60)return Math.round(sec)+'s';
@@ -6508,9 +6519,10 @@ function ccRenderRuns(user,data){
     var reason=r.reason||r.verdict_reason||'';
     var kind=r.failure_kind&&r.failure_kind!=='unspecified'?('<b>'+esc(r.failure_kind)+'</b> &middot; '):'';
     var pr=r.pr_url?('<div class="run-reason"><a href="'+esc(r.pr_url)+'" target="_blank" rel="noopener noreferrer">'+esc(r.pr_url)+'</a></div>'):'';
+    var cons=(data&&data.pane_tail_visible===true)?('<div class="run-reason">'+ccConsoleLinks(user,r.task_id)+'</div>'):'';
     var pane=(r.pane_tail&&r.pane_tail.length)?('<details class="clanker-pane"><summary>terminal when it stopped &middot; '+r.pane_tail.length+' line'+(r.pane_tail.length===1?'':'s')+'</summary><pre>'+esc(r.pane_tail.join('\n'))+'</pre></details>'):'';
     return '<div class="run-item"><div class="run-head"><span class="run-outcome '+esc(oc)+'">'+esc(oc)+'</span><span class="run-task">'+taskHtml+'</span><span class="run-meta">'+bits.join(' &middot; ')+'</span></div>'+
-      '<div class="run-reason" title="'+esc(ccScenarioLabel(r.scenario))+'">'+kind+(reason?esc(reason):esc(ccScenarioLabel(r.scenario)))+'</div>'+pr+pane+'</div>';
+      '<div class="run-reason" title="'+esc(ccScenarioLabel(r.scenario))+'">'+kind+(reason?esc(reason):esc(ccScenarioLabel(r.scenario)))+'</div>'+pr+pane+cons+'</div>';
   }).join('');
   el.innerHTML=html;
 }

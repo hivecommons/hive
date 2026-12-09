@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/crux/claude"
+	"github.com/hivecommons/hive/pkg/consolediag"
 	"github.com/hivecommons/hive/crux/logread"
 	"github.com/hivecommons/hive/pkg/config"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
@@ -24,11 +25,15 @@ func (s *Server) registerLogReadRoutes() {
 // handleLogSources lists the fixed log source list, each marked available or
 // not with a reason. It names sources only, so the read role may call it.
 func (s *Server) handleLogSources(w http.ResponseWriter, r *http.Request) {
-	jsonResponse(w, logread.Sources(s.logReadOptions(nil)))
+	res := logread.Sources(s.logReadOptions(nil))
+	res.Sources = append(res.Sources, s.consoleSourceInfo())
+	jsonResponse(w, res)
 }
 
 // handleLogRead serves GET /api/logs/read?source=&lines=&since=&until=
-// &min_level=&include=&exclude=&cursor=. Log text can carry what a viewer
+// &min_level=&include=&exclude=&cursor=. source=contributor-console also
+// takes contributor=, instance=, session=, task=, format=text|jsonl and
+// download=1 (handleConsoleRead). Log text can carry what a viewer
 // with the read role must not see, so the handler itself requires read-write
 // or owner whatever middleware admitted the request.
 func (s *Server) handleLogRead(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +44,10 @@ func (s *Server) handleLogRead(w http.ResponseWriter, r *http.Request) {
 	req, msg := parseLogReadRequest(r)
 	if msg != "" {
 		jsonError(w, msg, http.StatusBadRequest)
+		return
+	}
+	if req.Source == consolediag.Source {
+		s.handleConsoleRead(w, r, req)
 		return
 	}
 	secrets := logread.NewSecretScrubber(logread.CollectSecretValues(s.logSecretSources()))
