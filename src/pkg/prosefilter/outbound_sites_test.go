@@ -180,7 +180,7 @@ var outboundSites = map[string]outboundSite{
 	"jev.callEndpoint":                                   machine(reasonModelPrompt),
 	"knowledge.(*Client).postJSON":                       machine(reasonInternalAPI),
 	"knowledge.(*Promoter).ingestToLayer":                machine(reasonInternalAPI),
-	"kubejob.(*Launcher).do":                             machine(reasonPlatform),
+	"kubejob.(*Launcher).doRead":                         machine(reasonPlatform),
 	"kubejob.(*Launcher).bridgeDo":                       machine(reasonPlatform),
 	"linearagent.postTokenForm":                          machine(reasonAuth),
 	"mailin.(*HubClient).do":                             machine(reasonSpokeToHub),
