@@ -225,6 +225,13 @@ func TestPackPreflightMissingPermissionUserAccountNamesBothSteps(t *testing.T) {
 			Permissions: map[string]string{"metadata": "read"},
 		}, nil
 	}
+	oldIdentity := appIdentityProbe
+	t.Cleanup(func() { appIdentityProbe = oldIdentity })
+	// The App is owned by a USER account here, which selects the personal
+	// settings URL form rather than the organization one.
+	appIdentityProbe = func(context.Context, *ghpkg.AppAuth) (ghpkg.AppIdentity, error) {
+		return ghpkg.AppIdentity{Owner: "testorg", OwnerType: "User", Slug: "my-hive"}, nil
+	}
 	srv := newFullServer(t)
 	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
 	srv.deps.Config.Governor.LiteLLM.Endpoint = "http://litellm:4000"

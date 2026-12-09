@@ -141,9 +141,11 @@ does. Two alert families come from the GitHub integration:
   minutes and fallen back to polling. Both messages carry the numbered setup
   steps, the per-hive-secret explanation, and the API-budget cost of polling.
   See [webhooks.md](webhooks.md#dashboard-banners-for-missing-or-dead-webhooks).
-- `github-app-missing-permission:<name>` — one banner per permission the App
-  installation has not granted that an enabled feature needs, naming the grant
-  and linking the App permission settings. See
+- `github-app-missing-permission:all` — one banner listing every permission the
+  installed App lacks versus the source App's declared set (the hub
+  permissions manifest merged over the compiled requirement rules). The link
+  points at the App owner's permission settings, resolved from `GET /app`; it
+  is omitted when the owner cannot be resolved. See
   [github-app-setup.md](github-app-setup.md#permission-preflight-banner).
 
 ## Übersicht widget

@@ -306,6 +306,14 @@ type AppAuthDiagnosis struct {
 	AccountType string
 	// AppSlug names the App for its Permissions & events page link.
 	AppSlug string
+	// AppOwner is the login that OWNS the App (GET /app .owner.login), and
+	// AppOwnerType is "User" or "Organization" for it. These are NOT the
+	// installation account: an App owned by one org can be installed on
+	// another, and building the permissions link from the installation account
+	// 404s in that case. Empty means "owner unknown" and AppPermissionsURL
+	// returns no link rather than guessing one.
+	AppOwner     string
+	AppOwnerType string
 	// InstallationID is the installation this hive is configured to use.
 	InstallationID int64
 	// IssuesPerm is the granted issues permission, when the installation

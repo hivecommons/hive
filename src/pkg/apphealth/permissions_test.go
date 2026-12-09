@@ -137,18 +137,61 @@ func TestPermissionGapMessageNamesGapsAndSettingsURL(t *testing.T) {
 			{Permission: PermissionChecks, Level: PermissionLevelRead, Feature: "reading CI check runs"},
 			{Permission: PermissionWorkflows, Level: PermissionLevelWrite, Feature: "merging workflow-file changes"},
 		},
-		"acme", "hive-app", "",
+		PermissionGapContext{
+			AppSlug:       "hive-app",
+			AppOwner:      "app-owner-org",
+			AppOwnerType:  "Organization",
+			SourceAppSlug: "hive-source",
+			APIURL:        "",
+		},
 	)
 	for _, want := range []string{
 		"`checks: read`", "`workflows: write`",
-		"https://github.com/organizations/acme/settings/apps/hive-app/permissions",
+		"the source App `hive-source` declares",
+		"2 permissions",
+		"https://github.com/organizations/app-owner-org/settings/apps/hive-app/permissions",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message missing %q: %s", want, msg)
 		}
 	}
-	if PermissionGapMessage(nil, "acme", "hive-app", "") != "" {
+	// The link must point at the App OWNER, never a guessed installation account.
+	if strings.Contains(msg, "organizations/acme") {
+		t.Errorf("message built a link from a guessed account: %s", msg)
+	}
+	if PermissionGapMessage(nil, PermissionGapContext{AppSlug: "hive-app"}) != "" {
 		t.Error("empty gap list must render an empty message")
+	}
+}
+
+func TestPermissionGapMessageOmitsLinkWithoutAppOwner(t *testing.T) {
+	msg := PermissionGapMessage(
+		[]PermissionRequirement{{Permission: PermissionChecks, Level: PermissionLevelRead}},
+		PermissionGapContext{AppSlug: "hive-app", APIURL: ""},
+	)
+	if strings.Contains(msg, "https://github.com") {
+		t.Errorf("message emitted a guessed settings URL with no owner: %s", msg)
+	}
+	if !strings.Contains(msg, "on the App's Permissions & events page") {
+		t.Errorf("message lacks the no-link remedy: %s", msg)
+	}
+	if !strings.Contains(msg, "1 permission") || strings.Contains(msg, "1 permissions") {
+		t.Errorf("singular permission not pluralised correctly: %s", msg)
+	}
+}
+
+func TestPermissionGapMessageReportsInstallationPendingSeparately(t *testing.T) {
+	msg := PermissionGapMessage(
+		[]PermissionRequirement{{Permission: PermissionOrganizationHooks, Level: PermissionLevelWrite}},
+		PermissionGapContext{
+			AppSlug:             "hive-app",
+			AppOwner:            "app-owner",
+			SourceAppSlug:       "hive-source",
+			InstallationPending: []PermissionRequirement{{Permission: PermissionWorkflows, Level: PermissionLevelWrite}},
+		},
+	)
+	if !strings.Contains(msg, "The installation has not accepted: `workflows: write`") {
+		t.Errorf("message did not separate the unaccepted installation grant: %s", msg)
 	}
 }
 

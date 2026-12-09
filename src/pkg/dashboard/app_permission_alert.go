@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/apphealth"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
@@ -24,10 +25,17 @@ import (
 // missing permission, so a banner disappears the moment that single grant
 // lands rather than waiting for all of them.
 
-// appPermissionAlertPrefix keys the per-permission "App is missing a
-// permission" banners. Keep the prefix so ClearSystemAlertsExcept can expire
-// the ones no longer missing on the next pass.
+// appPermissionAlertPrefix keys the "App is missing permissions" banner. The
+// prefix is kept (and still matched by ClearSystemAlertsExcept) so alerts from
+// the previous per-permission scheme — `github-app-missing-permission:<name>` —
+// are expired the first time the consolidated alert reconciles.
 const appPermissionAlertPrefix = "github-app-missing-permission:"
+
+// appPermissionAlertAllID is the SINGLE banner that now enumerates every
+// missing permission. One alert (rather than one per permission) keeps the
+// list in one place and one remedy, and avoids N overlapping banners that each
+// repeat the same source-App context.
+const appPermissionAlertAllID = appPermissionAlertPrefix + "all"
 
 // appPermissionAlertSeverity is a warning: the hive still works, but the
 // affected feature will fail or degrade when it reaches the missing grant.
@@ -174,24 +182,26 @@ func (s *Server) fetchHubPermissionManifest(ctx context.Context) (*apphealth.Per
 	return &m, "ok"
 }
 
-// appPermissionAlertID is the banner id for one missing permission.
-func appPermissionAlertID(permission string) string {
-	return appPermissionAlertPrefix + permission
+// appIdentityProbe resolves the authenticated App (owner, slug, declared
+// permissions) from GET /app; tests swap it.
+var appIdentityProbe = func(ctx context.Context, auth *ghpkg.AppAuth) (ghpkg.AppIdentity, error) {
+	if auth == nil {
+		return ghpkg.AppIdentity{}, fmt.Errorf("GitHub App auth not configured")
+	}
+	return auth.Identity(ctx)
 }
 
 // reconcileAppPermissionAlerts is level-triggered: missing is the complete
-// current set, so any previously raised permission banner not in it is cleared.
-// Each missing permission gets its own alert naming that grant and the App
-// settings URL, so granting one removes exactly that banner.
-func (s *Server) reconcileAppPermissionAlerts(missing []apphealth.PermissionRequirement, account, appSlug, apiURL string) {
-	keep := make(map[string]struct{}, len(missing))
-	for _, m := range missing {
-		id := appPermissionAlertID(m.Permission)
-		keep[id] = struct{}{}
-		msg := apphealth.PermissionGapMessage([]apphealth.PermissionRequirement{m}, account, appSlug, apiURL)
-		s.AddSystemAlert(id, appPermissionAlertSeverity, msg)
+// current set, so when it is empty every permission banner is cleared. A
+// non-empty set is rendered as ONE alert enumerating all the gaps, so an
+// operator sees the whole diff at once instead of one banner per permission.
+func (s *Server) reconcileAppPermissionAlerts(missing []apphealth.PermissionRequirement, ctx apphealth.PermissionGapContext) {
+	if len(missing) == 0 {
+		s.ClearSystemAlertsExcept(appPermissionAlertPrefix, nil)
+		return
 	}
-	s.ClearSystemAlertsExcept(appPermissionAlertPrefix, keep)
+	s.AddSystemAlert(appPermissionAlertAllID, appPermissionAlertSeverity, apphealth.PermissionGapMessage(missing, ctx))
+	s.ClearSystemAlertsExcept(appPermissionAlertPrefix, map[string]struct{}{appPermissionAlertAllID: {}})
 }
 
 // StartAppPermissionPreflight runs the permission preflight from a background
@@ -228,7 +238,7 @@ func (s *Server) runAppPermissionPreflight(ctx context.Context) {
 	auth := s.deps.GHAppAuth
 	if auth == nil {
 		// Token-authenticated hive: there is no installation to check.
-		s.reconcileAppPermissionAlerts(nil, "", "", "")
+		s.reconcileAppPermissionAlerts(nil, apphealth.PermissionGapContext{})
 		return
 	}
 	info, err := installationPermissionProbe(ctx, auth)
@@ -253,6 +263,45 @@ func (s *Server) runAppPermissionPreflight(ctx context.Context) {
 			"compiled", fmt.Sprintf("v%d", apphealth.CompiledPermissionsVersion),
 			"hub", hub, "hub_status", hubStatus, "app", info.AppSlug, "required", len(required))
 	}
-	missing := apphealth.MissingPermissions(info.Permissions, required)
-	s.reconcileAppPermissionAlerts(missing, info.Account, info.AppSlug, cfg.GitHub.APIURL)
+
+	// The primary comparison is the App's DECLARED permissions (GET /app)
+	// against the source App's permission set (the hub manifest merged over the
+	// compiled floor). The installation's granted permissions are consulted
+	// only to separate "the App does not declare it" from "the App declares it
+	// but this installation has not accepted the update yet".
+	gapCtx := apphealth.PermissionGapContext{AppSlug: info.AppSlug, APIURL: cfg.GitHub.APIURL}
+	granted := info.Permissions
+	if ident, ierr := appIdentityProbe(ctx, auth); ierr == nil {
+		granted = ident.Permissions
+		gapCtx.AppSlug = ident.Slug
+		gapCtx.AppOwner = ident.Owner
+		gapCtx.AppOwnerType = ident.OwnerType
+		if manifest != nil && merged {
+			// Name the source App only when its manifest actually shaped the
+			// requirement set; an ignored manifest is not a source comparison.
+			gapCtx.SourceAppSlug = manifest.AppSlug
+		}
+	} else if s.logger != nil {
+		// No GET /app means no owner for a settings link and no way to tell an
+		// App-level gap from an unaccepted installation update. Fall back to
+		// the installation's grants and do not claim a source-App comparison.
+		s.logger.Debug("permission preflight: could not resolve the authenticated App; using installation grants without a settings link",
+			"error", ierr)
+	}
+	missing := apphealth.MissingPermissions(granted, required)
+	if gapCtx.AppOwner != "" && len(missing) > 0 {
+		// Permissions the App declares but this installation has not granted.
+		// Anything already in `missing` is absent at the App level, so it is
+		// not reported a second time as pending.
+		atApp := make(map[string]struct{}, len(missing))
+		for _, m := range missing {
+			atApp[m.Permission] = struct{}{}
+		}
+		for _, m := range apphealth.MissingPermissions(info.Permissions, required) {
+			if _, dup := atApp[m.Permission]; !dup {
+				gapCtx.InstallationPending = append(gapCtx.InstallationPending, m)
+			}
+		}
+	}
+	s.reconcileAppPermissionAlerts(missing, gapCtx)
 }
