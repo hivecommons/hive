@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -462,11 +463,60 @@ func DetectRedMainFixPRs(fact *redmain.Fact, prs []PullRequest, changedPaths fun
 	return out
 }
 
+// DetectRedMainCarriedFixPRs returns the fix PRs among a repo's carried
+// work rows (stacked_prs.go): a PR carried by an open stack PR is sidelined
+// out of Items and Held, but it stays the fix for a red main, and the
+// fix-main task then lands its stack (hivecommons/hive#22656). A carried
+// fix cannot be Confirmed here (its CI gates on the stack PR, and a work
+// row carries no CI state), so it sorts with the unconfirmed fixes.
+func DetectRedMainCarriedFixPRs(fact *redmain.Fact, rows []RepoWorkPR, changedPaths func(fullRepo string, number int, headSHA string) []string) []redmain.FixPR {
+	if fact == nil {
+		return nil
+	}
+	var out []redmain.FixPR
+	for i := range rows {
+		row := &rows[i]
+		if row.Bucket != workBucketPRCarried || row.Number <= 0 || !repoRefsMatch(row.Repo, fact.Repo) {
+			continue
+		}
+		stack, carried := carriedStackOf(row)
+		if !carried || stack <= 0 {
+			continue
+		}
+		var paths []string
+		if changedPaths != nil {
+			paths = changedPaths(fact.Repo, row.Number, row.HeadSHA)
+		}
+		in := redmain.PRInput{Labels: row.Labels, Paths: paths}
+		for _, li := range row.LinkedIssues {
+			if li.Via == "" || li.Via == PRLinkViaFixes {
+				in.ClosingIssues = append(in.ClosingIssues, li.Number)
+			}
+		}
+		for _, li := range row.ReferencedIssues {
+			if li.Via == PRLinkViaFixes {
+				in.ClosingIssues = append(in.ClosingIssues, li.Number)
+			}
+		}
+		if via, ok := redmain.FixesMain(fact, in); ok {
+			out = append(out, redmain.FixPR{
+				Number:    row.Number,
+				URL:       row.URL,
+				Via:       via,
+				CarriedBy: stack,
+				WaitingOn: fmt.Sprintf("stack #%d", stack),
+			})
+		}
+	}
+	return out
+}
+
 // StampRedMain sets actionable.RedMain to the red-main fact of every active
 // repo whose breaker is tripped at now, with the fix PRs among the
-// snapshot's open PRs, and remembers those fix PRs for the PR-request
-// refusal. A repo whose main went green drops out, which is what lifts the
-// pause and the fix-first ordering.
+// snapshot's open PRs (carried ones included, so a fix that is the bottom
+// of a stack stays the fix), and remembers those fix PRs for the
+// PR-request refusal. A repo whose main went green drops out, which is what
+// lifts the pause and the fix-first ordering.
 func (c *Client) StampRedMain(actionable *ActionableResult, changedPaths func(fullRepo string, number int, headSHA string) []string, now time.Time) {
 	if c == nil || actionable == nil {
 		return
@@ -483,6 +533,8 @@ func (c *Client) StampRedMain(actionable *ActionableResult, changedPaths func(fu
 			continue
 		}
 		fact.FixPRs = DetectRedMainFixPRs(fact, prs, changedPaths)
+		fact.FixPRs = append(fact.FixPRs, DetectRedMainCarriedFixPRs(fact, actionable.WorkDetailsByRepo[repo].PRs, changedPaths)...)
+		redmain.SortFixPRs(fact.FixPRs)
 		facts[key] = fact
 		fixes[strings.ToLower(key)] = fact.FixPRs
 	}

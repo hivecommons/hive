@@ -568,6 +568,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassOpenPRGuardListingFailed, message: "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"},
 		{class: ClassModelsEndpointEmpty, message: "no models found from any endpoint"},
 		{class: ClassAgentLoginRequired, message: "login required detected"},
+		{class: ClassAgentLoginRestartGaveUp, message: "giving up on token-triggered restart: the agent is still at a login prompt"},
 		{class: ClassPRRequestHeadUnpushed, message: "pr-request watcher: head branch is not on the remote"},
 		{class: ClassPRRequestHeadInvalid, message: "pr-request watcher: head is not a pushable branch, request rejected"},
 		{class: ClassPushBranchLeaseRejected, message: "push-branch-request watcher: lease rejected: remote branch moved to a commit this lane did not author"},
@@ -680,6 +681,13 @@ func TestRuntimeClassThresholdValues(t *testing.T) {
 	}
 	if s := Classes[ClassUnclassifiedRepeated]; s.IdleClear != 2*s.Window {
 		t.Fatalf("unclassified_error_repeated IdleClear = %s, want 2× window", s.IdleClear)
+	}
+	// The token-restart give-up is latched to once per agent per episode by
+	// the heal's own cap (#17483), so the class keeps the catch-all's repeat
+	// threshold (it fires when several agents gave up, not when one did) and
+	// routes the report to the spoke owner instead of code-defect triage.
+	if s := Classes[ClassAgentLoginRestartGaveUp]; s.MinCount != unclassifiedRepeatCount || s.Window != unclassifiedRepeatWindow || s.IdleClear != unclassifiedIdleClear || !s.LogFed || s.Severity != "medium" || s.Component != "agent-runtime" {
+		t.Fatalf("agent_login_restart_gave_up = %+v", s)
 	}
 }
 
@@ -965,6 +973,9 @@ func TestMatchesExplicitClass(t *testing.T) {
 	}
 	if !MatchesExplicitClass("issue-request watcher: request exceeded retry horizon") {
 		t.Fatal("issue-request watcher keyword not matched")
+	}
+	if !MatchesExplicitClass("giving up on token-triggered restart: the agent is still at a login prompt") {
+		t.Fatal("token-restart give-up not matched")
 	}
 	if MatchesExplicitClass("some brand new failure nobody classified") {
 		t.Fatal("unclassified message matched an explicit class")

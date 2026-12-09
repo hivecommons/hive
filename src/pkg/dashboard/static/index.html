@@ -3761,6 +3761,10 @@
     .search-hit-snippet { margin-top: var(--sp-1); color: var(--text-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
     .search-redacted { font-size: var(--fs-2xs); font-weight: 700; padding: 0 var(--sp-2); border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--red) 45%, transparent); color: var(--red); cursor: help; }
     .repo-paused-pill { flex: 0 0 auto; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; line-height: 1; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; text-transform: uppercase; border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent); background: color-mix(in srgb, var(--yellow) 15%, transparent); color: var(--yellow); cursor: help; }
+    /* CI pressure pill (#22649): its own class, not .repo-paused-pill — that class
+       tints and dims the whole card as paused (.repo-card:has(.repo-paused-pill)). */
+    .repo-ci-pressure-pill { flex: 0 0 auto; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; line-height: 1; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; text-transform: uppercase; border: 1px solid color-mix(in srgb, var(--indigo) 45%, transparent); background: color-mix(in srgb, var(--indigo) 12%, transparent); color: var(--indigo); cursor: help; }
+    .repo-ci-pressure-pill[data-level="saturated"] { border-color: color-mix(in srgb, var(--red) 45%, transparent); background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); }
     /* project.reference_repos (#18015): a studied-not-worked repo. Muted
        border, no stats block, one tier chip. */
     .repo-card-reference { border-style: dashed; opacity: 0.85; }
@@ -44465,6 +44469,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             + '. No agent writes to it and none is handed work on it; it is still watched, scored and counted here.'
           : '';
         const pausedPill = r.paused ? `<span class="repo-paused-pill" title="${esc(pauseTip)}">⏸ paused</span>` : '';
+        const ciPressurePill = r.ciPressure && r.ciPressure.level && r.ciPressure.level !== 'normal'
+          ? `<span class="repo-ci-pressure-pill" data-level="${esc(r.ciPressure.level)}" title="${esc('CI queue: ' + r.ciPressure.queued + ' queued, ' + r.ciPressure.inProgress + ' running, oldest queued ' + Math.round(r.ciPressure.oldestQueuedAgeS / 60) + 'm')}">CI ${esc(r.ciPressure.level)}</span>` : '';
         // Red-main circuit breaker (#13630): a required check red on the
         // default branch past the repo's threshold pauses new PRs here.
         const redMainHtml = r.redMainLine ? (() => {
@@ -44553,7 +44559,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${cardForge.kind === 'github'
             ? `<div class="repo-provider-label" style="color:${isPublic ? 'var(--muted)' : 'var(--indigo)'}" title="This repo lives on ${esc(hostLabel)}${isPublic ? '' : ' (GitHub Enterprise), not public github.com'}">${esc(hostLabel)}${isPublic ? '' : ' · Enterprise'}</div>`
             : `<div class="repo-provider-label" data-forge="${esc(cardForge.kind)}" style="color:var(--indigo)" title="This repo lives on ${esc(cardForge.name)} at ${esc(cardForge.host)}">${cardForge.icon} ${esc(cardForge.name)} · ${esc(cardForge.host)}</div>`}
-          <div class="repo-name">${orderHandle}<a href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${esc(r.full || r.name)}" style="color:inherit;text-decoration:none">${esc(r.full || r.name)}</a><span class="repo-header-badges">${overviewFilter && overviewRepoMatches ? `<span class="repo-filtered-chip">${overviewRepoMatches.count} matching</span>` : ''}${pillFilterIsActive ? repoPillFilterClearChip(repoFilterCounts) : ''}${swarmPill}${currentBasePill}${forkPill}${pausedPill}${repoHealthSlotHTML(cardRepo)}</span>${autoMergeBtn}${openPrsCtl}${strategyBtn}<span class="repo-header-spacer"></span><span class="repo-header-actions">${writebackCtl}${swarmBtn}${pauseBtn}</span></div>${redMainHtml}
+          <div class="repo-name">${orderHandle}<a href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${esc(r.full || r.name)}" style="color:inherit;text-decoration:none">${esc(r.full || r.name)}</a><span class="repo-header-badges">${overviewFilter && overviewRepoMatches ? `<span class="repo-filtered-chip">${overviewRepoMatches.count} matching</span>` : ''}${pillFilterIsActive ? repoPillFilterClearChip(repoFilterCounts) : ''}${swarmPill}${currentBasePill}${forkPill}${ciPressurePill}${pausedPill}${repoHealthSlotHTML(cardRepo)}</span>${autoMergeBtn}${openPrsCtl}${strategyBtn}<span class="repo-header-spacer"></span><span class="repo-header-actions">${writebackCtl}${swarmBtn}${pauseBtn}</span></div>${redMainHtml}
           <div class="repo-stats">
             <div class="repo-stat"><a href="${esc(repoUrl + cardForge.issuesPath)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="spark-row"><span class="num">${r.issues >= 0 ? r.issues : '?'}</span>${iSpark}</div><div class="label">issues</div></a>${issueBreakdown}</div>
             <div class="repo-stat"><a href="${esc(repoUrl + cardForge.changesPath)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="spark-row"><span class="num">${r.prs >= 0 ? r.prs : '?'}</span>${pSpark}</div><div class="label">PRs</div></a>${prBreakdown}</div>
@@ -73579,6 +73585,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Autonomy & ACMM', label: 'Write-back containment', key: 'writeback.unsolicited.min_level', text: 'write-back writeback containment unsolicited comments labels sentinel hold-gate stage labels opt-in label backfill per repo mode suppressed acmm level duplicate dedupe burst rate cap hourly writeback.unsolicited.min_level writeback.unsolicited.require_labels writeback.unsolicited.backfill writeback.per_repo writeback.kinds unlabeled_min_level own_only without label hive-authored only writeback.dedupe.enabled writeback.dedupe.same_item_ttl writeback.dedupe.burst_items writeback.dedupe.burst_window writeback.dedupe.hourly_cap' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Superseded PR grace period', key: 'supersession_sweep.grace_period', text: 'supersession superseded grace period close contributor pr supersession_sweep.grace_period' },
       { tab: 'Features', section: 'Quality loops & release health', label: 'Shared-CI recovery', key: 'shared_ci_rerun.enabled', text: 'shared ci rerun re-run failed jobs incident recovery tracking issue outage actions write shared_ci_rerun.enabled' },
+      { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Stack-carried PR recognition', key: 'consolidator.stack_prs.enabled', text: 'consolidator stack prs carried constituent stack pr sha containment compare carries depends-on body convention recognition skip fix-pr retrigger merge consolidator.stack_prs.enabled' },
       { tab: 'Features', section: 'Quality loops & release health', label: 'Compliance posture windows', key: 'compliance.posture_checks.window_days', text: 'compliance posture look-back window history retention compliance.posture_checks.window_days compliance.posture_checks.history_days' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Swarm banner wording', key: 'swarm.event_name', text: 'swarm event name call to arms leaderboard title banner swarm.event_name swarm.call_to_arms swarm.leaderboard_title' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Tool approval inbox path', key: 'tool_approval.inbox_path', text: 'tool approval inbox pending approvals path tool_approval.inbox_path' },
@@ -91668,6 +91675,14 @@ function burnAreaChart() {
         ${renderGovDecisionsDelegateSection((_configState.data || {}).decisions_delegate || {})}
         ${renderGovCodeScanningSection((_configState.data || {}).code_scanning || {})}
 
+        <div class="settings-subsection">
+          <div class="settings-subsection-title">Stack-carried PR recognition ${settingHelpMark('settings', 'features', 'Stack-carried PR recognition', `The consolidator's inbound half: each repository enumeration detects which open PRs a maintainer's open stack PR carries - the stack head containing the constituent's head SHA (compare API, cached and bounded), a Carries: #N or Stack: #N body line, or the stack PR's own Depends-on naming its constituents - and exposes the carry as a predicate the governor's skip rules and the runner-shutdown CI re-run read. Read-only GitHub traffic; see src/docs/labels-and-control-signals/reference.md.`)}</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${f.consolidatorStackPRsEnabled !== false ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="consolidatorStackPRsEnabled"></div>
+            <span class="config-toggle-label">Recognize stack-carried PRs ${yamlHint('consolidator.stack_prs.enabled')} ${settingHelpMark('settings', 'features', 'Recognize stack-carried PRs', `On by default. While an open stack PR carries a constituent, the carried-PR skip rules treat the constituent the way they treat a draft, and the runner-shutdown CI re-run leaves it to the stack. Turn off only to debug recognition; the detection is read-only.`)}</span>
+          </div>
+          <div class="config-help">Applies on the next enumeration.</div>
+        </div>
         <div class="settings-subsection">
           <div class="settings-subsection-title">Superseded PR grace ${settingHelpMark('settings', 'features', 'Superseded PR grace', `Timing of the superseded-PR sweep.`)}</div>
           <div class="config-field-row">

@@ -12,7 +12,10 @@ import (
 
 type GovernorConfig struct {
 	// CI is governor.ci (hivecommons/hive#16603); see GovernorCIConfig.
-	CI                   GovernorCIConfig      `yaml:"ci,omitempty" json:"ci,omitempty"`
+	CI GovernorCIConfig `yaml:"ci,omitempty" json:"ci,omitempty"`
+	// CIPressureSetting is governor.ci_pressure (hivecommons/hive#22649); read
+	// it through CIPressure(), which applies the defaults.
+	CIPressureSetting    CIPressureConfig      `yaml:"ci_pressure,omitempty" json:"ci_pressure,omitzero"`
 	Modes                map[string]ModeConfig `yaml:"modes"`
 	EvalIntervalS        int                   `yaml:"eval_interval_s"`
 	EvalIntervalMaxS     int                   `yaml:"eval_interval_max_s,omitempty"`

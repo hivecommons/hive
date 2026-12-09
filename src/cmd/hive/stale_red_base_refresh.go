@@ -87,6 +87,20 @@ func refreshStaleRedBehindPRs(
 	if cfg == nil || refresher == nil || actionable == nil {
 		return nil
 	}
+	// CI pressure (#22650): enforce parks the stale-red refresh on each repo
+	// whose queue is busy or worse: every refresh merges the base into a
+	// red PR, a full CI run. A parked PR spends no memo. When every PR's
+	// repo is parked the pass returns before spending the pass clock, so
+	// the refresh runs on the first cycle after the level drops; otherwise
+	// the parked repos wait for the next pass.
+	gate := newCIPressureGate(cfg, "stale_red_base_refresh", logger)
+	prRepos := make([]string, 0, len(actionable.PRs.Items))
+	for _, pr := range actionable.PRs.Items {
+		prRepos = append(prRepos, fullRepoName(pr.Repo, cfg.Project.Org))
+	}
+	if gate.allParked(prRepos) {
+		return nil
+	}
 	st := staleRedRefresh
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -124,6 +138,9 @@ func refreshStaleRedBehindPRs(
 				bots = newStaleRedBotPass(cfg, refresher, logger, now)
 			}
 			bots.noteGreen(repo, pr)
+		}
+		if gate.parked(repo) {
+			continue
 		}
 		skip := staleRedRefreshSkip(pr)
 		botBranch := skip == "dependency-bot-branch"

@@ -423,3 +423,32 @@ func TestRebuildPRBreakdownCountsCarried(t *testing.T) {
 		t.Fatalf("rebuildPRBreakdown = %+v, want %+v", got, want)
 	}
 }
+
+func TestBuildRepos_CIPressureOnCardAndStatusJSON(t *testing.T) {
+	cfg := &config.Config{Project: config.ProjectConfig{Org: "acme", Repos: []string{"hive"}}}
+	github.SetCIPressure(map[string]github.CIPressureStatus{
+		"hive": {Level: "busy", Queued: 6, InProgress: 2, OldestQueuedAgeS: 720},
+	})
+	defer github.SetCIPressure(nil)
+	repos := buildReposWithForge(cfg, &github.ActionableResult{}, governor.State{}, nil)
+	if len(repos) != 1 || repos[0].CIPressure == nil {
+		t.Fatalf("repo card missing ciPressure: %+v", repos)
+	}
+	raw, err := json.Marshal(repos[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		CIPressure struct {
+			Level            string `json:"level"`
+			Queued           int    `json:"queued"`
+			OldestQueuedAgeS int64  `json:"oldestQueuedAgeS"`
+		} `json:"ciPressure"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.CIPressure.Level != "busy" || out.CIPressure.Queued != 6 || out.CIPressure.OldestQueuedAgeS != 720 {
+		t.Fatalf("payload = %s", raw)
+	}
+}

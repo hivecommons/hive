@@ -1094,6 +1094,13 @@ func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, re
 	if c.leaveBaseSyncToDependencyBot(displayRepo, owner, repo, pr, "update-branch") {
 		return AutoMergeSweepEvent{}, "behind", nil
 	}
+	// Queue-aware base sync (#22646): on a queue-gated base the merge queue
+	// re-tests on the current base, so the update would only restart the
+	// PR's CI. The PR holds as behind, exactly as a dependency bot's does.
+	if d, skip := c.skipBaseSyncForPR(ctx, owner, repo, number, pr.GetBase().GetRef(), pr.GetMergeableState()); skip {
+		c.info("automerge update-branch skipped: "+d.Reason, "repo", displayRepo, "pr", number, "reason", reason)
+		return AutoMergeSweepEvent{}, "behind", nil
+	}
 	fork := c.isForkPR(pr)
 	if fork {
 		if checks := c.waitingForkGuard(ctx, owner, repo, number, headSHA); len(checks) > 0 {

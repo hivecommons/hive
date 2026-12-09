@@ -241,7 +241,11 @@ func enforceHoldGuard(
 	// A promotion branch is never updated (promotionBranchPR). Its branch
 	// updates are GitHub writes: only the GitHub share of the held list
 	// reaches it.
-	maintainHeldPRMergeability(ctx, ghClient, writer, store, org, withoutPromotionBranches(cfg, githubPRView(cfg, actionable).PRs.Held), fetchCommits, heldPRConflictReturnsToAuthor(cfg), logger)
+	// CI pressure (#22650): enforce parks the refresh for the cycle on each
+	// repo whose queue is busy or worse: every update-branch is a new head
+	// and a full CI run. The snapshots and lift checks around it are
+	// unaffected; a parked repo's refresh resumes when its level drops.
+	maintainHeldPRMergeability(ctx, ghClient, writer, store, org, heldOutsideCIPressure(cfg, withoutPromotionBranches(cfg, githubPRView(cfg, actionable).PRs.Held), logger), fetchCommits, heldPRConflictReturnsToAuthor(cfg), logger)
 
 	// (2) Check every open PR that WAS hold-gated (has a snapshot) and no
 	// longer is (it enumerated as actionable): the hold lifted this window.
@@ -401,6 +405,23 @@ func enforceHoldGuard(
 	return reReview
 }
 
+// heldOutsideCIPressure is held without the PRs on repos where CI pressure
+// (#22650) parks the held-PR mergeability refresh this cycle.
+func heldOutsideCIPressure(cfg *config.Config, held []github.PullRequest, logger *slog.Logger) []github.PullRequest {
+	gate := newCIPressureGate(cfg, "held_pr_mergeability_refresh", logger)
+	org := ""
+	if cfg != nil {
+		org = cfg.Project.Org
+	}
+	var out []github.PullRequest
+	for _, pr := range held {
+		if !gate.parked(fullRepoName(pr.Repo, org)) {
+			out = append(out, pr)
+		}
+	}
+	return out
+}
+
 // maintainHeldPRMergeability closes the second half of #10437: a hold-gated
 // PR must stay mergeable while it waits on a human, not merely frozen. GitHub
 // still computes mergeable_state for a held PR, so a held PR can silently go
@@ -496,6 +517,22 @@ func maintainHeldPRMergeability(
 			logger.Debug("hold guard: held PR branch belongs to a dependency bot; leaving the base sync to the bot",
 				"repo", repo, "pr", pr.Number, "head_ref", pr.HeadRef, "author", pr.Author, "mergeable_state", state)
 			continue
+		}
+		// Queue-aware base sync (hivecommons/hive#22646): on a queue-gated
+		// base the merge queue re-tests on the current base, so the
+		// merge-from-base would only restart the PR's CI; enforce leaves the
+		// branch behind. Like the push relay's guard (#22648) the writer
+		// consults the verdict only in enforce, the only mode that refuses a
+		// base sync. A dirty PR is never skipped (its conflict still needs
+		// the notice paths below).
+		if ghClient.QueueAwareBaseSyncEnforced() {
+			if d := ghClient.ShouldSkipBaseSync(ctx, github.BaseSyncCandidate{
+				Repo: repo, Base: pr.BaseRef, Number: pr.Number, MergeState: state,
+			}); d.Skip {
+				logger.Debug("hold guard: held PR base refresh skipped; "+d.Reason,
+					"repo", repo, "pr", pr.Number, "mergeable_state", state)
+				continue
+			}
 		}
 		if state == "dirty" && conflictToAuthor != nil && conflictToAuthor(pr) {
 			logger.Debug("hold guard: held contributor PR conflicts with its base; the stage route returns it to its author",
