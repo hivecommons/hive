@@ -30,7 +30,7 @@ func baseInput(now time.Time) Input {
 	}
 }
 
-func changeAgents(changes []Change) []string {
+func changedAgentNames(changes []Change) []string {
 	out := make([]string, 0, len(changes))
 	for _, c := range changes {
 		out = append(out, c.Agent)
@@ -71,7 +71,7 @@ func TestEvaluateSurgePausesProducersOnly(t *testing.T) {
 	if got == nil {
 		t.Fatal("Evaluate returned nil for a surge-band state with active producers")
 	}
-	agents := changeAgents(got.Changes)
+	agents := changedAgentNames(got.Changes)
 	if !contains(agents, "architect") {
 		t.Errorf("surge suggestion does not pause producer %q: changes=%v", "architect", got.Changes)
 	}
@@ -464,7 +464,7 @@ func TestEvaluateHonoursConfiguredEffects(t *testing.T) {
 	if got == nil {
 		t.Fatal("Evaluate returned nil for a surge-band state with active producers")
 	}
-	agents := changeAgents(got.Changes)
+	agents := changedAgentNames(got.Changes)
 	if contains(agents, "scanner") {
 		t.Errorf("scanner was paused even though it is a drain lane: %v", agents)
 	}
