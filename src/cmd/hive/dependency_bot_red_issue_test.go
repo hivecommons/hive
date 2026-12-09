@@ -354,7 +354,7 @@ func (h *depBotHarness) redIssuePassWith(at time.Time, adopt depBotAdoptPolicy, 
 	h.t.Helper()
 	a := &github.ActionableResult{}
 	a.PRs.Items = prs
-	sweepDependencyBotHandoffs(context.Background(), h.store, "acme", 0, adopt, ri, h.writer, reader, a, func() time.Time { return at }, discardLogger())
+	sweepDependencyBotHandoffs(context.Background(), h.store, "acme", 0, adopt, ri, nil, h.writer, reader, a, func() time.Time { return at }, discardLogger())
 }
 
 func (h *depBotHarness) redIssuePassAt(at time.Time, adopt depBotAdoptPolicy, ri depBotRedIssuePolicy, prs ...github.PullRequest) {
@@ -968,7 +968,7 @@ func TestDependencyBotRedIssueHandoffRetryReusesIssue(t *testing.T) {
 	a := &github.ActionableResult{}
 	a.PRs.Items = []github.PullRequest{pr}
 	for _, at := range []time.Time{depBotT0, depBotT0.Add(depBotRedCIGrace), depBotT0.Add(depBotRedCIGrace + time.Minute)} {
-		sweepDependencyBotHandoffs(context.Background(), h.store, "acme", 0, depBotAdoptPolicy{}, f.policy(), w, h.reader, a, func() time.Time { return at }, discardLogger())
+		sweepDependencyBotHandoffs(context.Background(), h.store, "acme", 0, depBotAdoptPolicy{}, f.policy(), nil, w, h.reader, a, func() time.Time { return at }, discardLogger())
 	}
 	if f.creates != 1 || f.lookups != 1 {
 		t.Fatalf("creates=%d lookups=%d, want one of each", f.creates, f.lookups)
@@ -1307,7 +1307,7 @@ func TestDependencyBotRedIssueAsksBotRebaseOnceFixLands(t *testing.T) {
 		pass := func(at time.Time, pr github.PullRequest) {
 			a := &github.ActionableResult{}
 			a.PRs.Items = []github.PullRequest{pr}
-			sweepDependencyBotHandoffs(context.Background(), h.store, "acme", 0, depBotAdoptPolicy{}, f.policy(), h.writer, h.reader, a, func() time.Time { return at }, discardLogger())
+			sweepDependencyBotHandoffs(context.Background(), h.store, "acme", 0, depBotAdoptPolicy{}, f.policy(), nil, h.writer, h.reader, a, func() time.Time { return at }, discardLogger())
 		}
 		return h, f, pass
 	}

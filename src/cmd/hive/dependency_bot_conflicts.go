@@ -311,7 +311,12 @@ func runDependencyBotConflictSweep(ctx context.Context, cfg *config.Config, writ
 	}
 	adopt := depBotAdoptPolicyFromConfig(cfg, reader, logger)
 	redIssue := depBotRedIssuePolicyFromConfig(cfg, reader, logger)
-	sweepDependencyBotHandoffs(ctx, getDepBotConflictStore(), org, cfg.DependencyBotRebaseAfter(), adopt, redIssue, writer, reader, actionable, time.Now, logger)
+	// CI pressure (#22650): enforce parks the rebase requests on each repo
+	// whose queue is busy or worse: each request makes the bot rebase, a
+	// new head, a full CI run. A parked request is retried next pass, and
+	// the hand-offs it holds back stay held meanwhile.
+	parked := newCIPressureGate(cfg, "dependency_bot_rebase", logger).parked
+	sweepDependencyBotHandoffs(ctx, getDepBotConflictStore(), org, cfg.DependencyBotRebaseAfter(), adopt, redIssue, parked, writer, reader, actionable, time.Now, logger)
 }
 
 // sweepDependencyBotConflicts is the sweep with auto_merge.dependency_bot_adopt
@@ -342,11 +347,12 @@ func sweepDependencyBotConflictsWith(
 	now func() time.Time,
 	logger *slog.Logger,
 ) {
-	sweepDependencyBotHandoffs(ctx, store, org, rebaseAfter, adopt, depBotRedIssuePolicy{}, writer, reader, actionable, now, logger)
+	sweepDependencyBotHandoffs(ctx, store, org, rebaseAfter, adopt, depBotRedIssuePolicy{}, nil, writer, reader, actionable, now, logger)
 }
 
 // sweepDependencyBotHandoffs is the sweep with both opt-in policies; the
 // zero depBotRedIssuePolicy is auto_merge.dependency_bot_red_issue off.
+// ciPressureParked, when set, parks the rebase requests on a repo (#22650).
 func sweepDependencyBotHandoffs(
 	ctx context.Context,
 	store *depBotConflictStore,
@@ -354,6 +360,7 @@ func sweepDependencyBotHandoffs(
 	rebaseAfter time.Duration,
 	adopt depBotAdoptPolicy,
 	redIssue depBotRedIssuePolicy,
+	ciPressureParked func(repo string) bool,
 	writer forge.IssueWriter,
 	reader depBotPRReader,
 	actionable *github.ActionableResult,
@@ -384,7 +391,7 @@ func sweepDependencyBotHandoffs(
 	if rebaseAfter <= 0 {
 		rebaseAfter = config.DefaultDependencyBotRebaseAfterS * time.Second
 	}
-	stranded := depBotRebaseCheck{store: store, reader: reader, window: rebaseAfter, now: now(), logger: logger, queueRejectedBehind: depBotQueueRejectedBehindFor(reader)}
+	stranded := depBotRebaseCheck{store: store, reader: reader, window: rebaseAfter, now: now(), logger: logger, queueRejectedBehind: depBotQueueRejectedBehindFor(reader), ciPressureParked: ciPressureParked}
 
 	issues := newDepBotRedIssuePass(redIssue, seen)
 	undoDependencyBotConflicts(ctx, store, writer, reader, seen, issues.states, logger)

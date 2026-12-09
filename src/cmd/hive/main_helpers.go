@@ -241,7 +241,11 @@ func enforceHoldGuard(
 	// A promotion branch is never updated (promotionBranchPR). Its branch
 	// updates are GitHub writes: only the GitHub share of the held list
 	// reaches it.
-	maintainHeldPRMergeability(ctx, ghClient, writer, store, org, withoutPromotionBranches(cfg, githubPRView(cfg, actionable).PRs.Held), fetchCommits, heldPRConflictReturnsToAuthor(cfg), logger)
+	// CI pressure (#22650): enforce parks the refresh for the cycle on each
+	// repo whose queue is busy or worse: every update-branch is a new head
+	// and a full CI run. The snapshots and lift checks around it are
+	// unaffected; a parked repo's refresh resumes when its level drops.
+	maintainHeldPRMergeability(ctx, ghClient, writer, store, org, heldOutsideCIPressure(cfg, withoutPromotionBranches(cfg, githubPRView(cfg, actionable).PRs.Held), logger), fetchCommits, heldPRConflictReturnsToAuthor(cfg), logger)
 
 	// (2) Check every open PR that WAS hold-gated (has a snapshot) and no
 	// longer is (it enumerated as actionable): the hold lifted this window.
@@ -399,6 +403,23 @@ func enforceHoldGuard(
 	// held). See holdguard.Retention for why absence-pruning would be unsafe.
 	store.Prune(holdguard.Retention)
 	return reReview
+}
+
+// heldOutsideCIPressure is held without the PRs on repos where CI pressure
+// (#22650) parks the held-PR mergeability refresh this cycle.
+func heldOutsideCIPressure(cfg *config.Config, held []github.PullRequest, logger *slog.Logger) []github.PullRequest {
+	gate := newCIPressureGate(cfg, "held_pr_mergeability_refresh", logger)
+	org := ""
+	if cfg != nil {
+		org = cfg.Project.Org
+	}
+	var out []github.PullRequest
+	for _, pr := range held {
+		if !gate.parked(fullRepoName(pr.Repo, org)) {
+			out = append(out, pr)
+		}
+	}
+	return out
 }
 
 // maintainHeldPRMergeability closes the second half of #10437: a hold-gated
