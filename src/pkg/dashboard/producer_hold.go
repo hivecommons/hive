@@ -176,7 +176,7 @@ func (s *Server) producerHoldEngage(until *time.Time, reason, user, via string) 
 			continue
 		}
 		for agent, cad := range mode.Cadences {
-			if autobalance.EffectOf(agent) != autobalance.Produces {
+			if agentQueueEffect(s.deps.Config, agent) != autobalance.Produces {
 				continue
 			}
 			if saved[modeName] == nil {

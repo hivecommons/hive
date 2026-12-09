@@ -1213,9 +1213,9 @@ Every agent has a **queue category** (`queue_effect`) describing what it does to
 | --- | --- |
 | `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, scanner, telemetry |
 | `resolves` — drains existing work | adjudicator, dedupe, ci-maintainer, operations |
-| `gates` — reviews or checks work | reviewer, final-review, supervisor |
+| `gates` — reviews or checks work | reviewer, final-review, supervisor, guide |
 
-The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `queueEffect`.
+These are the same classes as in [Queue-effect classes, Drain mode and the auto-balancer](#queue-effect-classes-drain-mode-and-the-auto-balancer). The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `effect` (`unknown` when uncategorised), and Drain mode and the auto-balancer act on that same value.
 
 A mode can then set cadences for a whole category in one line with `policies`:
 
@@ -1304,7 +1304,7 @@ agents:
 
 ## Queue-effect classes, Drain mode and the auto-balancer
 
-Every agent belongs to one of three queue-effect classes ([#22459](https://github.com/hivecommons/hive/issues/22459)). The class is derived from the agent's role, so replicas (`scanner-2`) inherit it from their base name; an unclassified agent is `unknown`.
+Every agent belongs to one of three queue-effect classes ([#22459](https://github.com/hivecommons/hive/issues/22459)). The class is derived from the agent's role, so replicas (`scanner-2`) inherit it from their base name; an unclassified agent is `unknown`. Set `agents.<name>.queue_effect` to override it (see [Queue categories and mode policies](#queue-categories-and-mode-policies)).
 
 | Class | Agents | What it does to the queue |
 | --- | --- | --- |

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/autobalance"
 	"gopkg.in/yaml.v3"
 )
 
@@ -29,7 +30,8 @@ func TestDefaultQueueEffect(t *testing.T) {
 		{"final-review", QueueEffectGates},
 		{"supervisor", QueueEffectGates},
 		{" Scanner ", QueueEffectProduces},
-		{"guide", ""},
+		{"guide", QueueEffectGates},
+		{"custom", ""},
 		{"", ""},
 	}
 	for _, tc := range cases {
@@ -48,8 +50,8 @@ func TestAgentQueueEffect(t *testing.T) {
 		"adjudicator": {Role: "reviewer"}, // pack adjudicator reuses the reviewer lane
 		"scout":       {Role: "scanner", QueueEffect: "resolves"},
 		"scout-2":     {Role: "scanner", ReplicaOf: "scout"},
-		"helper":      {Role: "guide"},
-		"helper-pin":  {Role: "guide", QueueEffect: " Gates "},
+		"helper":      {Role: "custom"},
+		"helper-pin":  {Role: "custom", QueueEffect: " Gates "},
 	}}}
 	cases := []struct {
 		agent string
@@ -75,8 +77,8 @@ func TestAgentQueueEffect(t *testing.T) {
 
 // queueEffectFleet is every role-defaulted agent plus one uncategorised one.
 func queueEffectFleet() map[string]AgentConfig {
-	agents := map[string]AgentConfig{"guide": {Role: "guide"}}
-	for role := range defaultQueueEffects {
+	agents := map[string]AgentConfig{"custom-bot": {Role: "custom"}}
+	for _, role := range autobalance.ClassifiedRoles() {
 		agents[role] = AgentConfig{Role: role}
 	}
 	return agents

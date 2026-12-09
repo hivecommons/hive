@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/autobalance"
 )
 
 // Queue-effect categories (hivecommons/hive#22460, part of #22459). Every
@@ -14,44 +16,29 @@ import (
 // what others produced). The category is what an operator actually reasons
 // about when the queue is deep — "in surge, pause the producers and keep the
 // drainers" — so it is first-class config rather than policy prose.
+// The values are autobalance's Effect names, so the two packages cannot drift.
 const (
-	QueueEffectProduces = "produces"
-	QueueEffectResolves = "resolves"
-	QueueEffectGates    = "gates"
+	QueueEffectProduces = string(autobalance.Produces)
+	QueueEffectResolves = string(autobalance.Resolves)
+	QueueEffectGates    = string(autobalance.Gates)
 )
 
 // ValidQueueEffects lists the accepted queue_effect values, in display order.
 var ValidQueueEffects = []string{QueueEffectProduces, QueueEffectResolves, QueueEffectGates}
 
-// defaultQueueEffects is the built-in category of each well-known agent kind.
-// A key is looked up both as an agent's (base) name and as its role, because
-// pack agents are named after what they do (see AgentQueueEffect). A name or
-// role not listed here has no default; such an agent is uncategorised until
-// it sets queue_effect itself, so a mode policy never touches it.
-var defaultQueueEffects = map[string]string{
-	"strategist": QueueEffectProduces,
-	"outreach":   QueueEffectProduces,
-	"architect":  QueueEffectProduces,
-	"quality":    QueueEffectProduces,
-	"sec-check":  QueueEffectProduces,
-	"redteam":    QueueEffectProduces,
-	"scanner":    QueueEffectProduces,
-	"telemetry":  QueueEffectProduces,
-
-	"adjudicator":   QueueEffectResolves,
-	"dedupe":        QueueEffectResolves,
-	"ci-maintainer": QueueEffectResolves,
-	"operations":    QueueEffectResolves,
-
-	"reviewer":     QueueEffectGates,
-	"final-review": QueueEffectGates,
-	"supervisor":   QueueEffectGates,
-}
-
-// DefaultQueueEffect returns the built-in queue_effect for key — a base agent
-// name or a role — or "" when it has none.
+// DefaultQueueEffect returns the built-in queue_effect for key (a base agent
+// name or a role) or "" when it has none. The built-in table is
+// autobalance's role classification (hivecommons/hive#22459), so the
+// balancer, Drain mode and the mode policies share one set of defaults. A key
+// is looked up both as an agent's (base) name and as its role, because pack
+// agents are named after what they do (see AgentQueueEffect). A name or role
+// with no default is uncategorised until it sets queue_effect itself, so a
+// mode policy never touches it.
 func DefaultQueueEffect(key string) string {
-	return defaultQueueEffects[strings.ToLower(strings.TrimSpace(key))]
+	if e, ok := autobalance.RoleEffect(key); ok {
+		return string(e)
+	}
+	return ""
 }
 
 // NormalizeQueueEffect lower-cases and trims v. It does not validate.

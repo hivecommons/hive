@@ -256,8 +256,8 @@ type AgentConfig struct {
 	// gates (hivecommons/hive#22460). Empty inherits, in order: its base
 	// agent's queue_effect (replicas, review heads), the built-in default for
 	// its base agent name, then the built-in default for its role (see
-	// Config.AgentQueueEffect). Governor mode policies act on the effective
-	// category.
+	// Config.AgentQueueEffect). Governor mode policies, Drain mode and the
+	// auto-balancer act on the effective category.
 	QueueEffect string `yaml:"queue_effect,omitempty" json:"queue_effect,omitempty"`
 	// Engine names the experimentation engine an agent with role
 	// experimenter runs (RFC #11585 part 5). Empty on an experimenter means
