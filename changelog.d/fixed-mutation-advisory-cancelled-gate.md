@@ -1,0 +1,1 @@
+- The merge gate no longer refuses a PR when the advisory `mutation` check from `mutation-advisory.yml` ends cancelled; it is exempted by exact name like `coverage-report` ([#22711](https://github.com/hivecommons/hive/issues/22711)).

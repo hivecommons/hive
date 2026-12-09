@@ -1257,6 +1257,19 @@ jobs:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: bash src/deploy/test_contributor_runtime_selection.sh
 
+      # #22606: the launcher's own failure diagnostics (a container that died
+      # during startup, or exited non-zero after running) printed to the
+      # terminal only — an opted-in hive's console-diagnostics spool stayed
+      # silent on exactly the runs most worth diagnosing. Run the real recipe
+      # against a stub Docker so both reports are piped through
+      # bin/lib/contributor-console.js, and pin that a secret in the
+      # container's logs is sanitized before it reaches the spool.
+      - name: Launcher failure diagnostics reach the console-diagnostics spool (#22606)
+        working-directory: .
+        env:
+          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+        run: bash src/deploy/test_contributor_console_launcher_capture.sh
+
       # #7836: container mode staged the contributor's ENTIRE ~/.claude — every
       # transcript on the machine, the prompt history, paste cache, memory and
       # CLAUDE.md — into the sandbox where third-party test suites run for

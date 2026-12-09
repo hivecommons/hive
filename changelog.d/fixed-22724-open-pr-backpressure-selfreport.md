@@ -1,0 +1,1 @@
+- The open-PR backpressure notice (`open hive PR backpressure: withholding agent kicks`) no longer files a repeated selfreport: the gate holding filing agents at `governor.max_open_hive_prs` is working as designed and stays in local logs (#22724).

@@ -1,0 +1,1 @@
+- `GET /api/ci-cost` now reports `job_sample`: runner-minutes (sampled, and estimated per merged PR) and job queue wait p50/p90, read from the jobs of at most 20 completed runs per window and cached with the runs listing (#22642).

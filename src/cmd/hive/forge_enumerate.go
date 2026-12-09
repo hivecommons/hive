@@ -723,6 +723,16 @@ func (r *reviewForgeRouter) ReviewHeadsSamePatch(ctx context.Context, repo, base
 	return r.gh.ReviewHeadsSamePatch(ctx, repo, base, h1, h2)
 }
 
+// ReviewRepoWriter answers for GitHub repos only: another forge's
+// collaborators are not read here, so a decider on one is unknown and is not
+// @-mentioned (hivecommons/hive#22716).
+func (r *reviewForgeRouter) ReviewRepoWriter(ctx context.Context, repo, login string) (bool, bool) {
+	if !r.onGitHub(repo) {
+		return false, false
+	}
+	return r.gh.ReviewRepoWriter(ctx, repo, login)
+}
+
 func (r *reviewForgeRouter) CreateIssueCommentBudgeted(ctx context.Context, repo string, number int, body string) error {
 	if r.onGitHub(repo) {
 		return r.gh.CreateIssueCommentBudgeted(ctx, repo, number, body)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/agentaudit"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
@@ -857,6 +858,56 @@ func (h *ContributeWSHub) revokeFixTask(c *ContributorConnection, taskID string)
 	if items := h.fixQueue().Release(user, taskID); len(items) > 0 {
 		h.logger.Warn("[contribute-ws] fix-pr task revoked; requeued", "username", user, "task", taskID, "prs", len(items))
 	}
+}
+
+// declineFixTask settles a spawned fix-pr task the relay declined before
+// starting it (task_declined, hivecommons/hive#22629). Only a decline naming a
+// fix this connection holds, under the nonzero generation it was dispatched
+// with, counts: a stale, unknown, or unversioned decline releases nothing and
+// leaves every other task on the connection alone. The dispatch leaves the
+// connection and the scheduler's in-flight set, but its PRs are not put back
+// in this contributor's queue: a decline (out_of_contributor_scope, say) means
+// the work does not belong on this relay, and requeueing would hand it straight
+// back. No attempt, failure, or cooldown is recorded; the stage engine
+// re-nudges a PR that still needs a fix. That re-nudge still targets the PR's
+// author, so an out-of-scope relay can get it again and decline it once per
+// nudge interval; the slot is freed each time, but nothing yet keeps the PR off
+// this relay. It returns false when msg is not such a decline.
+func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage) bool {
+	if c == nil || msg.TaskID == "" || msg.TaskGen == 0 {
+		return false
+	}
+	c.mu.Lock()
+	assign, held := c.fixTasks[msg.TaskID]
+	gen := c.fixTaskGens[msg.TaskID]
+	ok := held && gen != 0 && gen == msg.TaskGen
+	if ok {
+		c.dropFixTaskLocked(msg.TaskID)
+	}
+	c.mu.Unlock()
+	if !ok {
+		return false
+	}
+	reason := auditRelayText(msg.Reason)
+	h.auditRelay(c, agentaudit.AuditRelayTaskDeclined, assign, "reason", reason)
+	if c.profile == nil {
+		h.logger.Info("[contribute-ws] fix-pr task declined by relay", "username", identityOf(c), "task", msg.TaskID, "reason", reason)
+		return true
+	}
+	user := c.profile.GitHubUsername
+	dropped := h.fixQueue().Drop(user, msg.TaskID)
+	for _, it := range dropped {
+		h.forgetFixOwner(user, it.Key())
+	}
+	h.logger.Info("[contribute-ws] fix-pr task declined by relay; released without requeue",
+		"username", user, "task", msg.TaskID, "prs", len(dropped), "reason", reason)
+	if len(dropped) > 0 {
+		// Refill the freed slot with another queued fix, if any.
+		if conns, online := h.liveConnectionsFor(user, time.Now()); online {
+			h.dispatchFixes(user, conns, false)
+		}
+	}
+	return true
 }
 
 // heldFixTaskIDs returns the fix-pr task IDs every live connection of user
