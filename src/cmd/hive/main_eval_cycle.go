@@ -701,6 +701,10 @@ func runEvalCycle(
 	if budgetMode != github.APIBudgetCritical {
 		enrichGitHubPRs(cfg, actionable.PRs.Held, func(prs []github.PullRequest) { ghClient.EnrichCIStatus(ctx, prs) })
 	}
+	// A red layer of a GitHub native stack whose lower layer is red too
+	// waits on that lower layer: one fix per stack, for the lowest red
+	// layer (hivecommons/hive#22615).
+	ghClient.DeferNativeStackLayers(actionable)
 	// Stale drafts sit in the same dashboard PR column; they get the
 	// review/link signals only — no mergeability or check-run fetches, a
 	// draft is not a merge candidate (hivecommons/hive#8968).

@@ -172,9 +172,6 @@ func (c *Client) SweepSharedCIReruns(ctx context.Context, opts SharedCIRerunOpti
 		if err != nil {
 			return result, err
 		}
-		// A PR carried by an open stack PR has its CI re-run through the
-		// stack, not on its own (stacked_prs.go, hivecommons/hive#22615).
-		carriedBy := c.carriedIndexFromPRs(prs, repo)
 		for _, pr := range prs {
 			if len(result.Rerun) >= maxPRs {
 				break
@@ -183,10 +180,6 @@ func (c *Client) SweepSharedCIReruns(ctx context.Context, opts SharedCIRerunOpti
 				continue
 			}
 			result.Seen++
-			if _, carried := carriedBy[pr.GetNumber()]; carried {
-				result.Skipped++
-				continue
-			}
 			event, ok, err := c.trySharedCIRerun(ctx, repo, owner, repoName, pr, incs)
 			if err != nil {
 				return result, err
@@ -423,6 +416,12 @@ func (c *Client) trySharedCIRerun(ctx context.Context, repo, owner, repoName str
 	if labels := labelNames(pr.Labels); c.isHeld(labels) || c.isExempt(labels) {
 		return SharedCIRerunEvent{}, false, nil
 	}
+	if _, carried := c.CarriedIn(repo, pr.GetNumber(), pr.GetHead().GetSHA()); carried {
+		// Carried by an open stack PR: re-run the stack, not the
+		// constituent (hivecommons/hive#22615). Not memoised, so the PR is
+		// looked at again once its stack is gone.
+		return SharedCIRerunEvent{}, false, nil
+	}
 	// The memo is keyed on the incidents over for this PR's own base, not
 	// the repo's: a PR seen while its base was still red must be looked at
 	// again once that base goes green, though nothing else changed.
@@ -492,6 +491,11 @@ func (c *Client) trySharedCIRerun(ctx context.Context, repo, owner, repoName str
 		return SharedCIRerunEvent{}, false, nil
 	}
 
+	if saturated, queued := c.rerunQueueSaturated(ctx, owner, repoName); saturated {
+		// Not memoised: the next pass retries once the runner queue drains.
+		c.logger.Info("shared-ci rerun deferred: runner queue saturated", "repo", repo, "pr", pr.GetNumber(), "queued", queued)
+		return SharedCIRerunEvent{}, false, nil
+	}
 	event := SharedCIRerunEvent{Repo: repo, Number: pr.GetNumber(), HeadSHA: sha, Incidents: incidents}
 	var rerun []*gh.WorkflowRun
 	blocked := false

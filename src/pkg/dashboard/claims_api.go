@@ -76,6 +76,9 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 		}
 	}
 	base.OnReleased = func(c claims.Claim, reason string) {
+		if reason != claims.ReasonExpired {
+			s.contributeHub.noteContributorClaimReleased(c)
+		}
 		s.integrationRelease(c.Key(), c.Holder, uint64(c.ClaimedAt.UnixNano()), reason)
 		if prevReleased != nil {
 			prevReleased(c, reason)
@@ -83,6 +86,7 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 		s.contributorReleasedForHumanClaim(c, reason)
 	}
 	base.OnTakenOver = func(now, previous claims.Claim) {
+		s.contributeHub.noteContributorClaimReleased(previous)
 		s.integrationRelease(previous.Key(), previous.Holder, uint64(previous.ClaimedAt.UnixNano()), "claim takeover")
 		s.integrationClaimObserved(now)
 		if prevTaken != nil {
@@ -159,6 +163,12 @@ func (s *Server) contributorReleasedForHumanClaim(c claims.Claim, reason string)
 // claimIssueForContributor records a contributor claim for a leased item.
 // The caller decides whether an absent ledger or a refused claim is fatal.
 func (h *ContributeWSHub) claimIssueForContributor(c *ContributorConnection, repoFull string, number int) (claims.Result, error) {
+	return h.recordContributorClaim(c, repoFull, number, false)
+}
+
+// recordContributorClaim records the claim; readmit marks a re-record under a
+// live lease (claims.Request.Readmit) so admission treats it as a renewal.
+func (h *ContributeWSHub) recordContributorClaim(c *ContributorConnection, repoFull string, number int, readmit bool) (claims.Result, error) {
 	l := h.claimsLedger()
 	if l == nil || c == nil || c.profile == nil || number <= 0 || repoFull == "" {
 		return claims.Result{}, fmt.Errorf("contributor claim unavailable")
@@ -179,12 +189,15 @@ func (h *ContributeWSHub) claimIssueForContributor(c *ContributorConnection, rep
 		Session:  c.session,
 		Tier:     c.profile.TrustTier,
 		Verified: verified,
+		Readmit:  readmit,
 	})
 	if err != nil {
 		h.logger.Warn("[claims] contributor claim not recorded", "repo", repoFull, "number", number, "holder", holder, "error", err)
 		return res, err
 	}
-	if !res.Outcome.Changed() {
+	if res.Outcome.Changed() {
+		h.forgetContributorClaimRelease(identityOf(c), claims.Key(repoFull, number))
+	} else {
 		// Another holder or the live admission check refused the claim.
 		h.logger.Warn("[claims] contributor claim refused",
 			"repo", repoFull, "number", number, "holder", holder, "held_by", res.Claim.Holder, "held_kind", res.Claim.Kind, "reason", res.Reason)
@@ -195,31 +208,182 @@ func (h *ContributeWSHub) claimIssueForContributor(c *ContributorConnection, rep
 // renewClaimForLease extends the contributor claim alongside a lease renewal.
 // Same holder → OutcomeRenewed; if someone else has since claimed the item the
 // ledger keeps their claim (the relay will be preempted or refused on its own).
+//
+// hivecommons/hive#22701: the renewal's admission check reads the issue from
+// GitHub, and a rate limit or outage longer than the contributor TTL used to
+// let the claim of a live task lapse. A failed check now extends the claim
+// without it (the holder was admitted already; the next renewal that reaches
+// GitHub runs the full check, so a person's claim still preempts), and a live
+// lease whose claim is missing is re-recorded through the normal claim path.
 func (h *ContributeWSHub) renewClaimForLease(identity, repo string, number int) {
 	l := h.claimsLedger()
 	if l == nil || identity == "" || number <= 0 {
 		return
 	}
 	c, ok := l.LookupKey(claims.Key(repo, number))
-	if !ok || c.HolderID != identity {
+	if !ok {
+		h.rerecordClaimForLease(identity, repo, number)
+		return
+	}
+	if c.HolderID != identity {
 		return
 	}
 	res, err := l.Claim(claims.Request{Repo: c.Repo, Issue: c.Issue, Holder: c.Holder, HolderID: c.HolderID,
 		Kind: c.Kind, Session: c.Session, Tier: c.Tier, Verified: c.Verified})
 	if err != nil {
+		if extended, ok := l.ExtendHeld(c.Key(), c.HolderID); ok {
+			h.logger.Warn("[claims] contributor claim extended without admission check", "issue", c.Key(), "holder", c.Holder,
+				"expires_at", extended.ExpiresAt, "error", err)
+			return
+		}
 		h.logger.Warn("[claims] contributor claim not renewed", "issue", c.Key(), "holder", c.Holder, "error", err)
 		return
 	}
-	// The renewal's admission check found a person's claim (hivecommons/hive#18899):
-	// release the contributor now rather than wait for the release tick. Off
-	// this goroutine: renewal runs inside the progress handler and the yank
-	// takes the connection locks.
-	if res.Outcome == claims.OutcomeRefused {
-		if _, human := claims.ParseHumanClaimReason(res.Reason); human {
-			reason, holderID, key := res.Reason, c.HolderID, c.Key()
-			go l.ReleaseByHolderID(holderID, reason, key)
+	h.preemptForHumanClaimRefusal(res, c)
+}
+
+// preemptForHumanClaimRefusal releases the contributor when a renewal's
+// admission check found a person's claim (hivecommons/hive#18899) rather than
+// wait for the release tick. Off this goroutine: renewal runs inside the
+// progress handler and the yank takes the connection locks.
+func (h *ContributeWSHub) preemptForHumanClaimRefusal(res claims.Result, c claims.Claim) {
+	if res.Outcome != claims.OutcomeRefused {
+		return
+	}
+	if _, human := claims.ParseHumanClaimReason(res.Reason); !human {
+		return
+	}
+	l := h.claimsLedger()
+	reason, holderID, key := res.Reason, c.HolderID, c.Key()
+	if _, held := l.LookupKey(key); held {
+		go l.ReleaseByHolderID(holderID, reason, key)
+		return
+	}
+	// No claim left to release (it lapsed while GitHub was unreachable,
+	// hivecommons/hive#22701): run the release hook's preemption directly so
+	// the person's claim still stops the relay and is recorded.
+	if h.server != nil {
+		go h.server.contributorReleasedForHumanClaim(c, reason)
+	}
+}
+
+// rerecordClaimForLease re-records the contributor claim of a live lease that
+// has none (hivecommons/hive#22701): it lapsed, for example, while GitHub was
+// rate-limited, and nothing else would put it back while the task runs. Only a
+// connected relay whose current task is the leased issue is re-claimed; other
+// lease holders (the spektacular hub executor) never had a contributor claim.
+//
+// A claim that ended any other way than by lapsing (a person released it
+// through DELETE /api/claims, a takeover, a human-claim preemption) is not
+// re-recorded: the renewal would otherwise silently undo that decision.
+func (h *ContributeWSHub) rerecordClaimForLease(identity, repo string, number int) {
+	key := claims.Key(repo, number)
+	if h.contributorClaimReleased(identity, key) {
+		return
+	}
+	conn := h.liveConnectionForTask(identity, repo, number)
+	if conn == nil {
+		return
+	}
+	h.logger.Warn("[claims] contributor claim missing for live lease; re-recording", "issue", key, "holder_id", identity)
+	// Readmit: the lease proves the relay was admitted, so the re-record
+	// takes the renewal path; the fresh-dispatch gate would refuse the
+	// relay's own open PR on every progress tick.
+	res, err := h.recordContributorClaim(conn, repo, number, true)
+	if err != nil {
+		// recordContributorClaim logged the failure naming the issue; the
+		// next renewal retries.
+		return
+	}
+	holder := ""
+	if conn.profile != nil {
+		holder = conn.profile.GitHubUsername
+		if holder == "" {
+			holder = conn.profile.ContributorID
 		}
 	}
+	h.preemptForHumanClaimRefusal(res, claims.Claim{Repo: repo, Issue: number, Holder: holder, HolderID: identity, Kind: claims.KindContributor})
+}
+
+// releasedClaimRetention bounds how long a deliberate contributor-claim
+// release is remembered; far longer than any lease outlives its claim.
+const releasedClaimRetention = 24 * time.Hour
+
+func releasedClaimKey(holderID, key string) string { return holderID + "\x00" + key }
+
+// noteContributorClaimReleased records that a contributor claim ended other
+// than by lapsing, so rerecordClaimForLease leaves it released.
+func (h *ContributeWSHub) noteContributorClaimReleased(c claims.Claim) {
+	if h == nil || c.Kind != claims.KindContributor || c.HolderID == "" {
+		return
+	}
+	now := time.Now()
+	h.releasedClaimsMu.Lock()
+	defer h.releasedClaimsMu.Unlock()
+	if h.releasedClaims == nil {
+		h.releasedClaims = map[string]time.Time{}
+	}
+	for k, at := range h.releasedClaims {
+		if now.Sub(at) > releasedClaimRetention {
+			delete(h.releasedClaims, k)
+		}
+	}
+	h.releasedClaims[releasedClaimKey(c.HolderID, c.Key())] = now
+}
+
+// forgetContributorClaimRelease clears the mark once the holder is granted
+// the claim again (a fresh assignment of the same issue).
+func (h *ContributeWSHub) forgetContributorClaimRelease(holderID, key string) {
+	if h == nil {
+		return
+	}
+	h.releasedClaimsMu.Lock()
+	delete(h.releasedClaims, releasedClaimKey(holderID, key))
+	h.releasedClaimsMu.Unlock()
+}
+
+// contributorClaimReleased reports whether the holder's claim on key was
+// released on purpose within releasedClaimRetention.
+func (h *ContributeWSHub) contributorClaimReleased(holderID, key string) bool {
+	if h == nil {
+		return false
+	}
+	h.releasedClaimsMu.Lock()
+	defer h.releasedClaimsMu.Unlock()
+	at, ok := h.releasedClaims[releasedClaimKey(holderID, key)]
+	return ok && time.Since(at) <= releasedClaimRetention
+}
+
+// liveConnectionForTask returns the registered relay connection with the
+// given identity whose current task is repo#number, or nil.
+func (h *ContributeWSHub) liveConnectionForTask(identity, repo string, number int) *ContributorConnection {
+	if h == nil || identity == "" {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.connections {
+		if identityOf(c) != identity {
+			continue
+		}
+		c.mu.Lock()
+		match := c.currentTask != nil && c.currentTask.Number == number && sameRepoSpelling(c.currentTask.Repo, repo)
+		c.mu.Unlock()
+		if match {
+			return c
+		}
+	}
+	return nil
+}
+
+// expiredClaimNames renders released claims as "owner/repo#N (holder, kind)"
+// for the release tick's log line (hivecommons/hive#22701).
+func expiredClaimNames(dropped []claims.Claim) []string {
+	out := make([]string, 0, len(dropped))
+	for _, c := range dropped {
+		out = append(out, fmt.Sprintf("%s (%s, %s)", c.Key(), c.Holder, c.Kind))
+	}
+	return out
 }
 
 // releaseClaimForLease drops the contributor claim that travelled with a lease
