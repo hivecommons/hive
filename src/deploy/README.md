@@ -17,7 +17,7 @@ Use it indirectly through the dashboard terminal link. If a terminal pane says i
 ## Other files
 
 - `entrypoint.sh` — container startup, config layering, proxy/agent setup, and long-lived process supervision.
-- `k8s/` — the Kustomize base (`kustomization.yaml`) with namespace, deployment, service, PVC, Secret, ConfigMap and RBAC manifests, plus the custom error backend (`error-pages.yaml`), the hub backup CronJob (`backup-cronjob.yaml`) and the node-prep DaemonSet (`node-prep/`), which are applied separately. The OpenShift Route lives in `kustomize/overlays/openshift/`.
+- `k8s/` — the Kustomize base (`kustomization.yaml`) with namespace, deployment, service, PVC, Secret, ConfigMap and RBAC manifests, plus the custom error backend (`error-pages.yaml`), the hub backup CronJob (`backup-cronjob.yaml`) and the node-prep DaemonSets (`node-prep/`: the netfilter module loader, and the example sandbox image pre-pull `hive-sandbox-image-prepull.yaml`), which are applied separately. The OpenShift Route lives in `kustomize/overlays/openshift/`.
 - `inference/` — sample in-cluster OpenAI-compatible inference deployment and RBAC.
 - `openshell.md` — cluster-side notes for the opt-in `sandbox.runtime: openshell` (ADR-0026): prerequisites, the upstream Helm install, the gateway settings and PVC labels hive's runtime depends on, and how to verify. No manifests are vendored.
 - `substrate.md` — cluster-side notes for the opt-in `sandbox.runtime: substrate` (ADR-0026 phase 2): the Agent Substrate operator install, WorkerPool and SandboxConfig, the pod-certificate feature gates, the router client bundle hive needs, and how to verify. No manifests are vendored.
