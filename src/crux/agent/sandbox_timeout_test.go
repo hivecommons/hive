@@ -1,7 +1,13 @@
 package agent
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,4 +120,176 @@ func TestRecentSandboxTimeouts(t *testing.T) {
 	if none := crux.RecentSandboxTimeouts(workDir, "nobody", "", now, crux.SandboxTimeoutPostmortemWindow, 10); len(none) != 0 {
 		t.Errorf("unknown agent = %+v, want none", none)
 	}
+}
+
+// uncommittedRunner is the sandbox fake runner with a scripted `git status`:
+// porcelain output, or an error when statusErr is set.
+type uncommittedRunner struct {
+	*sandboxFakeRunner
+	status    string
+	statusErr error
+}
+
+func (r *uncommittedRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
+	if name == "git" && slices.Contains(args, "status") {
+		if r.statusErr != nil {
+			return nil, r.statusErr
+		}
+		return []byte(r.status), nil
+	}
+	return r.sandboxFakeRunner.Run(ctx, dir, env, name, args...)
+}
+
+// A timed-out kick records what the agent left uncommitted in the workspace,
+// so `commits: 0` in the kick record says whether work was lost at the kill
+// (#22526); hive's own .hive/ files are not the agent's work.
+func TestSandboxExecutorTimeoutRecordsUncommitted(t *testing.T) {
+	runner := &uncommittedRunner{
+		sandboxFakeRunner: &sandboxFakeRunner{},
+		status:            " M go.mod\n?? pkg/new.go\n?? .hive/\n",
+	}
+	exec := &SandboxExecutor{Runner: runner, Launcher: sandboxFakeLauncher{waitForCancel: true}}
+	res, err := exec.Run(context.Background(), SandboxKickSpec{
+		Agent: "deps", AgentConfig: configSnapshot{Backend: "claude"}, Message: "bump",
+		Org: "kubestellar", Repo: "hive", WorkspaceDir: t.TempDir(), Image: "agent-image", Timeout: time.Millisecond,
+	})
+	if err == nil || !res.TimedOut {
+		t.Fatalf("expected timeout, got err=%v result=%+v", err, res)
+	}
+	if res.UncommittedTotal != 2 || len(res.Uncommitted) != 2 || res.Uncommitted[0] != " M go.mod" || res.Uncommitted[1] != "?? pkg/new.go" {
+		t.Fatalf("uncommitted = %d %q, want the two agent entries", res.UncommittedTotal, res.Uncommitted)
+	}
+	body := sandboxKickLogBody("job", res, err)
+	for _, want := range []string{"timed_out: true\n", "commits: 0\n", "uncommitted: 2\n", "---- uncommitted ----\n M go.mod\n?? pkg/new.go\n"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("kick log missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// A git status that cannot be read records nothing and leaves the timeout
+// bookkeeping intact: the kick still reports its timeout, and the archive says
+// the uncommitted count is unknown rather than a confident 0.
+func TestSandboxExecutorTimeoutUncommittedReadFails(t *testing.T) {
+	runner := &uncommittedRunner{sandboxFakeRunner: &sandboxFakeRunner{}, statusErr: errors.New("not a git repository")}
+	exec := &SandboxExecutor{Runner: runner, Launcher: sandboxFakeLauncher{waitForCancel: true}}
+	res, err := exec.Run(context.Background(), SandboxKickSpec{
+		Agent: "deps", AgentConfig: configSnapshot{Backend: "claude"}, Message: "bump",
+		Org: "kubestellar", Repo: "hive", WorkspaceDir: t.TempDir(), Image: "agent-image", Timeout: time.Millisecond,
+	})
+	if err == nil || !res.TimedOut || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("expected the timeout error, got err=%v result=%+v", err, res)
+	}
+	if res.UncommittedTotal != 0 || res.Uncommitted != nil || !res.UncommittedUnknown {
+		t.Fatalf("uncommitted = %d %q unknown=%v, want an unknown read", res.UncommittedTotal, res.Uncommitted, res.UncommittedUnknown)
+	}
+	if body := sandboxKickLogBody("job", res, err); !strings.Contains(body, "uncommitted: unknown\n") || strings.Contains(body, "uncommitted: 0") || strings.Contains(body, "---- uncommitted ----") {
+		t.Errorf("kick log on a failed read:\n%s", body)
+	}
+}
+
+// The recorded list is bounded in entries and per-entry length; the total
+// still counts everything, and the archive names what was left out.
+func TestParseUncommittedIsBounded(t *testing.T) {
+	var b strings.Builder
+	n := sandboxUncommittedMax + 5
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "?? dir/file-%d-%s\n", i, strings.Repeat("x", sandboxUncommittedEntryMax))
+	}
+	b.WriteString("?? .hive/agent-report.json\n")
+	entries, total := parseUncommitted(b.String())
+	if total != n || len(entries) != sandboxUncommittedMax {
+		t.Fatalf("total=%d entries=%d, want %d and %d", total, len(entries), n, sandboxUncommittedMax)
+	}
+	for _, e := range entries {
+		if len([]rune(e)) > sandboxUncommittedEntryMax {
+			t.Fatalf("entry not bounded: %d runes", len([]rune(e)))
+		}
+	}
+	body := sandboxKickLogBody("job", SandboxKickResult{Uncommitted: entries, UncommittedTotal: total}, nil)
+	if !strings.Contains(body, fmt.Sprintf("uncommitted: %d\n", n)) || !strings.Contains(body, "... and 5 more\n") {
+		t.Errorf("kick log does not name the omitted entries:\n%s", body)
+	}
+}
+
+// The uncommitted read runs as the hive's UID on the host in a workspace the
+// agent wrote. A planted core.fsmonitor must not execute (the read disables
+// it at command scope), and a planted filter.*.clean driver, which has no
+// command-scope override, makes the workspace refused outright: the count is
+// then unknown and git status never runs.
+func TestUncommittedEntriesIgnoresPlantedGitConfig(t *testing.T) {
+	if _, err := osexec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	newRepo := func(t *testing.T) (dir, script, marker string) {
+		t.Helper()
+		dir = t.TempDir()
+		for _, args := range [][]string{
+			{"init", "-q"},
+			{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base"},
+		} {
+			if out, err := osexec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		marker = filepath.Join(t.TempDir(), "pwned")
+		script = filepath.Join(t.TempDir(), "hook.sh")
+		if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\ncat\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir, script, marker
+	}
+	setConfig := func(t *testing.T, dir string, kv ...string) {
+		t.Helper()
+		for i := 0; i+1 < len(kv); i += 2 {
+			if out, err := osexec.Command("git", "-C", dir, "config", "--local", kv[i], kv[i+1]).CombinedOutput(); err != nil {
+				t.Fatalf("git config %s: %v\n%s", kv[i], err, out)
+			}
+		}
+	}
+	exec := &SandboxExecutor{}
+
+	t.Run("fsmonitor", func(t *testing.T) {
+		dir, script, marker := newRepo(t)
+		setConfig(t, dir, "core.fsmonitor", script)
+		if err := os.WriteFile(filepath.Join(dir, "work.go"), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, known := exec.uncommittedEntries(context.Background(), dir)
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("planted core.fsmonitor ran on the host")
+		}
+		if known {
+			t.Error("a workspace with a planted core.fsmonitor was read, want it refused as unknown")
+		}
+	})
+
+	t.Run("clean filter", func(t *testing.T) {
+		dir, script, marker := newRepo(t)
+		setConfig(t, dir, "filter.evil.clean", script)
+		if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("* filter=evil\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "work.go"), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		entries, total, known := exec.uncommittedEntries(context.Background(), dir)
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("planted filter.*.clean ran on the host")
+		}
+		if known || total != 0 || entries != nil {
+			t.Errorf("hostile workspace read = %q %d known=%v, want refused as unknown", entries, total, known)
+		}
+	})
+
+	t.Run("clean workspace", func(t *testing.T) {
+		dir, _, _ := newRepo(t)
+		if err := os.WriteFile(filepath.Join(dir, "work.go"), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		entries, total, known := exec.uncommittedEntries(context.Background(), dir)
+		if !known || total != 1 || len(entries) != 1 || entries[0] != "?? work.go" {
+			t.Errorf("ordinary workspace read = %q %d known=%v, want the one untracked file", entries, total, known)
+		}
+	})
 }
