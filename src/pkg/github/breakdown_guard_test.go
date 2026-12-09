@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/issueclaim"
 )
 
 // breakdownServer is a relay mock whose parent o/r#1482 reports subIssues
@@ -57,10 +59,16 @@ func newBreakdownServer(t *testing.T, subIssues []subIssueRef) (*breakdownServer
 // relay and returns the result.
 func fileBreakdownChild(t *testing.T, srvURL string) (string, IssueResponse) {
 	t.Helper()
-	c := issueTestClient(t, srvURL)
+	return fileBreakdownChildAs(t, issueTestClient(t, srvURL), "scanner")
+}
+
+// fileBreakdownChildAs runs one child request from agent for parent
+// o/r#1482 through c and returns the result.
+func fileBreakdownChildAs(t *testing.T, c *Client, agent string) (string, IssueResponse) {
+	t.Helper()
 	dir := withIssueDir(t)
 	reqPath, err := WriteIssueRequest(dir, IssueRequest{
-		Repo: "o/r", Title: "[scanner] Local HTTPS quote fixtures with a test CA", Agent: "scanner", Parent: 1482,
+		Repo: "o/r", Title: "[" + agent + "] Local HTTPS quote fixtures with a test CA", Agent: agent, Parent: 1482,
 		Body: "Part of #1482\n\nServe the quote fixtures over HTTPS with a throwaway CA.",
 	})
 	if err != nil {
@@ -185,7 +193,7 @@ func TestEarlierBreakdownChildren(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := earlierBreakdownChildren(tt.refs, tt.ledger, "o/r", 1482, now)
+			got := earlierBreakdownChildren(tt.refs, tt.ledger, "o/r", 1482, "scanner", now).Open
 			if len(got) != len(tt.want) {
 				t.Fatalf("got %+v, want %+v", got, tt.want)
 			}
@@ -193,6 +201,164 @@ func TestEarlierBreakdownChildren(t *testing.T) {
 				if got[i] != tt.want[i] {
 					t.Fatalf("got %+v, want %+v", got, tt.want)
 				}
+			}
+		})
+	}
+}
+
+// agentChild is a sub-issue agent filed through the relay under o/r#1482 at
+// created: the parent marker and the agent's attribution trailer, as the
+// relay writes them.
+func agentChild(n int, agent string, created time.Time) subIssueRef {
+	body := AppendTrailer("Part of #1482\n\n"+ParentMarker(1482), InvocationMeta{Agent: agent, Backend: "claude"})
+	return subIssueRef{Number: n, State: "open", CreatedAt: created, Body: body}
+}
+
+// The reported case (hivecommons/hive#22614): scanner-2 is breaking o/r#1482
+// down and has filed its first child a minute ago. scanner's first child for
+// the same parent falls inside the batch window, but it is not part of
+// scanner-2's breakdown: it is refused, naming scanner-2 and its open child,
+// and audited naming both agents. scanner-2's next child still goes through.
+func TestIssueRequestWatcher_ConcurrentBreakdownBySecondAgentRefused(t *testing.T) {
+	first := time.Now().Add(-time.Minute)
+	fake, srv := newBreakdownServer(t, []subIssueRef{agentChild(1495, "scanner-2", first)})
+
+	c := issueTestClient(t, srv.URL)
+	recs := captureAudit(c)
+	_, resp := fileBreakdownChildAs(t, c, "scanner")
+
+	fake.mu.Lock()
+	creates := fake.creates
+	fake.mu.Unlock()
+	if creates != 0 {
+		t.Fatalf("a second agent's concurrent breakdown was filed: creates=%d", creates)
+	}
+	if resp.OK || !strings.Contains(resp.Error, "scanner-2") || !strings.Contains(resp.Error, "#1495") {
+		t.Fatalf("result must refuse and name the other agent and its open child: %+v", resp)
+	}
+	rec, ok := findAudit(*recs, AuditActionAgentIssueRepeatBreakdownRefused)
+	if !ok {
+		t.Fatalf("refusal not audited: %+v", *recs)
+	}
+	if !strings.Contains(rec.Detail, "holder=scanner-2") || !strings.Contains(rec.Detail, "requesting_agent=scanner") {
+		t.Fatalf("audit must name both agents: %q", rec.Detail)
+	}
+
+	_, resp = fileBreakdownChildAs(t, issueTestClient(t, srv.URL), "scanner-2")
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if !resp.OK || fake.creates != 1 {
+		t.Fatalf("the first agent's next child must be filed: resp=%+v creates=%d", resp, fake.creates)
+	}
+}
+
+// A parent another agent has claimed is not broken down by an agent with no
+// children of its own under it; the claim holder itself may break it down.
+func TestIssueRequestWatcher_BreakdownOfParentClaimedByAnotherAgentRefused(t *testing.T) {
+	now := time.Now()
+	ledger := func(repo string, number int) (issueclaim.Claim, bool) {
+		if number != 1482 {
+			return issueclaim.Claim{}, false
+		}
+		return issueclaim.Claim{Identity: "scanner", Kind: "agent", StartedAt: now, ExpiresAt: now.Add(time.Hour)}, true
+	}
+	fake, srv := newBreakdownServer(t, nil)
+
+	c := issueTestClient(t, srv.URL)
+	c.SetIssueClaimLedger(ledger)
+	recs := captureAudit(c)
+	_, resp := fileBreakdownChildAs(t, c, "scanner-2")
+	if resp.OK || !strings.Contains(resp.Error, "claimed by scanner") {
+		t.Fatalf("a child for a parent another agent claimed must be refused: %+v", resp)
+	}
+	rec, ok := findAudit(*recs, AuditActionAgentIssueRepeatBreakdownRefused)
+	if !ok || !strings.Contains(rec.Detail, "reason=parent_claimed") || !strings.Contains(rec.Detail, "holder=scanner") {
+		t.Fatalf("claim refusal must be audited naming the holder: %+v", *recs)
+	}
+
+	c = issueTestClient(t, srv.URL)
+	c.SetIssueClaimLedger(ledger)
+	_, resp = fileBreakdownChildAs(t, c, "scanner")
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if !resp.OK || fake.creates != 1 {
+		t.Fatalf("the claim holder's own child must be filed: resp=%+v creates=%d", resp, fake.creates)
+	}
+}
+
+func TestEarlierBreakdownChildren_PerAgentBatch(t *testing.T) {
+	now := time.Date(2026, 12, 9, 16, 13, 0, 0, time.UTC)
+	tests := []struct {
+		name       string
+		refs       []subIssueRef
+		ledger     map[string]SplitParent
+		agent      string
+		wantOpen   int
+		wantHolder string
+		wantOwn    bool
+	}{
+		{
+			name:       "other agent's breakdown in progress",
+			refs:       []subIssueRef{agentChild(1495, "scanner-2", now.Add(-2*time.Minute))},
+			agent:      "scanner",
+			wantOpen:   1,
+			wantHolder: "scanner-2",
+		},
+		{
+			name:    "own breakdown in progress",
+			refs:    []subIssueRef{agentChild(1495, "scanner-2", now.Add(-2*time.Minute))},
+			agent:   "scanner-2",
+			wantOwn: true,
+		},
+		{
+			// Both slipped a first child in: the breakdown that began first
+			// keeps going, the later one stops.
+			name: "both filed, other began first",
+			refs: []subIssueRef{
+				agentChild(1495, "scanner-2", now.Add(-2*time.Minute)),
+				agentChild(1496, "scanner", now.Add(-time.Minute)),
+			},
+			agent:      "scanner",
+			wantOpen:   2,
+			wantHolder: "scanner-2",
+		},
+		{
+			name: "both filed, own began first",
+			refs: []subIssueRef{
+				agentChild(1495, "scanner-2", now.Add(-2*time.Minute)),
+				agentChild(1496, "scanner", now.Add(-time.Minute)),
+			},
+			agent:   "scanner-2",
+			wantOwn: true,
+		},
+		{
+			// The ledger's agent counts when the trailer is missing.
+			name:       "ledger agent without trailer",
+			refs:       []subIssueRef{relayChild(1495, "open", now.Add(-time.Minute))},
+			ledger:     map[string]SplitParent{"o/r#1495": {Parent: 1482, Agent: "scanner-2"}},
+			agent:      "scanner",
+			wantOpen:   1,
+			wantHolder: "scanner-2",
+		},
+		{
+			// A child with no recorded filer keeps the #21062 time-only rule.
+			name:  "unknown filer inside the window",
+			refs:  []subIssueRef{relayChild(1495, "open", now.Add(-time.Minute))},
+			agent: "scanner",
+		},
+		{
+			// Sequential repeat by the same agent is still refused (#21062).
+			name:     "own children from an earlier breakdown",
+			refs:     []subIssueRef{agentChild(1495, "scanner", now.Add(-7*time.Hour))},
+			agent:    "scanner",
+			wantOpen: 1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := earlierBreakdownChildren(tt.refs, tt.ledger, "o/r", 1482, tt.agent, now)
+			if len(got.Open) != tt.wantOpen || got.Holder != tt.wantHolder || got.Own != tt.wantOwn {
+				t.Fatalf("got %+v, want open=%d holder=%q own=%v", got, tt.wantOpen, tt.wantHolder, tt.wantOwn)
 			}
 		})
 	}
