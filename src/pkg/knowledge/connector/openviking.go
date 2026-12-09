@@ -108,24 +108,7 @@ func openVikingMaxPages(cfg ConnectorConfig) int {
 
 // openVikingBase parses scope.base_url (no trailing slash).
 func openVikingBase(cfg ConnectorConfig) (*url.URL, error) {
-	raw := strings.TrimRight(cfg.ScopeValue("base_url"), "/")
-	if raw == "" {
-		return nil, fmt.Errorf("scope.base_url is required")
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, fmt.Errorf("scope.base_url: %w", err)
-	}
-	if s := strings.ToLower(u.Scheme); s != "https" && s != "http" {
-		return nil, fmt.Errorf("scope.base_url must be http(s)")
-	}
-	if u.Hostname() == "" {
-		return nil, fmt.Errorf("scope.base_url: host is required")
-	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("scope.base_url must not carry credentials, a query or a fragment")
-	}
-	return u, nil
+	return scopeBaseURL(cfg)
 }
 
 // normalizeVikingRoot validates one scope.roots entry and returns it with a

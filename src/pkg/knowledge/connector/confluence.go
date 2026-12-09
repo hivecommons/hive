@@ -142,6 +142,13 @@ func confluenceMaxPages(cfg ConnectorConfig) int {
 
 // confluenceBase parses and normalizes scope.base_url (no trailing slash).
 func confluenceBase(cfg ConnectorConfig) (*url.URL, error) {
+	return scopeBaseURL(cfg)
+}
+
+// scopeBaseURL parses and validates scope.base_url (no trailing slash): it
+// must be an absolute http(s) URL with a host and no credentials, query or
+// fragment. Shared by the HTTP-backed connectors (Confluence, OpenViking).
+func scopeBaseURL(cfg ConnectorConfig) (*url.URL, error) {
 	raw := strings.TrimRight(cfg.ScopeValue("base_url"), "/")
 	if raw == "" {
 		return nil, fmt.Errorf("scope.base_url is required")
