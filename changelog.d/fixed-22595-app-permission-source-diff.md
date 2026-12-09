@@ -1,1 +1,0 @@
-- The GitHub App permission banner now lists every permission the installed App lacks versus the source App's declared set, and links the App owner resolved from `GET /app` instead of guessing the installation account (a 404) ([#22595](https://github.com/hivecommons/hive/issues/22595)).

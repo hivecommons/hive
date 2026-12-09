@@ -206,6 +206,13 @@ type IssueStageInput struct {
 	// DelegatesWork mirrors the watcher's unchecked issue-task predicate.
 	// Unlike Children, it includes body-only delegation without ledger entries.
 	DelegatesWork bool
+	// RemainderCovered says the workable remainder is empty: every item the
+	// issue tracks is delivered by an open or merged PR. The stage engine
+	// rests such an issue at 040-covered-by-pr instead of 010-actionable
+	// (hivecommons/hive#22571); withTrackerRemainderCovered sets it from the
+	// tracker evidence for an issue that would otherwise derive an
+	// unclaimed stage.
+	RemainderCovered bool
 	// TrackerSignal is set when the issue announces itself as a tracker or
 	// umbrella (label, title, task list or close_when checklist), the only
 	// issues the trackers_too auto-close policy reads (hivecommons/hive#19071).
@@ -640,6 +647,7 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 	seen := map[string]bool{}
 	legacyCarriers := map[string]int{}
 	reposSeen := map[string]bool{}
+	marks := newRemainderMarks(result)
 	var pending []issueStagePending
 	linkPaused := false
 	linkPauseReason := ""
@@ -693,6 +701,16 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			res.Writes++
 			res.Comments++
 			continue
+		}
+		// A tracker whose every item is delivered rests at 040 rather than
+		// falling back to 010 when its referencing PRs merge
+		// (hivecommons/hive#22571). Learned before the merged-PR handling
+		// so its "back to the actionable lane" note is suppressed for an
+		// issue that is not going back there, and marked back onto the
+		// payload so the good-first-issue sweep never advertises it.
+		in = client.withTrackerRemainderCovered(ctx, in, key, now, logger)
+		if in.RemainderCovered {
+			marks.mark(in)
 		}
 		if closed, commented := handleMergedPRIssueStage(ctx, client, in, logger); closed {
 			res.MergedPRIssuesClosed++
@@ -774,8 +792,10 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		// stage-entry comment. An issue the reporter-trust gate holds gets
 		// neither: its covering PR is only stage evidence (withLedgerCover),
 		// and the hive writes nothing on an untrusted reporter's held issue
-		// beyond its stage label.
-		if (stage == stagelabels.PRInProgress || stage == stagelabels.CoveredByPR) && in.Bucket != workBucketReporterTriage {
+		// beyond its stage label. Neither does an issue resting at 040 on
+		// its covered remainder: no single PR covers it, so the link note
+		// would name a cover that is not one (hivecommons/hive#22571).
+		if (stage == stagelabels.PRInProgress || stage == stagelabels.CoveredByPR) && in.Bucket != workBucketReporterTriage && !in.RemainderCovered {
 			var edited, commented bool
 			if linkPaused {
 				linkSkipped++
@@ -920,7 +940,9 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 // sweep's own Observe (which runs whether or not a label write follows):
 // the ledger's claiming PR while the issue is at 040, nothing otherwise.
 func noteIssueCoveringPR(client *Client, store *stagelabels.Store, key string, in IssueStageInput, stage stagelabels.Stage) {
-	if stage != stagelabels.CoveredByPR {
+	// A 040 that rests on the tracker's items names no single covering PR,
+	// and the merged claim's PR must not be remembered as one.
+	if stage != stagelabels.CoveredByPR || in.RemainderCovered {
 		store.SetCoveringPR(key, "")
 		return
 	}
@@ -994,6 +1016,13 @@ func handleMergedPRIssueStage(ctx context.Context, client *Client, in IssueStage
 		return false, false
 	}
 	if in.Claim.Reference {
+		if in.RemainderCovered {
+			// The merged Refs PR delivered every item this tracker lists:
+			// the issue rests at 040 (hivecommons/hive#22571), so the note
+			// below would say it is going back to the actionable lane when
+			// it is not.
+			return false, false
+		}
 		if !issueHasLabel(in.Labels, stagelabels.PRInProgress.Label()) && !issueHasLabel(in.Labels, stagelabels.CoveredByPR.Label()) {
 			return false, false
 		}

@@ -1,1 +1,0 @@
-- The NOTICE generator now recovers `Source: Unknown` entries for gopkg.in modules by deriving their GitHub repository from the documented gopkg.in path convention and verifying the license text against that repository before substituting the URL, so a gopkg.in outage no longer fails the `NOTICE matches the module graph` gate across the default branch and open PRs (#22543).

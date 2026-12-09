@@ -1,1 +1,0 @@
-- The activity monitor no longer shows an untrusted reporter's issue as "needs a person" after a maintainer adds `triage/accepted` on GitHub: the label event re-decides the row at once, and it reads "Triage accepted; the hive re-evaluates it on its next pass" until the poll re-stages it (#22591).

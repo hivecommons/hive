@@ -114,6 +114,8 @@ func Withdrawable(skip string) bool {
 		return true
 	case coveredByPR(skip):
 		return true
+	case skip == SkipRemainderCovered:
+		return true
 	case skip == SkipTimeGated, strings.HasPrefix(skip, SkipOpsTracking), strings.HasPrefix(skip, SkipTracking+":"):
 		return true
 	case strings.HasPrefix(skip, "excluded-label:"):

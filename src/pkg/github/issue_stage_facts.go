@@ -38,9 +38,10 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 		Open:   true,
 		Author: stageengine.AuthorFacts{Kind: in.AuthorKind},
 		Issue: &stageengine.IssueFacts{
-			Bucket:         issueBucketFrom(in.Bucket),
-			FilteredReason: in.Reason,
-			AuthorTrusted:  in.AuthorTrusted,
+			Bucket:           issueBucketFrom(in.Bucket),
+			FilteredReason:   in.Reason,
+			AuthorTrusted:    in.AuthorTrusted,
+			RemainderCovered: in.RemainderCovered,
 		},
 	}
 	resolveIssueLabelFacts(in, &f)
