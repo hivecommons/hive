@@ -433,6 +433,46 @@ func TestCreatePR_DuplicateGuard(t *testing.T) {
 			wantComments: 1,
 		},
 		{
+			// hivecommons/hive#22514: a person's PR fixing the same cross-repo
+			// tracker without a closing keyword, on the same file.
+			name: "person PR referencing the same cross-repo issue on the same files is a duplicate",
+			g: &guardServer{
+				open:      []guardPR{{Number: 7, Ref: "a", Body: "Fixes the r half of x/console#25376.", User: "human", Files: []string{"CONTRIBUTING.md"}}},
+				headFiles: []string{"CONTRIBUTING.md"},
+			},
+			body:         "Related: x/console#25376",
+			wantReason:   DuplicateReasonSameIssueFiles,
+			wantNumber:   7,
+			wantComments: 1,
+		},
+		{
+			name: "person PR on the same issue that misses a file the head edits does not block",
+			g: &guardServer{
+				open:      []guardPR{{Number: 7, Ref: "a", Body: "Refs x/console#25376", User: "human", Files: []string{"CONTRIBUTING.md"}}},
+				headFiles: []string{"CONTRIBUTING.md", "README.md"},
+			},
+			body:       "Related: https://github.com/x/console/issues/25376",
+			wantNumber: 99,
+		},
+		{
+			name: "person PR on the same files for a different issue does not block",
+			g: &guardServer{
+				open:      []guardPR{{Number: 7, Ref: "a", Body: "Refs x/console#1", User: "human", Files: []string{"CONTRIBUTING.md"}}},
+				headFiles: []string{"CONTRIBUTING.md"},
+			},
+			body:       "Related: x/console#25376",
+			wantNumber: 99,
+		},
+		{
+			name: "other bot PR on the same issue and files is not a person",
+			g: &guardServer{
+				open:      []guardPR{{Number: 7, Ref: "a", Body: "Refs #12", User: "renovate[bot]", Files: []string{"go.mod"}}},
+				headFiles: []string{"go.mod"},
+			},
+			body:       "Part of #12",
+			wantNumber: 99,
+		},
+		{
 			name: "terminal lookup failure degrades to opening the PR",
 			g: &guardServer{
 				open:       []guardPR{{Number: 7, Ref: "a", Body: "Fixes #42", User: "human"}},
@@ -652,8 +692,9 @@ func TestDuplicateGuardComment(t *testing.T) {
 		{DuplicateReasonClosesIssue, "this PR already closes #42"},
 		{DuplicateReasonMergedFix, "this merged PR already closed #42"},
 		{DuplicateReasonOverlappingFiles, "overlapping set of files"},
+		{DuplicateReasonSameIssueFiles, "same files for x/y#42"},
 	} {
-		got := duplicateGuardComment(&duplicateFinding{pr: pr, reason: tc.reason, issue: 42}, "new-branch")
+		got := duplicateGuardComment(&duplicateFinding{pr: pr, reason: tc.reason, issue: 42, ref: "x/y#42"}, "new-branch")
 		if !strings.Contains(got, duplicateGuardMarker) || !strings.Contains(got, "`new-branch`") || !strings.Contains(got, tc.want) {
 			t.Errorf("%s: comment %q lacks marker, head or %q", tc.reason, got, tc.want)
 		}
@@ -669,6 +710,18 @@ func TestClosingIssueRefs(t *testing.T) {
 	}
 	if got[4] || got[5] {
 		t.Errorf("foreign-repo or non-closing refs leaked: %v", got)
+	}
+}
+
+func TestIssueReferences(t *testing.T) {
+	got := issueReferences("Fixes the half of X/Console#25376; see https://github.com/a/b/issues/3 and #5 (not &#39; or ## 6)", "o", "r")
+	for _, k := range []string{"x/console#25376", "a/b#3", "o/r#5"} {
+		if !got[k] {
+			t.Errorf("missing %s in %v", k, got)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("unexpected refs: %v", got)
 	}
 }
 
