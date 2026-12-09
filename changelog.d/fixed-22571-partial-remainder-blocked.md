@@ -1,1 +1,0 @@
-- A partially addressed issue whose remaining work can only land after other open issues or pull requests (named in the merged PR's remainder or the hive's partial verification note) now gets `blocked` with a `hive:blocked-on` marker for each of them, instead of staying actionable and being re-offered to agents; the block lifts once they all close (#22571).
