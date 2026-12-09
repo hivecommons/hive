@@ -1,0 +1,1 @@
+- Add `GET /api/ci-cost?repo=owner/name&hours=N`, reporting per repo the workflow run wall-minutes per merged PR, runs and minutes by head kind (change, base-sync merge, empty retrigger, rerun, merge_group, schedule), and the share of runs cancelled by a newer head, from a bounded and cached runs listing that needs no `integration_orchestration` scope (#22642).
