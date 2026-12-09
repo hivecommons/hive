@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	ciPressureNormal    = "normal"
-	ciPressureBusy      = "busy"
-	ciPressureSaturated = "saturated"
+	ciPressureNormal    = github.CIPressureLevelNormal
+	ciPressureBusy      = github.CIPressureLevelBusy
+	ciPressureSaturated = github.CIPressureLevelSaturated
 )
 
 type ciPressureDecision struct {
@@ -85,4 +85,65 @@ func observeCIPressure(ctx context.Context, cfg config.CIPressureConfig, repos [
 			"mode", d.Mode, "deferred", false)
 	}
 	return out
+}
+
+// ciPressureDeferredProducers names the speculative CI producers #22650
+// parks for the cycle when governor.ci_pressure.mode is enforce and the
+// level is busy or worse on a watched repo. Names that also name an API
+// budget step (github.APIBudgetUnstickSteps) mean the same producer there.
+var ciPressureDeferredProducers = []string{
+	"stale_red_base_refresh",
+	"held_pr_mergeability_refresh",
+	"transient_ci_rerun",
+	"shared_ci_rerun",
+	"dependency_bot_rebase",
+}
+
+// ciPressureDeferral is the cycle's #22650 decision, shaped like
+// evalBudgetDecision: Defer parks the speculative CI producers for the
+// cycle, and SkippedSteps names them.
+type ciPressureDeferral struct {
+	Mode         string
+	BusyOrWorse  bool
+	Defer        bool
+	SkippedSteps []string
+}
+
+// decideCIPressureDeferral is the pure deferral decision (#22650): enforce
+// with the CI queue busy or worse defers the speculative CI producers for
+// the cycle and logs each skip. observe and off defer nothing; observe logs
+// the level only (observeCIPressure already does).
+func decideCIPressureDeferral(mode string, busyOrWorse bool) ciPressureDeferral {
+	d := ciPressureDeferral{Mode: mode, BusyOrWorse: busyOrWorse}
+	if mode == config.CIPressureModeEnforce && busyOrWorse {
+		d.Defer = true
+		d.SkippedSteps = append(d.SkippedSteps, ciPressureDeferredProducers...)
+	}
+	return d
+}
+
+// ciPressureProducerSkipped reports one producer's #22650 decision and logs
+// it: parked in enforce with the queue busy or worse, would-park in observe,
+// nothing while the level is normal or the mode is off. The level is the
+// last one the eval cycle published (github.CIPressureBusyOrWorse), so
+// producers the sweep workers run between cycles see the same decision the
+// publishing cycle would.
+func ciPressureProducerSkipped(cfg *config.Config, producer string, logger *slog.Logger) bool {
+	mode := config.CIPressureModeOff
+	if cfg != nil {
+		mode = cfg.Governor.CIPressure().Mode
+	}
+	d := decideCIPressureDeferral(mode, github.CIPressureBusyOrWorse())
+	switch {
+	case d.Defer:
+		if logger != nil {
+			logger.Info("ci pressure: producer parked for the cycle", "producer", producer, "mode", d.Mode)
+		}
+		return true
+	case d.Mode == config.CIPressureModeObserve && d.BusyOrWorse:
+		if logger != nil {
+			logger.Info("ci pressure: producer would be parked in enforce mode", "producer", producer, "mode", d.Mode)
+		}
+	}
+	return false
 }

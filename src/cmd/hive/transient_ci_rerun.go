@@ -58,6 +58,14 @@ func rerunTransientTriagedPRs(
 	if cfg == nil || cfg.Escalation.Disabled || rerunner == nil || actionable == nil {
 		return nil
 	}
+	// CI pressure (#22650): enforce with the queue busy or worse parks the
+	// transient re-run for the cycle: the re-run is another full CI run on
+	// a red PR. The re-run stays owed in the escalation ledger, so the
+	// reaper keeps holding its fix kick (deliverReEngagement) and the jobs
+	// are re-run on the first cycle after the level drops.
+	if ciPressureProducerSkipped(cfg, "transient_ci_rerun", logger) {
+		return nil
+	}
 	store := getEscalationStore()
 	attempted := 0
 	var reran map[string]bool

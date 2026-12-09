@@ -305,6 +305,13 @@ func dependencyBotConflictComment(base string) string {
 // A stranded Dependabot PR is handed to a person instead of asked:
 // Dependabot refuses comment commands from GitHub Apps.
 func runDependencyBotConflictSweep(ctx context.Context, cfg *config.Config, writer forge.IssueWriter, reader depBotPRReader, actionable *github.ActionableResult, logger *slog.Logger) {
+	// CI pressure (#22650): enforce with the queue busy or worse parks the
+	// dependency-bot sweep for the cycle. Its rebase requests are the CI
+	// producers: each request makes the bot rebase, a new head, a full CI
+	// run. The hand-offs and label undos resume when the level drops.
+	if ciPressureProducerSkipped(cfg, "dependency_bot_rebase", logger) {
+		return
+	}
 	org := ""
 	if cfg != nil {
 		org = cfg.Project.Org

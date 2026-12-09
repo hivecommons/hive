@@ -87,6 +87,14 @@ func refreshStaleRedBehindPRs(
 	if cfg == nil || refresher == nil || actionable == nil {
 		return nil
 	}
+	// CI pressure (#22650): enforce with the queue busy or worse parks the
+	// stale-red refresh for the cycle: every refresh merges the base into a
+	// red PR, a full CI run. A parked cycle spends neither the pass clock
+	// nor the memo, so the refresh runs on the first cycle after the level
+	// drops.
+	if ciPressureProducerSkipped(cfg, "stale_red_base_refresh", logger) {
+		return nil
+	}
 	st := staleRedRefresh
 	st.mu.Lock()
 	defer st.mu.Unlock()

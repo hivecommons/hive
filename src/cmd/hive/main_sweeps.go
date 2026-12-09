@@ -1572,6 +1572,13 @@ func runSharedCIRerunSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 	if cfg != nil && !cfg.SharedCIRerun.IsEnabled() {
 		return
 	}
+	// CI pressure (#22650): enforce with the queue busy or worse parks the
+	// shared-CI re-run sweep for the cycle without spending its interval,
+	// so re-runs deferred under pressure go out on the first sweep after
+	// the level drops.
+	if ciPressureProducerSkipped(cfg, "shared_ci_rerun", logger) {
+		return
+	}
 	now := time.Now()
 	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < sharedCIRerunInterval {
 		return

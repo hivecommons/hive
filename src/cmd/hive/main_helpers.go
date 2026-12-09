@@ -241,7 +241,13 @@ func enforceHoldGuard(
 	// A promotion branch is never updated (promotionBranchPR). Its branch
 	// updates are GitHub writes: only the GitHub share of the held list
 	// reaches it.
-	maintainHeldPRMergeability(ctx, ghClient, writer, store, org, withoutPromotionBranches(cfg, githubPRView(cfg, actionable).PRs.Held), fetchCommits, heldPRConflictReturnsToAuthor(cfg), logger)
+	// CI pressure (#22650): enforce with the queue busy or worse parks the
+	// refresh for the cycle: every update-branch is a new head and a full
+	// CI run. The snapshots and lift checks around it are unaffected; the
+	// refresh resumes when the level drops.
+	if !ciPressureProducerSkipped(cfg, "held_pr_mergeability_refresh", logger) {
+		maintainHeldPRMergeability(ctx, ghClient, writer, store, org, withoutPromotionBranches(cfg, githubPRView(cfg, actionable).PRs.Held), fetchCommits, heldPRConflictReturnsToAuthor(cfg), logger)
+	}
 
 	// (2) Check every open PR that WAS hold-gated (has a snapshot) and no
 	// longer is (it enumerated as actionable): the hold lifted this window.

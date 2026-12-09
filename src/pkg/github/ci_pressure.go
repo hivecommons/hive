@@ -53,6 +53,13 @@ func (c *Client) ProbeCIPressure(ctx context.Context, repo string, now time.Time
 	return out, nil
 }
 
+// The level values CIPressureStatus.Level carries.
+const (
+	CIPressureLevelNormal    = "normal"
+	CIPressureLevelBusy      = "busy"
+	CIPressureLevelSaturated = "saturated"
+)
+
 // CIPressureStatus is the per-repo signal /api/status and the repo card show.
 type CIPressureStatus struct {
 	Level            string `json:"level"`
@@ -80,4 +87,21 @@ func CIPressureFor(repo string) (CIPressureStatus, bool) {
 	defer ciPressureStore.RUnlock()
 	s, ok := ciPressureStore.byRepo[repo]
 	return s, ok
+}
+
+// CIPressureBusyOrWorse reports whether any watched repo's last published
+// level is busy or saturated (hivecommons/hive#22650). The speculative CI
+// producers combine it with governor.ci_pressure.mode: enforce parks them
+// for the cycle, observe logs only. Reading the published signal (rather
+// than taking a level argument) keeps the sweep-worker producers on the
+// same decision the eval cycle that published it would make.
+func CIPressureBusyOrWorse() bool {
+	ciPressureStore.RLock()
+	defer ciPressureStore.RUnlock()
+	for _, s := range ciPressureStore.byRepo {
+		if s.Level == CIPressureLevelBusy || s.Level == CIPressureLevelSaturated {
+			return true
+		}
+	}
+	return false
 }
