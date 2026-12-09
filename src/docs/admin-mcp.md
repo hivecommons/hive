@@ -911,7 +911,9 @@ See [design/admin-mcp.md](design/admin-mcp.md#diagnostic-reads).
 
 The `contributor-console` source (#22612) holds the launcher and relay console
 output contributors chose to share with this hive. Sharing is off by default
-and is set per hive by the contributor.
+and is set per hive by the contributor. The contributor side (how to opt in,
+what is captured and redaction limits) is in
+[contributor-console-diagnostics.md](contributor-console-diagnostics.md).
 
 - **Storage.** The hub keeps the lines in a store of its own under
   `/data/contributors/console-diagnostics`, not in the audit log. The store
