@@ -1,0 +1,1 @@
+- Bump OpenTelemetry (`otel`, `otel/sdk`, `otel/trace`, `otel/metric` and the OTLP trace exporter) from v1.46.0 to v1.47.0 on the v4 line to pick up the fix for GO-2026-6974 (#22495).
