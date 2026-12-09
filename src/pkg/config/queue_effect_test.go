@@ -144,19 +144,89 @@ func TestCompileModePolicies_ExplicitCadenceWins(t *testing.T) {
 			},
 		}},
 	}
+	cfg.Governor.ClaimCadenceOwnership("surge", "scanner")
+	cfg.Governor.ClaimCadenceOwnership("surge", "reviewer")
 	cfg.CompileModePolicies()
 	want := map[string]Cadence{
-		"scanner":  "4h",         // explicit beats the shorthand
+		"scanner":  "4h",         // operator-owned beats the shorthand
 		"quality":  "pause",      // compiled
 		"dedupe":   "15m",        // compiled from a non-pause cadence
-		"reviewer": "continuous", // explicit beats the shorthand
-		// scanner-2 inherits its base's explicit cadence: no entry.
+		"reviewer": "continuous", // operator-owned beats the shorthand
+		// scanner-2 inherits its base's operator-owned cadence: no entry.
 	}
 	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, want) {
 		t.Fatalf("cadences = %v, want %v", got, want)
 	}
 	if cfg.Governor.Modes["surge"].CompiledFromPolicy("scanner") {
 		t.Error("explicit cadence reported as compiled")
+	}
+}
+
+// Level packs seed a cadence for every pack agent in every mode. Those are
+// not operator-owned, so the shorthand must replace them — otherwise it is a
+// silent no-op for every pack-covered agent — and a save must write the pack
+// value back rather than the expansion.
+func TestCompileModePolicies_OverridesPackSeededCadences(t *testing.T) {
+	cfg := &Config{
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
+			"scanner":   {Role: "scanner"},
+			"scanner-2": {Role: "scanner", ReplicaOf: "scanner"},
+			"quality":   {Role: "quality"},
+			"architect": {Role: "architect"},
+			"dedupe":    {Role: "dedupe"},
+		}},
+		Governor: GovernorConfig{Modes: map[string]ModeConfig{
+			"surge": {
+				// Pack-seeded (level-6 surge): no ownership markers.
+				Cadences: map[string]Cadence{"scanner": "1h", "quality": "3h", "dedupe": "30m", "architect": "2h"},
+				Policies: map[string]string{"produces": "pause", "resolves": "keep"},
+			},
+		}},
+	}
+	// An operator tuned architect by hand: that one still wins.
+	cfg.Governor.ClaimCadenceOwnership("surge", "architect")
+	cfg.CompileModePolicies()
+
+	want := map[string]Cadence{
+		"scanner":   "pause",
+		"scanner-2": "pause",
+		"quality":   "pause",
+		"dedupe":    "30m", // resolves: keep
+		"architect": "2h",  // operator-owned
+	}
+	mode := cfg.Governor.Modes["surge"]
+	if !reflect.DeepEqual(mode.Cadences, want) {
+		t.Fatalf("cadences = %v, want %v", mode.Cadences, want)
+	}
+	if !mode.CompiledFromPolicy("scanner") || mode.CompiledFromPolicy("architect") {
+		t.Fatal("compiled markers wrong for pack-seeded vs operator-owned cadence")
+	}
+
+	// A save writes the pack cadences it replaced, not the expansion.
+	out, err := yaml.Marshal(mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back ModeConfig
+	if err := yaml.Unmarshal(out, &back); err != nil {
+		t.Fatal(err)
+	}
+	wantSaved := map[string]Cadence{"scanner": "1h", "quality": "3h", "dedupe": "30m", "architect": "2h"}
+	if !reflect.DeepEqual(back.Cadences, wantSaved) {
+		t.Fatalf("saved cadences = %v, want the pack values %v\n%s", back.Cadences, wantSaved, out)
+	}
+
+	// Recompiling is idempotent, and dropping the policy restores the pack values.
+	cfg.CompileModePolicies()
+	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, want) {
+		t.Fatalf("second compile = %v, want %v", got, want)
+	}
+	m := cfg.Governor.Modes["surge"]
+	m.Policies = nil
+	cfg.Governor.Modes["surge"] = m
+	cfg.CompileModePolicies()
+	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, wantSaved) {
+		t.Fatalf("after dropping policies = %v, want the pack values %v", got, wantSaved)
 	}
 }
 

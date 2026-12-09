@@ -1228,7 +1228,7 @@ governor:
       scanner: 4h          # an explicit cadence in the same mode wins over the policy
 ```
 
-Each policy value is `keep` (leave the category's cadences as configured), `pause`, `continuous`, or an interval such as `30m`. When the config loads, the policy sets that cadence for every agent in the category that has no cadence of its own in that mode, so hand-tuned configs keep their behaviour. A save writes the `policies` line back, not one cadence per agent. A config without `policies` behaves exactly as before.
+Each policy value is `keep` (leave the category's cadences as configured), `pause`, `continuous`, or an interval such as `30m`. When the config loads, the policy sets that cadence for every agent in the category unless an operator owns that agent's cadence in that mode (one set in the dashboard's Governor grid or agent editor, recorded under `governor.cadence_owners`), so hand-tuned cadences keep their behaviour. Cadences a level pack seeded, and cadences in the file with no ownership marker, are not operator-owned: the policy replaces them. A save writes the `policies` line back, together with the cadences it replaced, not one compiled cadence per agent, so removing the policy restores them. A config without `policies` behaves exactly as before.
 
 ### Continuous scheduling: configure and verify
 

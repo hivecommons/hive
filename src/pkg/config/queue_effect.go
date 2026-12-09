@@ -165,25 +165,35 @@ func modePolicyFor(policies map[string]string, effect string) (Cadence, bool) {
 // (governor.modes.<mode>.policies: {produces: pause, resolves: keep, …}) into
 // per-agent cadences for that mode.
 //
-// An explicit per-agent cadence in the same mode — for the agent or for its
-// base agent — wins over the shorthand, so hand-tuned configs keep their
-// behaviour. Entries the shorthand produced are remembered on the mode and
-// are not written back on save, so the config file keeps the one-line rule
-// rather than the expansion. The pass is idempotent: it first drops what an
-// earlier pass compiled, so a reload or a changed agent set recompiles
-// cleanly. A mode without policies is untouched.
+// An operator-owned cadence in the same mode (Governor.CadenceIsOperatorOwned)
+// — for the agent or for its base agent — wins over the shorthand, so
+// hand-tuned cadences keep their behaviour. Any other cadence in the mode is
+// pack-owned (or predates ownership markers, which CadenceOwners documents as
+// the same thing), and the shorthand replaces it: otherwise every level pack,
+// which seeds per-agent cadences in each mode, would turn the shorthand into a
+// silent no-op. The value the shorthand replaced is remembered and is what a
+// save writes back, so the config file keeps the pack's cadence plus the
+// one-line rule rather than the expansion. The pass is idempotent: it first
+// undoes what an earlier pass compiled, restoring any replaced value, so a
+// reload or a changed agent set recompiles cleanly. A mode without policies
+// is untouched.
 func (c *Config) CompileModePolicies() {
 	if c == nil {
 		return
 	}
 	for modeName, mode := range c.Governor.Modes {
-		// Drop the previous expansion, keeping any entry changed since.
+		// Undo the previous expansion, keeping any entry changed since.
 		for agentName, compiled := range mode.compiled {
 			if cur, ok := mode.Cadences[agentName]; ok && cur == compiled {
-				delete(mode.Cadences, agentName)
+				if prev, shadowed := mode.shadowed[agentName]; shadowed {
+					mode.Cadences[agentName] = prev
+				} else {
+					delete(mode.Cadences, agentName)
+				}
 			}
 		}
 		mode.compiled = nil
+		mode.shadowed = nil
 		if len(mode.Policies) == 0 {
 			c.Governor.Modes[modeName] = mode
 			continue
@@ -198,13 +208,11 @@ func (c *Config) CompileModePolicies() {
 			if !ok {
 				continue
 			}
-			if _, explicit := mode.Cadences[name]; explicit {
+			if c.modeCadenceOperatorOwned(modeName, mode, name) {
 				continue
 			}
-			if base := c.BaseAgentName(name); base != name {
-				if _, explicit := mode.Cadences[base]; explicit && mode.compiled[base] == "" {
-					continue
-				}
+			if base := c.BaseAgentName(name); base != name && c.modeCadenceOperatorOwned(modeName, mode, base) {
+				continue
 			}
 			if mode.Cadences == nil {
 				mode.Cadences = make(map[string]Cadence)
@@ -212,11 +220,26 @@ func (c *Config) CompileModePolicies() {
 			if mode.compiled == nil {
 				mode.compiled = make(map[string]Cadence)
 			}
+			if prev, exists := mode.Cadences[name]; exists {
+				if mode.shadowed == nil {
+					mode.shadowed = make(map[string]Cadence)
+				}
+				mode.shadowed[name] = prev
+			}
 			mode.Cadences[name] = cadence
 			mode.compiled[name] = cadence
 		}
 		c.Governor.Modes[modeName] = mode
 	}
+}
+
+// modeCadenceOperatorOwned reports whether agent has a cadence in mode that an
+// operator claimed. A dangling ownership marker with no cadence does not count.
+func (c *Config) modeCadenceOperatorOwned(modeName string, mode ModeConfig, agent string) bool {
+	if _, ok := mode.Cadences[agent]; !ok {
+		return false
+	}
+	return c.Governor.CadenceIsOperatorOwned(modeName, agent)
 }
 
 // CompiledFromPolicy reports whether the cadence of agentName in this mode
@@ -228,4 +251,17 @@ func (m ModeConfig) CompiledFromPolicy(agentName string) bool {
 	}
 	cur, ok := m.Cadences[agentName]
 	return ok && cur == compiled
+}
+
+// persistedCadence returns the cadence of agentName that a save writes: the
+// value the shorthand replaced when the current cadence was compiled from the
+// mode's policies, otherwise the current cadence. ok is false when nothing
+// should be written (a compiled cadence that replaced nothing).
+func (m ModeConfig) persistedCadence(agentName string) (Cadence, bool) {
+	if m.CompiledFromPolicy(agentName) {
+		prev, ok := m.shadowed[agentName]
+		return prev, ok
+	}
+	cur, ok := m.Cadences[agentName]
+	return cur, ok
 }

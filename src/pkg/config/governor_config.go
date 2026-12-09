@@ -1290,12 +1290,16 @@ type ModeConfig struct {
 	// Policies is the per-category shorthand for this mode
 	// (hivecommons/hive#22460): queue_effect → "keep", "pause" or a cadence,
 	// e.g. {produces: pause, resolves: keep, gates: keep}. Config load
-	// compiles it into Cadences for every agent of that category that has no
-	// explicit cadence in this mode (see Config.CompileModePolicies).
+	// compiles it into Cadences for every agent of that category whose
+	// cadence in this mode is not operator-owned (see
+	// Config.CompileModePolicies).
 	Policies map[string]string `yaml:"policies,omitempty" json:"policies,omitempty"`
 	// compiled records the Cadences entries CompileModePolicies produced, so
 	// they are not persisted as if the operator had written them.
 	compiled map[string]Cadence
+	// shadowed records the (pack-owned) cadence a compiled entry replaced, so
+	// a save writes it back and a recompile restores it.
+	shadowed map[string]Cadence
 }
 
 // modePoliciesKey is the reserved ModeConfig key for the category shorthand.
@@ -1357,16 +1361,16 @@ func (m *ModeConfig) UnmarshalYAML(value *yaml.Node) error {
 
 // MarshalYAML produces the flat format expected by UnmarshalYAML:
 // threshold as a sibling key alongside agent cadences. Cadences compiled from
-// Policies are left out and Policies is written instead, so a save keeps the
-// operator's one-line rule rather than its expansion.
+// Policies are not written: the cadence they replaced (if any) is written in
+// their place, plus Policies itself, so a save keeps the operator's one-line
+// rule rather than its expansion.
 func (m ModeConfig) MarshalYAML() (interface{}, error) {
 	out := make(map[string]interface{})
 	out["threshold"] = m.Threshold
-	for k, v := range m.Cadences {
-		if m.CompiledFromPolicy(k) {
-			continue
+	for k := range m.Cadences {
+		if v, ok := m.persistedCadence(k); ok {
+			out[k] = v
 		}
-		out[k] = v
 	}
 	if len(m.Policies) > 0 {
 		out[modePoliciesKey] = m.Policies
