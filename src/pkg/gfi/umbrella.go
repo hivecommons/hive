@@ -30,7 +30,7 @@ import (
 //     pull requests (`- [ ] #123`, `- [x] owner/repo#12`);
 //   - sub-issue children (a decomposed parent);
 //   - a release or port tracker: the body calls itself one ("release
-//     tracker", "port tracker", "tracking issue") and lists at least
+//     tracker", "port tracker", "upstream tracker") and lists at least
 //     TaskListMin issue or pull request references, checkbox or not
 //     (hivecommons/hive#22571).
 //
