@@ -451,12 +451,14 @@ func inferenceProxyUIDClaimRefused(r slog.Record) bool {
 }
 
 // privateTunnelRefused is the proxy's destination guard refusing a CONNECT or
-// transparent tunnel to a private address (class=private, for example an agent
-// dialling the cluster's API service). The refusal is the designed boundary
-// (#16785): hive code cannot change it without loosening the guard, so filing
-// it upstream was noise (hivecommons/hive#21308). The WARN stays in local logs
-// and the proxy still counts the violation. Other address classes (link-local,
-// which covers cloud metadata, among them) stay reportable. Messages and the
+// transparent tunnel, or a plain HTTP forward, to a private address
+// (class=private, for example an agent dialling the cluster's API service or
+// an in-cluster MCP server). The refusal is the designed boundary (#16785):
+// hive code cannot change it without loosening the guard, so filing it
+// upstream was noise (hivecommons/hive#21308, hivecommons/hive#22499). The
+// WARN stays in local logs and the proxy still counts the violation. Other
+// address classes (link-local, which covers cloud metadata, carrier-grade
+// NAT, multicast, unspecified) stay reportable. Messages and the
 // "class" value come from src/crux/proxy/github_proxy_connect.go and
 // plain_forward_guard.go; keep them in sync.
 func privateTunnelRefused(r slog.Record) bool {
@@ -465,7 +467,7 @@ func privateTunnelRefused(r slog.Record) bool {
 	}
 	// Prefixes stop before the dash in the proxy's message.
 	msg := strings.TrimSpace(r.Message)
-	if !strings.HasPrefix(msg, "proxy: CONNECT refused ") && !strings.HasPrefix(msg, "proxy: transparent tunnel refused ") {
+	if !strings.HasPrefix(msg, "proxy: CONNECT refused ") && !strings.HasPrefix(msg, "proxy: transparent tunnel refused ") && !strings.HasPrefix(msg, "proxy: plain HTTP forward refused ") {
 		return false
 	}
 	private := false

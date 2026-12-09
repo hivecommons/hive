@@ -21,6 +21,11 @@ const (
 	mountOnly = `{"items":[{"metadata":{"uid":"e1"},"reason":"Scheduled","count":1},{"metadata":{"uid":"e2"},"reason":"FailedMount","message":"MountVolume.SetUp failed for volume \"ws\": mount failed: exit status 32","count":3}]}`
 	// pulling is the cold-node shape of #22474: the kubelet is pulling the image.
 	pulling = `{"items":[{"metadata":{"uid":"e1"},"reason":"Scheduled","count":1},{"metadata":{"uid":"e2"},"reason":"Pulling","message":"Pulling image \"us.icr.io/x/spyre-inference-dev:latest\"","count":1}]}`
+	// pulled is the same pull finished: its Pulling now has a Pulled.
+	pulled = `{"items":[{"metadata":{"uid":"e1"},"reason":"Scheduled","count":1},{"metadata":{"uid":"e2"},"reason":"Pulling","message":"Pulling image \"us.icr.io/x/spyre-inference-dev:latest\"","count":1},{"metadata":{"uid":"e3"},"reason":"Pulled","message":"Successfully pulled image \"us.icr.io/x/spyre-inference-dev:latest\" in 1m46s","count":1}]}`
+	// cachedOnly is a node that already had the images: the kubelet pulled
+	// nothing, so nothing here is progress.
+	cachedOnly = `{"items":[{"metadata":{"uid":"e1"},"reason":"Scheduled","count":1},{"metadata":{"uid":"e2"},"reason":"Pulled","message":"Container image \"us.icr.io/x/spyre-inference-dev:latest\" already present on machine","count":1}]}`
 )
 
 // pullingPod is placed and waiting on its init container's image pull.
@@ -29,7 +34,7 @@ const pullingPod = `{"items":[{"metadata":{"name":"hive-kick-deps-1-abcde"},"spe
 // A pod with no event past Scheduled still fails at the base grace, and so
 // does one whose only events are a failing mount: neither is pulling.
 func TestStartGraceSilenceFailsAtTheBase(t *testing.T) {
-	for name, evs := range map[string]string{"scheduled only": scheduledOnly, "mount only": mountOnly, "events forbidden": ""} {
+	for name, evs := range map[string]string{"scheduled only": scheduledOnly, "mount only": mountOnly, "images already present": cachedOnly, "events forbidden": ""} {
 		t.Run(name, func(t *testing.T) {
 			api := newFakeAPI()
 			api.statuses = []string{statusPending}
@@ -256,6 +261,7 @@ func TestPodEventIsImagePull(t *testing.T) {
 	}{
 		{"Pulling", `Pulling image "x"`, true},
 		{"Pulled", `Successfully pulled image "x" in 1m46s`, true},
+		{"Pulled", `Container image "x" already present on machine`, false},
 		{"BackOff", `Back-off pulling image "x"`, true},
 		{"Failed", `Failed to pull image "x": unauthorized`, true},
 		{"BackOff", "Back-off restarting failed container", false},
@@ -277,10 +283,105 @@ func TestPullMarkerFollowsAnImagePullBackOff(t *testing.T) {
 	srv := httptest.NewServer(api.handler(t))
 	defer srv.Close()
 	l := newLauncher(srv, Options{})
-	if got := l.pullMarker(context.Background(), "hive", "p", "ContainerCreating"); got != "" {
-		t.Errorf("marker for a hung mount = %q, want none", got)
+	if got := l.pullMarker(context.Background(), "hive", "p", "ContainerCreating"); got != (pullActivity{}) {
+		t.Errorf("marker for a hung mount = %+v, want none", got)
 	}
-	if got := l.pullMarker(context.Background(), "hive", "p", waitingImagePullBackOff); got == "" {
-		t.Error("marker for an ImagePullBackOff with events = empty, want pull activity")
+	if got := l.pullMarker(context.Background(), "hive", "p", waitingImagePullBackOff); got.inFlight == "" {
+		t.Error("marker for an ImagePullBackOff with events = empty, want a pull in flight")
+	}
+}
+
+// A Pulling is in flight only until a Pulled names the same image; a Pulled
+// is a finished pull, and an "already present" Pulled is no pull at all.
+func TestPullMarkerSplitsInFlightFromFinished(t *testing.T) {
+	for name, tc := range map[string]struct {
+		events         string
+		inFlight, done bool
+	}{
+		"pulling":                {pulling, true, false},
+		"pulled":                 {pulled, false, true},
+		"images already present": {cachedOnly, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := newFakeAPI()
+			api.eventLists = []string{tc.events}
+			srv := httptest.NewServer(api.handler(t))
+			defer srv.Close()
+			got := newLauncher(srv, Options{}).pullMarker(context.Background(), "hive", "p", "PodInitializing")
+			if (got.inFlight != "") != tc.inFlight || (got.done != "") != tc.done {
+				t.Errorf("activity = %+v, want in flight %v, finished %v", got, tc.inFlight, tc.done)
+			}
+		})
+	}
+}
+
+// A pod that pulled its images and then does not start is not a stalled
+// pull: a base grace after the pull finished it fails as job_never_started,
+// counts against its node and is retried and reported elsewhere, instead of
+// waiting out the cap as job_start_stalled (review on #22513).
+func TestStartGraceFinishedPullThenSilenceIsNeverStarted(t *testing.T) {
+	api := newFakeAPI()
+	api.statuses = []string{statusPending}
+	api.podLists = []string{pullingPod}
+	api.eventLists = []string{pulling, pulling, pulling, pulled}
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	var ev events
+	breaker := NewNodeBreaker()
+	l := newLauncher(srv, Options{StartGrace: 2 * time.Minute, OnEvent: ev.add})
+	l.Breaker = breaker
+	l.Now = steppingClock()
+
+	_, err := l.Run(context.Background(), specFor(preflightWorkspace))
+	var fe *sandbox.FailError
+	if !errors.As(err, &fe) || fe.Reason != sandbox.FailReasonJobNeverStarted {
+		t.Fatalf("Run error = %v, want job_never_started after the pull finished", err)
+	}
+	if !strings.Contains(fe.Message, "pulled its images but did not start its sandbox within 2m0s of the last pull") {
+		t.Errorf("message = %q, want the finished-pull wording", fe.Message)
+	}
+	if api.jobCreations != 2 {
+		t.Errorf("Jobs created = %d, want the original and one retry", api.jobCreations)
+	}
+	kinds := ev.kinds()
+	for _, want := range []string{EventStartExtended, EventNodeRetry, EventNeverStartedRetry} {
+		if !slices.Contains(kinds, want) {
+			t.Errorf("events = %v, want %s", kinds, want)
+		}
+	}
+	if api.podListGets >= 16 {
+		t.Errorf("pod reads = %d: the watch ran to the cap on both attempts", api.podListGets)
+	}
+}
+
+// The retried node is reported on its own event, with the stable pod-start
+// detail, so the manager can file it even when the retry succeeds.
+func TestNeverStartedRetryReportsTheSickNode(t *testing.T) {
+	api := newFakeAPI()
+	api.statuses = []string{statusPending}
+	api.podLists = []string{sickPod, sickPod, sickPod, strings.ReplaceAll(runningPod, "node-a", "node-b")}
+	api.podNodes = []string{"node-b"}
+	api.onJobGet = func() {
+		if api.jobCreations == 2 {
+			api.statuses = []string{statusComplete}
+		}
+	}
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	var ev events
+	l := newLauncher(srv, Options{StartGrace: 2 * time.Minute, OnEvent: ev.add})
+	l.Now = steppingClock()
+
+	if _, err := l.Run(context.Background(), specFor(preflightWorkspace)); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	var got []Event
+	for _, e := range ev.all {
+		if e.Kind == EventNeverStartedRetry {
+			got = append(got, e)
+		}
+	}
+	if len(got) != 1 || got[0].Node != "node-a" || got[0].Detail == "" || !strings.Contains(got[0].Message, "node-a") {
+		t.Errorf("never-started retry events = %+v, want one for node-a with the pod-start detail and failure line", got)
 	}
 }

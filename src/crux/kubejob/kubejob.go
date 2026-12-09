@@ -397,6 +397,9 @@ type jobOutcome struct {
 	// Unschedulable past the schedule timeout; node is where the pod landed.
 	failReason string
 	node       string
+	// pulledFor is set on a job_never_started that came after a finished
+	// image pull: how long the pod had gone without starting in all.
+	pulledFor time.Duration
 }
 
 // parseJobStatus reads the Complete/Failed conditions off a Job object.
