@@ -1854,6 +1854,22 @@ The failure *reason* is acted on in exactly two cases, and both are bounded beca
 
 Whether the hub should ever *act* on client declarations — the ROUTE half of [#2547](https://github.com/hivecommons/hive/issues/2547) — remains an open maintainer decision, and needs task-side requirements metadata that does not exist yet.
 
+### Token usage
+
+The terminal `task_complete` / `task_failed` frames may carry an optional `usage` object with the per-role token counts of the run ([#22331](https://github.com/hivecommons/hive/issues/22331), [#22349](https://github.com/hivecommons/hive/issues/22349)):
+
+```json
+"usage": {
+  "executor":  {"input_tokens": 1000, "output_tokens": 100, "cache_read_tokens": 20, "cache_write_tokens": 10},
+  "prewalk":   {"input_tokens": 200},
+  "advisor":   {"input_tokens": 50}
+}
+```
+
+Each role is omitted when the backend's transcript exposed no token fields for it, and the whole object is omitted for backends with no usage reader and for runs whose start time is unknown. The shipped relay reads the counts from the same local session transcripts model auto-detection uses (the claude projects tree, omp's sessions and its `__advisor.jsonl` sidecar), summing only the turns written since the task was assigned, and sends nothing but the token-count fields - never prompt text, never cost, which the hub derives from its own price tables where it renders it.
+
+The hub bounds the object on receipt: only the three role keys are kept, and a field survives only as a non-negative integer within a fixed ceiling. Unknown roles, negative, fractional, non-numeric or absurd values are dropped without failing the frame. A run that reports no usage is stored without the field and reads as *unknown* everywhere it is shown, never as a measured zero, so the effective-models token columns (`median_tokens_per_run`, `cost_per_merged_pr_usd`, each split by role, with `usage_known_runs` and `usage_coverage`) can say how much of a row's history actually reported usage. The hub also derives the per-role totals (`token_usage`) from the detailed report at the record boundary, which feeds `tokens_per_merged_pr` and the `rank_by=cost` composite.
+
 ### A PR the agent researched is not a PR it opened
 
 `pr_url` on `task_complete` tells the hub whether work shipped, which picks the issue's cooldown. It comes from a regex over the agent's recent pane output — and a regex cannot tell a PR the agent **opened** from one it merely **read about**. `gh pr list` and `gh issue view --comments` both render full URLs, so an agent researching prior art prints plenty of the latter.

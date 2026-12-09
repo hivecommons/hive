@@ -7909,6 +7909,154 @@ test('#7760: a mid-task /model switch in omp reaches task_progress, with the adv
 });
 
 // ---------------------------------------------------------------------------
+// hivecommons/hive#22331 / #22349 — per-role token usage on terminal frames.
+// The relay sums the token-count fields its CLI's own session transcript
+// records (the same files model detection reads), scoped to THIS task's
+// turns, and reports them as {executor, prewalk, advisor} on task_complete /
+// task_failed. Token counts only: no prompt text, no cost.
+// ---------------------------------------------------------------------------
+
+// A claude assistant turn with explicit usage and a timestamp the test controls.
+function claudeUsageTurn(model, usage, timestamp) {
+  return { type: 'assistant', timestamp, message: { model, usage } };
+}
+
+test('#22331: claude terminal usage sums only the turns written since the task began', () => {
+  const fx = makeClaudeFixture([
+    claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 4000, output_tokens: 400 }, '2026-12-08T09:50:00Z'),
+    claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 5000, output_tokens: 500, cache_read_input_tokens: 200, cache_creation_input_tokens: 100 }, '2026-12-08T09:55:00Z'),
+    claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 25 }, '2026-12-08T10:05:00Z'),
+    claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 2000, output_tokens: 200, cache_read_input_tokens: 10, cache_creation_input_tokens: 5 }, '2026-12-08T10:10:00Z'),
+  ]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    // The task began at 10:00: the two turns stamped before it belong to an
+    // earlier task and must not be counted.
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {
+      usage: {
+        executor: { input_tokens: 3000, output_tokens: 300, cache_read_tokens: 60, cache_write_tokens: 30 },
+      },
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: a backend whose transcript exposes no token counts sends no usage at all', () => {
+  const relay = loadRelay({ backend: 'codex', model: '' });
+  try {
+    relay.setCurrentTaskStartedAt(new Date().toISOString());
+    assert.deepStrictEqual(relay.usageFields(), {}, 'no usage reader for codex: the field is omitted, not zeroed');
+  } finally { teardown(relay); }
+});
+
+test('#22331: usage is omitted when no task start is known, and when the transcript holds no usage', () => {
+  const fx = makeClaudeFixture([claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 10, output_tokens: 1 }, '2026-12-08T10:05:00Z')]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.deepStrictEqual(relay.usageFields(), {}, 'no task start stamp: nothing is scoped, nothing is reported');
+    const noUsage = makeClaudeFixture([{ type: 'assistant', timestamp: '2026-12-08T10:05:00Z', message: { model: 'claude-opus-5-20260101' } }]);
+    const relay2 = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: noUsage.projectsDir } });
+    try {
+      relay2.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+      assert.deepStrictEqual(relay2.usageFields(), {}, 'a transcript without token fields reports no usage');
+    } finally { teardown(relay2); fs.rmSync(noUsage.root, { recursive: true, force: true }); }
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: the frame carries only the usage shape - token counts, nothing else from the transcript', () => {
+  const secret = 'ghp_definitely-a-token-in-the-prompt';
+  const fx = makeClaudeFixture([
+    claudeUsageTurn('claude-opus-5-20260101', { input_tokens: 100, output_tokens: 10 }, '2026-12-08T10:05:00Z'),
+    { type: 'user', timestamp: '2026-12-08T10:06:00Z', message: { content: secret } },
+  ]);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    const fields = relay.usageFields();
+    const wire = JSON.stringify(fields);
+    assert.ok(!wire.includes(secret), 'no prompt text may leave the host in the usage object');
+    const allowedRoleKeys = new Set(['executor', 'prewalk', 'advisor']);
+    const allowedCountKeys = new Set(['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens']);
+    for (const [role, counts] of Object.entries(fields.usage)) {
+      assert.ok(allowedRoleKeys.has(role), `unknown role key on the wire: ${role}`);
+      for (const key of Object.keys(counts)) assert.ok(allowedCountKeys.has(key), `unknown count key on the wire: ${key}`);
+    }
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// omp turns for the usage sum: assistant records carrying provider, model and
+// a usage block, stamped inside the task window.
+const OMP_USAGE_TURN = (provider, model, usage, timestamp) => ({
+  type: 'message', timestamp,
+  message: { role: 'assistant', provider, model, usage },
+});
+
+const OMP_USAGE_CONFIG = [
+  'modelRoles:',
+  '  default: ollama/qwen3.6-35b-a3b-text:64k',
+  '  advisor: anthropic/claude-opus-5:high',
+  'advisor:',
+  '  enabled: true',
+  'prewalk:',
+  '  enabled: true',
+  '  from: openai-codex/gpt-6-luna:max',
+  '  into: @default',
+  '',
+].join('\n');
+
+test('#22349: omp splits executor, prewalk and advisor usage, planner turns counted as prewalk', () => {
+  const fx = makeOmpFixture({
+    config: OMP_USAGE_CONFIG,
+    session: [
+      // Before the task: an earlier task's tokens, never counted.
+      OMP_USAGE_TURN('openai-codex', 'gpt-6-luna', { input_tokens: 9000, output_tokens: 900 }, '2026-12-08T09:40:00Z'),
+      // This task: the planner plans, then the executor edits.
+      OMP_USAGE_TURN('openai-codex', 'gpt-6-luna', { input_tokens: 1000, output_tokens: 100 }, '2026-12-08T10:05:00Z'),
+      OMP_USAGE_TURN('ollama', 'qwen3.6-35b-a3b-text:64k', { input_tokens: 4000, output_tokens: 400 }, '2026-12-08T10:20:00Z'),
+    ],
+    advisor: [
+      OMP_USAGE_TURN('anthropic', 'claude-opus-5', { input_tokens: 700, output_tokens: 70 }, '2026-12-08T10:25:00Z'),
+    ],
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.refreshDetectedModel(); // sets detectedPrewalk, the planner spelling
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {
+      usage: {
+        prewalk: { input_tokens: 1000, output_tokens: 100 },
+        executor: { input_tokens: 4000, output_tokens: 400 },
+        advisor: { input_tokens: 700, output_tokens: 70 },
+      },
+    });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22349: an omp whose records carry no usage reports no usage', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: ollama/qwen3.6-35b-a3b-text:64k\n',
+    session: [OMP_MODEL_CHANGE, { type: 'message', timestamp: '2026-12-08T10:05:00Z', message: { role: 'assistant', provider: 'ollama', model: 'qwen3.6-35b-a3b-text:64k', content: 'work' } }],
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {}, 'records without usage blocks are skipped, not zeroed');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22331: usageNumber bounds what may be forwarded', () => {
+  const relay = loadRelay({ backend: 'claude', model: '' });
+  try {
+    assert.strictEqual(relay.usageNumber(0), 0);
+    assert.strictEqual(relay.usageNumber(42), 42);
+    assert.strictEqual(relay.usageNumber(-1), null, 'negative counts are dropped');
+    assert.strictEqual(relay.usageNumber('12'), null, 'non-numeric values are dropped');
+    assert.strictEqual(relay.usageNumber(2.5), null, 'fractional values are dropped');
+    assert.strictEqual(relay.usageNumber(2_000_000_001), null, 'values beyond the ceiling are dropped');
+  } finally { teardown(relay); }
+});
+
+// ---------------------------------------------------------------------------
 // hivecommons/hive#7922, the relay half: omp with a DISABLED credential for
 // its configured provider draws a ready pane and quietly runs some other
 // provider's model, while the relay — reading config.yml because omp had not

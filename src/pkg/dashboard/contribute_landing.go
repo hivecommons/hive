@@ -2437,7 +2437,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 </div>
 <div class="ops-note effective-sample-note" id="effective-models-sample-note" role="status" hidden></div>
 <div id="effective-models-ranked"><div class="ops-empty">Loading effective models&hellip;</div></div>
-<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, not solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
+<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, not solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <b>Token columns</b> (e / p / a under each value: executor, prewalk, advisor; the per-PR split also names the roles) come only from runs whose relay reported usage; a dash or unknown means no run reported usage, not a measured 0, and <b>cost per merged PR</b> is derived from the hub's list-price tables only when every role's model is priced. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
 </div>
 </div>
 <!-- Head-to-head (eval) (#22316): sandboxed same-issue evaluation runs,
@@ -3418,6 +3418,26 @@ function effectiveSampledMinutes(m,n){
   return Math.round(m)+'m';
 }
 function effectiveSampledValue(v,n){return Number(n||0)>0?Number(v||0):null;}
+// effectiveFmtTokens renders a token count compactly (#22331 family).
+function effectiveFmtTokens(n){
+  n=Number(n||0);
+  if(n>=1000000)return (n/1000000).toFixed(1)+'M';
+  if(n>=1000)return (n/1000).toFixed(1)+'k';
+  return String(Math.round(n));
+}
+// effectiveUsageTokens / effectiveUsageCost render one role-split token or
+// cost column (#22331 family): the total with the executor / prewalk /
+// advisor split beneath it. '—' when no run reported usage - unknown, never
+// a measured 0.
+function effectiveUsageTokens(split){
+  if(!split)return '—';
+  return effectiveFmtTokens(split.total)+'<div class="effective-sub">e '+effectiveFmtTokens(split.executor)+' · p '+effectiveFmtTokens(split.prewalk)+' · a '+effectiveFmtTokens(split.advisor)+'</div>';
+}
+function effectiveUsageCost(split){
+  if(!split)return '—';
+  var f=function(v){return '$'+(Number(v)||0).toFixed(2);};
+  return f(split.total)+'<div class="effective-sub">e '+f(split.executor)+' · p '+f(split.prewalk)+' · a '+f(split.advisor)+'</div>';
+}
 function effectiveCloseReasons(x){
   var r=x.closed_unmerged_reasons||{};
   return Number(x.closed_unmerged||0)+' closed: '+Number(r.superseded||0)+' superseded · '+Number(r.duplicate||0)+' duplicate · '+Number(r.other||0)+' other';
@@ -3471,7 +3491,9 @@ function renderEffectiveModels(data){
     {key:'closed_unmerged_rate',type:'percent',value:function(x){return effectiveSampledValue(x.closed_unmerged_rate,Number(x.merged_prs||0)+Number(x.closed_unmerged||0));}},
     {key:'median_claim_to_pr_minutes',type:'number',value:function(x){return effectiveSampledValue(x.median_claim_to_pr_minutes,x.claim_to_pr_samples);}},
     {key:'median_pr_to_merge_minutes',type:'number',value:function(x){return effectiveSampledValue(x.median_pr_to_merge_minutes,x.pr_to_merge_samples);}},
+    {key:'median_tokens_per_run',type:'number',value:function(x){return x.median_tokens_per_run?x.median_tokens_per_run.total:null;}},
     {key:'tokens_per_merged_pr',type:'number',value:function(x){return x.tokens_per_merged_pr!=null?Number(x.tokens_per_merged_pr):null;}},
+    {key:'cost_per_merged_pr_usd',type:'number',value:function(x){return x.cost_per_merged_pr_usd?x.cost_per_merged_pr_usd.total:null;}},
     {key:'worst_prs',type:'text',value:function(x){return (x.most_reworked||[]).map(function(pr){return (pr.repo||'')+'#'+(pr.number||'');}).join(' ');}}
   ];
   function rows(list, empty, tiered){
@@ -3502,7 +3524,9 @@ function renderEffectiveModels(data){
       '<th aria-sort="'+sortable.ariaSort('closed_unmerged_rate')+'">'+sortable.header('closed_unmerged_rate','Closed unmerged')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('median_claim_to_pr_minutes')+'">'+sortable.header('median_claim_to_pr_minutes','Claim→PR')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('median_pr_to_merge_minutes')+'">'+sortable.header('median_pr_to_merge_minutes','PR→merge')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('median_tokens_per_run')+'">'+sortable.header('median_tokens_per_run','Tokens/run')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('tokens_per_merged_pr')+'">'+sortable.header('tokens_per_merged_pr','Tokens / merged PR')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('cost_per_merged_pr_usd')+'">'+sortable.header('cost_per_merged_pr_usd','Cost/PR')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('worst_prs')+'">'+sortable.header('worst_prs','Worst PRs')+'</th></tr></thead><tbody>'+
       sortable.rows.map(function(x){
         var worst=(x.most_reworked||[]).slice(0,3).map(function(pr){
@@ -3534,7 +3558,9 @@ function renderEffectiveModels(data){
           '<td title="'+esc(effectiveCloseReasons(x))+'">'+effectiveSampledPct(x.closed_unmerged_rate,Number(x.merged_prs||0)+Number(x.closed_unmerged||0))+'<div class="effective-sub">'+Number(x.closed_unmerged||0)+' closed</div></td>'+
           '<td>'+effectiveSampledMinutes(x.median_claim_to_pr_minutes,x.claim_to_pr_samples)+'<div class="effective-sub">'+Number(x.claim_to_pr_samples||0)+' runs</div></td>'+
           '<td>'+effectiveSampledMinutes(x.median_pr_to_merge_minutes,x.pr_to_merge_samples)+'<div class="effective-sub">'+Number(x.pr_to_merge_samples||0)+' PRs</div></td>'+
+          '<td>'+effectiveUsageTokens(x.median_tokens_per_run)+'<div class="effective-sub">'+Number(x.usage_known_runs||0)+' of '+Number(x.runs||0)+' runs</div></td>'+
           '<td>'+effectiveTokensCell(x)+'</td>'+
+          '<td>'+effectiveUsageCost(x.cost_per_merged_pr_usd)+'</td>'+
           '<td class="effective-muted">'+(worst||'—')+'</td></tr>';
       }).join('')+'</tbody></table>';
   }
@@ -3594,7 +3620,7 @@ function effectiveComparisonTable(g){
 // reconcile.
 function effectiveConfigRows(list){
   if(!list.length)return '<div class="ops-empty">No run configurations recorded in this view.</div>';
-  return '<table class="effective-table"><thead><tr><th>Rank</th><th>Configuration</th><th>Merged PRs</th><th>First-pass</th><th>Runs</th><th>PR run rate</th><th>Failure</th><th>Task fails</th><th>Setup reliability</th><th>Unspecified</th><th>Nothing to ship</th></tr></thead><tbody>'+
+  return '<table class="effective-table"><thead><tr><th>Rank</th><th>Configuration</th><th>Merged PRs</th><th>First-pass</th><th>Runs</th><th>PR run rate</th><th>Failure</th><th>Task fails</th><th>Setup reliability</th><th>Unspecified</th><th>Nothing to ship</th><th>Tokens/run</th><th>Tokens/PR</th><th>Cost/PR</th></tr></thead><tbody>'+
     list.map(function(x){
       var mode=x.legacy?'legacy / unknown':(x.mode||'unknown');
       return '<tr><td>'+(x.effectiveness_rank?('#'+Number(x.effectiveness_rank)):'-')+'</td>'+
@@ -3607,7 +3633,10 @@ function effectiveConfigRows(list){
         '<td>'+Number(x.task_failed_runs||0)+'</td>'+
         '<td>'+effectiveSetupPct(x)+'</td>'+
         '<td>'+Number(x.unspecified_failed_runs||0)+'</td>'+
-        '<td>'+effectiveRateCI(x,'nothing_to_ship_rate',effectiveRunPct(x,x.nothing_to_ship_rate))+'</td></tr>';
+        '<td>'+effectiveRateCI(x,'nothing_to_ship_rate',effectiveRunPct(x,x.nothing_to_ship_rate))+'</td>'+
+        '<td>'+effectiveUsageTokens(x.median_tokens_per_run)+'</td>'+
+        '<td>'+effectiveUsageTokens(x.tokens_per_merged_pr)+'</td>'+
+        '<td>'+effectiveUsageCost(x.cost_per_merged_pr_usd)+'</td></tr>';
     }).join('')+'</tbody></table>';
 }
 document.addEventListener('click',function(e){

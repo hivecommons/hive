@@ -139,7 +139,13 @@ type TaskRunRecord struct {
 	// records written before it existed; read those through
 	// EffectiveRunConfig, which reports them as legacy/unknown.
 	RunConfig *RunConfig `json:"run_config,omitempty"`
-	Role      string     `json:"role,omitempty"`
+	// Usage is the per-role token usage the relay reported on its terminal
+	// frame (hivecommons/hive#22331, #22349): executor, prewalk and advisor
+	// token counts, bounded and normalized at parse time. Nil on records
+	// written before the field existed or by relays that report none, which
+	// reads as unknown - never as zeros.
+	Usage *RunUsage `json:"usage,omitempty"`
+	Role  string    `json:"role,omitempty"`
 	// Outcome is "completed", "failed" (which terminal message arrived) or
 	// "abandoned" (none did — see the outcome constants).
 	Outcome string `json:"outcome"`

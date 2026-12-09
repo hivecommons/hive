@@ -93,6 +93,12 @@ type WallModelStats struct {
 	// RawModels lists the raw spellings folded into this row, each with its
 	// own run count. Set only when the caller asks for group=canonical.
 	RawModels []WallRawModelRuns `json:"raw_models,omitempty"`
+	// Per-role token usage columns (#22331 family: #22334): how many of the
+	// row's runs reported usage and the median per-run tokens split by
+	// executor, prewalk and advisor. The per-merged-PR splits live on the
+	// effective-models rows, which join PR outcomes; this rollup is runs
+	// only, so those columns stay nil here.
+	effectiveModelUsageColumns
 
 	// verifiedRuns and failedRuns are the counts behind the two rates, kept
 	// so group=canonical can recompute the rates exactly.
@@ -739,6 +745,7 @@ func aggregateWallStatsBy(recs []TaskRunRecord, key func(TaskRunRecord) (string,
 	type agg struct {
 		WallModelStats
 		verified, failed int
+		usage            runUsageAccum
 	}
 	by := map[string]*agg{}
 	for _, rec := range recs {
@@ -756,6 +763,9 @@ func aggregateWallStatsBy(recs []TaskRunRecord, key func(TaskRunRecord) (string,
 		}
 		a.Runs++
 		a.addRunCause(rec)
+		// Per-role token usage (#22331 family): same counting scope as the
+		// run counts themselves, so usage_known_runs never exceeds Runs.
+		a.usage.add(rec)
 		if rec.PRVerified {
 			a.verified++
 		}
@@ -771,6 +781,7 @@ func aggregateWallStatsBy(recs []TaskRunRecord, key func(TaskRunRecord) (string,
 		a.FailureRate = modelFailureRate(a.failed, a.Runs, a.FailureKinds.Environment)
 		a.CanonicalModel = modelfamily.Canonical(a.Model)
 		a.verifiedRuns, a.failedRuns = a.verified, a.failed
+		a.setUsage(a.usage, a.Runs, 0)
 		out[k] = a.WallModelStats
 	}
 	return out

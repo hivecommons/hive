@@ -337,6 +337,12 @@ type contributeEffectiveModelRow struct {
 	wTaskFailedRuns        float64
 	wUnspecifiedFailedRuns float64
 	wNothingToShipRuns     float64
+	// Detailed per-role token usage and derived cost (#22331 family:
+	// #22334, #22353): median tokens per run and cost per merged PR, each
+	// split by executor, prewalk and advisor, plus how many runs reported
+	// usage. Complements TokenUsage / TokensPerMergedPR above with the
+	// input/output/cache detail the cost derivation needs.
+	effectiveModelUsageColumns
 }
 
 type effectiveRunStats struct {
@@ -367,8 +373,11 @@ type effectiveRunStats struct {
 	wTaskFailedRuns        float64
 	wUnspecifiedFailedRuns float64
 	wNothingToShipRuns     float64
-	backends               map[string]bool
-	sources                map[string]*governorPRModelSource
+	// usage aggregates the detailed per-role token usage the row's runs
+	// reported (#22331 family); runs without usage lower its coverage only.
+	usage    runUsageAccum
+	backends map[string]bool
+	sources  map[string]*governorPRModelSource
 }
 
 func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.Request) {
@@ -684,6 +693,10 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 			continue
 		}
 		st.Runs++
+		// Per-role token usage (#22331 family): folded in after the run
+		// counts so a usage-known run is exactly a run the row already
+		// counts, and an environment failure never reports model work.
+		st.usage.add(rec)
 		if rec.PRVerified {
 			st.VerifiedPRRuns++
 		}
@@ -844,6 +857,11 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 	row.wTaskFailedRuns = st.wTaskFailedRuns
 	row.wUnspecifiedFailedRuns = st.wUnspecifiedFailedRuns
 	row.wNothingToShipRuns = st.wNothingToShipRuns
+	// Detailed per-role usage columns (#22331 family): median tokens per
+	// run, cost per merged PR and coverage, off the detailed usage report.
+	// MergedPRs is already on the row at every call site: the PR buckets
+	// (or the per-configuration PR loop) run before the run-stats join.
+	row.setUsage(st.usage, st.Runs, row.MergedPRs)
 	row.setClaimToPR(st.claimToPRMinutes)
 	if st.Runs > 0 {
 		denom := st.Runs
