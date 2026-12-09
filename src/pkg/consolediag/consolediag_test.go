@@ -302,6 +302,36 @@ func TestQuotaDropsBecomeAGap(t *testing.T) {
 	}
 }
 
+func TestClientGapEntriesCountAgainstQuota(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)}
+	s := newTestStore(t, t.TempDir(), c, Options{QuotaRecordsPerMinute: 5})
+	var flood []Entry
+	for i := 0; i < 20; i++ {
+		flood = append(flood, Entry{Origin: OriginRelay, Gap: GapDropped, Count: 1 << 40})
+	}
+	res := mustIngest(t, s, alice, flood)
+	if res.QuotaDrops != 15 {
+		t.Fatalf("ingest = %+v", res)
+	}
+	got := s.Read(Query{})
+	// Five client gaps within quota plus one quota gap summarising the rest.
+	if len(got.Lines) != 6 {
+		t.Fatalf("stored %d records, want 6", len(got.Lines))
+	}
+	for _, l := range got.Lines[:5] {
+		if l.GapReason != GapDropped || l.GapCount > 1<<31-1 {
+			t.Fatalf("client gap = %+v", l)
+		}
+	}
+	if last := got.Lines[5]; last.GapReason != GapQuota || last.GapCount != 15 {
+		t.Fatalf("quota gap = %+v", last)
+	}
+	// The quota is spent: lines in the same window are dropped too.
+	if r := mustIngest(t, s, alice, lines("r1", "", 1, 2)); r.Accepted != 0 || r.QuotaDrops != 2 {
+		t.Fatalf("lines after gap flood = %+v", r)
+	}
+}
+
 func TestOversizedLineAndBatchAreBounded(t *testing.T) {
 	c := &clock{t: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)}
 	s := newTestStore(t, t.TempDir(), c, Options{QuotaRecordsPerMinute: 10000, QuotaBytesPerMinute: 10 << 20})
