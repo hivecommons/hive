@@ -375,7 +375,7 @@
     }
 
     // ---- Settings → Knowledge → Connectors (#11075) ----
-    const KB_CONNECTOR_TYPE_ORDER = ['confluence', 'context7', 'discord', 'document', 'fathom', 'fireflies', 'git', 'github-wiki', 'google-drive', 'google-meet', 'granola', 'limitless', 'notion', 'otter', 'plaud', 'repo-wiki', 'sharepoint', 'slack-huddles', 'teams', 'webex', 'wisprflow', 'zoom'];
+    const KB_CONNECTOR_TYPE_ORDER = ['confluence', 'context7', 'discord', 'document', 'fathom', 'fireflies', 'git', 'github-wiki', 'google-drive', 'google-meet', 'granola', 'limitless', 'notion', 'openviking', 'otter', 'plaud', 'repo-wiki', 'sharepoint', 'slack-huddles', 'teams', 'webex', 'wisprflow', 'zoom'];
     const KC_TYPE_INFO = {
       'confluence': { label: 'Confluence', description: 'Sync Confluence Cloud or Data Center pages into knowledge facts.' },
       'context7': { label: 'Context7', description: 'Sync documentation for default Context7 libraries. The API key is a reference to an environment variable or secret file; the value is never shown.' },
@@ -384,6 +384,7 @@
       'github-wiki': { label: 'GitHub Wiki', description: 'Clone and index one or more GitHub wiki repositories.' },
       'google-drive': { label: 'Google Drive', description: 'Sync Google Docs, Sheets, markdown, and text files from Drive folders or shared drives.' },
       'notion': { label: 'Notion', description: 'Sync Notion pages and database rows visible to an internal integration.' },
+      'openviking': { label: 'OpenViking', description: 'Sync files under the viking:// roots you select from an OpenViking server (self-hosted or in-cluster) with a user or admin API key. Memories and roots you do not list stay out; agents read the facts through hive knowledge, so workers need no access to OpenViking.' },
       'discord': { label: 'Discord meetings', description: 'Sync Discord meetings with a bot token: finished recordings posted to a channel (audio uploads or recording-bot links) and scheduled events with their channel chat. One fact per recording or event; items land in the Inbox.' },
       'plaud': { label: 'Plaud voice notes', description: 'Sync Plaud Note recordings (Plaud summary + transcript) through the free official Plaud MCP server. Sign-in is Plaud OAuth in your browser; hive never stores the token.' },
       'repo-wiki': { label: 'Repo wiki', description: 'Sync .hive/wiki (or another directory) from one or more GitHub repositories.' },
@@ -440,6 +441,7 @@
       'git': [['url', 'Repository URL', 'https://github.com/org/repo'], ['branch', 'Branch', 'main'], ['subpath', 'Subpath', 'docs/']],
       'github-wiki': [['repos', 'Repositories (comma-separated)', 'org/repo-a, org/repo-b'], ['branch', 'Branch', 'master']],
       'google-drive': [['folder_ids', 'Folder IDs', 'folder123, folder456'], ['shared_drive_ids', 'Shared drive IDs', 'drive123'], ['include_mime', 'Include MIME groups', 'docs,md,txt']],
+      'openviking': [['base_url', 'Server URL', 'http://openviking.openviking.svc:1933'], ['roots', 'viking:// roots (comma-separated)', 'viking://resources/acme/runbooks/'], ['allow_private', 'Allow a private / in-cluster server URL', 'false'], ['account', 'Account header (trusted auth mode only)', ''], ['user', 'User header (trusted auth mode only)', ''], ['max_pages', 'Max pages', '2000'], ['full_sync_every', 'Full sync every', '10']],
       'notion': [['root_page_ids', 'Root page IDs', '1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6'], ['database_ids', 'Database IDs', '0f1e2d3c-4b5a-4968-8776-655443322110'], ['include_archived', 'Include archived', 'false'], ['max_pages', 'Max pages', '2000'], ['full_sync_every', 'Full sync every', '10']],
       'plaud': [['command', 'MCP command', 'npx -y @plaud-ai/mcp@0.3.14'], ['since_days', 'Days back on first sync', '30'], ['max_files', 'Max recordings per sync', '200'], ['include_audio', 'Also store 24h audio link in the fact (Inbox playback never needs it)', 'false'], ['query', 'Name filter (optional)', 'standup'], ['tags', 'Extra tags (comma-separated)', 'voice, ideas'], ['home', 'Token store HOME (optional)', '/data/knowledge/connector-state/plaud/home']],
       'repo-wiki': [['repos', 'Repositories (comma-separated)', 'org/repo-a, org/repo-b'], ['branch', 'Branch', 'v5'], ['dir', 'Wiki directory', '.hive/wiki']],
