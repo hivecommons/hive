@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -88,23 +89,31 @@ func TestTaskDeclinedSpawnedFixReleasesSlot(t *testing.T) {
 
 func TestTaskDeclinedSpawnedFixRefillsWithOtherQueuedFix(t *testing.T) {
 	hub, c, fix, dispatched, _ := spawnedFixForDecline(t)
-	// The relay's one spawn slot is taken by #7; #9 waits behind it.
-	hub.fixQueue().Enqueue("bob", fixqueue.Item{Repo: "org/r", Number: 9, Title: "red"})
-	hub.rememberFixOwner("bob", "org/r#9")
+	// The relay has two spawn slots: #7 and one of #9/#11 fill them, and the
+	// other waits behind them.
+	for _, n := range []int{9, 11} {
+		hub.fixQueue().Enqueue("bob", fixqueue.Item{Repo: "org/r", Number: n, Title: "red"})
+		hub.rememberFixOwner("bob", "org/r#"+strconv.Itoa(n))
+	}
 	hub.dispatchFixes("bob", []*ContributorConnection{c}, false)
-	if st := hub.FixQueueStatus("bob"); st.InFlight != 1 || st.Queued != 1 {
-		t.Fatalf("setup: %+v, want 1 in flight and 1 queued", st)
+	st := hub.FixQueueStatus("bob")
+	if st.InFlight != st.Slots || st.Queued != 1 {
+		t.Fatalf("setup: %+v, want every slot in flight and 1 queued", st)
+	}
+	waiting := hub.FixQueueItems("bob")
+	if len(waiting) != 1 {
+		t.Fatalf("setup queue = %+v, want one waiting fix", waiting)
 	}
 	*dispatched = nil
 
 	(&wsSession{h: hub, contributor: c}).handleTaskDeclined(WSMessage{
 		Type: "task_declined", TaskID: fix.TaskID, TaskGen: fix.TaskGen, Reason: taskDeclinedOutOfScope,
 	})
-	if len(*dispatched) != 1 || (*dispatched)[0].Number != 9 {
-		t.Fatalf("refill = %+v, want the queued #9", *dispatched)
+	if len(*dispatched) != 1 || (*dispatched)[0].Number != waiting[0].Number {
+		t.Fatalf("refill = %+v, want the queued #%d", *dispatched, waiting[0].Number)
 	}
-	if st := hub.FixQueueStatus("bob"); st.InFlight != 1 || st.Queued != 0 {
-		t.Fatalf("after refill: %+v, want #9 in flight and none queued", st)
+	if after := hub.FixQueueStatus("bob"); after.InFlight != st.Slots || after.Queued != 0 {
+		t.Fatalf("after refill: %+v, want every slot in flight and none queued", after)
 	}
 }
 
