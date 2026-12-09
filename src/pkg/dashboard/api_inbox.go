@@ -24,6 +24,7 @@ func (s *Server) registerInboxRoutes() {
 	s.mux.HandleFunc("GET /api/inbox", s.handleInboxList)
 	s.mux.HandleFunc("POST /api/inbox/route", s.handleInboxRoute)
 	s.mux.HandleFunc("POST /api/inbox/dismiss", s.handleInboxDismiss)
+	s.registerInboxCompleteRoutes()
 	s.mux.HandleFunc("GET /api/inbox/settings", s.handleInboxSettingsGet)
 	s.mux.HandleFunc("POST /api/inbox/settings", s.handleInboxSettingsPost)
 	s.mux.HandleFunc("GET /api/inbox/{source}/{id}/content", s.handleInboxContent)
