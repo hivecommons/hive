@@ -65,7 +65,7 @@ func TestRunStuckPodFailsFastWithJobNeverStarted(t *testing.T) {
 	if api.jobCreations != 2 {
 		t.Errorf("Jobs created = %d, want the original and one retry on another node", api.jobCreations)
 	}
-	want := []string{EventWaitingForStart, EventNodeRetry, EventWaitingForStart}
+	want := []string{EventWaitingForStart, EventNodeRetry, EventNeverStartedRetry, EventWaitingForStart}
 	if got := ev.kinds(); !reflect.DeepEqual(got, want) {
 		t.Errorf("events = %v, want %v", got, want)
 	}

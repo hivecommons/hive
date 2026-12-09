@@ -25,6 +25,14 @@ import (
 // image-pull event past Scheduled (a hung sandbox, a hung volume mount, whose
 // only events are FailedMount or none) still fails at the base grace as
 // job_never_started.
+//
+// Only a pull still in flight (a Pulling event with no Pulled for the same
+// image, or a pull back-off or failure) holds the extension. A finished pull
+// (Pulled) is progress only when it is new: it buys one base grace from the
+// poll that first saw it, and a kubelet "already present on machine" is no
+// pull at all. So a pod whose images are in place and whose runtime then
+// hangs fails as job_never_started a base grace after its last pull, not at
+// the cap as job_start_stalled, and is retried and counted by the breaker.
 
 const (
 	// startGraceCapFactor bounds the extension: a progressing pod may wait
@@ -79,60 +87,105 @@ func (e podEvent) mark() string {
 	return strings.Join(parts, "/")
 }
 
-// isImagePull reports whether an event is the kubelet pulling an image.
+// isImagePull reports whether an event is the kubelet pulling an image. A
+// Pulled that says the image was already present is not: nothing was pulled.
 func (e podEvent) isImagePull() bool {
 	switch e.Reason {
-	case eventReasonPulling, eventReasonPulled:
+	case eventReasonPulling:
 		return true
+	case eventReasonPulled:
+		return !e.alreadyPresent()
 	case eventReasonBackOff, eventReasonFailed:
 		return strings.Contains(strings.ToLower(e.Message), "image")
 	}
 	return false
 }
 
-// pullMarker reads the pod's events and returns a fingerprint of its
-// image-pull activity, "" when there is none. A waiting status of
-// ImagePullBackOff or ErrImagePull makes every event past Scheduled count as
-// pull activity, so a back-off cycle that the kubelet reports under another
-// reason still advances the marker.
-func (l *Launcher) pullMarker(ctx context.Context, ns, pod, waitingReason string) string {
+// alreadyPresent reports a kubelet Pulled for an image it did not pull.
+func (e podEvent) alreadyPresent() bool {
+	return strings.Contains(strings.ToLower(e.Message), "already present")
+}
+
+// image is the first double-quoted name in the event's message, the image a
+// Pulling or Pulled event is about; "" when there is none.
+func (e podEvent) image() string {
+	_, rest, ok := strings.Cut(e.Message, `"`)
+	if !ok {
+		return ""
+	}
+	name, _, ok := strings.Cut(rest, `"`)
+	if !ok {
+		return ""
+	}
+	return name
+}
+
+// pullActivity is the pod's image-pull activity read off its events: inFlight
+// fingerprints the pulls still running or retrying, done the pulls that have
+// finished. Either is "" when there is none.
+type pullActivity struct {
+	inFlight, done string
+}
+
+// pullMarker reads the pod's events and returns its image-pull activity. A
+// waiting status of ImagePullBackOff or ErrImagePull makes every event past
+// Scheduled count as a pull in flight, so a back-off cycle that the kubelet
+// reports under another reason still advances the marker.
+func (l *Launcher) pullMarker(ctx context.Context, ns, pod, waitingReason string) pullActivity {
 	path := fmt.Sprintf("/api/v1/namespaces/%s/events?fieldSelector=%s", ns, url.QueryEscape("involvedObject.name="+pod))
 	raw, err := l.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		eventsUnreadable.Do(func() {
 			slog.Warn("kubejob: cannot list the kick pod's events, so the start grace cannot see an image pull and stays at its base (grant get and list on events, deploy/k8s/sandbox-job-rbac.yaml)", "err", err)
 		})
-		return ""
+		return pullActivity{}
 	}
 	var list struct {
 		Items []podEvent `json:"items"`
 	}
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return ""
+		return pullActivity{}
 	}
 	pullWaiting := waitingReason == waitingImagePullBackOff || waitingReason == waitingErrImagePull
-	var marks []string
+	pulled := map[string]bool{}
 	for _, e := range list.Items {
-		if e.Reason == eventReasonScheduled {
-			continue
-		}
-		if pullWaiting || e.isImagePull() {
-			marks = append(marks, e.mark())
+		if e.Reason == eventReasonPulled && !e.alreadyPresent() {
+			pulled[e.image()] = true
 		}
 	}
-	return strings.Join(marks, ",")
+	var inFlight, done []string
+	for _, e := range list.Items {
+		switch {
+		case e.Reason == eventReasonScheduled:
+		case pullWaiting:
+			inFlight = append(inFlight, e.mark())
+		case !e.isImagePull():
+		case e.Reason == eventReasonPulled:
+			done = append(done, e.mark())
+		case e.Reason == eventReasonPulling && pulled[e.image()]:
+			// That pull has finished; its Pulled is the progress.
+		default:
+			inFlight = append(inFlight, e.mark())
+		}
+	}
+	return pullActivity{inFlight: strings.Join(inFlight, ","), done: strings.Join(done, ",")}
 }
 
-// observePull records image-pull progress on the watch: the pull marker
-// advanced since the last check.
-func (l *Launcher) observePull(ctx context.Context, ns string, st podState, w *podWatch) {
+// observePull records image-pull progress on the watch: whether a pull is in
+// flight now, and when a finished pull was last seen to advance.
+func (l *Launcher) observePull(ctx context.Context, ns string, st podState, w *podWatch, now time.Time) {
 	if st.name == "" {
 		return
 	}
-	marker := l.pullMarker(ctx, ns, st.name, st.waitingReason)
-	if marker == "" || marker == w.pullMarker {
-		return
+	act := l.pullMarker(ctx, ns, st.name, st.waitingReason)
+	w.pulling = act.inFlight != ""
+	if act.done != "" && act.done != w.pulledMarker {
+		w.pulledMarker, w.pulledAt = act.done, now
 	}
-	w.pullMarker = marker
-	w.pulling = true
+}
+
+// progressing reports whether the pod is pulling its images: a pull is in
+// flight, or one finished less than a base grace ago.
+func (w *podWatch) progressing(now time.Time, grace time.Duration) bool {
+	return w.pulling || (!w.pulledAt.IsZero() && now.Sub(w.pulledAt) < grace)
 }

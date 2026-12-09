@@ -239,6 +239,12 @@ const (
 	// EventNodeAvoided: Node failed job_never_started often enough that the
 	// per-node circuit breaker keeps kicks off it for a while (#22507).
 	EventNodeAvoided = "node_avoided"
+	// EventNeverStartedRetry: the pod on Node never started
+	// (job_never_started) and the kick is being retried on another node, so
+	// the sick node is reported even when the retry succeeds; Detail is the
+	// stable pod-start detail and Message the failure line. EventNodeRetry is
+	// sent as well.
+	EventNeverStartedRetry = "never_started_retry"
 )
 
 // Event is one thing worth surfacing while a Job runs.
@@ -246,6 +252,8 @@ type Event struct {
 	Kind   string
 	Node   string
 	Detail string
+	// Message is the failure line, set on EventNeverStartedRetry.
+	Message string
 }
 
 func (l *Launcher) emit(e Event) {

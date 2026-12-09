@@ -139,6 +139,11 @@ func (m *Manager) onJobEvent(name string, e kubejob.Event) {
 			agent.OutputBuffer.Write("sandbox kick failed on node " + e.Node + " before the agent ran; retrying on another node")
 		}
 		m.auditSandbox(name, auditSandboxNodeRetry, fmt.Sprintf("node=%s reason=%s", e.Node, e.Detail))
+	case kubejob.EventNeverStartedRetry:
+		// The retry elsewhere may succeed, leaving no failed Result to name
+		// this node: report it now, under the key its own final failure
+		// would use, so a sick node always becomes a filed issue (#22253).
+		m.observeCondition(crux.ClassSandboxJobNeverStarted, neverStartedKey(name, sandbox.Result{Node: e.Node, FailDetail: e.Detail}), e.Message, "")
 	}
 }
 

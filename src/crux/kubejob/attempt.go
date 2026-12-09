@@ -66,6 +66,12 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 		}
 		fmt.Fprintf(&earlier, "hive: attempt %d on node %s %s; retrying on another node\n%s\n\n", attempt+1, res.Node, why, res.Stdout)
 		l.emit(Event{Kind: EventNodeRetry, Node: res.Node, Detail: detail})
+		if res.FailReason == sandbox.FailReasonJobNeverStarted {
+			// The retry may succeed and its Result name the healthy node, so
+			// the sick one is reported here, under the same pod-start detail
+			// its own final failure would carry.
+			l.emit(Event{Kind: EventNeverStartedRetry, Node: res.Node, Detail: res.FailDetail, Message: detail})
+		}
 		avoid = append(avoid, res.Node)
 		if d := l.Options.PreflightRetryDelay; d > 0 {
 			select {
@@ -242,6 +248,9 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 			where = " on node " + done.node
 		}
 		msg := fmt.Sprintf("the kick pod%s did not start its sandbox within %s and showed no image pull: %s", where, l.Options.startGrace(), done.reason)
+		if done.pulledFor > 0 {
+			msg = fmt.Sprintf("the kick pod%s pulled its images but did not start its sandbox within %s of the last pull (%s in all): %s", where, l.Options.startGrace(), done.pulledFor.Round(time.Second), done.reason)
+		}
 		if done.failReason == sandbox.FailReasonJobStartStalled {
 			msg = fmt.Sprintf("the kick pod%s was still pulling its images and had not started its sandbox within %s (%dx the start grace): %s", where, l.Options.startGraceCap(), startGraceCapFactor, done.reason)
 		}
