@@ -271,7 +271,14 @@ func (s *Store) Ingest(id Identity, entries []Entry) (IngestResult, error) {
 		}
 		if e.Gap != "" {
 			g := base
-			g.Kind, g.GapReason, g.GapCount = KindGap, e.Gap, e.Count
+			// Client gap markers become stored records too, so they are
+			// charged to the same per-contributor quota as lines; otherwise a
+			// client could flood the store with gap entries.
+			g.Kind, g.GapReason, g.GapCount = KindGap, e.Gap, clampGapCount(uint64(e.Count))
+			if !s.takeQuotaLocked(id.Contributor, g.size(), now) {
+				res.QuotaDrops++
+				continue
+			}
 			kept = append(kept, g)
 			continue
 		}
