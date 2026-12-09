@@ -1,1 +1,0 @@
-- Drain mode: the same control now sits in the Settings → Agents header, Resume repaints every Drain toggle from the server response, and dashboard tests cover engage, release, the alert and a conflicting second click.

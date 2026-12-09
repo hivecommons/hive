@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.119.0)
+
+### Added
+
+- Drain mode: the same control now sits in the Settings → Agents header, Resume repaints every Drain toggle from the server response, and dashboard tests cover engage, release, the alert and a conflicting second click.
+
 ## 2026-12-09 (v6.118.0)
 
 ### Added
