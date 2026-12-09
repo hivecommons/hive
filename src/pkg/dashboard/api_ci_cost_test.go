@@ -3,9 +3,12 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,7 +77,7 @@ func TestBuildCICost(t *testing.T) {
 		// Still running: counted, no minutes.
 		{WorkflowID: 2, Event: "merge_group", HeadBranch: "gh-readonly-queue/main/pr-1", HeadSHA: "s4", Attempt: 1, Status: "in_progress", CreatedAt: at(30), StartedAt: at(30)},
 	}
-	got := buildCICost(runs, 2, "o/r", 24, since)
+	got := buildCICost(runs, 2, "o/r", 24, since, ciCostOrigins{})
 	if got.Runs != 4 || got.CompletedRuns != 3 {
 		t.Fatalf("runs = %d completed = %d, want 4 and 3", got.Runs, got.CompletedRuns)
 	}
@@ -99,7 +102,7 @@ func TestBuildCICost(t *testing.T) {
 	if k := got.ByHeadKind[ciHeadKindMergeGroup]; k.Runs != 1 || k.WallMinutes != 0 {
 		t.Fatalf("merge_group = %+v, want 1 run, 0 min", k)
 	}
-	if none := buildCICost(nil, 0, "o/r", 24, since); none.WallMinutesPerMergedPR != nil || none.CancelledShare != nil {
+	if none := buildCICost(nil, 0, "o/r", 24, since, ciCostOrigins{}); none.WallMinutesPerMergedPR != nil || none.CancelledShare != nil {
 		t.Fatalf("empty window = %+v, want no ratios", none)
 	}
 }
@@ -388,5 +391,224 @@ func TestCICostRunsPartialSampleNotCached(t *testing.T) {
 	}
 	if len(third.jobs) != 3 || jobCalls != 3 || runCalls != 1 {
 		t.Fatalf("cached read made jobCalls=%d runCalls=%d, want 3/1", jobCalls, runCalls)
+	}
+}
+
+// #22733: origin classification of a workflow run.
+func TestClassifyCIOrigin(t *testing.T) {
+	origins := ciCostOrigins{
+		AppLogin:   "hivecommons-hive[bot]",
+		RelayKnown: func(login string) bool { return strings.EqualFold(login, "relayer") },
+	}
+	tests := []struct {
+		name string
+		run  ciCostRun
+		want string
+	}{
+		{"hive app", ciCostRun{Actor: "hivecommons-hive[bot]", ActorType: "Bot"}, ciOriginHiveApp},
+		{"hive app without suffix or case", ciCostRun{Actor: "HiveCommons-Hive"}, ciOriginHiveApp},
+		{"other app bot", ciCostRun{Actor: "dependabot[bot]", ActorType: "Bot"}, ciOriginBot},
+		{"bot type without suffix", ciCostRun{Actor: "renovate", ActorType: "Bot"}, ciOriginBot},
+		{"relay contributor", ciCostRun{Actor: "Relayer", ActorType: "User"}, ciOriginRelay},
+		{"person", ciCostRun{Actor: "alice", ActorType: "User"}, ciOriginPerson},
+		{"no actor", ciCostRun{}, ciOriginUnknown},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyCIOrigin(tc.run, origins); got != tc.want {
+				t.Fatalf("classifyCIOrigin(%+v) = %q, want %q", tc.run, got, tc.want)
+			}
+		})
+	}
+	if got := classifyCIOrigin(ciCostRun{Actor: "hivecommons-hive[bot]", ActorType: "Bot"}, ciCostOrigins{}); got != ciOriginBot {
+		t.Fatalf("App bot with no App login configured = %q, want bot", got)
+	}
+}
+
+func TestCICostRunFromGitHubActor(t *testing.T) {
+	triggered := ciCostRunFromGitHub(&gh.WorkflowRun{
+		Actor:           &gh.User{Login: gh.Ptr("alice"), Type: gh.Ptr("User")},
+		TriggeringActor: &gh.User{Login: gh.Ptr("hivecommons-hive[bot]"), Type: gh.Ptr("Bot")},
+	})
+	if triggered.Actor != "hivecommons-hive[bot]" || triggered.ActorType != "Bot" {
+		t.Fatalf("actor = %q/%q, want the triggering actor", triggered.Actor, triggered.ActorType)
+	}
+	fallback := ciCostRunFromGitHub(&gh.WorkflowRun{Actor: &gh.User{Login: gh.Ptr("alice"), Type: gh.Ptr("User")}})
+	if fallback.Actor != "alice" || fallback.ActorType != "User" {
+		t.Fatalf("actor = %q/%q, want the run actor when no triggering actor", fallback.Actor, fallback.ActorType)
+	}
+}
+
+func TestBuildCICostByOrigin(t *testing.T) {
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	at := func(m int) time.Time { return since.Add(time.Duration(m) * time.Minute) }
+	run := func(actor, typ string, start, mins int) ciCostRun {
+		return ciCostRun{Event: "push", Attempt: 1, Actor: actor, ActorType: typ, Status: "completed", Conclusion: "success",
+			CreatedAt: at(start), StartedAt: at(start), UpdatedAt: at(start + mins)}
+	}
+	runs := []ciCostRun{
+		run("hivecommons-hive[bot]", "Bot", 0, 10),
+		run("hivecommons-hive[bot]", "Bot", 1, 5),
+		run("relayer", "User", 2, 7),
+		run("alice", "User", 3, 3),
+		run("dependabot[bot]", "Bot", 4, 2),
+	}
+	lookups := 0
+	origins := ciCostOrigins{AppLogin: "hivecommons-hive[bot]", RelayKnown: func(login string) bool {
+		lookups++
+		return login == "relayer"
+	}}
+	got := buildCICost(append(runs, run("relayer", "User", 5, 1)), 0, "o/r", 24, since, origins)
+	want := map[string]CICostKind{
+		ciOriginHiveApp: {Runs: 2, WallMinutes: 15},
+		ciOriginRelay:   {Runs: 2, WallMinutes: 8},
+		ciOriginPerson:  {Runs: 1, WallMinutes: 3},
+		ciOriginBot:     {Runs: 1, WallMinutes: 2},
+	}
+	if len(got.ByOrigin) != len(want) {
+		t.Fatalf("by origin = %+v, want %+v", got.ByOrigin, want)
+	}
+	for k, w := range want {
+		if got.ByOrigin[k] != w {
+			t.Fatalf("by origin[%s] = %+v, want %+v", k, got.ByOrigin[k], w)
+		}
+	}
+	if lookups != 2 {
+		t.Fatalf("registry lookups = %d, want 2 (once per login)", lookups)
+	}
+}
+
+// #22733: the parent-tree read is capped, deduplicated by head and only
+// covers heads that would otherwise count as a change.
+func TestCICostTreeReadSHAs(t *testing.T) {
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var runs []ciCostRun
+	for i := 9; i >= 0; i-- {
+		sha := "h" + strconv.Itoa(i)
+		r := ciCostRun{Event: "pull_request", Base: "main", Message: "x", Attempt: 1, HeadSHA: sha, TreeID: "t" + strconv.Itoa(i), CreatedAt: since.Add(time.Duration(i) * time.Minute)}
+		runs = append(runs, r)
+		// A second workflow on the same head is not a second read.
+		r.CreatedAt = r.CreatedAt.Add(time.Second)
+		runs = append(runs, r)
+	}
+	runs = append(runs,
+		ciCostRun{Event: "pull_request", Base: "main", Message: "x", Attempt: 1, HeadSHA: "old", TreeID: "t", CreatedAt: since.Add(-time.Minute)},
+		ciCostRun{Event: "pull_request", Base: "main", Message: "Merge branch 'main' into a", Attempt: 1, HeadSHA: "sync", TreeID: "t", CreatedAt: since},
+		ciCostRun{Event: "pull_request", Base: "main", Message: "x", Attempt: 2, HeadSHA: "rerun", TreeID: "t", CreatedAt: since},
+		ciCostRun{Event: "merge_group", Attempt: 1, HeadSHA: "mg", TreeID: "t", CreatedAt: since},
+		ciCostRun{Event: "push", Base: "main", Message: "x", Attempt: 1, HeadSHA: "notree", CreatedAt: since},
+	)
+	got, heads := ciCostTreeReadSHAs(runs, since, 4)
+	want := []string{"h0", "h2", "h5", "h7"}
+	if heads != 10 || len(got) != len(want) {
+		t.Fatalf("shas = %v heads = %d, want %v and 10", got, heads, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("shas = %v, want %v", got, want)
+		}
+	}
+	if none, n := ciCostTreeReadSHAs(runs, since, 0); none != nil || n != 10 {
+		t.Fatalf("zero limit = %v/%d, want nil/10", none, n)
+	}
+}
+
+func TestCICostWithParentTrees(t *testing.T) {
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	mk := func(sha, tree string) ciCostRun {
+		return ciCostRun{Event: "pull_request", Base: "main", Message: "x", Attempt: 1, HeadSHA: sha, TreeID: tree,
+			Status: "completed", Conclusion: "success", CreatedAt: since, StartedAt: since, UpdatedAt: since.Add(time.Minute)}
+	}
+	runs := []ciCostRun{mk("empty", "t1"), mk("empty", "t1"), mk("changed", "t2"), mk("root", "t3"), mk("unread", "t4")}
+	parents := map[string]string{"empty": "t1", "changed": "t1", "root": ""}
+	got, check := ciCostWithParentTrees(runs, parents, since)
+	if runs[0].ParentTreeID != "" {
+		t.Fatal("ciCostWithParentTrees mutated its input (the cached runs)")
+	}
+	if check == nil || *check != (CICostRetriggerCheck{Heads: 4, Checked: 3, Empty: 1}) {
+		t.Fatalf("check = %+v, want 4 heads, 3 checked, 1 empty", check)
+	}
+	out := buildCICost(got, 0, "o/r", 24, since, ciCostOrigins{})
+	if k := out.ByHeadKind[ciHeadKindRetrigger]; k.Runs != 2 || k.WallMinutes != 2 {
+		t.Fatalf("retrigger = %+v, want 2 runs, 2 min", k)
+	}
+	if k := out.ByHeadKind[ciHeadKindChange]; k.Runs != 3 {
+		t.Fatalf("change = %+v, want 3 runs (changed, root commit, unread)", k)
+	}
+	if _, none := ciCostWithParentTrees(nil, nil, since); none != nil {
+		t.Fatalf("no candidates = %+v, want nil", none)
+	}
+}
+
+func TestHandleCICostOriginAndRetrigger(t *testing.T) {
+	prevRuns, prevJobs, prevTree, prevRelay := ciCostListRuns, ciCostListJobs, ciCostParentTree, ciCostRelayKnown
+	resetCache := func() {
+		ciCostCacheMu.Lock()
+		ciCostCache = map[string]ciCostCacheEntry{}
+		ciCostCacheMu.Unlock()
+	}
+	t.Cleanup(func() {
+		ciCostListRuns, ciCostListJobs, ciCostParentTree, ciCostRelayKnown = prevRuns, prevJobs, prevTree, prevRelay
+		resetCache()
+	})
+	resetCache()
+	ciCostListRuns = func(_ context.Context, _ *Server, _, _ string, since time.Time) ([]ciCostRun, bool, error) {
+		start := since.Add(time.Minute)
+		var runs []ciCostRun
+		for i := 0; i < ciCostTreeReadHeads+5; i++ {
+			at := start.Add(time.Duration(i) * time.Minute)
+			runs = append(runs, ciCostRun{WorkflowID: 1, Event: "pull_request", HeadBranch: "a", HeadSHA: "h" + strconv.Itoa(i), TreeID: "same", Base: "main", Message: "x", Attempt: 1,
+				Actor: "relayer", ActorType: "User", Status: "completed", Conclusion: "success", CreatedAt: at, StartedAt: at, UpdatedAt: at.Add(time.Minute)})
+		}
+		return runs, false, nil
+	}
+	ciCostListJobs = func(context.Context, *Server, string, string, int64) ([]ciCostJob, error) { return nil, nil }
+	treeCalls := 0
+	ciCostParentTree = func(_ context.Context, _ *Server, owner, repo, sha string) (string, error) {
+		treeCalls++
+		if owner != "o" || repo != "r" {
+			t.Fatalf("tree read for %s/%s, want o/r", owner, repo)
+		}
+		if sha == "h0" {
+			return "", errors.New("not found")
+		}
+		return "same", nil
+	}
+	ciCostRelayKnown = func(login string) bool { return login == "relayer" }
+	prevAudit := prThroughputAuditPath
+	prThroughputAuditPath = filepath.Join(t.TempDir(), "missing-audit.jsonl")
+	t.Cleanup(func() { prThroughputAuditPath = prevAudit })
+	s := &Server{audit: &AuditLog{}, deps: &Dependencies{Config: &config.Config{Project: config.ProjectConfig{Repos: []string{"o/r"}}}}}
+
+	get := func() CICost {
+		req := httptest.NewRequest(http.MethodGet, "/api/ci-cost?repo=o/r", nil)
+		rec := httptest.NewRecorder()
+		s.handleCICost(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET = %d, want 200; body=%q", rec.Code, rec.Body.String())
+		}
+		var body CICost
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("response is not JSON: %v", err)
+		}
+		return body
+	}
+	body := get()
+	if treeCalls != ciCostTreeReadHeads {
+		t.Fatalf("tree reads = %d, want the cap %d", treeCalls, ciCostTreeReadHeads)
+	}
+	// One read head failed: it stays a change with the unread ones.
+	wantEmpty := ciCostTreeReadHeads - 1
+	if c := body.RetriggerCheck; c == nil || c.Heads != ciCostTreeReadHeads+5 || c.Checked != wantEmpty || c.Empty != wantEmpty {
+		t.Fatalf("retrigger check = %+v, want %d heads, %d checked and empty", c, ciCostTreeReadHeads+5, wantEmpty)
+	}
+	if k := body.ByHeadKind[ciHeadKindRetrigger]; k.Runs != wantEmpty {
+		t.Fatalf("retrigger = %+v, want %d runs", k, wantEmpty)
+	}
+	if o := body.ByOrigin[ciOriginRelay]; o.Runs != body.Runs {
+		t.Fatalf("by origin = %+v, want all %d runs relay_contributor", body.ByOrigin, body.Runs)
+	}
+	if again := get(); again.RetriggerCheck == nil || treeCalls != ciCostTreeReadHeads {
+		t.Fatalf("second read made %d tree reads, want %d (cached)", treeCalls, ciCostTreeReadHeads)
 	}
 }

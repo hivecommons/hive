@@ -33,6 +33,23 @@ import (
 // run are scaled by the window's completed runs into an estimate. The sample
 // is cached with the runs listing, so one cache fill costs at most
 // ciCostMaxPages + ciCostJobSampleRuns API calls.
+//
+// Runs and minutes are also split by origin (hivecommons/hive#22733), from
+// the run's triggering actor (its actor when GitHub reports none): the
+// hive's own App bot, a relay contributor, another bot, or a person. A relay
+// contributor's hive pushes under that contributor's own GitHub login, so the
+// run data alone cannot tell it from the person pushing by hand; the report
+// counts a login with a contributor profile on this hive as a relay
+// contributor, the same registry rule pkg/authorkind applies to PR authors.
+//
+// An empty retrigger (a commit whose tree equals its parent's) is found by a
+// capped parent-tree read: at most ciCostTreeReadHeads distinct heads that
+// would otherwise count as a change, spread evenly over the window, each read
+// with at most two git commit lookups (the head for its first parent, then
+// that parent for its tree). The trees are cached with the runs listing, so
+// one cache fill costs at most ciCostMaxPages + ciCostJobSampleRuns +
+// 2*ciCostTreeReadHeads API calls. Heads beyond the cap stay counted as a
+// change.
 
 const (
 	ciCostDefaultHours = 24
@@ -51,6 +68,11 @@ const (
 	ciCostJobsPerPage    = 100
 	ciCostJobReadTimeout = 20 * time.Second
 
+	// ciCostTreeReadHeads caps the distinct heads whose parent tree is read
+	// per cache fill; each costs at most two git commit lookups.
+	ciCostTreeReadHeads   = 15
+	ciCostTreeReadTimeout = 20 * time.Second
+
 	ciCostSource = "github-actions-runs"
 
 	// Head kinds of a workflow run.
@@ -61,6 +83,13 @@ const (
 	ciHeadKindMergeGroup = "merge_group"
 	ciHeadKindSchedule   = "schedule"
 	ciHeadKindOther      = "other"
+
+	// Origins of a workflow run: who triggered it.
+	ciOriginHiveApp = "hive_app"
+	ciOriginRelay   = "relay_contributor"
+	ciOriginPerson  = "person"
+	ciOriginBot     = "bot"
+	ciOriginUnknown = "unknown"
 )
 
 // CICost is the GET /api/ci-cost response.
@@ -84,6 +113,13 @@ type CICost struct {
 	// ByHeadKind splits runs and wall-minutes by what the run's head was:
 	// change, base_sync, rerun, merge_group, schedule, other.
 	ByHeadKind map[string]CICostKind `json:"by_head_kind"`
+	// ByOrigin splits runs and wall-minutes by who triggered the run:
+	// hive_app, relay_contributor, person, bot (unknown when GitHub named
+	// no actor).
+	ByOrigin map[string]CICostKind `json:"by_origin"`
+	// RetriggerCheck reports the capped parent-tree read behind the
+	// retrigger head kind; omitted when no head needed one.
+	RetriggerCheck *CICostRetriggerCheck `json:"retrigger_check,omitempty"`
 	// Cancelled counts completed runs concluded cancelled; Superseded those
 	// of them with a later run of the same workflow on the same branch at a
 	// different head (cancelled by a newer push).
@@ -98,6 +134,15 @@ type CICost struct {
 	// JobSample holds runner-minutes and queue wait from the capped job
 	// sample; omitted when no completed run was sampled.
 	JobSample *CICostJobSample `json:"job_sample,omitempty"`
+}
+
+// CICostRetriggerCheck counts the distinct heads that would otherwise count
+// as a change, those whose parent tree was read (the rest stay a change),
+// and those of them found empty (tree equal to the first parent's).
+type CICostRetriggerCheck struct {
+	Heads   int `json:"heads"`
+	Checked int `json:"checked"`
+	Empty   int `json:"empty"`
 }
 
 // CICostJobSample is the job-level part of the report, read from a capped
@@ -160,12 +205,16 @@ type ciCostRun struct {
 	// tree when known (empty otherwise). Equal trees mean an empty change.
 	TreeID       string
 	ParentTreeID string
-	Attempt      int
-	Status       string
-	Conclusion   string
-	CreatedAt    time.Time
-	StartedAt    time.Time
-	UpdatedAt    time.Time
+	// Actor and ActorType are the run's triggering actor (its actor when
+	// GitHub reports none): login and GitHub account type ("User", "Bot").
+	Actor      string
+	ActorType  string
+	Attempt    int
+	Status     string
+	Conclusion string
+	CreatedAt  time.Time
+	StartedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 func ciCostRunFromGitHub(r *gh.WorkflowRun) ciCostRun {
@@ -182,6 +231,11 @@ func ciCostRunFromGitHub(r *gh.WorkflowRun) ciCostRun {
 		StartedAt:  r.GetRunStartedAt().Time,
 		UpdatedAt:  r.GetUpdatedAt().Time,
 	}
+	actor := r.GetTriggeringActor()
+	if actor.GetLogin() == "" {
+		actor = r.GetActor()
+	}
+	out.Actor, out.ActorType = actor.GetLogin(), actor.GetType()
 	if hc := r.GetHeadCommit(); hc != nil {
 		out.Message = hc.GetMessage()
 		out.TreeID = hc.GetTreeID()
@@ -246,8 +300,103 @@ func isBaseSyncMessage(message, base string) bool {
 	return false
 }
 
+// ciCostOrigins holds what origin classification needs beyond the run: the
+// hive's App bot login and the contributor registry lookup.
+type ciCostOrigins struct {
+	AppLogin   string
+	RelayKnown func(login string) bool
+}
+
+// classifyCIOrigin names who triggered a run: the hive's own App bot, any
+// other bot account ("[bot]" login or Bot type), a login with a contributor
+// profile on this hive (a relay contributor), else a person.
+func classifyCIOrigin(r ciCostRun, o ciCostOrigins) string {
+	login := strings.TrimSpace(r.Actor)
+	if login == "" {
+		return ciOriginUnknown
+	}
+	norm := func(v string) string { return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(v)), "[bot]") }
+	if app := norm(o.AppLogin); app != "" && norm(login) == app {
+		return ciOriginHiveApp
+	}
+	if strings.EqualFold(r.ActorType, "Bot") || strings.HasSuffix(strings.ToLower(login), "[bot]") {
+		return ciOriginBot
+	}
+	if o.RelayKnown != nil && o.RelayKnown(login) {
+		return ciOriginRelay
+	}
+	return ciOriginPerson
+}
+
+// ciCostTreeCandidate reports whether r's head kind turns on its parent
+// tree: it would otherwise count as a change and its head tree is known.
+func ciCostTreeCandidate(r ciCostRun) bool {
+	return r.HeadSHA != "" && r.TreeID != "" && r.ParentTreeID == "" && classifyCIHeadKind(r) == ciHeadKindChange
+}
+
+// ciCostTreeReadSHAs picks at most limit distinct candidate heads (see
+// ciCostTreeCandidate) of runs created at or after since, spread evenly over
+// the window by first creation time, and reports how many there were.
+func ciCostTreeReadSHAs(runs []ciCostRun, since time.Time, limit int) (shas []string, heads int) {
+	sorted := make([]ciCostRun, 0, len(runs))
+	for _, r := range runs {
+		if !r.CreatedAt.Before(since) && ciCostTreeCandidate(r) {
+			sorted = append(sorted, r)
+		}
+	}
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].CreatedAt.Before(sorted[j].CreatedAt) })
+	seen := map[string]bool{}
+	var all []string
+	for _, r := range sorted {
+		if !seen[r.HeadSHA] {
+			seen[r.HeadSHA] = true
+			all = append(all, r.HeadSHA)
+		}
+	}
+	n := len(all)
+	if limit <= 0 || n == 0 {
+		return nil, n
+	}
+	if n <= limit {
+		return all, n
+	}
+	shas = make([]string, limit)
+	for i := range shas {
+		shas[i] = all[i*n/limit]
+	}
+	return shas, n
+}
+
+// ciCostWithParentTrees returns a copy of runs with ParentTreeID filled from
+// parents (head SHA to first parent's tree) and the retrigger check counts.
+func ciCostWithParentTrees(runs []ciCostRun, parents map[string]string, since time.Time) ([]ciCostRun, *CICostRetriggerCheck) {
+	_, heads := ciCostTreeReadSHAs(runs, since, 0)
+	out := make([]ciCostRun, len(runs))
+	copy(out, runs)
+	checked, empty := map[string]bool{}, map[string]bool{}
+	for i := range out {
+		r := &out[i]
+		if r.CreatedAt.Before(since) || !ciCostTreeCandidate(*r) {
+			continue
+		}
+		pt, ok := parents[r.HeadSHA]
+		if !ok {
+			continue
+		}
+		checked[r.HeadSHA] = true
+		r.ParentTreeID = pt
+		if pt != "" && pt == r.TreeID {
+			empty[r.HeadSHA] = true
+		}
+	}
+	if heads == 0 {
+		return out, nil
+	}
+	return out, &CICostRetriggerCheck{Heads: heads, Checked: len(checked), Empty: len(empty)}
+}
+
 // buildCICost aggregates the runs created in [since, now) against merged.
-func buildCICost(runs []ciCostRun, merged int, repo string, hours int, since time.Time) CICost {
+func buildCICost(runs []ciCostRun, merged int, repo string, hours int, since time.Time, origins ciCostOrigins) CICost {
 	out := CICost{
 		Repo:       repo,
 		Hours:      hours,
@@ -255,6 +404,20 @@ func buildCICost(runs []ciCostRun, merged int, repo string, hours int, since tim
 		Source:     ciCostSource,
 		MergedPRs:  merged,
 		ByHeadKind: map[string]CICostKind{},
+		ByOrigin:   map[string]CICostKind{},
+	}
+	// The registry lookup can scan profiles on disk: once per login.
+	if relay := origins.RelayKnown; relay != nil {
+		known := map[string]bool{}
+		origins.RelayKnown = func(login string) bool {
+			key := strings.ToLower(login)
+			v, ok := known[key]
+			if !ok {
+				v = relay(login)
+				known[key] = v
+			}
+			return v
+		}
 	}
 	inWindow := make([]ciCostRun, 0, len(runs))
 	for _, r := range runs {
@@ -268,11 +431,15 @@ func buildCICost(runs []ciCostRun, merged int, repo string, hours int, since tim
 		kind := classifyCIHeadKind(r)
 		k := out.ByHeadKind[kind]
 		k.Runs++
+		origin := classifyCIOrigin(r, origins)
+		o := out.ByOrigin[origin]
+		o.Runs++
 		if r.Status == "completed" {
 			out.CompletedRuns++
 			mins := ciCostWallMinutes(r)
 			out.WallMinutes += mins
 			k.WallMinutes += mins
+			o.WallMinutes += mins
 			if r.Conclusion == "cancelled" {
 				out.Cancelled++
 				if ciCostSuperseded(inWindow, i) {
@@ -281,6 +448,7 @@ func buildCICost(runs []ciCostRun, merged int, repo string, hours int, since tim
 			}
 		}
 		out.ByHeadKind[kind] = k
+		out.ByOrigin[origin] = o
 	}
 	if merged > 0 {
 		v := out.WallMinutes / float64(merged)
@@ -435,6 +603,53 @@ func (s *Server) ciCostSampleJobs(ctx context.Context, owner, repo string, ids [
 	return sample, true
 }
 
+// ciCostParentTree returns the tree of sha's first parent, "" when it has
+// none; a test seam. It costs at most two git commit lookups.
+var ciCostParentTree = func(ctx context.Context, s *Server, owner, repo, sha string) (string, error) {
+	if s == nil || s.deps == nil || s.deps.GHClient == nil || s.deps.GHClient.GoGitHub() == nil {
+		return "", github.ErrNoGitHubClient
+	}
+	client := s.deps.GHClient.GoGitHub()
+	ctx = github.WithRESTCaller(ctx, "hive:ci_cost")
+	head, _, err := client.Git.GetCommit(ctx, owner, repo, sha)
+	if err != nil {
+		return "", err
+	}
+	if head == nil || len(head.Parents) == 0 || head.Parents[0].GetSHA() == "" {
+		return "", nil
+	}
+	parent, _, err := client.Git.GetCommit(ctx, owner, repo, head.Parents[0].GetSHA())
+	if err != nil {
+		return "", err
+	}
+	return parent.GetTree().GetSHA(), nil
+}
+
+// ciCostReadParentTrees reads the first-parent tree of each head in shas.
+// Like ciCostSampleJobs, a head that cannot be read is left out, the read
+// stops at the first context error, and complete is false when it stopped
+// early so the caller does not cache a partial read.
+func (s *Server) ciCostReadParentTrees(ctx context.Context, owner, repo string, shas []string) (parents map[string]string, complete bool) {
+	parents = map[string]string{}
+	ctx, cancel := context.WithTimeout(ctx, ciCostTreeReadTimeout)
+	defer cancel()
+	for _, sha := range shas {
+		if ctx.Err() != nil {
+			return parents, false
+		}
+		tree, err := ciCostParentTree(ctx, s, owner, repo, sha)
+		if err != nil {
+			if ctx.Err() != nil {
+				return parents, false
+			}
+			slog.Debug("ci-cost: parent tree unavailable", "repo", owner+"/"+repo, "sha", sha, "error", err)
+			continue
+		}
+		parents[sha] = tree
+	}
+	return parents, true
+}
+
 // ciCostListRuns reads the runs created at or after since; a test seam.
 // truncated reports that the page cap was reached.
 var ciCostListRuns = func(ctx context.Context, s *Server, owner, repo string, since time.Time) (runs []ciCostRun, truncated bool, err error) {
@@ -477,6 +692,10 @@ type ciCostCacheEntry struct {
 	// jobsIncomplete marks a job sample that stopped early; jobs is then
 	// nil in the cache and the next read refills it from the cached runs.
 	jobsIncomplete bool
+	// parents maps a read head SHA to its first parent's tree;
+	// parentsIncomplete marks a read that stopped early, refilled like jobs.
+	parents           map[string]string
+	parentsIncomplete bool
 }
 
 var (
@@ -491,15 +710,24 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 	ciCostCacheMu.Unlock()
 	owner, name, _ := strings.Cut(repo, "/")
 	if ok && now.Sub(cached.fetchedAt) < ciCostCacheTTL {
-		if !cached.jobsIncomplete {
+		if !cached.jobsIncomplete && !cached.parentsIncomplete {
 			return cached, nil
 		}
-		jobs, complete := s.ciCostSampleJobs(ctx, owner, name, ciCostJobSampleRunIDs(cached.runs, cached.since, ciCostJobSampleRuns))
 		served := cached
-		served.jobs, served.jobsIncomplete = jobs, !complete
-		if complete {
-			ciCostStore(key, served, now)
+		if cached.jobsIncomplete {
+			served.jobs, served.jobsIncomplete = s.ciCostSampleJobsDone(ctx, owner, name, cached.runs, cached.since)
 		}
+		if cached.parentsIncomplete {
+			served.parents, served.parentsIncomplete = s.ciCostParentTreesDone(ctx, owner, name, cached.runs, cached.since)
+		}
+		stored := served
+		if stored.jobsIncomplete {
+			stored.jobs = nil
+		}
+		if stored.parentsIncomplete {
+			stored.parents = nil
+		}
+		ciCostStore(key, stored, now)
 		return served, nil
 	}
 	listCtx, cancel := context.WithTimeout(ctx, ciCostReadTimeout)
@@ -509,17 +737,42 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 	if err != nil {
 		return ciCostCacheEntry{}, err
 	}
-	jobs, complete := s.ciCostSampleJobs(ctx, owner, name, ciCostJobSampleRunIDs(runs, since, ciCostJobSampleRuns))
-	entry := ciCostCacheEntry{runs: runs, jobs: jobs, truncated: truncated, fetchedAt: now, since: since, jobsIncomplete: !complete}
+	entry := ciCostCacheEntry{runs: runs, truncated: truncated, fetchedAt: now, since: since}
+	entry.jobs, entry.jobsIncomplete = s.ciCostSampleJobsDone(ctx, owner, name, runs, since)
+	entry.parents, entry.parentsIncomplete = s.ciCostParentTreesDone(ctx, owner, name, runs, since)
 	stored := entry
-	if !complete {
-		// Keep the runs, drop the partial sample: this caller gets what was
-		// read, the next one refills the sample instead of a biased copy
-		// living for the whole TTL.
+	// Keep the runs, drop a partial read: this caller gets what was read,
+	// the next one refills it instead of a biased copy living for the TTL.
+	if stored.jobsIncomplete {
 		stored.jobs = nil
+	}
+	if stored.parentsIncomplete {
+		stored.parents = nil
 	}
 	ciCostStore(key, stored, now)
 	return entry, nil
+}
+
+// ciCostSampleJobsDone reads the capped job sample for runs; incomplete is
+// true when the read stopped early.
+func (s *Server) ciCostSampleJobsDone(ctx context.Context, owner, name string, runs []ciCostRun, since time.Time) (map[int64][]ciCostJob, bool) {
+	jobs, complete := s.ciCostSampleJobs(ctx, owner, name, ciCostJobSampleRunIDs(runs, since, ciCostJobSampleRuns))
+	return jobs, !complete
+}
+
+// ciCostParentTreesDone reads the capped parent trees for runs; incomplete
+// is true when the read stopped early.
+func (s *Server) ciCostParentTreesDone(ctx context.Context, owner, name string, runs []ciCostRun, since time.Time) (map[string]string, bool) {
+	shas, _ := ciCostTreeReadSHAs(runs, since, ciCostTreeReadHeads)
+	parents, complete := s.ciCostReadParentTrees(ctx, owner, name, shas)
+	return parents, !complete
+}
+
+// ciCostRelayKnown reports whether login has a contributor profile on this
+// hive (it runs a relay targeting it); a test seam.
+var ciCostRelayKnown = func(login string) bool {
+	_, ok := ContributorTrustTierByLogin(login)
+	return ok
 }
 
 // ciCostStore writes one cache entry, evicting expired ones first.
@@ -574,7 +827,9 @@ func (s *Server) handleCICost(w http.ResponseWriter, r *http.Request) {
 	}
 	entries := qualifyPRThroughputEntries(prThroughputEntries(audit), s.mergedRepoQualifier())
 	counts, _, _, _, _, _ := summarizePRThroughput(entries, since, now, repo)
-	out := buildCICost(runs.runs, counts.Merged, repo, hours, since)
+	withTrees, check := ciCostWithParentTrees(runs.runs, runs.parents, since)
+	out := buildCICost(withTrees, counts.Merged, repo, hours, since, ciCostOrigins{AppLogin: s.webhookAppLogin(), RelayKnown: ciCostRelayKnown})
+	out.RetriggerCheck = check
 	out.Truncated = runs.truncated
 	out.FetchedAt = runs.fetchedAt.UTC().Format(time.RFC3339)
 	out.JobSample = buildCICostJobSample(runs.jobs, out.CompletedRuns, out.MergedPRs)
