@@ -1,0 +1,1 @@
+- A relay that declines a spawned fix-pr task now frees that fix slot: the fix goes back in the queue without counting an attempt and is offered again after the retry backoff, instead of staying booked in flight with nothing running it. Stale or unknown declines still release nothing.

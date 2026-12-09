@@ -4811,6 +4811,14 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 		}
 		return
 	}
+	contributor.mu.Unlock()
+	// hivecommons/hive#22629: a relay may decline a spawned fix-pr task it was
+	// pushed. It is tracked in fixTasks, never as currentTask, so the check
+	// above never matches it; settle it here instead of leaving it booked.
+	if h.declineFixTask(contributor, msg) {
+		return
+	}
+	contributor.mu.Lock()
 	h.logger.Warn("[contribute-ws] ignoring non-preflight task_declined",
 		"username", contributor.profile.GitHubUsername,
 		"task", msg.TaskID,

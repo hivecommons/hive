@@ -837,6 +837,45 @@ func (h *ContributeWSHub) revokeFixTask(c *ContributorConnection, taskID string)
 	}
 }
 
+// declineFixTask settles a spawned fix-pr task the relay declined before
+// starting it (task_declined, hivecommons/hive#22629). Only a decline naming
+// a fix this connection holds, under the nonzero generation it was dispatched
+// with, counts: a stale, unknown, or unversioned decline releases nothing.
+// The decline says nothing about the PR, so no attempt is booked toward
+// fixTaskMaxAttempts and no failure is reported, but the fix waits out
+// fixTaskRetryBackoff before it is offered again so the slot refill does not
+// hand it straight back to the relay that just declined it. It returns false
+// when msg is not such a decline.
+func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage) bool {
+	if c == nil || msg.TaskID == "" || msg.TaskGen == 0 {
+		return false
+	}
+	c.mu.Lock()
+	_, held := c.fixTasks[msg.TaskID]
+	gen := c.fixTaskGens[msg.TaskID]
+	ok := held && gen != 0 && gen == msg.TaskGen
+	if ok {
+		c.dropFixTaskLocked(msg.TaskID)
+	}
+	c.mu.Unlock()
+	if !ok {
+		return false
+	}
+	reason := auditRelayText(msg.Reason)
+	if c.profile == nil {
+		h.logger.Info("[contribute-ws] fix-pr task declined by relay", "username", identityOf(c), "task", msg.TaskID, "reason", reason)
+		return true
+	}
+	user := c.profile.GitHubUsername
+	returned := h.fixQueue().Return(user, msg.TaskID, fixTaskRetryBackoff)
+	h.logger.Info("[contribute-ws] fix-pr task declined by relay; requeued without counting an attempt",
+		"username", user, "task", msg.TaskID, "prs", len(returned), "retry_after", fixTaskRetryBackoff, "reason", reason)
+	if len(returned) > 0 {
+		h.retryReturnedFixAfter(user, fixTaskRetryBackoff)
+	}
+	return true
+}
+
 // heldFixTaskIDs returns the fix-pr task IDs every live connection of user
 // currently holds.
 func (h *ContributeWSHub) heldFixTaskIDs(user string) map[string]bool {
