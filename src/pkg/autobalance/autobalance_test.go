@@ -270,9 +270,9 @@ func TestEvaluateQuietSkipsProducerWithoutBusyCadence(t *testing.T) {
 	in := baseInput(now)
 	in.Depth = 3 // quiet band
 	in.Cadences = map[string]map[string]string{
-		"strategist": {"surge": "paused", "busy": ""},          // no busy cadence to restore
-		"scanner":    {"surge": "paused", "busy": "paused"},    // busy cadence itself paused
-		"reviewer":   {"surge": "30m", "busy": "1h"},           // not paused, nothing to restore
+		"strategist": {"surge": "paused", "busy": ""},       // no busy cadence to restore
+		"scanner":    {"surge": "paused", "busy": "paused"}, // busy cadence itself paused
+		"reviewer":   {"surge": "30m", "busy": "1h"},        // not paused, nothing to restore
 	}
 	if got := Evaluate(in); got != nil {
 		t.Errorf("quiet band with no restorable producers suggested %+v", got.Changes)
@@ -290,5 +290,41 @@ func TestEvaluateFillsDefaults(t *testing.T) {
 	in.Depth = 20 // busy band
 	if got := Evaluate(in); got != nil {
 		t.Errorf("busy band should not suggest changes, got %+v", got.Changes)
+	}
+}
+
+// TestEvaluateHonoursConfiguredEffects proves Input.Effects (a configured
+// queue_effect, hivecommons/hive#22460) moves an agent between classes: a
+// scanner configured as a gate is not paused in surge, and an unclassified
+// agent configured as a producer is.
+func TestEvaluateHonoursConfiguredEffects(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	in := baseInput(now)
+	in.Cadences["custom-bot"] = map[string]string{"surge": "15m", "busy": "1h"}
+	in.Effects = map[string]Effect{"scanner": Gates, "custom-bot": Produces}
+
+	got := Evaluate(in)
+	if got == nil {
+		t.Fatal("Evaluate returned nil for a surge-band state with active producers")
+	}
+	agents := changeAgents(got.Changes)
+	if contains(agents, "scanner") {
+		t.Errorf("scanner configured as a gate was paused: %v", agents)
+	}
+	if !contains(agents, "custom-bot") || !contains(agents, "strategist") {
+		t.Errorf("changes = %v, want custom-bot and strategist paused", agents)
+	}
+}
+
+func TestRoleEffectExactLookup(t *testing.T) {
+	if e, ok := RoleEffect(" Scanner "); !ok || e != Produces {
+		t.Errorf("RoleEffect(scanner) = %q, %v", e, ok)
+	}
+	if _, ok := RoleEffect("scanner-2"); ok {
+		t.Error("RoleEffect must not strip a replica suffix")
+	}
+	roles := ClassifiedRoles()
+	if len(roles) != len(roleEffects) || !contains(roles, "guide") {
+		t.Errorf("ClassifiedRoles() = %v", roles)
 	}
 }

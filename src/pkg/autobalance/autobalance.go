@@ -31,8 +31,9 @@ const (
 )
 
 // roleEffects is the static classification. It is the single source of truth
-// for both the dashboard badges and the balancing rules; a per-agent override
-// can be layered on later without touching the rules.
+// for the built-in defaults: config.DefaultQueueEffect reads it through
+// RoleEffect, and a per-agent queue_effect in hive.yaml (hivecommons/hive#22460)
+// is layered on top through Input.Effects without touching the rules.
 var roleEffects = map[string]Effect{
 	"strategist":    Produces,
 	"outreach":      Produces,
@@ -69,6 +70,26 @@ func EffectOf(name string) Effect {
 	return UnknownEffect
 }
 
+// RoleEffect returns the built-in queue effect for key, an agent name or role,
+// matched exactly (case and surrounding space ignored). Unlike EffectOf it
+// does not strip a replica suffix, so a caller that knows an agent's base name
+// and role can resolve each in turn.
+func RoleEffect(key string) (Effect, bool) {
+	e, ok := roleEffects[strings.ToLower(strings.TrimSpace(key))]
+	return e, ok
+}
+
+// ClassifiedRoles lists every name or role with a built-in queue effect,
+// sorted.
+func ClassifiedRoles() []string {
+	out := make([]string, 0, len(roleEffects))
+	for k := range roleEffects {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // CadencePaused reports whether a configured cadence value means paused.
 // Mirrors config.Cadence.IsPaused without importing config from here.
 func CadencePaused(cadence string) bool {
@@ -100,16 +121,20 @@ type Suggestion struct {
 // Input is everything Evaluate needs; it is built from state the hive already
 // holds (status depth, needs-human count, the governor cadence map).
 type Input struct {
-	Depth           int // open actionable issues + PRs
-	OpenIssues      int
-	NeedsHuman      int
-	SurgeThreshold  int
-	BusyThreshold   int
-	QuietThreshold  int
-	NeedsHumanPct   int // advisory threshold in percent
-	SurgeMode       string
-	BusyMode        string
-	Cadences        map[string]map[string]string // agent -> mode -> cadence
+	Depth          int // open actionable issues + PRs
+	OpenIssues     int
+	NeedsHuman     int
+	SurgeThreshold int
+	BusyThreshold  int
+	QuietThreshold int
+	NeedsHumanPct  int // advisory threshold in percent
+	SurgeMode      string
+	BusyMode       string
+	Cadences       map[string]map[string]string // agent -> mode -> cadence
+	// Effects is each agent's effective queue effect when the caller knows
+	// more than the name, such as a configured queue_effect
+	// (hivecommons/hive#22460). An agent missing here falls back to EffectOf.
+	Effects         map[string]Effect
 	Now             time.Time
 	Interval        time.Duration
 	LastSuggestedAt time.Time
@@ -152,7 +177,7 @@ func Evaluate(in Input) *Suggestion {
 	switch band {
 	case "surge":
 		reasons = append(reasons, "queue depth "+itoa(in.Depth)+" is over the surge threshold "+itoa(in.SurgeThreshold))
-		for _, agent := range agentsWithEffect(in.Cadences, Produces) {
+		for _, agent := range agentsWithEffect(in, Produces) {
 			cur := in.Cadences[agent][in.SurgeMode]
 			if CadencePaused(cur) {
 				continue
@@ -162,7 +187,7 @@ func Evaluate(in Input) *Suggestion {
 		}
 	case "quiet":
 		reasons = append(reasons, "queue depth "+itoa(in.Depth)+" is under the quiet threshold "+itoa(in.QuietThreshold))
-		for _, agent := range agentsWithEffect(in.Cadences, Produces) {
+		for _, agent := range agentsWithEffect(in, Produces) {
 			cur := in.Cadences[agent][in.SurgeMode]
 			if !CadencePaused(cur) {
 				continue
@@ -178,7 +203,7 @@ func Evaluate(in Input) *Suggestion {
 
 	if pct, ok := needsHumanShare(in); ok && pct >= in.NeedsHumanPct {
 		reasons = append(reasons, "your-turn share "+itoa(pct)+"% is at or over "+itoa(in.NeedsHumanPct)+"% of open issues")
-		for _, agent := range agentsWithEffect(in.Cadences, Resolves) {
+		for _, agent := range agentsWithEffect(in, Resolves) {
 			cur := in.Cadences[agent][in.SurgeMode]
 			if CadencePaused(cur) {
 				continue
@@ -220,10 +245,19 @@ func needsHumanShare(in Input) (int, bool) {
 	return in.NeedsHuman * 100 / in.OpenIssues, true
 }
 
-func agentsWithEffect(cads map[string]map[string]string, e Effect) []string {
+// effectOf is the agent's queue effect: the caller's Effects entry, else the
+// built-in classification of the name.
+func (in Input) effectOf(agent string) Effect {
+	if e, ok := in.Effects[agent]; ok && e != "" {
+		return e
+	}
+	return EffectOf(agent)
+}
+
+func agentsWithEffect(in Input, e Effect) []string {
 	var out []string
-	for agent := range cads {
-		if EffectOf(agent) == e {
+	for agent := range in.Cadences {
+		if in.effectOf(agent) == e {
 			out = append(out, agent)
 		}
 	}

@@ -103,6 +103,7 @@ agents:
     emoji: "🔍"                  # dashboard badge
     color: "#3498db"             # dashboard accent color
     role: scanner                # behavioral role; defaults to the agent name
+    queue_effect: produces       # produces | resolves | gates; defaults per agent (see "Queue categories")
     sort_order: 20               # dashboard ordering (supervisors default to 0, others 100)
     aliases: [sc]                # short names accepted in dispatch/commands
     bob:
@@ -1204,6 +1205,31 @@ source-control event (issue opened, PR opened, a label applied, a comment
 posted), independent of the governor's queue-depth cadence. See
 [CEL-based agent triggers](cel-triggers.md).
 
+### Queue categories and mode policies
+
+Every agent has a **queue category** (`queue_effect`) describing what it does to the work queue:
+
+| Category | Built-in agents |
+| --- | --- |
+| `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, scanner, telemetry |
+| `resolves` — drains existing work | adjudicator, dedupe, ci-maintainer, operations |
+| `gates` — reviews or checks work | reviewer, final-review, supervisor, guide |
+
+These are the same classes as in [Queue-effect classes, Drain mode and the auto-balancer](#queue-effect-classes-drain-mode-and-the-auto-balancer). The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `effect` (`unknown` when uncategorised), and Drain mode and the auto-balancer act on that same value.
+
+A mode can then set cadences for a whole category in one line with `policies`:
+
+```yaml
+governor:
+  modes:
+    surge:
+      threshold: 20
+      policies: {produces: pause, resolves: keep, gates: keep}
+      scanner: 90m         # not the level pack's value: a hand-tuned cadence wins over the policy
+```
+
+Each policy value is `keep` (leave the category's cadences as configured), `pause`, `continuous`, or an interval such as `30m`. When the config loads, the policy sets that cadence for every agent in the category unless that agent (or its base agent) already has an explicit cadence in that mode, so hand-tuned cadences keep their behaviour. A cadence is explicit when an operator owns it (one set in the dashboard's Governor grid or agent editor, recorded under `governor.cadence_owners`) or when it differs from the cadence the active `acmm_level` pack seeds for that agent and mode. A cadence equal to the pack's seed is treated as pack-owned and the policy replaces it; in the example above, `scanner: 4h` would be replaced at levels 2–5, whose packs seed exactly that, while `90m` is kept. With no `acmm_level`, every cadence already in the mode wins. A save writes the `policies` line back, together with the cadences it replaced, not one compiled cadence per agent, so removing the policy restores them. A config without `policies` behaves exactly as before.
+
 ### Continuous scheduling: configure and verify
 
 Set the mode's cadence to `continuous` (case-insensitive), for example `agents.scanner.cadence.surge: continuous`, with `busy: 1h`, `quiet: 6h`, and `idle: off`. No name, including `scanner`, receives special behavior. The legacy `continuous: true` shorthand enables continuous scheduling in every non-QUIET mode; prefer per-mode values for new configuration. An active cadence entry is still required in the current mode.
@@ -1278,7 +1304,7 @@ agents:
 
 ## Queue-effect classes, Drain mode and the auto-balancer
 
-Every agent belongs to one of three queue-effect classes ([#22459](https://github.com/hivecommons/hive/issues/22459)). The class is derived from the agent's role, so replicas (`scanner-2`) inherit it from their base name; an unclassified agent is `unknown`.
+Every agent belongs to one of three queue-effect classes ([#22459](https://github.com/hivecommons/hive/issues/22459)). The class is derived from the agent's role, so replicas (`scanner-2`) inherit it from their base name; an unclassified agent is `unknown`. Set `agents.<name>.queue_effect` to override it (see [Queue categories and mode policies](#queue-categories-and-mode-policies)).
 
 | Class | Agents | What it does to the queue |
 | --- | --- | --- |
@@ -1419,7 +1445,7 @@ agents:
       ref: main              # optional; branch/tag/SHA — omit for the default branch
 ```
 
-`definition_source` is `DefinitionSourceConfig` (`src/crux/config/agent_runtime.go:62`), a field on `AgentConfig` (`src/crux/config/agent_config.go:356`). `owner`, `repo`, and `path` are required for the source to be considered set (`IsSet()`, `src/crux/config/agent_runtime.go:88`); `ref` is optional and falls back to the repo's default branch. `url` is a fifth, informational-only field the dashboard import UI uses to round-trip the pasted `github.com` blob URL — it plays no part in fetching.
+`definition_source` is `DefinitionSourceConfig` (`src/crux/config/agent_runtime.go:62`), a field on `AgentConfig` (`src/crux/config/agent_config.go:363`). `owner`, `repo`, and `path` are required for the source to be considered set (`IsSet()`, `src/crux/config/agent_runtime.go:88`); `ref` is optional and falls back to the repo's default branch. `url` is a fifth, informational-only field the dashboard import UI uses to round-trip the pasted `github.com` blob URL — it plays no part in fetching.
 
 ### What it does
 

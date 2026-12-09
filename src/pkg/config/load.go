@@ -130,6 +130,7 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 	if err := cfg.ExpandAgentReplicas(); err != nil {
 		return nil, fmt.Errorf("expanding agent replicas: %w", err)
 	}
+	cfg.CompileModePolicies()
 
 	if err := cfg.validateWithOptions(validateOpts); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
@@ -399,6 +400,7 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	if err := cfg.ExpandAgentReplicas(); err != nil {
 		return cfg, err
 	}
+	cfg.CompileModePolicies()
 	// Security invariant: cfg.Variables (resolver defs + the exec/http trust
 	// policy) comes ONLY from the seed loaded above — the overlay's Variables
 	// block is intentionally NOT merged. The dashboard overlay is user-writable,
@@ -436,6 +438,11 @@ func adoptOperatorCadenceOverrides(cfg *Config, overlay *Config) {
 				mode.Cadences = make(map[string]Cadence)
 			}
 			mode.Cadences[agentName] = cadence
+			// The seed's compile pass may already have expanded the policies
+			// shorthand over this agent. Forget that, or the recompile below
+			// would see an operator value equal to the compiled one and put
+			// the replaced pack value back.
+			mode.ReleaseCompiledCadence(agentName)
 			cfg.Governor.Modes[modeName] = mode
 			cfg.Governor.ClaimCadenceOwnership(modeName, agentName)
 		}
