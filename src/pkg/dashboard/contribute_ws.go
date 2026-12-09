@@ -1502,6 +1502,12 @@ func (c *ContributorConnection) advisor() advisorInfo {
 type ContributeWSHub struct {
 	connections map[string]*ContributorConnection
 	mu          sync.RWMutex
+	// releasedClaims remembers contributor claims that were released on
+	// purpose (a person's DELETE /api/claims, a takeover, a lease end), keyed
+	// by releasedClaimKey, so a progress renewal does not re-record a claim
+	// someone dropped as if it had only lapsed (hivecommons/hive#22701).
+	releasedClaimsMu sync.Mutex
+	releasedClaims   map[string]time.Time
 	// consoleTasks remembers which tasks were assigned to which contributor
 	// identity, so console diagnostics keep only a task association the
 	// connection owns (hivecommons/hive#22607). consoleStoreHook replaces
@@ -1553,6 +1559,8 @@ type ContributeWSHub struct {
 	// fixPRReadHook replaces fixReasonStale's GitHub read of a queued PR;
 	// a test hook.
 	fixPRReadHook func(ctx context.Context, repo string, number int) (*gh.PullRequest, error)
+	// fixCarriedHook replaces fixCarriedIn's stacked-PR lookup; a test hook.
+	fixCarriedHook func(repo string, number int, head string) (int, bool)
 	// stageStore is the stage-label memory the fleet view reads "PRs returned
 	// to this contributor" from (hivecommons/hive#12502). Nil means the
 	// process-wide stagelabels.Shared(); tests inject an in-memory store.
@@ -6601,8 +6609,9 @@ func (h *ContributeWSHub) cleanupLoop() {
 
 			// #8380: lapse worker claims on the same cadence so their GitHub
 			// labels come off and the issue returns to the offer pool.
-			if n := h.claimsLedger().Expire(); n > 0 {
-				h.logger.Info("[claims] expired claims released", "count", n)
+			// #22701: name what lapsed so an operator can tell which claim it was.
+			if dropped := h.claimsLedger().ExpireClaims(); len(dropped) > 0 {
+				h.logger.Info("[claims] expired claims released", "count", len(dropped), "claims", expiredClaimNames(dropped))
 			}
 			// #17300: a claim kept for its holder's covering PR lasts until
 			// that PR merges or closes.

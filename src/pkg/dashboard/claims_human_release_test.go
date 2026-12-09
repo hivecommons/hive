@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -127,4 +128,91 @@ func TestClaims_OtherReleaseReasonsDoNotRecordAPerson(t *testing.T) {
 	if got, ok := claims.ParseHumanClaimReason(claims.HumanClaimReason("assigned", "andy")); !ok || got != "andy" || !strings.HasPrefix(claims.HumanClaimReason("assigned", "andy"), claims.ReasonHumanClaim) {
 		t.Fatalf("round trip = %q, %v", got, ok)
 	}
+}
+
+// A person's claim found once GitHub answers again, after a rate limit longer
+// than the contributor TTL, still preempts the contributor as in #18899
+// (hivecommons/hive#22701).
+func TestClaims_HumanClaimAfterGitHubRecoveryStillPreempts(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	const identity = "c-worker#a"
+	now := time.Now()
+	l.SetNow(func() time.Time { return now })
+	if err := hub.recordLease(identity, "t-1", "myorg/repo1", 1, "contributor", 3, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 1, Holder: "worker", HolderID: identity, Kind: claims.KindContributor, Session: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	var admission func(claims.Request) (string, error)
+	l.SetAdmissionCheck(func(req claims.Request) (string, error) { return admission(req) })
+	admission = func(claims.Request) (string, error) {
+		return "", errors.New("checking issue claim labels: 403 rate limited")
+	}
+	for i := 0; i < 20; i++ {
+		now = now.Add(2 * time.Minute)
+		if err := hub.renewLease(identity, "t-1", now); err != nil {
+			t.Fatal(err)
+		}
+		l.Expire()
+	}
+	if c, ok := l.Lookup("myorg/repo1", 1); !ok || c.HolderID != identity {
+		t.Fatalf("precondition: claim lapsed during the outage: %+v (live %v)", c, ok)
+	}
+
+	admission = func(claims.Request) (string, error) { return claims.HumanClaimReason("assigned", "andy"), nil }
+	now = now.Add(2 * time.Minute)
+	if err := hub.renewLease(identity, "t-1", now); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if c, ok := l.Lookup("myorg/repo1", 1); ok && c.Kind == claims.KindHuman && c.Holder == "andy" {
+			return
+		}
+		<-time.After(10 * time.Millisecond)
+	}
+	c, ok := l.Lookup("myorg/repo1", 1)
+	t.Fatalf("person's claim after recovery did not preempt the contributor: claim %+v (live %v)", c, ok)
+}
+
+// A contributor claim that lapsed is re-recorded on renewal; when GitHub then
+// shows a person's claim, the refusal still yanks the relay and records the
+// person (hivecommons/hive#18899, hivecommons/hive#22701).
+func TestClaims_ReRecordMeetingAHumanClaimPreempts(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	setStatusIssues(s,
+		intgIssue(1, "claimed by the owner while GitHub was rate-limited", "someone", nil),
+		intgIssue(2, "other work", "someone", nil),
+	)
+	held := &ContributorConnection{
+		profile: &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"}, session: "a",
+		currentTask:    &WSTaskAssign{TaskID: "t-1", Repo: "myorg/repo1", Number: 1},
+		currentTaskGen: 7, lastLeaseRenew: time.Now(), lastPong: time.Now(),
+	}
+	hub.mu.Lock()
+	hub.connections["conn-a"] = held
+	hub.mu.Unlock()
+	identity := identityOf(held)
+	if err := hub.recordLease(identity, "t-1", "myorg/repo1", 1, "contributor", 7, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	l.SetAdmissionCheck(func(req claims.Request) (string, error) {
+		if req.Kind == claims.KindContributor {
+			return claims.HumanClaimReason("assigned", "andy"), nil
+		}
+		return "", nil
+	})
+	if err := hub.renewLease(identity, "t-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if c, ok := l.Lookup("myorg/repo1", 1); ok && c.Kind == claims.KindHuman && c.Holder == "andy" {
+			return
+		}
+		<-time.After(10 * time.Millisecond)
+	}
+	c, ok := l.Lookup("myorg/repo1", 1)
+	t.Fatalf("re-record refused by a person's claim did not hand the issue to the person: claim %+v (live %v)", c, ok)
 }

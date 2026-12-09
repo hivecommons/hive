@@ -206,6 +206,49 @@ func TestKickClaimsRefuseIssueWithOpenLinkedPR(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#22701: a relay's claim that lapsed during a GitHub outage
+// is re-recorded under its live lease with Readmit. That re-record is a
+// renewal, not a fresh dispatch, so the relay's own open PR does not refuse
+// it, no open-PR listing is paid for, and no PR evidence is recorded.
+func TestReadmitContributorClaimSkipsOpenPRDispatchGate(t *testing.T) {
+	var pullsCalls atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/o/r/pulls":
+			pullsCalls.Add(1)
+			fmt.Fprint(w, `[{"number":22705,"state":"open","title":"fix","body":"Fixes #22701","html_url":"https://github.com/o/r/pull/22705","created_at":"2026-12-09T01:00:00Z","user":{"login":"relay","type":"User"}}]`)
+		case r.URL.Path == "/repos/o/r/issues/22701":
+			fmt.Fprint(w, `{"number":22701,"labels":[{"name":"bug"}]}`)
+		case r.URL.Path == "/repos/o/r/issues/22701/labels", r.URL.Path == "/repos/o/r/labels":
+			fmt.Fprint(w, `[]`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
+	ledger := testClaimsLedger(t)
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, nil, nil, nil)
+
+	res, err := ledger.Claim(claims.Request{Repo: "o/r", Issue: 22701, Holder: "relay", HolderID: "c-relay", Kind: claims.KindContributor})
+	if err != nil || res.Outcome != claims.OutcomeRefused || res.Reason != github.ClaimBlockReasonOpenPRPrefix+"22705" {
+		t.Fatalf("fresh claim = %+v, %v; want refused by the open PR", res, err)
+	}
+	listed := pullsCalls.Load()
+
+	res, err = ledger.Claim(claims.Request{Repo: "o/r", Issue: 22701, Holder: "relay", HolderID: "c-relay", Kind: claims.KindContributor, Readmit: true})
+	if err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("re-record under a live lease = %+v, %v; want claimed", res, err)
+	}
+	if pullsCalls.Load() != listed {
+		t.Fatalf("open-PR listings = %d, want still %d (a re-record never lists)", pullsCalls.Load(), listed)
+	}
+	if c, ok := ledger.Lookup("o/r", 22701); !ok || c.Kind != claims.KindContributor || c.PRStarted {
+		t.Fatalf("re-recorded claim = %+v, %v; want a contributor claim with no PR evidence", c, ok)
+	}
+}
+
 // hivecommons/hive#17299: an issue an agent filed without --claim is filed
 // for outside help, and the hub's own scanner dispatch of it back to that
 // agent (#17243→#17250) is refused — not only the agent's relay `claim`

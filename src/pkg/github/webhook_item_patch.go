@@ -221,14 +221,30 @@ func (c *Client) classifyWebhookPR(repo string, pr *gh.PullRequest, labels []str
 			Labels:      labels,
 			HoldSources: sources,
 		}}
-		if pr.GetDraft() {
+		cp, carried := c.CarriedIn(repo, pr.GetNumber(), prHeadSHA(pr))
+		switch {
+		case pr.GetDraft():
 			row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRDraft, "Held draft")
 			patch.WorkPR = &row
-		} else {
+		case carried:
+			// Kept out of the held-repair list, as the enumeration does
+			// (hivecommons/hive#22615).
+			row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRCarried, cp.Reason())
+			row.CarriedIn = cp.Stack
+			patch.WorkPR = &row
+		default:
 			full.HoldSources = sources
 			patch.PR = &full
 		}
 		return patch
+	}
+	// Carried as of the last enumeration, at this same head: a push to the
+	// constituent has new commits the stack does not carry, so it falls
+	// through to the ordinary placement until the next pass re-classifies.
+	if cp, carried := c.CarriedIn(repo, pr.GetNumber(), prHeadSHA(pr)); carried {
+		row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRCarried, cp.Reason())
+		row.CarriedIn = cp.Stack
+		return WebhookItemPatch{Bucket: WebhookBucketSidelined, WorkPR: &row}
 	}
 	if c.isExempt(labels) {
 		row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRFiltered, "Exempt label")
@@ -501,7 +517,7 @@ func (r *ActionableResult) applyWebhookItem(snap WebhookItemSnapshot) bool {
 	}
 	p := snap.Patch
 	if snap.IsPR {
-		p = p.withLinkedIssues(prev.linkedIssues).withHoldSources(prev.holdSources).keepCarried(snap, prev.workPR)
+		p = p.withLinkedIssues(prev.linkedIssues).withHoldSources(prev.holdSources)
 	} else {
 		p = p.withIssueChildren(nil, prev.issueChildren())
 	}
@@ -608,40 +624,6 @@ func (r *ActionableResult) restoreUnknown(snap WebhookItemSnapshot, prev removed
 	}
 	r.recount()
 	return true
-}
-
-// keepCarried keeps a PR the enumeration found carried by a stack PR
-// (stacked_prs.go, hivecommons/hive#22615) out of PRs.Items and PRs.Held
-// when a webhook re-read lands between enumerations. One GET of the
-// constituent cannot see the stack PR's body, so the enumeration's
-// placement, carried in the snapshot as the previous row, stands until the
-// next enumeration re-decides it. This also holds after a restart, when
-// the snapshot is the only record of the stacks. A re-read that sidelines
-// the PR for its own reason (draft, exempt label) wins, as it does in the
-// enumeration; a read whose bucket is unknown keeps the previous row.
-func (p WebhookItemPatch) keepCarried(snap WebhookItemSnapshot, prevRow *RepoWorkPR) WebhookItemPatch {
-	stack, carried := carriedStackOf(prevRow)
-	if !carried || p.PR == nil {
-		return p
-	}
-	reason := carriedReason(stack)
-	switch p.Bucket {
-	case WebhookBucketActionable:
-		p.Bucket = WebhookBucketSidelined
-	case WebhookBucketHeld:
-		reason = "Held; " + reason
-	default:
-		return p
-	}
-	row := *prevRow
-	row.Title, row.Labels, row.Draft, row.UpdatedAt = snap.Title, append([]string(nil), snap.Labels...), snap.Draft, snap.UpdatedAt
-	if p.PR.HeadSHA != "" {
-		row.HeadSHA = p.PR.HeadSHA
-	}
-	row.Reason = reason
-	p.PR = nil
-	p.WorkPR = &row
-	return p
 }
 
 // withLinkedIssues returns the patch with known carried onto its PR and

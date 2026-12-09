@@ -20,6 +20,9 @@ const (
 	// fixRemoveReasonCleared: the dispatch check found the queued conflict
 	// reason no longer holds for the PR's current head (#21903).
 	fixRemoveReasonCleared = "reason-cleared"
+	// fixRemoveCarried: the PR is carried by an open stack PR, whose own
+	// CI is the one to fix (hivecommons/hive#22615).
+	fixRemoveCarried = "carried-in-stack"
 	// fixRemoveRelayGaveUp: the relay failed the fix fixTaskMaxAttempts times.
 	fixRemoveRelayGaveUp = "relay-gave-up"
 	// fixRemoveRerouteCancelled: an operator's reroute lapsed or moved on.
