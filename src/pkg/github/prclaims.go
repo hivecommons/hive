@@ -537,7 +537,11 @@ var closingKeywords = []string{
 // GitHub's "one keyword per number" rule, and that is untouched: with '#'
 // excluded from the gap a match still contains exactly one reference, and
 // referenceListTail remains reference-tier only.
-const claimKeywordGap = `(?:\s*:?\s+|[ \t][^.\n#(]{0,39}?)`
+//
+// The prose alternative must end on a character that cannot continue a repo
+// name, so an ownerless qualifier ("closed utah#1857") is never swallowed as
+// prose with its `#N` left to read as a reference in the default repo.
+const claimKeywordGap = `(?:\s*:?\s+|[ \t][^.\n#(]{0,39}?[^\w.\n#(/-])`
 
 // claimRefPattern matches a closing keyword followed by an issue reference in
 // either the same-repo (`#123`) or cross-repo (`owner/repo#123`) form.
