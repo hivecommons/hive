@@ -1198,16 +1198,17 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 	return mergeBucketEligible, github.MergeVerdict{State: github.MergeVerdictEligible, Reason: reason}, ""
 }
 
-// handMergeVerdict marks an outstanding or unknown verdict in a repo whose
-// auto-merge switch is off as a hand merge too, its reason naming both what
-// the sweep still wants and that a person merges it. Outstanding means GitHub
-// would take the merge and only Hive's own gates (a contributor-lane refusal,
-// a red check nobody declared required, a soak) hold it, and no Hive sweep
-// ever merges in that repo. Without this only a PR that passed every gate
-// carried HandMerge, so those PRs fell out of the your-turn inbox with no
-// reason (projectbluefin/documentation#1668, projectbluefin/actions#697). A
-// blocked verdict (GitHub itself refuses: a conflict, a failing required
-// check) is still the author's CI work.
+// handMergeVerdict marks an outstanding, unknown or blocked-on-pending-CI
+// verdict in a repo whose auto-merge switch is off as a hand merge too, its
+// reason naming both what the sweep still wants and that a person merges it.
+// Outstanding means GitHub would take the merge and only Hive's own gates
+// (a contributor-lane refusal, a red check nobody declared required, a soak)
+// hold it, and no Hive sweep ever merges in that repo. Without this only a PR
+// that passed every gate carried HandMerge, so those PRs fell out of the
+// your-turn inbox with no reason (projectbluefin/documentation#1668,
+// projectbluefin/actions#697). A blocked verdict (GitHub itself refuses: a
+// conflict, a failing required check) is still the author's CI work — except
+// one blocked only because CI is pending.
 //
 // An unknown verdict (GitHub's mergeability, or a forge's CI, not read yet)
 // is a hand merge there too: no Hive sweep merges in that repo whatever
@@ -1215,6 +1216,13 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 // restart's cold cache) must not take the PR out of the inbox until the next
 // pass reads it (hivecommons/hive#22405). Once read, a PR GitHub blocks is
 // blocked again and goes back to its author.
+//
+// A blocked verdict GitHub refuses for pending CI is a hand merge there too:
+// the only thing outstanding is the check run, which a person cannot fix
+// either, and a repo whose auto-merge is off gets no sweep pass once those
+// checks report. Without this, a restart's cold cache turned every 090 PR in
+// such a repo into No rule matched (hivecommons/hive#22582). A conflict or a
+// known-red required check stays blocked and unflagged, as the author's.
 //
 // A head the hive's own review returned for changes (ReviewChangesRequested,
 // whichever gate stopped it) is not a hand merge either: the review asked for
@@ -1226,7 +1234,7 @@ func handMergeVerdict(v github.MergeVerdict, repoAutoMergeOff bool) github.Merge
 	if !repoAutoMergeOff || v.HandMerge || v.ReviewChangesRequested {
 		return v
 	}
-	if v.State != github.MergeVerdictOutstanding && v.State != github.MergeVerdictUnknown {
+	if v.State != github.MergeVerdictOutstanding && v.State != github.MergeVerdictUnknown && !v.BlockedOnPendingCI() {
 		return v
 	}
 	v.HandMerge = true

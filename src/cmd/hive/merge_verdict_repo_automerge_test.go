@@ -121,6 +121,13 @@ func TestHandMergeVerdict(t *testing.T) {
 		{"awaiting review in an off repo", github.MergeVerdict{State: github.MergeVerdictOutstanding, Reason: "awaiting review approval"}, true, true, []string{"awaiting review approval; " + repoAutoMergeOffReason}},
 		{"review returned the head for changes in an off repo", github.MergeVerdict{State: github.MergeVerdictOutstanding, Reason: reviewChangesRequestedReason, ReviewChangesRequested: true}, true, false, []string{"changes requested"}},
 		{"blocked by GitHub in an off repo", github.MergeVerdict{State: github.MergeVerdictBlocked, Reason: "blocked — CI failing: zizmor"}, true, false, []string{"zizmor"}},
+		// hivecommons/hive#22582: a restart's cold cache leaves CI pending
+		// and GitHub blocked, with no conflict and no red required check.
+		// In an off repo no sweep will ever merge it, so it stays a hand
+		// merge; in an on repo it is only a pending wait.
+		{"blocked only by pending CI in an off repo", github.MergeVerdict{State: github.MergeVerdictBlocked, Reason: github.MergeReasonBlockedCIPending}, true, true, []string{github.MergeReasonBlockedCIPending, repoAutoMergeOffReason}},
+		{"blocked only by pending CI in an on repo", github.MergeVerdict{State: github.MergeVerdictBlocked, Reason: github.MergeReasonBlockedCIPending}, false, false, []string{github.MergeReasonBlockedCIPending}},
+		{"blocked by pending CI but the review returned the head", github.MergeVerdict{State: github.MergeVerdictBlocked, Reason: github.MergeReasonBlockedCIPending, ReviewChangesRequested: true}, true, false, []string{github.MergeReasonBlockedCIPending}},
 		// hivecommons/hive#22405: GitHub's mergeability not read (a
 		// secondary rate limit) leaves the verdict unknown; no sweep merges
 		// in an off repo either way, so it stays a hand merge.
@@ -187,6 +194,56 @@ func TestWriteMergeEligible_RepoAutoMergeOffUnknownIsHandMerge(t *testing.T) {
 	v = writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, on, logger)[github.MergeVerdictKey(p)]
 	if v.State != github.MergeVerdictUnknown || v.HandMerge {
 		t.Errorf("auto-merge on: verdict = %+v, want unknown without HandMerge", v)
+	}
+}
+
+// hivecommons/hive#22582: right after a restart the required checks on the
+// head read as pending and GitHub reports the PR blocked with no conflict
+// and no failing required check, so the classifier writes
+// "blocked — CI pending". In a repo whose auto-merge is off no sweep merges
+// it now or after the checks report; without HandMerge the stage-090 PR fell
+// out of the your-turn inbox into "No rule matched".
+func TestWriteMergeEligible_RepoAutoMergeOffBlockedOnPendingCIIsHandMerge(t *testing.T) {
+	dir := t.TempDir()
+	origMerge, origFail := mergeEligiblePath, ciFailingPath
+	mergeEligiblePath = filepath.Join(dir, "merge-eligible.json")
+	ciFailingPath = filepath.Join(dir, "ci-failing.json")
+	t.Cleanup(func() {
+		mergeEligiblePath = origMerge
+		ciFailingPath = origFail
+	})
+
+	l5, l6 := 5, config.SelfMergeMinACMMLevel
+	p := github.PullRequest{Repo: "repo", Number: 762, CIStatus: "pending", Mergeable: github.MergeableNo,
+		MergeableState: "blocked", HeadSHA: "abc"}
+	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{p}}}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	off := &config.Config{ACMMLevel: &l5, Project: config.ProjectConfig{Org: "org"}}
+	v := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, off, logger)[github.MergeVerdictKey(p)]
+	if v.State != github.MergeVerdictBlocked || !strings.HasPrefix(v.Reason, github.MergeReasonBlockedCIPending) {
+		t.Fatalf("auto-merge off: verdict = %+v, want %q", v, github.MergeReasonBlockedCIPending)
+	}
+	if !v.HandMerge || !strings.HasSuffix(v.Reason, repoAutoMergeOffReason) {
+		t.Errorf("auto-merge off: verdict = %+v, want HandMerge naming the switch", v)
+	}
+
+	on := &config.Config{ACMMLevel: &l6, Project: config.ProjectConfig{Org: "org"}}
+	v = writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, on, logger)[github.MergeVerdictKey(p)]
+	if v.State != github.MergeVerdictBlocked || v.HandMerge {
+		t.Errorf("auto-merge on: verdict = %+v, want blocked without HandMerge", v)
+	}
+
+	// A known-red required check is the author's, not a person's merge:
+	// the classifier keeps the failing bucket and handMergeVerdict leaves
+	// the verdict alone.
+	red := p
+	red.CIStatus, red.FailingChecks = "failure", []string{"Canary"}
+	red.Protection = &github.ProtectionFacts{RequiredChecksKnown: true, FailingRequiredChecks: []string{"Canary"}}
+	v = writeMergeEligible(&github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{red}}},
+		github.HoldResult{}, "org", nil, false, nil, false, nil, nil, off, logger)[github.MergeVerdictKey(red)]
+	if v.HandMerge || v.State != github.MergeVerdictBlocked || !strings.Contains(v.Reason, "Canary") {
+		t.Errorf("red required check in an off repo: verdict = %+v, want blocked without HandMerge", v)
 	}
 }
 
