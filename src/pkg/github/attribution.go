@@ -299,6 +299,13 @@ type InvocationMeta struct {
 	// item and the contributor configuration tier that qualified at dispatch.
 	StandbyLane string
 	StandbyTier string
+	// HiveVersion is the build version of the hive that opened the artifact
+	// (the string `hive --version` reports), rendered as
+	// "hive_version=<version>" so a reporter can tell which hive build wrote
+	// a PR or issue (hivecommons/hive#22516). Omitted when empty (additive
+	// key). The key is not "hive=" because the origin marker already uses
+	// that for the hive's identity.
+	HiveVersion string
 }
 
 // pairs returns the known metadata as ordered key/value pairs, omitting
@@ -333,6 +340,7 @@ func (m InvocationMeta) pairs() []string {
 	}
 	add("standby_lane", m.StandbyLane)
 	add("standby_tier", m.StandbyTier)
+	add("hive_version", m.HiveVersion)
 	return kv
 }
 
@@ -720,6 +728,11 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 			meta.PrewalkExecutorModel = NormalizeAttributionModel(value)
 		case "prewalk_executor_effort":
 			meta.PrewalkExecutorEffort = value
+		case "hive_version":
+			// Version strings are case-sensitive and not normalized like
+			// model names: keep the raw field value.
+			_, raw, _ := strings.Cut(field, "=")
+			meta.HiveVersion = strings.TrimSpace(raw)
 		}
 	}
 	meta.Agent = NormalizeAttributionValue(meta.Agent)

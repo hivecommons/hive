@@ -525,6 +525,9 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 			Effort:      effort,
 			Tool:        tool,
 			ToolVersion: toolVersion,
+			// The hive's own build version (#22516), the same string
+			// `--version` and the hub heartbeat report.
+			HiveVersion: reportedVersion(),
 		}
 	})
 	client.SetSelfAuthorizationHoldEnabled(b.selfAuthorizationHoldEnabled)
