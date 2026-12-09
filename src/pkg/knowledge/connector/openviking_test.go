@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -287,8 +288,8 @@ func TestOpenVikingTruncatedSyncResumesIncrementally(t *testing.T) {
 	if !c.(Truncator).Truncated() {
 		t.Fatal("first sync not truncated")
 	}
-	if cur != "2026-12-02T10:00:00Z" {
-		t.Errorf("cursor after truncated sync = %q, want newest file read", cur)
+	if cur != "2026-12-02T10:00:00Z viking://resources/a/2.md" {
+		t.Errorf("cursor after truncated sync = %q, want last file read", cur)
 	}
 	// The cursor overlap re-reads the newest file, so draining the rest may
 	// take more than one capped incremental sync; it must still finish.
@@ -304,5 +305,49 @@ func TestOpenVikingTruncatedSyncResumesIncrementally(t *testing.T) {
 		if !got[u] {
 			t.Errorf("%s never emitted after truncated + incremental sync", u)
 		}
+	}
+}
+
+// Capped incremental syncs must make progress when more files than max_pages
+// share one timestamp or sit in the overlap window behind the cursor: the
+// re-reads must not use up every sync's budget.
+func TestOpenVikingCappedSyncsDrainBulkImport(t *testing.T) {
+	t.Setenv(openVikingKeyEnv, "k")
+	fake := &fakeOpenViking{files: map[string]string{}, mtime: map[string]string{}}
+	for i := 0; i < 7; i++ {
+		u := fmt.Sprintf("viking://resources/a/%d.md", i)
+		fake.files[u] = "x"
+		fake.mtime[u] = "2026-12-01T10:00:00Z"
+	}
+	for i := 0; i < 3; i++ {
+		u := fmt.Sprintf("viking://resources/a/later%d.md", i)
+		fake.files[u] = "y"
+		fake.mtime[u] = fmt.Sprintf("2026-12-01T10:0%d:00Z", i+1)
+	}
+	srv := httptest.NewServer(fake.handler(t))
+	defer srv.Close()
+	cfg := openVikingCfg(map[string]string{"base_url": srv.URL, "roots": "viking://resources/a/", "allow_private": "true", "max_pages": "2"})
+	c, err := DefaultRegistry().New(cfg, Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	collect := func(p Page) error { got[p.ID] = true; return nil }
+	var cur Cursor
+	for i := 0; i == 0 || c.(Truncator).Truncated(); i++ {
+		if i == 10 {
+			t.Fatalf("capped syncs never caught up; cursor %q, emitted %d of %d", cur, len(got), len(fake.files))
+		}
+		if cur, err = c.Sync(context.Background(), cur, collect); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for u := range fake.files {
+		if !got[u] {
+			t.Errorf("%s never emitted", u)
+		}
+	}
+	if cur != "2026-12-01T10:03:00Z" {
+		t.Errorf("final cursor = %q, want newest file time", cur)
 	}
 }

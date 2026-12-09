@@ -355,16 +355,16 @@ func (c *openVikingConnector) Sync(ctx context.Context, cur Cursor, emit func(Pa
 	if err != nil {
 		return cur, err
 	}
-	var newest, since time.Time
-	if t, err := time.Parse(time.RFC3339, string(cur)); err == nil {
-		newest = t
-		if !full {
-			since = t.Add(-openVikingCursorOverlap)
-		}
+	curPos := parseOpenVikingCursor(cur)
+	var since time.Time
+	if !full && !curPos.at.IsZero() {
+		since = curPos.at.Add(-openVikingCursorOverlap)
 	}
 	maxPages := openVikingMaxPages(c.cfg)
 	seen := map[string]bool{}
-	var pending []openVikingFile
+	// fresh files lie past the cursor; overlap files are re-reads (inside the
+	// clock-skew window, or with no modification time).
+	var fresh, overlap []openVikingFile
 	for _, root := range roots {
 		files, err := c.list(ctx, base, header, root)
 		if err != nil {
@@ -378,37 +378,86 @@ func (c *openVikingConnector) Sync(ctx context.Context, cur Cursor, emit func(Pa
 			if !since.IsZero() && !f.modTime.IsZero() && f.modTime.Before(since) {
 				continue
 			}
-			pending = append(pending, f)
+			if full || curPos.at.IsZero() || curPos.before(openVikingPos{at: f.modTime, uri: f.uri}) {
+				fresh = append(fresh, f)
+			} else {
+				overlap = append(overlap, f)
+			}
 		}
 	}
-	// Read oldest first, so a sync stopped by max_pages has read every file
-	// older than the cursor it returns: the next incremental sync then
-	// resumes at the files it did not reach instead of skipping them.
-	sort.SliceStable(pending, func(i, j int) bool { return pending[i].modTime.Before(pending[j].modTime) })
+	// Read fresh files oldest first (ties by URI), so a sync stopped by
+	// max_pages returns a cursor that passes only files it read: the next
+	// incremental sync resumes at the first file it did not reach. Overlap
+	// re-reads come last, so they can never use up the budget and stall the
+	// cursor.
+	sort.SliceStable(fresh, func(i, j int) bool {
+		return openVikingPos{at: fresh[i].modTime, uri: fresh[i].uri}.before(openVikingPos{at: fresh[j].modTime, uri: fresh[j].uri})
+	})
+	last := curPos
 	emitted := 0
-	for _, f := range pending {
+	for i, f := range append(fresh, overlap...) {
 		if emitted >= maxPages {
+			if i >= len(fresh) {
+				// Only best-effort re-reads are left: the pass is complete.
+				break
+			}
 			c.mu.Lock()
 			c.truncated = true
 			c.mu.Unlock()
-			return openVikingCursor(newest, cur), nil
+			return last.cursor(true, cur), nil
 		}
 		body, ok, err := c.read(ctx, base, header, f.uri)
 		if err != nil {
 			return cur, err
 		}
-		if !ok {
-			continue
+		if ok {
+			if err := emit(openVikingPage(f, body)); err != nil {
+				return cur, err
+			}
+			emitted++
 		}
-		if err := emit(openVikingPage(f, body)); err != nil {
-			return cur, err
-		}
-		emitted++
-		if f.modTime.After(newest) {
-			newest = f.modTime
+		if i < len(fresh) && !f.modTime.IsZero() && last.before(openVikingPos{at: f.modTime, uri: f.uri}) {
+			last = openVikingPos{at: f.modTime, uri: f.uri}
 		}
 	}
-	return openVikingCursor(newest, cur), nil
+	return last.cursor(false, cur), nil
+}
+
+// openVikingPos is a position in the (modification time, URI) order fresh
+// files are read in. The cursor stores one: the time alone after a complete
+// pass, time and URI after a sync stopped by max_pages, so files sharing the
+// last timestamp read are not re-read from the start or skipped.
+type openVikingPos struct {
+	at  time.Time
+	uri string
+}
+
+func (p openVikingPos) before(q openVikingPos) bool {
+	if !p.at.Equal(q.at) {
+		return p.at.Before(q.at)
+	}
+	// A time-only position covers every file at that time.
+	return p.uri != "" && p.uri < q.uri
+}
+
+func (p openVikingPos) cursor(withURI bool, cur Cursor) Cursor {
+	if p.at.IsZero() {
+		return cur
+	}
+	s := p.at.UTC().Format(time.RFC3339Nano)
+	if withURI && p.uri != "" {
+		s += " " + p.uri
+	}
+	return Cursor(s)
+}
+
+func parseOpenVikingCursor(cur Cursor) openVikingPos {
+	ts, uri, _ := strings.Cut(string(cur), " ")
+	t, err := time.Parse(time.RFC3339, ts)
+	if err != nil {
+		return openVikingPos{}
+	}
+	return openVikingPos{at: t, uri: uri}
 }
 
 func openVikingPage(f openVikingFile, body string) Page {
@@ -430,11 +479,4 @@ func openVikingPage(f openVikingFile, body string) Page {
 		Path:      dirs,
 		Attrs:     map[string]string{"viking_uri": f.uri, "viking_root": f.root},
 	}
-}
-
-func openVikingCursor(newest time.Time, cur Cursor) Cursor {
-	if newest.IsZero() {
-		return cur
-	}
-	return Cursor(newest.UTC().Format(time.RFC3339))
 }
