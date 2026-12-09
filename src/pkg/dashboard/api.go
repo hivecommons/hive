@@ -229,6 +229,11 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/config/governor/cadence-scope", s.handleGovernorCadenceScopeGet)
 	s.mux.HandleFunc("PUT /api/config/governor/cadence-scope", s.handleGovernorCadenceScope)
 	s.mux.HandleFunc("POST /api/config/governor/cadence-templates", s.handleGovernorCadenceTemplates)
+	// Deterministic auto-balancer and Drain mode (hivecommons/hive#22459).
+	s.mux.HandleFunc("GET /api/flow-balance", s.handleFlowBalanceGet)
+	s.mux.HandleFunc("POST /api/flow-balance/apply", s.handleFlowBalanceApply)
+	s.mux.HandleFunc("GET /api/producers/hold", s.handleProducerHoldGet)
+	s.mux.HandleFunc("POST /api/producers/hold", s.handleProducerHold)
 	s.mux.HandleFunc("GET /api/config/governor/threshold-scaling", s.handleGovernorThresholdScalingGet)
 	s.mux.HandleFunc("PUT /api/config/governor/threshold-scaling", s.handleGovernorThresholdScaling)
 	s.mux.HandleFunc("PUT /api/config/governor/coverage-target", s.handleGovernorCoverageTarget)

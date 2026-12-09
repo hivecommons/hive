@@ -672,9 +672,18 @@
           ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="dismissSystemAlert" data-arg0="' + esc(alertID) + '" data-stop="1" title="Dismiss this alert">Dismiss</button>'
           : '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="hideSystemAlertForSession" data-arg0="' + esc(alertID) + '" data-stop="1" title="Hide this alert for this browser session">Dismiss</button>';
         var guideTip = a.onboarding ? '<div class="onboarding-guide-tip">' + onboardingGuideTipHtml(a.guideStep || 'github-app') + '</div>' : '';
+        // #22459: the auto-balancer suggests cadence changes (Apply), and Drain
+        // mode shows one Resume button that restores the saved cadences.
+        var actionBtn = '';
+        if (alertID === 'flow-balance') {
+          actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="applyFlowBalanceSuggestion" data-stop="1" title="Apply the suggested cadence changes">Apply</button>';
+        } else if (alertID === 'producer-hold') {
+          actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="resumeProducerHold" data-stop="1" title="Restore saved cadences and resume producers">Resume</button>';
+        }
         return '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px;font-size:0.85rem">'
           + '<span style="font-size:1.3rem">⚠️</span>'
           + '<span style="color:' + textColor + ';flex:1">' + linkifyGitHubRefs(a.message, window._githubBaseUrl) + guideTip + (alertID === 'data-janitor-size-guard' ? '<span data-janitor-stuck></span>' : '') + '</span>'
+          + actionBtn
           + dismiss
           + '</div>';
       }).join('');
@@ -697,6 +706,49 @@
       sessionStorage.setItem('hive-system-alerts-dismissed', JSON.stringify(list));
       var last = window._lastStatus;
       renderSystemAlerts((last && last.systemAlerts) || []);
+    }
+
+    // #22459: apply the outstanding auto-balancer suggestion. The id is read
+    // fresh from GET /api/flow-balance so a suggestion that moved under us is
+    // refused as stale (409) rather than applied blind.
+    async function applyFlowBalanceSuggestion() {
+      try {
+        const cur = await (await fetch('/api/flow-balance')).json();
+        if (!cur || cur.none || !cur.id) { showToast('No current suggestion to apply', 'info'); return; }
+        const resp = await fetch('/api/flow-balance/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: cur.id })
+        });
+        if (resp.status === 409) {
+          showToast('The suggestion changed — refreshing the banner', 'info');
+          if (typeof refreshStatus === 'function') refreshStatus();
+          return;
+        }
+        if (!resp.ok) throw new Error(await resp.text());
+        const data = await resp.json();
+        const n = data.applied || 0;
+        showToast('Applied ' + n + ' cadence change' + (n === 1 ? '' : 's'), 'success');
+        if (typeof refreshStatus === 'function') refreshStatus();
+      } catch (err) {
+        showToast('Could not apply suggestion: ' + (err && err.message ? err.message : err), 'error');
+      }
+    }
+
+    // #22459: Drain mode's single Resume button.
+    async function resumeProducerHold() {
+      try {
+        const resp = await fetch('/api/producers/hold', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'release' })
+        });
+        if (!resp.ok) throw new Error(await resp.text());
+        showToast('Drain mode released — producers resumed', 'success');
+        if (typeof refreshStatus === 'function') refreshStatus();
+      } catch (err) {
+        showToast('Could not release Drain mode: ' + (err && err.message ? err.message : err), 'error');
+      }
     }
 
     async function dismissSystemAlert(id) {

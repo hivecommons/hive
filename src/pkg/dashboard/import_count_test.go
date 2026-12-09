@@ -110,8 +110,12 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// from once SetTaskWorkflows hands them over (hivecommons/hive#20645),
 	// plus pkg/apphealth, whose permission requirement table and App settings
 	// URL the App permission preflight banners share with the 412 remedy, so
-	// the two cannot drift (hivecommons/hive#22441).
-	const maxDashboardInternalImports = 84
+	// the two cannot drift (hivecommons/hive#22441), plus pkg/autobalance,
+	// whose queue-effect classes, Drain mode state and deterministic
+	// suggestion pass the /api/producers/hold and /api/flow-balance handlers
+	// answer from, so the producer policy cannot drift from the balancer
+	// (hivecommons/hive#22459).
+	const maxDashboardInternalImports = 85
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
