@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.113.0)
+
+### Added
+
+- Hub: when an App installation's recorded grant is below the desired-permissions manifest, the hub files one fleet-report issue per App slug, permission and manifest version (in `hivecommons/hive`, or `HIVE_HUB_PERMISSIONS_REPORT_REPO`), deduped across hives, repeat heartbeats and hub restarts, with later installations added to its seen-log comment; a new manifest version files anew. The GitHub App setup and webhooks docs now explain that `installation` events are App-level and reach only the hub, and that every hive still sees a revoked or newly required grant within 10 minutes without webhooks ([#22485](https://github.com/hivecommons/hive/issues/22485)).
+- Docs: an example DaemonSet, `src/deploy/k8s/node-prep/hive-sandbox-image-prepull.yaml`, pre-pulls the hive image and the backend images kubejob sandbox kicks use, with the kick's `imagePullSecrets`, so a cold node no longer spends the `start_grace_s` window pulling ([#22511](https://github.com/hivecommons/hive/issues/22511), part of [#22507](https://github.com/hivecommons/hive/issues/22507)).
+
+### Changed
+
+- docs: remove merge-conflict markers from the v6 API reference (#22506)
+
 ## 2026-12-09 (v6.112.0)
 
 ### Added
