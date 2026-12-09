@@ -1069,6 +1069,15 @@ func IsBenignMessage(msg string) bool {
 		"provider spending limit: withholding all but the probe kick":
 		return true
 	}
+	// The open-PR backpressure gate (gateKickMessagesForOpenPRBackpressure,
+	// hivecommons/hive#21371) withholding filing agents' kicks while open
+	// hive PRs are at governor.max_open_hive_prs is the gate working as
+	// designed: the notice repeats every eval cycle until merges bring the
+	// count under the limit, so it crossed the repeat threshold on its own
+	// (hivecommons/hive#22724). Match only the complete notice.
+	if strings.TrimSpace(m) == "open hive pr backpressure: withholding agent kicks" {
+		return true
+	}
 	// The governor's resume-kick gate refusing a crash-restarted agent
 	// (mergeResumeKicks, cmd/hive) is the cadence/budget policy working as
 	// designed (#2573, #2627): the held agent is surfaced as a dashboard alert

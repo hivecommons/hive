@@ -315,6 +315,15 @@ hold, so a long hold crossed the repeat threshold on its own
 (hivecommons/hive#18239). The WARNs and their `withheld` / `probe` fields stay
 in local logs; failures to gate, probe or deliver kicks remain reportable.
 
+It skips the exact WARN `open hive PR backpressure: withholding agent kicks`
+(`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go`) too: while the open
+hive-authored PR count is at `governor.max_open_hive_prs`, the open-PR gate
+withholds the filing agents' cadence kicks (hivecommons/hive#21371). The
+notice repeats every eval cycle until merges bring the count under the limit,
+so a long hold crossed the repeat threshold on its own
+(hivecommons/hive#22724). The WARN and its `open_prs` / `limit` / `withheld`
+fields stay in local logs.
+
 The re-engagement sweep logs `re-engagement kick undeliverable; budget not
 charged` at INFO rather than WARN when the cause is `shared session pool is
 busy` (`deliverReEngagement`, `src/cmd/hive/main_sweeps.go`): a saturated shared CLI

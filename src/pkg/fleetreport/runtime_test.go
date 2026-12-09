@@ -1173,6 +1173,28 @@ func TestIsBenignMessageProxyRequestBlocked(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#22724: the open-PR backpressure gate warns every eval cycle
+// while open hive PRs sit at governor.max_open_hive_prs; that is the gate
+// working, not a defect. Longer messages around it stay reportable.
+func TestIsBenignMessageOpenPRBackpressure(t *testing.T) {
+	for _, msg := range []string{
+		"open hive PR backpressure: withholding agent kicks",
+		"  Open Hive PR Backpressure: withholding agent kicks  ",
+	} {
+		if !IsBenignMessage(msg) {
+			t.Errorf("backpressure notice %q not benign", msg)
+		}
+	}
+	for _, msg := range []string{
+		"open hive PR backpressure: withholding agent kicks: count failed",
+		"open hive PR backpressure failed",
+	} {
+		if IsBenignMessage(msg) {
+			t.Errorf("failure %q wrongly benign", msg)
+		}
+	}
+}
+
 // hivecommons/hive#18239: withholding kicks for an exhausted provider quota or
 // a clipped spending limit is expected backpressure, logged every cycle while
 // the hold lasts; anything that merely mentions the hold stays reportable.
