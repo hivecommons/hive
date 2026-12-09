@@ -1,1 +1,0 @@
-- A scanner finding is no longer folded into an issue that is already covered by a PR or claimed, and a finding that says the build or an update path is broken is always filed on its own, so it stays claimable.

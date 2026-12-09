@@ -56,6 +56,7 @@ func TestDecideVerifyCloseGuards(t *testing.T) {
 		{"no cited PR", func(f *verifyCloseFacts) { f.PRs = nil }, verifyClosePark},
 		{"too many PRs", func(f *verifyCloseFacts) { f.TooManyPRs = true }, verifyClosePark},
 		{"reporter confirms", func(f *verifyCloseFacts) { f.ReporterGate = "human-filed bug" }, verifyClosePark},
+		{"fix awaits a release or a reporter retest", func(f *verifyCloseFacts) { f.AwaitsReporter = "has not been released" }, verifyClosePark},
 	}
 	for _, tc := range cases {
 		f := ok
@@ -202,6 +203,70 @@ func TestVerifiedClose_GuardUnmetParksForAPerson(t *testing.T) {
 		if !slices.Contains(added, VerifyCloseLabel) {
 			t.Errorf("%s: labels added = %v, want %s (the verify-close lane)", name, added, VerifyCloseLabel)
 		}
+	}
+}
+
+func TestVerifyCloseAwaitsReporter(t *testing.T) {
+	for _, body := range []string{
+		"Nothing more can be changed in the printer app; the rest depends on a Control Center release and a retest with the real printer.",
+		"The fix is finished on the Control Center side, but it has not been released yet.",
+		"The reporter should retest the M1212nf under \"Add Printer\" once the new images are out.",
+		"Done here; the change is unreleased.",
+		"This needs a retest on real hardware.",
+	} {
+		if verifyCloseAwaitsReporter(body) == "" {
+			t.Errorf("%q: a fix still waiting on a release or a retest must be detected", body)
+		}
+	}
+	for _, body := range []string{
+		"Scanner verification: #21 implements it.\n" + VerificationMarker(VerificationVerdictComplete, 21),
+		"Every acceptance criterion is met by #21; the tests cover the new route.",
+		"The release shipped and the reporter confirmed the printer works.",
+	} {
+		if got := verifyCloseAwaitsReporter(body); got != "" {
+			t.Errorf("%q: matched %q, want nothing", body, got)
+		}
+	}
+}
+
+// A user-filed kind/bug issue whose verdict is "nothing left in this repo;
+// the reporter should retest after the release" must not be closed by the
+// parent auto-close / verify-close sweep (hivecommons/hive#22568).
+func TestVerifiedClose_UserBugAwaitingReleaseAndRetestIsNotClosed(t *testing.T) {
+	note := timelineEvent("commented", "hive[bot]", "Bot",
+		"Nothing more can be changed in the printer app. #21 is merged; the rest depends on a Control Center release "+
+			"and a retest with the real printer. The reporter should retest once the new release is out.\n"+
+			VerificationMarker(VerificationVerdictComplete, 21), "2026-12-06T01:25:00Z")
+	_, second, comments, added, _ := runVerifyCloseSweeps(t, verifyCloseCase{
+		labels:       []string{PartiallyAddressedLabel, "kind/bug", "triage/accepted"},
+		body:         "My HP LaserJet M1212nf is not detected under Add Printer.",
+		timeline:     []map[string]any{note},
+		pullRequests: map[int]string{21: "2026-12-05T20:00:00Z"},
+		closedPRs:    []int{21},
+	})
+	if second {
+		t.Fatal("a verdict that says the fix awaits a release and a reporter retest must not close the issue")
+	}
+	for _, c := range comments {
+		if strings.Contains(c, verifyCloseEvidenceMarker) {
+			t.Fatalf("no close evidence comment may be posted: %q", c)
+		}
+	}
+	if !slices.Contains(added, VerifyCloseLabel) {
+		t.Fatalf("labels added = %v, want %s so a person confirms the close", added, VerifyCloseLabel)
+	}
+
+	// A later verdict that no longer waits on anything closes as before.
+	later := timelineEvent("commented", "hive[bot]", "Bot",
+		"The release shipped and the reporter confirmed the printer works.\n"+VerificationMarker(VerificationVerdictComplete, 21), "2026-12-08T01:25:00Z")
+	_, second, _, _, _ = runVerifyCloseSweeps(t, verifyCloseCase{
+		labels:       []string{PartiallyAddressedLabel},
+		timeline:     []map[string]any{note, later},
+		pullRequests: map[int]string{21: "2026-12-05T20:00:00Z"},
+		closedPRs:    []int{21},
+	})
+	if !second {
+		t.Fatal("a later verdict that no longer waits on a release or retest must close as before")
 	}
 }
 

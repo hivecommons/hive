@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.119.6)
+
+### Fixed
+
+- The verified-close sweep no longer closes an issue as complete when the scanner's verdict says the fix still waits on an unreleased change or a reporter retest; it parks the issue in the verify-close lane so a person confirms the close.
+
+## 2026-12-09 (v6.119.5)
+
+### Fixed
+
+- A scanner finding is no longer folded into an issue that is already covered by a PR or claimed, and a finding that says the build or an update path is broken is always filed on its own, so it stays claimable.
+
 ## 2026-12-09 (v6.119.4)
 
 ### Fixed
