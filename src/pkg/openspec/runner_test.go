@@ -11,8 +11,6 @@ import (
 	"github.com/hivecommons/hive/pkg/planengine"
 )
 
-const testRunKey = "acme-repo-42"
-
 // fixture returns a testdata/status-2.3.0 file's bytes. Every fixture is the
 // pinned release's own output; see that directory's README.md for how each
 // was captured.

@@ -74,10 +74,6 @@ const (
 	tasksArtifact = "tasks.md"
 )
 
-// featureDirectoryField is the one member of .specify/feature.json
-// (scripts/python/common.py read_feature_json_feature_directory).
-const featureDirectoryField = "feature_directory"
-
 // Task execution value Hive's task list uses for every Spec Kit task: the
 // SDD workflow hands every checkbox task to the coding agent.
 const executionAgentSuitable = "agent_suitable"
@@ -149,8 +145,10 @@ func activeFeatureDir(dir string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	// The file holds exactly one documented member; anything else fails the
-	// decode and leaves no active feature.
+	// The file holds exactly one documented member
+	// (feature_directory, scripts/python/common.py
+	// read_feature_json_feature_directory); anything else fails the decode
+	// and leaves no active feature.
 	var state struct {
 		FeatureDirectory string `json:"feature_directory"`
 	}
