@@ -135,12 +135,14 @@ func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
 		b.WriteString("\nWork on the EXISTING PR branch: check it out, fix the cause, and push a new head to the same branch with the same DCO sign-off. ")
 		b.WriteString("Do not open a new PR. When the new head is green the PR returns to the normal review → merge path automatically.\n")
 	}
-	// hivecommons/hive#22622: a cancelled or cut-off run is infrastructure,
-	// not a broken change. The empty "retrigger CI" commit this task used
-	// to invite discards the run's cache and starts every workflow from
-	// scratch; the hub re-runs the failed jobs itself through the Actions
-	// API whenever the whole failing set is runner noise.
-	b.WriteString("If every failing check was cancelled or cut off by a runner shutdown (infrastructure, not this change), do NOT push an empty or \"retrigger CI\" commit: a push re-arms review fences, discards the run's cache and starts every workflow from scratch, and the hive re-runs the failed jobs itself. Verify the failure is real before changing code.\n")
+	// hivecommons/hive#22622 and #22615: a cancelled or cut-off run is
+	// infrastructure, not a broken change. The empty "retrigger CI" commit
+	// this task used to invite discards the run's cache and starts every
+	// workflow from scratch; the hub re-runs a wholly-runner-noise failing
+	// set itself through the Actions API, and the stack rules in the
+	// constant keep the agent from restarting a stack PR's CI or a
+	// saturated runner queue.
+	b.WriteString(fixPRCIRetriggerRules)
 	switch mode {
 	case fixqueue.ModeSpawn:
 		b.WriteString("\nThis task runs in a parallel fix session; your primary session keeps its current task.\n")
@@ -149,6 +151,18 @@ func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
 	}
 	return b.String()
 }
+
+// fixPRCIRetriggerRules closes every fix-pr instruction
+// (hivecommons/hive#22615): relays once answered a runner shutdown with an
+// empty "ci: re-run" commit, which queued a full new run on PRs that gated
+// nothing and starved the stack PR that did.
+const fixPRCIRetriggerRules = "\nCI infrastructure failures (runner shutdown or lost, cancelled run, timeout before any step ran) are not yours to fix with a commit. " +
+	"NEVER push an empty, no-op or amend-only commit to restart CI. If every failing check was cancelled or cut off by a runner shutdown (infrastructure, not this change), do NOT push an empty or \"retrigger CI\" commit: the hive re-runs the failed jobs itself; verify the failure is real before changing code. " +
+	"For a failure that is yours, re-run only the failed jobs of that run through the API (`gh run rerun <run-id> --failed`, i.e. POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs), and only when: " +
+	"(1) no other open PR carries this PR's head (a stack PR) — if one does, stop: the stack PR's CI is the one that matters; " +
+	"(2) the repository's runner queue is not saturated — check `gh api 'repos/{owner}/{repo}/actions/runs?status=queued&per_page=1' --jq .total_count` and, if it is 20 or more, do not re-run: report the PR as waiting on runners and stop. " +
+	"If you cannot re-run (no permission), leave one PR comment naming the run and stop.\n" +
+	"If the PR is a layer of a GitHub native stack, never rebase, force-push or update-branch that one layer: GitHub re-stacks after a lower layer merges, or use `gh stack rebase` / `gh stack push` for the whole stack. A failure that also fails on a lower layer belongs to that lower layer.\n"
 
 // fixPRRerouteInstruction is the work paragraph of a rerouted fix: the PR
 // is another contributor's, whose fork branch this relay most likely cannot
@@ -518,6 +532,15 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 			return dropped, true
 		}
 		if state != fixPRStateGone {
+			if stack, carried := h.fixCarriedIn(it.Repo, it.Number, it.HeadSHA); carried {
+				// Queued before a stack PR picked it up: the stack's CI is
+				// the one to fix, so no fix-pr for the constituent.
+				sched.RemoveFor(user, it.Repo, it.Number, fixRemoveCarried)
+				h.forgetFixOwner(user, it.Key())
+				h.logger.Info("[contribute-ws] fix queue: dropped a PR carried by an open stack PR", "username", user, "pr", it.Key(), "stack", stack, "head", shortSHA(it.HeadSHA))
+				dropped = true
+				continue
+			}
 			if stale := h.fixReasonStale(context.Background(), it); stale != "" {
 				sched.RemoveFor(user, it.Repo, it.Number, fixRemoveReasonCleared)
 				h.forgetFixOwner(user, it.Key())
@@ -532,6 +555,21 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		dropped = true
 	}
 	return dropped, false
+}
+
+// fixCarriedIn reports whether repo#number, at head, is carried by an open
+// stack PR as of the governor's last enumeration (hivecommons/hive#22615).
+// No client means "not carried": the fix dispatches as before.
+func (h *ContributeWSHub) fixCarriedIn(repo string, number int, head string) (int, bool) {
+	repo = h.canonicalRepoKey(repo)
+	if h.fixCarriedHook != nil {
+		return h.fixCarriedHook(repo, number, head)
+	}
+	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+		return 0, false
+	}
+	cp, ok := h.server.deps.GHClient.CarriedIn(repo, number, head)
+	return cp.Stack, ok
 }
 
 // fixPRStateOf answers whether repo#number is still open, from the state

@@ -2615,6 +2615,7 @@ func installReviewBots(client *github.Client, cfg *config.Config, logger *slog.L
 	}
 	client.SetReviewBots(rb)
 	client.SetFixHumanPRs(cfg.Review.FixHumanPRsEnabled())
+	installStackedPRs(client, cfg)
 	if logger != nil && rb.Enabled() {
 		logger.Info("review-thread reconciler enabled",
 			"review_bots", rb.Logins,
@@ -2622,6 +2623,20 @@ func installReviewBots(client *github.Client, cfg *config.Config, logger *slog.L
 			"resolve_after_fix", rb.ResolveAfterFixEnabled(),
 			"fix_human_prs", cfg.Review.FixHumanPRsEnabled())
 	}
+}
+
+// installStackedPRs installs governor.stacked_prs and
+// governor.ci.rerun_queue_limit (hivecommons/hive#22615) on a (possibly
+// rebuilt) client. It reads the live config on every call, so a config
+// reload applies without a restart.
+func installStackedPRs(client *github.Client, cfg *config.Config) {
+	if client == nil || cfg == nil {
+		return
+	}
+	client.SetStackedPRsPolicy(func(repo string) config.StackedPRsPolicy {
+		return cfg.Governor.StackedPRsPolicyFor(repo)
+	})
+	client.SetRerunQueueLimit(func() int { return cfg.Governor.CI.RerunQueueLimitEffective() })
 }
 
 // reviewThreadsRefreshInterval throttles the review-thread monitor: the eval

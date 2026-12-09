@@ -292,3 +292,21 @@ func TestStackCarriedInNilSafe(t *testing.T) {
 		t.Fatal("a client with no recognition recorded must carry nothing")
 	}
 }
+
+// stackTestPR is one open PR for the extension's tests: same-repo head,
+// configurable author, association and body.
+func stackTestPR(number int, login, association, body string, draft, fork bool) *gh.PullRequest {
+	headRepo := "acme/app"
+	if fork {
+		headRepo = login + "/app"
+	}
+	return &gh.PullRequest{
+		Number:            gh.Ptr(number),
+		Body:              gh.Ptr(body),
+		Draft:             gh.Ptr(draft),
+		AuthorAssociation: gh.Ptr(association),
+		User:              &gh.User{Login: gh.Ptr(login), Type: gh.Ptr("User")},
+		Head:              &gh.PullRequestBranch{Ref: gh.Ptr("stack"), Repo: &gh.Repository{FullName: gh.Ptr(headRepo)}},
+		Base:              &gh.PullRequestBranch{Ref: gh.Ptr("main"), Repo: &gh.Repository{FullName: gh.Ptr("acme/app")}},
+	}
+}

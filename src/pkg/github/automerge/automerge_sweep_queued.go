@@ -41,6 +41,9 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 	if pr.GetDraft() {
 		return reject("draft")
 	}
+	if reason := c.stackedSkipReason(owner, repo, pr); reason != "" {
+		return reject(reason)
+	}
 	labels := hgithub.ExtractPRLabels(pr.Labels)
 	if !hasLabel(labels, label) {
 		return AutoMergeSweepEvent{}, "label-removed", nil

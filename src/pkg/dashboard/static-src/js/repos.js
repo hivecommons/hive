@@ -671,7 +671,8 @@
           hold: 'Open PRs carrying a hold label; agents will not act until the hold is removed',
           draft: 'Draft PRs; visible but outside the automated merge lane',
           filtered: 'Open PRs skipped by repository or governor policy',
-          other: 'Open PRs that did not land in an actionable, held, draft or filtered bucket'
+          carried: 'Open PRs carried by an open stack PR, or native-stack layers waiting on a lower red layer; the stack PR takes their fixes and merge',
+          other: 'Open PRs that did not land in an actionable, held, draft, filtered or carried bucket'
         }
       };
       return ((tips[kind] || {})[key]) || '';
@@ -696,6 +697,7 @@
             ['hold', 'hold'],
             ['draft', 'draft'],
             ['filtered', 'filtered'],
+            ['carried', 'carried'],
             ['other', 'other']
           ];
       const parts = categories

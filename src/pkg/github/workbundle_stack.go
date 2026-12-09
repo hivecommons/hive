@@ -3,7 +3,9 @@ package github
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -92,7 +94,7 @@ func (i StackConsolidationIndex) CarriedBy(number int) (StackConsolidation, bool
 func (i StackConsolidationIndex) Len() int { return len(i.carried) }
 
 // extendStackCarriedIndex adds the carries no body line declares to the
-// index carriedIndexFromPRs built: SHA containment and the DependsOn
+// index the stacked-PR detection built (detectStackedPRs): SHA containment and the DependsOn
 // reverse direction, both under the stackMayCarry trust rule, with the
 // body lines' declarations always winning. It remembers the combined index
 // for StackCarriedIn and returns it for the enumeration's bucketing, so
@@ -475,4 +477,54 @@ func (c *Client) stackCarriedRecognitionEnabled() bool {
 		return c.stackCarriedEnabledFn()
 	}
 	return true
+}
+
+// sameRepoName reports whether repo names a and b name one repository:
+// equal (case-insensitively), or a is owner/b and b is the bare name.
+func sameRepoName(a, b string) bool {
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	if !strings.Contains(b, "/") {
+		if i := strings.LastIndex(a, "/"); i >= 0 {
+			return strings.EqualFold(a[i+1:], b)
+		}
+	}
+	return false
+}
+
+// stackBody is the slice of an open PR that carried-PR detection reads.
+type stackBody struct {
+	Number int
+	Body   string
+	// Author is the PR author's login, compared case-insensitively.
+	Author string
+	// Trusted reports whether the PR may declare a stack over other
+	// authors' PRs (Client.stackPRTrusted).
+	Trusted bool
+}
+
+// stackMayCarry reports whether stack may carry constituent: a trusted
+// stack carries any open PR, any stack carries its own author's PRs.
+func stackMayCarry(stack, constituent stackBody) bool {
+	if stack.Trusted {
+		return true
+	}
+	return stack.Author != "" && strings.EqualFold(stack.Author, constituent.Author)
+}
+
+// carriedStackRe reads the stack number back out of a carried row's reason.
+var carriedStackRe = regexp.MustCompile(`Carried in #(\d+)`)
+
+// carriedStackOf returns the stack PR a work row says carries it.
+func carriedStackOf(row *RepoWorkPR) (int, bool) {
+	if row == nil || row.Bucket != workBucketPRCarried {
+		return 0, false
+	}
+	m := carriedStackRe.FindStringSubmatch(row.Reason)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	return n, err == nil && n > 0
 }

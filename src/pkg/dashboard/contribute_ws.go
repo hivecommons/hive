@@ -1553,6 +1553,8 @@ type ContributeWSHub struct {
 	// fixPRReadHook replaces fixReasonStale's GitHub read of a queued PR;
 	// a test hook.
 	fixPRReadHook func(ctx context.Context, repo string, number int) (*gh.PullRequest, error)
+	// fixCarriedHook replaces fixCarriedIn's stacked-PR lookup; a test hook.
+	fixCarriedHook func(repo string, number int, head string) (int, bool)
 	// stageStore is the stage-label memory the fleet view reads "PRs returned
 	// to this contributor" from (hivecommons/hive#12502). Nil means the
 	// process-wide stagelabels.Shared(); tests inject an in-memory store.
