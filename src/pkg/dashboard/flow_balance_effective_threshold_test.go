@@ -30,3 +30,28 @@ func TestFlowBalanceInputUsesEffectiveThresholds(t *testing.T) {
 			in.SurgeThreshold, in.BusyThreshold, in.QuietThreshold)
 	}
 }
+
+// Under cadence_scope per-repo the governor ladders each repo on its own, so
+// the balancer must use the unscaled per-repo thresholds.
+func TestFlowBalanceInputPerRepoScopeUsesUnscaledThresholds(t *testing.T) {
+	cfg := &config.Config{}
+	for i := 0; i < 21; i++ {
+		cfg.Project.Repos = append(cfg.Project.Repos, fmt.Sprintf("org/repo%d", i))
+	}
+	cfg.Governor.Modes = map[string]config.ModeConfig{
+		"surge": {Threshold: 10},
+		"busy":  {Threshold: 5},
+		"quiet": {Threshold: 2},
+	}
+	cfg.Governor.ThresholdsSource = config.ThresholdSourcePack
+	cfg.Governor.CadenceScope = config.CadenceScopePerRepo
+
+	s := &Server{deps: &Dependencies{Config: cfg}}
+	status := &StatusPayload{}
+	in := s.flowBalanceInput(status)
+
+	if in.SurgeThreshold != 10 || in.BusyThreshold != 5 || in.QuietThreshold != 2 {
+		t.Fatalf("thresholds = surge %d busy %d quiet %d, want 10/5/2",
+			in.SurgeThreshold, in.BusyThreshold, in.QuietThreshold)
+	}
+}
