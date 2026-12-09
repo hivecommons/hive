@@ -52,7 +52,7 @@ var agentCadenceModes = []string{"surge", "busy", "quiet", "idle"}
 type agentCadenceRequest struct {
 	continuous bool
 	seconds    int64
-	label   string
+	label      string
 }
 
 // agentCadenceSecondsLabel spells seconds the way the cadence endpoint stores
