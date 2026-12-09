@@ -195,31 +195,123 @@ func (h *ContributeWSHub) claimIssueForContributor(c *ContributorConnection, rep
 // renewClaimForLease extends the contributor claim alongside a lease renewal.
 // Same holder → OutcomeRenewed; if someone else has since claimed the item the
 // ledger keeps their claim (the relay will be preempted or refused on its own).
+//
+// hivecommons/hive#22701: the renewal's admission check reads the issue from
+// GitHub, and a rate limit or outage longer than the contributor TTL used to
+// let the claim of a live task lapse. A failed check now extends the claim
+// without it (the holder was admitted already; the next renewal that reaches
+// GitHub runs the full check, so a person's claim still preempts), and a live
+// lease whose claim is missing is re-recorded through the normal claim path.
 func (h *ContributeWSHub) renewClaimForLease(identity, repo string, number int) {
 	l := h.claimsLedger()
 	if l == nil || identity == "" || number <= 0 {
 		return
 	}
 	c, ok := l.LookupKey(claims.Key(repo, number))
-	if !ok || c.HolderID != identity {
+	if !ok {
+		h.rerecordClaimForLease(identity, repo, number)
+		return
+	}
+	if c.HolderID != identity {
 		return
 	}
 	res, err := l.Claim(claims.Request{Repo: c.Repo, Issue: c.Issue, Holder: c.Holder, HolderID: c.HolderID,
 		Kind: c.Kind, Session: c.Session, Tier: c.Tier, Verified: c.Verified})
 	if err != nil {
+		if extended, ok := l.ExtendHeld(c.Key(), c.HolderID); ok {
+			h.logger.Warn("[claims] contributor claim extended without admission check", "issue", c.Key(), "holder", c.Holder,
+				"expires_at", extended.ExpiresAt, "error", err)
+			return
+		}
 		h.logger.Warn("[claims] contributor claim not renewed", "issue", c.Key(), "holder", c.Holder, "error", err)
 		return
 	}
-	// The renewal's admission check found a person's claim (hivecommons/hive#18899):
-	// release the contributor now rather than wait for the release tick. Off
-	// this goroutine: renewal runs inside the progress handler and the yank
-	// takes the connection locks.
-	if res.Outcome == claims.OutcomeRefused {
-		if _, human := claims.ParseHumanClaimReason(res.Reason); human {
-			reason, holderID, key := res.Reason, c.HolderID, c.Key()
-			go l.ReleaseByHolderID(holderID, reason, key)
+	h.preemptForHumanClaimRefusal(res, c)
+}
+
+// preemptForHumanClaimRefusal releases the contributor when a renewal's
+// admission check found a person's claim (hivecommons/hive#18899) rather than
+// wait for the release tick. Off this goroutine: renewal runs inside the
+// progress handler and the yank takes the connection locks.
+func (h *ContributeWSHub) preemptForHumanClaimRefusal(res claims.Result, c claims.Claim) {
+	if res.Outcome != claims.OutcomeRefused {
+		return
+	}
+	if _, human := claims.ParseHumanClaimReason(res.Reason); !human {
+		return
+	}
+	l := h.claimsLedger()
+	reason, holderID, key := res.Reason, c.HolderID, c.Key()
+	if _, held := l.LookupKey(key); held {
+		go l.ReleaseByHolderID(holderID, reason, key)
+		return
+	}
+	// No claim left to release (it lapsed while GitHub was unreachable,
+	// hivecommons/hive#22701): run the release hook's preemption directly so
+	// the person's claim still stops the relay and is recorded.
+	if h.server != nil {
+		go h.server.contributorReleasedForHumanClaim(c, reason)
+	}
+}
+
+// rerecordClaimForLease re-records the contributor claim of a live lease that
+// has none (hivecommons/hive#22701): it lapsed, for example, while GitHub was
+// rate-limited, and nothing else would put it back while the task runs. Only a
+// connected relay whose current task is the leased issue is re-claimed; other
+// lease holders (the spektacular hub executor) never had a contributor claim.
+func (h *ContributeWSHub) rerecordClaimForLease(identity, repo string, number int) {
+	conn := h.liveConnectionForTask(identity, repo, number)
+	if conn == nil {
+		return
+	}
+	key := claims.Key(repo, number)
+	h.logger.Warn("[claims] contributor claim missing for live lease; re-recording", "issue", key, "holder_id", identity)
+	res, err := h.claimIssueForContributor(conn, repo, number)
+	if err != nil {
+		// claimIssueForContributor logged the failure naming the issue; the
+		// next renewal retries.
+		return
+	}
+	holder := ""
+	if conn.profile != nil {
+		holder = conn.profile.GitHubUsername
+		if holder == "" {
+			holder = conn.profile.ContributorID
 		}
 	}
+	h.preemptForHumanClaimRefusal(res, claims.Claim{Repo: repo, Issue: number, Holder: holder, HolderID: identity, Kind: claims.KindContributor})
+}
+
+// liveConnectionForTask returns the registered relay connection with the
+// given identity whose current task is repo#number, or nil.
+func (h *ContributeWSHub) liveConnectionForTask(identity, repo string, number int) *ContributorConnection {
+	if h == nil || identity == "" {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.connections {
+		if identityOf(c) != identity {
+			continue
+		}
+		c.mu.Lock()
+		match := c.currentTask != nil && c.currentTask.Number == number && sameRepoSpelling(c.currentTask.Repo, repo)
+		c.mu.Unlock()
+		if match {
+			return c
+		}
+	}
+	return nil
+}
+
+// expiredClaimNames renders released claims as "owner/repo#N (holder, kind)"
+// for the release tick's log line (hivecommons/hive#22701).
+func expiredClaimNames(dropped []claims.Claim) []string {
+	out := make([]string, 0, len(dropped))
+	for _, c := range dropped {
+		out = append(out, fmt.Sprintf("%s (%s, %s)", c.Key(), c.Holder, c.Kind))
+	}
+	return out
 }
 
 // releaseClaimForLease drops the contributor claim that travelled with a lease

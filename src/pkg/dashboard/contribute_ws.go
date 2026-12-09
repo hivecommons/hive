@@ -6593,8 +6593,9 @@ func (h *ContributeWSHub) cleanupLoop() {
 
 			// #8380: lapse worker claims on the same cadence so their GitHub
 			// labels come off and the issue returns to the offer pool.
-			if n := h.claimsLedger().Expire(); n > 0 {
-				h.logger.Info("[claims] expired claims released", "count", n)
+			// #22701: name what lapsed so an operator can tell which claim it was.
+			if dropped := h.claimsLedger().ExpireClaims(); len(dropped) > 0 {
+				h.logger.Info("[claims] expired claims released", "count", len(dropped), "claims", expiredClaimNames(dropped))
 			}
 			// #17300: a claim kept for its holder's covering PR lasts until
 			// that PR merges or closes.

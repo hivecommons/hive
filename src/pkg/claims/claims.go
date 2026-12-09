@@ -589,6 +589,32 @@ func (l *Ledger) Claim(req Request) (Result, error) {
 	return res, saveErr
 }
 
+// ExtendHeld extends the TTL of the live claim on key when holderID still
+// holds it, without running the admission check (hivecommons/hive#22701). A
+// lease renewal uses it when the admission check could not reach the forge:
+// the holder already passed admission, so a rate limit or outage must not let
+// its claim lapse while the work continues. The next renewal that reaches the
+// forge runs the full check again, so a person's claim still preempts
+// (hivecommons/hive#18899). Returns false when there is no live claim on key
+// or another holder has it. Hooks do not fire: nothing about the claim
+// changed but its expiry.
+func (l *Ledger) ExtendHeld(key, holderID string) (Claim, bool) {
+	if l == nil || key == "" || holderID == "" {
+		return Claim{}, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	c, ok := l.claims[key]
+	if !ok || c.Expired(now) || c.HolderID != holderID {
+		return Claim{}, false
+	}
+	c.ExpiresAt = now.Add(l.policy.ttlFor(c.Kind, 0))
+	l.claims[key] = c
+	_ = l.saveLocked()
+	return c, true
+}
+
 func sameHolder(c Claim, req Request) bool {
 	if c.Kind != req.Kind || c.Holder != req.Holder {
 		return false
@@ -969,8 +995,14 @@ func (l *Ledger) List() []Claim {
 // were dropped. Callers run it on the same cadence as the PR-claim scan so no
 // new poller is needed.
 func (l *Ledger) Expire() int {
+	return len(l.ExpireClaims())
+}
+
+// ExpireClaims is Expire returning the dropped claims, so the caller can
+// name what lapsed (hivecommons/hive#22701).
+func (l *Ledger) ExpireClaims() []Claim {
 	if l == nil {
-		return 0
+		return nil
 	}
 	l.mu.Lock()
 	dropped := l.expireLocked(l.now())
@@ -984,7 +1016,7 @@ func (l *Ledger) Expire() int {
 			hooks.OnReleased(c, ReasonExpired)
 		}
 	}
-	return len(dropped)
+	return dropped
 }
 
 // fireExpired reports lazily-expired claims through OnReleased so the label

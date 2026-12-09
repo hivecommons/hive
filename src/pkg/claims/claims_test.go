@@ -726,3 +726,56 @@ func TestHumanClaimAssignedReasonParsesToAssignee(t *testing.T) {
 		t.Errorf("assignment for someone else = %q, want %q", got, want)
 	}
 }
+
+// ExtendHeld renews the holder's claim without the admission check, so a
+// forge outage during a lease renewal does not let the claim lapse
+// (hivecommons/hive#22701); another holder's claim is left alone.
+func TestExtendHeldSkipsAdmissionCheck(t *testing.T) {
+	l, now := newTestLedger(t, Hooks{})
+	if _, err := l.Claim(Request{Repo: "o/r", Issue: 7, Holder: "bot", HolderID: "c-bot#a", Kind: KindContributor, Session: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	l.SetAdmissionCheck(func(Request) (string, error) {
+		calls++
+		return "", os.ErrDeadlineExceeded
+	})
+	for i := 0; i < 6; i++ {
+		*now = now.Add(10 * time.Minute)
+		c, ok := l.ExtendHeld(Key("o/r", 7), "c-bot#a")
+		if !ok || c.ExpiresAt != now.Add(DefaultContributorTTL) {
+			t.Fatalf("step %d: ExtendHeld = %+v, %v", i, c, ok)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("ExtendHeld ran the admission check %d times", calls)
+	}
+	if _, ok := l.ExtendHeld(Key("o/r", 7), "someone-else"); ok {
+		t.Fatal("ExtendHeld extended another holder's claim")
+	}
+	*now = now.Add(DefaultContributorTTL)
+	if _, ok := l.ExtendHeld(Key("o/r", 7), "c-bot#a"); ok {
+		t.Fatal("ExtendHeld revived a lapsed claim")
+	}
+}
+
+// ExpireClaims returns the claims it dropped so the release tick can name
+// them (hivecommons/hive#22701).
+func TestExpireClaimsNamesDropped(t *testing.T) {
+	var released []string
+	l, now := newTestLedger(t, Hooks{OnReleased: func(c Claim, reason string) { released = append(released, c.Key()+" "+reason) }})
+	if _, err := l.Claim(Request{Repo: "o/r", Issue: 367, Holder: "bot", HolderID: "c-bot", Kind: KindContributor}); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(DefaultContributorTTL)
+	dropped := l.ExpireClaims()
+	if len(dropped) != 1 || dropped[0].Key() != "o/r#367" || dropped[0].Holder != "bot" {
+		t.Fatalf("ExpireClaims = %+v", dropped)
+	}
+	if len(released) != 1 || released[0] != "o/r#367 "+ReasonExpired {
+		t.Fatalf("OnReleased = %v", released)
+	}
+	if n := l.Expire(); n != 0 {
+		t.Fatalf("Expire after ExpireClaims = %d, want 0", n)
+	}
+}
