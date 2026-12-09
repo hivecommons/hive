@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -64,4 +65,30 @@ func (h *ContributeWSHub) fixPRRead(ctx context.Context, repo string, number int
 	defer cancel()
 	pr, _, err := client.PullRequests.Get(ctx, owner, name, number)
 	return pr, err
+}
+
+// fixPRBaseRef is the branch repo#number targets, for the fix-pr prompt's
+// queue-gated note (hivecommons/hive#22647): from the forge-state cache when
+// it holds the PR, else with one PR read. "" when it cannot be read, which
+// the prompt treats as not queue-gated.
+func (h *ContributeWSHub) fixPRBaseRef(ctx context.Context, repo string, number int) string {
+	repo = h.canonicalRepoKey(repo)
+	if h.fixPRReadHook == nil && h.server != nil && h.server.deps != nil && h.server.deps.GHClient != nil {
+		if view := h.server.deps.GHClient.ForgeStateView(); view != nil {
+			if snap, ok := view.Snapshot(repo); ok {
+				if item, ok := snap.PRs[number]; ok && strings.TrimSpace(item.BaseRef) != "" {
+					return strings.TrimSpace(item.BaseRef)
+				}
+			}
+		}
+	}
+	pr, err := h.fixPRRead(ctx, repo, number)
+	if err != nil {
+		h.logger.Warn("[contribute-ws] fix queue: could not read the PR's base; the prompt treats it as not queue-gated", "pr", fmt.Sprintf("%s#%d", repo, number), "error", err)
+		return ""
+	}
+	if pr == nil {
+		return ""
+	}
+	return strings.TrimSpace(pr.GetBase().GetRef())
 }
