@@ -1,0 +1,1 @@
+- The issue un-park sweep skips a configured repository whose issue list returns 404 (deleted, renamed or no longer readable) instead of failing every pass and raising a repeated selfreport (#22706).

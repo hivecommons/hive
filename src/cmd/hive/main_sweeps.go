@@ -1572,6 +1572,15 @@ func runSharedCIRerunSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 	if cfg != nil && !cfg.SharedCIRerun.IsEnabled() {
 		return
 	}
+	// CI pressure (#22650): enforce parks the shared-CI re-runs on each
+	// repo whose queue is busy or worse (SkipRepo, before any API call).
+	// When every watched repo is parked the sweep returns without spending
+	// its interval, so the re-runs go out on the first sweep after the
+	// level drops; otherwise the parked repos wait for the next sweep.
+	gate := newCIPressureGate(cfg, "shared_ci_rerun", logger)
+	if cfg != nil && gate.allParked(cfg.ActiveRepos()) {
+		return
+	}
 	now := time.Now()
 	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < sharedCIRerunInterval {
 		return
@@ -1580,7 +1589,8 @@ func runSharedCIRerunSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 		*lastRun = now
 	}
 	result, err := ghClient.SweepSharedCIReruns(ctx, github.SharedCIRerunOptions{
-		MaxPRs: github.DefaultSharedCIRerunMaxPRs,
+		MaxPRs:   github.DefaultSharedCIRerunMaxPRs,
+		SkipRepo: gate.parked,
 		Audit: func(event github.SharedCIRerunEvent) {
 			if dashSrv == nil {
 				return

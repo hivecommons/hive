@@ -36,6 +36,14 @@ func TestDecideIssueLikeTheOwner(t *testing.T) {
 			actions: []ActionKind{ActionLabelsAdd, ActionRecommendOnly},
 		},
 		{
+			name: "token-restart give-up selfreport is operator action, not a code defect (#22693)",
+			in: Input{Title: "[selfreport] agent_login_restart_gave_up: giving up on token-triggered restart: the agent is still at a login prompt",
+				Body: "<!-- hive:selfreport fp=x hive=spoke -->\nclass `agent_login_restart_gave_up`\n| owner(s) | @clubanderson |\n| spoke | spoke |"},
+			rule: "selfreport-operator-action", verdict: VerdictOperatorAction,
+			text:    []string{"@clubanderson", "sign in to the backend named in the report's diagnosis", "spoke"},
+			actions: []ActionKind{ActionLabelsAdd, ActionRecommendOnly},
+		},
+		{
 			name: "hive#15329 RFC on hive-filed proposals (human author) → recommend only, with a real recommendation",
 			in:   fixtureHive15329, rule: "hive-policy", verdict: VerdictRecommendOnly,
 			text:    []string{"hive recommends: approve `", "should not be actionable", "default-on", "owner to confirm"},
@@ -173,7 +181,7 @@ func TestSelfreportOpsClassesMatchFleetReport(t *testing.T) {
 		fleetreport.ClassProxyConnectDialFailed, fleetreport.ClassProxyPlainForwardFailed, fleetreport.ClassProxyTLSHandshakeFailed, fleetreport.ClassCruxRuntimeUnavailable,
 		fleetreport.ClassModelDiscoveryDegraded, fleetreport.ClassInferenceUpstreamError, fleetreport.ClassInferenceCallerUnknown, fleetreport.ClassProxyWriterUnidentified, fleetreport.ClassProxyUpstreamDegraded,
 		fleetreport.ClassLabelProvisioningFailed, fleetreport.ClassSharedCIRerunForbidden, fleetreport.ClassSandboxJobNeverStarted,
-		fleetreport.ClassSandboxJobStartStalled,
+		fleetreport.ClassSandboxJobStartStalled, fleetreport.ClassAgentLoginRestartGaveUp,
 	} {
 		known[c] = true
 	}

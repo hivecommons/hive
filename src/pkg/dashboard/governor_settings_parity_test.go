@@ -430,3 +430,43 @@ func TestGovernorFeaturesSharedCIRerunRoundTrip(t *testing.T) {
 		t.Error("shared_ci_rerun.enabled has no Features control with its YAML-key hint")
 	}
 }
+
+// consolidator.stack_prs.enabled (the consolidator's inbound half,
+// hivecommons/hive#22620) round-trips through the Features API and renders
+// with its YAML-key hint, the same contract shared_ci_rerun has.
+func TestGovernorFeaturesConsolidatorStackPRsRoundTrip(t *testing.T) {
+	s := covApiServer(t)
+	if !s.deps.Config.Consolidator.StackPRs.IsEnabled() {
+		t.Fatal("consolidator.stack_prs must default on")
+	}
+	if rec := doPut(s, opsFeaturesPath, map[string]any{"consolidatorStackPRsEnabled": false}); rec.Code != http.StatusOK {
+		t.Fatalf("features PUT: %d - %s", rec.Code, rec.Body.String())
+	}
+	if s.deps.Config.Consolidator.StackPRs.IsEnabled() {
+		t.Fatal("consolidator.stack_prs.enabled not turned off")
+	}
+	rec := doGet(s, "/api/config/governor")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("governor GET: %d", rec.Code)
+	}
+	var got struct {
+		Features map[string]any `json:"features"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Features["consolidatorStackPRsEnabled"] != false {
+		t.Fatalf("features response consolidatorStackPRsEnabled = %v", got.Features["consolidatorStackPRsEnabled"])
+	}
+	if rec := doPut(s, opsFeaturesPath, map[string]any{"ciAutoApproveWorkflows": true}); rec.Code != http.StatusOK {
+		t.Fatalf("unrelated PUT: %d", rec.Code)
+	}
+	if s.deps.Config.Consolidator.StackPRs.IsEnabled() {
+		t.Fatal("a PUT that did not carry the flag changed it")
+	}
+
+	features := extractJSFunction(t, indexHTML(t), "renderGovFeatures")
+	if !strings.Contains(features, "yamlHint('consolidator.stack_prs.enabled')") || !strings.Contains(features, `data-section="features" data-key="consolidatorStackPRsEnabled"`) {
+		t.Error("consolidator.stack_prs.enabled has no Features control with its YAML-key hint")
+	}
+}

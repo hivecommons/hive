@@ -1214,6 +1214,14 @@
         ${renderGovCodeScanningSection((_configState.data || {}).code_scanning || {})}
 
         <div class="settings-subsection">
+          <div class="settings-subsection-title">Stack-carried PR recognition ${settingHelpMark('settings', 'features', 'Stack-carried PR recognition', `The consolidator's inbound half: each repository enumeration detects which open PRs a maintainer's open stack PR carries - the stack head containing the constituent's head SHA (compare API, cached and bounded), a Carries: #N or Stack: #N body line, or the stack PR's own Depends-on naming its constituents - and exposes the carry as a predicate the governor's skip rules and the runner-shutdown CI re-run read. Read-only GitHub traffic; see src/docs/labels-and-control-signals/reference.md.`)}</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${f.consolidatorStackPRsEnabled !== false ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="consolidatorStackPRsEnabled"></div>
+            <span class="config-toggle-label">Recognize stack-carried PRs ${yamlHint('consolidator.stack_prs.enabled')} ${settingHelpMark('settings', 'features', 'Recognize stack-carried PRs', `On by default. While an open stack PR carries a constituent, the carried-PR skip rules treat the constituent the way they treat a draft, and the runner-shutdown CI re-run leaves it to the stack. Turn off only to debug recognition; the detection is read-only.`)}</span>
+          </div>
+          <div class="config-help">Applies on the next enumeration.</div>
+        </div>
+        <div class="settings-subsection">
           <div class="settings-subsection-title">Superseded PR grace ${settingHelpMark('settings', 'features', 'Superseded PR grace', `Timing of the superseded-PR sweep.`)}</div>
           <div class="config-field-row">
             <div class="config-field"><label>Supersession grace period ${yamlHint('supersession_sweep.grace_period')} ${settingHelpMark('settings', 'features', 'Supersession grace period', `How long a superseded human-authored PR stays open after the supersession notice before it may be closed automatically. Applies only when supersession_sweep.close_contributor_prs is enabled in hive.yaml; otherwise the Review Queue offers Close now and Keep open without an automatic-close countdown. Go duration; empty uses the default (${esc(platformDefaults.supersessionGracePeriod || '24h0m0s')}).`)}</label><input type="text" value="${esc(f.supersessionGracePeriod || '')}" placeholder="${esc(platformDefaults.supersessionGracePeriod || '24h0m0s')}" data-change-action="markDirty" data-arg0="features" data-arg1="supersessionGracePeriod" data-arg-types="s,s,w"></div>

@@ -95,6 +95,7 @@ func ParseSelfReport(title, body string) (SelfReport, bool) {
 // importing that package's dependency tree into this leaf.
 var selfreportOpsRemedies = map[string]string{
 	"agent_login_required":                   "re-authenticate the agent provider (run the provider's login on the spoke so the agent CLI has a current session)",
+	"agent_login_restart_gave_up":            "sign in to the backend named in the report's diagnosis on the spoke, then reset the affected agents' restart counts so the token-restart heal can run again (restarting alone cannot clear a login prompt the shared credential does not satisfy)",
 	"inference_auth_failed":                  "renew the inference credentials or API key the spoke's agents use",
 	"inference_backend_auth_failure":         "check and renew the inference backend credential configured on the spoke",
 	"data_disk_pressure":                     "free or grow the data disk on the spoke",

@@ -239,6 +239,9 @@ type depBotRebaseCheck struct {
 	now                 time.Time
 	logger              *slog.Logger
 	queueRejectedBehind func(repo string, number int, head string) bool
+	// ciPressureParked, when set, parks every rebase request on a repo
+	// whose CI queue is busy or worse (#22650): askRenovate answers retry.
+	ciPressureParked func(repo string) bool
 }
 
 // depBotQueueRejectionReader is a reader that answers the merge-queue
@@ -559,6 +562,10 @@ func (c depBotRebaseCheck) askRenovate(ctx context.Context, repo string, pr gith
 	requester, ok := c.reader.(depBotRebaseRequester)
 	if !ok {
 		return depBotAskRefused
+	}
+	if c.ciPressureParked != nil && c.ciPressureParked(repo) {
+		// Parked under CI pressure: asked again on a later pass.
+		return depBotAskRetry
 	}
 	if !c.requestAllowed(ctx, repo, pr, preview) {
 		return depBotAskRefused

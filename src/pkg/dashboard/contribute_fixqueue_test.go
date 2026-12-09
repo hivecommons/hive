@@ -452,3 +452,20 @@ func TestFixQueueGiveUpLevelFollowsFailureCause(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#22622: the fix-pr prompt must never invite an empty
+// "retrigger CI" commit for a runner shutdown or cancelled run - the hub
+// re-runs the failed jobs itself through the Actions API, and a push would
+// re-arm review fences, discard the run's cache and start every workflow
+// from scratch.
+func TestFixPRInstructionForbidsEmptyRetriggerCommits(t *testing.T) {
+	s := fixPRInstruction([]WSFixPR{{Repo: "o/r", Number: 1, HeadSHA: "0123456789abcdef", FailingChecks: []string{"ci (cancelled)"}}}, fixqueue.ModeSpawn)
+	for _, want := range []string{
+		"do NOT push an empty or \"retrigger CI\" commit",
+		"the hive re-runs the failed jobs itself",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in %q", want, s)
+		}
+	}
+}

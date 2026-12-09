@@ -217,6 +217,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 		b.cfg.GitHubGraphQLPRBatchEnabled,
 		b.cfg.GitHubGraphQLPRBatchPageSize,
 	)
+	// The consolidator's inbound half (#22620): stack-carried recognition,
+	// a live predicate so a dashboard edit applies without a restart.
+	client.SetStackCarriedConfig(b.cfg.ConsolidatorStackPRsEnabled)
 	if len(b.cfg.Governor.Labels.Exempt) > 0 {
 		client.SetExemptLabels(b.cfg.Governor.Labels.Exempt)
 		client.SetAutoMergeLabel(normalizedAutoMergeLabel(b.cfg.Governor.Labels.AutoMerge))

@@ -54,6 +54,10 @@ type SharedCIRerunOptions struct {
 	// non-positive means DefaultSharedCIRerunLookback.
 	Lookback time.Duration
 	Audit    func(SharedCIRerunEvent)
+	// SkipRepo, when set, leaves a repository out of the pass before any
+	// API call: the CI pressure gate parks re-runs on a repo whose queue is
+	// busy or worse (hivecommons/hive#22650).
+	SkipRepo func(repo string) bool
 	// Now overrides the clock in tests.
 	Now func() time.Time
 }
@@ -146,6 +150,9 @@ func (c *Client) SweepSharedCIReruns(ctx context.Context, opts SharedCIRerunOpti
 	for _, repo := range c.getRepos() {
 		if len(result.Rerun) >= maxPRs {
 			break
+		}
+		if opts.SkipRepo != nil && opts.SkipRepo(repo) {
+			continue
 		}
 		owner, repoName := c.splitRepo(repo)
 		incs := &sharedCIRerunIncidents{listed: map[int]map[int]bool{}}

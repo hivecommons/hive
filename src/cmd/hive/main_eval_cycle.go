@@ -596,6 +596,14 @@ func runEvalCycle(
 	}
 	ghClient.RecordAPIBudgetSkippedSteps(budgetDecision.SkippedSteps)
 
+	// CI pressure signal (#22649), observe only: probed with the optional
+	// steps so a conserving budget sheds its 2 list calls per repo.
+	if ghClient != nil && !budgetDecision.SkipOptional {
+		if pc := cfg.Governor.CIPressure(); pc.Mode != config.CIPressureModeOff {
+			github.SetCIPressure(observeCIPressure(ctx, pc, cfg.ActiveRepos(), ghClient.ProbeCIPressure, time.Now(), logger))
+		}
+	}
+
 	// Re-ensure the pinned advisory issue whenever it is still unresolved, not
 	// only while the App banner is up (#4167). The startup ensure can fail for
 	// reasons that deliberately do NOT raise that banner — a rate limit, a 5xx,

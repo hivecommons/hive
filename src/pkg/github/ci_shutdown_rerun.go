@@ -1,0 +1,232 @@
+package github
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/writeback"
+)
+
+// Runner-shutdown CI re-run (hivecommons/hive#22622).
+//
+// A run a runner shutdown or a cancel cut off used to reach the
+// contributor as an ordinary failing check, and the fix task answered it
+// with an empty "ci: re-run after runner shutdown" commit: a new head that
+// discards the run's cache and starts every workflow from scratch
+// (observed on tuna-os/tuna-desktop, 2026-12-09: 71 queued workflow runs,
+// most of them full ci runs on constituents nothing gated any more). This
+// file is the deterministic answer: when every completed red run on the
+// head was cancelled, re-run through the Actions API - failed jobs for a
+// failed run, the workflow for a cancelled one (a cancelled run has no
+// failed job for that endpoint, the same distinction the shared-CI re-run
+// makes) - and never push.
+//
+// The re-run is an unsolicited write on a contributor's item, so it
+// consults the write-back gate (KindCIRerun) exactly like the transient
+// re-run: where the operator's policy does not grant the kind for a
+// foreign item (the default needs the repo's level and review opt-in
+// label, or a per-repo full mode), the re-run is skipped and the normal
+// nudge proceeds - its prompt carries the no-retrigger instruction either
+// way. It backs off for the forbidden TTL when GitHub refuses, and never
+// acts for a PR an open stack PR carries: the stack gates the merge, so
+// re-running the constituent's jobs only competes for runners (#22615).
+
+// ciShutdownRerunMaxPerHead bounds how many API re-runs one head gets.
+// Two covers the single retry that distinguishes a dead runner from a
+// saturated queue; beyond that the contributor nudge resumes with the
+// no-retrigger-commit instruction.
+const ciShutdownRerunMaxPerHead = 2
+
+// ciShutdownRerunHeadMemory bounds the per-head attempt ledger; the oldest
+// entry is evicted first. Far above one governed repository's red heads.
+const ciShutdownRerunHeadMemory = 1024
+
+// CIShutdownRerunOutcome is what RerunShutDownCIHead did about one head's
+// runner-shutdown CI failure.
+type CIShutdownRerunOutcome struct {
+	// Rerun is true when a re-run request reached GitHub for this head.
+	Rerun bool
+	// Waiting is true when a run on the head is still queued or in
+	// progress (a re-run the hive or a fresh push started): the fix nudge
+	// must wait, not push a new head over it.
+	Waiting bool
+	// Skipped names why no re-run happened: "carried" (an open stack PR
+	// carries this PR), "no-failed-runs" (no Actions run backs the red
+	// check: external CI, or already resolved - the nudge proceeds),
+	// "not-shutdown" (a real failure is among the red runs),
+	// "already-rerun" (the per-head budget is spent), "rerun-forbidden",
+	// or the write-back gate's reason.
+	Skipped string
+}
+
+// ciShutdownRerunAttempt is one head's spent re-run budget.
+type ciShutdownRerunAttempt struct {
+	attempts int
+	at       time.Time
+}
+
+var (
+	ciShutdownRerunMu    sync.Mutex
+	ciShutdownRerunHeads = map[string]ciShutdownRerunAttempt{}
+)
+
+// ciShutdownRerunKey is the attempt ledger's key: a contributor's new push
+// is a new head and gets a fresh budget.
+func ciShutdownRerunKey(repo string, number int, headSHA string) string {
+	return repo + "#" + fmt.Sprint(number) + "@" + headSHA
+}
+
+// RerunShutDownCIHead answers a runner-shutdown CI failure on one head by
+// re-running the failed jobs through the Actions API instead of letting a
+// fix task push an empty retrigger commit. It re-runs only when every
+// completed red run on the head was cancelled (a pure infrastructure
+// failure), only when the PR still gates something (never for a PR an
+// open stack PR carries, #22615), at most ciShutdownRerunMaxPerHead times
+// per head, and only when the write-back gate allows the write. It never
+// pushes a commit.
+func (c *Client) RerunShutDownCIHead(ctx context.Context, repo string, number int, headSHA, author string) (CIShutdownRerunOutcome, error) {
+	if c == nil || c.client == nil {
+		return CIShutdownRerunOutcome{}, ErrNoGitHubClient
+	}
+	owner, name := c.splitRepo(repo)
+	repo = owner + "/" + name
+	// The consolidator's inbound half (#22615): a carried PR gates nothing
+	// while its stack is open, so its runner-shutdown failures are the
+	// stack's to answer, not a re-run's.
+	if _, carried := c.StackCarriedIn(repo, number); carried {
+		return CIShutdownRerunOutcome{Skipped: "carried"}, nil
+	}
+	key := ciShutdownRerunKey(repo, number, headSHA)
+	ciShutdownRerunMu.Lock()
+	attempt, seen := ciShutdownRerunHeads[key]
+	if seen && attempt.attempts >= ciShutdownRerunMaxPerHead {
+		ciShutdownRerunMu.Unlock()
+		return CIShutdownRerunOutcome{Skipped: "already-rerun"}, nil
+	}
+	ciShutdownRerunMu.Unlock()
+	item := writeback.Item{Number: number, IsPR: true, Author: author,
+		HiveAuthored: author != "" && c.IsHiveAuthorLogin(author)}
+	preview := fmt.Sprintf("re-run the failed jobs on %s#%d at %s (runner shutdown)", repo, number, shortSHA(headSHA))
+	if d := c.WritebackAllowed(repo, item, writeback.KindCIRerun, preview); !d.Allowed {
+		return CIShutdownRerunOutcome{Skipped: d.Reason}, nil
+	}
+	if c.sharedCIRerunRefused(repo) {
+		return CIShutdownRerunOutcome{Skipped: "rerun-forbidden"}, nil
+	}
+	runs, inFlight, err := c.ciShutdownHeadRuns(ctx, owner, name, headSHA)
+	if err != nil {
+		return CIShutdownRerunOutcome{}, err
+	}
+	if inFlight > 0 {
+		// A run on the head is still queued or in progress - the re-run
+		// this path started, or a fresh push's first run. The fix nudge
+		// must not push a new head over it.
+		return CIShutdownRerunOutcome{Waiting: true}, nil
+	}
+	if len(runs) == 0 {
+		// No Actions run backs the red check (external CI), or it already
+		// resolved. Nothing for the re-run to act on and nothing to wait
+		// on: the normal nudge proceeds.
+		return CIShutdownRerunOutcome{Skipped: "no-failed-runs"}, nil
+	}
+	for _, run := range runs {
+		if run.GetConclusion() != sharedCIConclusionCancelled {
+			// A real failure is among the red runs: the contributor's to
+			// fix, not a re-run's.
+			return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
+		}
+	}
+	out := CIShutdownRerunOutcome{}
+	for _, run := range runs {
+		if err := c.rerunSharedCIRun(WithRESTCaller(ctx, "hive:ci_shutdown_rerun"), owner, name, run); err != nil {
+			if isWriteForbiddenError(err) {
+				c.markSharedCIRerunForbidden(repo)
+				out.Skipped = "rerun-forbidden"
+				return out, nil
+			}
+			return out, fmt.Errorf("re-running run %d of %s after a runner shutdown: %w", run.GetID(), repo, err)
+		}
+		out.Rerun = true
+	}
+	ciShutdownRerunMu.Lock()
+	attempt.attempts++
+	attempt.at = time.Now()
+	ciShutdownRerunHeads[key] = attempt
+	if len(ciShutdownRerunHeads) > ciShutdownRerunHeadMemory {
+		oldestKey := ""
+		var oldest time.Time
+		for k, a := range ciShutdownRerunHeads {
+			if oldestKey == "" || a.at.Before(oldest) {
+				oldestKey, oldest = k, a.at
+			}
+		}
+		delete(ciShutdownRerunHeads, oldestKey)
+	}
+	ciShutdownRerunMu.Unlock()
+	return out, nil
+}
+
+// resetCIShutdownRerunLedgerForTest empties the per-head attempt ledger.
+func resetCIShutdownRerunLedgerForTest() {
+	ciShutdownRerunMu.Lock()
+	defer ciShutdownRerunMu.Unlock()
+	ciShutdownRerunHeads = map[string]ciShutdownRerunAttempt{}
+}
+
+// ciShutdownHeadRuns lists the workflow runs for one head SHA the way
+// latestFailedWorkflowRuns does (newest per workflow, so a run cancelled by
+// a later push or re-run stays out), and reports both the runs that
+// completed red (failure, timed_out or cancelled) and how many runs on the
+// head are still queued or in progress. The in-flight count is what tells
+// a re-run settling from a head whose red check no Actions run backs
+// (external CI): the first waits, the second must fall through to the
+// normal nudge.
+func (c *Client) ciShutdownHeadRuns(ctx context.Context, owner, repo, sha string) (red []*gh.WorkflowRun, inFlight int, err error) {
+	if sha == "" {
+		return nil, 0, nil
+	}
+	opts := &gh.ListWorkflowRunsOptions{HeadSHA: sha, ListOptions: gh.ListOptions{PerPage: 100}}
+	latest := map[int64]*gh.WorkflowRun{}
+	for page := 0; page < claimSearchMaxPages; page++ {
+		list, resp, err := c.client.Actions.ListRepositoryWorkflowRuns(ctx, owner, repo, opts)
+		if err != nil {
+			return nil, 0, fmt.Errorf("listing workflow runs for %s/%s@%s: %w", owner, repo, sha, err)
+		}
+		if list != nil {
+			for _, run := range list.WorkflowRuns {
+				if run == nil || run.GetHeadSHA() != sha {
+					continue
+				}
+				cur, ok := latest[run.GetWorkflowID()]
+				if !ok || run.GetRunNumber() > cur.GetRunNumber() ||
+					(run.GetRunNumber() == cur.GetRunNumber() && run.GetRunAttempt() > cur.GetRunAttempt()) {
+					latest[run.GetWorkflowID()] = run
+				}
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opts.ListOptions.Page = resp.NextPage
+	}
+	for _, run := range latest {
+		switch run.GetStatus() {
+		case "queued", "in_progress":
+			inFlight++
+			continue
+		case "completed":
+		default:
+			continue
+		}
+		switch run.GetConclusion() {
+		case "failure", "timed_out", sharedCIConclusionCancelled:
+			red = append(red, run)
+		}
+	}
+	sort.Slice(red, func(i, j int) bool { return red[i].GetID() < red[j].GetID() })
+	return red, inFlight, nil
+}
