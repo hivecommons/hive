@@ -595,3 +595,10 @@ func stackDependsOnList(m map[int]bool) []int {
 	sort.Ints(out)
 	return out
 }
+
+// carriedReason is the work-view caption of a carried PR, restored when the
+// stacked_prs rewrite dropped it (the red-main carried-row reader and the
+// work-view caption both call it; see hivecommons/hive#22637).
+func carriedReason(stack int) string {
+	return "Carried in #" + strconv.Itoa(stack)
+}
