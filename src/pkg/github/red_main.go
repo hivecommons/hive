@@ -19,8 +19,11 @@ import (
 //     concluded red, the run URL, the files the failing run's annotations
 //     name, and the open `[shared-ci] <check> failing across <owner/repo>`
 //     tracking issue. The tracker dates each check's red from its first
-//     sighting since it was last green; a check whose tip run has not
-//     completed keeps its previous state, so a push does not reset the clock.
+//     sighting since it was last green. A check whose tip run has not
+//     settled (still running, or cancelled by the next merge) takes its
+//     newest settled result within the branch's last commits
+//     (base_settled.go), and with none keeps its previous state, so a push
+//     does not reset the clock and a cancelled run never counts as red.
 //   - StampRedMain turns the tracker into per-repo facts on the actionable
 //     snapshot, with the open PRs that fix main (the fixes-main label, a
 //     closing reference to the tracking issue, or changed files overlapping
@@ -53,6 +56,10 @@ type redMainState struct {
 	// paths caches the annotated files of a failing run by run ID; a run's
 	// annotations never change once it has concluded.
 	paths map[int64][]string
+	// settled caches the settled check results of base commits whose runs
+	// have all completed, by "owner/repo@sha", for the base-red and red-main
+	// lookback (base_settled.go).
+	settled map[string]map[string]baseSettledRun
 	// ciFailed is the ci.failed trigger hook and its dedupe state
 	// (red_main_ci_failed.go).
 	ciFailed ciFailedState
@@ -166,7 +173,7 @@ func (c *Client) SweepRedMain(ctx context.Context, now time.Time) (RedMainSweepR
 			res.Skipped++
 			continue
 		}
-		runs, settled, err := c.redCheckRunsForRef(ctx, owner, name, branch)
+		runs, settled, tipRuns, err := c.redCheckRunsForRef(ctx, owner, name, branch)
 		if err != nil {
 			c.logger.Debug("red-main: default branch check runs unavailable; keeping previous observation", "repo", key, "error", err)
 			res.Skipped++
@@ -178,18 +185,36 @@ func (c *Client) SweepRedMain(ctx context.Context, now time.Time) (RedMainSweepR
 			res.Skipped++
 			continue
 		}
-		// A required check with no completed run on the tip yet (a push
-		// whose CI is still running) is pending: it neither clears nor
-		// re-dates a red entry.
+		// A required check with no settled run on the tip yet (a push whose
+		// CI is still running, or a run the next merge cancelled) takes its
+		// newest settled result on the branch (base_settled.go); with none in
+		// the lookback window it is pending: it neither clears nor re-dates a
+		// red entry.
 		pending := map[string]bool{}
 		for check, required := range rules.Required {
-			if required && !settled[check] {
+			if required && !settled[check] && runs[check] == nil {
 				pending[check] = true
+			}
+		}
+		redRuns := make(map[string]*gh.CheckRun, len(runs))
+		for check, cr := range runs {
+			redRuns[check] = cr
+		}
+		if len(pending) > 0 {
+			resolved, err := c.newestSettledBaseChecks(ctx, owner, name, branch, tipRuns, pending)
+			if err != nil {
+				c.logger.Debug("red-main: lookback for settled checks failed; unresolved checks stay pending", "repo", key, "error", err)
+			}
+			for check, res := range resolved {
+				delete(pending, check)
+				if res.red {
+					redRuns[check] = res.run
+				}
 			}
 		}
 		tracker := c.redMainTracker()
 		red := map[string]redmain.RedRun{}
-		for check, cr := range runs {
+		for check, cr := range redRuns {
 			if !rules.Required[check] {
 				continue
 			}
@@ -220,22 +245,15 @@ func (c *Client) SweepRedMain(ctx context.Context, now time.Time) (RedMainSweepR
 }
 
 // redCheckRunsForRef returns the latest red check run per name on ref
-// (meta checks excluded) — baseCheckStatesForRef's red runs, kept — and the
-// names whose latest runs have all completed (red or not). A name missing
-// from settled has a run still queued or in progress.
-func (c *Client) redCheckRunsForRef(ctx context.Context, owner, repo, ref string) (map[string]*gh.CheckRun, map[string]bool, error) {
-	var all []*gh.CheckRun
-	opts := &gh.ListCheckRunsOptions{ListOptions: gh.ListOptions{PerPage: 100}}
-	for {
-		runs, resp, err := c.client.Checks.ListCheckRunsForRef(ctx, owner, repo, ref, opts)
-		if err != nil {
-			return nil, nil, err
-		}
-		all = append(all, runs.CheckRuns...)
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+// (meta checks excluded) — baseCheckStatesForRef's red runs, kept — the
+// names whose latest runs have all settled (red or not), and every run
+// listed. A name missing from settled has a run still queued or in progress,
+// or cancelled: a cancelled base run was superseded and is unknown, not red
+// (baseConclusionIsRed).
+func (c *Client) redCheckRunsForRef(ctx context.Context, owner, repo, ref string) (map[string]*gh.CheckRun, map[string]bool, []*gh.CheckRun, error) {
+	all, err := c.listAllCheckRunsForRef(ctx, owner, repo, ref)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	red := map[string]*gh.CheckRun{}
 	settled := map[string]bool{}
@@ -245,19 +263,19 @@ func (c *Client) redCheckRunsForRef(ctx context.Context, owner, repo, ref string
 		if name == "" || isMetaCheck(name) {
 			continue
 		}
-		if cr.GetStatus() != "completed" {
+		if !baseRunSettled(cr) {
 			running[name] = true
 			continue
 		}
 		settled[name] = true
-		if checkConclusionIsRed(cr.GetConclusion()) {
+		if baseConclusionIsRed(cr.GetConclusion()) {
 			red[name] = cr
 		}
 	}
 	for name := range running {
 		delete(settled, name)
 	}
-	return red, settled, nil
+	return red, settled, all, nil
 }
 
 // redMainAnnotatedPaths returns the files a failing run's annotations name,

@@ -15,7 +15,9 @@ import (
 //
 // Rule. A failing check on a PR head is BASE RED when a check of the same
 // name is also red on the latest run of the PR's base branch tip (the
-// `base_ref` the list payload carries), UNLESS the PR itself touches a path
+// `base_ref` the list payload carries; when the tip's run is still running
+// or was cancelled, the check's newest settled result on the branch, see
+// base_settled.go), UNLESS the PR itself touches a path
 // that plausibly owns CI — `.github/workflows/`, a Dockerfile, or the Go
 // module manifest (baseRedCIOwningPath). A PR whose EVERY failing check is
 // base red (PullRequest.AllFailuresBaseRed) has nothing its author can fix:
@@ -107,22 +109,15 @@ func (p PullRequest) AllFailuresBaseRed() bool {
 
 // baseCheckStatesForRef returns the state of the latest check run of each
 // name on ref (meta checks excluded): red when it concluded red
-// (checkConclusionIsRed), green when it completed otherwise, running while
-// it is queued or in progress.
+// (baseConclusionIsRed), green when it completed otherwise, running while
+// it is queued or in progress or was cancelled. A name left running is then
+// resolved to its newest settled result on the branch
+// (newestSettledBaseChecks, base_settled.go) when there is one.
 func (c *Client) baseCheckStatesForRef(ctx context.Context, owner, repo, ref string) (map[string]baseCheckState, error) {
 	ctx = WithRESTCaller(ctx, "hive:base_branch_red")
-	var all []*gh.CheckRun
-	opts := &gh.ListCheckRunsOptions{ListOptions: gh.ListOptions{PerPage: 100}}
-	for {
-		runs, resp, err := c.client.Checks.ListCheckRunsForRef(ctx, owner, repo, ref, opts)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, runs.CheckRuns...)
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+	all, err := c.listAllCheckRunsForRef(ctx, owner, repo, ref)
+	if err != nil {
+		return nil, err
 	}
 	states := map[string]baseCheckState{}
 	completed := map[string]time.Time{}
@@ -133,9 +128,9 @@ func (c *Client) baseCheckStatesForRef(ctx context.Context, owner, repo, ref str
 		}
 		st := baseCheckGreen
 		switch {
-		case cr.GetStatus() != "completed":
+		case !baseRunSettled(cr):
 			st = baseCheckRunning
-		case checkConclusionIsRed(cr.GetConclusion()):
+		case baseConclusionIsRed(cr.GetConclusion()):
 			st = baseCheckRed
 		}
 		// Two apps may run a check of the same name: red outranks running,
@@ -147,7 +142,30 @@ func (c *Client) baseCheckStatesForRef(ctx context.Context, owner, repo, ref str
 			completed[name] = at
 		}
 	}
-	// When each check last went green on the tip, for the shared-CI rerun
+	unknown := map[string]bool{}
+	for name, st := range states {
+		if st == baseCheckRunning {
+			unknown[name] = true
+		}
+	}
+	if len(unknown) > 0 {
+		settled, err := c.newestSettledBaseChecks(ctx, owner, repo, ref, all, unknown)
+		if err != nil {
+			c.logger.Debug("base branch lookback for settled checks failed; unresolved checks stay unknown", "repo", owner+"/"+repo, "base", ref, "error", err)
+		}
+		for name, res := range settled {
+			if res.red {
+				states[name] = baseCheckRed
+				continue
+			}
+			states[name] = baseCheckGreen
+			if at := res.run.GetCompletedAt().Time; at.After(completed[name]) {
+				completed[name] = at
+			}
+		}
+	}
+	// When each check last went green on the tip (or, for a check the tip
+	// left unknown, on its newest settled commit), for the shared-CI rerun
 	// sweep's recovery test; a name another app still runs or failed is
 	// not green.
 	for name := range completed {
