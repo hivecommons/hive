@@ -12,6 +12,27 @@ type GovernorCIConfig struct {
 	// dashboard (stage-record admission, head-bound). Unset means
 	// DefaultAutoApproveWorkflowActors; an explicit [] trusts neither.
 	AutoApproveWorkflowActors *[]string `yaml:"auto_approve_workflow_actors,omitempty" json:"auto_approve_workflow_actors,omitempty"`
+	// RerunQueueLimit is how many queued workflow runs a repository may
+	// have before the hive's own CI re-runs (transient triage, shared-CI
+	// recovery) back off for that pass (hivecommons/hive#22615): a re-run
+	// that only joins a saturated runner queue delays the PRs that gate
+	// something. Nil means DefaultRerunQueueLimit; 0 turns the check off.
+	RerunQueueLimit *int `yaml:"rerun_queue_limit,omitempty" json:"rerun_queue_limit,omitempty"`
+}
+
+// DefaultRerunQueueLimit is governor.ci.rerun_queue_limit when unset.
+const DefaultRerunQueueLimit = 20
+
+// RerunQueueLimitEffective is the effective rerun_queue_limit; 0 means the
+// back-off is off.
+func (c GovernorCIConfig) RerunQueueLimitEffective() int {
+	if c.RerunQueueLimit == nil {
+		return DefaultRerunQueueLimit
+	}
+	if *c.RerunQueueLimit < 0 {
+		return 0
+	}
+	return *c.RerunQueueLimit
 }
 
 // DefaultAutoApproveWorkflowActors is governor.ci.auto_approve_workflow_actors

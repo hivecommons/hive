@@ -461,6 +461,9 @@ type cardPRRow struct {
 	sidelinedDraft  bool
 	suppressedStage string
 	ownership       *Ownership
+	// carried is the work row of a PR an open stack PR carries (bucket
+	// "carried", hivecommons/hive#22615); nil otherwise.
+	carried *github.RepoWorkPR
 }
 
 // cardDecisionBucket is the decision park's canonical label.
@@ -1140,6 +1143,9 @@ func decidePRCard(row cardPRRow, in cardInputs) OverviewCardBand {
 		}
 		return band
 	}
+	if row.carried != nil {
+		return cardBand(cardBandWaitingOnItem, "bucket:carried", row.carried.Reason+"; the stack PR takes its fixes and its merge.")
+	}
 	if pr.Draft || row.sidelinedDraft {
 		return cardBand(cardBandDraft, "flags:draft", "A draft; its author must mark it ready for review.")
 	}
@@ -1660,6 +1666,19 @@ func overviewCardClassify(status *StatusPayload, in cardInputs) overviewCardResu
 					suppressedStage: entry.wire.SuppressedStage, ownership: ownershipFor(repo.Ownership, ownershipKindPR, entry.pr.Number)}
 				record(ownershipKindPR, row.repoFull, entry.pr.Number, decidePRCard(row, in), row.ownership)
 			}
+		}
+		// Carried PRs first, so a carried draft waits on its stack rather
+		// than on its author (hivecommons/hive#22615).
+		for _, raw := range repo.NonActionablePrs {
+			w, ok := repoWorkPR(raw)
+			if !ok || w.Bucket != repoWorkBucketCarried || !first(ownershipKindPR, w.Number) {
+				continue
+			}
+			row := cardPRRow{repoFull: cardRepoFull(w.Repo, repoName), carried: &w,
+				pr: github.PullRequest{Repo: w.Repo, Number: w.Number, Title: w.Title, Author: w.Author, Labels: append([]string(nil), w.Labels...),
+					Draft: w.Draft, URL: w.URL, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, AppAuthored: w.AppAuthored, HiveAttributed: w.HiveAttributed},
+				ownership: ownershipFor(repo.Ownership, ownershipKindPR, w.Number)}
+			record(ownershipKindPR, row.repoFull, w.Number, decidePRCard(row, in), row.ownership)
 		}
 		for _, entry := range frontendRepoDraftPRs(repo) {
 			if !first(ownershipKindPR, entry.pr.Number) {

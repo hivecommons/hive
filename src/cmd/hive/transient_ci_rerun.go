@@ -95,6 +95,15 @@ func rerunTransientTriagedPRs(
 			continue
 		}
 		if !outcome.Settled {
+			if outcome.Skipped == github.RerunSkippedQueueSaturated {
+				// Deferred, not abandoned: keep the fix loop off this head
+				// too, so a saturated runner queue does not turn a transient
+				// failure into a fix kick (hivecommons/hive#22615).
+				if reran == nil {
+					reran = map[string]bool{}
+				}
+				reran[key] = true
+			}
 			continue
 		}
 		if len(outcome.RunIDs) == 0 {

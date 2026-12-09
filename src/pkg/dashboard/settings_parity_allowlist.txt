@@ -319,6 +319,15 @@ good_first_issue.repos[] # advanced scorer tuning; yaml-only (#12185)
 governor.first_timer_welcome.enabled # first-time contributor welcome; yaml-only
 governor.first_timer_welcome.template_path # first-time contributor welcome; yaml-only
 governor.max_open_hive_prs # open-PR backpressure limit; yaml-only
+governor.ci.rerun_queue_limit # CI re-run back-off (#22615); yaml-only
+governor.stacked_prs.body_convention # stacked PRs (#22615); yaml-only
+governor.stacked_prs.enabled # stacked PRs (#22615); yaml-only
+governor.stacked_prs.head_containment # stacked PRs (#22615); yaml-only
+governor.stacked_prs.on_stack_merged # stacked PRs (#22615); yaml-only
+governor.stacked_prs.per_repo.<key>.body_convention # stacked PRs (#22615); yaml-only
+governor.stacked_prs.per_repo.<key>.enabled # stacked PRs (#22615); yaml-only
+governor.stacked_prs.per_repo.<key>.head_containment # stacked PRs (#22615); yaml-only
+governor.stacked_prs.per_repo.<key>.on_stack_merged # stacked PRs (#22615); yaml-only
 governor.backup.key_env # TODO #11854
 governor.backup.key_file # TODO #11854
 governor.backup.key_name # TODO #11854

@@ -1,81 +1,290 @@
 package github
 
 import (
+	"context"
+	"fmt"
+	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // Stacked PRs (hivecommons/hive#22615).
 //
-// A stack PR is one open PR that carries several open constituent PRs so
-// they land through the merge queue together. Its body names them with one
-// or more `Carries: #N, #M` or `Stack: #N` lines. While a constituent is
-// carried its code is already built and tested in the stack, so the hive
-// must not treat it as a red PR of its own: no fix-pr dispatch and no CI
-// repair or retrigger. The enumeration therefore sidelines a carried PR into
-// the "carried" work bucket ("Carried in #N") instead of PRs.Items or
-// PRs.Held, which fix-pr dispatch and held-PR CI repair read; the shared-CI
-// rerun sweep, which lists PRs itself, skips carried PRs too. The automerge
-// lanes list open PRs on their own and do not read this yet. When the stack
-// PR closes or drops the reference, the next enumeration puts the
-// constituent back where it was.
+// A stack PR is an open, non-draft PR that carries other open PRs to the
+// same base (its constituents): merging it lands their code. While a PR is
+// carried, the governor leaves it alone — it is kept out of the actionable
+// and held-repair lists (so no fix-pr, CI repair or review-thread work), the
+// automerge lanes refuse it with reason "carried", and the CI re-run paths
+// skip it. Its work view row moves to the "carried" bucket with the reason
+// "Carried in #N". The stack PR itself stays in the ordinary lanes, so a red
+// stack earns one fix instead of one per constituent.
 //
-// A stack declaration sidelines another PR, so it is believed only from a
-// stack PR that is not a draft, whose head branch lives in the repository
-// itself (not a fork), and whose author the hive trusts: one of the hive's
-// own accounts or an author the reporter-trust predicate trusts
-// (Client.authorTrusted, the rule issueAuthorTrusted applies). Any author may still stack their own PRs: a stack
-// always carries a constituent opened by the same login.
+// Signals, by preference:
+//   - head containment: the constituent's head commit is one of the stack
+//     PR's own commits (GraphQL, one batched query per repo per change of
+//     open heads, reading each PR's newest 100 commits; a stack with more
+//     commits falls back to the compare API). Both are cached by head SHA, which is
+//     immutable, so an unchanged repo costs nothing.
+//   - body convention: the stack PR's body names the constituent on a
+//     `Carries #N, #M` or `Stack: #N` line.
+//
+// GitHub native stacks come first. A PR in a native stack (GraphQL
+// PullRequest.stackEntry, feature-detected once per process: a GitHub
+// without the field means the fallback alone) is a layer, not a carried PR:
+// each layer has its own diff against the layer below and its own CI, which
+// GitHub evaluates against the stack base. The hive therefore
+//   - leaves a red layer whose lower layer is red too to that lower layer
+//     (DeferNativeStackLayers): one fix, for the lowest red layer;
+//   - never merges a layer above the bottom (the automerge lanes refuse it;
+//     GitHub's stack merge or auto-merge on the top PR lands it, and the next
+//     layer becomes the bottom once the one below merges);
+//   - never updates or rebases a layer's branch (updateBranch refuses it:
+//     GitHub or `gh stack rebase` owns that);
+//   - shows the stack and the layer's position in the work view.
+// The carrier detection below never pairs two layers of one native stack.
+//
+// The reverse DependsOn direction is deliberately not a signal: "Depends on
+// #N" is a prerequisite, not a carrier, and when the dependent PR really
+// contains #N's head the containment signal already says so.
 
-// workBucketPRCarried is the work-detail bucket of a PR carried by an open
-// stack PR (RepoPRBreakdown.Carried).
+// Signals a carried PR was detected by.
+const (
+	StackSignalHead = "head"
+	StackSignalBody = "body"
+)
+
+// workBucketPRCarried is the work-detail bucket of a carried PR.
 const workBucketPRCarried = "carried"
 
-// carriesLineRe matches one `Carries:` / `Stack:` line of a PR body. The
-// line may sit in a list or a quote; the keyword is case-insensitive.
-var carriesLineRe = regexp.MustCompile(`(?im)^[ \t>*+-]*(?:carries|stack)[ \t]*:[ \t]*(.+)$`)
+// StackLandedLabel marks a constituent whose stack PR merged
+// (governor.stacked_prs.on_stack_merged: label or close).
+const StackLandedLabel = "hive/landed-via-stack"
 
-// carriesAndRe is the one word a ref list may use between refs ("#1 and #2").
-var carriesAndRe = regexp.MustCompile(`(?i)\band\b`)
+const (
+	stackLandedLabelColor       = "0e8a16"
+	stackLandedLabelDescription = "This PR's code landed through a stack PR that carried it"
+	stackLandedMarkerPrefix     = "<!-- hive:landed-via-stack "
+)
 
-// carriesListOnly reports whether rest, the text after `Carries:` or
-// `Stack:`, is nothing but references and separators. A line such as
-// `Stack: Go + React (see #123)` is prose about a tech stack, not a list of
-// carried PRs, and must not carry #123.
-func carriesListOnly(rest string) bool {
-	left := dependsOnRefRe.ReplaceAllString(rest, "")
-	left = carriesAndRe.ReplaceAllString(left, "")
-	return strings.Trim(left, " \t\r,;&.") == ""
+// stackCompareBudget caps compare API calls per repository per pass; pairs
+// beyond it are decided on a later pass (the pair cache keeps every answer).
+const stackCompareBudget = 10
+
+// stackCacheMax bounds the head-SHA keyed caches; a full cache is reset.
+const stackCacheMax = 4096
+
+// CarriedPR says which stack PR carries a constituent.
+type CarriedPR struct {
+	// Stack is the outermost open stack PR that carries the constituent:
+	// the one whose merge lands it. Via is the immediate carrier when the
+	// stack is nested (#A in #B in #C gives Stack C, Via B); 0 otherwise.
+	Stack int `json:"stack"`
+	Via   int `json:"via,omitempty"`
+	// Signal is StackSignalHead or StackSignalBody.
+	Signal string `json:"signal"`
+	// HeadSHA is the constituent's head when it was classified: a push to
+	// the constituent makes the classification stale until the next pass.
+	HeadSHA string `json:"head_sha,omitempty"`
 }
 
-// ParseCarries returns the numbers of the PRs in repo that a stack PR body
-// declares it carries, sorted and without duplicates. A bare `#N` refers to
-// repo; `owner/repo#N` and pull request URLs count only when they name repo
-// itself, since a stack can only carry branches of its own repository.
-func ParseCarries(body, repo string) []int {
-	lower := strings.ToLower(body)
-	if !strings.Contains(lower, "carries") && !strings.Contains(lower, "stack") {
+// Reason is the work-view reason for a carried PR.
+func (c CarriedPR) Reason() string {
+	if c.Via != 0 && c.Via != c.Stack {
+		return fmt.Sprintf("Carried in #%d (via #%d)", c.Stack, c.Via)
+	}
+	return fmt.Sprintf("Carried in #%d", c.Stack)
+}
+
+// NativeStackEntry is a PR's place in a GitHub native stack.
+type NativeStackEntry struct {
+	// Stack is the stack's number within the repository.
+	Stack int `json:"stack"`
+	// Position is GitHub's position: 1 for the layer closest to the trunk,
+	// counting layers that already merged.
+	Position int `json:"position"`
+	// Size is how many PRs the stack has, merged layers included.
+	Size int `json:"size"`
+	// OpenPosition and OpenSize count open layers only: OpenPosition 1 is
+	// the lowest open layer, the one that merges next. A stack whose lower
+	// layers merged leaves its last layer at Position 9 but OpenPosition 1
+	// (observed on tuna-os/tuna-desktop#1521).
+	OpenPosition int `json:"open_position"`
+	OpenSize     int `json:"open_size"`
+	// Trunk is the branch the stack lands on.
+	Trunk string `json:"trunk,omitempty"`
+}
+
+// Label is the work-view description of the layer.
+func (e NativeStackEntry) Label() string {
+	return fmt.Sprintf("Stack %d, layer %d of %d open", e.Stack, e.OpenPosition, e.OpenSize)
+}
+
+// stackCandidate is the part of an open PR the classifier needs.
+type stackCandidate struct {
+	Number  int
+	HeadSHA string
+	HeadRef string
+	BaseRef string
+	Body    string
+	Draft   bool
+	// Author is the PR author's login; BodyTrusted reports whether the PR
+	// may declare a stack over other authors' PRs (Client.stackPRTrusted).
+	Author      string
+	BodyTrusted bool
+	// Native is the PR's native-stack membership (zero when none).
+	Native NativeStackEntry
+}
+
+// stackCommitSet is one PR head's own commits (those not on its base).
+type stackCommitSet struct {
+	oids      map[string]bool
+	total     int
+	truncated bool
+}
+
+// stackRepoState is the last classification of one repository.
+type stackRepoState struct {
+	fingerprint string
+	carried     map[int]CarriedPR
+	carries     map[int][]int
+	// heads is every open PR's head at classification time.
+	heads map[int]string
+	// native is the native-stack membership of the open PRs.
+	native map[int]NativeStackEntry
+}
+
+// stackedPRTracker is the Client's stacked-PR state. Zero value ready.
+type stackedPRTracker struct {
+	mu       sync.Mutex
+	policyFn func(repo string) config.StackedPRsPolicy
+	repos    map[string]*stackRepoState
+	commits  map[string]stackCommitSet
+	pairs    map[string]bool
+	// nativeSupport is the feature detection of PullRequest.stackEntry:
+	// 0 unknown, 1 present, -1 absent; nativeCheckedAt is when it was
+	// last asked (an error retries after an hour).
+	nativeSupport   int
+	nativeCheckedAt time.Time
+}
+
+// SetStackedPRsPolicy installs governor.stacked_prs. Nil (the default)
+// resolves every repository to the config defaults: detection on, landed
+// action off.
+func (c *Client) SetStackedPRsPolicy(fn func(repo string) config.StackedPRsPolicy) {
+	if c == nil {
+		return
+	}
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	c.stacked.policyFn = fn
+}
+
+func (c *Client) stackedPRsPolicy(repo string) config.StackedPRsPolicy {
+	c.stacked.mu.Lock()
+	fn := c.stacked.policyFn
+	c.stacked.mu.Unlock()
+	if fn == nil {
+		return config.StackedPRsConfig{}.PolicyFor(repo)
+	}
+	return fn(repo)
+}
+
+// CarriedIn reports whether repo#number is carried by an open stack PR, as
+// of the last enumeration. headSHA, when non-empty, must match the head the
+// PR had then: a constituent pushed since is no longer known to be carried.
+func (c *Client) CarriedIn(repo string, number int, headSHA string) (CarriedPR, bool) {
+	if c == nil || number <= 0 {
+		return CarriedPR{}, false
+	}
+	key := c.stackRepoKey(repo)
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	st := c.stacked.repos[key]
+	if st == nil {
+		return CarriedPR{}, false
+	}
+	cp, ok := st.carried[number]
+	if !ok {
+		return CarriedPR{}, false
+	}
+	if h := strings.TrimSpace(headSHA); h != "" && cp.HeadSHA != "" && !strings.EqualFold(h, cp.HeadSHA) {
+		return CarriedPR{}, false
+	}
+	return cp, true
+}
+
+// StackCarries lists the constituents repo#number carries (nil when it is
+// not a stack PR), as of the last enumeration.
+func (c *Client) StackCarries(repo string, number int) []int {
+	if c == nil {
 		return nil
 	}
-	seen := map[int]bool{}
+	key := c.stackRepoKey(repo)
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	if st := c.stacked.repos[key]; st != nil {
+		return slices.Clone(st.carries[number])
+	}
+	return nil
+}
+
+// NativeStackEntry reports repo#number's place in a GitHub native stack, as
+// of the last enumeration.
+func (c *Client) NativeStackEntry(repo string, number int) (NativeStackEntry, bool) {
+	if c == nil || number <= 0 {
+		return NativeStackEntry{}, false
+	}
+	key := c.stackRepoKey(repo)
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	if st := c.stacked.repos[key]; st != nil {
+		e, ok := st.native[number]
+		return e, ok
+	}
+	return NativeStackEntry{}, false
+}
+
+// nativeStackPtr is NativeStackEntry as an optional field value.
+func (c *Client) nativeStackPtr(repo string, number int) *NativeStackEntry {
+	if e, ok := c.NativeStackEntry(repo, number); ok {
+		return &e
+	}
+	return nil
+}
+
+func (c *Client) stackRepoKey(repo string) string {
+	owner, name := c.splitRepo(repo)
+	return canonicalPRDetailRepo(owner + "/" + name)
+}
+
+// stackCarriesLineRE matches a `Carries #1, #2` / `Stack: #1` line of a
+// stack PR's body. "Stack" needs the colon so prose ("stack overflow")
+// never matches, and the line must start with a reference after the
+// keyword.
+var stackCarriesLineRE = regexp.MustCompile(`(?im)^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(?:carries|stack[ \t]*:)(?:\*\*)?[ \t]*:?(?:\*\*)?[ \t]*(#\d+(?:[ \t]*(?:,|and|&)?[ \t]*#\d+)*)`)
+
+var stackRefRE = regexp.MustCompile(`#(\d+)`)
+
+// ParseStackCarries returns the PR numbers a stack PR's body declares it
+// carries, in order, without duplicates.
+func ParseStackCarries(body string) []int {
+	if body == "" {
+		return nil
+	}
 	var out []int
-	for _, line := range carriesLineRe.FindAllStringSubmatch(body, -1) {
-		if !carriesListOnly(line[1]) {
-			continue
-		}
-		for _, m := range dependsOnRefRe.FindAllStringSubmatch(line[1], -1) {
-			target := m[1]
-			if target == "" {
-				target = m[2]
-			}
-			if target != "" && !sameRepoName(target, repo) {
-				continue
-			}
-			n, err := strconv.Atoi(m[3])
+	seen := map[int]bool{}
+	for _, m := range stackCarriesLineRE.FindAllStringSubmatch(body, -1) {
+		for _, r := range stackRefRE.FindAllStringSubmatch(m[1], -1) {
+			n, err := strconv.Atoi(r[1])
 			if err != nil || n <= 0 || seen[n] {
 				continue
 			}
@@ -83,96 +292,273 @@ func ParseCarries(body, repo string) []int {
 			out = append(out, n)
 		}
 	}
-	sort.Ints(out)
 	return out
 }
 
-// sameRepoName compares owner/repo names case-insensitively. A repo given
-// without an owner matches on the name part alone.
-func sameRepoName(a, b string) bool {
-	if strings.EqualFold(a, b) {
-		return true
+// classifyStackedPRs decides which candidates are carried. contains reports
+// whether stack s's own commits include constituent k's head; it is only
+// called for pairs the body convention did not already decide. A stack must
+// be non-draft, target the constituent's base and have a different head.
+// Carrier cycles (only the body convention can make one) are broken by
+// leaving the lowest-numbered PR of the cycle uncarried, so a red cycle
+// still gets one fix.
+func classifyStackedPRs(cands []stackCandidate, pol config.StackedPRsPolicy, contains func(s, k stackCandidate) bool) map[int]CarriedPR {
+	if !pol.Detects() || len(cands) < 2 {
+		return nil
 	}
-	if !strings.Contains(b, "/") {
-		if i := strings.LastIndex(a, "/"); i >= 0 {
-			return strings.EqualFold(a[i+1:], b)
+	sorted := slices.Clone(cands)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Number < sorted[j].Number })
+	type edge struct {
+		stack  int
+		signal string
+	}
+	declared := map[int]map[int]bool{}
+	authorOf := map[int]string{}
+	for _, k := range sorted {
+		authorOf[k.Number] = k.Author
+	}
+	if pol.BodyConvention {
+		for _, s := range sorted {
+			if s.Draft {
+				continue
+			}
+			for _, n := range ParseStackCarries(s.Body) {
+				// A declaration sidelines another PR, so it counts only from
+				// a trusted stack PR, or for a PR by the same author.
+				if !s.BodyTrusted && !(s.Author != "" && strings.EqualFold(s.Author, authorOf[n])) {
+					continue
+				}
+				if declared[s.Number] == nil {
+					declared[s.Number] = map[int]bool{}
+				}
+				declared[s.Number][n] = true
+			}
+		}
+	}
+	carriers := map[int][]edge{}
+	heads := map[int]string{}
+	for _, k := range sorted {
+		heads[k.Number] = k.HeadSHA
+		for _, s := range sorted {
+			if s.Number == k.Number || s.Draft || s.BaseRef != k.BaseRef {
+				continue
+			}
+			if s.Native.Stack != 0 && s.Native.Stack == k.Native.Stack {
+				// Layers of one native stack: GitHub owns their relation.
+				continue
+			}
+			if s.HeadSHA != "" && strings.EqualFold(s.HeadSHA, k.HeadSHA) {
+				continue
+			}
+			switch {
+			case declared[s.Number][k.Number]:
+				carriers[k.Number] = append(carriers[k.Number], edge{s.Number, StackSignalBody})
+			case pol.HeadContainment && k.HeadSHA != "" && s.HeadSHA != "" && contains != nil && contains(s, k):
+				carriers[k.Number] = append(carriers[k.Number], edge{s.Number, StackSignalHead})
+			}
+		}
+	}
+	if len(carriers) == 0 {
+		return nil
+	}
+	// Break cycles: a carried PR must reach an uncarried root through its
+	// carriers. While some carried PR cannot, uncarry the lowest-numbered
+	// such PR.
+	reachesRoot := func(start int) bool {
+		seen := map[int]bool{start: true}
+		queue := []int{start}
+		for len(queue) > 0 {
+			n := queue[0]
+			queue = queue[1:]
+			for _, e := range carriers[n] {
+				if len(carriers[e.stack]) == 0 {
+					return true
+				}
+				if !seen[e.stack] {
+					seen[e.stack] = true
+					queue = append(queue, e.stack)
+				}
+			}
+		}
+		return false
+	}
+	for {
+		stuck := 0
+		for _, k := range sorted {
+			if len(carriers[k.Number]) > 0 && !reachesRoot(k.Number) {
+				stuck = k.Number
+				break
+			}
+		}
+		if stuck == 0 {
+			break
+		}
+		delete(carriers, stuck)
+	}
+	out := map[int]CarriedPR{}
+	for _, k := range sorted {
+		edges := carriers[k.Number]
+		if len(edges) == 0 {
+			continue
+		}
+		// Prefer a carrier that is itself a root (lowest number); otherwise
+		// walk the lowest-numbered carrier chain to its root.
+		var direct *edge
+		for i := range edges {
+			if len(carriers[edges[i].stack]) == 0 {
+				direct = &edges[i]
+				break
+			}
+		}
+		if direct != nil {
+			out[k.Number] = CarriedPR{Stack: direct.stack, Signal: direct.signal, HeadSHA: heads[k.Number]}
+			continue
+		}
+		first := edges[0]
+		root, seen := first.stack, map[int]bool{k.Number: true}
+		for len(carriers[root]) > 0 && !seen[root] {
+			seen[root] = true
+			next := carriers[root][0].stack
+			for _, e := range carriers[root] {
+				if len(carriers[e.stack]) == 0 {
+					next = e.stack
+					break
+				}
+			}
+			root = next
+		}
+		out[k.Number] = CarriedPR{Stack: root, Via: first.stack, Signal: first.signal, HeadSHA: heads[k.Number]}
+	}
+	return out
+}
+
+// stackCarriesOf inverts a classification: stack -> sorted constituents.
+func stackCarriesOf(carried map[int]CarriedPR) map[int][]int {
+	out := map[int][]int{}
+	for n, cp := range carried {
+		out[cp.Stack] = append(out[cp.Stack], n)
+	}
+	for _, list := range out {
+		sort.Ints(list)
+	}
+	return out
+}
+
+// stackFingerprint identifies the open-PR shape the classification depends
+// on: numbers, heads, bases, draft state and the declared carries.
+func stackFingerprint(cands []stackCandidate, pol config.StackedPRsPolicy) string {
+	parts := make([]string, 0, len(cands)+1)
+	parts = append(parts, fmt.Sprintf("%t%t%t", pol.Enabled, pol.HeadContainment, pol.BodyConvention))
+	for _, k := range cands {
+		parts = append(parts, fmt.Sprintf("%d:%s:%s:%t:%s:%t:%v", k.Number, k.HeadSHA, k.BaseRef, k.Draft, k.Author, k.BodyTrusted, ParseStackCarries(k.Body)))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "|")
+}
+
+// detectStackedPRs classifies one repository's open PRs and records the
+// result for CarriedIn. It never fails the enumeration: a lookup error
+// leaves the affected pairs uncarried (the safe direction — the PR keeps
+// its ordinary handling) and is retried next pass.
+func (c *Client) detectStackedPRs(ctx context.Context, owner, name string, prs []*gh.PullRequest) map[int]CarriedPR {
+	if c == nil {
+		return nil
+	}
+	repo := owner + "/" + name
+	key := canonicalPRDetailRepo(repo)
+	pol := c.stackedPRsPolicy(repo)
+	cands := make([]stackCandidate, 0, len(prs))
+	heads := make(map[int]string, len(prs))
+	for _, pr := range prs {
+		if pr == nil {
+			continue
+		}
+		headRef, _, _ := prHeadOrigin(pr)
+		cand := stackCandidate{
+			Number:  pr.GetNumber(),
+			HeadSHA: prHeadSHA(pr),
+			HeadRef: headRef,
+			BaseRef: prBaseRef(pr),
+			Body:    pr.GetBody(),
+			Draft:   pr.GetDraft(),
+			Author:  strings.TrimSpace(safeGetLogin(pr.GetUser())),
+		}
+		// Only a PR that declares a stack needs its trust worked out.
+		if pol.BodyConvention && len(ParseStackCarries(cand.Body)) > 0 {
+			cand.BodyTrusted = c.stackPRTrusted(pr)
+		}
+		cands = append(cands, cand)
+		heads[pr.GetNumber()] = prHeadSHA(pr)
+	}
+	fp := stackFingerprint(cands, pol)
+
+	c.stacked.mu.Lock()
+	prev := c.stacked.repos[key]
+	if prev != nil && prev.fingerprint == fp {
+		out := prev.carried
+		c.stacked.mu.Unlock()
+		return out
+	}
+	c.stacked.mu.Unlock()
+
+	var carried map[int]CarriedPR
+	var native map[int]NativeStackEntry
+	if pol.Enabled {
+		wantCommits := pol.HeadContainment && stackHasPair(cands) && c.stackCommitsMissing(cands)
+		wantNative := stackHasLayerShape(cands) && c.nativeStacksSupported(ctx)
+		if wantCommits || wantNative {
+			native = c.fetchStackGraph(ctx, owner, name, wantNative)
+		}
+		for i := range cands {
+			cands[i].Native = native[cands[i].Number]
+		}
+	}
+	if pol.Detects() {
+		budget := stackCompareBudget
+		carried = classifyStackedPRs(cands, pol, func(s, k stackCandidate) bool {
+			return c.stackContains(ctx, owner, name, s, k, &budget)
+		})
+	}
+	carries := stackCarriesOf(carried)
+	cur := &stackRepoState{fingerprint: fp, carried: carried, carries: carries, heads: heads, native: native}
+	c.stacked.mu.Lock()
+	if c.stacked.repos == nil {
+		c.stacked.repos = map[string]*stackRepoState{}
+	}
+	c.stacked.repos[key] = cur
+	c.stacked.mu.Unlock()
+
+	if prev != nil && pol.Enabled && pol.OnStackMerged != config.StackMergedOff && pol.OnStackMerged != "" {
+		c.handleLandedStacks(ctx, owner, name, prev, heads, pol.OnStackMerged)
+	}
+	if c.logger != nil && len(carried) > 0 {
+		c.logger.Debug("stacked PRs: carried constituents", slog.String("repo", repo), slog.Int("carried", len(carried)), slog.Int("stacks", len(carries)))
+	}
+	return carried
+}
+
+// stackHasPair reports whether some non-draft PR shares a base with another
+// PR, i.e. whether any containment check could be asked at all.
+func stackHasPair(cands []stackCandidate) bool {
+	bases := map[string]int{}
+	nonDraft := map[string]bool{}
+	for _, k := range cands {
+		bases[k.BaseRef]++
+		if !k.Draft {
+			nonDraft[k.BaseRef] = true
+		}
+	}
+	for b, n := range bases {
+		if n > 1 && nonDraft[b] {
+			return true
 		}
 	}
 	return false
 }
 
-// stackBody is the slice of an open PR that carried-PR detection reads.
-type stackBody struct {
-	Number int
-	Body   string
-	// Author is the PR author's login, compared case-insensitively.
-	Author string
-	// Trusted reports whether the PR may declare a stack over other
-	// authors' PRs (Client.stackPRTrusted).
-	Trusted bool
-}
-
-// stackMayCarry reports whether stack may carry constituent: a trusted
-// stack carries any open PR, any stack carries its own author's PRs.
-func stackMayCarry(stack, constituent stackBody) bool {
-	if stack.Trusted {
-		return true
-	}
-	return stack.Author != "" && strings.EqualFold(stack.Author, constituent.Author)
-}
-
-// carriedIndex maps each carried PR number to the open stack PR that
-// carries it. Only open PRs are passed in, so a constituent listed by a
-// closed or merged stack is not carried. A PR never carries itself, an
-// untrusted stack carries only its own author's PRs (stackMayCarry), two
-// PRs that list each other cancel out (neither can be the one under test),
-// and when several stacks carry the same PR the lowest stack number wins so
-// the "Carried in #N" caption is stable across polls.
-func carriedIndex(prs []stackBody, repo string) map[int]int {
-	open := make(map[int]stackBody, len(prs))
-	for _, pr := range prs {
-		open[pr.Number] = pr
-	}
-	carries := map[int][]int{}
-	for _, pr := range prs {
-		for _, n := range ParseCarries(pr.Body, repo) {
-			constituent, isOpen := open[n]
-			if n != pr.Number && isOpen && stackMayCarry(pr, constituent) {
-				carries[pr.Number] = append(carries[pr.Number], n)
-			}
-		}
-	}
-	if len(carries) == 0 {
-		return nil
-	}
-	lists := func(stack, n int) bool {
-		for _, c := range carries[stack] {
-			if c == n {
-				return true
-			}
-		}
-		return false
-	}
-	out := map[int]int{}
-	for stack, constituents := range carries {
-		for _, n := range constituents {
-			if lists(n, stack) {
-				continue
-			}
-			if prev, ok := out[n]; !ok || stack < prev {
-				out[n] = stack
-			}
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 // stackPRTrusted reports whether pr may declare a stack over other
 // authors' PRs: not a draft, head branch in the repository itself, and an
-// author the hive trusts (stackAuthorTrusted).
+// author the hive trusts (authorTrusted, the rule issueAuthorTrusted uses).
 func (c *Client) stackPRTrusted(pr *gh.PullRequest) bool {
 	if pr == nil || pr.GetDraft() {
 		return false
@@ -181,43 +567,4 @@ func (c *Client) stackPRTrusted(pr *gh.PullRequest) bool {
 		return false
 	}
 	return c.authorTrusted(pr.GetUser(), pr.GetAuthorAssociation())
-}
-
-// carriedIndexFromPRs is carriedIndex over a listing of open PRs.
-func (c *Client) carriedIndexFromPRs(prs []*gh.PullRequest, repo string) map[int]int {
-	bodies := make([]stackBody, 0, len(prs))
-	for _, pr := range prs {
-		if pr == nil {
-			continue
-		}
-		body := stackBody{Number: pr.GetNumber(), Author: strings.TrimSpace(safeGetLogin(pr.GetUser()))}
-		// Only a PR that declares a stack needs its trust worked out.
-		if parsed := ParseCarries(pr.GetBody(), repo); len(parsed) > 0 {
-			body.Body = pr.GetBody()
-			body.Trusted = c.stackPRTrusted(pr)
-		}
-		bodies = append(bodies, body)
-	}
-	return carriedIndex(bodies, repo)
-}
-
-// carriedStackRe reads the stack number back out of a carried row's reason.
-var carriedStackRe = regexp.MustCompile(`Carried in #(\d+)`)
-
-// carriedStackOf returns the stack PR a work row says carries it.
-func carriedStackOf(row *RepoWorkPR) (int, bool) {
-	if row == nil || row.Bucket != workBucketPRCarried {
-		return 0, false
-	}
-	m := carriedStackRe.FindStringSubmatch(row.Reason)
-	if m == nil {
-		return 0, false
-	}
-	n, err := strconv.Atoi(m[1])
-	return n, err == nil && n > 0
-}
-
-// carriedReason is the work-view caption of a carried PR.
-func carriedReason(stack int) string {
-	return "Carried in #" + strconv.Itoa(stack)
 }
