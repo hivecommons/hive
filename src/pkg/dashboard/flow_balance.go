@@ -144,15 +144,6 @@ func (s *Server) flowBalanceInput(status *StatusPayload) autobalance.Input {
 	}
 }
 
-// modeThreshold returns the configured threshold for a governor mode, falling
-// back to the effective (repo-scaled) value the status payload carries.
-func modeThreshold(gov config.GovernorConfig, mode string, fallback int) int {
-	if m, ok := gov.Modes[mode]; ok && m.Threshold > 0 {
-		return m.Threshold
-	}
-	return fallback
-}
-
 // effectiveModeThreshold returns the threshold the governor ladders on for a
 // mode: the repo-count-scaled effective value, computed the same way
 // /api/governor reports it (hivecommons/hive#22673). The status payload value
