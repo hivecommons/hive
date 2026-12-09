@@ -55,6 +55,9 @@ const (
 	// once per (agent, node, pod-start detail) instead of the kick failing as
 	// an ordinary timeout.
 	ClassSandboxJobNeverStarted = crux.ClassSandboxJobNeverStarted
+	// ClassSandboxJobStartStalled: a Job-runtime kick pod kept pulling its
+	// images past the extended start grace (hivecommons/hive#22507).
+	ClassSandboxJobStartStalled = crux.ClassSandboxJobStartStalled
 	// ClassIssueRequestStuck and ClassEffectLedgerOpStuck are queue-health
 	// classes: a relay request that keeps failing or a journaled external
 	// effect that stays Unknown is work the hive is silently not doing. Both
@@ -318,6 +321,7 @@ var Classes = map[string]ClassSpec{
 	// grace already waited, and the manager keys it per (agent, node, pod-start
 	// detail), so one issue covers a bad node or storage backend (#22253).
 	ClassSandboxJobNeverStarted: {Component: "agent-runtime", Severity: "medium", MinCount: 1, Keywords: []string{"did not start its sandbox", "job_never_started", "sandbox job never started"}},
+	ClassSandboxJobStartStalled: {Component: "agent-runtime", Severity: "medium", MinCount: 1, Keywords: []string{"still pulling its images", "job_start_stalled", "sandbox job start stalled"}},
 }
 
 // LogFedClass returns the LogFed class whose Keyword msg contains, or "".

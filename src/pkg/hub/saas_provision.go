@@ -3032,6 +3032,9 @@ rules:
   resources: ["pods", "pods/log"]
   verbs: ["get", "list"]
 - apiGroups: [""]
+  resources: ["events"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
   resources: ["serviceaccounts"]
   verbs: ["get"]
 ---

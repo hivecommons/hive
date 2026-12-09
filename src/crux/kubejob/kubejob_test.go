@@ -77,6 +77,11 @@ type fakeAPI struct {
 	logGets      int
 	podListGets  int
 	jobCreations int
+	// eventLists is the body per pod-events GET (the start grace's pull
+	// progress, #22507); empty serves no events. eventsForbidden answers 403.
+	eventLists      []string
+	eventGets       int
+	eventsForbidden bool
 }
 
 // pick returns the i-th entry of a script, repeating the last.
@@ -241,6 +246,15 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 				f.logGets++
 			}
 			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/events"):
+			if f.eventsForbidden {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"kind":"Status","message":"events is forbidden"}`))
+				return
+			}
+			body := pick(f.eventLists, f.eventGets, `{"items":[]}`)
+			f.eventGets++
+			_, _ = w.Write([]byte(body))
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/serviceaccounts/"):
 			if f.saForbidden {
 				w.WriteHeader(http.StatusForbidden)
@@ -310,6 +324,9 @@ func newLauncher(srv *httptest.Server, opts Options) *Launcher {
 		TokenPath:  filepath.Join("/nonexistent", "token"),
 		Now:        func() time.Time { return time.Unix(1700000000, 0) },
 		PodName:    testSelfPod,
+		// Each test gets its own breaker: the process-wide one would carry
+		// one test's job_never_started failures into the next.
+		Breaker: NewNodeBreaker(),
 	}
 }
 
