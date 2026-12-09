@@ -75,10 +75,12 @@ var (
 	// does not mark itself.
 	codeSpanRE = regexp.MustCompile("(?s)```.*?```|`[^`\\n]*`")
 	// trackerPhraseRE is a body that names itself a release or port tracker.
-	trackerPhraseRE = regexp.MustCompile(`(?i)\b(?:release|port|ports|upstream)\s+tracker\b|\btracking\s+issue\b`)
+	trackerPhraseRE = regexp.MustCompile(`(?i)\b(?:release|port|ports|upstream)\s+tracker\b`)
 	// itemRefRE matches an issue or pull request reference anywhere in a
 	// body line (bullet, table cell or prose), not only a checkbox entry.
-	itemRefRE          = regexp.MustCompile(`(?:[\w.-]+/[\w.-]+)?#\d+`)
+	// Group 1 is the issue number; a "#N" glued to a word (an anchor like
+	// page#12) is not a reference.
+	itemRefRE          = regexp.MustCompile(`(?:^|[^\w&/.-])(?:[\w.-]+/[\w.-]+)?#(\d+)`)
 	umbrellaTaskListRE = regexp.MustCompile(`(?m)^\s*[-*]\s*\[[ xX]\]\s*(?:[\w.-]+/[\w.-]+)?#\d+`)
 )
 
@@ -189,8 +191,9 @@ func releaseTracker(body string, need int) bool {
 		return false
 	}
 	seen := map[string]bool{}
-	for _, ref := range itemRefRE.FindAllString(body, -1) {
-		seen[ref] = true
+	// Key by number alone so "#12" and "owner/repo#12" count once.
+	for _, m := range itemRefRE.FindAllStringSubmatch(body, -1) {
+		seen[m[1]] = true
 	}
 	return len(seen) >= need
 }
