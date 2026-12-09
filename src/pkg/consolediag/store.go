@@ -274,7 +274,7 @@ func (s *Store) Ingest(id Identity, entries []Entry) (IngestResult, error) {
 			// Client gap markers become stored records too, so they are
 			// charged to the same per-contributor quota as lines; otherwise a
 			// client could flood the store with gap entries.
-			g.Kind, g.GapReason, g.GapCount = KindGap, e.Gap, clampGapCount(uint64(e.Count))
+			g.Kind, g.GapReason, g.GapCount = KindGap, e.Gap, clampClientCount(e.Count)
 			if !s.takeQuotaLocked(id.Contributor, g.size(), now) {
 				res.QuotaDrops++
 				continue
@@ -536,4 +536,16 @@ func clampGapCount(missing uint64) int {
 		return math.MaxInt32
 	}
 	return int(missing)
+}
+
+// clampClientCount bounds a client-supplied gap count to [0, MaxInt32].
+func clampClientCount(n int) int {
+	switch {
+	case n < 0:
+		return 0
+	case n > math.MaxInt32:
+		return math.MaxInt32
+	default:
+		return n
+	}
 }
