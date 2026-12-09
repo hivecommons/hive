@@ -261,6 +261,12 @@ func (g *guardServer) start(t *testing.T) *httptest.Server {
 		}
 	}))
 	t.Cleanup(srv.Close)
+	// The process-wide 404 negative cache is keyed by host:port, and the
+	// kernel can hand this server a port an earlier test's server used. A
+	// 404 cached for /repos/o/r/pulls/N there would be replayed here, so
+	// prIsDirty would read the PR as mergeable and a dirty PR would absorb
+	// the head (hivecommons/hive#22549, same shape as #21152).
+	ResetREST404NegativeCacheForTest()
 	return srv
 }
 
