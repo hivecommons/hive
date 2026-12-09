@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.119.4)
+
+### Fixed
+
+- A push to a PR whose merge-queue entry the hive queued now withdraws that entry and queues the new head, instead of letting the older head land while the newer commits never reach the base.
+
 ## 2026-12-09 (v6.119.3)
 
 ### Fixed
