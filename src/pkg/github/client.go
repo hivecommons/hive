@@ -75,10 +75,6 @@ type Client struct {
 	// transiently refused fetch does not publish the repo as empty
 	// (enumerate_lastgood.go). Zero value is ready to use.
 	lastGoodEnum lastGoodEnumeration
-	// carried keeps each repo's stack-carried PRs from the newest
-	// enumeration for the webhook re-read path (stacked_prs.go,
-	// hivecommons/hive#22615). Zero value is ready to use.
-	carried carriedPRs
 	// openSnapshots keeps each repo's newest set of open issue numbers so a
 	// parent's tracker progress counts children filed in another managed
 	// repo (cross_repo_children.go, hivecommons/hive#18680). Zero value is
@@ -2742,11 +2738,10 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	holdSources := c.newHoldSourceDetector(HoldKindPR, owner, repoName, now)
 	defer holdSources.flush()
 
-	// PRs carried by an open stack PR are tested there; they stay out of
-	// Items and Held so no fix-pr, CI repair or automerge acts on them
-	// (stacked_prs.go, hivecommons/hive#22615).
-	carriedBy := carriedIndexFromPRs(allPRs, repo)
-	c.carried.store(repo, carriedBy)
+	// PRs carried by an open, trusted stack PR are tested there; they stay
+	// out of Items and Held so neither fix-pr dispatch nor CI repair acts on
+	// them (stacked_prs.go, hivecommons/hive#22615).
+	carriedBy := c.carriedIndexFromPRs(allPRs, repo)
 
 	for _, pr := range allPRs {
 		totalPRs++
