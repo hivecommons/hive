@@ -361,6 +361,7 @@ func overviewTotals(status *StatusPayload) FrontendOverviewTotals {
 			addOverviewBreakdown(totals.PRs.Breakdown, "hold", pb.Hold)
 			addOverviewBreakdown(totals.PRs.Breakdown, "draft", pb.Draft)
 			addOverviewBreakdown(totals.PRs.Breakdown, "filtered", pb.Filtered)
+			addOverviewBreakdown(totals.PRs.Breakdown, "carried", pb.Carried)
 			addOverviewBreakdown(totals.PRs.Breakdown, "other", pb.Other)
 			continue
 		}
@@ -697,6 +698,7 @@ func overviewPartitionDetails(totals FrontendOverviewTotals, issueOutside, prOut
 	prRows := []FrontendActionableBreakdownTerm{
 		overviewBreakdownTerm("exempt-pr-labels", "exempt PR labels", totals.PRs.Breakdown["filtered"], "PR matches governor.labels.exempt or a permanent exempt label such as do-not-merge.", "governor.labels.exempt", overviewValue(meta.ExemptLabels), "Open Settings → Labels to edit exempt labels, or edit hive.yaml governor.labels.exempt.", "Labels", "/docs/dashboard-sections.md#overview"),
 		overviewBreakdownTerm("draft-prs", "draft PRs", totals.PRs.Breakdown["draft"], "Draft pull requests stay outside Actionable now until marked ready for review.", "GitHub draft PR state", "draft=true", "Use GitHub's Ready for review button when the PR should count.", "", "/docs/dashboard-sections.md#overview"),
+		overviewBreakdownTerm("carried-prs", "carried PRs", totals.PRs.Breakdown["carried"], "PR is carried by an open stack PR, which is where its CI runs and gets fixed.", "stack PR body", "Carries: #N / Stack: #N line in an open PR", "Remove the PR from the stack PR's Carries line, or close the stack PR, to make it actionable again.", "", "/docs/dashboard-sections.md#overview"),
 		overviewBreakdownTerm("hold-adjacent-other-prs", "hold-adjacent/other PRs", totals.PRs.Breakdown["other"], "Open PR did not enter an explicit scanner bucket; this is the safety remainder.", "enumeration fallback", "unclassified open PR remainder", "Check labels, draft state, and scanner rules; if this persists, add a dedicated classifier.", "", "/docs/dashboard-sections.md#overview"),
 	}
 	prRows = overviewExactOutsideRows(prRows, prOutside, "hold-adjacent-other-prs")

@@ -1,0 +1,1 @@
+- A pull request named on a `Carries: #N` or `Stack: #N` line of another open pull request is now treated as carried by that stack: it leaves the actionable and held-repair sets, so the hive no longer dispatches fix-pr, CI repair or automerge for it, and the work view lists it as "Carried in #N" until the stack closes or drops it (#22615).

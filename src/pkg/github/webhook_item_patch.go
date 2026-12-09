@@ -224,6 +224,10 @@ func (c *Client) classifyWebhookPR(repo string, pr *gh.PullRequest, labels []str
 		if pr.GetDraft() {
 			row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRDraft, "Held draft")
 			patch.WorkPR = &row
+		} else if stack, carried := c.carried.stackOf(repo, pr.GetNumber()); carried {
+			// Repaired through its stack PR, not on its own (#22615).
+			row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRCarried, "Held; "+carriedReason(stack))
+			patch.WorkPR = &row
 		} else {
 			full.HoldSources = sources
 			patch.PR = &full
@@ -236,6 +240,10 @@ func (c *Client) classifyWebhookPR(repo string, pr *gh.PullRequest, labels []str
 	}
 	if pr.GetDraft() {
 		row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRDraft, "Draft")
+		return WebhookItemPatch{Bucket: WebhookBucketSidelined, WorkPR: &row}
+	}
+	if stack, carried := c.carried.stackOf(repo, pr.GetNumber()); carried {
+		row := c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRCarried, carriedReason(stack))
 		return WebhookItemPatch{Bucket: WebhookBucketSidelined, WorkPR: &row}
 	}
 	return WebhookItemPatch{Bucket: WebhookBucketActionable, PR: &full}
