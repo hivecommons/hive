@@ -18,10 +18,31 @@ import (
 // signal afterwards.
 func setTestCIPressure(t *testing.T, level string) {
 	t.Helper()
-	github.SetCIPressure(map[string]github.CIPressureStatus{
-		"widgets": {Level: level, Queued: 6, InProgress: 2, OldestQueuedAgeS: 720},
-	})
+	setTestCIPressureLevels(t, map[string]string{"widgets": level})
+}
+
+// setTestCIPressureLevels publishes a level per repo for the test and
+// clears the signal afterwards.
+func setTestCIPressureLevels(t *testing.T, levels map[string]string) {
+	t.Helper()
+	byRepo := map[string]github.CIPressureStatus{}
+	for repo, level := range levels {
+		byRepo[repo] = github.CIPressureStatus{Level: level, Queued: 6, InProgress: 2, OldestQueuedAgeS: 720}
+	}
+	github.SetCIPressure(byRepo)
 	t.Cleanup(func() { github.SetCIPressure(nil) })
+}
+
+// setTestCIPressureCase publishes level on widgets, the repo the producer
+// tests' PRs sit on; "other-saturated" leaves widgets normal and saturates
+// another repo, which must not park widgets.
+func setTestCIPressureCase(t *testing.T, level string) {
+	t.Helper()
+	if level == "other-saturated" {
+		setTestCIPressureLevels(t, map[string]string{"widgets": "normal", "gadgets": "saturated"})
+		return
+	}
+	setTestCIPressure(t, level)
 }
 
 // ciPressureTestConfig is escalationTestConfig plus a ci_pressure mode.
@@ -62,23 +83,76 @@ func TestDecideCIPressureDeferral(t *testing.T) {
 func TestCIPressureProducerSkipped_PerProducer(t *testing.T) {
 	for _, producer := range ciPressureDeferredProducers {
 		setTestCIPressure(t, "busy")
-		if !ciPressureProducerSkipped(ciPressureTestConfig(config.CIPressureModeEnforce), producer, discardLogger()) {
+		if !ciPressureProducerSkipped(ciPressureTestConfig(config.CIPressureModeEnforce), producer, "acme/widgets", discardLogger()) {
 			t.Errorf("%s: enforce with a busy queue must park the producer", producer)
 		}
 		setTestCIPressure(t, "saturated")
-		if !ciPressureProducerSkipped(ciPressureTestConfig(config.CIPressureModeEnforce), producer, discardLogger()) {
+		if !ciPressureProducerSkipped(ciPressureTestConfig(config.CIPressureModeEnforce), producer, "acme/widgets", discardLogger()) {
 			t.Errorf("%s: enforce with a saturated queue must park the producer", producer)
 		}
-		if ciPressureProducerSkipped(ciPressureTestConfig(config.CIPressureModeObserve), producer, discardLogger()) {
+		if ciPressureProducerSkipped(ciPressureTestConfig(config.CIPressureModeObserve), producer, "acme/widgets", discardLogger()) {
 			t.Errorf("%s: observe must keep the producer running", producer)
 		}
 		setTestCIPressure(t, "normal")
-		if ciPressureProducerSkipped(ciPressureTestConfig(config.CIPressureModeEnforce), producer, discardLogger()) {
+		if ciPressureProducerSkipped(ciPressureTestConfig(config.CIPressureModeEnforce), producer, "acme/widgets", discardLogger()) {
 			t.Errorf("%s: a normal queue must keep the producer running", producer)
 		}
 	}
-	if ciPressureProducerSkipped(nil, "stale_red_base_refresh", discardLogger()) {
+	if ciPressureProducerSkipped(nil, "stale_red_base_refresh", "acme/widgets", discardLogger()) {
 		t.Error("a nil config must keep the producer running")
+	}
+}
+
+// The gate is per repo: a saturated repo parks the producer there and
+// nowhere else, and a repo with no published level is never parked.
+func TestCIPressureGate_PerRepo(t *testing.T) {
+	setTestCIPressureLevels(t, map[string]string{"widgets": "saturated", "gadgets": "normal"})
+	for _, producer := range ciPressureDeferredProducers {
+		g := newCIPressureGate(ciPressureTestConfig(config.CIPressureModeEnforce), producer, discardLogger())
+		if !g.parked("acme/widgets") || !g.parked("widgets") {
+			t.Errorf("%s: the saturated repo must be parked (bare or owner/name)", producer)
+		}
+		if g.parked("acme/gadgets") {
+			t.Errorf("%s: a normal repo must keep running while another repo is saturated", producer)
+		}
+		if g.parked("acme/unprobed") {
+			t.Errorf("%s: a repo with no published level must keep running", producer)
+		}
+		if g.allParked([]string{"widgets", "gadgets"}) {
+			t.Errorf("%s: allParked must be false while one repo runs", producer)
+		}
+		if !g.allParked([]string{"widgets"}) || g.allParked(nil) {
+			t.Errorf("%s: allParked must be true for only parked repos and false for none", producer)
+		}
+	}
+}
+
+// A dependency-bot rebase request is parked on a busy repo (askRenovate
+// answers retry before any write) and still asked on a normal one.
+func TestDepBotAskRenovate_CIPressure(t *testing.T) {
+	setTestCIPressureLevels(t, map[string]string{"widgets": "busy", "gadgets": "normal"})
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		repo      string
+		wantEdits int
+	}{
+		{"enforce busy repo parks", config.CIPressureModeEnforce, "acme/widgets", 0},
+		{"enforce normal repo asks while another is busy", config.CIPressureModeEnforce, "acme/gadgets", 1},
+		{"observe busy repo asks", config.CIPressureModeObserve, "acme/widgets", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := &depBotRebaseFakeReader{depBotFakeReader: depBotFakeReader{body: renovateDefaultBody}}
+			parked := newCIPressureGate(ciPressureTestConfig(tc.mode), "dependency_bot_rebase", discardLogger()).parked
+			c := depBotRebaseCheck{reader: reader, window: depBotRebaseWindow, logger: discardLogger(), ciPressureParked: parked}
+			got := c.askRenovate(context.Background(), tc.repo, github.PullRequest{Number: 7, HeadSHA: "abc", Author: renovateBotAuthor}, "tick")
+			if len(reader.edits) != tc.wantEdits {
+				t.Fatalf("rebase requests written = %d, want %d (ask = %v)", len(reader.edits), tc.wantEdits, got)
+			}
+			if tc.wantEdits == 0 && got != depBotAskRetry {
+				t.Fatalf("parked ask = %v, want retry so the request goes out on a later pass", got)
+			}
+		})
 	}
 }
 
@@ -95,10 +169,11 @@ func TestRefreshStaleRedBehindPRs_CIPressure(t *testing.T) {
 		{"enforce busy parks", config.CIPressureModeEnforce, "busy", 0},
 		{"observe busy runs", config.CIPressureModeObserve, "busy", 1},
 		{"enforce normal runs", config.CIPressureModeEnforce, "normal", 1},
+		{"enforce runs while another repo is saturated", config.CIPressureModeEnforce, "other-saturated", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetStaleRedRefresh(t)
-			setTestCIPressure(t, tc.level)
+			setTestCIPressureCase(t, tc.level)
 			cfg := ciPressureTestConfig(tc.mode)
 			f := &fakeStaleRedRefresher{bases: greenPytestBase("base1"), out: github.StaleRedRefreshOutcome{Updated: true, Settled: true, BehindBy: 3}}
 			got := refreshStaleRedBehindPRs(context.Background(), cfg, f, actionableWith(staleRedPR(544, "head1")), nil, discardLogger(), now)
@@ -140,10 +215,11 @@ func TestRerunTransientTriagedPRs_CIPressure(t *testing.T) {
 		{"enforce busy parks", config.CIPressureModeEnforce, "busy", 0},
 		{"observe busy runs", config.CIPressureModeObserve, "busy", 1},
 		{"enforce normal runs", config.CIPressureModeEnforce, "normal", 1},
+		{"enforce runs while another repo is saturated", config.CIPressureModeEnforce, "other-saturated", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, _ := newTestEscalationStore(t)
-			setTestCIPressure(t, tc.level)
+			setTestCIPressureCase(t, tc.level)
 			cfg := ciPressureTestConfig(tc.mode)
 			actionable := actionableWith(transientRedPR())
 			recordRedStaleness(cfg, actionable)
@@ -177,9 +253,10 @@ func TestMaintainHeldPRMergeability_CIPressure(t *testing.T) {
 		{"enforce busy parks", config.CIPressureModeEnforce, "busy", 0},
 		{"observe busy runs", config.CIPressureModeObserve, "busy", 1},
 		{"enforce normal runs", config.CIPressureModeEnforce, "normal", 1},
+		{"enforce runs while another repo is saturated", config.CIPressureModeEnforce, "other-saturated", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setTestCIPressure(t, tc.level)
+			setTestCIPressureCase(t, tc.level)
 			store := newTestHoldGuardStore(t)
 			fake := &holdGuardServer{commits: map[int][]map[string]any{
 				7: {ghCommit("c1", "strategist-bot", "docs: plan"), ghMergeCommit("c2", "hive-bot", "Merge branch 'main' into feature", "c1", "b1")},

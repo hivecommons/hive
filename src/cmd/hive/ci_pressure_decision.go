@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -89,7 +90,7 @@ func observeCIPressure(ctx context.Context, cfg config.CIPressureConfig, repos [
 
 // ciPressureDeferredProducers names the speculative CI producers #22650
 // parks for the cycle when governor.ci_pressure.mode is enforce and the
-// level is busy or worse on a watched repo. Names that also name an API
+// level is busy or worse on the repo it would act on. Names that also name an API
 // budget step (github.APIBudgetUnstickSteps) mean the same producer there.
 var ciPressureDeferredProducers = []string{
 	"stale_red_base_refresh",
@@ -122,28 +123,67 @@ func decideCIPressureDeferral(mode string, busyOrWorse bool) ciPressureDeferral 
 	return d
 }
 
-// ciPressureProducerSkipped reports one producer's #22650 decision and logs
-// it: parked in enforce with the queue busy or worse, would-park in observe,
-// nothing while the level is normal or the mode is off. The level is the
-// last one the eval cycle published (github.CIPressureBusyOrWorse), so
-// producers the sweep workers run between cycles see the same decision the
-// publishing cycle would.
-func ciPressureProducerSkipped(cfg *config.Config, producer string, logger *slog.Logger) bool {
+// ciPressureGate is one producer pass's #22650 decision, made per repo:
+// enforce parks the producer on a repo whose own published level is busy or
+// worse (github.CIPressureBusyOrWorseFor) and leaves the other repos running;
+// observe logs where enforce would park. Each repo is decided and logged once
+// per pass. The level is the last one the eval cycle published, so producers
+// the sweep workers run between cycles see the same decision the publishing
+// cycle would. A nil gate parks nothing.
+type ciPressureGate struct {
+	mode     string
+	producer string
+	logger   *slog.Logger
+	decided  map[string]bool
+}
+
+func newCIPressureGate(cfg *config.Config, producer string, logger *slog.Logger) *ciPressureGate {
 	mode := config.CIPressureModeOff
 	if cfg != nil {
 		mode = cfg.Governor.CIPressure().Mode
 	}
-	d := decideCIPressureDeferral(mode, github.CIPressureBusyOrWorse())
-	switch {
-	case d.Defer:
-		if logger != nil {
-			logger.Info("ci pressure: producer parked for the cycle", "producer", producer, "mode", d.Mode)
-		}
-		return true
-	case d.Mode == config.CIPressureModeObserve && d.BusyOrWorse:
-		if logger != nil {
-			logger.Info("ci pressure: producer would be parked in enforce mode", "producer", producer, "mode", d.Mode)
+	return &ciPressureGate{mode: mode, producer: producer, logger: logger, decided: map[string]bool{}}
+}
+
+// parked reports whether the producer is parked on repo this pass.
+func (g *ciPressureGate) parked(repo string) bool {
+	if g == nil || g.mode == config.CIPressureModeOff {
+		return false
+	}
+	key := strings.ToLower(repo)
+	if p, ok := g.decided[key]; ok {
+		return p
+	}
+	d := decideCIPressureDeferral(g.mode, github.CIPressureBusyOrWorseFor(repo))
+	g.decided[key] = d.Defer
+	if g.logger != nil {
+		switch {
+		case d.Defer:
+			g.logger.Info("ci pressure: producer parked for the cycle", "producer", g.producer, "repo", repo, "mode", d.Mode)
+		case d.Mode == config.CIPressureModeObserve && d.BusyOrWorse:
+			g.logger.Info("ci pressure: producer would be parked in enforce mode", "producer", g.producer, "repo", repo, "mode", d.Mode)
 		}
 	}
-	return false
+	return d.Defer
+}
+
+// allParked reports whether the producer is parked on every one of repos
+// (false for none). A producer with a pass clock or sweep interval returns
+// before spending it only then, so a hive whose every queue is backed up
+// resumes on the first cycle after the level drops.
+func (g *ciPressureGate) allParked(repos []string) bool {
+	if len(repos) == 0 {
+		return false
+	}
+	for _, repo := range repos {
+		if !g.parked(repo) {
+			return false
+		}
+	}
+	return true
+}
+
+// ciPressureProducerSkipped is the one-repo form of ciPressureGate.parked.
+func ciPressureProducerSkipped(cfg *config.Config, producer, repo string, logger *slog.Logger) bool {
+	return newCIPressureGate(cfg, producer, logger).parked(repo)
 }

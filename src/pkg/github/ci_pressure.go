@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -89,19 +90,22 @@ func CIPressureFor(repo string) (CIPressureStatus, bool) {
 	return s, ok
 }
 
-// CIPressureBusyOrWorse reports whether any watched repo's last published
-// level is busy or saturated (hivecommons/hive#22650). The speculative CI
-// producers combine it with governor.ci_pressure.mode: enforce parks them
-// for the cycle, observe logs only. Reading the published signal (rather
-// than taking a level argument) keeps the sweep-worker producers on the
-// same decision the eval cycle that published it would make.
-func CIPressureBusyOrWorse() bool {
+// CIPressureBusyOrWorseFor reports whether repo's last published level is
+// busy or saturated (hivecommons/hive#22650). The speculative CI producers
+// gate each repo on its own level: enforce parks them there for the cycle,
+// observe logs only. Under scope: org every repo carries the org-wide level,
+// so shared runners park every repo together. repo may be bare or
+// owner/name; the store is keyed on the bare names cfg.ActiveRepos gives.
+// Reading the published signal keeps the sweep-worker producers on the
+// decision the eval cycle that published it would make.
+func CIPressureBusyOrWorseFor(repo string) bool {
 	ciPressureStore.RLock()
 	defer ciPressureStore.RUnlock()
-	for _, s := range ciPressureStore.byRepo {
-		if s.Level == CIPressureLevelBusy || s.Level == CIPressureLevelSaturated {
-			return true
+	s, ok := ciPressureStore.byRepo[repo]
+	if !ok {
+		if i := strings.LastIndex(repo, "/"); i >= 0 {
+			s, ok = ciPressureStore.byRepo[repo[i+1:]]
 		}
 	}
-	return false
+	return ok && (s.Level == CIPressureLevelBusy || s.Level == CIPressureLevelSaturated)
 }

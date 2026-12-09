@@ -342,10 +342,13 @@ as a pill on the repo card and as `repos[].ciPressure` in `/api/status`.
   threshold takes the default.
 - **Modes:** `observe` (the default) records the level and logs which
   speculative CI producers `enforce` would park, changing nothing. `enforce`
-  parks those producers for the cycle while the level is busy or worse: the
+  parks those producers for the cycle on each repository whose level is busy
+  or worse, and leaves repositories with a normal queue running: the
   stale-red base refresh, the held-PR mergeability refresh, transient and
   shared-CI re-runs, and dependency-bot rebase requests
-  ([#22650](https://github.com/hivecommons/hive/issues/22650)). `off` skips
+  ([#22650](https://github.com/hivecommons/hive/issues/22650)). Under
+  `scope: org` every repository carries the org-wide level, so they park
+  together. `off` skips
   the probe and its API calls entirely.
 - **Scope:** `repo` (the default) judges each repository on its own queue;
   `org` sums the queues and gives every repository the org-wide level.
