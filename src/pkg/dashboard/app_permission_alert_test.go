@@ -17,45 +17,75 @@ import (
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
-func TestAppPermissionAlertsPerPermissionAndRecovery(t *testing.T) {
+func TestAppPermissionAlertsSingleBannerListsEveryGap(t *testing.T) {
 	s := NewServer(0, slog.Default())
 	missing := []apphealth.PermissionRequirement{
 		{Permission: apphealth.PermissionChecks, Level: apphealth.PermissionLevelRead, Feature: "reading CI check runs"},
 		{Permission: apphealth.PermissionWorkflows, Level: apphealth.PermissionLevelWrite, Feature: "merging workflow-file changes"},
 	}
-	s.reconcileAppPermissionAlerts(missing, "acme", "hive-app", "")
+	ctx := apphealth.PermissionGapContext{
+		AppSlug:       "hive-app",
+		AppOwner:      "app-owner-org",
+		AppOwnerType:  "Organization",
+		SourceAppSlug: "hive-source",
+	}
+	s.reconcileAppPermissionAlerts(missing, ctx)
 
-	if n := countSystemAlertsWithPrefix(s, appPermissionAlertPrefix); n != 2 {
-		t.Fatalf("permission banners = %d, want 2 (one per missing permission)", n)
+	if n := countSystemAlertsWithPrefix(s, appPermissionAlertPrefix); n != 1 {
+		t.Fatalf("permission banners = %d, want 1 consolidated banner", n)
 	}
-	checks := systemAlertByID(s, appPermissionAlertID(apphealth.PermissionChecks))
-	if checks == nil || checks.Severity != appPermissionAlertSeverity {
-		t.Fatalf("checks banner = %+v", checks)
+	alert := systemAlertByID(s, appPermissionAlertAllID)
+	if alert == nil || alert.Severity != appPermissionAlertSeverity {
+		t.Fatalf("permission banner = %+v", alert)
 	}
-	if !strings.Contains(checks.Message, "`checks: read`") ||
-		!strings.Contains(checks.Message, "https://github.com/organizations/acme/settings/apps/hive-app/permissions") {
-		t.Errorf("checks banner lacks the grant or settings URL: %s", checks.Message)
+	for _, want := range []string{
+		"`checks: read`", "`workflows: write`",
+		"the source App `hive-source` declares",
+		"https://github.com/organizations/app-owner-org/settings/apps/hive-app/permissions",
+	} {
+		if !strings.Contains(alert.Message, want) {
+			t.Errorf("banner missing %q: %s", want, alert.Message)
+		}
 	}
 
 	// Repeated reconciliation must not duplicate.
-	s.reconcileAppPermissionAlerts(missing, "acme", "hive-app", "")
-	if n := countSystemAlertsWithPrefix(s, appPermissionAlertPrefix); n != 2 {
-		t.Fatalf("permission banners after repeat = %d, want 2", n)
+	s.reconcileAppPermissionAlerts(missing, ctx)
+	if n := countSystemAlertsWithPrefix(s, appPermissionAlertPrefix); n != 1 {
+		t.Fatalf("permission banners after repeat = %d, want 1", n)
 	}
 
-	// Granting one permission clears only that banner.
-	s.reconcileAppPermissionAlerts(missing[1:], "acme", "hive-app", "")
-	if systemAlertByID(s, appPermissionAlertID(apphealth.PermissionChecks)) != nil {
-		t.Fatal("checks banner not cleared once granted")
+	// Granting one permission leaves the single banner, now naming the rest.
+	s.reconcileAppPermissionAlerts(missing[1:], ctx)
+	alert = systemAlertByID(s, appPermissionAlertAllID)
+	if alert == nil {
+		t.Fatal("banner cleared while workflows was still missing")
 	}
-	if systemAlertByID(s, appPermissionAlertID(apphealth.PermissionWorkflows)) == nil {
-		t.Fatal("workflows banner wrongly cleared")
+	if strings.Contains(alert.Message, "`checks: read`") {
+		t.Errorf("cleared grant still listed: %s", alert.Message)
+	}
+	if !strings.Contains(alert.Message, "`workflows: write`") {
+		t.Errorf("remaining gap not listed: %s", alert.Message)
 	}
 
 	// Healthy installation clears everything.
-	s.reconcileAppPermissionAlerts(nil, "acme", "hive-app", "")
+	s.reconcileAppPermissionAlerts(nil, ctx)
 	if n := countSystemAlertsWithPrefix(s, appPermissionAlertPrefix); n != 0 {
 		t.Fatalf("permission banners after recovery = %d, want 0", n)
+	}
+}
+
+// TestAppPermissionAlertsClearsLegacyPerPermissionIDs pins the migration: a
+// banner raised by the old per-permission scheme is removed once the
+// consolidated alert reconciles.
+func TestAppPermissionAlertsClearsLegacyPerPermissionIDs(t *testing.T) {
+	s := NewServer(0, slog.Default())
+	s.AddSystemAlert(appPermissionAlertPrefix+"checks", appPermissionAlertSeverity, "old per-permission banner")
+	s.reconcileAppPermissionAlerts([]apphealth.PermissionRequirement{{Permission: apphealth.PermissionChecks, Level: apphealth.PermissionLevelRead}}, apphealth.PermissionGapContext{AppSlug: "hive-app"})
+	if systemAlertByID(s, appPermissionAlertPrefix+"checks") != nil {
+		t.Fatal("legacy per-permission banner survived the consolidated reconcile")
+	}
+	if systemAlertByID(s, appPermissionAlertAllID) == nil {
+		t.Fatal("consolidated banner not raised")
 	}
 }
 
@@ -143,7 +173,7 @@ func TestAppPermissionPreflightRunsOnHubSignalWithoutTick(t *testing.T) {
 		t.Fatalf("preflight did not run on the hub signal (the tick is %v away)", appPermissionPreflightInterval)
 	}
 	testutil.Eventually(t, 5*time.Second, func() bool {
-		return systemAlertByID(srv, appPermissionAlertID(apphealth.PermissionWorkflows)) != nil
+		return systemAlertByID(srv, appPermissionAlertAllID) != nil
 	}, "workflows banner not raised by the signalled preflight")
 }
 
@@ -162,7 +192,7 @@ func TestAppPermissionPreflightPollCatchesRevocationWithoutHub(t *testing.T) {
 	// The owner revokes checks; no hub, no webhook: the next poll sees it.
 	delete(grants, "checks")
 	srv.runAppPermissionPreflight(context.Background())
-	if systemAlertByID(srv, appPermissionAlertID(apphealth.PermissionChecks)) == nil {
+	if systemAlertByID(srv, appPermissionAlertAllID) == nil {
 		t.Fatal("poll did not catch the revoked checks grant")
 	}
 }
@@ -193,7 +223,7 @@ func TestAppPermissionPreflightMergesHubManifest(t *testing.T) {
 	if hits.Load() == 0 {
 		t.Fatal("preflight did not fetch the hub manifest")
 	}
-	if systemAlertByID(srv, appPermissionAlertID("actions")) == nil {
+	if systemAlertByID(srv, appPermissionAlertAllID) == nil {
 		t.Fatal("permission only the hub manifest requires was not bannered")
 	}
 
@@ -203,5 +233,81 @@ func TestAppPermissionPreflightMergesHubManifest(t *testing.T) {
 	srv.runAppPermissionPreflight(context.Background())
 	if n := countSystemAlertsWithPrefix(srv, appPermissionAlertPrefix); n != 0 {
 		t.Fatalf("banners with the hub unreachable = %d, want 0 (compiled table only)", n)
+	}
+}
+
+// TestAppPermissionPreflightComparesAppToSourceManifest pins the operator's
+// requirement: the banner must diff the hive's installed App against the
+// SOURCE App's declared permissions (the hub manifest), name every gap, and
+// link the App owner resolved from GET /app — not a guessed installation org.
+func TestAppPermissionPreflightComparesAppToSourceManifest(t *testing.T) {
+	t.Setenv(spoke.EnvHeartbeatKey, "hb-key")
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != appPermissionManifestPath {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		// The manifest's app_slug names the source App; it must match the
+		// installed App for the manifest to be applied (an App's manifest is
+		// never merged over a different App).
+		_ = json.NewEncoder(w).Encode(apphealth.PermissionManifest{AppSlug: "hivecommons-hive", Version: 3, Permissions: []apphealth.PermissionManifestEntry{
+			{Name: apphealth.PermissionOrganizationHooks, Level: "write", Feature: "creating the GitHub webhook automatically"},
+			{Name: "actions", Level: "read", Feature: "reading workflow runs"},
+			// Already granted below: must NOT be reported.
+			{Name: "issues", Level: "write"},
+		}})
+	}))
+	defer hub.Close()
+
+	// The App declares everything except organization_hooks and actions.
+	appGrants := map[string]string{
+		"issues": "write", "pull_requests": "write", "contents": "read",
+		"checks": "read", "workflows": "write",
+	}
+	oldProbe := installationPermissionProbe
+	t.Cleanup(func() { installationPermissionProbe = oldProbe })
+	installationPermissionProbe = func(context.Context, *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
+		return &ghpkg.InstallationInfo{
+			InstallationID: 1, Account: "hivecommons", AccountType: "Organization",
+			AppSlug: "hivecommons-hive", Permissions: appGrants,
+		}, nil
+	}
+	oldIdentity := appIdentityProbe
+	t.Cleanup(func() { appIdentityProbe = oldIdentity })
+	appIdentityProbe = func(context.Context, *ghpkg.AppAuth) (ghpkg.AppIdentity, error) {
+		return ghpkg.AppIdentity{
+			Owner: "kubestellar", OwnerType: "Organization", Slug: "hivecommons-hive",
+			Permissions: appGrants,
+		}, nil
+	}
+
+	srv := newFullServer(t)
+	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
+	srv.deps.Config.HiveID = "hive-1"
+	srv.deps.Config.Hub.Enabled = true
+	srv.deps.Config.Hub.URL = hub.URL
+
+	srv.runAppPermissionPreflight(context.Background())
+
+	alert := systemAlertByID(srv, appPermissionAlertAllID)
+	if alert == nil {
+		t.Fatalf("no permission banner raised; alerts=%+v", srv.systemAlerts)
+	}
+	for _, want := range []string{
+		"this hive's GitHub App `hivecommons-hive`",
+		"2 permissions the source App `hivecommons-hive` declares",
+		"`organization_hooks: write`",
+		"`actions: read`",
+		"https://github.com/organizations/kubestellar/settings/apps/hivecommons-hive/permissions",
+	} {
+		if !strings.Contains(alert.Message, want) {
+			t.Errorf("banner missing %q: %s", want, alert.Message)
+		}
+	}
+	if strings.Contains(alert.Message, "`issues: write`") {
+		t.Errorf("granted permission listed as missing: %s", alert.Message)
+	}
+	if strings.Contains(alert.Message, "organizations/hivecommons") {
+		t.Errorf("link used the installation org instead of the App owner: %s", alert.Message)
 	}
 }

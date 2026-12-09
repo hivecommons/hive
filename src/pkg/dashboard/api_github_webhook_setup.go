@@ -293,7 +293,11 @@ func (s *Server) handleConfigGitHubWebhooksCreate(w http.ResponseWriter, r *http
 		return
 	}
 	orgHooks, repoHooks := ghpkg.WebhookHookPermissions(info)
-	remedy := appPermissionRemedyURL(info, org, auth.APIURL())
+	var appIdent ghpkg.AppIdentity
+	if id, ierr := appIdentityProbe(ctx, auth); ierr == nil {
+		appIdent = id
+	}
+	remedy := appPermissionRemedyURL(info, appIdent, auth.APIURL())
 	req := ghpkg.WebhookCreateRequest{Org: org, PayloadURL: payloadURL, Secret: secret, Events: ghpkg.WebhookEvents}
 	switch strings.ToLower(strings.TrimSpace(body.Scope)) {
 	case "", "organization", "org":
@@ -344,9 +348,17 @@ func (s *Server) handleConfigGitHubWebhooksCreate(w http.ResponseWriter, r *http
 // appPermissionRemedyURL is the 412 remedy shared with the permission
 // preflight banners (#22441): grant the permission on the App and accept the
 // installation update, linking the App's Permissions & events page when the
-// installation's slug is known.
-func appPermissionRemedyURL(info *ghpkg.InstallationInfo, org, apiURL string) string {
-	url := ghpkg.AppAuthDiagnosis{ExpectedAccount: org, AppSlug: info.AppSlug, APIURL: apiURL}.AppPermissionsURL()
+// App owner is known. The owner comes from the authenticated App (GET /app),
+// never the installation account — the two can differ, and the link used to
+// 404 in that case. With no resolved owner it returns prose rather than a
+// guessed URL.
+func appPermissionRemedyURL(_ *ghpkg.InstallationInfo, ident ghpkg.AppIdentity, apiURL string) string {
+	url := ghpkg.AppAuthDiagnosis{
+		AppOwner:     ident.Owner,
+		AppOwnerType: ident.OwnerType,
+		AppSlug:      ident.Slug,
+		APIURL:       apiURL,
+	}.AppPermissionsURL()
 	if url == "" {
 		return "grant it on the App's Permissions & events page and accept the installation update"
 	}
