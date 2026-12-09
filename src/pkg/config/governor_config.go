@@ -55,6 +55,15 @@ type GovernorConfig struct {
 	// self-satisfaction pass (P0-1): nil means on, false disables it
 	// everywhere.
 	MergeGateSelfSatisfyEnabled *bool `yaml:"merge_gate_self_satisfy_enabled,omitempty" json:"merge_gate_self_satisfy_enabled,omitempty"`
+	// FlowBalance is the deterministic auto-balancer (hivecommons/hive#22459):
+	// it suggests cadence changes between modes by agent class; a person
+	// applies them from the dashboard. See flow_balance.go.
+	FlowBalance FlowBalanceConfig `yaml:"flow_balance,omitempty" json:"flow_balance,omitzero"`
+	// ProducerHold records the state of Drain mode (hivecommons/hive#22459):
+	// while engaged, every producing agent is paused in every governor mode and
+	// the previous cadences are saved here so release restores them exactly.
+	// See producer_hold.go.
+	ProducerHold ProducerHoldConfig `yaml:"producer_hold,omitempty" json:"producer_hold,omitzero"`
 	// MergeGateSelfSatisfySoak is how long a PR (and its current head) must
 	// have existed before the pass may apply `lgtm`+`approved`. nil means
 	// DefaultMergeGateSelfSatisfySoak; 0 explicitly disables the pass.

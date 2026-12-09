@@ -57,6 +57,10 @@ github.com/hivecommons/hive/pkg/askai
 github.com/hivecommons/hive/pkg/atomicfile
 # auditchain: the dependency-free RFC 8785 hash-chain leaf the /data/audit.jsonl writer seals each row with, shared with `hive audit-verify` so writer and verifier hash identically (hivecommons/hive#19439).
 github.com/hivecommons/hive/pkg/auditchain
+# pkg/autobalance: queue-effect classes, Drain mode state and the deterministic
+# suggestion pass the /api/producers/hold and /api/flow-balance handlers use
+# (hivecommons/hive#22459); same justification as the count ratchet bump.
+github.com/hivecommons/hive/pkg/autobalance
 github.com/hivecommons/hive/pkg/beads
 github.com/hivecommons/hive/pkg/blocker
 github.com/hivecommons/hive/pkg/buildcontains

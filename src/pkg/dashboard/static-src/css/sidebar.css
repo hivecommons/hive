@@ -196,3 +196,85 @@
       transition: width 0.5s ease, background 0.5s ease;
     }
 
+
+    /* ── Drain mode (#22459) ─────────────────────────────────────────────── */
+    .oc-drain {
+      margin: var(--sp-2) var(--sp-3) var(--sp-3);
+      padding: var(--sp-3) var(--sp-4);
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      background: var(--surface);
+      font-size: var(--fs-sm);
+    }
+    .oc-drain.drain-engaged {
+      border-color: var(--yellow);
+      background: color-mix(in srgb, var(--yellow) 10%, transparent);
+    }
+    .oc-drain-toggle {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-3);
+      cursor: pointer;
+      user-select: none;
+    }
+    .oc-drain-toggle input {
+      margin: 0;
+      cursor: pointer;
+    }
+    .oc-drain-text {
+      flex: 1;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .oc-drain-until {
+      color: var(--muted);
+      font-size: var(--fs-2xs);
+      white-space: nowrap;
+    }
+    .oc-drain-controls {
+      display: flex;
+      gap: var(--sp-2);
+      margin-top: var(--sp-3);
+    }
+    .oc-drain-controls select,
+    .oc-drain-controls input {
+      min-width: 0;
+      padding: var(--sp-1) var(--sp-2);
+      border: 1px solid var(--border);
+      border-radius: var(--r-sm);
+      background: var(--bg);
+      color: var(--text);
+      font-size: var(--fs-2xs);
+    }
+    .oc-drain-controls input {
+      flex: 1;
+    }
+    /* A producer the engaged Drain mode has paused. */
+    .oc-nav-item.drain-paused .oc-nav-text {
+      opacity: 0.55;
+    }
+    .oc-effect-badge {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      border-radius: var(--r-pill);
+      font-size: var(--fs-2xs);
+      font-weight: 700;
+      line-height: 1;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .oc-effect-badge.oc-effect-produces {
+      color: var(--yellow);
+      border-color: var(--yellow);
+    }
+    .oc-effect-badge.oc-effect-resolves {
+      color: var(--green);
+      border-color: var(--green);
+    }
+    .oc-effect-badge.oc-effect-gates {
+      color: var(--muted);
+    }
