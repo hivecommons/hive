@@ -60,6 +60,8 @@ test('category comes from the field first, then the role default, else none', ()
   assert.equal(ctx.agentQueueEffect({ name: 'x', role: 'reviewer' }), 'gates');
   assert.equal(ctx.agentQueueEffect({ name: 'scanner', queueEffect: 'resolves' }), 'resolves', 'explicit field overrides the role default');
   assert.equal(ctx.agentQueueEffect({ name: 'scanner', queue_effect: 'gates' }), 'gates', 'snake_case field is read too');
+  assert.equal(ctx.agentQueueEffect({ name: 'scanner', effect: 'gates' }), 'gates', '/api/status effect field (configured queue_effect) is read first');
+  assert.equal(ctx.agentQueueEffect({ name: 'scanner', effect: 'unknown' }), 'produces', 'an unknown effect falls back to the role default');
   assert.equal(ctx.agentQueueEffect({ name: 'scanner', queueEffect: 'bogus' }), 'produces', 'unknown value falls back');
   assert.equal(ctx.agentQueueEffect({ name: 'mystery' }), '');
 });

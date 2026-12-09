@@ -2,7 +2,7 @@
     //
     // Every agent either PRODUCES queue work (opens issues/findings), RESOLVES
     // it (drains the queue) or GATES it (checks work before it lands). The
-    // category comes from the agent's `queueEffect` / `queue_effect` field;
+    // category comes from the agent's `effect` (or `queueEffect`) field;
     // until the backend sends one, the role default below is used so the
     // badges, chips and Settings column are already meaningful. An unknown
     // role with no field gets no badge rather than a guessed one.
@@ -29,7 +29,7 @@
 
     function agentQueueEffect(a) {
       if (!a) return '';
-      const explicit = String(a.queueEffect || a.queue_effect || '').toLowerCase();
+      const explicit = String(a.effect || a.queueEffect || a.queue_effect || '').toLowerCase();
       if (QUEUE_EFFECTS[explicit]) return explicit;
       for (const key of [a.role, a.replicaBase, a.name]) {
         const def = key && QUEUE_EFFECT_ROLE_DEFAULTS[String(key).toLowerCase()];

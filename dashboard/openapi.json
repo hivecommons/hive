@@ -6416,6 +6416,11 @@
                           "role": {
                             "type": "string"
                           },
+                          "effect": {
+                            "type": "string",
+                            "enum": ["produces", "resolves", "gates", "unknown"],
+                            "description": "Effective queue effect (#22459, #22460): the agent's configured queue_effect, else the built-in default for its name or role, else unknown."
+                          },
                           "emoji": {
                             "type": "string"
                           },

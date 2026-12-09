@@ -205,10 +205,10 @@ type Server struct {
 	// flowBalance is the auto-balancer's in-memory last-suggestion state
 	// (flow_balance.go, hivecommons/hive#22459). Deliberately not persisted.
 	flowBalance flowBalanceState
-	sseClients   map[chan []byte]struct{}
-	sseMu        sync.Mutex
-	sseDropped   int       // events dropped since the last summary warning; guarded by sseMu
-	sseDropWarn  time.Time // last summary warning; guarded by sseMu
+	sseClients  map[chan []byte]struct{}
+	sseMu       sync.Mutex
+	sseDropped  int       // events dropped since the last summary warning; guarded by sseMu
+	sseDropWarn time.Time // last summary warning; guarded by sseMu
 	// agentActivityDebounce guards the sub-second debounce for activity-driven
 	// agent-status broadcasts (hivecommons/hive#22386).
 	agentActivityDebounce *time.Timer
@@ -1178,7 +1178,8 @@ type FrontendAgent struct {
 	Color       string `json:"color,omitempty"`
 	BeadRole    string `json:"beadRole,omitempty"`
 	// Effect is the agent's queue effect (produces/resolves/gates), the class
-	// the auto-balancer and Drain mode act on (hivecommons/hive#22459).
+	// the auto-balancer and Drain mode act on (hivecommons/hive#22459). It
+	// honours a configured queue_effect (hivecommons/hive#22460).
 	Effect       string `json:"effect,omitempty"`
 	Managed      bool   `json:"managed,omitempty"`
 	ReplicaBase  string `json:"replicaBase,omitempty"`

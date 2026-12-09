@@ -126,6 +126,7 @@ func (s *Server) flowBalanceInput(status *StatusPayload) autobalance.Input {
 		needsHuman = status.YourTurn.Issues + status.YourTurn.PRs
 	}
 
+	cadences := governorCadenceMap(gov)
 	return autobalance.Input{
 		Depth:          depth,
 		OpenIssues:     openIssues,
@@ -135,7 +136,8 @@ func (s *Server) flowBalanceInput(status *StatusPayload) autobalance.Input {
 		QuietThreshold: modeThreshold(gov, "quiet", status.Governor.Thresholds.Quiet),
 		SurgeMode:      "surge",
 		BusyMode:       "busy",
-		Cadences:       governorCadenceMap(gov),
+		Cadences:       cadences,
+		Effects:        queueEffectsFor(s.deps.Config, cadences),
 		Now:            time.Now().UTC(),
 		Interval:       gov.FlowBalanceInterval(),
 	}
@@ -148,6 +150,17 @@ func modeThreshold(gov config.GovernorConfig, mode string, fallback int) int {
 		return m.Threshold
 	}
 	return fallback
+}
+
+// queueEffectsFor resolves the queue effect of every agent in cads the way
+// /api/status reports it, so a configured queue_effect (hivecommons/hive#22460)
+// moves an agent between the balancer's classes.
+func queueEffectsFor(cfg *config.Config, cads map[string]map[string]string) map[string]autobalance.Effect {
+	out := make(map[string]autobalance.Effect, len(cads))
+	for agent := range cads {
+		out[agent] = agentQueueEffect(cfg, agent)
+	}
+	return out
 }
 
 // governorCadenceMap flattens the governor's per-mode cadences into the

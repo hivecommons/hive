@@ -1245,6 +1245,7 @@ func (s *Server) handleAgentConfigCadences(w http.ResponseWriter, r *http.Reques
 		maps.Copy(next, mode.Cadences)
 		next[name] = cadence
 		mode.Cadences = next
+		mode.ReleaseCompiledCadence(name)
 		gov.Modes[modeName] = mode
 		// Operator edits claim ownership so the pack apply that runs on every
 		// restart (and on steady-state re-applies) cannot reconcile the cadence

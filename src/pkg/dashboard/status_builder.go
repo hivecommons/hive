@@ -1239,7 +1239,7 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 			Emoji:           agentCfg.Emoji,
 			Color:           agentCfg.Color,
 			BeadRole:        agentCfg.GetBeadRole(),
-			Effect:          string(autobalance.EffectOf(name)),
+			Effect:          string(agentQueueEffect(cfg, name)),
 			Managed:         agentCfg.Managed,
 			Enabled:         agentEnabled,
 			ReplicaBase:     agentCfg.ReplicaOf,
@@ -1498,6 +1498,18 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 	return agents, hidden
 }
 
+// agentQueueEffect is the queue effect an /api/status agent entry reports:
+// the configured category (the agent's own queue_effect, its base agent's, or
+// the built-in default for its name or role; see config.AgentQueueEffect),
+// else the auto-balancer's classification of the name, so one value feeds the
+// badges, Drain mode and the balancer (hivecommons/hive#22459, #22460).
+func agentQueueEffect(cfg *config.Config, name string) autobalance.Effect {
+	if e := cfg.AgentQueueEffect(name); e != "" {
+		return autobalance.Effect(e)
+	}
+	return autobalance.EffectOf(name)
+}
+
 func buildMissingRuntimeAgent(name string, agentCfg config.AgentConfig, cfg *config.Config, currentMode string, onDemandSet map[string]bool) FrontendAgent {
 	agentID := agentCfg.ID
 	if agentID == "" {
@@ -1552,7 +1564,7 @@ func buildMissingRuntimeAgent(name string, agentCfg config.AgentConfig, cfg *con
 		Emoji:           agentCfg.Emoji,
 		Color:           agentCfg.Color,
 		BeadRole:        agentCfg.GetBeadRole(),
-		Effect:          string(autobalance.EffectOf(name)),
+		Effect:          string(agentQueueEffect(cfg, name)),
 		Managed:         agentCfg.Managed,
 		ReplicaBase:     agentCfg.ReplicaOf,
 		ReplicaIndex:    agentCfg.ReplicaIndex,

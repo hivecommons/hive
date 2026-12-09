@@ -70,6 +70,7 @@ func (s *Server) saveDefinedAgentWithCadences(name string, agentCfg config.Agent
 			gov.ReleaseCadenceOwnership(modeName, name)
 		} else {
 			next[name] = cadences[modeName]
+			mode.ReleaseCompiledCadence(name)
 			gov.ClaimCadenceOwnership(modeName, name)
 		}
 		mode.Cadences = next
