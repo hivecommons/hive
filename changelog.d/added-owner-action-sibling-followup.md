@@ -1,1 +1,0 @@
-- A blocked verdict that waits on a change in another repository this hive manages now files (or reuses) a follow-up issue there and blocks on it with an `issue=` marker, so the block lifts itself when that issue closes instead of waiting for a person; blocks on repositories the hive does not manage stay owner-action (#22573).

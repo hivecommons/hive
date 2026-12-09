@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.120.0)
+
+### Added
+
+- A blocked verdict that waits on a change in another repository this hive manages now files (or reuses) a follow-up issue there and blocks on it with an `issue=` marker, so the block lifts itself when that issue closes instead of waiting for a person; blocks on repositories the hive does not manage stay owner-action (#22573).
+
+### Fixed
+
+- A person's decision on a pull request's current head (`/hive decision approve`, a GitHub Approve or the dashboard's Approve) now releases the linked-issue park for that PR, so a PR that closes an issue parked at `stage/045-needs-decision` merges instead of waiting at `stage/085-needs-decision` until someone removes the issue's label by hand (#22569).
+- A `stage/090-ready-for-human-merge` pull request whose only blocker is CI still pending (`blocked — CI pending`, the state a restart's cold cache leaves it in) no longer drops into the Overview card's **No rule matched**. In a repository whose auto-merge is off, the merge classifier now marks that verdict as a hand merge too (no sweep merges there once the checks report either), so the PR stays **Merge by hand**. Anywhere else it is **Other reason** (`stage:090:ci_pending`) until the checks report, while a known-red required check or a conflict still sends it to **Author to update the PR** ([#22582](https://github.com/hivecommons/hive/issues/22582))
+
+## 2026-12-09 (v6.119.7)
+
+### Fixed
+
+- A release or port tracker whose body lists its items is now treated as an umbrella, so it is no longer advertised as a good first issue to outside contributors.
+
 ## 2026-12-09 (v6.119.6)
 
 ### Fixed

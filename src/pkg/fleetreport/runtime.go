@@ -115,16 +115,23 @@ const (
 	// INFO; this class covers the named refusal (the remote holds a commit the
 	// lane did not author) and an exhausted refresh, so they are not filed as
 	// unclassified_error_repeated.
-	ClassPushBranchLeaseRejected     = "push_branch_lease_rejected"
-	ClassIOScanClassifierUnavail     = "ioscan_classifier_unavailable"
-	ClassGitHubFetchTransient        = "github_fetch_transient"
-	ClassLabelProvisioningFailed     = "label_provisioning_failed"
-	ClassAgentCLIRestartLoop         = "agent_cli_restart_loop"
-	ClassAgentGitHubCapReached       = "agent_github_api_cap_reached"
-	ClassCopilotCLIHung              = "copilot_cli_hung"
-	ClassTranscriptScanSlow          = "transcript_scan_slow"
-	ClassSharedCIRerunForbidden      = "shared_ci_rerun_forbidden"
-	ClassIssueClaimEffectFailed      = "issue_claim_effect_failed"
+	ClassPushBranchLeaseRejected = "push_branch_lease_rejected"
+	ClassIOScanClassifierUnavail = "ioscan_classifier_unavailable"
+	ClassGitHubFetchTransient    = "github_fetch_transient"
+	ClassLabelProvisioningFailed = "label_provisioning_failed"
+	ClassAgentCLIRestartLoop     = "agent_cli_restart_loop"
+	ClassAgentGitHubCapReached   = "agent_github_api_cap_reached"
+	ClassCopilotCLIHung          = "copilot_cli_hung"
+	ClassTranscriptScanSlow      = "transcript_scan_slow"
+	ClassSharedCIRerunForbidden  = "shared_ci_rerun_forbidden"
+	ClassIssueClaimEffectFailed  = "issue_claim_effect_failed"
+	// ClassGFILabellingForbidden: the good-first-issue sweep's GitHub App
+	// installation cannot write a repository in the project's repos (GitHub
+	// answered 403 "Resource not accessible by integration";
+	// hivecommons/hive#22598). The sweep records the refusal once per
+	// repository and stops retrying, and the report names the remedy:
+	// install the App on the repository or drop it from the project's repos.
+	ClassGFILabellingForbidden       = "gfi_labelling_forbidden"
 	ClassGitHubAppAlertsPermission   = "github_app_alerts_permission_missing"
 	ClassGitHubAppStatusesPermission = "github_app_statuses_permission_missing"
 	ClassHubHeartbeatUnprovisioned   = "hub_heartbeat_rejected_unprovisioned"
@@ -308,6 +315,10 @@ var Classes = map[string]ClassSpec{
 	ClassAgentCLIRestartLoop:         {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"agent cli crashed or stuck on consent screen"}},
 	ClassCopilotCLIHung:              {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"copilot hung with no cli prompt", "diagnostic: timed out waiting for copilot error output"}},
 	ClassSharedCIRerunForbidden:      {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"shared-ci rerun forbidden"}},
+	// The 403-by-integration refusal is permanent for the repository and the
+	// sweep logs it once per repository per process, so the first observation
+	// is the whole episode (#22598); the messages carry the remedy.
+	ClassGFILabellingForbidden:       {Component: "github-client", Severity: "medium", MinCount: 1, LogFed: true, Keywords: []string{"gfi: labelling forbidden", "gfi: welcome comment skipped"}},
 	ClassIssueClaimEffectFailed:      {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"issue-claims: github side effect failed"}},
 	ClassSpekStreamUnavailable:       {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"[spektacular] stream child exited; restarting", "[spektacular] stream child keeps exiting; giving up", "[spektacular] stream child did not restart"}},
 	ClassTranscriptScanSlow:          {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"transcript activity scan outlived its interval"}},

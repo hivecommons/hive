@@ -2467,6 +2467,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <div class="ops-filters" role="tablist">
 <button class="hv-btn btn-secondary btn-sm ops-filter active" data-filter="all">All</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="active">Active</button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework" title="PR repairs a contributor agent is running now (dispatched fix-pr or rework of its own PR)">Reworking PRs</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="review">Review requests</button>
 <button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="done">Done</button>
 <!-- Scope chips. A SEPARATE class from .ops-filter (they share styling, not
@@ -6282,9 +6283,17 @@ function ccRenderInterestRoster(list){
 function workMatchesFilter(w){
   if(currentFilter==='all')return true;
   if(currentFilter==='active')return w.status==='in-progress';
+  if(currentFilter==='rework')return workIsRework(w);
   if(currentFilter==='review')return w.status==='review';
   if(currentFilter==='done')return w.status==='done';
   return true;
+}
+// workIsRework (#22587) selects PR repairs actively running: an in-progress row
+// the hub marked work_kind=rework, or any in-progress fix-pr task. Queued repairs
+// never reach the work array, so they never match.
+function workIsRework(w){
+  if(!w||w.status!=='in-progress')return false;
+  return w.work_kind==='rework'||w.kind==='fix-pr';
 }
 // workMatchesScope is the identity half of the Fleet work filter (#6945). The
 // comparison is the SAME one lbRow makes to highlight the viewer's own row in
@@ -6358,6 +6367,7 @@ function renderWork(list){
   el.innerHTML=shown.map(function(w){
     var who=w.github_username?('<span class="feed-role">'+esc(w.github_username)+'</span>'):'';
     var cli=w.cli_backend?(' &middot; '+esc(w.cli_backend)):'';
+    var rework=workIsRework(w)?(' &middot; <span class="feed-role">reworking PR'+(w.mode?(' ('+esc(w.mode)+')'):'')+'</span>'):'';
     // #2539: read-only prompt preview. Show the exact prompt the agent runs plus
     // task metadata (repo/number/title). The server never puts the github_token in
     // prompt_preview, so this can never leak the credential.
@@ -6372,7 +6382,7 @@ function renderWork(list){
       :'';
     return '<div class="work-item"><div class="work-repo">'+ccIssueLinkHTML(w,repoLabel)+'</div>'+
       '<div class="work-title">'+esc(w.title||'(untitled task)')+'</div>'+
-      '<div class="work-meta">'+statusPill(w.status)+who+cli+'</div>'+preview+'</div>';
+      '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+'</div>'+preview+'</div>';
   }).join('');
 }
 function renderPolicy(p){

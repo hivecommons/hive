@@ -2,15 +2,21 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/sandbox"
 )
 
 // runTeeScript runs a sandboxTeeScript in dir and returns its stdout and exit
@@ -172,5 +178,196 @@ func TestSandboxTranscriptTailReadsStreamJSONResult(t *testing.T) {
 	}
 	if got := sandboxTranscriptTail("plain answer\n", ""); got != "plain answer" {
 		t.Errorf("plain summary = %q", got)
+	}
+}
+
+// The executor reads the workspace agent log's tail back after the run: an
+// existing file is carried, a missing one (another runtime, or a pod whose
+// container never started) is skipped, and a stranger's tree cannot point the
+// read at a symlink or hang it on a fifo.
+func TestReadSandboxAgentLogTail(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, sandboxAgentLogDir), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, sandboxAgentLogRelPath("k-tail"))
+	if err := os.WriteFile(path, []byte("{\"type\":\"result\"}\n"), 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSandboxAgentLogTail(dir, "k-tail"); got != "{\"type\":\"result\"}\n" {
+		t.Errorf("tail = %q, want the file's content", got)
+	}
+	if got := readSandboxAgentLogTail(dir, "k-absent"); got != "" {
+		t.Errorf("missing file = %q, want \"\"", got)
+	}
+	for _, bad := range []string{"", "k/../evil", "k bad"} {
+		if got := readSandboxAgentLogTail(dir, bad); got != "" {
+			t.Errorf("kickID %q = %q, want no read", bad, got)
+		}
+	}
+	// A symlink where the log belongs is refused, not followed.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.log")
+	if err := os.WriteFile(outside, []byte("elsewhere\n"), 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, path); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSandboxAgentLogTail(dir, "k-tail"); got != "" {
+		t.Errorf("symlink = %q, want no read", got)
+	}
+	// A fifo would hang a plain open: it is not a regular file, so it is
+	// refused before any read blocks.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSandboxAgentLogTail(dir, "k-tail"); got != "" {
+		t.Errorf("fifo = %q, want no read", got)
+	}
+}
+
+// The tail read is bounded: only the last max bytes are kept, cut to start on
+// a whole line, and a file within the cap is returned unchanged.
+func TestReadFileTailBounded(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "log")
+	lines := strings.Repeat("0123456789\n", 20) // 11 bytes per line, 220 in all
+	if err := os.WriteFile(path, []byte(lines), 0o660); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := readFileTail(f, fi.Size(), 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > 64 {
+		t.Errorf("tail len = %d, want <= the 64-byte cap", len(got))
+	}
+	if !strings.HasPrefix(got, "0123456789\n") {
+		t.Errorf("tail = %q, want it to start on a whole line", got)
+	}
+	if want := lines[len(lines)-len(got):]; got != want {
+		t.Errorf("tail = %q, want the file's last %d bytes", got, len(got))
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = readFileTail(f, fi.Size(), sandboxAgentLogMaxBytes); err != nil || got != lines {
+		t.Errorf("tail within the cap = %q, %v; want the file unchanged", got, err)
+	}
+}
+
+// The kick archive carries the agent log tail beside the container log, so a
+// kick whose pod log was empty or lost still leaves a transcript (#22528).
+func TestSandboxKickLogBodyAgentLogSection(t *testing.T) {
+	res := SandboxKickResult{
+		Sandbox:  sandbox.Result{Stdout: "container log\n", ExitCode: 0},
+		AgentLog: "stream line 1\nstream line 2",
+	}
+	body := sandboxKickLogBody("job", res, nil)
+	for _, want := range []string{
+		"---- stdout ----\ncontainer log\n",
+		"---- agent log ----\nstream line 1\nstream line 2\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q:\n%s", want, body)
+		}
+	}
+	if body = sandboxKickLogBody("job", SandboxKickResult{Sandbox: sandbox.Result{Stdout: "ok\n"}}, nil); strings.Contains(body, "agent log") {
+		t.Errorf("a run with no agent log must not render the section:\n%s", body)
+	}
+}
+
+// agentLogLauncher stands in for the Job launcher: it reads the kick ID out of
+// the tee command the executor built, writes the workspace agent log the real
+// pod's tee would have written (#22527), and reports the container log.
+type agentLogLauncher struct{ runs *int32 }
+
+func (a agentLogLauncher) Run(_ context.Context, spec sandbox.LaunchSpec) (sandbox.Result, error) {
+	atomic.AddInt32(a.runs, 1)
+	re := regexp.MustCompile(`agent-([A-Za-z0-9._:-]+)\.log'`)
+	m := re.FindStringSubmatch(strings.Join(spec.Command, " "))
+	if m == nil {
+		return sandbox.Result{}, errors.New("no agent log path in the Job command")
+	}
+	path := filepath.Join(spec.Workspace, sandboxAgentLogRelPath(m[1]))
+	if err := os.MkdirAll(filepath.Dir(path), 0o770); err != nil {
+		return sandbox.Result{}, err
+	}
+	if err := os.WriteFile(path, []byte("stream line 1\nstream line 2\n"), 0o660); err != nil {
+		return sandbox.Result{}, err
+	}
+	return sandbox.Result{Stdout: "container log\n", ExitCode: 0}, nil
+}
+
+// A Job-runtime kick's archive carries the workspace agent log's tail beside
+// the container log, on the kick's own kick ID (#22528).
+func TestJobKickArchiveCarriesTheAgentLogTail(t *testing.T) {
+	yes := true
+	m := NewManager(map[string]config.AgentConfig{"deps": {Backend: "claude",
+		Sandbox: &config.AgentSandboxOverride{Enabled: &yes, Runtime: config.SandboxRuntimeJob}}},
+		quietTestLogger(), ProjectContext{Org: "torch-spyre", Repos: []string{"spyre-inference"}})
+	m.SetSandboxConfig(config.AgentSandboxConfig{Enabled: true, Image: "dev-image",
+		Job: &config.SandboxJobConfig{WorkspaceClaim: "hive-data"}, WorkspaceDir: t.TempDir()})
+	var runs int32
+	m.setSandboxJobLauncherFactoryForTest(func(job config.SandboxJobConfig) sandbox.Launcher {
+		if job.WorkspaceClaim != "hive-data" {
+			t.Errorf("factory got job.WorkspaceClaim=%q, want hive-data", job.WorkspaceClaim)
+		}
+		return agentLogLauncher{runs: &runs}
+	})
+	m.setSandboxRunnerForTest(&sandboxFakeRunner{})
+	if err := m.Start(context.Background(), "deps"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	logDir := t.TempDir()
+	m.SetKickLogDir(logDir)
+	m.mu.Lock()
+	m.kickLogRetention = 3
+	m.mu.Unlock()
+
+	if err := m.SendKick("deps", "bump torch"); err != nil {
+		t.Fatalf("SendKick: %v", err)
+	}
+	waitIdle(t, m, "deps")
+	if got := atomic.LoadInt32(&runs); got != 1 {
+		t.Fatalf("job launcher runs = %d, want 1", got)
+	}
+
+	waitFor(t, "sandbox kick log archive", func() bool {
+		run := m.AllStatuses()["deps"].SandboxLastRun
+		if run == nil || run.LogID == "" {
+			return false
+		}
+		_, err := os.Stat(filepath.Join(logDir, "deps", run.LogID))
+		return err == nil
+	})
+	got, err := m.CaptureFullLog("deps")
+	if err != nil {
+		t.Fatalf("CaptureFullLog: %v", err)
+	}
+	for _, want := range []string{
+		"source: sandbox-job",
+		"---- stdout ----\ncontainer log\n",
+		"---- agent log ----\nstream line 1\nstream line 2\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("full log missing %q:\n%s", want, got)
+		}
 	}
 }

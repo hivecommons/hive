@@ -429,12 +429,14 @@ RUN chmod +x /usr/local/bin/install-copilot-exec-shim.sh && \
 #
 # Bound each optional install so a stalled registry download cannot consume
 # the overlayfs exec guard's entire job timeout before it runs its assertion.
+# -k escalates to SIGKILL: npm can ignore SIGTERM while a fetch hangs (one
+# run sat 945s past the 120s SIGTERM), so a bare timeout is no bound at all.
 ARG COPILOT_SDK_VERSION=1.0.8
 ARG COPILOT_SDK_V2_VERSION=2.0.6
-RUN timeout 120s npm install -g --ignore-scripts --no-fund --no-audit \
+RUN timeout -k 15s 120s npm install -g --ignore-scripts --no-fund --no-audit \
     "@github/copilot-sdk@${COPILOT_SDK_VERSION}" && npm cache clean --force || \
     echo "WARN: legacy GitHub Copilot SDK install failed — skipping"
-RUN timeout 180s npm install -g --ignore-scripts --no-fund --no-audit \
+RUN timeout -k 15s 180s npm install -g --ignore-scripts --no-fund --no-audit \
     "@microsoft/copilot-sdk@${COPILOT_SDK_V2_VERSION}" && npm cache clean --force || \
     echo "WARN: Microsoft Copilot SDK install failed — skipping"
 

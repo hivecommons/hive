@@ -123,6 +123,11 @@ type AppAuth struct {
 	// tokens act as. Set via SetBotLogin at client wiring time; when non-empty,
 	// WriteAgentToken publishes it to the trusted bot-identity file (#4044).
 	botLogin string
+	// appIdentity caches GET /app (owner, slug, declared permissions) so the
+	// permission banner and the App settings link do not cost a JWT call on
+	// every preflight. Guarded by mu; see app_identity.go.
+	appIdentity   *AppIdentity
+	appIdentityAt time.Time
 }
 
 func NewAppAuth(appID, installationID int64, keyFile string, logger *slog.Logger, apiURL string) (*AppAuth, error) {

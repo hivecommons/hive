@@ -28,6 +28,26 @@ const (
 	defaultSandboxVerifyTimeout = 15 * time.Minute
 )
 
+// SandboxVerifyResult is one publish.verify command's outcome.
+type SandboxVerifyResult struct {
+	Command  string
+	ExitCode int
+	Output   string
+	Err      string
+	TimedOut bool
+}
+
+// Passed reports whether the command ran to completion with exit 0. A
+// launcher that returned no error but could not read the exit code back
+// (a Complete Job whose pod is already gone) counts as passed too: the
+// Job's own success condition is the fact, the missing code is not a failure.
+func (v SandboxVerifyResult) Passed() bool {
+	if v.Err != "" || v.TimedOut {
+		return false
+	}
+	return v.ExitCode == 0 || v.ExitCode == kubejob.ExitCodeUnknown
+}
+
 // runPublishVerify runs spec.PublishVerify in order and returns the
 // withhold reason for the first failure, or "" when every command passed
 // (or none were declared). Results are appended to res.Verify either way.

@@ -436,11 +436,14 @@ func (d AppAuthDiagnosis) InstallationSettingsURL() string {
 }
 
 // AppPermissionsURL is the App's own Permissions & events page, where the App
-// owner adds a permission before any installation can accept it. The App is
-// assumed to be owned by the installation's account, the common case; empty
-// when the slug or account is unknown.
+// owner adds a permission before any installation can accept it. It links
+// using the account that OWNS the App (AppOwner), never the installation
+// account: an App can be owned by one org and installed on another, and the
+// old assumption that the two were the same produced a 404 on exactly that
+// split. When the owner is unknown (GET /app failed) it returns "", because a
+// wrong link is worse than none.
 func (d AppAuthDiagnosis) AppPermissionsURL() string {
-	org := strings.TrimSpace(d.ExpectedAccount)
+	org := strings.TrimSpace(d.AppOwner)
 	slug := strings.TrimSpace(d.AppSlug)
 	if org == "" || slug == "" {
 		return ""
@@ -449,7 +452,13 @@ func (d AppAuthDiagnosis) AppPermissionsURL() string {
 	if base == "" {
 		return ""
 	}
-	if strings.EqualFold(strings.TrimSpace(d.AccountType), "User") {
+	ownerType := strings.TrimSpace(d.AppOwnerType)
+	if ownerType == "" {
+		// Older callers set only AccountType; honour it when the App owner is
+		// known but its type is not.
+		ownerType = strings.TrimSpace(d.AccountType)
+	}
+	if strings.EqualFold(ownerType, "User") {
 		return fmt.Sprintf("%s/settings/apps/%s/permissions", base, slug)
 	}
 	return fmt.Sprintf("%s/organizations/%s/settings/apps/%s/permissions", base, org, slug)

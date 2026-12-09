@@ -105,16 +105,28 @@ Organization permission:
 
 ### Permission preflight banner
 
-The dashboard preflights the installation's granted permissions
-(`GET /app/installations/{id}` → `permissions`) against the set the hive's
-**enabled features** need. Each missing grant raises its own warning in the
-`systemAlerts` list of `/api/status` (`github-app-missing-permission:<name>`),
-naming the permission and linking the App's Permissions & events page, for
-example
-`https://github.com/organizations/<owner>/settings/apps/<slug>/permissions`.
-The banner clears the moment that grant is accepted on the installation; it
-does not wait for the rest. A failed probe leaves the existing banners alone so
-a transient GitHub outage cannot hide a real gap.
+The dashboard preflights the App's declared permissions (`GET /app` →
+`permissions`) against the source App's permission set — the hub-published
+desired-permissions manifest, merged over the set the hive's **enabled
+features** need — and raises one warning in the
+`systemAlerts` list of `/api/status` (`github-app-missing-permission:all`) that
+names every gap, for example:
+
+> this hive's GitHub App `hivecommons-hive` is missing 2 permissions the source
+> App `hivecommons-app` declares: `organization_hooks: write` and
+> `workflows: write`.
+
+The link points at the App's Permissions & events page for the account that
+**owns** the App, resolved from `GET /app` (`owner.login` and `slug`) — not the
+installation's account, which can differ, for example
+`https://github.com/organizations/<app-owner>/settings/apps/<slug>/permissions`.
+When `GET /app` cannot be resolved the banner omits the link rather than
+emitting a guessed URL. The installation's own grants
+(`GET /app/installations/{id}` → `permissions`) are consulted too, so the banner
+can also say which permissions the App declares but this installation has not
+yet accepted. The banner clears once the App declares the grants and the
+installation has accepted them. A failed probe leaves the existing banner alone
+so a transient GitHub outage cannot hide a real gap.
 
 The required set is a table (`permissionRules` in
 `pkg/apphealth/permissions.go`) so a new feature adds one entry rather than

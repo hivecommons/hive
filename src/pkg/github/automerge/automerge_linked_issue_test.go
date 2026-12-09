@@ -20,6 +20,7 @@ import (
 	"time"
 
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
@@ -402,5 +403,51 @@ func TestLinkedIssueDecisionCauseNamesIssueAndLabel(t *testing.T) {
 				t.Fatalf("decisionCause(%q) = %q, want it to contain %q", tc.reason, got, w)
 			}
 		}
+	}
+}
+
+// A person who answers the park on the closing PR, rather than on the issue,
+// releases the linked-issue park for that PR's head (hivecommons/hive#22569):
+// a recorded `/hive decision approve` on the current head lets the PR merge,
+// and a hold on the issue is never released by a decision.
+func TestLinkedIssueGateReleasedByDecisionOnClosingPR(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		labels     []string
+		head       string
+		wantReason string
+	}{
+		{name: "decision on head releases park", labels: []string{"stage/045-needs-decision"}, head: "sha7"},
+		{name: "decision on head releases needs-human", labels: []string{"needs-human"}, head: "sha7"},
+		{name: "decision never releases hold", labels: []string{"hold"}, head: "sha7", wantReason: "linked-issue:hold:#42:hold"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merges := 0
+			api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+			defer api.Close()
+			_, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", labels: tc.labels})
+			defer srv.Close()
+
+			decisions := review.NewHumanChangeRequests("")
+			if err := decisions.Record(review.HumanChangeRequest{Repo: "acme/widget", Number: 7, HeadSHA: tc.head, Actor: "bob", Kind: review.HumanChangeRequestKindApprove, Source: review.HumanChangeRequestSourceDecision, SourceID: 1}); err != nil {
+				t.Fatal(err)
+			}
+			c := newAutoMergeSweepClient(srv.URL)
+			c.humanChangeRequests = decisions
+			_, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if reason != tc.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tc.wantReason)
+			}
+			wantMerges := 0
+			if tc.wantReason == "" {
+				wantMerges = 1
+			}
+			if merges != wantMerges {
+				t.Fatalf("merges = %d, want %d", merges, wantMerges)
+			}
+		})
 	}
 }
