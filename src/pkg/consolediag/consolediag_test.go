@@ -332,6 +332,41 @@ func TestClientGapEntriesCountAgainstQuota(t *testing.T) {
 	}
 }
 
+func TestSequenceGapsCountAgainstQuota(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)}
+	s := newTestStore(t, t.TempDir(), c, Options{QuotaRecordsPerMinute: 5})
+	var flood []Entry
+	for i := 0; i < 20; i++ {
+		seq := uint64(1 + 100*i)
+		flood = append(flood, Entry{RelayStart: "r1", Origin: OriginRelay, Stream: StreamStdout, Seq: seq, Text: fmt.Sprintf("line %d", seq), Level: "info"})
+	}
+	res := mustIngest(t, s, alice, flood)
+	// Within quota: line 1, gap+line 101, gap+line 201. The remaining 17
+	// entries each drop one sequence gap and one line.
+	if res.Accepted != 3 || res.QuotaDrops != 34 {
+		t.Fatalf("ingest = %+v", res)
+	}
+	got := s.Read(Query{})
+	if len(got.Lines) != 6 {
+		t.Fatalf("stored %d records, want 6 (5 within quota plus the quota gap)", len(got.Lines))
+	}
+	if last := got.Lines[5]; last.GapReason != GapQuota || last.GapCount != 34 {
+		t.Fatalf("quota gap = %+v", last)
+	}
+	// A second flood in the same window stores only its quota summary.
+	var more []Entry
+	for i := 20; i < 40; i++ {
+		seq := uint64(1 + 100*i)
+		more = append(more, Entry{RelayStart: "r1", Origin: OriginRelay, Stream: StreamStdout, Seq: seq, Text: "x", Level: "info"})
+	}
+	if r := mustIngest(t, s, alice, more); r.Accepted != 0 || r.QuotaDrops != 40 {
+		t.Fatalf("second flood = %+v", r)
+	}
+	if n := len(s.Read(Query{}).Lines); n != 7 {
+		t.Fatalf("stored %d records after second flood, want 7", n)
+	}
+}
+
 func TestOversizedLineAndBatchAreBounded(t *testing.T) {
 	c := &clock{t: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)}
 	s := newTestStore(t, t.TempDir(), c, Options{QuotaRecordsPerMinute: 10000, QuotaBytesPerMinute: 10 << 20})
