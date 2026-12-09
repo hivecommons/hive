@@ -196,13 +196,13 @@ func TestClassifyPushBranchRuns(t *testing.T) {
 		run("build", "completed", "success"),
 		nil,
 	}
-	in, failed := classifyPushBranchRuns(runs, map[string]bool{"ci": true, "lint": true, "build": true}, true)
+	in, failed := classifyPushBranchRuns(runs, map[string]bool{"ci": true, "lint": true, "build": true})
 	if strings.Join(in, ",") != "ci" || strings.Join(failed, ",") != "lint" {
 		t.Errorf("required: in=%v failed=%v, want [ci] [lint]", in, failed)
 	}
-	in, failed = classifyPushBranchRuns(runs, nil, false)
-	if strings.Join(in, ",") != "ci,docs" || strings.Join(failed, ",") != "lint" {
-		t.Errorf("unknown required set: in=%v failed=%v, want [ci docs] [lint]", in, failed)
+	in, failed = classifyPushBranchRuns(runs, nil)
+	if len(in) != 0 || len(failed) != 0 {
+		t.Errorf("empty required set: in=%v failed=%v, want none", in, failed)
 	}
 }
 
@@ -242,5 +242,16 @@ func TestPushBranchRunLookup(t *testing.T) {
 	}
 	if st.PR != 7 || st.HeadSHA != "abc123" || strings.Join(st.InFlight, ",") != "ci" || len(st.Failed) != 0 {
 		t.Errorf("st = %+v, want PR 7 with ci in flight", st)
+	}
+
+	// With no known required set the gate cannot tell the required run from
+	// advisory jobs, so nothing is in flight and the push is not parked.
+	c.SetRequiredChecks(nil)
+	st, err = c.pushBranchRunLookup(context.Background(), "o", "r", "scanner/fix-7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.PR != 7 || len(st.InFlight) != 0 || len(st.Failed) != 0 {
+		t.Errorf("unknown required set: st = %+v, want PR 7 with nothing in flight", st)
 	}
 }

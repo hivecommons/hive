@@ -62,7 +62,9 @@ var pushBranchRunCheck = (*Client).pushBranchRunLookup
 // pushBranchRunLookup reads the open PR headed by branch in owner/repo and
 // the state of its required checks on the PR's head commit. The required set
 // is the base branch's (branch protection, then rulesets, then config); when
-// none is known every check run on the head counts.
+// none is known, or it is empty, nothing is parked: the relay cannot tell the
+// required run from advisory jobs, so the gate fails open as on a lookup
+// error rather than holding a push behind a slow advisory check.
 func (c *Client) pushBranchRunLookup(ctx context.Context, owner, repo, branch string) (pushBranchRunState, error) {
 	var st pushBranchRunState
 	if c == nil || c.client == nil {
@@ -94,26 +96,28 @@ func (c *Client) pushBranchRunLookup(ctx context.Context, owner, repo, branch st
 	}
 	configSet, configKnown := c.configRequiredChecksForRepo(owner + "/" + repo)
 	required, known := RequiredStatusCheckContexts(ctx, c.client, owner, repo, pr.GetBase().GetRef(), configSet, configKnown)
+	if !known || len(required) == 0 {
+		return st, nil
+	}
 	runs, err := c.listAllCheckRunsForRef(ctx, owner, repo, st.HeadSHA)
 	if err != nil {
 		return st, fmt.Errorf("listing check runs on %s/%s@%s: %w", owner, repo, st.HeadSHA, err)
 	}
-	st.InFlight, st.Failed = classifyPushBranchRuns(runs, required, known)
+	st.InFlight, st.Failed = classifyPushBranchRuns(runs, required)
 	return st, nil
 }
 
 // classifyPushBranchRuns splits the required check runs into in-flight
-// (queued, waiting, pending or in progress) and failed names. With no known
-// required set, every run is considered.
-func classifyPushBranchRuns(runs []*gh.CheckRun, required map[string]bool, known bool) (inFlight, failed []string) {
-	useAll := !known || len(required) == 0
+// (queued, waiting, pending or in progress) and failed names. Runs outside
+// the required set are ignored.
+func classifyPushBranchRuns(runs []*gh.CheckRun, required map[string]bool) (inFlight, failed []string) {
 	seenIn, seenFail := map[string]bool{}, map[string]bool{}
 	for _, cr := range runs {
 		if cr == nil {
 			continue
 		}
 		name := cr.GetName()
-		if !useAll && !required[name] {
+		if !required[name] {
 			continue
 		}
 		switch ClassifyRequiredCheck(cr.GetStatus(), cr.GetConclusion()) {
@@ -167,6 +171,10 @@ func pushBranchParkedRecently(reqPath string, now time.Time) bool {
 // file stays queued) and false when the push may go ahead.
 func (c *Client) parkPushBranchIfRunInFlight(ctx context.Context, path string, req PushBranchRequest, owner, repoName, branch string, attempts int, nowFn func() time.Time) bool {
 	if strings.EqualFold(strings.TrimSpace(req.Answers), PushBranchAnswersReview) {
+		// Self-declared, so log it: overuse of the exemption shows on the
+		// audit trail.
+		c.logger.Info("push-branch-request watcher: push declares answers=review, not parking",
+			slog.String("repo", req.Repo), slog.String("branch", branch), slog.String("agent", req.Agent))
 		return false
 	}
 	now := nowFn()
