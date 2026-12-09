@@ -23,11 +23,12 @@ const (
 // ValidQueueEffects lists the accepted queue_effect values, in display order.
 var ValidQueueEffects = []string{QueueEffectProduces, QueueEffectResolves, QueueEffectGates}
 
-// defaultQueueEffectByRole is the built-in category of each well-known role.
-// A role not listed here has no default; an agent of that role is
-// uncategorised until it sets queue_effect itself, so a mode policy never
-// touches it.
-var defaultQueueEffectByRole = map[string]string{
+// defaultQueueEffects is the built-in category of each well-known agent kind.
+// A key is looked up both as an agent's (base) name and as its role, because
+// pack agents are named after what they do (see AgentQueueEffect). A name or
+// role not listed here has no default; such an agent is uncategorised until
+// it sets queue_effect itself, so a mode policy never touches it.
+var defaultQueueEffects = map[string]string{
 	"strategist": QueueEffectProduces,
 	"outreach":   QueueEffectProduces,
 	"architect":  QueueEffectProduces,
@@ -47,10 +48,10 @@ var defaultQueueEffectByRole = map[string]string{
 	"supervisor":   QueueEffectGates,
 }
 
-// DefaultQueueEffectForRole returns the built-in queue_effect for role, or ""
-// when the role has none.
-func DefaultQueueEffectForRole(role string) string {
-	return defaultQueueEffectByRole[strings.ToLower(strings.TrimSpace(role))]
+// DefaultQueueEffect returns the built-in queue_effect for key — a base agent
+// name or a role — or "" when it has none.
+func DefaultQueueEffect(key string) string {
+	return defaultQueueEffects[strings.ToLower(strings.TrimSpace(key))]
 }
 
 // NormalizeQueueEffect lower-cases and trims v. It does not validate.
@@ -58,8 +59,8 @@ func NormalizeQueueEffect(v string) string {
 	return strings.ToLower(strings.TrimSpace(v))
 }
 
-// ValidateQueueEffect reports whether v is empty (inherit the role default)
-// or one of ValidQueueEffects.
+// ValidateQueueEffect reports whether v is empty (inherit the default, see
+// Config.AgentQueueEffect) or one of ValidQueueEffects.
 func ValidateQueueEffect(v string) bool {
 	v = NormalizeQueueEffect(v)
 	if v == "" {
@@ -84,11 +85,11 @@ func ValidateQueueEffect(v string) bool {
 // rather than gating new work.
 func (c *Config) AgentQueueEffect(name string) string {
 	if c == nil {
-		return DefaultQueueEffectForRole(name)
+		return DefaultQueueEffect(name)
 	}
 	ac, ok := c.Agents[name]
 	if !ok {
-		return DefaultQueueEffectForRole(name)
+		return DefaultQueueEffect(name)
 	}
 	if v := NormalizeQueueEffect(ac.QueueEffect); v != "" {
 		return v
@@ -101,10 +102,10 @@ func (c *Config) AgentQueueEffect(name string) string {
 			}
 		}
 	}
-	if v := DefaultQueueEffectForRole(base); v != "" {
+	if v := DefaultQueueEffect(base); v != "" {
 		return v
 	}
-	return DefaultQueueEffectForRole(ac.Role)
+	return DefaultQueueEffect(ac.Role)
 }
 
 // ModePolicyKeep is the mode-policy value that leaves a category's cadences
@@ -186,18 +187,7 @@ func (c *Config) CompileModePolicies() {
 	}
 	packSeeds := c.activePackCadences()
 	for modeName, mode := range c.Governor.Modes {
-		// Undo the previous expansion, keeping any entry changed since.
-		for agentName, compiled := range mode.compiled {
-			if cur, ok := mode.Cadences[agentName]; ok && cur == compiled {
-				if prev, shadowed := mode.shadowed[agentName]; shadowed {
-					mode.Cadences[agentName] = prev
-				} else {
-					delete(mode.Cadences, agentName)
-				}
-			}
-		}
-		mode.compiled = nil
-		mode.shadowed = nil
+		c.undoCompiledPolicies(modeName, &mode)
 		if len(mode.Policies) == 0 {
 			c.Governor.Modes[modeName] = mode
 			continue
@@ -235,6 +225,30 @@ func (c *Config) CompileModePolicies() {
 		}
 		c.Governor.Modes[modeName] = mode
 	}
+}
+
+// undoCompiledPolicies reverts what an earlier CompileModePolicies pass
+// expanded in mode, keeping any entry changed since. An operator-claimed
+// cadence is kept even when it equals the compiled value: equality does not
+// make it the shorthand's, and restoring the shadowed pack seed would silently
+// revert the operator.
+func (c *Config) undoCompiledPolicies(modeName string, mode *ModeConfig) {
+	for agentName, compiled := range mode.compiled {
+		if c.Governor.CadenceIsOperatorOwned(modeName, agentName) {
+			continue
+		}
+		cur, ok := mode.Cadences[agentName]
+		if !ok || cur != compiled {
+			continue
+		}
+		if prev, shadowed := mode.shadowed[agentName]; shadowed {
+			mode.Cadences[agentName] = prev
+		} else {
+			delete(mode.Cadences, agentName)
+		}
+	}
+	mode.compiled = nil
+	mode.shadowed = nil
 }
 
 // modeCadenceExplicit reports whether agent has a cadence in mode that the

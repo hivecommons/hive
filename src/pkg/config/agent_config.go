@@ -265,8 +265,15 @@ func (g *GovernorConfig) CadenceIsOperatorOwned(mode, agent string) bool {
 }
 
 // ClaimCadenceOwnership marks the (mode, agent) cadence as operator-owned so
-// no subsequent pack apply reconciles it back to the pack default.
+// no subsequent pack apply reconciles it back to the pack default. It also
+// drops any record that the cadence was compiled from the mode's policies
+// shorthand: a claimed value equal to the compiled one is the operator's, and
+// must be saved as itself rather than as the pack value it once replaced.
 func (g *GovernorConfig) ClaimCadenceOwnership(mode, agent string) {
+	if m, ok := g.Modes[mode]; ok {
+		m.ReleaseCompiledCadence(agent)
+		g.Modes[mode] = m
+	}
 	if g.CadenceOwners == nil {
 		g.CadenceOwners = make(map[string]map[string]string)
 	}

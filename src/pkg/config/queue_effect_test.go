@@ -8,7 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestDefaultQueueEffectForRole(t *testing.T) {
+func TestDefaultQueueEffect(t *testing.T) {
 	cases := []struct {
 		role string
 		want string
@@ -33,8 +33,8 @@ func TestDefaultQueueEffectForRole(t *testing.T) {
 		{"", ""},
 	}
 	for _, tc := range cases {
-		if got := DefaultQueueEffectForRole(tc.role); got != tc.want {
-			t.Errorf("DefaultQueueEffectForRole(%q) = %q, want %q", tc.role, got, tc.want)
+		if got := DefaultQueueEffect(tc.role); got != tc.want {
+			t.Errorf("DefaultQueueEffect(%q) = %q, want %q", tc.role, got, tc.want)
 		}
 	}
 }
@@ -76,7 +76,7 @@ func TestAgentQueueEffect(t *testing.T) {
 // queueEffectFleet is every role-defaulted agent plus one uncategorised one.
 func queueEffectFleet() map[string]AgentConfig {
 	agents := map[string]AgentConfig{"guide": {Role: "guide"}}
-	for role := range defaultQueueEffectByRole {
+	for role := range defaultQueueEffects {
 		agents[role] = AgentConfig{Role: role}
 	}
 	return agents
@@ -304,6 +304,56 @@ func TestReleaseCompiledCadence_OperatorEditEqualToCompiled(t *testing.T) {
 	cfg.CompileModePolicies()
 	if got := cfg.Governor.Modes["surge"].Cadences["scanner"]; got != "pause" {
 		t.Fatalf("recompiled scanner cadence = %q, want pause", got)
+	}
+}
+
+// Claiming a cadence equal to the compiled value is enough on its own: neither
+// a recompile nor a save may turn it back into the pack value the shorthand
+// replaced, even when the caller did not release the compiled record.
+func TestCompileModePolicies_ClaimedEqualToCompiledKept(t *testing.T) {
+	level := 6
+	cfg := &Config{
+		ACMMLevel: &level,
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
+			"scanner": {Role: "scanner"},
+		}},
+		Governor: GovernorConfig{Modes: map[string]ModeConfig{
+			"surge": {
+				Cadences: map[string]Cadence{"scanner": "1h"},
+				Policies: map[string]string{"produces": "pause"},
+			},
+		}},
+	}
+	cfg.CompileModePolicies()
+	if !cfg.Governor.Modes["surge"].CompiledFromPolicy("scanner") {
+		t.Fatal("precondition: scanner not compiled")
+	}
+	cfg.Governor.ClaimCadenceOwnership("surge", "scanner")
+
+	out, err := yaml.Marshal(cfg.Governor.Modes["surge"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back ModeConfig
+	if err := yaml.Unmarshal(out, &back); err != nil {
+		t.Fatal(err)
+	}
+	if got := back.Cadences["scanner"]; got != "pause" {
+		t.Fatalf("saved scanner cadence = %q, want pause\n%s", got, out)
+	}
+
+	// A compiled record that survives the claim (e.g. restored from a copy)
+	// must still not revert the operator's value on recompile.
+	mode := cfg.Governor.Modes["surge"]
+	mode.compiled = map[string]Cadence{"scanner": "pause"}
+	mode.shadowed = map[string]Cadence{"scanner": "1h"}
+	cfg.Governor.Modes["surge"] = mode
+	cfg.CompileModePolicies()
+	if got := cfg.Governor.Modes["surge"].Cadences["scanner"]; got != "pause" {
+		t.Fatalf("recompiled scanner cadence = %q, want pause", got)
+	}
+	if cfg.Governor.Modes["surge"].CompiledFromPolicy("scanner") {
+		t.Fatal("claimed cadence still reported as compiled")
 	}
 }
 
