@@ -697,6 +697,19 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 		// request is quarantined now without the re-engage hook.
 		c.quarantineMergeRequest(ctx, path, req, attempts, verdict, why, nowFn)
 		return
+	case mergeCIUnverified:
+		// No CI evidence at all on the head. Early attempts retry, since a
+		// workflow run can appear a moment after a push; the final one
+		// quarantines through the classified path. A repo without CI (and
+		// without the auto_merge.no_ci_ok opt-in) is target configuration,
+		// not a hive defect, so it must not end in the generic WARN that
+		// fleet self-reporting files as unclassified_error_repeated (#22684).
+		if attempts >= mergeRequestMaxAttempts {
+			c.quarantineMergeRequest(ctx, path, req, attempts, verdict, why, nowFn)
+			return
+		}
+		c.recordMergeFailure(path, req, attempts, why, nowFn)
+		return
 	default:
 		c.recordMergeFailure(path, req, attempts, why, nowFn)
 		return
@@ -839,6 +852,12 @@ func (c *Client) quarantineMergeRequest(ctx context.Context, path string, req Me
 		// CI can be slow without a hive defect. Keep the reason visible
 		// without feeding this expected outcome to fleet self-reporting.
 		level, message = slog.LevelInfo, "merge-request watcher: CI wait budget exhausted; request quarantined"
+	}
+	if verdict == mergeCIUnverified {
+		// The head has no CI evidence at all and the repo has not opted into
+		// auto_merge.no_ci_ok. The operator alert raised above carries the
+		// remedy; this expected outcome stays out of fleet self-reporting.
+		level, message = slog.LevelInfo, "merge-request watcher: no CI evidence on head after retries; request quarantined"
 	}
 	c.logger.LogAttrs(ctx, level, message,
 		slog.String("repo", req.Repo), slog.Int("number", req.Number),

@@ -1,0 +1,1 @@
+- The merge-request watcher now quarantines a pull request whose head has no CI evidence at all with a classified INFO line once its retries run out, instead of the generic "merge failed, giving up after max attempts" WARN that fleet self-reporting filed as an unclassified error (#22684).
