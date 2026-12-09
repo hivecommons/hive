@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.118.0)
+
+### Added
+
+- Agents carry a `queue_effect` category (`produces`, `resolves` or `gates`), defaulted for each built-in agent and overridable per agent, and the `effect` that `/api/status`, Drain mode and the auto-balancer use honours that override; a governor mode can set `policies: {produces: pause, resolves: keep, gates: keep}` to set the cadence of a whole category in one line, replacing cadences equal to the active level pack's seed while operator-owned and hand-written cadences in that mode still win (#22460).
+
 ## 2026-12-09 (v6.117.0)
 
 ### Added
