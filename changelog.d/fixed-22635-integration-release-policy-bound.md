@@ -1,1 +1,0 @@
-- integration: let claim release clean up generation-fenced reservations when the policy set cannot be persisted at the journal index bound, while admissions still fail closed (#22635)
