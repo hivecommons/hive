@@ -486,6 +486,13 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		}
 	}
 
+	// Queue-aware base sync: a lone clean merge of the queue-gated base is not
+	// worth a CI restart (enforce mode only; see pushBranchBaseMergeRefusal).
+	if reason := c.pushBranchBaseMergeRefusal(ctx, req.Dir, env, req.Repo, defBranch, sha); reason != "" {
+		c.denyPushBranchRequest(path, req, reason, nowFn)
+		return
+	}
+
 	// Refuse a checkout whose own config could redirect the push
 	// (hivecommons/hive#19959). The push below never reads that config; the
 	// refusal tells the agent its checkout is set up to redirect pushes.

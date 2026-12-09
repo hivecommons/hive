@@ -1,0 +1,1 @@
+- With `auto_merge.queue_aware_base_sync: enforce`, the merge relay's `--update-branch` skips the base sync for a BEHIND-but-clean PR on a queue-gated base, and the push relay refuses a head whose only new commit is a clean two-parent merge of that base, saying why; merges that resolved conflicts and non-merge commits still push (#22648).
