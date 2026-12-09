@@ -43,7 +43,7 @@ const (
 // missing required check, and no other branch-protection rule named. It is
 // the state a restart's cold cache leaves a stage-090 PR in
 // (hivecommons/hive#22582).
-const MergeReasonBlockedCIPending = "blocked — CI pending"
+const MergeReasonBlockedCIPending = "blocked \u2014 CI pending"
 
 // BlockedOnPendingCI reports a blocked verdict whose only named cause is CI
 // still pending. Such a verdict is not the author's to fix and is not an
