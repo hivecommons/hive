@@ -812,7 +812,7 @@ func TestOverviewCardSourceGuard(t *testing.T) {
 	sort.Strings(names)
 	pattern := regexp.MustCompile(`\b(` + strings.Join(names, "|") + `|card_band|card_group|card_reason)\b`)
 	allowed := map[string]bool{
-		"pkg/dashboard/overview_card.go": true, "pkg/dashboard/overview_card_rules.go": true, "pkg/dashboard/overview_card_stash.go": true,
+		"pkg/dashboard/overview_card.go": true, "pkg/dashboard/overview_card_rules.go": true, "pkg/dashboard/overview_card_stash.go": true, "pkg/dashboard/overview_card_waits.go": true,
 		"pkg/dashboard/overview_status.go": true, "pkg/dashboard/overview_export.go": true, "pkg/dashboard/server.go": true,
 		"pkg/dashboard/api_repo_hold.go": true, "pkg/dashboard/meetings_hive_status.go": true,
 		"pkg/dashboard/stage_tracker_build.go": true, "pkg/dashboard/critical_path.go": true,

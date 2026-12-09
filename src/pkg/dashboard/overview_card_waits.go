@@ -4,7 +4,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -118,7 +117,7 @@ func cardWaitsOnChecks(pr github.PullRequest, v *github.MergeVerdict) bool {
 		return true
 	}
 	reason := strings.TrimSpace(v.Reason)
-	return strings.HasPrefix(reason, "required-check-") || cistatus.ReasonIsPending(reason)
+	return strings.HasPrefix(reason, "required-check-") || github.CommitCIReasonIsPending(reason)
 }
 
 // cardPRWaitSince is when a working PR entered what it waits on: its stage

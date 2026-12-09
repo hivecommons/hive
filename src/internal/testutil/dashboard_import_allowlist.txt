@@ -65,8 +65,6 @@ github.com/hivecommons/hive/pkg/beads
 github.com/hivecommons/hive/pkg/blocker
 github.com/hivecommons/hive/pkg/buildcontains
 github.com/hivecommons/hive/pkg/celtrigger
-# cistatus: the Agents are working it row splits checks-pending from hive-review with the same commit-CI ReasonIsPending predicate pkg/github and pkg/stageengine use, so the card cannot drift from the stage; a leaf with no hive imports, already transitive via pkg/github (hivecommons/hive#22710).
-github.com/hivecommons/hive/pkg/cistatus
 github.com/hivecommons/hive/pkg/claims
 github.com/hivecommons/hive/pkg/classify
 github.com/hivecommons/hive/pkg/codescanning
