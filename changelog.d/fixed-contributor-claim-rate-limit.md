@@ -1,1 +1,1 @@
-- Keep a relay contributor's issue claim alive while its lease renews even when GitHub is rate-limited or unreachable, re-record a live lease's missing claim on its next renewal, and name the released claims in the `expired claims released` log (#22701).
+- Keep a relay contributor's issue claim alive while its lease renews even when GitHub is rate-limited or unreachable, re-record a live lease's missing claim on its next renewal (also after the relay has opened its own PR), and name the released claims in the `expired claims released` log (#22701).

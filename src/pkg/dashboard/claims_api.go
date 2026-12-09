@@ -163,6 +163,12 @@ func (s *Server) contributorReleasedForHumanClaim(c claims.Claim, reason string)
 // claimIssueForContributor records a contributor claim for a leased item.
 // The caller decides whether an absent ledger or a refused claim is fatal.
 func (h *ContributeWSHub) claimIssueForContributor(c *ContributorConnection, repoFull string, number int) (claims.Result, error) {
+	return h.recordContributorClaim(c, repoFull, number, false)
+}
+
+// recordContributorClaim records the claim; readmit marks a re-record under a
+// live lease (claims.Request.Readmit) so admission treats it as a renewal.
+func (h *ContributeWSHub) recordContributorClaim(c *ContributorConnection, repoFull string, number int, readmit bool) (claims.Result, error) {
 	l := h.claimsLedger()
 	if l == nil || c == nil || c.profile == nil || number <= 0 || repoFull == "" {
 		return claims.Result{}, fmt.Errorf("contributor claim unavailable")
@@ -183,6 +189,7 @@ func (h *ContributeWSHub) claimIssueForContributor(c *ContributorConnection, rep
 		Session:  c.session,
 		Tier:     c.profile.TrustTier,
 		Verified: verified,
+		Readmit:  readmit,
 	})
 	if err != nil {
 		h.logger.Warn("[claims] contributor claim not recorded", "repo", repoFull, "number", number, "holder", holder, "error", err)
@@ -279,9 +286,12 @@ func (h *ContributeWSHub) rerecordClaimForLease(identity, repo string, number in
 		return
 	}
 	h.logger.Warn("[claims] contributor claim missing for live lease; re-recording", "issue", key, "holder_id", identity)
-	res, err := h.claimIssueForContributor(conn, repo, number)
+	// Readmit: the lease proves the relay was admitted, so the re-record
+	// takes the renewal path; the fresh-dispatch gate would refuse the
+	// relay's own open PR on every progress tick.
+	res, err := h.recordContributorClaim(conn, repo, number, true)
 	if err != nil {
-		// claimIssueForContributor logged the failure naming the issue; the
+		// recordContributorClaim logged the failure naming the issue; the
 		// next renewal retries.
 		return
 	}

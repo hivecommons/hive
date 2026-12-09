@@ -225,6 +225,12 @@ type Request struct {
 	// PRStarted is the PR evidence behind an agent start signal; see
 	// Claim.PRStarted.
 	PRStarted bool
+	// Readmit marks a re-record of a claim whose holder was already admitted
+	// and still holds a live lease on the item (the claim lapsed while the
+	// forge was unreachable, hivecommons/hive#22701). The admission check
+	// treats it as a renewal, not a fresh dispatch: the holder's own open PR
+	// must not refuse it. Unlike PRStarted it records no PR evidence.
+	Readmit bool
 	// TTL overrides the ledger's default for the Kind. Zero means default;
 	// values above MaxTTL are clamped.
 	TTL time.Duration
