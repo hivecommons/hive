@@ -376,6 +376,148 @@ func TestSweepSkipsArchivedRepoAfterRefusal(t *testing.T) {
 	}
 }
 
+// writeForbiddenErr is GitHub's 403 "Resource not accessible by integration"
+// as the go-github client surfaces it (hivecommons/hive#22598): the App
+// installation cannot act on the repository, a permanent refusal.
+var writeForbiddenErr = errors.New("POST https://api.github.com/repos/ibm/ado/issues/1598/comments: 403 Resource not accessible by integration []")
+
+// forbiddenDiscoveryWrites is what discovering a write-forbidden repository
+// costs: the welcome-comment peek and the first label write, both refused
+// with the same 403. Everything after them is skipped, not retried.
+const forbiddenDiscoveryWrites = 2
+
+// forbiddenForge refuses every write (comment and labels) on one repository.
+type forbiddenForge struct {
+	*fakeForge
+	repo     string
+	attempts int // write attempts made on the forbidden repository
+}
+
+func (f *forbiddenForge) UpsertIssueMarkerComment(ctx context.Context, repo string, n int, marker, body string, create bool) (MarkerComment, error) {
+	if repo == f.repo {
+		f.attempts++
+		return MarkerComment{}, writeForbiddenErr
+	}
+	return f.fakeForge.UpsertIssueMarkerComment(ctx, repo, n, marker, body, create)
+}
+
+func (f *forbiddenForge) EnsureIssueLabel(ctx context.Context, repo, name, color, description string) error {
+	if repo == f.repo {
+		f.attempts++
+		return writeForbiddenErr
+	}
+	return f.fakeForge.EnsureIssueLabel(ctx, repo, name, color, description)
+}
+
+func (f *forbiddenForge) AddLabels(ctx context.Context, repo string, n int, labels []string) error {
+	if repo == f.repo {
+		f.attempts++
+		return writeForbiddenErr
+	}
+	return f.fakeForge.AddLabels(ctx, repo, n, labels)
+}
+
+// TestSweepTreatsWriteForbiddenAsTerminalRepoSkip covers the failure loop of
+// hivecommons/hive#22598: a repository outside the App installation's reach
+// must be skipped for the rest of the process (no per-sweep retry), the skip
+// must be recorded under its own reason, and the sweep must keep labelling
+// the project's other repositories.
+func TestSweepTreatsWriteForbiddenAsTerminalRepoSkip(t *testing.T) {
+	forge := &forbiddenForge{fakeForge: newFakeForge(), repo: "ibm/ado"}
+	s := NewSweeper()
+	a := good()
+	a.Repo = "ibm/ado"
+	b := a
+	b.Number++
+	active := good()
+	candidates := []Candidate{a, b, active}
+
+	var logs bytes.Buffer
+	opts := quietOpts()
+	opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	first := s.Sweep(context.Background(), forge, candidates, opts)
+	second := s.Sweep(context.Background(), forge, candidates, opts)
+
+	if first.Errors != 0 || second.Errors != 0 {
+		t.Fatalf("errors: first=%+v second=%+v", first, second)
+	}
+	if first.Skipped[SkipRepoWriteForbidden] != 2 || second.Skipped[SkipRepoWriteForbidden] != 2 {
+		t.Fatalf("forbidden skips: first=%+v second=%+v", first, second)
+	}
+	// Two write attempts on the forbidden repository in the first pass (the
+	// welcome-comment peek and the first label write that together discover
+	// the refusal); none in the second pass, so there is no retry loop.
+	if forge.attempts != forbiddenDiscoveryWrites {
+		t.Fatalf("write attempts on forbidden repo = %d, want %d (no retry loop)", forge.attempts, forbiddenDiscoveryWrites)
+	}
+	if len(first.Selected) != 1 || first.Selected[0] != active.Key() {
+		t.Fatalf("active repo not selected: %+v", first)
+	}
+	// The log line names the repository and the remedy, so the self-report
+	// carries the remediation instead of an unclassified error.
+	out := logs.String()
+	for _, want := range []string{"gfi: labelling forbidden", "lacks access to ibm/ado", "install the hive App on the repository or drop it from the project's repos"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q: %s", want, out)
+		}
+	}
+}
+
+// commentForbiddenForge refuses only the welcome-comment POST on one
+// repository: the labels can still be applied, so the invitation must stand
+// without the comment and the skip must stay visible (#22598).
+type commentForbiddenForge struct {
+	*fakeForge
+	repo  string
+	posts int // welcome-comment POST attempts on the forbidden repository
+}
+
+func (f *commentForbiddenForge) UpsertIssueMarkerComment(ctx context.Context, repo string, n int, marker, body string, create bool) (MarkerComment, error) {
+	if repo == f.repo && create {
+		f.posts++
+		return MarkerComment{}, writeForbiddenErr
+	}
+	return f.fakeForge.UpsertIssueMarkerComment(ctx, repo, n, marker, body, create)
+}
+
+// TestSweepCountsLabelledWhenWelcomeCommentForbidden covers the second half
+// of hivecommons/hive#22598: when the App can label an issue but cannot post
+// its welcome comment, the issue still counts as labelled, the skip is
+// recorded, and later issues in the same repository skip the doomed POST
+// instead of failing it again.
+func TestSweepCountsLabelledWhenWelcomeCommentForbidden(t *testing.T) {
+	forge := &commentForbiddenForge{fakeForge: newFakeForge(), repo: "acme/partial"}
+	s := NewSweeper()
+	a := good()
+	a.Repo = "acme/partial"
+	b := a
+	b.Number++
+	res := s.Sweep(context.Background(), forge, []Candidate{a, b}, quietOpts())
+
+	if res.Errors != 0 {
+		t.Fatalf("errors: %+v", res)
+	}
+	if len(res.Selected) != 2 || res.Selected[0] != a.Key() || res.Selected[1] != b.Key() {
+		t.Fatalf("both issues must count as labelled: %+v", res)
+	}
+	if res.Skipped[SkipWelcomeCommentForbidden] != 2 {
+		t.Fatalf("comment skips: %+v", res)
+	}
+	// Only the first issue pays for discovering the refusal; the second
+	// skips the POST via the sweeper's per-repository memory.
+	if forge.posts != 1 {
+		t.Fatalf("comment POST attempts = %d, want 1", forge.posts)
+	}
+	for _, k := range []string{a.Key(), b.Key()} {
+		if got := forge.added[k]; strings.Join(got, ",") != Label+","+HelpWantedLabel {
+			t.Fatalf("labels added on %s: %v", k, got)
+		}
+	}
+	if forge.commentCount(a.Repo, a.Number) != 0 || forge.commentCount(b.Repo, b.Number) != 0 {
+		t.Fatalf("no welcome comment may be posted in %s", a.Repo)
+	}
+}
+
 func TestSweepSelectsLabelsAndCommentsIdempotently(t *testing.T) {
 	forge := newFakeForge()
 	s := NewSweeper()
