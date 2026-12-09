@@ -247,8 +247,9 @@ func TestCompileModePolicies_HandWrittenBeatsPackSeed(t *testing.T) {
 		}},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {
-				// Level-6 surge seeds scanner 1h and quality 3h.
-				Cadences: map[string]Cadence{"scanner": "4h", "quality": "3h"},
+				// Level-6 surge seeds scanner 1h and quality 3h; the hand
+				// edits below sit at 4h so they differ from the pack seed.
+				Cadences: map[string]Cadence{"scanner": "4h", "quality": "4h"},
 				Policies: map[string]string{"produces": "pause"},
 			},
 		}},
