@@ -268,6 +268,8 @@ var heartbeatMirrorResponseHarmless = map[string]bool{
 	"SigVersion":        true,
 	"ActivityETag":      true,
 	"ActivityEventsAck": true,
+	// A version number only; the full manifest is fetched from the primary.
+	"PermissionsManifestVersion": true,
 }
 
 // mirrorHubConfig is the mirror's effective configuration, read from the
