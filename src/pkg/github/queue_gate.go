@@ -419,8 +419,10 @@ func (c *Client) QueueAwareBaseSyncEnforced() bool {
 // live GitHub API.
 func (c *Client) InstallQueueGateForTest(mode string, gated bool) (restore func()) {
 	old := c.queueGate
-	oldOnce := c.queueGateOnce
-	c.queueGateOnce = sync.Once{}
+	// Mark the lazy init done (a no-op Do fires the once) so queueGateProbe()
+	// keeps returning the installed probe instead of building the live-API
+	// one. The once itself is never copied or reset: sync.Once is a lock.
+	c.queueGateOnce.Do(func() {})
 	c.queueGate = &QueueGateProbe{
 		now: time.Now,
 		log: slog.Default(),
@@ -430,7 +432,12 @@ func (c *Client) InstallQueueGateForTest(mode string, gated bool) (restore func(
 	}
 	c.queueGate.configure(mode, DefaultNativeMergeQueueProbeTTL)
 	return func() {
-		c.queueGate = old
-		c.queueGateOnce = oldOnce
+		if old != nil {
+			c.queueGate = old
+			return
+		}
+		// There was no probe yet: put back the live-API one the lazy init
+		// would have built, so the client stays fully functional.
+		c.queueGate = &QueueGateProbe{read: c.readQueueGate, log: c.logger}
 	}
 }
