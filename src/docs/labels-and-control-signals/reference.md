@@ -983,7 +983,7 @@ Same exempt behavior as `do-not-merge`; wins over required-label admission. Defa
 
 **Release or override.** Remove the label from the item, or remove it from the list on **Settings → Labels → Exempt labels (deny-list)** / `governor.labels.exempt`.
 
-**Configuration and implementation.** `governor.labels.exempt` (`src/pkg/config/governor_config.go:366`, where `LabelsConfig` appears; `src/pkg/config/defaults.go:369-375`)
+**Configuration and implementation.** `governor.labels.exempt` (`src/pkg/config/governor_config.go:369`, where `LabelsConfig` appears; `src/pkg/config/defaults.go:369-375`)
 
 #### `hive:unauthorized`
 
