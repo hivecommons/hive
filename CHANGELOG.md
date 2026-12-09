@@ -11,6 +11,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.121.0)
+
+### Added
+
+- A sandboxed kick's archived log now carries the bounded tails of both the kick pod's container log and the workspace's streamed agent log (`.hive/agent-<kick>.log`) on every terminal path, including `job_never_started`, `job_start_stalled`, cancel and deadline runs whose Jobs are deleted without inspection ([#22528](https://github.com/hivecommons/hive/issues/22528)). Previously those paths left an empty transcript, so an operator could not see why a kick died; a pod that already exited or never had a container skips the capture instead of failing the kick.
+- Inbox: `POST /api/inbox/complete` marks an item processed and links the issue that was created for it outside the hive, recording a filed RFC route and a share-history entry pointing at that issue instead of leaving the item dangling or double-filing it; the Inbox Share menu gains a matching "Mark complete and link issue" action (#22555).
+
+### Changed
+
+- Sandbox kicks: the per-node `job_never_started` breaker trips a node after two failures in an hour, the number #22510 gives, down from the three that shipped; each failure already costs a kick its whole start grace, and a false trip only costs the node its 30-minute cooldown. A `job_never_started` retry no longer waits out the preflight `retry_delay_s`: the kick has already waited its whole start grace in silence and the retry excludes the hung node, so the delay only stalled it. The retry is now audited as `sandbox_job_never_started_retry` with the hung node and its pod-start detail, so the audit trail names the node even when the retry on another node succeeds (#22510).
+
+### Fixed
+
+- The NOTICE generator now recovers `Source: Unknown` entries for gopkg.in modules by deriving their GitHub repository from the documented gopkg.in path convention and verifying the license text against that repository before substituting the URL, so a gopkg.in outage no longer fails the `NOTICE matches the module graph` gate across the default branch and open PRs (#22543).
+- A PR mergeability read that times out against GitHub (`failed to fetch PR mergeability` with a client timeout or context deadline) is now reported as a transient GitHub fetch instead of filing an `unclassified_error_repeated` self-report; the poller re-reads the PR on its next tick, and HTTP status failures on the same read stay reportable (hivecommons/hive#22566).
+- A partially addressed issue whose remaining work can only land after other open issues or pull requests (named in the merged PR's remainder or the hive's partial verification note) now gets `blocked` with a `hive:blocked-on` marker for each of them, instead of staying actionable and being re-offered to agents; the block lifts once they all close (#22571).
+- The activity monitor no longer shows an untrusted reporter's issue as "needs a person" after a maintainer adds `triage/accepted` on GitHub: the label event re-decides the row at once, and it reads "Triage accepted; the hive re-evaluates it on its next pass" until the poll re-stages it (#22591).
+- The GitHub App permission banner now lists every permission the installed App lacks versus the source App's declared set, and links the App owner resolved from `GET /app` instead of guessing the installation account (a 404) ([#22595](https://github.com/hivecommons/hive/issues/22595)).
+- The release panel shows a hub-managed hive's desired channel instead of "Channel unknown" when its image tag is a moving branch tag (e.g. `v6-latest`), and keeps the channel selector enabled ([#22595](https://github.com/hivecommons/hive/issues/22595)).
+- A repository the GitHub App installation cannot write (GitHub answers its good-first-issue invitation writes with 403 `Resource not accessible by integration`, e.g. a repo outside the installation's selected repositories) no longer sends the sweep into a retry loop that surfaced as `unclassified_error_repeated`. The refusal is now terminal for the repository: the sweep records it once, names the remedy in its log line (install the App on the repository or drop it from the project's repos), and keeps labelling the project's other repositories. When the labels can be applied but the welcome comment cannot be posted, the issue still counts as labelled with the comment skip recorded, and the failure family self-reports under its own class `gfi_labelling_forbidden` instead of `unclassified_error_repeated` ([#22598](https://github.com/hivecommons/hive/issues/22598))
+- Operations Fleet work now lists spawned in-flight PR repairs even when the contributor agent has no primary task, and a new "Reworking PRs" filter shows the PRs being actively repaired.
+
 ## 2026-12-09 (v6.120.0)
 
 ### Added

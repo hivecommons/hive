@@ -104,7 +104,9 @@ type contributorAdmissionCandidate struct {
 	// A zero ref means the caller predates source-aware identity; isGitHubBacked
 	// falls back to the number so such a caller behaves exactly as before.
 	ref worksource.Ref
-	// dependsOn is populated by non-GitHub work-source adapters. It is kept on
+	// dependsOn carries source-native dependency edges: non-GitHub work-source
+	// adapters populate it, and so do GitHub "blocked by" links (#9839,
+	// gated for GitHub-backed work since #22618). It is kept on
 	// the candidate rather than inserted into the durable bead ledger: the
 	// external source remains authoritative and every sweep re-evaluates its
 	// current edge snapshot through the same convergence evaluator.
@@ -465,7 +467,11 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 	if sweep == nil {
 		sweep = h.newAdmissionSweep()
 	}
-	return admissionDecisionFromConvergence(convergence.Evaluate(h.observeCandidateDependencies(sweep, candidate)))
+	// GitHub native "blocked by" edges (#22618) ride on the candidate, not in
+	// the bead ledger, so a candidate with no bead record must still wait on
+	// them in the ready queue and in the live assignment gate alike.
+	obs := withGitHubNativeDependencies(h.observeCandidateDependencies(sweep, candidate), candidate)
+	return admissionDecisionFromConvergence(convergence.Evaluate(obs))
 }
 
 func admissionDecisionFromConvergence(decision convergence.Decision) contributorAdmissionDecision {

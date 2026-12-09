@@ -1,1 +1,0 @@
-- Inbox: `POST /api/inbox/complete` marks an item processed and links the issue that was created for it outside the hive, recording a filed RFC route and a share-history entry pointing at that issue instead of leaving the item dangling or double-filing it; the Inbox Share menu gains a matching "Mark complete and link issue" action (#22555).
