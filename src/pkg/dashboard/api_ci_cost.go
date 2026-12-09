@@ -98,6 +98,10 @@ type CICost struct {
 	// JobSample holds runner-minutes and queue wait from the capped job
 	// sample; omitted when no completed run was sampled.
 	JobSample *CICostJobSample `json:"job_sample,omitempty"`
+
+	// MergeQueue reports merge-queue ejections by reason from the window's
+	// merge_group runs; omitted when there are none.
+	MergeQueue *CICostMergeQueue `json:"merge_queue,omitempty"`
 }
 
 // CICostJobSample is the job-level part of the report, read from a capped
@@ -166,6 +170,9 @@ type ciCostRun struct {
 	CreatedAt    time.Time
 	StartedAt    time.Time
 	UpdatedAt    time.Time
+
+	// WorkflowName is the run's workflow name (merge-queue ejections).
+	WorkflowName string
 }
 
 func ciCostRunFromGitHub(r *gh.WorkflowRun) ciCostRun {
@@ -182,6 +189,7 @@ func ciCostRunFromGitHub(r *gh.WorkflowRun) ciCostRun {
 		StartedAt:  r.GetRunStartedAt().Time,
 		UpdatedAt:  r.GetUpdatedAt().Time,
 	}
+	out.WorkflowName = r.GetName()
 	if hc := r.GetHeadCommit(); hc != nil {
 		out.Message = hc.GetMessage()
 		out.TreeID = hc.GetTreeID()
@@ -578,5 +586,6 @@ func (s *Server) handleCICost(w http.ResponseWriter, r *http.Request) {
 	out.Truncated = runs.truncated
 	out.FetchedAt = runs.fetchedAt.UTC().Format(time.RFC3339)
 	out.JobSample = buildCICostJobSample(runs.jobs, out.CompletedRuns, out.MergedPRs)
+	out.MergeQueue = buildCICostMergeQueue(runs.runs, since)
 	jsonResponse(w, out)
 }
