@@ -134,7 +134,8 @@ func TestReviewRequestWatcher_ReadableReviewPostsAfterUnreadableOne(t *testing.T
 }
 
 // A requires_human for another reason (a diff too large to read in one
-// session) is a judgement, and it is still posted.
+// session) is a judgement, and it is still posted when the proxy refused
+// none of the agent's reads after the dispatch.
 func TestReviewRequestWatcher_RequiresHumanForAnotherReasonIsPosted(t *testing.T) {
 	f := newUnreadableWatcherFixture(t, false)
 	const summary = "The diff is too large to review in one session (4,812 changed lines across 63 generated files); a person should check that the regenerated clients match the schema."
@@ -145,5 +146,18 @@ func TestReviewRequestWatcher_RequiresHumanForAnotherReasonIsPosted(t *testing.T
 	}
 	if strings.Contains(resp.Note, "review not posted") {
 		t.Fatalf("requires_human for a too-large diff was held back: %q", resp.Note)
+	}
+}
+
+// With a proxy refusal after the dispatch, any requires_human without an
+// in-scope finding or the high-risk marker is a cut-short session, whatever
+// it says, so it is not posted either (review.CapStoppedReviewReason).
+func TestReviewRequestWatcher_CapStoppedRequiresHumanIsNotPosted(t *testing.T) {
+	f := newUnreadableWatcherFixture(t, true)
+	const summary = "The diff is too large to review in one session; a person should check the regenerated clients."
+	resp := f.submit("comment", "**HUMAN DECISION NEEDED** - "+summary,
+		verdictJSONWithSummary(t, "o/r", 5, review.PerspectiveSecurity, "requires_human", f.head, summary))
+	if !resp.OK || f.posts != 0 || !strings.Contains(resp.Note, "review not posted") {
+		t.Fatalf("cap-stopped requires_human must not post: %+v posts=%d", resp, f.posts)
 	}
 }
