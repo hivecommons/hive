@@ -21,7 +21,7 @@ func TestBuildMissingRuntimeAgent_QueueEffect(t *testing.T) {
 		"custom-bot": {Role: "custom", Enabled: true},
 	}}}
 	cases := map[string]string{
-		"scanner":    config.QueueEffectProduces,
+		"scanner":    config.QueueEffectResolves,
 		"dedupe":     config.QueueEffectResolves,
 		"reviewer":   config.QueueEffectGates,
 		"pinned":     config.QueueEffectGates,

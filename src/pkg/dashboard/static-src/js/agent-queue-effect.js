@@ -13,8 +13,8 @@
     };
     const QUEUE_EFFECT_ROLE_DEFAULTS = {
       strategist: 'produces', outreach: 'produces', architect: 'produces', quality: 'produces',
-      'sec-check': 'produces', redteam: 'produces', scanner: 'produces', telemetry: 'produces',
-      adjudicator: 'resolves', dedupe: 'resolves', 'ci-maintainer': 'resolves', operations: 'resolves',
+      'sec-check': 'produces', redteam: 'produces', telemetry: 'produces',
+      scanner: 'resolves', adjudicator: 'resolves', dedupe: 'resolves', 'ci-maintainer': 'resolves', operations: 'resolves',
       reviewer: 'gates', 'final-review': 'gates', supervisor: 'gates',
     };
     // Chip order is the row order. 'paused' is a state, not a category: it

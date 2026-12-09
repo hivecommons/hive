@@ -20,7 +20,7 @@ func TestDefaultQueueEffect(t *testing.T) {
 		{"quality", QueueEffectProduces},
 		{"sec-check", QueueEffectProduces},
 		{"redteam", QueueEffectProduces},
-		{"scanner", QueueEffectProduces},
+		{"scanner", QueueEffectResolves}, // drain: verifies and closes completed work
 		{"telemetry", QueueEffectProduces},
 		{"adjudicator", QueueEffectResolves},
 		{"dedupe", QueueEffectResolves},
@@ -29,7 +29,7 @@ func TestDefaultQueueEffect(t *testing.T) {
 		{"reviewer", QueueEffectGates},
 		{"final-review", QueueEffectGates},
 		{"supervisor", QueueEffectGates},
-		{" Scanner ", QueueEffectProduces},
+		{" Scanner ", QueueEffectResolves},
 		{"guide", QueueEffectGates},
 		{"custom", ""},
 		{"", ""},
@@ -48,7 +48,7 @@ func TestAgentQueueEffect(t *testing.T) {
 		"reviewer":    {}, // role empty: falls back to the name
 		"my-checker":  {Role: "reviewer"},
 		"adjudicator": {Role: "reviewer"}, // pack adjudicator reuses the reviewer lane
-		"scout":       {Role: "scanner", QueueEffect: "resolves"},
+		"scout":       {Role: "scanner", QueueEffect: "gates"},
 		"scout-2":     {Role: "scanner", ReplicaOf: "scout"},
 		"helper":      {Role: "custom"},
 		"helper-pin":  {Role: "custom", QueueEffect: " Gates "},
@@ -57,13 +57,13 @@ func TestAgentQueueEffect(t *testing.T) {
 		agent string
 		want  string
 	}{
-		{"scanner", QueueEffectProduces},
-		{"scanner-2", QueueEffectProduces},
+		{"scanner", QueueEffectResolves},
+		{"scanner-2", QueueEffectResolves},
 		{"reviewer", QueueEffectGates},
 		{"my-checker", QueueEffectGates},
 		{"adjudicator", QueueEffectResolves}, // name default beats the role
-		{"scout", QueueEffectResolves},       // per-agent override beats the role
-		{"scout-2", QueueEffectResolves},     // replica inherits the base override
+		{"scout", QueueEffectGates},          // per-agent override beats the scanner default
+		{"scout-2", QueueEffectGates},        // replica inherits the base override
 		{"helper", ""},                       // unknown role: uncategorised
 		{"helper-pin", QueueEffectGates},     // override on an unknown role
 		{"dedupe", QueueEffectResolves},      // not configured: name as role
@@ -93,10 +93,11 @@ func busyCadences() map[string]Cadence {
 }
 
 func TestCompileModePolicies_MatchesHandEdits(t *testing.T) {
-	// The hand-edited config an operator writes today: the eight producers
-	// paused in surge, everything else left out of the mode.
+	// The hand-edited config an operator writes today: the seven produce lanes
+	// paused in surge, everything else left out of the mode. The scanner is a
+	// drain lane, so a produces:pause policy must not touch it.
 	hand := map[string]Cadence{}
-	for _, p := range []string{"strategist", "outreach", "architect", "quality", "sec-check", "redteam", "scanner", "telemetry"} {
+	for _, p := range []string{"strategist", "outreach", "architect", "quality", "sec-check", "redteam", "telemetry"} {
 		hand[p] = "pause"
 	}
 
@@ -125,7 +126,7 @@ func TestCompileModePolicies_MatchesHandEdits(t *testing.T) {
 		}
 	}
 	// Downstream lookups see the compiled cadence like a hand-written one.
-	if !cfg.HasAnyCadence("scanner") {
+	if !cfg.HasAnyCadence("strategist") {
 		t.Error("compiled cadence invisible to HasAnyCadence")
 	}
 }
@@ -193,8 +194,7 @@ func TestCompileModePolicies_OverridesPackSeededCadences(t *testing.T) {
 	cfg.CompileModePolicies()
 
 	want := map[string]Cadence{
-		"scanner":   "pause",
-		"scanner-2": "pause",
+		"scanner":   "1h", // resolves: keep, never paused by a produces policy
 		"quality":   "pause",
 		"dedupe":    "24h", // resolves: keep
 		"architect": "2h",  // operator-owned
@@ -203,8 +203,8 @@ func TestCompileModePolicies_OverridesPackSeededCadences(t *testing.T) {
 	if !reflect.DeepEqual(mode.Cadences, want) {
 		t.Fatalf("cadences = %v, want %v", mode.Cadences, want)
 	}
-	if !mode.CompiledFromPolicy("scanner") || mode.CompiledFromPolicy("architect") {
-		t.Fatal("compiled markers wrong for pack-seeded vs operator-owned cadence")
+	if !mode.CompiledFromPolicy("quality") || mode.CompiledFromPolicy("architect") || mode.CompiledFromPolicy("scanner") {
+		t.Fatal("compiled markers wrong for pack-seeded, operator-owned and drain lanes")
 	}
 
 	// A save writes the pack cadences it replaced, not the expansion.
@@ -247,14 +247,17 @@ func TestCompileModePolicies_HandWrittenBeatsPackSeed(t *testing.T) {
 		}},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {
-				// Level-6 surge seeds scanner 1h and quality 3h.
-				Cadences: map[string]Cadence{"scanner": "4h", "quality": "3h"},
+				// Level-6 surge seeds scanner 1h and quality 3h; the hand
+				// edits below sit at 4h so they differ from the pack seed.
+				Cadences: map[string]Cadence{"scanner": "4h", "quality": "4h"},
 				Policies: map[string]string{"produces": "pause"},
 			},
 		}},
 	}
 	cfg.CompileModePolicies()
-	want := map[string]Cadence{"scanner": "4h", "quality": "pause"}
+	// quality's 4h differs from the pack's 3h seed, so it wins; scanner is a
+	// drain lane and a produces policy must not touch it.
+	want := map[string]Cadence{"scanner": "4h", "quality": "4h"}
 	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, want) {
 		t.Fatalf("cadences = %v, want %v", got, want)
 	}
@@ -268,11 +271,11 @@ func TestReleaseCompiledCadence_OperatorEditEqualToCompiled(t *testing.T) {
 	cfg := &Config{
 		ACMMLevel: &level,
 		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
-			"scanner": {Role: "scanner"},
+			"quality": {Role: "quality"},
 		}},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {
-				Cadences: map[string]Cadence{"scanner": "1h"},
+				Cadences: map[string]Cadence{"quality": "3h"},
 				Policies: map[string]string{"produces": "pause"},
 			},
 		}},
@@ -281,15 +284,15 @@ func TestReleaseCompiledCadence_OperatorEditEqualToCompiled(t *testing.T) {
 	mode := cfg.Governor.Modes["surge"]
 	before := mode
 	// What the dashboard cadence edit does.
-	mode.Cadences["scanner"] = "pause"
-	mode.ReleaseCompiledCadence("scanner")
+	mode.Cadences["quality"] = "pause"
+	mode.ReleaseCompiledCadence("quality")
 	cfg.Governor.Modes["surge"] = mode
-	cfg.Governor.ClaimCadenceOwnership("surge", "scanner")
+	cfg.Governor.ClaimCadenceOwnership("surge", "quality")
 
-	if mode.CompiledFromPolicy("scanner") {
+	if mode.CompiledFromPolicy("quality") {
 		t.Fatal("operator-set cadence still reported as compiled")
 	}
-	if !before.CompiledFromPolicy("scanner") {
+	if !before.CompiledFromPolicy("quality") {
 		t.Fatal("release edited the rollback copy's compiled record")
 	}
 	out, err := yaml.Marshal(mode)
@@ -300,12 +303,12 @@ func TestReleaseCompiledCadence_OperatorEditEqualToCompiled(t *testing.T) {
 	if err := yaml.Unmarshal(out, &back); err != nil {
 		t.Fatal(err)
 	}
-	if got := back.Cadences["scanner"]; got != "pause" {
-		t.Fatalf("saved scanner cadence = %q, want pause\n%s", got, out)
+	if got := back.Cadences["quality"]; got != "pause" {
+		t.Fatalf("saved quality cadence = %q, want pause\n%s", got, out)
 	}
 	cfg.CompileModePolicies()
-	if got := cfg.Governor.Modes["surge"].Cadences["scanner"]; got != "pause" {
-		t.Fatalf("recompiled scanner cadence = %q, want pause", got)
+	if got := cfg.Governor.Modes["surge"].Cadences["quality"]; got != "pause" {
+		t.Fatalf("recompiled quality cadence = %q, want pause", got)
 	}
 }
 
@@ -317,20 +320,20 @@ func TestCompileModePolicies_ClaimedEqualToCompiledKept(t *testing.T) {
 	cfg := &Config{
 		ACMMLevel: &level,
 		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
-			"scanner": {Role: "scanner"},
+			"quality": {Role: "quality"},
 		}},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {
-				Cadences: map[string]Cadence{"scanner": "1h"},
+				Cadences: map[string]Cadence{"quality": "3h"},
 				Policies: map[string]string{"produces": "pause"},
 			},
 		}},
 	}
 	cfg.CompileModePolicies()
-	if !cfg.Governor.Modes["surge"].CompiledFromPolicy("scanner") {
-		t.Fatal("precondition: scanner not compiled")
+	if !cfg.Governor.Modes["surge"].CompiledFromPolicy("quality") {
+		t.Fatal("precondition: quality not compiled")
 	}
-	cfg.Governor.ClaimCadenceOwnership("surge", "scanner")
+	cfg.Governor.ClaimCadenceOwnership("surge", "quality")
 
 	out, err := yaml.Marshal(cfg.Governor.Modes["surge"])
 	if err != nil {
@@ -340,21 +343,21 @@ func TestCompileModePolicies_ClaimedEqualToCompiledKept(t *testing.T) {
 	if err := yaml.Unmarshal(out, &back); err != nil {
 		t.Fatal(err)
 	}
-	if got := back.Cadences["scanner"]; got != "pause" {
-		t.Fatalf("saved scanner cadence = %q, want pause\n%s", got, out)
+	if got := back.Cadences["quality"]; got != "pause" {
+		t.Fatalf("saved quality cadence = %q, want pause\n%s", got, out)
 	}
 
 	// A compiled record that survives the claim (e.g. restored from a copy)
 	// must still not revert the operator's value on recompile.
 	mode := cfg.Governor.Modes["surge"]
-	mode.compiled = map[string]Cadence{"scanner": "pause"}
-	mode.shadowed = map[string]Cadence{"scanner": "1h"}
+	mode.compiled = map[string]Cadence{"quality": "pause"}
+	mode.shadowed = map[string]Cadence{"quality": "3h"}
 	cfg.Governor.Modes["surge"] = mode
 	cfg.CompileModePolicies()
-	if got := cfg.Governor.Modes["surge"].Cadences["scanner"]; got != "pause" {
-		t.Fatalf("recompiled scanner cadence = %q, want pause", got)
+	if got := cfg.Governor.Modes["surge"].Cadences["quality"]; got != "pause" {
+		t.Fatalf("recompiled quality cadence = %q, want pause", got)
 	}
-	if cfg.Governor.Modes["surge"].CompiledFromPolicy("scanner") {
+	if cfg.Governor.Modes["surge"].CompiledFromPolicy("quality") {
 		t.Fatal("claimed cadence still reported as compiled")
 	}
 }
@@ -368,40 +371,40 @@ func TestAdoptOperatorCadenceOverrides_EqualToCompiledSurvivesRecompile(t *testi
 	cfg := &Config{
 		ACMMLevel: &level,
 		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
-			"scanner": {Role: "scanner"},
+			"quality": {Role: "quality"},
 		}},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {
-				Cadences: map[string]Cadence{"scanner": "1h"},
+				Cadences: map[string]Cadence{"quality": "3h"},
 				Policies: map[string]string{"produces": "pause"},
 			},
 		}},
 	}
 	cfg.CompileModePolicies()
 	overlay := &Config{Governor: GovernorConfig{Modes: map[string]ModeConfig{
-		"surge": {Cadences: map[string]Cadence{"scanner": "pause"}},
+		"surge": {Cadences: map[string]Cadence{"quality": "pause"}},
 	}}}
-	overlay.Governor.ClaimCadenceOwnership("surge", "scanner")
+	overlay.Governor.ClaimCadenceOwnership("surge", "quality")
 
 	adoptOperatorCadenceOverrides(cfg, overlay)
 	cfg.CompileModePolicies()
 
 	mode := cfg.Governor.Modes["surge"]
-	if got := mode.Cadences["scanner"]; got != "pause" {
-		t.Fatalf("scanner cadence after reload = %q, want the operator's pause", got)
+	if got := mode.Cadences["quality"]; got != "pause" {
+		t.Fatalf("quality cadence after reload = %q, want the operator's pause", got)
 	}
-	if mode.CompiledFromPolicy("scanner") {
+	if mode.CompiledFromPolicy("quality") {
 		t.Fatal("operator-owned cadence reported as compiled")
 	}
-	if got, ok := mode.persistedCadence("scanner"); !ok || got != "pause" {
-		t.Fatalf("persisted scanner cadence = %q (ok=%v), want pause", got, ok)
+	if got, ok := mode.persistedCadence("quality"); !ok || got != "pause" {
+		t.Fatalf("persisted quality cadence = %q (ok=%v), want pause", got, ok)
 	}
 }
 
 func TestCompileModePolicies_PerAgentOverride(t *testing.T) {
 	cfg := &Config{
 		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
-			"scanner":   {Role: "scanner", QueueEffect: "resolves"},
+			"quality":   {Role: "quality", QueueEffect: "resolves"},
 			"architect": {Role: "architect"},
 		}},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
@@ -411,13 +414,13 @@ func TestCompileModePolicies_PerAgentOverride(t *testing.T) {
 	cfg.CompileModePolicies()
 	want := map[string]Cadence{"architect": "pause"}
 	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, want) {
-		t.Fatalf("cadences = %v, want %v (scanner overridden to resolves must be kept)", got, want)
+		t.Fatalf("cadences = %v, want %v (quality overridden to resolves must be kept)", got, want)
 	}
 }
 
 func TestCompileModePolicies_IdempotentAndRecompiles(t *testing.T) {
 	cfg := &Config{
-		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{"scanner": {Role: "scanner"}, "quality": {Role: "quality"}}},
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{"quality": {Role: "quality"}, "architect": {Role: "architect"}}},
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {Policies: map[string]string{"produces": "pause"}},
 		}},
@@ -475,7 +478,7 @@ agents:
 	}
 	cfg.CompileModePolicies()
 	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, map[string]Cadence{
-		"ci-maintainer": "10m", "scanner": "pause", "quality": "pause",
+		"ci-maintainer": "10m", "quality": "pause",
 	}) {
 		t.Fatalf("compiled = %v", got)
 	}

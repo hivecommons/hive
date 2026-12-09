@@ -53,22 +53,22 @@ function visible(ctx, agents) {
 
 test('category comes from the field first, then the role default, else none', () => {
   const { ctx } = load();
-  assert.equal(ctx.agentQueueEffect({ name: 'scanner' }), 'produces');
+  assert.equal(ctx.agentQueueEffect({ name: 'scanner' }), 'resolves');
   assert.equal(ctx.agentQueueEffect({ name: 'adjudicator' }), 'resolves');
   assert.equal(ctx.agentQueueEffect({ name: 'final-review' }), 'gates');
-  assert.equal(ctx.agentQueueEffect({ name: 'scanner-2', replicaBase: 'scanner' }), 'produces');
+  assert.equal(ctx.agentQueueEffect({ name: 'scanner-2', replicaBase: 'scanner' }), 'resolves');
   assert.equal(ctx.agentQueueEffect({ name: 'x', role: 'reviewer' }), 'gates');
   assert.equal(ctx.agentQueueEffect({ name: 'scanner', queueEffect: 'resolves' }), 'resolves', 'explicit field overrides the role default');
   assert.equal(ctx.agentQueueEffect({ name: 'scanner', queue_effect: 'gates' }), 'gates', 'snake_case field is read too');
   assert.equal(ctx.agentQueueEffect({ name: 'scanner', effect: 'gates' }), 'gates', '/api/status effect field (configured queue_effect) is read first');
-  assert.equal(ctx.agentQueueEffect({ name: 'scanner', effect: 'unknown' }), 'produces', 'an unknown effect falls back to the role default');
-  assert.equal(ctx.agentQueueEffect({ name: 'scanner', queueEffect: 'bogus' }), 'produces', 'unknown value falls back');
+  assert.equal(ctx.agentQueueEffect({ name: 'scanner', effect: 'unknown' }), 'resolves', 'an unknown effect falls back to the role default');
+  assert.equal(ctx.agentQueueEffect({ name: 'scanner', queueEffect: 'bogus' }), 'resolves', 'unknown value falls back');
   assert.equal(ctx.agentQueueEffect({ name: 'mystery' }), '');
 });
 
 test('one badge per category: glyph shown, word in tooltip and accessible name', () => {
   const { ctx } = load();
-  const cases = [['scanner', 'produces', '▲'], ['adjudicator', 'resolves', '▼'], ['reviewer', 'gates', '◆']];
+  const cases = [['scanner', 'resolves', '▼'], ['strategist', 'produces', '▲'], ['reviewer', 'gates', '◆']];
   for (const [name, effect, glyph] of cases) {
     const html = ctx.queueEffectBadgeHTML({ name });
     assert.match(html, new RegExp(`class="oc-nav-qe qe-${effect}"`));
@@ -94,7 +94,7 @@ test('sidebar agent rows render the queue-effect badge, enabled and disabled', (
     function modeEmoji() { return ''; }
   `, ctx);
   vm.runInContext(fn('sidebar', '_sidebarRenderAgent'), ctx);
-  assert.match(ctx._sidebarRenderAgent({ name: 'scanner', state: 'running', busy: 'idle' }), /data-queue-effect="produces"[^>]*>▲<\/span>/);
+  assert.match(ctx._sidebarRenderAgent({ name: 'scanner', state: 'running', busy: 'idle' }), /data-queue-effect="resolves"[^>]*>▼<\/span>/);
   assert.match(ctx._sidebarRenderAgent({ name: 'reviewer', configDisabled: true }), /data-queue-effect="gates"[^>]*>◆<\/span>/);
 });
 
@@ -102,8 +102,8 @@ test('each chip filters the agent list', () => {
   const { ctx } = load();
   assert.deepEqual(visible(ctx, AGENTS), AGENTS.map(a => a.name), 'no filter shows every agent');
   const expected = {
-    produces: ['scanner', 'strategist'],
-    resolves: ['adjudicator', 'ci-maintainer'],
+    produces: ['strategist'],
+    resolves: ['scanner', 'adjudicator', 'ci-maintainer'],
     gates: ['reviewer', 'custom-bot'],
     paused: ['strategist', 'ci-maintainer'],
   };
@@ -119,7 +119,7 @@ test('chip row: four chips with counts, active chip pressed, clicking it again c
   const chips = [...html.matchAll(/data-queue-effect-chip="([a-z]+)"[^>]*>([^<]*)<span class="oc-qe-chip-count">(\d+)</g)]
     .map(m => [m[1], m[2].trim(), Number(m[3])]);
   assert.deepEqual(chips, [
-    ['produces', '▲ Producers', 2], ['resolves', '▼ Drainers', 2], ['gates', '◆ Checkers', 2], ['paused', '⏸ Paused', 2],
+    ['produces', '▲ Producers', 1], ['resolves', '▼ Drainers', 3], ['gates', '◆ Checkers', 2], ['paused', '⏸ Paused', 2],
   ]);
   assert.doesNotMatch(html, /aria-pressed="true"/);
 
@@ -147,7 +147,7 @@ test('Settings → Agents shows the category next to mode and cadence', () => {
   vm.runInContext(fn('config-governor', 'govAgentModeCadenceHtml'), ctx);
   const html = ctx.govAgentModeCadenceHtml('adjudicator', { name: 'adjudicator' }, { mode: 'holdgated', cadence: '30m' });
   assert.match(html, /<span class="gov-agent-mode" title="Mode">holdgated<\/span> · <span class="gov-agent-cadence" title="Cadence">30m<\/span> · <span class="gov-agent-qe qe-resolves" data-queue-effect="resolves"[^>]*>▼ resolves<\/span>/);
-  assert.match(ctx.govAgentModeCadenceHtml('scanner', 'scanner', null), /—<\/span> · .*—<\/span> · .*▲ produces/);
+  assert.match(ctx.govAgentModeCadenceHtml('scanner', 'scanner', null), /—<\/span> · .*—<\/span> · .*▼ resolves/);
   assert.match(ctx.govAgentModeCadenceHtml('mystery', {}, null), /gov-agent-qe qe-none/);
   assert.match(ctx.govAgentModeCadenceHtml('bot', { queue_effect: 'gates' }, {}), /◆ gates/);
 });
