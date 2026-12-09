@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.128.0)
+
+### Added
+
+- The consolidator gains its inbound half: each repository enumeration now recognizes stack PRs a maintainer assembled to carry several open constituent PRs through the merge queue together, and exposes the carry as one predicate (`github.Client.StackCarriedIn`) for the governor's skip rules and the runner-shutdown CI re-run to read (hivecommons/hive#22620). Recognition trusts the stack head containing the constituent's head SHA first (compare API, cached per stack head, bounded per sweep), then `Carries: #N` / `Stack: #N` body lines, then the stack PR's own `Depends-on:` read in reverse; a closed or merged stack carries nothing, so constituents resume normal handling by themselves. Runner-shutdown CI failures are also answered differently (hivecommons/hive#22622): when every completed red run on a head was cancelled, the hub re-runs it through the Actions re-run API - write-back gated, at most twice per head, never for a carried PR - instead of dispatching a fix task whose prompt invited an empty "retrigger CI" commit that discarded the run's cache and started every workflow from scratch; the fix-pr prompt now carries that instruction explicitly.
+
+### Fixed
+
+- The issue un-park sweep skips a configured repository whose issue list returns 404 (deleted, renamed or no longer readable) instead of failing every pass and raising a repeated selfreport (#22706).
+
 ## 2026-12-09 (v6.127.0)
 
 ### Added
