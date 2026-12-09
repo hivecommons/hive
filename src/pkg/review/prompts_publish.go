@@ -81,14 +81,14 @@ func buildRoutingInstruction(pr PullRequest) string {
 	case handle != "" && pr.AuthorCanDecide:
 		fmt.Fprintf(&b, "On that same line, mention @%s (the PR author) so the person who can act is notified.\n", handle)
 	case len(deciders) > 0:
-		fmt.Fprintf(&b, "On that same line, mention %s (a merger on this hive) so a person who can make the decision is notified.\n", strings.Join(deciders, " "))
+		fmt.Fprintf(&b, "On that same line, mention %s (a merger on this hive with write access to this repository) so a person who can make the decision is notified.\n", strings.Join(deciders, " "))
 	default:
-		b.WriteString("No one who can make this decision is known to the hive: say on that same line that a merger on this hive must decide.\n")
+		b.WriteString("No one who can make this decision is known to the hive: say on that same line that a maintainer of this repository must decide, and @-mention no one.\n")
 	}
 	if handle == "" {
 		b.WriteString("Do NOT @-mention the PR author: this PR was opened by an app or bot account, so a mention notifies nobody. The marker line is the routing.\n")
 	} else if !pr.AuthorCanDecide {
-		fmt.Fprintf(&b, "@%s (the PR author) is not a merger on this hive and cannot make this decision: do not address the decision to them or write it as their turn. Mention them only for context (for example `cc @%s for context`).\n", handle, handle)
+		fmt.Fprintf(&b, "@%s (the PR author) is not a merger on this hive with write access to this repository and cannot make this decision: do not address the decision to them or write it as their turn. Mention them only for context (for example `cc @%s for context`).\n", handle, handle)
 	}
 	b.WriteString("Before raising a maintainer decision, check the linked issue/spec and the PR body. If the answer is stated there, do not ask: cite it (`per #<issue>: ...`) and judge against it. Raise a decision question only when the answer is genuinely absent AND the choice is a risk class (permissions/tokens/secrets/credentials; security-sensitive paths such as .github/workflows, OWNERS, auth, crypto; data loss, destructive migrations, irreversible actions; merge/trust/ACMM-level/role policy; external side effects such as publishing, releases, billing, outbound email or notifications to humans; licensing/legal). Mark such a question with `<!-- hive-decision-risk: high -->` so it always reaches a person; naming, sequencing, defaults, config shape, scope and changelog wording are the hive's own call on a Hive-authored PR.\n")
 	b.WriteString("A workflow diff that only removes or narrows `permissions:` scopes is NOT a permissions/sensitive-path risk class: do not raise a decision question or mark it high-risk for that reason alone.\n")

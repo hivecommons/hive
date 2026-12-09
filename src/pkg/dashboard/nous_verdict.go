@@ -483,8 +483,12 @@ func (s *Server) promoteNousVerdict(ctx context.Context, req nousPromoteRequest,
 // nousRunPreconditions reports why a Spektacular run cannot be admitted:
 // the runner is disabled (409) or the lease registry is unavailable (503).
 func (s *Server) nousRunPreconditions() error {
-	if s.deps.Config == nil || !s.deps.Config.Runs.Spektacular.Enabled {
-		return &nousPromoteError{status: http.StatusConflict, msg: "runs.spektacular.enabled is required to admit a run"}
+	if s.deps.Config == nil || !s.deps.Config.Runs.PlanningEngineEnabled() {
+		setting := "runs.spektacular.enabled"
+		if s.deps.Config != nil {
+			setting = s.deps.Config.Runs.PlanningEngineSetting()
+		}
+		return &nousPromoteError{status: http.StatusConflict, msg: setting + " is required to admit a run"}
 	}
 	if s.contributeHub == nil {
 		return &nousPromoteError{status: http.StatusServiceUnavailable, msg: "run lease registry unavailable"}

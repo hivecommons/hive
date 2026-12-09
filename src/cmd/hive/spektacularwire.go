@@ -17,7 +17,10 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/planengine"
-	// Linking pkg/spektacular registers the default "spektacular" engine.
+	// Linking the engine packages registers them: spektacular is the default
+	// (runs.engine unset), openspec and speckit are optional selections.
+	_ "github.com/hivecommons/hive/pkg/openspec"
+	_ "github.com/hivecommons/hive/pkg/speckit"
 	_ "github.com/hivecommons/hive/pkg/spektacular"
 )
 
@@ -49,7 +52,7 @@ func wireSpektacularRunnerWithCloneAuth(cfg *config.Config, srv *dashboard.Serve
 // it via dashboard.Server.SetStageExecutor's old-vs-new comparison, even
 // though the swap is immediately reverted.
 func wirePlanningEngine(cfg *config.Config, srv *dashboard.Server, logger *slog.Logger, cloneAuth dashboard.SpekHubCloneAuth, installExecutor bool) bool {
-	if cfg == nil || srv == nil || !planningEngineEnabled(cfg.Runs) {
+	if cfg == nil || srv == nil || !cfg.Runs.PlanningEngineEnabled() {
 		return false
 	}
 	name := cfg.Runs.EngineOrDefault()
@@ -70,7 +73,7 @@ func wirePlanningEngine(cfg *config.Config, srv *dashboard.Server, logger *slog.
 		}
 		return false
 	}
-	binary := cfg.Runs.Spektacular.BinaryOrDefault()
+	binary := planningEngineBinary(cfg.Runs)
 	probe, err := engine.Probe(context.Background())
 	srv.SetSpektacularStatus(dashboard.FrontendSpektacular{Engine: engine.Name(), Present: probe.Present, Version: probe.Version, Binary: probe.Binary})
 	if logger != nil {
@@ -87,11 +90,15 @@ func wirePlanningEngine(cfg *config.Config, srv *dashboard.Server, logger *slog.
 	}
 	srv.SetStageRunner(&planEngineObserver{runner: &planengine.Runner{
 		Engine:   engine,
-		Poll:     cfg.Runs.Spektacular.PollInterval(),
+		Poll:     planningEnginePoll(cfg.Runs),
 		Registry: planengine.NewLeaseRegistryAdapter(srv, engine),
 		Logger:   logger,
 	}})
-	if installExecutor && cfg.Runs.Spektacular.HubExecutorEnabled() {
+	// The hub executor is Spektacular-specific: its stage prompts drive the
+	// spektacular CLI's workflow verbs, which the optional engines do not
+	// have. Selecting another engine installs the observer only; authoring
+	// for those engines stays with the relay/contributor path.
+	if installExecutor && name == config.RunsEngineSpektacular && cfg.Runs.Spektacular.HubExecutorEnabled() {
 		backend := cfg.Runs.Spektacular.HubExecutor.BackendOrDefault(defaultAgentBackend(cfg))
 		exec := dashboard.NewSpekHubExecutor(srv, cfg.Runs, backend, "", cloneAuth, logger)
 		srv.SetStageExecutor(exec)
@@ -107,17 +114,36 @@ func wirePlanningEngine(cfg *config.Config, srv *dashboard.Server, logger *slog.
 		logger.Info("[spektacular] stage runner installed",
 			"engine", engine.Name(),
 			"binary", binary,
-			"poll", cfg.Runs.Spektacular.PollInterval().String())
+			"poll", planningEnginePoll(cfg.Runs).String())
 	}
 	return true
 }
 
-// planningEngineEnabled reports whether the block of the engine runs.engine
-// selects is enabled. Only runs.spektacular exists today, and every engine
-// still runs through its Enabled switch, so with runs.engine unset the
-// condition is exactly runs.spektacular.enabled.
-func planningEngineEnabled(runs config.RunsConfig) bool {
-	return runs.Spektacular.Enabled
+// planningEnginePoll returns the selected engine's poll cadence. The speckit
+// engine answers from the documented project state rather than a CLI verb,
+// but the cadence is still the observer's concern and comes from its block.
+func planningEnginePoll(runs config.RunsConfig) time.Duration {
+	switch runs.EngineOrDefault() {
+	case config.RunsEngineOpenSpec:
+		return runs.OpenSpec.PollInterval()
+	case config.RunsEngineSpecKit:
+		return runs.SpecKit.PollInterval()
+	default:
+		return runs.Spektacular.PollInterval()
+	}
+}
+
+// planningEngineBinary returns the selected engine's configured executable,
+// for the boot log lines that name what the probe looked for.
+func planningEngineBinary(runs config.RunsConfig) string {
+	switch runs.EngineOrDefault() {
+	case config.RunsEngineOpenSpec:
+		return runs.OpenSpec.BinaryOrDefault()
+	case config.RunsEngineSpecKit:
+		return runs.SpecKit.BinaryOrDefault()
+	default:
+		return runs.Spektacular.BinaryOrDefault()
+	}
 }
 
 // planEngineObserver adapts the planengine observer to the dashboard's
@@ -164,12 +190,12 @@ func rewireSpektacular(cfg *config.Config, srv *dashboard.Server, logger *slog.L
 		}
 	}
 
-	if !cfg.Runs.Spektacular.Enabled {
+	if !cfg.Runs.PlanningEngineEnabled() {
 		srv.SetStageRunner(nil)
 		srv.SetStageExecutor(nil)
 		srv.ClearSpektacularStatus()
 		if logger != nil {
-			logger.Info("[spektacular] stage runner removed (runs.spektacular.enabled is off)")
+			logger.Info("[spektacular] stage runner removed (" + cfg.Runs.PlanningEngineSetting() + " is off)")
 		}
 		return true
 	}

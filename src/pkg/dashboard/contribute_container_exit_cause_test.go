@@ -77,6 +77,10 @@ func runContainerExitReport(t *testing.T, backend, containerLogs string) string 
 	script := "set -uo pipefail\n" +
 		"RUNTIME=docker\nCONTAINER_NAME=hive-contributor-test\nCONTAINER_STATE=false\nBACKEND=" + backend + "\n" +
 		"report_container_termination() { :; }\n" +
+		// The Justfile pipes the failure report through _console_launcher, which
+		// lives outside the extracted block; stub it so the report still reaches
+		// the captured output unchanged.
+		"_console_launcher() { cat; }\n" +
 		block
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Dir = filepath.Join("..", "..", "..") // repo root: the block sources config/backends.conf from $(pwd)
