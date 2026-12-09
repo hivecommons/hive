@@ -41,6 +41,9 @@ func TestMergeCreditClosingIssueRefs(t *testing.T) {
 		{body: "Fixes #42\nFixes #42", want: []int{42}},
 		{body: "fix: the thing (closes #60)", want: []int{60}},
 		{body: "`Fixes #7` in a code span", want: nil},
+		{body: "The hive closed utah#1857 on 2026-12-04 as superseded after its fix loop gave up.", want: nil},
+		{body: "The hive closed utah#1857 as superseded.\n\nFixes #42", want: []int{42}},
+		{body: "Fixes the bug in #12", want: []int{12}},
 		{body: "", want: nil},
 	} {
 		got := ClosingIssueRefs(tc.body, "acme/widget")

@@ -40,6 +40,21 @@ func TestParseClaimedIssues(t *testing.T) {
 		{"resolved", "resolved #9", []ClaimedRef{{defaultRepo, 9}}},
 
 		{
+			name: "ownerless repo qualifier is not a local reference",
+			text: "The hive closed utah#1857 on 2026-12-04 as superseded after its fix loop gave up.",
+			want: nil,
+		},
+		{
+			name: "ownerless repo qualifier beside a real local claim",
+			text: "The hive closed utah#1857 on 2026-12-04 as superseded.\n\nFixes #12",
+			want: []ClaimedRef{{defaultRepo, 12}},
+		},
+		{
+			name: "bounded prose still reaches a bare reference",
+			text: "Fixes the bug in #12",
+			want: []ClaimedRef{{defaultRepo, 12}},
+		},
+		{
 			name: "case-insensitive mixed case",
 			text: "FiXeS #423",
 			want: []ClaimedRef{{defaultRepo, 423}},
