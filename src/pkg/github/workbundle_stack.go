@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,9 +57,6 @@ const (
 	// CarriedViaContainment: the stack PR's head contains the constituent's
 	// head SHA (compare API). Primary signal, needs no convention.
 	CarriedViaContainment = "sha-containment"
-	// CarriedViaDependsOnReverse: the stack PR's `Depends-on:` names the
-	// constituent (the existing DependsOn parsing, reversed).
-	CarriedViaDependsOnReverse = "depends-on-reverse"
 )
 
 // StackConsolidation names the open stack PR that carries one constituent.
@@ -111,7 +109,6 @@ func (c *Client) extendStackCarriedIndex(ctx context.Context, owner, repoName, r
 		return carried
 	}
 	via := map[int]string{}
-	c.dependsOnReverseCarriers(allPRs, repo, carried, via)
 	c.stackContainmentCarriers(ctx, owner, repoName, repo, allPRs, carried, via)
 	c.rememberStackConsolidations(repo, carried, via)
 	return carried
@@ -155,54 +152,6 @@ func stackCarriedOpenPRs(c *Client, prs []*gh.PullRequest, repo string) (bodies 
 		byNumber[body.number] = body
 	}
 	return bodies, byNumber
-}
-
-// dependsOnReverseCarriers reads the stack PRs' own `Depends-on:` lines in
-// reverse: each same-repo open PR a stack lists below itself is a
-// constituent it carries. The same trust rule the body lines pass applies
-// (a trusted stack, or a stack carrying its own author's PRs), a
-// constituent the body lines already carry keeps that carry, and a mutual
-// pair (each lists the other) cancels, the same rule carriedIndex applies
-// to mutual `Carries:` lines.
-func (c *Client) dependsOnReverseCarriers(prs []*gh.PullRequest, repo string, carried map[int]int, via map[int]string) {
-	bodies, byNumber := stackCarriedOpenPRs(c, prs, repo)
-	if len(bodies) == 0 {
-		return
-	}
-	listed := func(stack, n int) bool {
-		body, ok := byNumber[stack]
-		if !ok {
-			return false
-		}
-		for _, d := range body.depends {
-			if d == n {
-				return true
-			}
-		}
-		return false
-	}
-	for _, stack := range bodies {
-		for _, n := range stack.depends {
-			constituent, isOpen := byNumber[n]
-			if !isOpen || n == stack.number {
-				continue
-			}
-			if _, already := carried[n]; already {
-				continue
-			}
-			// A mutual Depends-on pair is a wiring mistake, not a stack:
-			// neither PR is the other's carrier.
-			if listed(n, stack.number) {
-				continue
-			}
-			if !stackMayCarry(stackBody{Number: stack.number, Author: stack.author, Trusted: stack.trusted},
-				stackBody{Number: constituent.number, Author: constituent.author}) {
-				continue
-			}
-			carried[n] = stack.number
-			via[n] = CarriedViaDependsOnReverse
-		}
-	}
 }
 
 // stackContainmentCarriers adds SHA-containment carries: for each open
@@ -256,6 +205,12 @@ func (c *Client) stackContainmentCarriers(ctx context.Context, owner, repoName, 
 		}
 		for _, p := range bodies {
 			if p.number == s.number || p.headSHA == "" || !shas[p.headSHA] {
+				continue
+			}
+			// A declared Depends-on vetoes the carry: the dependent is held
+			// blocked until p merges, so sidelining p behind s deadlocks both
+			// (hivecommons/hive#22615).
+			if slices.Contains(s.depends, p.number) {
 				continue
 			}
 			if !stackMayCarry(stackBody{Number: s.number, Author: s.author, Trusted: s.trusted},

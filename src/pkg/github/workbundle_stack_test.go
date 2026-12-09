@@ -27,7 +27,7 @@ func carriedExtPR(number int, login, association, body, headSHA string) *gh.Pull
 	return pr
 }
 
-func TestExtendStackCarriedIndexDependsOnReverse(t *testing.T) {
+func TestExtendStackCarriedIndexDependsOnIsNotACarrierSignal(t *testing.T) {
 	const member, contributor = config.AuthorAssociationMember, config.AuthorAssociationContributor
 
 	t.Run("the stack's own Depends-on names its constituents", func(t *testing.T) {
@@ -37,11 +37,11 @@ func TestExtendStackCarriedIndexDependsOnReverse(t *testing.T) {
 			carriedExtPR(22, "bob", contributor, "", "head22"),
 		}
 		carried, c := extendForTest(t, prs, map[int]int{})
-		if carried[21] != 20 || carried[22] != 20 {
-			t.Fatalf("carried = %v, want #21 and #22 carried by the stack 20", carried)
+		if len(carried) != 0 {
+			t.Fatalf("carried = %v, want no carries: a Depends-on line is never a carry signal", carried)
 		}
-		if got, ok := c.StackCarriedIn("acme/app", 21); !ok || got.Stack != 20 || got.Via != CarriedViaDependsOnReverse {
-			t.Fatalf("StackCarriedIn(#21) = %+v %v, want stack 20 via depends-on-reverse", got, ok)
+		if got, ok := c.StackCarriedIn("acme/app", 21); ok {
+			t.Fatalf("StackCarriedIn(#21) = %+v, want not carried", got)
 		}
 	})
 
@@ -67,8 +67,8 @@ func TestExtendStackCarriedIndexDependsOnReverse(t *testing.T) {
 			carriedExtPR(42, "mallory", contributor, "", "head42"),
 		}
 		carried, _ := extendForTest(t, prs, map[int]int{})
-		if len(carried) != 1 || carried[42] != 40 {
-			t.Fatalf("carried = %v, want only the untrusted stack's own PR #42 carried", carried)
+		if len(carried) != 0 {
+			t.Fatalf("carried = %v, want none: a Depends-on line is never a carry signal", carried)
 		}
 	})
 
@@ -274,10 +274,11 @@ func TestExtendStackCarriedIndexContainment(t *testing.T) {
 		if got, ok := c.StackCarriedIn("acme/app", 2); !ok || got.Stack != 9 {
 			t.Fatalf("StackCarriedIn(#2) = %+v %v, want the declared stack 9", got, ok)
 		}
-		// Default (no predicate installed) is on.
+		// Default (no predicate installed) is on: containment may add carries,
+		// but a Depends-on line never does.
 		c.SetStackCarriedConfig(nil)
-		if carried := c.extendStackCarriedIndex(context.Background(), "acme", "app", "acme/app", prs, map[int]int{}); len(carried) != 1 || carried[2] != 1 {
-			t.Fatalf("carried = %v, want the Depends-on reverse carry once enabled", carried)
+		if carried := c.extendStackCarriedIndex(context.Background(), "acme", "app", "acme/app", prs, map[int]int{}); len(carried) != 0 {
+			t.Fatalf("carried = %v, want none: a Depends-on line is never a carry signal", carried)
 		}
 	})
 }

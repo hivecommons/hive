@@ -2792,6 +2792,11 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		if _, ok := carried[n]; ok {
 			continue
 		}
+		if carried == nil {
+			// No declared carries: the detector returned nil and nothing has
+			// written yet (panic: assignment to entry in nil map).
+			carried = map[int]CarriedPR{}
+		}
 		carried[n] = CarriedPR{Stack: stack, Signal: StackSignalHead, HeadSHA: prHeadSHA(prByNumber(allPRs, n))}
 	}
 	carries := stackCarriesOf(carried)
