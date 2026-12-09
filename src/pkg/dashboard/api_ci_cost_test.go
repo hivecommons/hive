@@ -168,3 +168,153 @@ func TestHandleCICost(t *testing.T) {
 		t.Fatalf("second read made %d listing calls, want 1 (cached)", calls)
 	}
 }
+
+// #22642: the job sample is capped and spread evenly over the window.
+func TestCICostJobSampleRunIDs(t *testing.T) {
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var runs []ciCostRun
+	// Listed newest first, as GitHub does.
+	for i := 9; i >= 0; i-- {
+		runs = append(runs, ciCostRun{RunID: int64(100 + i), Status: "completed", CreatedAt: since.Add(time.Duration(i) * time.Minute)})
+	}
+	runs = append(runs,
+		ciCostRun{RunID: 1, Status: "completed", CreatedAt: since.Add(-time.Minute)}, // before the window
+		ciCostRun{RunID: 2, Status: "in_progress", CreatedAt: since.Add(time.Hour)},  // not finished
+		ciCostRun{RunID: 0, Status: "completed", CreatedAt: since.Add(time.Hour)},    // no id
+	)
+	got := ciCostJobSampleRunIDs(runs, since, 4)
+	want := []int64{100, 102, 105, 107}
+	if len(got) != len(want) {
+		t.Fatalf("sample = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("sample = %v, want %v", got, want)
+		}
+	}
+	if all := ciCostJobSampleRunIDs(runs, since, 50); len(all) != 10 || all[0] != 100 || all[9] != 109 {
+		t.Fatalf("uncapped sample = %v, want the 10 completed in-window runs oldest first", all)
+	}
+	if none := ciCostJobSampleRunIDs(runs, since, 0); none != nil {
+		t.Fatalf("zero limit = %v, want nil", none)
+	}
+}
+
+func TestBuildCICostJobSample(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	sample := map[int64][]ciCostJob{
+		1: {
+			{Status: "completed", Conclusion: "success", CreatedAt: at(0), StartedAt: at(10), CompletedAt: at(610)},
+			{Status: "completed", Conclusion: "skipped", CreatedAt: at(0), StartedAt: at(0), CompletedAt: at(0)},
+		},
+		2: {
+			{Status: "completed", Conclusion: "failure", CreatedAt: at(0), StartedAt: at(30), CompletedAt: at(330)},
+			{Status: "completed", Conclusion: "success", CreatedAt: at(0), StartedAt: at(50), CompletedAt: at(350)},
+			// Queued when read: no runner time, no wait.
+			{Status: "queued", CreatedAt: at(0)},
+		},
+	}
+	got := buildCICostJobSample(sample, 10, 4)
+	if got == nil || got.SampledRuns != 2 || got.Jobs != 3 {
+		t.Fatalf("sample = %+v, want 2 runs and 3 jobs", got)
+	}
+	if got.RunnerMinutes != 20 || got.RunnerMinutesPerRun == nil || *got.RunnerMinutesPerRun != 10 {
+		t.Fatalf("runner minutes = %v per run = %v, want 20 and 10", got.RunnerMinutes, got.RunnerMinutesPerRun)
+	}
+	if got.EstimatedRunnerMinutes == nil || *got.EstimatedRunnerMinutes != 100 {
+		t.Fatalf("estimated runner minutes = %v, want 100", got.EstimatedRunnerMinutes)
+	}
+	if got.EstimatedRunnerMinutesPerMergedPR == nil || *got.EstimatedRunnerMinutesPerMergedPR != 25 {
+		t.Fatalf("estimated per merged PR = %v, want 25", got.EstimatedRunnerMinutesPerMergedPR)
+	}
+	if got.QueueWaitP50Seconds == nil || *got.QueueWaitP50Seconds != 30 {
+		t.Fatalf("queue wait p50 = %v, want 30", got.QueueWaitP50Seconds)
+	}
+	if got.QueueWaitP90Seconds == nil || *got.QueueWaitP90Seconds != 46 {
+		t.Fatalf("queue wait p90 = %v, want 46", got.QueueWaitP90Seconds)
+	}
+	if noMerge := buildCICostJobSample(sample, 10, 0); noMerge.EstimatedRunnerMinutesPerMergedPR != nil {
+		t.Fatalf("no merges = %+v, want no per-merged-PR estimate", noMerge)
+	}
+	if empty := buildCICostJobSample(nil, 10, 4); empty != nil {
+		t.Fatalf("empty sample = %+v, want nil", empty)
+	}
+}
+
+func TestHandleCICostJobSample(t *testing.T) {
+	prevRuns, prevJobs := ciCostListRuns, ciCostListJobs
+	resetCache := func() {
+		ciCostCacheMu.Lock()
+		ciCostCache = map[string]ciCostCacheEntry{}
+		ciCostCacheMu.Unlock()
+	}
+	t.Cleanup(func() {
+		ciCostListRuns, ciCostListJobs = prevRuns, prevJobs
+		resetCache()
+	})
+	resetCache()
+	ciCostListRuns = func(_ context.Context, _ *Server, _, _ string, since time.Time) ([]ciCostRun, bool, error) {
+		start := since.Add(time.Minute)
+		var runs []ciCostRun
+		for i := 0; i < ciCostJobSampleRuns+5; i++ {
+			runs = append(runs, ciCostRun{RunID: int64(i + 1), WorkflowID: 1, Event: "pull_request", HeadBranch: "a", HeadSHA: "s", Base: "main", Attempt: 1,
+				Status: "completed", Conclusion: "success", CreatedAt: start, StartedAt: start, UpdatedAt: start.Add(5 * time.Minute)})
+		}
+		return runs, false, nil
+	}
+	jobCalls := 0
+	ciCostListJobs = func(_ context.Context, _ *Server, owner, repo string, runID int64) ([]ciCostJob, error) {
+		jobCalls++
+		if owner != "o" || repo != "r" {
+			t.Fatalf("jobs listed for %s/%s, want o/r", owner, repo)
+		}
+		if runID == 1 {
+			return nil, context.DeadlineExceeded
+		}
+		t0 := time.Now()
+		return []ciCostJob{{Status: "completed", Conclusion: "success", CreatedAt: t0, StartedAt: t0.Add(20 * time.Second), CompletedAt: t0.Add(20*time.Second + 4*time.Minute)}}, nil
+	}
+	prevAudit := prThroughputAuditPath
+	prThroughputAuditPath = filepath.Join(t.TempDir(), "missing-audit.jsonl")
+	t.Cleanup(func() { prThroughputAuditPath = prevAudit })
+	s := &Server{audit: &AuditLog{}, deps: &Dependencies{Config: &config.Config{Project: config.ProjectConfig{Repos: []string{"o/r"}}}}}
+
+	get := func() CICost {
+		req := httptest.NewRequest(http.MethodGet, "/api/ci-cost?repo=o/r", nil)
+		rec := httptest.NewRecorder()
+		s.handleCICost(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET = %d, want 200; body=%q", rec.Code, rec.Body.String())
+		}
+		var body CICost
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("response is not JSON: %v", err)
+		}
+		return body
+	}
+	body := get()
+	if jobCalls != ciCostJobSampleRuns {
+		t.Fatalf("job listings = %d, want the cap %d", jobCalls, ciCostJobSampleRuns)
+	}
+	js := body.JobSample
+	// One sampled run's jobs could not be read: it is left out.
+	if js == nil || js.SampledRuns != ciCostJobSampleRuns-1 || js.Jobs != ciCostJobSampleRuns-1 {
+		t.Fatalf("job sample = %+v, want %d runs and jobs", js, ciCostJobSampleRuns-1)
+	}
+	if js.RunnerMinutesPerRun == nil || *js.RunnerMinutesPerRun != 4 {
+		t.Fatalf("runner minutes per run = %v, want 4", js.RunnerMinutesPerRun)
+	}
+	if js.EstimatedRunnerMinutes == nil || *js.EstimatedRunnerMinutes != float64(4*body.CompletedRuns) {
+		t.Fatalf("estimated runner minutes = %v, want %d", js.EstimatedRunnerMinutes, 4*body.CompletedRuns)
+	}
+	if js.EstimatedRunnerMinutesPerMergedPR != nil {
+		t.Fatalf("no merges observed, want no per-merged-PR estimate, got %v", *js.EstimatedRunnerMinutesPerMergedPR)
+	}
+	if js.QueueWaitP50Seconds == nil || *js.QueueWaitP50Seconds != 20 {
+		t.Fatalf("queue wait p50 = %v, want 20", js.QueueWaitP50Seconds)
+	}
+	if again := get(); again.JobSample == nil || jobCalls != ciCostJobSampleRuns {
+		t.Fatalf("second read made %d job listings, want %d (cached)", jobCalls, ciCostJobSampleRuns)
+	}
+}

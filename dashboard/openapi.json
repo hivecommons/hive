@@ -36864,7 +36864,7 @@
           "History"
         ],
         "summary": "Get CI cost per repo",
-        "description": "Reports, for one repository managed by this hive (others return 403), workflow run wall-minutes per merged PR, runs and wall-minutes by head kind (change, base_sync, rerun, merge_group, schedule, other), and the share of runs cancelled by a newer head. Reads one bounded runs listing (at most 3 pages of 100), cached for 10 minutes; truncated is true when the cap is hit. No job reads, so no runner-minutes or queue wait.",
+        "description": "Reports, for one repository managed by this hive (others return 403), workflow run wall-minutes per merged PR, runs and wall-minutes by head kind (change, base_sync, rerun, merge_group, schedule, other), and the share of runs cancelled by a newer head. Reads one bounded runs listing (at most 3 pages of 100), cached for 10 minutes; truncated is true when the cap is hit. Runner-minutes and job queue wait p50/p90 come from a capped job sample: the jobs of at most 20 completed runs spread over the window, one page of 100 each, cached with the runs.",
         "parameters": [
           {
             "name": "repo",
@@ -36962,6 +36962,42 @@
                       "type": "string",
                       "format": "date-time",
                       "description": "When the runs listing was read (it is cached)."
+                    },
+                    "job_sample": {
+                      "type": "object",
+                      "description": "Runner-minutes and queue wait from the capped job sample; omitted when no completed run was sampled.",
+                      "properties": {
+                        "sampled_runs": {
+                          "type": "integer",
+                          "description": "Completed runs whose jobs were read."
+                        },
+                        "jobs": {
+                          "type": "integer",
+                          "description": "Sampled jobs that ran (skipped jobs left out)."
+                        },
+                        "runner_minutes": {
+                          "type": "number",
+                          "description": "Sum of sampled jobs' start-to-completion time; runner occupancy, not billed minutes."
+                        },
+                        "runner_minutes_per_run": {
+                          "type": "number"
+                        },
+                        "estimated_runner_minutes": {
+                          "type": "number",
+                          "description": "Runner minutes per sampled run scaled by the window's completed runs."
+                        },
+                        "estimated_runner_minutes_per_merged_pr": {
+                          "type": "number",
+                          "description": "Omitted when no merges were observed."
+                        },
+                        "queue_wait_p50_seconds": {
+                          "type": "number",
+                          "description": "Median job created-to-started time."
+                        },
+                        "queue_wait_p90_seconds": {
+                          "type": "number"
+                        }
+                      }
                     }
                   }
                 }
