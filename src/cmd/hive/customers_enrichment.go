@@ -355,7 +355,8 @@ func runDevstatsStep(ctx context.Context, svc *customers.Service, cfg *config.Co
 // deleted. With gitdm on it refreshes the snapshot when due and looks up
 // confirmed customers whose last lookup predates the snapshot.
 func (b *boot) runCustomersEnrichment(ctx context.Context, cfg *config.Config) {
-	if b.customers == nil || cfg == nil || !cfg.CustomersEnabled() {
+	c := b.customers.Load()
+	if c == nil || cfg == nil || !cfg.CustomersEnabled() {
 		return
 	}
 	if b.customersEnricher == nil {
@@ -369,7 +370,7 @@ func (b *boot) runCustomersEnrichment(ctx context.Context, cfg *config.Config) {
 				"person="+person+", provider="+provider, "")
 		}
 	}
-	res := runCustomersEnrichmentPass(ctx, b.customers.svc, cfg, b.customersEnricher, time.Now, audit, b.logger)
+	res := runCustomersEnrichmentPass(ctx, c.svc, cfg, b.customersEnricher, time.Now, audit, b.logger)
 	if b.logger != nil && (res.Looked > 0 || res.Devstats > 0 || res.Changed > 0 || res.Pruned > 0 || res.Dropped > 0 ||
 		res.AutoAccepted > 0 || res.Errors > 0) {
 		b.logger.Info("[customers] enrichment", "looked_up", res.Looked, "devstats", res.Devstats, "budgeted", res.Budgeted,

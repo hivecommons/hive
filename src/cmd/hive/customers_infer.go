@@ -186,7 +186,8 @@ func pruneCustomersUsage(dir string, now time.Time) {
 
 // runCustomersInference is one inference pass, when inference is on.
 func (b *boot) runCustomersInference(ctx context.Context, cfg *config.Config) {
-	if b.customers == nil || cfg == nil || !cfg.CustomersInferenceEnabled() {
+	c := b.customers.Load()
+	if c == nil || cfg == nil || !cfg.CustomersInferenceEnabled() {
 		return
 	}
 	now := time.Now()
@@ -194,7 +195,7 @@ func (b *boot) runCustomersInference(ctx context.Context, cfg *config.Config) {
 	if !ok {
 		return
 	}
-	evidence := customersEvidence(b.customersSources(ctx, cfg), b.customers.svc)
+	evidence := customersEvidence(b.customersSources(ctx, cfg), c.svc)
 	audit := func(id string, res customers.InferResult, err error) {
 		if b.dashSrv == nil {
 			return
@@ -205,5 +206,5 @@ func (b *boot) runCustomersInference(ctx context.Context, cfg *config.Config) {
 		}
 		b.dashSrv.AuditLog("system", "customer_inference", detail, "")
 	}
-	runCustomersInferenceWith(ctx, b.customers.svc, evidence, model, now, audit, b.logger)
+	runCustomersInferenceWith(ctx, c.svc, evidence, model, now, audit, b.logger)
 }

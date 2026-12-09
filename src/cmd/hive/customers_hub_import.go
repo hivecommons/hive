@@ -128,12 +128,13 @@ func newCustomersHubImport(store *customers.Store, cfg *config.Config, logger *s
 // accept-time pull, "" asks about every confirmed customer. Staleness expiry
 // runs on every pass, switch on or off, and makes no request.
 func (b *boot) runCustomersHubImport(ctx context.Context, cfg *config.Config, only string) {
-	if b.customers == nil || cfg == nil || !cfg.CustomersEnabled() {
+	c := b.customers.Load()
+	if c == nil || cfg == nil || !cfg.CustomersEnabled() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, customersHubImportTimeout)
 	defer cancel()
-	res := newCustomersHubImport(b.customers.svc.Store(), cfg, b.logger).Run(ctx, only)
+	res := newCustomersHubImport(c.svc.Store(), cfg, b.logger).Run(ctx, only)
 	if b.logger != nil && (res.Requests > 0 || res.Expired > 0) {
 		b.logger.Info("[customers] hub import", "requests", res.Requests, "asked", res.Asked,
 			"imported", res.Imported, "cleared", res.Cleared, "expired", res.Expired, "skipped", res.Skipped)

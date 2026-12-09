@@ -30,7 +30,7 @@ func wireTestCustomers(t *testing.T) *customersDashboard {
 
 func TestWireCustomersHonoursTheSwitch(t *testing.T) {
 	t.Setenv(config.EnvCustomersEnabled, "false")
-	if svc, stop := wireCustomers(&config.Config{}, nil, nil); svc != nil || stop != nil {
+	if svc, stop, err := wireCustomers(&config.Config{}, nil, nil); svc != nil || stop != nil || err != nil {
 		t.Fatal("customers.enabled off must open no store")
 	}
 	// A store that cannot be opened turns the feature off instead of
