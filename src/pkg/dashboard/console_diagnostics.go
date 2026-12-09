@@ -18,8 +18,9 @@ import (
 // (hivecommons/hive#22612). A var so tests point it at a temp dir.
 var consoleDiagDir = filepath.Join(defaultContributorsDir, "console-diagnostics")
 
-// consoleDiagRuntime opens the store on first use, so a hive that never sees
-// a contributor never creates the directory at start.
+// consoleDiagRuntime opens the store on first use (a contributor ingest, a
+// read, or a log_sources listing), never at start, so the hub does not create
+// the directory before anything asks for it.
 type consoleDiagRuntime struct {
 	once  sync.Once
 	store *consolediag.Store
@@ -48,7 +49,10 @@ func (s *Server) ConsoleDiagnostics() (*consolediag.Store, error) {
 func (s *Server) consoleSourceInfo() logread.SourceInfo {
 	info := logread.SourceInfo{Name: consolediag.Source, Description: consolediag.SourceDescription}
 	if _, err := s.ConsoleDiagnostics(); err != nil {
-		info.Reason = "this hive cannot keep contributor console diagnostics: " + err.Error()
+		// The detailed error (it can name the data path) is logged by
+		// ConsoleDiagnostics; log_sources is callable by the read role, so
+		// the listing carries only a generic reason.
+		info.Reason = "this hive cannot keep contributor console diagnostics; see the hub log"
 		return info
 	}
 	info.Available = true
