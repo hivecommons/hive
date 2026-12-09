@@ -24,7 +24,7 @@ func (s *Scheduler) addRedMainNotice(agentName string, actionable *github.Action
 		if fact == nil {
 			continue
 		}
-		lines = append(lines, "  "+fact.Repo+": "+fact.CardLine()+"\n    "+fact.PauseReason())
+		lines = append(lines, "  "+fact.Repo+": "+fact.CardLine()+"\n    "+fact.PauseReason()+"\n    "+fact.FixMainTask())
 	}
 	if len(lines) == 0 {
 		return message

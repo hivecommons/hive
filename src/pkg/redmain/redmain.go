@@ -199,6 +199,23 @@ func (f *Fact) PauseReason() string {
 	return b.String()
 }
 
+// FixMainTask is the single fix-main task for the repo while main is red
+// (hivecommons/hive#22656): per-PR fixes for base-red checks stay skipped,
+// and the one task prefers the open PR that FixesMain (kick its review and
+// repair) over starting a new one. Empty for a nil fact.
+func (f *Fact) FixMainTask() string {
+	if f == nil {
+		return ""
+	}
+	if fix := f.PrimaryFix(); fix != nil {
+		return fmt.Sprintf("FIX-MAIN TASK (one per repo): land #%d (waiting on %s) — review it, repair its CI, and kick its review; do not start a second fix. Do not repair other PRs whose only failures are the red base checks.", fix.Number, firstNonEmpty(fix.WaitingOn, "review"))
+	}
+	if f.TrackingIssue > 0 {
+		return fmt.Sprintf("FIX-MAIN TASK (one per repo): no fix PR is open — one agent opens it with `Fixes #%d`; others wait. Do not repair PRs whose only failures are the red base checks.", f.TrackingIssue)
+	}
+	return fmt.Sprintf("FIX-MAIN TASK (one per repo): no fix PR is open — file the `[shared-ci] %s failing across %s` issue, then one agent opens the fix PR with `Fixes #<issue>`. Do not repair PRs whose only failures are the red base checks.", f.Check, f.Repo)
+}
+
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
