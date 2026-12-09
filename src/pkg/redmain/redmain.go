@@ -40,6 +40,15 @@ import (
 // red_main_threshold of its own (maintainer decision on #13617).
 const DefaultThreshold = 6 * time.Hour
 
+// DefaultSettledLookback is how many commits of a base branch, the tip
+// included, a base read walks for a check's newest settled result when the
+// repo sets no red_main_settled_lookback of its own (hivecommons/hive#22658).
+const DefaultSettledLookback = 20
+
+// MaxSettledLookback caps red_main_settled_lookback: one page of the
+// commits listing.
+const MaxSettledLookback = 100
+
 // FixesMainLabel is the explicit label a maintainer or agent puts on a PR to
 // mark it as the fix for a red default branch.
 const FixesMainLabel = "fixes-main"

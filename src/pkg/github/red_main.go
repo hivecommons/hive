@@ -50,6 +50,10 @@ const redMainMaxAnnotatedPaths = 50
 type redMainState struct {
 	tracker   *redmain.Tracker
 	threshold func(repo string) time.Duration
+	// cancelledIsRed and settledLookback resolve red_main_cancelled_is_red
+	// and red_main_settled_lookback per repo (base_settled.go).
+	cancelledIsRed  func(repo string) bool
+	settledLookback func(repo string) int
 	// fixes are the fix PRs StampRedMain last detected, per repo key, so the
 	// PR-request refusal can name the fix PR.
 	fixes map[string][]redmain.FixPR
@@ -249,12 +253,13 @@ func (c *Client) SweepRedMain(ctx context.Context, now time.Time) (RedMainSweepR
 // names whose latest runs have all settled (red or not), and every run
 // listed. A name missing from settled has a run still queued or in progress,
 // or cancelled: a cancelled base run was superseded and is unknown, not red
-// (baseConclusionIsRed).
+// (baseConclusionIsRed), unless red_main_cancelled_is_red is set.
 func (c *Client) redCheckRunsForRef(ctx context.Context, owner, repo, ref string) (map[string]*gh.CheckRun, map[string]bool, []*gh.CheckRun, error) {
 	all, err := c.listAllCheckRunsForRef(ctx, owner, repo, ref)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	cancelledIsRed := c.baseCancelledIsRed(owner, repo)
 	red := map[string]*gh.CheckRun{}
 	settled := map[string]bool{}
 	running := map[string]bool{}
@@ -263,12 +268,12 @@ func (c *Client) redCheckRunsForRef(ctx context.Context, owner, repo, ref string
 		if name == "" || isMetaCheck(name) {
 			continue
 		}
-		if !baseRunSettled(cr) {
+		if !baseRunSettled(cr, cancelledIsRed) {
 			running[name] = true
 			continue
 		}
 		settled[name] = true
-		if baseConclusionIsRed(cr.GetConclusion()) {
+		if baseConclusionIsRed(cr.GetConclusion(), cancelledIsRed) {
 			red[name] = cr
 		}
 	}

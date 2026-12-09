@@ -110,7 +110,8 @@ func (p PullRequest) AllFailuresBaseRed() bool {
 // baseCheckStatesForRef returns the state of the latest check run of each
 // name on ref (meta checks excluded): red when it concluded red
 // (baseConclusionIsRed), green when it completed otherwise, running while
-// it is queued or in progress or was cancelled. A name left running is then
+// it is queued or in progress or was cancelled (a cancelled run is red
+// instead with red_main_cancelled_is_red). A name left running is then
 // resolved to its newest settled result on the branch
 // (newestSettledBaseChecks, base_settled.go) when there is one.
 func (c *Client) baseCheckStatesForRef(ctx context.Context, owner, repo, ref string) (map[string]baseCheckState, error) {
@@ -119,6 +120,7 @@ func (c *Client) baseCheckStatesForRef(ctx context.Context, owner, repo, ref str
 	if err != nil {
 		return nil, err
 	}
+	cancelledIsRed := c.baseCancelledIsRed(owner, repo)
 	states := map[string]baseCheckState{}
 	completed := map[string]time.Time{}
 	for _, cr := range latestCheckRunsByNameAndApp(all) {
@@ -128,9 +130,9 @@ func (c *Client) baseCheckStatesForRef(ctx context.Context, owner, repo, ref str
 		}
 		st := baseCheckGreen
 		switch {
-		case !baseRunSettled(cr):
+		case !baseRunSettled(cr, cancelledIsRed):
 			st = baseCheckRunning
-		case baseConclusionIsRed(cr.GetConclusion()):
+		case baseConclusionIsRed(cr.GetConclusion(), cancelledIsRed):
 			st = baseCheckRed
 		}
 		// Two apps may run a check of the same name: red outranks running,
