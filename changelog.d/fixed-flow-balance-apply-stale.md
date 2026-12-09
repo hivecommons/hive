@@ -1,0 +1,1 @@
+- Dashboard: the flow-balance Apply button now applies the suggestion shown in the alert, and a stale suggestion is replaced in place with the current one instead of only a toast.

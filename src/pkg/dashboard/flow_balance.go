@@ -103,6 +103,7 @@ func (s *Server) reconcileFlowBalance(status *StatusPayload) {
 
 	if cur := s.flowBalance.currentSuggestion(); cur != nil {
 		s.AddSystemAlert(flowBalanceAlertID, "warning", flowBalanceMessage(cur))
+		s.SetSystemAlertFlowBalanceID(flowBalanceAlertID, cur.ID)
 		return
 	}
 	s.ClearSystemAlert(flowBalanceAlertID)
