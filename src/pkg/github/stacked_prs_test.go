@@ -218,6 +218,53 @@ func TestFetchPRs_DependsOnLineKeepsPrerequisiteActionable(t *testing.T) {
 	}
 }
 
+func TestParseStackedOn(t *testing.T) {
+	cases := map[string][]int{
+		"Stacked on #487 (`fix/niri-standard`).":                  {487},
+		"Stacked on #481 (and #477): until they merge, this diff": {481, 477},
+		"stacked on top of #12 and #13":                           {12, 13},
+		"Based on #9. Builds on #10":                              {9, 10},
+		"Carries #5":                                              nil,
+		"This is based on feedback in #4":                         {4},
+	}
+	for body, want := range cases {
+		if got := ParseStackedOn(body); !slices.Equal(got, want) {
+			t.Errorf("ParseStackedOn(%q) = %v, want %v", body, got, want)
+		}
+	}
+}
+
+func TestFetchPRs_StackedOnLineKeepsPrerequisiteActionable(t *testing.T) {
+	f := &fakeStackGitHub{merged: map[int]bool{}}
+	dep := stackPR(516, "B", "dev")
+	dep.Body = "Stacked on #487 (`fix/niri-standard`)."
+	f.prs = []wirePR{stackPR(487, "A", "dev"), dep}
+	f.nodes = []fakeStackNode{
+		{Number: 487, Head: "A", Commits: []string{"A"}},
+		{Number: 516, Head: "B", Commits: []string{"A", "B"}},
+	}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	_, _, _, _, _, _, b, _, err := c.fetchPRsWithDetails(t.Context(), "widget", nil)
+	if err != nil || b.Carried != 0 {
+		t.Fatalf("carried = %d err=%v, want 0: #516 is stacked on #487, so #487 lands first", b.Carried, err)
+	}
+}
+
+func TestClassifyStackedPRs_StackedOnIsTransitive(t *testing.T) {
+	// #516 stacked on #487, #487 stacked on #483: #516 carries neither.
+	cands := []stackCandidate{
+		{Number: 516, HeadSHA: "C", BaseRef: "dev", DependsOn: map[int]bool{487: true}},
+		{Number: 487, HeadSHA: "B", BaseRef: "dev", DependsOn: map[int]bool{483: true}},
+		{Number: 483, HeadSHA: "A", BaseRef: "dev"},
+	}
+	contains, _ := containsFrom(map[string][]string{"C": {"A", "B"}, "B": {"A"}})
+	if got := classifyStackedPRs(cands, defaultStackPolicy(), contains); len(got) != 0 {
+		t.Fatalf("carried = %+v, want none: every PR in the chain lands after the one below it", got)
+	}
+}
+
 func TestClassifyStackedPRs_Disabled(t *testing.T) {
 	cands := []stackCandidate{
 		{Number: 10, HeadSHA: "S", BaseRef: "main", BodyTrusted: true, Body: "Carries #1"},
