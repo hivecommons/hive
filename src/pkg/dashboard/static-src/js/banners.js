@@ -675,8 +675,10 @@
         // #22459: the auto-balancer suggests cadence changes (Apply), and Drain
         // mode shows one Resume button that restores the saved cadences.
         var actionBtn = '';
-        if (alertID === 'flow-balance') {
-          actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="applyFlowBalanceSuggestion" data-arg0="' + esc(a.flow_balance_id || '') + '" data-stop="1" title="Apply the suggested cadence changes">Apply</button>';
+        // A drain- or decision-bound advisory has no cadence changes, so the
+        // server omits flow_balance_id and there is nothing to apply.
+        if (alertID === 'flow-balance' && a.flow_balance_id) {
+          actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="applyFlowBalanceSuggestion" data-arg0="' + esc(a.flow_balance_id) + '" data-stop="1" title="Apply the suggested cadence changes">Apply</button>';
         } else if (alertID === 'producer-hold') {
           actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="resumeProducerHold" data-stop="1" title="Restore saved cadences and resume producers">Resume</button>';
         }
@@ -729,7 +731,8 @@
             const sug = body && body.suggestion;
             last.systemAlerts = last.systemAlerts.filter(a => a.id !== 'flow-balance');
             if (sug && sug.id) {
-              last.systemAlerts.push({ id: 'flow-balance', severity: 'warning', message: flowBalanceSuggestionMessage(sug), flow_balance_id: sug.id });
+              const applyID = Array.isArray(sug.changes) && sug.changes.length ? sug.id : '';
+              last.systemAlerts.push({ id: 'flow-balance', severity: 'warning', message: flowBalanceSuggestionMessage(sug), flow_balance_id: applyID });
             }
             renderSystemAlerts(last.systemAlerts);
           }
@@ -750,6 +753,7 @@
     // Mirrors flowBalanceMessage in flow_balance.go for a suggestion returned
     // in a 409 body.
     function flowBalanceSuggestionMessage(s) {
+      if (s && s.summary) return s.summary;
       const reasons = Array.isArray(s.reasons) && s.reasons.length ? ' (' + s.reasons.join('; ') + ')' : '';
       const parts = (s.changes || []).map(function(c) {
         return c.to === 'pause' ? 'pause ' + c.agent + ' in ' + c.mode : 'set ' + c.agent + ' to ' + c.to + ' in ' + c.mode;

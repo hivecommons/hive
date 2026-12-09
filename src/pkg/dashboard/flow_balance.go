@@ -64,6 +64,14 @@ func (st *flowBalanceState) clearCurrent(at time.Time, fp string) {
 }
 
 func flowBalanceMessage(s *autobalance.Suggestion) string {
+	if s == nil {
+		return ""
+	}
+	// The balancer writes the short, user-facing sentence. It states the same
+	// queue quantity the rules tested and names only lanes safe to pause.
+	if s.Summary != "" {
+		return s.Summary
+	}
 	var b strings.Builder
 	b.WriteString("Flow balance suggests cadence changes")
 	if len(s.Reasons) > 0 {
@@ -103,7 +111,14 @@ func (s *Server) reconcileFlowBalance(status *StatusPayload) {
 
 	if cur := s.flowBalance.currentSuggestion(); cur != nil {
 		s.AddSystemAlert(flowBalanceAlertID, "warning", flowBalanceMessage(cur))
-		s.SetSystemAlertFlowBalanceID(flowBalanceAlertID, cur.ID)
+		// A suggestion with no cadence changes (for example "drain is the
+		// bottleneck") is advisory prose only: no Apply button and no id. Clear
+		// any id left by an earlier change suggestion.
+		if len(cur.Changes) > 0 {
+			s.SetSystemAlertFlowBalanceID(flowBalanceAlertID, cur.ID)
+		} else {
+			s.SetSystemAlertFlowBalanceID(flowBalanceAlertID, "")
+		}
 		return
 	}
 	s.ClearSystemAlert(flowBalanceAlertID)
@@ -114,24 +129,42 @@ func (s *Server) reconcileFlowBalance(status *StatusPayload) {
 func (s *Server) flowBalanceInput(status *StatusPayload) autobalance.Input {
 	gov := s.deps.Config.Governor
 
-	depth := status.OpenItems.Total
+	// The governor's thresholds apply to the ACTIONABLE queue
+	// (Governor.Issues + Governor.PRs), so that is the depth flow balance
+	// tests and the number every alert states. OpenItems.Total is broader
+	// (held, blocked and outside items included) and would not compare like
+	// with like.
+	depth := status.Governor.Issues + status.Governor.PRs
 	if depth == 0 {
-		depth = status.Governor.Issues + status.Governor.PRs
+		depth = status.OpenItems.Buckets.Actionable.Issues + status.OpenItems.Buckets.Actionable.PRs
 	}
-	openIssues := status.OpenItems.Issues
-	if openIssues == 0 {
-		openIssues = status.Governor.Issues
+	if depth == 0 {
+		depth = status.OpenItems.Total
+	}
+	// The decision count uses the same units on both sides: your-turn items
+	// (issues + PRs) over all open items (issues + PRs). Pairing an
+	// issues-and-PRs numerator with an issues-only denominator is what
+	// produced impossible shares above 100 percent.
+	openItems := status.OpenItems.Issues + status.OpenItems.PRs
+	if openItems == 0 {
+		openItems = status.OpenItems.Total
 	}
 	needsHuman := 0
 	if status.YourTurn != nil {
 		needsHuman = status.YourTurn.Issues + status.YourTurn.PRs
 	}
+	actionablePRs := status.Governor.PRs
+	if actionablePRs == 0 {
+		actionablePRs = status.OpenItems.Buckets.Actionable.PRs
+	}
 
 	cadences := governorCadenceMap(gov)
 	return autobalance.Input{
 		Depth:          depth,
-		OpenIssues:     openIssues,
+		OpenItems:      openItems,
 		NeedsHuman:     needsHuman,
+		ActionablePRs:  actionablePRs,
+		BlockedPRs:     status.OpenItems.Buckets.Blocked.PRs,
 		SurgeThreshold: effectiveModeThreshold(s.deps.Config, "surge", status.Governor.Thresholds.Surge),
 		BusyThreshold:  effectiveModeThreshold(s.deps.Config, "busy", status.Governor.Thresholds.Busy),
 		QuietThreshold: effectiveModeThreshold(s.deps.Config, "quiet", status.Governor.Thresholds.Quiet),
@@ -235,6 +268,14 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 		jsonStatusResponse(w, http.StatusConflict, map[string]any{
 			"ok":         false,
 			"error":      "suggestion is stale",
+			"suggestion": cur,
+		})
+		return
+	}
+	if len(cur.Changes) == 0 {
+		jsonStatusResponse(w, http.StatusConflict, map[string]any{
+			"ok":         false,
+			"error":      "suggestion has no cadence changes",
 			"suggestion": cur,
 		})
 		return

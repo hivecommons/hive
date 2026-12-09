@@ -429,10 +429,14 @@ capped at 256 KiB.
    `hive-output`, `litellm` and `requests` (see
    [design/admin-mcp.md](design/admin-mcp.md#output-and-request-log-sources)),
    and `starts` and `crash` (see
-   [below](#start-records-crash-traces-and-out-of-memory-evidence)).
+   [below](#start-records-crash-traces-and-out-of-memory-evidence)), and
+   `contributor-console` (see
+   [Contributor console diagnostics](#contributor-console-diagnostics)).
 5. **`log_read`:** returns the newest matching lines, oldest first, scrubbed.
    - Optional: `source`, `lines` (default 100, max 1000), `since`/`until`
      (RFC 3339 with offset), `min_level`, `include`, `exclude`, `cursor`.
+   - With `source: contributor-console`, also `contributor`, `instance`,
+     `session` and `task`.
    - Not capped by `limit`. See
      [design/admin-mcp.md](design/admin-mcp.md#log-read).
 6. **`contributor_queue`:** reads `GET /api/contribute/queue`, the request
@@ -902,6 +906,49 @@ The keys and names whose values are shown:
   `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT`
 
 See [design/admin-mcp.md](design/admin-mcp.md#diagnostic-reads).
+
+### Contributor console diagnostics
+
+The `contributor-console` source (#22612) holds the launcher and relay console
+output contributors chose to share with this hive. Sharing is off by default
+and is set per hive by the contributor.
+
+- **Storage.** The hub keeps the lines in a store of its own under
+  `/data/contributors/console-diagnostics`, not in the audit log. The store
+  survives a hub restart.
+- **Retention.** Lines are kept for 7 days or 16 MiB of text, whichever comes
+  first. The oldest lines are dropped first.
+- **Bounds.** Each contributor may add at most 600 lines or 256 KiB a minute.
+  A line over 4 KiB is cut and marked `cut`.
+- **Scrubbing.** Text is scrubbed when it arrives and again when it is read:
+  credential shapes, credentials inside URLs, private keys and this hive's
+  own secret values.
+- **Access.** Reading it needs the read-write or owner role, as for every
+  `log_read` source.
+
+Each line carries `contributor`, `instance`, `session`, `relay_start`, `task`,
+`generation`, `origin` (`launcher` or `relay`), `stream`, `seq`, the
+contributor's `event_time` and the hub's `received_at`. Lines with
+`kind: gap` stand where lines are missing, with `gap_reason` and `gap_count`.
+
+How to tell an empty answer from a partial one:
+
+| Field | Meaning |
+|---|---|
+| `status: incomplete` | The read stopped on its scan bound. Follow `next_cursor` |
+| `status: cursor_expired` | Retention dropped lines the cursor pointed at. Start again without a cursor |
+| `status: sharing_disabled` | No lines, and the selected contributor has sharing turned off |
+| `status: unsupported_client` | No lines, and the contributor's relay cannot send console diagnostics |
+| `retention_gap` | Older lines than these were dropped by retention |
+| `gap_count` | Gap lines in this page: dropped, truncated, uncaptured, sequence or hub quota |
+| `client_states` | The sharing state the hub last heard for each selected contributor instance |
+
+The dashboard reads the same endpoint, `GET /api/logs/read`, with
+`source=contributor-console`. It links to it from a contributor's run history
+and from their Fleet entry. `format=text` shows the lines as text, and
+`download=1` saves them as a file. `format=jsonl` keeps each line's fields.
+A download starts with a header naming the hive, the selection, the filters
+and whether the result is complete.
 
 ### Start records, crash traces and out-of-memory evidence
 

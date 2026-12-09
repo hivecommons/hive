@@ -305,6 +305,7 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 	}
 	c.currentTask = assignment
 	c.currentTaskGen = gen
+	h.noteConsoleTask(c, assignment.TaskID, gen)
 	c.lastLeaseRenew = assignedAt
 	c.taskAssignedAt = assignedAt
 	c.clearResumeAnchorLocked()

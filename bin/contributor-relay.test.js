@@ -21795,3 +21795,257 @@ test('#22606 a failed gap write keeps the dropped range and a partial line is no
     assert.deepStrictEqual(records.map(r => r.kind === 'gap' ? `gap:${r.first_seq}-${r.last_seq}` : r.text), ['a', 'gap:2-3', 'd']);
   } finally { fs.writeSync = realWrite; fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---------------------------------------------------------------------------
+// #22607: console diagnostics transport (bin/lib/contributor-console-transport.js)
+// ---------------------------------------------------------------------------
+
+function consoleFixture({ hubs = [{ consent: true }], limits = {} } = {}) {
+  const transportLib = require('./lib/contributor-console-transport.js');
+  let clock = Date.parse('2026-12-09T12:00:00Z');
+  const sent = hubs.map(() => []);
+  const notices = [];
+  const t = transportLib.createConsoleTransport({
+    hubs, relayStart: 'rs-1', now: () => clock,
+    send: (i, frame) => { sent[i].push(JSON.parse(JSON.stringify(frame))); return true; },
+    notice: (m) => notices.push(m),
+    limits: { minSendIntervalMs: 0, ...limits },
+  });
+  const line = (text, ctx = {}) => t.route({ kind: 'line', origin: 'relay', stream: 'stdout', text, ts: new Date(clock).toISOString(), ...ctx });
+  return { t, sent, notices, line, advance: (ms) => { clock += ms; }, lib: transportLib };
+}
+
+const CONSOLE_CAPS = ['console_diagnostics_v1'];
+
+test('#22607 nothing is uploaded before authentication; buffered lines replay after it', () => {
+  const f = consoleFixture();
+  f.line('starting up');
+  f.line('connecting');
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 0, 'no upload before auth_ok');
+  const frames = f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  assert.deepStrictEqual(frames, [{ type: 'console_sharing', state: 'enabled' }]);
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 1);
+  const batch = f.sent[0][0];
+  assert.strictEqual(batch.type, 'console_diag');
+  assert.strictEqual(batch.relay_start, 'rs-1');
+  assert.deepStrictEqual(batch.entries.map(e => [e.seq, e.text]), [[1, 'starting up'], [2, 'connecting']]);
+  for (const e of batch.entries) {
+    assert.ok(!('contributor' in e) && !('username' in e), 'identity is never on the wire');
+    assert.ok(e.time, 'contributor timestamp carried');
+  }
+});
+
+test('#22607 disconnect/reconnect replays the unacked batch with the same seqs, in order, then newer lines', () => {
+  const f = consoleFixture({ limits: { maxBatchEntries: 3 } });
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  for (let i = 1; i <= 5; i++) f.line(`l${i}`);
+  f.t.tick();
+  const first = f.sent[0][0];
+  assert.deepStrictEqual(first.entries.map(e => e.seq), [1, 2, 3]);
+  f.t.onAck(0, { type: 'console_diag_ack', seq: first.seq, through: 3 });
+  f.t.tick();
+  const second = f.sent[0][1];
+  assert.deepStrictEqual(second.entries.map(e => e.seq), [4, 5]);
+  // The socket drops before the ack for 4..5 arrives; more lines are printed
+  // while disconnected.
+  f.t.onDisconnected(0);
+  f.line('l6');
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 2, 'nothing is sent while disconnected');
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  f.t.tick();
+  const replay = f.sent[0][2];
+  assert.deepStrictEqual(replay.entries.map(e => [e.seq, e.text]), [[4, 'l4'], [5, 'l5'], [6, 'l6']]);
+  // A late duplicate ack for the dead batch changes nothing.
+  f.t.onAck(0, { type: 'console_diag_ack', seq: second.seq, through: 5 });
+  assert.strictEqual(f.t.stats(0).inflight, 3);
+  f.t.onAck(0, { type: 'console_diag_ack', seq: replay.seq, through: 6 });
+  assert.deepStrictEqual(f.t.stats(0), { ...f.t.stats(0), queued: 0, inflight: 0, acked: 6 });
+});
+
+test('#22607 an ack timeout and a hub retry both replay the same seqs', () => {
+  const f = consoleFixture({ limits: { ackTimeoutMs: 1000, retryBackoffMs: 500 } });
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  f.line('a'); f.line('b');
+  f.t.tick();
+  f.advance(1500);
+  f.t.tick();
+  assert.deepStrictEqual(f.sent[0][1].entries.map(e => e.seq), [1, 2], 'resent after the ack timeout');
+  f.t.onAck(0, { seq: f.sent[0][1].seq, retry: true });
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 2, 'retry backs off');
+  f.advance(600);
+  f.t.tick();
+  assert.deepStrictEqual(f.sent[0][2].entries.map(e => e.seq), [1, 2]);
+});
+
+test('#22607 overflow drops only never-sent lines, into one explicit dropped gap; cut lines get a truncated gap', () => {
+  const f = consoleFixture({ limits: { maxQueueEntries: 6, maxBatchEntries: 2 } });
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  f.line('sent-1'); f.line('sent-2');
+  f.t.tick(); // 1..2 in flight
+  f.t.onDisconnected(0); // back in the queue with their seqs
+  for (let i = 1; i <= 10; i++) f.line(`new-${i}`);
+  f.line('cut line', { truncated: true });
+  const st = f.t.stats(0);
+  assert.ok(st.queued <= 6, `queue bounded, got ${st.queued}`);
+  assert.ok(st.dropped > 0);
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS, maxFrameBytes: 65536 });
+  const before = f.sent[0].length;
+  for (let k = 0; k < 10; k++) {
+    f.t.tick();
+    const last = f.sent[0][f.sent[0].length - 1];
+    f.t.onAck(0, { seq: last.seq, through: last.entries[last.entries.length - 1].seq });
+    if (f.t.stats(0).queued === 0) break;
+  }
+  const entries = f.sent[0].slice(before).flatMap(b => b.entries);
+  assert.deepStrictEqual(entries.slice(0, 2).map(e => [e.seq, e.text]), [[1, 'sent-1'], [2, 'sent-2']], 'sent lines survive overflow unchanged');
+  const gaps = entries.filter(e => e.gap);
+  assert.deepStrictEqual(gaps.map(g => g.gap), ['dropped', 'truncated']);
+  assert.strictEqual(gaps[0].count, st.dropped);
+  const seqs = entries.map(e => e.seq);
+  assert.deepStrictEqual(seqs, seqs.slice().sort((a, b) => a - b), 'ordered');
+  assert.strictEqual(new Set(seqs).size, seqs.length, 'no duplicate seqs');
+  assert.strictEqual(seqs[seqs.length - 1], seqs.length, 'no sequence holes: the gap marker accounts for the loss');
+  assert.ok(entries[entries.length - 2].text === 'cut line' && entries[entries.length - 1].gap === 'truncated');
+});
+
+test('#22607 multi-hive: no cross-hive leakage; startup lines are shared only when they name no other hive', () => {
+  const f = consoleFixture({ hubs: [
+    { consent: true, markers: ['hub-a.example'] },
+    { consent: true, markers: ['hub-b.example'] },
+    { consent: false, markers: ['hub-c.example'] },
+  ] });
+  f.line('Relay starting (pid 1)', { startup: true });
+  f.line('Connecting to wss://hub-b.example/contribute...', { startup: true });
+  f.line('hub-a.example and hub-b.example both configured', { startup: true });
+  f.line('Authenticated with hub A', { hub: 0 });
+  f.line('Working on task for A', { taskHub: 0, task: 'task-A', gen: 4 });
+  f.line('Socket event on B during A task', { hub: 1 });
+  f.line('Working on task for C', { taskHub: 2, task: 'task-C', gen: 1 });
+  f.line('idle line with no context');
+  f.t.route({ kind: 'line', origin: 'launcher', stream: 'stdout', text: 'Container: hive-contributor', ts: new Date().toISOString(), startup: true });
+  for (const i of [0, 1, 2]) f.t.onAuthenticated(i, { serverCapabilities: CONSOLE_CAPS });
+  f.t.tick();
+  const texts = (i) => (f.sent[i][0] ? f.sent[i][0].entries.map(e => e.text) : []);
+  assert.deepStrictEqual(texts(0), ['Relay starting (pid 1)', 'Authenticated with hub A', 'Working on task for A', 'Container: hive-contributor']);
+  assert.deepStrictEqual(texts(1), ['Relay starting (pid 1)', 'Connecting to wss://hub-b.example/contribute...', 'Socket event on B during A task', 'Container: hive-contributor']);
+  assert.deepStrictEqual(texts(2), [], 'a hive that did not opt in receives nothing, not even its own task lines');
+  const a = f.sent[0][0].entries;
+  assert.strictEqual(a[2].task, 'task-A');
+  assert.strictEqual(a[2].generation, 4);
+  assert.ok(!a[0].task && !a[1].task, 'taskless lines stay taskless');
+  assert.ok(f.sent[1][0].entries.every(e => !e.task), 'hive B never sees hive A\'s task id');
+  assert.strictEqual(f.sent[0][0].entries[3].origin, 'launcher');
+  assert.ok(f.t.stats(0).withheld >= 2, 'unattributed lines are withheld with several hives');
+});
+
+test('#22607 a task line buffered under task A keeps task A after task B starts', () => {
+  const f = consoleFixture();
+  f.line('A failing', { taskHub: 0, task: 'task-A', gen: 1 });
+  f.line('B starting', { taskHub: 0, task: 'task-B', gen: 2 });
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS });
+  f.t.tick();
+  assert.deepStrictEqual(f.sent[0][0].entries.map(e => [e.text, e.task, e.generation]), [['A failing', 'task-A', 1], ['B starting', 'task-B', 2]]);
+});
+
+test('#22607 an old hub without the capability gets nothing and is reported unsupported once', () => {
+  const f = consoleFixture();
+  f.line('buffered before auth');
+  const frames = f.t.onAuthenticated(0, { serverCapabilities: ['quota_hold_v1'] });
+  assert.deepStrictEqual(frames, [], 'no console_sharing frame to an old hub');
+  f.line('after auth');
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 0);
+  assert.strictEqual(f.notices.length, 1);
+  assert.match(f.notices[0], /does not accept them \(older hub\)/);
+  f.t.onDisconnected(0);
+  f.t.onAuthenticated(0, { serverCapabilities: [] });
+  assert.strictEqual(f.notices.length, 1, 'reported once, not on every reconnect');
+  assert.strictEqual(f.t.stats(0).queued, 0);
+});
+
+test('#22607 a hive that did not opt in is told sharing is disabled and receives no lines', () => {
+  const f = consoleFixture({ hubs: [{ consent: false }] });
+  f.line('private');
+  assert.deepStrictEqual(f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS }), [{ type: 'console_sharing', state: 'disabled' }]);
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 0);
+});
+
+test('#22607 upload is bounded: batch size, frame size, send rate and a busy socket', () => {
+  const f = consoleFixture({ limits: { minSendIntervalMs: 1000 } });
+  f.t.onAuthenticated(0, { serverCapabilities: CONSOLE_CAPS, maxFrameBytes: 8192 });
+  for (let i = 0; i < 300; i++) f.line('x'.repeat(200) + i);
+  f.t.tick(() => false);
+  assert.strictEqual(f.sent[0].length, 0, 'a busy socket is skipped, not waited on');
+  f.t.tick();
+  const b = f.sent[0][0];
+  assert.ok(b.entries.length <= f.lib.MAX_BATCH_ENTRIES);
+  assert.ok(Buffer.byteLength(JSON.stringify(b)) <= 8192, 'batch fits the hub frame limit');
+  f.t.onAck(0, { seq: b.seq, through: b.entries[b.entries.length - 1].seq });
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 1, 'one batch per send interval');
+  f.advance(1000);
+  f.t.tick();
+  assert.strictEqual(f.sent[0].length, 2);
+});
+
+test('#22607 the launcher spool is followed from this launch only', () => {
+  const transportLib = require('./lib/contributor-console-transport.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-launcher-'));
+  try {
+    const file = path.join(dir, 'launcher.jsonl');
+    const startedAt = Date.parse('2026-12-09T12:00:00Z');
+    const rec = (ts, text, extra = {}) => JSON.stringify({ v: 1, seq: 1, ts, origin: 'launcher', kind: 'line', stream: 'stdout', text, ...extra }) + '\n';
+    fs.writeFileSync(file, JSON.stringify({ v: 1, kind: 'start', consent: [] }) + '\n' + rec('2026-12-08T09:00:00Z', 'old launch') + rec('2026-12-09T12:00:01Z', 'Container: c1'));
+    const got = [];
+    const reader = transportLib.createLauncherReader(file, { onRecord: r => got.push(r), startedAt });
+    assert.strictEqual(reader.poll(), 1);
+    fs.appendFileSync(file, rec('2026-12-09T12:00:02Z', 'Waiting', { truncated: true }) + '{"partial":');
+    assert.strictEqual(reader.poll(), 1);
+    assert.deepStrictEqual(got.map(r => [r.origin, r.text, r.startup, r.truncated]), [['launcher', 'Container: c1', true, false], ['launcher', 'Waiting', true, true]]);
+    fs.writeFileSync(file, rec('2026-12-09T12:00:03Z', 'new'));
+    assert.strictEqual(reader.poll(), 1, 'a rewritten (shorter) file is read from the start');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22607 relay context: a hub socket event wins over the current task; the task is kept only for its own hub', () => {
+  const relay = loadRelay({ backend: 'copilot', env: MULTI_HUB_ENV });
+  try {
+    const hubs = relay.getHubs();
+    relay.__setConsoleStartupPhase(false);
+    relay.setCurrentTask({ task_id: 'task-A', task_gen: 3, repo: 'o/r', number: 1, _hub: hubs[0] });
+    assert.deepStrictEqual(relay.__consoleContext(), { taskHub: 0, task: 'task-A', gen: 3 });
+    assert.deepStrictEqual(relay.__inConsoleHub(hubs[1], () => relay.__consoleContext()), { hub: 1 });
+    assert.deepStrictEqual(relay.__inConsoleHub(hubs[0], () => relay.__consoleContext()), { hub: 0, taskHub: 0, task: 'task-A', gen: 3 });
+    relay.setCurrentTask(null);
+    relay.__setConsoleStartupPhase(true);
+    assert.deepStrictEqual(relay.__consoleContext(), { startup: true });
+    assert.ok(relay.RELAY_CAPABILITIES.includes('console_diagnostics_v1'));
+  } finally { teardown(relay); }
+});
+
+test('#22607 capture hands each sanitized line to the transport with its emit-time context', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-ctx-'));
+  try {
+    let ctx = { taskHub: 0, task: 'task-A', gen: 1 };
+    const got = [];
+    const capture = consoleLib.createConsoleCapture({
+      file: path.join(dir, 'c.jsonl'), consent: [true], hubs: ['wss://a.example/ws'],
+      literals: ['CANARYsecretvalue123'], context: () => ctx, onRecord: r => got.push(r),
+    });
+    capture.write('stdout', 'token CANARYsecretvalue123 used\n');
+    ctx = { taskHub: 0, task: 'task-B', gen: 2 };
+    capture.write('stderr', 'next\n');
+    capture.close();
+    assert.deepStrictEqual(got.map(r => [r.text, r.task, r.gen, r.stream, r.origin]), [
+      ['token [redacted] used', 'task-A', 1, 'stdout', 'relay'],
+      ['next', 'task-B', 2, 'stderr', 'relay'],
+    ]);
+    assert.ok(got.every(r => r.ts));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
