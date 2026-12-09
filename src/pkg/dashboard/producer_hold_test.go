@@ -18,10 +18,10 @@ func drainTestServer(t *testing.T) (*Server, *config.GovernorConfig) {
 	writableConfig(t, deps.Config)
 	g := &deps.Config.Governor
 	g.Modes = map[string]config.ModeConfig{
-		"idle":  {Threshold: 0, Cadences: map[string]config.Cadence{"scanner": "8h", "adjudicator": "8h", "reviewer": "8h"}},
-		"quiet": {Threshold: 5, Cadences: map[string]config.Cadence{"scanner": "4h", "adjudicator": "4h", "reviewer": "4h"}},
-		"busy":  {Threshold: 30, Cadences: map[string]config.Cadence{"scanner": "1h", "adjudicator": "1h", "reviewer": "1h"}},
-		"surge": {Threshold: 60, Cadences: map[string]config.Cadence{"scanner": "15m", "adjudicator": "15m", "reviewer": "15m"}},
+		"idle":  {Threshold: 0, Cadences: map[string]config.Cadence{"strategist": "8h", "scanner": "8h", "adjudicator": "8h", "reviewer": "8h"}},
+		"quiet": {Threshold: 5, Cadences: map[string]config.Cadence{"strategist": "4h", "scanner": "4h", "adjudicator": "4h", "reviewer": "4h"}},
+		"busy":  {Threshold: 30, Cadences: map[string]config.Cadence{"strategist": "1h", "scanner": "1h", "adjudicator": "1h", "reviewer": "1h"}},
+		"surge": {Threshold: 60, Cadences: map[string]config.Cadence{"strategist": "15m", "scanner": "15m", "adjudicator": "15m", "reviewer": "15m"}},
 	}
 	g.ProducerHold = config.ProducerHoldConfig{}
 	return s, g
@@ -63,10 +63,10 @@ func TestDrainModePausesEveryProducerInEveryModeAndOnlyProducers(t *testing.T) {
 	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200, "reason": "drain"})
 
 	for modeName, mode := range g.Modes {
-		if got := mode.Cadences["scanner"]; got != "pause" {
-			t.Errorf("mode %s: producer scanner = %q, want pause", modeName, got)
+		if got := mode.Cadences["strategist"]; got != "pause" {
+			t.Errorf("mode %s: producer strategist = %q, want pause", modeName, got)
 		}
-		for _, other := range []string{"adjudicator", "reviewer"} {
+		for _, other := range []string{"scanner", "adjudicator", "reviewer"} {
 			if got, want := mode.Cadences[other], original[modeName][other]; got != want {
 				t.Errorf("mode %s: non-producer %s = %q, want untouched %q", modeName, other, got, want)
 			}
@@ -108,10 +108,10 @@ func TestDrainModeReleaseRestoresExactCadences(t *testing.T) {
 func TestDrainModeSecondHoldDoesNotOverwriteSaved(t *testing.T) {
 	s, g := drainTestServer(t)
 	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200})
-	saved := g.ProducerHold.Saved["surge"]["scanner"]
+	saved := g.ProducerHold.Saved["surge"]["strategist"]
 
 	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 60})
-	if got := g.ProducerHold.Saved["surge"]["scanner"]; got != saved {
+	if got := g.ProducerHold.Saved["surge"]["strategist"]; got != saved {
 		t.Fatalf("second hold overwrote the saved original: %q, want %q", got, saved)
 	}
 }
@@ -127,8 +127,8 @@ func TestDrainModeExpiryReleases(t *testing.T) {
 	if g.ProducerHold.Engaged {
 		t.Fatal("expired hold stayed engaged")
 	}
-	if got := g.Modes["surge"].Cadences["scanner"]; got != "15m" {
-		t.Errorf("scanner surge = %q after expiry, want the saved 15m", got)
+	if got := g.Modes["surge"].Cadences["strategist"]; got != "15m" {
+		t.Errorf("strategist surge = %q after expiry, want the saved 15m", got)
 	}
 }
 
@@ -137,11 +137,11 @@ func TestDrainModeReleaseAfterManualEditRestoresSaved(t *testing.T) {
 	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200})
 
 	// Someone edits a paused producer while the hold is engaged.
-	g.Modes["busy"].Cadences["scanner"] = "5m"
+	g.Modes["busy"].Cadences["strategist"] = "5m"
 
 	doPost(s, "/api/producers/hold", map[string]any{"action": "release"})
-	if got := g.Modes["busy"].Cadences["scanner"]; got != "1h" {
-		t.Errorf("busy scanner = %q after release, want the saved 1h", got)
+	if got := g.Modes["busy"].Cadences["strategist"]; got != "1h" {
+		t.Errorf("busy strategist = %q after release, want the saved 1h", got)
 	}
 }
 

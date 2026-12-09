@@ -1211,8 +1211,8 @@ Every agent has a **queue category** (`queue_effect`) describing what it does to
 
 | Category | Built-in agents |
 | --- | --- |
-| `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, scanner, telemetry |
-| `resolves` — drains existing work | adjudicator, dedupe, ci-maintainer, operations |
+| `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, telemetry |
+| `resolves` — drains existing work | scanner, adjudicator, dedupe, ci-maintainer, operations |
 | `gates` — reviews or checks work | reviewer, final-review, supervisor, guide |
 
 These are the same classes as in [Queue-effect classes, Drain mode and the auto-balancer](#queue-effect-classes-drain-mode-and-the-auto-balancer). The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `effect` (`unknown` when uncategorised), and Drain mode and the auto-balancer act on that same value.
@@ -1308,8 +1308,8 @@ Every agent belongs to one of three queue-effect classes ([#22459](https://githu
 
 | Class | Agents | What it does to the queue |
 | --- | --- | --- |
-| `produces` | strategist, outreach, architect, quality, sec-check, redteam, scanner, telemetry | Adds work: proposals, findings, reports |
-| `resolves` | adjudicator, dedupe, ci-maintainer, operations | Removes or advances work: decisions, dedupe, CI fixes |
+| `produces` | strategist, outreach, architect, quality, sec-check, redteam, telemetry | Adds work: proposals, findings, reports |
+| `resolves` | scanner, adjudicator, dedupe, ci-maintainer, operations | Removes or advances work: decisions, dedupe, CI fixes, verification and closure |
 | `gates` | reviewer, final-review, supervisor, guide | Judges work without changing the queue: reviews, watchdogs |
 
 The left-menu agent list shows each agent's class as a one-letter badge (`P`/`R`/`G`), and `/api/status` carries the class as `agents[].effect`. The classes exist so the single "pause everything that produces" control has a definition to act on.

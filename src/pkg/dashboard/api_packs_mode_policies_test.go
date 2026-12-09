@@ -8,17 +8,19 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 )
 
-// surgeScannerSeed returns the surge cadence the level-l pack seeds for
-// scanner, skipping the test when there is none to compare against.
-func surgeScannerSeed(t *testing.T, level int) string {
+// surgeProducerSeed returns the surge cadence the level-l pack seeds for the
+// strategist produce lane, skipping the test when there is none to compare
+// against. The scanner is a drain lane, so a produces:pause shorthand must not
+// touch it.
+func surgeProducerSeed(t *testing.T, level int) string {
 	t.Helper()
 	pack, err := config.ACMMPackByLevel(level)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed := pack.Governor.Cadences["surge"]["scanner"]
+	seed := pack.Governor.Cadences["surge"]["strategist"]
 	if seed == "" || config.Cadence(seed).IsPaused() {
-		t.Skipf("L%d pack no longer seeds a running surge cadence for scanner", level)
+		t.Skipf("L%d pack no longer seeds a running surge cadence for strategist", level)
 	}
 	return seed
 }
@@ -36,23 +38,23 @@ func withSurgeProducesPause(t *testing.T, srv *Server) {
 	srv.deps.Config.CompileModePolicies()
 }
 
-// assertSurgeScannerCompiled checks scanner is paused in surge by the
+// assertSurgeProducerCompiled checks the strategist is paused in surge by the
 // shorthand and that a save writes the active level's seed, not an older one.
-func assertSurgeScannerCompiled(t *testing.T, srv *Server, wantPersisted string) {
+func assertSurgeProducerCompiled(t *testing.T, srv *Server, wantPersisted string) {
 	t.Helper()
 	mode := srv.deps.Config.Governor.Modes["surge"]
-	if got := mode.Cadences["scanner"]; !got.IsPaused() {
-		t.Errorf("surge scanner = %q after level change, want pause from policies", got)
+	if got := mode.Cadences["strategist"]; !got.IsPaused() {
+		t.Errorf("surge strategist = %q after level change, want pause from policies", got)
 	}
-	if !mode.CompiledFromPolicy("scanner") {
-		t.Error("surge scanner should be compiled from policies after level change")
+	if !mode.CompiledFromPolicy("strategist") {
+		t.Error("surge strategist should be compiled from policies after level change")
 	}
 	out, err := mode.MarshalYAML()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := out.(map[string]interface{})["scanner"]; got != config.Cadence(wantPersisted) {
-		t.Errorf("saved surge scanner = %v, want the new level's seed %q", got, wantPersisted)
+	if got := out.(map[string]interface{})["strategist"]; got != config.Cadence(wantPersisted) {
+		t.Errorf("saved surge strategist = %v, want the new level's seed %q", got, wantPersisted)
 	}
 }
 
@@ -61,18 +63,21 @@ func assertSurgeScannerCompiled(t *testing.T, srv *Server, wantPersisted string)
 // rather than dropped until a restart (hivecommons/hive#22460).
 func TestApplyPackForceRecompilesModePolicies(t *testing.T) {
 	srv := newFullServer(t)
-	seed := surgeScannerSeed(t, 5)
+	seed := surgeProducerSeed(t, 5)
 	withSurgeProducesPause(t, srv)
 
 	result, err := srv.ApplyPackForce(5)
 	if err != nil {
 		t.Fatalf("ApplyPackForce(5): %v", err)
 	}
-	assertSurgeScannerCompiled(t, srv, seed)
+	assertSurgeProducerCompiled(t, srv, seed)
 	if result.GovernorChanges != nil {
 		for _, ch := range result.GovernorChanges.Cadences {
-			if ch.Mode == "surge" && ch.Agent == "scanner" {
-				t.Errorf("compiled surge scanner reported as a pack change: %+v", ch)
+			// The pack genuinely seeds strategist, so its seed may appear as a
+			// change; the compiled shorthand value must not be attributed to the
+			// pack.
+			if ch.Mode == "surge" && ch.Agent == "strategist" && ch.To == "pause" {
+				t.Errorf("compiled surge strategist reported as a pack change: %+v", ch)
 			}
 		}
 	}
@@ -83,7 +88,7 @@ func TestApplyPackForceRecompilesModePolicies(t *testing.T) {
 // level's seeds (hivecommons/hive#22460).
 func TestSetLevelRecompilesModePolicies(t *testing.T) {
 	srv := newFullServer(t)
-	seed := surgeScannerSeed(t, 5)
+	seed := surgeProducerSeed(t, 5)
 	withSurgeProducesPause(t, srv)
 
 	req := httptest.NewRequest("PUT", "/api/packs/level", strings.NewReader(`{"level":5}`))
@@ -94,5 +99,5 @@ func TestSetLevelRecompilesModePolicies(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
 	}
-	assertSurgeScannerCompiled(t, srv, seed)
+	assertSurgeProducerCompiled(t, srv, seed)
 }
