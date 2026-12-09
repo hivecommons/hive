@@ -121,7 +121,7 @@ func TestReviewRequestWatcher_ReadableReviewPostsAfterUnreadableOne(t *testing.T
 	// The cap window passed; the re-asked session read the head.
 	withAgentGitHubRefusals(t, nil)
 	resp := f.submit("comment", "Correctness: `Close` leaks the file handle on the error path.",
-		validVerdictJSONWithHead(t, "o/r", 5, "correctness", "request_changes", f.head))
+		validVerdictJSONWithHead(t, "o/r", 5, "correctness", "changes_requested", f.head))
 	if !resp.OK || f.posts != 1 {
 		t.Fatalf("readable review after the unreadable one must post: %+v posts=%d", resp, f.posts)
 	}
