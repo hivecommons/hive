@@ -1616,7 +1616,10 @@ type FrontendRepo struct {
 	// issues while its issue side is stale or unlisted: the issue list has
 	// not come back for real yet, so the printed 0 is a pending fetch, not
 	// an empty backlog (hosted hive, 2026-10-22). Set by markIssuesSyncing.
-	IssuesSyncing bool                      `json:"issuesSyncing,omitempty"`
+	IssuesSyncing bool `json:"issuesSyncing,omitempty"`
+	// CIPressure is the repo's CI queue level (normal|busy|saturated), queued
+	// count and oldest queued age (hivecommons/hive#22649); observe only.
+	CIPressure    *github.CIPressureStatus  `json:"ciPressure,omitempty"`
 	WorkBreakdown *github.RepoWorkBreakdown `json:"workBreakdown,omitempty"`
 	SLA           *timeline.SLARepoReport   `json:"sla,omitempty"`
 	// ActionableIssues and OpenPrs are the items the agents may act on: the

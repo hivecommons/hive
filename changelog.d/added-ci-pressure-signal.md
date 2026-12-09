@@ -1,0 +1,1 @@
+- The governor now observes CI pressure per repo (queued and in-progress workflow runs, oldest queued age) as normal, busy or saturated, shown on the repo card and in `/api/status`; configurable under `governor.ci_pressure` (default `observe`, nothing is deferred yet).
