@@ -181,6 +181,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       e.stdout = "failed to update https://github.com/foo/bar/issues/100: 'blocked' not found";
       throw e;
     }
+    if (/gh issue create/.test(cmd)) return 'https://github.com/foo/baz/issues/55\n';
     return '';
   };
 
@@ -18805,6 +18806,32 @@ test('owner-action marker: written for a reason naming no target, skipped when i
     const named = relay.__commands.slice(before);
     assert.strictEqual(named.filter(c => /gh issue comment/.test(c)).length, 0, 'a named target keeps the agent\'s own pr=/issue= marker');
     assert.strictEqual(named.filter(c => /gh issue edit/.test(c)).length, 1);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22573 an owner-action block naming a managed sibling repo files a follow-up there and blocks on it', () => {
+  const relay = loadRelay({});
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'], managed_repos: ['foo/bar', 'foo/baz'] }));
+    let before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, 'waiting on foo/baz to bump elements/x.bst past 39b6313c');
+    let cmds = relay.__commands.slice(before);
+    const created = cmds.filter(c => /gh issue create/.test(c));
+    assert.strictEqual(created.length, 1, JSON.stringify(cmds));
+    assert.ok(created[0].includes("'foo/baz'"), created[0]);
+    const comments = cmds.filter(c => /gh issue comment/.test(c));
+    assert.strictEqual(comments.length, 1);
+    assert.ok(comments[0].includes('<!-- hive:blocked-on issue=foo/baz#55 -->'), comments[0]);
+    assert.ok(!comments[0].includes('kind=owner-action'), comments[0]);
+    // A repository the hive does not manage, or the task's own, stays an owner-action block.
+    for (const why of ['waiting on other/repo to publish', 'needs foo/bar settings change']) {
+      before = relay.__commands.length;
+      relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 8 }, why);
+      cmds = relay.__commands.slice(before);
+      assert.strictEqual(cmds.filter(c => /gh issue create/.test(c)).length, 0, why);
+      assert.ok(cmds.some(c => c.includes('kind=owner-action')), why);
+    }
   } finally { console.log = log; teardown(relay); }
 });
 
