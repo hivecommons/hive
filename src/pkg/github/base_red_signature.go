@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/src/pkg/config"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // Base-red signature fallback (hivecommons/hive#22655, proposal 3 of #22641).
