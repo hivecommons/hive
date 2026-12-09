@@ -1,0 +1,1 @@
+- The `-- hive:` attribution trailer on hive-opened PRs, issues and agent comments now ends with `hive_version=<version>`, the build version `hive --version` reports, so a reporter can tell which hive build wrote it ([#22516](https://github.com/hivecommons/hive/issues/22516)).
