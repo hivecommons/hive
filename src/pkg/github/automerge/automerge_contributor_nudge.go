@@ -581,6 +581,14 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 		}
 		ordinal = 0
 	}
+	// A runner-shutdown CI failure is answered with a failed-jobs re-run
+	// through the Actions API, not a fix task (#22622): the contributor
+	// cannot re-run anything (the relay's task token has no Actions write)
+	// and the empty "retrigger CI" commit the task used to invite discards
+	// the run's cache and starts every workflow from scratch.
+	if ciFailure && c.suppressNudgeWithCIRerun(ctx, obs) {
+		return 0, nil
+	}
 	// A head-only rewrite (ordinal 0) keeps the class's recorded count in
 	// the marker; the author pushed, so it is not the stall reminder.
 	shown := ordinal

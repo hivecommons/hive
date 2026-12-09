@@ -200,6 +200,12 @@ func newStageAPI(t *testing.T, api *stageAPI) *httptest.Server {
 			// No single-commit detail is seeded: a new head is never a base
 			// refresh here, so a recorded decision stays on its own head.
 			http.NotFound(w, r)
+		case r.Method == http.MethodGet && path == "/repos/acme/widget/actions/runs":
+			// The runner-shutdown CI re-run the contributor nudge consults
+			// (#22622) lists the head's workflow runs. None are seeded, so
+			// the answer is always "no Actions run backs the red check"
+			// and the nudge proceeds exactly as it did before the re-run.
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "workflow_runs": []map[string]any{}})
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/pulls/") && strings.HasSuffix(path, "/commits"):
 			n, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(path, "/repos/acme/widget/pulls/"), "/commits"))
 			api.commitReads++
