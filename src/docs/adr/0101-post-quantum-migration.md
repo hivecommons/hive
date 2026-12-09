@@ -40,7 +40,7 @@ Hive-controlled RSA signers (and where the code sits):
 
 | Use | Code | Notes |
 | --- | --- | --- |
-| Forgejo integration JWT, RS256, ≥2048-bit | src/crux/forgejwt/forgejwt.go:53-54, src/crux/forgejwt/forgejwt.go:165-176 | served at src/pkg/dashboard/server.go:2045-2046 |
+| Forgejo integration JWT, RS256, ≥2048-bit | src/crux/forgejwt/forgejwt.go:53-54, src/crux/forgejwt/forgejwt.go:165-176 | served at src/pkg/dashboard/server.go:2046-2047 |
 | Agent token mint, RS256, generated 2048-bit | src/pkg/mint/mint.go:51, src/pkg/mint/mint.go:62 | verify allow-list RS256 only, src/pkg/mint/mint.go:204-209 |
 | DKIM for reply mail, RSA ≥2048 or Ed25519 | src/pkg/hub/mail_reply_smtp.go:89-90, src/pkg/hub/mail_reply_smtp.go:597-602 | |
 | Substrate token verifier, ES256 and RS256 | src/crux/sandbox/substratebroker/verify.go:76-77 | already ES256-capable |
