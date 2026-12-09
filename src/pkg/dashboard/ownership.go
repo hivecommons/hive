@@ -315,6 +315,9 @@ type ownershipEnv struct {
 	// admitLabels are project.issue_filter.require_labels: the labels that
 	// let an issue the filter refuses onto the agent queues.
 	admitLabels []string
+	// triageAcceptLabels are the reporter-trust gate's admission labels
+	// (reporterTriageAcceptLabels). Nil reads the default.
+	triageAcceptLabels []string
 	// workers are the agents busy on an item this refresh, read from the
 	// snapshot's agents the way the Overview card and the Activity monitor
 	// read them (stageTrackerWorkersFromStatus). Nil reads as none.
@@ -700,7 +703,13 @@ func decideIssueOwnership(in issueOwnershipInput, env ownershipEnv) Ownership {
 	// waits on whoever it asked (projectbluefin/server#655 and #679 sat
 	// in Admit after a maintainer had asked others for a fix or a design
 	// decision). The Overview card derives its waiting cause from the same helpers.
+	// (6c) first: the labels already carry a triage-accept label the
+	// enumeration has not re-read yet; the hive re-evaluates the issue on
+	// its next pass (hivecommons/hive#22591).
 	if in.bucket == repoWorkBucketReporterTriage {
+		if reporterTriageAccepted(in.labels, env.triageAcceptLabels) {
+			return waitingElsewhereFor(ownershipReasonTriageAccepted)
+		}
 		if reporterTriageOpenForDiscussion(labels) {
 			return yourTurn(OwnershipReasonOpenForDiscussion, "Design proposal open for discussion: decide or close")
 		}
@@ -1295,6 +1304,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.unparkCommandsRefused = func(repo string) bool { return labelDrivenRefusesUnparkCommands(cfg, repo) }
 	env.releaseOnApprove = cfg.RepoReleaseOnApprove
 	env.admitLabels = cfg.Project.IssueFilter.RequireLabelsForNotice()
+	env.triageAcceptLabels = reporterTriageAcceptLabels(cfg)
 	env.requiredChecksDeclared = func(repo string) bool {
 		set, ok := cfg.AutoMerge.RequiredCheckSetForRepo(repo)
 		return ok && len(set) > 0
