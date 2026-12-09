@@ -3467,6 +3467,11 @@ func isIgnorableCICheck(name string) bool {
 	switch name {
 	case "Playwright", "Mobile Browser Tests", "coverage-report":
 		return true
+	case "mutation":
+		// The job in .github/workflows/mutation-advisory.yml is advisory
+		// ("never blocks a PR", continue-on-error: true). A cancelled run
+		// must not wedge an otherwise-green PR (#22711).
+		return true
 	}
 	if strings.HasPrefix(name, "Playwright") || strings.HasPrefix(name, "Mobile Browser Tests") {
 		return true

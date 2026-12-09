@@ -25,8 +25,14 @@ import (
 // API cost is bounded: one runs listing filtered to the window, at most
 // ciCostMaxPages pages of ciCostPerPage runs, cached per repo and window for
 // ciCostCacheTTL. A window with more runs than the cap is reported with
-// truncated=true. No job reads are made, so runner-minutes and queue wait
-// are not reported yet.
+// truncated=true.
+//
+// Runner-minutes and job queue wait come from a capped job sample: at most
+// ciCostJobSampleRuns completed runs, spread evenly over the window, each
+// read with one jobs page of ciCostJobsPerPage. Sampled runner-minutes per
+// run are scaled by the window's completed runs into an estimate. The sample
+// is cached with the runs listing, so one cache fill costs at most
+// ciCostMaxPages + ciCostJobSampleRuns API calls.
 
 const (
 	ciCostDefaultHours = 24
@@ -38,6 +44,12 @@ const (
 	// set and hours to 1..168, so this is a backstop, not a working limit.
 	ciCostCacheMaxEntries = 512
 	ciCostReadTimeout     = 20 * time.Second
+
+	// ciCostJobSampleRuns caps the runs whose jobs are read per cache fill;
+	// each costs one jobs listing of ciCostJobsPerPage.
+	ciCostJobSampleRuns  = 20
+	ciCostJobsPerPage    = 100
+	ciCostJobReadTimeout = 20 * time.Second
 
 	ciCostSource = "github-actions-runs"
 
@@ -83,6 +95,48 @@ type CICost struct {
 	Truncated bool `json:"truncated,omitempty"`
 	// FetchedAt is when the runs listing was read (it is cached).
 	FetchedAt string `json:"fetched_at,omitempty"`
+	// JobSample holds runner-minutes and queue wait from the capped job
+	// sample; omitted when no completed run was sampled.
+	JobSample *CICostJobSample `json:"job_sample,omitempty"`
+}
+
+// CICostJobSample is the job-level part of the report, read from a capped
+// sample of the window's completed runs.
+type CICostJobSample struct {
+	// SampledRuns counts the runs whose jobs were read; Jobs the jobs of
+	// those runs that ran (skipped jobs are left out).
+	SampledRuns int `json:"sampled_runs"`
+	Jobs        int `json:"jobs"`
+	// RunnerMinutes sums the sampled jobs' start-to-completion time: runner
+	// occupancy, not billed minutes (no rounding or OS multiplier).
+	RunnerMinutes       float64  `json:"runner_minutes"`
+	RunnerMinutesPerRun *float64 `json:"runner_minutes_per_run,omitempty"`
+	// EstimatedRunnerMinutes scales RunnerMinutesPerRun by the window's
+	// completed runs; per merged PR when merges were observed.
+	EstimatedRunnerMinutes            *float64 `json:"estimated_runner_minutes,omitempty"`
+	EstimatedRunnerMinutesPerMergedPR *float64 `json:"estimated_runner_minutes_per_merged_pr,omitempty"`
+	// QueueWait percentiles are each sampled job's created-to-started time.
+	QueueWaitP50Seconds *float64 `json:"queue_wait_p50_seconds,omitempty"`
+	QueueWaitP90Seconds *float64 `json:"queue_wait_p90_seconds,omitempty"`
+}
+
+// ciCostJob is the part of a workflow job the cost report reads.
+type ciCostJob struct {
+	Status      string
+	Conclusion  string
+	CreatedAt   time.Time
+	StartedAt   time.Time
+	CompletedAt time.Time
+}
+
+func ciCostJobFromGitHub(j *gh.WorkflowJob) ciCostJob {
+	return ciCostJob{
+		Status:      j.GetStatus(),
+		Conclusion:  j.GetConclusion(),
+		CreatedAt:   j.GetCreatedAt().Time,
+		StartedAt:   j.GetStartedAt().Time,
+		CompletedAt: j.GetCompletedAt().Time,
+	}
 }
 
 // CICostKind is one head kind's share of the window.
@@ -93,6 +147,7 @@ type CICostKind struct {
 
 // ciCostRun is the part of a workflow run the cost report reads.
 type ciCostRun struct {
+	RunID      int64
 	WorkflowID int64
 	Event      string
 	HeadBranch string
@@ -115,6 +170,7 @@ type ciCostRun struct {
 
 func ciCostRunFromGitHub(r *gh.WorkflowRun) ciCostRun {
 	out := ciCostRun{
+		RunID:      r.GetID(),
 		WorkflowID: r.GetWorkflowID(),
 		Event:      r.GetEvent(),
 		HeadBranch: r.GetHeadBranch(),
@@ -264,6 +320,121 @@ func ciCostSuperseded(sorted []ciCostRun, i int) bool {
 	return false
 }
 
+// ciCostJobSampleRunIDs picks at most limit completed runs created at or
+// after since, spread evenly over the window by creation time, so a burst
+// of runs at one end does not fill the sample.
+func ciCostJobSampleRunIDs(runs []ciCostRun, since time.Time, limit int) []int64 {
+	done := make([]ciCostRun, 0, len(runs))
+	for _, r := range runs {
+		if r.RunID != 0 && r.Status == "completed" && !r.CreatedAt.Before(since) {
+			done = append(done, r)
+		}
+	}
+	sort.SliceStable(done, func(i, j int) bool { return done[i].CreatedAt.Before(done[j].CreatedAt) })
+	n := len(done)
+	if limit <= 0 || n == 0 {
+		return nil
+	}
+	if n <= limit {
+		ids := make([]int64, n)
+		for i, r := range done {
+			ids[i] = r.RunID
+		}
+		return ids
+	}
+	ids := make([]int64, limit)
+	for i := range ids {
+		ids[i] = done[i*n/limit].RunID
+	}
+	return ids
+}
+
+// buildCICostJobSample aggregates the sampled runs' jobs. completedRuns and
+// merged scale the per-run mean into estimates.
+func buildCICostJobSample(sample map[int64][]ciCostJob, completedRuns, merged int) *CICostJobSample {
+	if len(sample) == 0 {
+		return nil
+	}
+	out := &CICostJobSample{SampledRuns: len(sample)}
+	var waits []float64
+	for _, jobs := range sample {
+		for _, j := range jobs {
+			if j.Conclusion == "skipped" || j.StartedAt.IsZero() {
+				continue
+			}
+			out.Jobs++
+			if !j.CreatedAt.IsZero() && !j.StartedAt.Before(j.CreatedAt) {
+				waits = append(waits, j.StartedAt.Sub(j.CreatedAt).Seconds())
+			}
+			if j.Status == "completed" && j.CompletedAt.After(j.StartedAt) {
+				out.RunnerMinutes += j.CompletedAt.Sub(j.StartedAt).Minutes()
+			}
+		}
+	}
+	perRun := out.RunnerMinutes / float64(out.SampledRuns)
+	out.RunnerMinutesPerRun = &perRun
+	est := perRun * float64(completedRuns)
+	out.EstimatedRunnerMinutes = &est
+	if merged > 0 {
+		v := est / float64(merged)
+		out.EstimatedRunnerMinutesPerMergedPR = &v
+	}
+	out.QueueWaitP50Seconds = percentileHours(waits, 0.50)
+	out.QueueWaitP90Seconds = percentileHours(waits, 0.90)
+	return out
+}
+
+// ciCostListJobs reads one page of a run's jobs (its latest attempt); a
+// test seam.
+var ciCostListJobs = func(ctx context.Context, s *Server, owner, repo string, runID int64) ([]ciCostJob, error) {
+	if s == nil || s.deps == nil || s.deps.GHClient == nil || s.deps.GHClient.GoGitHub() == nil {
+		return nil, github.ErrNoGitHubClient
+	}
+	ctx = github.WithRESTCaller(ctx, "hive:ci_cost")
+	list, _, err := s.deps.GHClient.GoGitHub().Actions.ListWorkflowJobs(ctx, owner, repo, runID, &gh.ListWorkflowJobsOptions{
+		Filter:      "latest",
+		ListOptions: gh.ListOptions{PerPage: ciCostJobsPerPage},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var jobs []ciCostJob
+	if list != nil {
+		for _, j := range list.Jobs {
+			if j != nil {
+				jobs = append(jobs, ciCostJobFromGitHub(j))
+			}
+		}
+	}
+	return jobs, nil
+}
+
+// ciCostSampleJobs reads the jobs of the sampled runs. A run whose jobs
+// cannot be read is left out of the sample rather than failing the report;
+// the read stops at the first context error. complete is false when it
+// stopped early (timeout or cancelled request), so the caller does not cache
+// a sample biased toward the oldest runs.
+func (s *Server) ciCostSampleJobs(ctx context.Context, owner, repo string, ids []int64) (sample map[int64][]ciCostJob, complete bool) {
+	sample = map[int64][]ciCostJob{}
+	ctx, cancel := context.WithTimeout(ctx, ciCostJobReadTimeout)
+	defer cancel()
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return sample, false
+		}
+		jobs, err := ciCostListJobs(ctx, s, owner, repo, id)
+		if err != nil {
+			if ctx.Err() != nil {
+				return sample, false
+			}
+			slog.Debug("ci-cost: run jobs unavailable", "repo", owner+"/"+repo, "run", id, "error", err)
+			continue
+		}
+		sample[id] = jobs
+	}
+	return sample, true
+}
+
 // ciCostListRuns reads the runs created at or after since; a test seam.
 // truncated reports that the page cap was reached.
 var ciCostListRuns = func(ctx context.Context, s *Server, owner, repo string, since time.Time) (runs []ciCostRun, truncated bool, err error) {
@@ -298,8 +469,14 @@ var ciCostListRuns = func(ctx context.Context, s *Server, owner, repo string, si
 
 type ciCostCacheEntry struct {
 	runs      []ciCostRun
+	jobs      map[int64][]ciCostJob
 	truncated bool
 	fetchedAt time.Time
+	// since is the start of the window the runs were listed for.
+	since time.Time
+	// jobsIncomplete marks a job sample that stopped early; jobs is then
+	// nil in the cache and the next read refills it from the cached runs.
+	jobsIncomplete bool
 }
 
 var (
@@ -312,18 +489,43 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 	ciCostCacheMu.Lock()
 	cached, ok := ciCostCache[key]
 	ciCostCacheMu.Unlock()
-	if ok && now.Sub(cached.fetchedAt) < ciCostCacheTTL {
-		return cached, nil
-	}
 	owner, name, _ := strings.Cut(repo, "/")
-	ctx, cancel := context.WithTimeout(ctx, ciCostReadTimeout)
+	if ok && now.Sub(cached.fetchedAt) < ciCostCacheTTL {
+		if !cached.jobsIncomplete {
+			return cached, nil
+		}
+		jobs, complete := s.ciCostSampleJobs(ctx, owner, name, ciCostJobSampleRunIDs(cached.runs, cached.since, ciCostJobSampleRuns))
+		served := cached
+		served.jobs, served.jobsIncomplete = jobs, !complete
+		if complete {
+			ciCostStore(key, served, now)
+		}
+		return served, nil
+	}
+	listCtx, cancel := context.WithTimeout(ctx, ciCostReadTimeout)
 	defer cancel()
-	runs, truncated, err := ciCostListRuns(ctx, s, owner, name, now.Add(-time.Duration(hours)*time.Hour))
+	since := now.Add(-time.Duration(hours) * time.Hour)
+	runs, truncated, err := ciCostListRuns(listCtx, s, owner, name, since)
 	if err != nil {
 		return ciCostCacheEntry{}, err
 	}
-	entry := ciCostCacheEntry{runs: runs, truncated: truncated, fetchedAt: now}
+	jobs, complete := s.ciCostSampleJobs(ctx, owner, name, ciCostJobSampleRunIDs(runs, since, ciCostJobSampleRuns))
+	entry := ciCostCacheEntry{runs: runs, jobs: jobs, truncated: truncated, fetchedAt: now, since: since, jobsIncomplete: !complete}
+	stored := entry
+	if !complete {
+		// Keep the runs, drop the partial sample: this caller gets what was
+		// read, the next one refills the sample instead of a biased copy
+		// living for the whole TTL.
+		stored.jobs = nil
+	}
+	ciCostStore(key, stored, now)
+	return entry, nil
+}
+
+// ciCostStore writes one cache entry, evicting expired ones first.
+func ciCostStore(key string, entry ciCostCacheEntry, now time.Time) {
 	ciCostCacheMu.Lock()
+	defer ciCostCacheMu.Unlock()
 	for k, e := range ciCostCache {
 		if now.Sub(e.fetchedAt) >= ciCostCacheTTL {
 			delete(ciCostCache, k)
@@ -333,8 +535,6 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 		ciCostCache = map[string]ciCostCacheEntry{}
 	}
 	ciCostCache[key] = entry
-	ciCostCacheMu.Unlock()
-	return entry, nil
 }
 
 // handleCICost serves GET /api/ci-cost?repo=owner/name&hours=N.
@@ -377,5 +577,6 @@ func (s *Server) handleCICost(w http.ResponseWriter, r *http.Request) {
 	out := buildCICost(runs.runs, counts.Merged, repo, hours, since)
 	out.Truncated = runs.truncated
 	out.FetchedAt = runs.fetchedAt.UTC().Format(time.RFC3339)
+	out.JobSample = buildCICostJobSample(runs.jobs, out.CompletedRuns, out.MergedPRs)
 	jsonResponse(w, out)
 }
