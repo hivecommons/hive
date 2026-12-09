@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/apphealth"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
@@ -141,13 +142,9 @@ func TestAppPermissionPreflightRunsOnHubSignalWithoutTick(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatalf("preflight did not run on the hub signal (the tick is %v away)", appPermissionPreflightInterval)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for systemAlertByID(srv, appPermissionAlertID(apphealth.PermissionWorkflows)) == nil {
-		if time.Now().After(deadline) {
-			t.Fatal("workflows banner not raised by the signalled preflight")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return systemAlertByID(srv, appPermissionAlertID(apphealth.PermissionWorkflows)) != nil
+	}, "workflows banner not raised by the signalled preflight")
 }
 
 func TestAppPermissionPreflightPollCatchesRevocationWithoutHub(t *testing.T) {
