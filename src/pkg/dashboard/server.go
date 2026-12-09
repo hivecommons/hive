@@ -146,7 +146,8 @@ type Server struct {
 	etagEvictions etagEvictionWindow
 
 	nativeQueueTracker  nativeQueueTrackerRuntime
-	ask                 askRuntime // Ask AI help asker, built on first use (#19183)
+	ask                 askRuntime         // Ask AI help asker, built on first use (#19183)
+	consoleDiag         consoleDiagRuntime // contributor console diagnostics store, opened on first use (#22612)
 	integration         integrationRuntime
 	webhookNoSecretOnce sync.Once      // warn once per process about a missing webhook secret (#13666)
 	prGateOnce          sync.Once      // builds the PR gate on first use (#19038)

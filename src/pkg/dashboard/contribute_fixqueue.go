@@ -640,6 +640,7 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 		c.fixTaskGens = map[string]uint64{}
 	}
 	c.fixTaskGens[d.ID] = gen
+	h.noteConsoleTask(c, d.ID, gen)
 	if primary {
 		c.unseenPrimaryFix = d.ID
 	}
@@ -799,6 +800,7 @@ func (h *ContributeWSHub) adoptInFlightFixTask(c *ContributorConnection, taskID 
 		c.fixTasksAt[d.ID] = d.At
 		// The generation it was first sent under went with the old socket.
 		delete(c.fixTaskGens, d.ID)
+		h.noteConsoleTask(c, d.ID, 0)
 		c.mu.Unlock()
 		h.logger.Info("[contribute-ws] fix-pr task resumed on a new connection", "username", c.profile.GitHubUsername, "task", d.ID)
 		return true

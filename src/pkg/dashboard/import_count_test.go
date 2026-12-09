@@ -114,8 +114,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// whose queue-effect classes, Drain mode state and deterministic
 	// suggestion pass the /api/producers/hold and /api/flow-balance handlers
 	// answer from, so the producer policy cannot drift from the balancer
-	// (hivecommons/hive#22459).
-	const maxDashboardInternalImports = 85
+	// (hivecommons/hive#22459), plus pkg/consolediag, the contributor console
+	// diagnostics store whose one read serves the dashboard view, the
+	// dashboard download and the admin MCP log_read, so the three cannot
+	// drift (hivecommons/hive#22612).
+	const maxDashboardInternalImports = 86
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

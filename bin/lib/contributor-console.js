@@ -286,12 +286,40 @@ function createConsoleSpool(file, { cap = SPOOL_CAP, origin = 'relay', now = () 
 
 // createConsoleCapture owns one spool and one framer per stream. Record text is
 // normalized and sanitized before append, and append never throws.
-function createConsoleCapture({ file, origin = 'relay', consent = [], hubs = [], session, patterns, literals = [], maxRecordBytes = MAX_RECORD_BYTES, cap, now, retryMs, warn }) {
+// context, when given, is read once per record at the moment the line is
+// printed (#22607): its fields (hub, task, gen, taskHub, startup) say which
+// hive and task the line belongs to, so a line buffered while one task ran is
+// never later attributed to another. onRecord receives every sanitized line
+// record, whether or not the spool could store it; it must not write to the
+// console.
+function createConsoleCapture({ file, origin = 'relay', consent = [], hubs = [], session, patterns, literals = [], maxRecordBytes = MAX_RECORD_BYTES, cap, now, retryMs, warn, context, onRecord }) {
   if (!ORIGINS.includes(origin)) throw new Error(`console origin must be one of ${ORIGINS.join('|')}`);
   const spool = createConsoleSpool(file, { cap, origin, now, retryMs, warn });
   const sanitize = (text) => sanitizeConsoleText(text, { patterns, literals });
   const sharedWith = hubs.filter((_, i) => consent[i]).map(h => sanitize(h));
   spool.append({ kind: 'start', session: session || undefined, consent: sharedWith });
+  const clock = now || (() => Date.now());
+  function contextNow() {
+    if (typeof context !== 'function') return {};
+    try {
+      const c = context();
+      if (!c || typeof c !== 'object') return {};
+      const out = {};
+      if (Number.isInteger(c.hub)) out.hub = c.hub;
+      if (Number.isInteger(c.taskHub)) out.taskHub = c.taskHub;
+      if (c.task) out.task = String(c.task);
+      if (Number.isSafeInteger(c.gen)) out.gen = c.gen;
+      if (c.startup) out.startup = true;
+      return out;
+    } catch (_) { return {}; }
+  }
+  function record(fields) {
+    const full = { ...contextNow(), ...fields };
+    spool.append(full);
+    if (typeof onRecord === 'function') {
+      try { onRecord({ origin, ts: new Date(clock()).toISOString(), ...full }); } catch (_) {}
+    }
+  }
   const framers = {};
   for (const stream of STREAMS) {
     // A printed private key spans lines, so a per-line pattern cannot see
@@ -303,12 +331,12 @@ function createConsoleCapture({ file, origin = 'relay', consent = [], hubs = [],
         const clean = normalizeConsoleText(raw);
         if (inKey || PRIVATE_KEY_BEGIN.test(clean)) {
           inKey = !PRIVATE_KEY_END.test(clean);
-          spool.append({ kind: 'line', stream, text: PRIVATE_KEY_OMITTED });
+          record({ kind: 'line', stream, text: PRIVATE_KEY_OMITTED });
           return;
         }
         const text = sanitize(clean);
         if (!text && !truncated) return;
-        spool.append(truncated ? { kind: 'line', stream, text, truncated: true } : { kind: 'line', stream, text });
+        record(truncated ? { kind: 'line', stream, text, truncated: true } : { kind: 'line', stream, text });
       },
     });
   }
@@ -355,14 +383,14 @@ function hubListFromEnv(env) {
 
 // startRelayConsoleCapture is the relay's startup hook: a no-op unless at least
 // one hive opted in.
-function startRelayConsoleCapture({ env = process.env, configDir, session, patterns } = {}) {
+function startRelayConsoleCapture({ env = process.env, configDir, session, patterns, context, onRecord } = {}) {
   const hubs = hubListFromEnv(env);
   const { hives, error } = consentFromEnv(env[CONSENT_ENV], hubs.length);
   if (error) console.error(`WARNING: ${error}`);
   if (!hives.some(Boolean)) return null;
   const file = env.HIVE_CONSOLE_SPOOL_FILE || path.join(configDir, SPOOL_FILE_NAME);
   try {
-    return captureConsoleOutput({ file, origin: 'relay', consent: hives, hubs, session, patterns, literals: secretLiteralsFromEnv(env) });
+    return captureConsoleOutput({ file, origin: 'relay', consent: hives, hubs, session, patterns, literals: secretLiteralsFromEnv(env), context, onRecord });
   } catch (err) {
     console.error(`WARNING: console diagnostics spool not started: ${err.message}`);
     return null;
@@ -407,6 +435,7 @@ module.exports = {
   AUTH_PROMPT_OMITTED,
   PAYLOAD_OMITTED,
   consentFromEnv,
+  hubListFromEnv,
   normalizeConsoleText,
   secretLiteralsFromEnv,
   sanitizeConsoleText,
