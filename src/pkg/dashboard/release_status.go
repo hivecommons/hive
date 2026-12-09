@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/hub/spoke"
-	"github.com/hivecommons/hive/pkg/imageref"
 )
 
 // ReleaseChannelStatus is the JSON contract for "what channel does this spoke
@@ -86,7 +85,7 @@ func applyHubDesiredChannel(st ReleaseChannelStatus, policy *spoke.HeartbeatUpgr
 		return st
 	}
 	desired := strings.TrimSpace(policy.Channel)
-	if !imageref.IsReleaseChannel(desired) {
+	if !spoke.IsReleaseChannel(desired) {
 		return st
 	}
 	st.DesiredChannel = desired
