@@ -11,6 +11,7 @@ import (
 	"github.com/hivecommons/hive/pkg/convergence"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/review/autoscale"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -240,6 +241,9 @@ type OverviewCardTileRow struct {
 	Issues int    `json:"issues"`
 	PRs    int    `json:"prs"`
 	Keep   bool   `json:"keep"`
+	// Waits splits the Agents are working it row by what each item waits
+	// on (overview_card_waits.go); nil on every other row.
+	Waits []OverviewCardWaitRow `json:"waits,omitempty"`
 }
 
 // OverviewCardTile is one of the six term tiles. Breakdown lists the tile's
@@ -325,6 +329,9 @@ type cardInputs struct {
 	dispatchLoaded bool
 	// laneCanOpenPR reports whether a routed lane may open PRs in a repo.
 	laneCanOpenPR func(lane, repo string) bool
+	// reviewers is the reviewer autoscaler's snapshot; nil when autoscale
+	// is off. Only the working row's review sub-row reads it.
+	reviewers *autoscale.Status
 }
 
 // overviewCardInputs copies the card's inputs from the leaf caches. Callers
@@ -339,6 +346,11 @@ func (s *Server) overviewCardInputs(now time.Time) cardInputs {
 	}
 	in.stash = s.cardStashSnapshot()
 	in.dispatch, in.dispatchLoaded = s.cardDispatchCached()
+	if s.deps != nil && s.deps.ReviewerAutoscaleStatus != nil {
+		if st := s.deps.ReviewerAutoscaleStatus(); st.Enabled {
+			in.reviewers = &st
+		}
+	}
 	return in
 }
 
@@ -1515,10 +1527,12 @@ type cardTally struct {
 	issues, prs             map[string]int
 	notInInbox, unexplained OverviewCardKinds
 	issueRows, prRows       int
+	// waits counts the working band's rows per sub-row (cardWorkingWait).
+	waits map[string]*cardWaitTally
 }
 
 func newCardTally() *cardTally {
-	return &cardTally{issues: map[string]int{}, prs: map[string]int{}}
+	return &cardTally{issues: map[string]int{}, prs: map[string]int{}, waits: map[string]*cardWaitTally{}}
 }
 
 func (t *cardTally) add(kind string, band OverviewCardBand, o *Ownership) {
@@ -1537,6 +1551,10 @@ func (t *cardTally) add(kind string, band OverviewCardBand, o *Ownership) {
 	}
 	t.issues[band.Key]++
 	t.issueRows++
+	if band.Key == cardBandWorking {
+		// An issue an agent works has no entry time on its row.
+		t.addWait(cardWaitClaimed, time.Time{})
+	}
 	if notInInbox {
 		t.notInInbox.Issues++
 	}
@@ -1658,7 +1676,11 @@ func overviewCardClassify(status *StatusPayload, in cardInputs) overviewCardResu
 				}
 				row := cardPRRow{repoFull: cardRepoFull(entry.pr.Repo, repoName), pr: entry.pr, verdict: entry.verdict, held: held,
 					suppressedStage: entry.wire.SuppressedStage, ownership: ownershipFor(repo.Ownership, ownershipKindPR, entry.pr.Number)}
-				record(ownershipKindPR, row.repoFull, entry.pr.Number, decidePRCard(row, in), row.ownership)
+				band := decidePRCard(row, in)
+				record(ownershipKindPR, row.repoFull, entry.pr.Number, band, row.ownership)
+				if band.Key == cardBandWorking {
+					tally.addWait(cardWorkingWait(row, band), cardPRWaitSince(row, in))
+				}
 			}
 		}
 		for _, entry := range frontendRepoDraftPRs(repo) {
@@ -1672,6 +1694,7 @@ func overviewCardClassify(status *StatusPayload, in cardInputs) overviewCardResu
 	}
 	res.issueRows, res.prRows = tally.issueRows, tally.prRows
 	res.card = buildOverviewCard(tally, overviewTotals(status), in.stash)
+	res.card.attachWorkingWaits(tally, in)
 	return res
 }
 
