@@ -76,12 +76,15 @@ type podWatch struct {
 	// started latches once the pod's sandbox is up, so a long kick stops
 	// reading the pod on every poll.
 	started bool
-	// pullMarker is the last image-pull fingerprint read off the pod's
-	// events; pulling latches once it advanced, which extends the start
-	// grace to its cap; extended latches once the extension was reported.
-	pullMarker string
-	pulling    bool
-	extended   bool
+	// pulling is whether an image pull was in flight at the last poll;
+	// pulledMarker fingerprints the finished pulls and pulledAt is when it
+	// last advanced. Either extends the start grace, up to its cap (see
+	// podWatch.progressing); extended latches once the extension was
+	// reported.
+	pulling      bool
+	pulledMarker string
+	pulledAt     time.Time
+	extended     bool
 }
 
 func (w *podWatch) waiting() bool  { return !w.since.IsZero() }
@@ -175,14 +178,20 @@ func (l *Launcher) watchStart(ctx context.Context, ns string, st podState, w *po
 		w.startSince = now
 		l.emit(Event{Kind: EventWaitingForStart, Node: st.node, Detail: st.detail})
 	}
-	l.observePull(ctx, ns, st, w)
+	l.observePull(ctx, ns, st, w, now)
 	elapsed := now.Sub(w.startSince)
 	if elapsed < l.Options.startGrace() {
 		return jobOutcome{}, false
 	}
-	if !w.pulling {
-		// Silence: no image pull past Scheduled in the whole grace.
-		return jobOutcome{failReason: sandbox.FailReasonJobNeverStarted, reason: st.detail, node: st.node}, true
+	if !w.progressing(now, l.Options.startGrace()) {
+		// Silence: no pull in flight and none finished within the last
+		// base grace. A pod whose images are in place and still has not
+		// started is a node problem, not a slow pull.
+		out := jobOutcome{failReason: sandbox.FailReasonJobNeverStarted, reason: st.detail, node: st.node}
+		if !w.pulledAt.IsZero() {
+			out.pulledFor = elapsed
+		}
+		return out, true
 	}
 	if elapsed >= l.Options.startGraceCap() {
 		return jobOutcome{failReason: sandbox.FailReasonJobStartStalled, reason: st.detail, node: st.node}, true

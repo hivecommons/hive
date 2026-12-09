@@ -1,1 +1,0 @@
-- fleet-report: `proxy_plain_forward_refused` is now info-only, kept on the spoke and never filed upstream as a selfreport; the proxy plain-forward guard is unchanged, and an operator who wants a private host reachable adds a `NO_PROXY` entry for it or sets `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` (#22499)

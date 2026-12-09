@@ -1790,6 +1790,34 @@ func TestPrivateTunnelRefusalNotReported(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#22499: a plain HTTP forward refused for a private address
+// (an in-cluster host the operator wired up) is designed policy and must not
+// file a fleet issue, while link-local refusals (cloud metadata) keep
+// reporting.
+func TestPrivatePlainForwardRefusalNotReported(t *testing.T) {
+	const msg = "proxy: plain HTTP forward refused \u2014 destination is not globally routable"
+	now := time.Date(2026, 12, 8, 22, 0, 0, 0, time.UTC)
+	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+	var out bytes.Buffer
+	logger := slog.New(NewWithObserver(slog.NewJSONHandler(&out, nil), tr.Observe))
+	for i := 0; i < 10; i++ {
+		logger.Warn(msg, "agent", "scanner", "method", "GET", "url", "http://10.0.0.5:8080/mcp", "target", "10.0.0.5:8080", "class", "private")
+		now = now.Add(time.Second)
+	}
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("private plain-forward refusal produced evidence: %+v", ev)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	for i := 0; i < 5; i++ {
+		logger.Warn(msg, "agent", "scanner", "method", "GET", "url", "http://169.254.169.254/latest/meta-data/", "target", "169.254.169.254:80", "class", "link-local")
+	}
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassProxyPlainForwardRefused || ev[0].Count != 5 {
+		t.Fatalf("link-local plain-forward refusals = %+v", ev)
+	}
+}
+
 // #15333: keep repeated translator identity refusals visible under their own
 // gateway class, without treating them as backend credential failures.
 func TestInferenceCallerUnidentifiedFeedThresholdAndClear(t *testing.T) {

@@ -37517,6 +37517,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['closed', 'Closed', 'Share of merged or closed PRs that were closed without merging. The row tooltip splits them by close reason.'],
       ['claim_pr', 'Claim→PR', 'Median time from a contributor run claiming its task to the PR it opened, over runs that opened a verified PR. A dash means no sample.'],
       ['pr_merge', 'PR→merge', 'Median time from PR creation to merge over merged PRs. A dash means no sample.'],
+      ['tokens_run', 'Tokens/run', 'Median tokens per run, split by role (executor / prewalk / advisor), over the runs whose relay reported usage. A dash means no run reported usage, not a measured 0.'],
+      ['tokens_pr', 'Tokens/PR', 'Tokens per merged PR: the summed reported tokens of the row (failed attempts included) divided by its merged PRs, split by role.'],
+      ['cost_pr', 'Cost/PR', 'Estimated USD per merged PR at the hub list-price tables, split by role. A dash when no usage was reported or any role ran an unpriced model.'],
     ];
 
     // governorPRModelSampledPct renders a rate that rests on its own sample:
@@ -37530,6 +37533,41 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function governorPRModelSampledMinutes(minutes, samples) {
       if (!(Number(samples || 0) > 0)) return '—';
       return Number(minutes || 0) > 0 ? formatFixTime(Number(minutes)) : '<1m';
+    }
+
+    // governorPRModelFmtTokens renders a token count compactly.
+    function governorPRModelFmtTokens(n) {
+      n = Number(n || 0);
+      if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+      if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
+      return String(Math.round(n));
+    }
+
+    // governorPRModelUsageTokens / governorPRModelUsageCost render one
+    // role-split token or cost column: the total with the executor / prewalk /
+    // advisor split beneath it, a dash when no run reported usage.
+    function governorPRModelUsageTokens(split) {
+      if (!split) return '—';
+      return `${governorPRModelFmtTokens(split.total)}<span class="gov-pr-model-ci">e ${governorPRModelFmtTokens(split.executor)} · p ${governorPRModelFmtTokens(split.prewalk)} · a ${governorPRModelFmtTokens(split.advisor)}</span>`;
+    }
+
+    // governorPRModelTokensPerPR renders tokens per merged PR (#22335):
+    // the total number with the per-role split from token_usage, a dash
+    // when no run reported usage.
+    function governorPRModelTokensPerPR(eff) {
+      if (eff.tokens_per_merged_pr == null) return '—';
+      const u = eff.token_usage || {};
+      const parts = [];
+      if (Number(u.executor || 0) > 0) parts.push(`e ${governorPRModelFmtTokens(u.executor)}`);
+      if (Number(u.prewalk || 0) > 0) parts.push(`p ${governorPRModelFmtTokens(u.prewalk)}`);
+      if (Number(u.advisor || 0) > 0) parts.push(`a ${governorPRModelFmtTokens(u.advisor)}`);
+      return `${governorPRModelFmtTokens(eff.tokens_per_merged_pr)}<span class="gov-pr-model-ci">${parts.length ? parts.join(' · ') : 'no role split'}</span>`;
+    }
+
+    function governorPRModelUsageCost(split) {
+      if (!split) return '—';
+      const f = v => `$${(Number(v) || 0).toFixed(2)}`;
+      return `${f(split.total)}<span class="gov-pr-model-ci">e ${f(split.executor)} · p ${f(split.prewalk)} · a ${f(split.advisor)}</span>`;
     }
 
     // Sortable PRs-by-model columns: Model, the metric columns above, and
@@ -37570,6 +37608,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'closed': return num(b?.merged) + num(b?.closed_unmerged) > 0 ? pct(eff.closed_unmerged_rate) : null;
         case 'claim_pr': return num(eff.claim_to_pr_samples) > 0 ? num(eff.median_claim_to_pr_minutes) : null;
         case 'pr_merge': return num(eff.pr_to_merge_samples) > 0 ? num(eff.median_pr_to_merge_minutes) : null;
+        case 'tokens_run': return eff.median_tokens_per_run ? num(eff.median_tokens_per_run.total) : null;
+        case 'tokens_pr': return eff.tokens_per_merged_pr != null ? num(eff.tokens_per_merged_pr) : null;
+        case 'cost_pr': return eff.cost_per_merged_pr_usd ? num(eff.cost_per_merged_pr_usd.total) : null;
         case 'prs': return num(b?.prs);
         default: return null;
       }
@@ -38079,6 +38120,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 closed: governorPRModelSampledPct(eff.closed_unmerged_rate, (b.merged || 0) + (b.closed_unmerged || 0)),
                 claim_pr: escapeHtml(governorPRModelSampledMinutes(eff.median_claim_to_pr_minutes, eff.claim_to_pr_samples)),
                 pr_merge: escapeHtml(governorPRModelSampledMinutes(eff.median_pr_to_merge_minutes, eff.pr_to_merge_samples)),
+                tokens_run: governorPRModelUsageTokens(eff.median_tokens_per_run),
+                tokens_pr: governorPRModelTokensPerPR(eff),
+                cost_pr: governorPRModelUsageCost(eff.cost_per_merged_pr_usd),
               };
               // Sample size and compact Wilson 95% interval under each primary
               // rate, the full interval on hover (#22319). No interval, no change.

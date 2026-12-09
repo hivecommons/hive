@@ -81,6 +81,17 @@ Tiers are then assigned in rank order. The first row leads Tier 1. Each followin
 
 The window selector (7d, 30d, All) is how recent results count for more for now. Narrow the window to see how a model or harness version performs lately. Recency weighting with a half-life is not implemented. The raw provider model spellings folded into each row are listed in the row detail (`sources[].model`).
 
+## Token usage and cost
+
+The contributor relay reports per-role token usage for each run, read from the CLI's own session transcript and stored on the run record in two shapes: the detailed `usage` object (`executor`, `prewalk`, `advisor`, each with `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`) and the per-role totals `token_usage` derived from it, which `tokens_per_merged_pr` and `rank_by=cost` read. The columns:
+
+- **Tokens/run** (`median_tokens_per_run`) is the median per-run token total over the runs that reported usage; each role's median is over the runs that reported that role.
+- **Tokens / merged PR** (`tokens_per_merged_pr`, with the role split from `token_usage`) is the row's summed reported tokens divided by its merged PRs. Failed attempts are included in the numerator: a merged PR cost those tokens too.
+- **Cost/PR** (`cost_per_merged_pr_usd`) prices the row's reported tokens with the hub's list-price tables, each role at the model that role ran. It is omitted when any role that reported tokens ran an unpriced model, so local models stay comparable on tokens and cost never silently prices one model's tokens at another's rate.
+- `usage_known_runs` and `usage_coverage` say how many of the row's runs reported usage at all.
+
+A run whose relay or backend exposed no token counts is not a zero: it lowers `usage_coverage` and adds nothing to the sums, and a row where no run reported usage shows a dash in every token and cost column, never a measured 0. Relay-reported usage is bounded on receipt (non-negative integers, the three role keys only), and records written before the field existed simply lack it.
+
 ## Known limits
 
 - **Task assignment is not random.** Models got different issues, repos, contributors and time periods. The difficulty adjustment corrects only for the buckets above, not for repo, issue quality or who triaged it.

@@ -144,3 +144,21 @@ func TestJobStartStalledIsReportedUnderItsOwnClass(t *testing.T) {
 		t.Errorf("never-started observations = %d, want 0 for a stalled pull", len(obs))
 	}
 }
+
+// A node that never started its pod is reported even when the retry on
+// another node succeeds: the retry event lands under the same key as the
+// node's own final failure would (review on #22513).
+func TestNeverStartedRetryIsReportedUnderTheNodesKey(t *testing.T) {
+	res, err := neverStartedFailure("p1-worker-93")
+	m, _ := infraManager(t, infraLauncher{res: res, err: err})
+	rec := recordConditions(t, m)
+
+	m.onJobEvent("deps", kubejob.Event{Kind: kubejob.EventNeverStartedRetry, Node: "p1-worker-93", Detail: neverStartedDetail, Message: err.Error()})
+	obs := rec.observations(crux.ClassSandboxJobNeverStarted)
+	if len(obs) != 1 {
+		t.Fatalf("observations = %d, want 1", len(obs))
+	}
+	if want := neverStartedKey("deps", res); obs[0].Key != want {
+		t.Errorf("key = %q, want %q (the key the node's own failure uses)", obs[0].Key, want)
+	}
+}
