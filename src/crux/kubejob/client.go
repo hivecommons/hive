@@ -36,7 +36,7 @@ func (l *Launcher) doTail(ctx context.Context, method, path string) ([]byte, err
 
 // readTail reads r to EOF and returns its last max bytes. When bytes were
 // dropped the result starts after the first newline, so no partial line
-// leads it. Memory stays under 2*max however long r runs.
+// leads it. Memory stays under max plus one read chunk however long r runs.
 func readTail(r io.Reader, max int) ([]byte, error) {
 	buf := make([]byte, 0, 2*max)
 	chunk := make([]byte, 32<<10)
@@ -44,12 +44,14 @@ func readTail(r io.Reader, max int) ([]byte, error) {
 	for {
 		n, err := r.Read(chunk)
 		if n > 0 {
-			if len(buf)+n > cap(buf) {
-				keep := buf[len(buf)-max:]
-				buf = buf[:copy(buf, keep)]
+			buf = append(buf, chunk[:n]...)
+			if len(buf) > max {
+				// A single read can exceed max (or the buffer's capacity)
+				// while buf is still short, so trim after appending rather
+				// than slicing buf[len(buf)-max:] before it.
+				buf = buf[:copy(buf, buf[len(buf)-max:])]
 				dropped = true
 			}
-			buf = append(buf, chunk[:n]...)
 		}
 		if errors.Is(err, io.EOF) {
 			break
