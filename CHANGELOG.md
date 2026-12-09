@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.121.1)
+
+### Fixed
+
+- An issue with no workable remainder (a tracker whose every listed item is delivered by an open or merged PR) now rests at stage/040-covered-by-pr instead of flapping back to stage/010-actionable, and is never advertised as a good first issue.
+
 ## 2026-12-09 (v6.121.0)
 
 ### Added

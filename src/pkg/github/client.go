@@ -2738,6 +2738,11 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	holdSources := c.newHoldSourceDetector(HoldKindPR, owner, repoName, now)
 	defer holdSources.flush()
 
+	// PRs carried by an open, trusted stack PR are tested there; they stay
+	// out of Items and Held so neither fix-pr dispatch nor CI repair acts on
+	// them (stacked_prs.go, hivecommons/hive#22615).
+	carriedBy := c.carriedIndexFromPRs(allPRs, repo)
+
 	for _, pr := range allPRs {
 		totalPRs++
 		labels := extractPRLabels(pr.Labels)
@@ -2775,8 +2780,12 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 			// Also keep the full PR so the CI-repair path can see whether a
 			// held PR is red (hivecommons/hive#7438). Drafts stay out, exactly
 			// as they do for the actionable list. This slice never feeds the
-			// merge sweep — the hold gate is untouched.
-			if !pr.GetDraft() {
+			// merge sweep — the hold gate is untouched. A PR carried by an
+			// open stack PR is repaired through the stack, not on its own
+			// (hivecommons/hive#22615).
+			if stack, carried := carriedBy[pr.GetNumber()]; carried && !pr.GetDraft() {
+				sidelined = append(sidelined, c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRCarried, "Held; "+carriedReason(stack)))
+			} else if !pr.GetDraft() {
 				headRef, headRepo, fromFork := prHeadOrigin(pr)
 				reqLogins, reqTeams := prRequestedReviews(pr)
 				if reporterTrustReason == "" {
@@ -2859,6 +2868,12 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 					ReferencedIssues:   PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
 				})
 			}
+			continue
+		}
+
+		if stack, carried := carriedBy[pr.GetNumber()]; carried {
+			breakdown.Carried++
+			sidelined = append(sidelined, c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRCarried, carriedReason(stack)))
 			continue
 		}
 
@@ -5883,6 +5898,7 @@ type RepoWorkPR struct {
 const (
 	workBucketPRDraft    = "draft"
 	workBucketPRFiltered = "filtered"
+	// workBucketPRCarried ("carried") is declared in stacked_prs.go.
 )
 
 func (c *Client) repoWorkPR(repo string, pr *gh.PullRequest, labels []string, hiveAttributed bool, bucket, reason string) RepoWorkPR {
@@ -6144,11 +6160,13 @@ type RepoPRBreakdown struct {
 	Hold       int `json:"hold"`
 	Draft      int `json:"draft"`
 	Filtered   int `json:"filtered"`
-	Other      int `json:"other"`
+	// Carried counts PRs carried by an open stack PR (hivecommons/hive#22615).
+	Carried int `json:"carried,omitempty"`
+	Other   int `json:"other"`
 }
 
 func (b RepoPRBreakdown) Total() int {
-	return b.Actionable + b.Hold + b.Draft + b.Filtered + b.Other
+	return b.Actionable + b.Hold + b.Draft + b.Filtered + b.Carried + b.Other
 }
 
 const actionablePriorityLabelsEnv = "HIVE_ACTIONABLE_PRIORITY_LABELS"

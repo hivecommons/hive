@@ -1,6 +1,6 @@
 # Knowledge connectors
 
-External knowledge systems (Confluence, Notion, Google Drive, SharePoint/OneDrive, git repositories, documents, GitHub wikis, Plaud voice notes and Wispr Flow dictation) are synced into the file vault by connectors configured under `knowledge.connectors` in `hive.yaml`. Each upstream page becomes one markdown fact, and agents read those facts like any other vault content. Operators manage connectors from the Knowledge card's **🔌 Integrations** modal or from **Settings → Knowledge → Connectors** in the dashboard.
+External knowledge systems (Confluence, Notion, Google Drive, SharePoint/OneDrive, git repositories, documents, GitHub wikis, OpenViking, Plaud voice notes and Wispr Flow dictation) are synced into the file vault by connectors configured under `knowledge.connectors` in `hive.yaml`. Each upstream page becomes one markdown fact, and agents read those facts like any other vault content. Operators manage connectors from the Knowledge card's **🔌 Integrations** modal or from **Settings → Knowledge → Connectors** in the dashboard.
 
 For the shared configuration fields, the fact format and how connectors relate to `git_sources` and `documents`, see [knowledge-curator.md → Connectors](knowledge-curator.md#connectors-knowledgeconnectors).
 
@@ -10,7 +10,7 @@ For the shared configuration fields, the fact format and how connectors relate t
 knowledge:
   connectors:
     - name: team-wiki          # lowercase letters, digits, dashes
-      type: github-wiki        # confluence | context7 | notion | git | document | github-wiki | google-drive | sharepoint | plaud | wisprflow | zoom | teams | discord | google-meet | webex | slack-huddles | fireflies | fathom | limitless | granola | otter
+      type: github-wiki        # confluence | context7 | notion | git | document | github-wiki | google-drive | sharepoint | plaud | wisprflow | zoom | teams | discord | google-meet | webex | slack-huddles | fireflies | fathom | limitless | granola | otter | openviking
       enabled: true
       interval: 15m            # minimum 1m; blank = 15m
       layer: project           # personal | project | org | community
@@ -53,6 +53,10 @@ Only one of `auth.env` / `auth.file` may be set. Inline secrets (an `auth.token`
   - Every connector HTTP request goes through the shared SSRF-hardened client.
     Private, loopback and link-local addresses are refused, including after
     redirects.
+    The one exception is a connector whose own `scope.allow_private` is
+    `true` (`openviking` only): that connector alone may reach a private or
+    in-cluster server; every other connector and every agent worker keeps the
+    guard.
   - Each request has a 30 s timeout and a 20 MiB body cap.
   - `429` and `502`/`503`/`504` responses are retried with `Retry-After`-aware
     backoff.
@@ -1234,6 +1238,76 @@ rest are still imported.
   your project vocabulary (`hive`, `dibs`, `spek`, `ACMM`, `crux`, repo
   names) under Flow → Settings → Dictionary so it is spelled right the first
   time.
+
+## OpenViking (`type: openviking`)
+
+The OpenViking connector syncs files from an [OpenViking](https://github.com/volcengine/OpenViking)
+server into hive knowledge. You choose which `viking://` directories it
+reads; nothing outside them is listed or fetched, so personal memories
+(`viking://user/<id>/memories/`), skills and any root you did not select stay
+out of the results.
+
+The connector runs in the hive process. The OpenViking API key stays with the
+connector, and agent workers (Codex, Claude, Copilot …) never call OpenViking:
+they find the synced runbooks through hive knowledge search, the kick primer
+and the knowledge MCP tools like any other fact. Workers need no `NO_PROXY`
+entry, no MCP server and no egress rule to the OpenViking service.
+
+### Setup
+
+1. Create an OpenViking **user** or **admin** API key for an account that can
+   read the directories you want (in `api_key` mode a root key cannot read
+   tenant data). Read-only access to those directories is enough.
+2. Store the key in a Kubernetes secret (or a file) and reference it with
+   `auth.env` or `auth.file`. It is sent as the `X-API-Key` header.
+3. List the directories to sync in `scope.roots`.
+4. For an in-cluster or otherwise private server, set
+   `scope.allow_private: "true"`. This lifts the connector SSRF guard for this
+   connector only; it does not change the egress policy of any worker.
+
+```yaml
+knowledge:
+  connectors:
+    - name: acme-runbooks
+      type: openviking
+      layer: project
+      interval: 30m
+      scope:
+        base_url: http://openviking.openviking.svc:1933
+        roots: viking://resources/acme/runbooks/, viking://resources/acme/adr/
+        allow_private: "true"
+      auth:
+        env: OPENVIKING_API_KEY
+```
+
+| Scope key | Default | Meaning |
+|-----------|---------|---------|
+| `base_url` | — | The OpenViking HTTP server (default port `1933`). No credentials, query or fragment. |
+| `roots` | — | Comma-separated `viking://` directories. Each is synced recursively. The bare `viking://` root, `..` segments and OpenViking's internal scopes (`temp`, `queue`, `upload`, `session`) are rejected. |
+| `allow_private` | `false` | `true` lets this connector reach a private, loopback or in-cluster `base_url`. |
+| `account`, `user` | — | Sent as `X-OpenViking-Account` / `X-OpenViking-User` for a server in `trusted` auth mode. Leave unset in `api_key` mode, where the key carries the identity. |
+| `max_pages` | `2000` | Maximum files per sync. A sync that hits the cap is reported as `truncated`. |
+| `full_sync_every` | `10` | Every Nth sync re-reads every file and tombstones files that were deleted or moved out of the roots. |
+
+### Behaviour
+
+- **Listing:** each root is listed with `GET /api/v1/fs/ls?recursive=true&output=original`,
+  paged by `offset` while `has_more` is set. Directories, hidden files
+  (OpenViking's `.abstract.md`, `.overview.md`, `.meta.json`), entries with
+  `access: denied`, and any entry whose URI is not inside a selected root are
+  skipped.
+- **Content:** each file is read with `GET /api/v1/content/read`. Files
+  OpenViking will not serve as text (binary types answer `400`) are skipped.
+- **Facts:** one fact per file. Its `source_url` and `attr_viking_uri` are the
+  file's `viking://` URI, so an agent that finds a runbook sees where it came
+  from; `source_path` is the root plus the sub-directories.
+- **Incremental sync:** the cursor is the newest `modTime` synced. Between
+  full syncs only files modified within five minutes of the cursor or later
+  are re-read.
+- **Access rules:** facts land in the connector's `layer` vault and carry the
+  tags `connector`, `openviking` and the connector name, so
+  `knowledge.agent_scopes` and the other knowledge access rules apply to them
+  unchanged.
 
 ## Notion (`type: notion`)
 

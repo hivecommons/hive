@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 func containsLabel(labels []string, want string) bool {
@@ -81,6 +83,39 @@ func TestSweepPartialRemainderBlockedOnOpenDependencies(t *testing.T) {
 	}
 	if len(obs.closed) != 0 {
 		t.Errorf("closed = %v; a blocked remainder must not close the issue", obs.closed)
+	}
+}
+
+// TestSweepPartialRemainderBlockHeldByWritebackGate: the `blocked` label and
+// its blocked-on comment are unsolicited writes, so a write-back policy that
+// refuses them leaves the issue untouched (no label, no marker comment).
+func TestSweepPartialRemainderBlockHeldByWritebackGate(t *testing.T) {
+	org, repo := "hivecommons", "hive"
+	fixtures := []taskListSweepFixture{
+		{Number: 890, Body: "Port finding." + hiveTrailer, Labels: []string{PartiallyAddressedLabel}, AuthorLogin: "hive-app[bot]"},
+	}
+	merged := []taskListMergedPR{
+		{Number: 990, Title: "partial port", Body: "Refs #890 — the rest remains until #224 lands"},
+	}
+	server, obs := taskListSweepServer(t, org, repo, fixtures, merged)
+	defer server.Close()
+	obs.remote[224] = sweepRemoteItem{State: "open"}
+	// The gate reads the issue itself to build its item; serve it so the
+	// refusal, not a failed lookup, is what keeps the writes out.
+	obs.remote[890] = sweepRemoteItem{State: "open"}
+	c := newTestClient(t, server, org, []string{repo})
+	c.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{org + "/" + repo: {Mode: writeback.RepoModeOff}}}, writeback.Deps{}, ""))
+
+	if _, err := c.SweepCompletedTaskListIssues(context.Background(), TaskListSweepOptions{}); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if containsLabel(obs.labelsAdded[890], BlockedLabel) {
+		t.Errorf("labelsAdded[890] = %v; a refused gate must not add %s", obs.labelsAdded[890], BlockedLabel)
+	}
+	for _, body := range obs.commentsPosted[890] {
+		if strings.Contains(body, partialRemainderBlockedMarker) {
+			t.Errorf("#890 got a blocked-on comment through a refused gate: %q", body)
+		}
 	}
 }
 

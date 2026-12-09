@@ -80,6 +80,8 @@ export HIVE_REGISTRATION_TOKEN="${HIVE_REGISTRATION_TOKEN:?Not registered — ru
 # reloaded via SIGUSR1) honors HIVE_COMMONS_STRATEGY / HIVE_CONTRIBUTOR_STRATEGY
 # from contributor.env from its first solicitation.
 export HIVE_HUB_DISABLED="${HIVE_HUB_DISABLED:-}"
+# Per-hive console diagnostics opt-in (#22606); unset keeps it off.
+[[ -n "${HIVE_CONSOLE_DIAGNOSTICS:-}" ]] && export HIVE_CONSOLE_DIAGNOSTICS || true
 [[ -n "${HIVE_COMMONS_STRATEGY:-}" ]] && export HIVE_COMMONS_STRATEGY || true
 [[ -n "${HIVE_CONTRIBUTOR_STRATEGY:-}" ]] && export HIVE_CONTRIBUTOR_STRATEGY || true
 HIVE_MAX_PARALLEL_FIXES="${_DOCKER_MAX_PARALLEL_FIXES:-${HIVE_MAX_PARALLEL_FIXES:-}}"
