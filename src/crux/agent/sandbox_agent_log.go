@@ -1,9 +1,14 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // A Job-runtime kick runs the agent CLI as the container's main process, with
@@ -32,19 +37,83 @@ func sandboxAgentLogRelPath(kickID string) string {
 	return sandboxAgentLogDir + "/agent-" + kickID + ".log"
 }
 
+// resolveKickID returns kickID when it already names an agent log, else a
+// freshly generated one. runKick resolves the spec's ID before the Job command
+// is built, so the command's tee and the post-run tail read below always name
+// the same file, even when the kick was queued without an ID.
+func resolveKickID(kickID string) (string, error) {
+	if id := strings.TrimSpace(kickID); id != "" && len(id) <= maxKickIDLen && kickIDPattern.MatchString(id) {
+		return id, nil
+	}
+	return newKickID()
+}
+
+// readSandboxAgentLogTail returns the bounded tail of the workspace's
+// .hive/agent-<kickID>.log (#22527): the same stream the container log
+// carried, durably in the workspace, so a kick whose pod log was empty (killed
+// at its deadline) or lost with the pod still leaves a transcript in its
+// archive. The tee runs only in a Job kick, so a missing file (another
+// runtime, or a pod whose container never started) is nothing to carry, not an
+// error. The path is hive's own (kickID is generated or pattern-checked), but
+// the tree may be a stranger's (a review kick): the read refuses anything but
+// a regular file and follows no symlink.
+func readSandboxAgentLogTail(workspace, kickID string) string {
+	if id := strings.TrimSpace(kickID); id == "" || len(id) > maxKickIDLen || !kickIDPattern.MatchString(id) {
+		return ""
+	}
+	path := filepath.Join(workspace, sandboxAgentLogRelPath(kickID))
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	tail, err := readFileTail(f, fi.Size(), sandboxAgentLogMaxBytes)
+	if err != nil {
+		return ""
+	}
+	return tail
+}
+
+// readFileTail reads the last max bytes of an already-open regular file of the
+// given size. When bytes were dropped the result starts after the first
+// newline, so no partial line leads it (the same cut readTail makes of a pod
+// log). The file is capped at sandboxAgentLogMaxBytes by the tee itself, so
+// the read is bounded however large the container log ran.
+func readFileTail(f *os.File, size, max int64) (string, error) {
+	dropped := false
+	if max > 0 && size > max {
+		if _, err := f.Seek(size-max, io.SeekStart); err != nil {
+			return "", err
+		}
+		dropped = true
+	}
+	data, err := io.ReadAll(io.LimitReader(f, max))
+	if err != nil {
+		return "", err
+	}
+	if dropped {
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			data = data[i+1:]
+		}
+	}
+	return string(data), nil
+}
+
 // sandboxJobCommand is the Job runtime's agent command: the CLI (asked for
 // stream-json when it is claude) with its stdout teed to the container log
 // and to .hive/agent-<kickID>.log, capped at sandboxAgentLogMaxBytes. An
-// empty kickID gets a generated one.
+// empty or malformed kickID gets a generated one.
 func sandboxJobCommand(cfg configSnapshot, promptRel, kickID string) ([]string, error) {
 	cli, err := sandboxCLICommand(cfg, true)
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(kickID) == "" || !kickIDPattern.MatchString(kickID) {
-		if kickID, err = newKickID(); err != nil {
-			return nil, err
-		}
+	if kickID, err = resolveKickID(kickID); err != nil {
+		return nil, err
 	}
 	return []string{"sh", "-lc", sandboxTeeScript(cli+" < "+shellQuote(promptRel), sandboxAgentLogRelPath(kickID), sandboxAgentLogMaxBytes)}, nil
 }

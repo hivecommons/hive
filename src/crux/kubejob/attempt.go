@@ -225,8 +225,10 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		return fresh
 	}
 	if waitErr == nil && done.failReason == sandbox.FailReasonWaitingForNode {
-		// No node took the pod in time: there is no log to read and nothing
-		// to inspect, so the Job goes and the agent's slot is released.
+		// No node took the pod in time. Whatever log exists (nothing at all
+		// when no pod was ever placed; the read cannot fail the bookkeeping)
+		// is read before the Job goes and the agent's slot is released.
+		res.Stdout = l.podLogTail(live(), ns, name)
 		_ = l.delete(live(), jobPath)
 		cleanup(live())
 		res.ExitCode = exitCodeUnknown
@@ -238,9 +240,13 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 	if waitErr == nil && (done.failReason == sandbox.FailReasonJobNeverStarted || done.failReason == sandbox.FailReasonJobStartStalled) {
 		// The pod was placed but its sandbox never started: a hung container
 		// runtime or volume mount (#22253), or image pulls that ran past the
-		// extended grace (#22507), not anything the agent did. Delete the Job
-		// now, as a kick timeout would, so the agent's slot is free for the
-		// next governor pass; there is no container log to read.
+		// extended grace (#22507), not anything the agent did. The container
+		// log's bounded tail (a pull message at most; nothing when no
+		// container ever ran, which must not fail the bookkeeping) is read
+		// before the delete so the kick archive keeps it (#22528). Then the
+		// Job goes, as a kick timeout would, so the agent's slot is free for
+		// the next governor pass.
+		res.Stdout = l.podLogTail(live(), ns, name)
 		_ = l.delete(live(), jobPath)
 		cleanup(live())
 		res.ExitCode = exitCodeUnknown
@@ -321,6 +327,19 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 	_ = l.delete(live(), jobPath)
 	cleanup(live())
 	return res, nil
+}
+
+// podLogTail reads the kick pod's container log tail for a Job about to be
+// deleted, bounded by maxLogBytes as podLog is. A pod that was never placed,
+// never started a container, or already exited with no log kept has nothing to
+// read: every such case returns "" rather than failing the kick's
+// bookkeeping (hivecommons/hive#22528).
+func (l *Launcher) podLogTail(ctx context.Context, ns, job string) string {
+	pod, err := l.findPod(ctx, ns, job)
+	if err != nil || pod == "" {
+		return ""
+	}
+	return l.podLog(ctx, ns, pod)
 }
 
 // suspendJob sets spec.suspend on a Job manifest, and fails when the
