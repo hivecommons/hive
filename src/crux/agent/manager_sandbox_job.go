@@ -29,6 +29,13 @@ const (
 	// after the start grace, with the node and the pod-start detail.
 	auditSandboxWaitingForStart = "sandbox_waiting_for_start"
 	auditSandboxJobNeverStarted = "sandbox_job_never_started"
+	// auditSandboxStartExtended and auditSandboxJobStartStalled: the pod was
+	// pulling its images past the start grace, so the grace was extended, and
+	// the failure at the extension's cap (#22507). auditSandboxNodeAvoided: a
+	// node the job_never_started breaker keeps kicks off.
+	auditSandboxStartExtended   = "sandbox_start_grace_extended"
+	auditSandboxJobStartStalled = "sandbox_job_start_stalled"
+	auditSandboxNodeAvoided     = "sandbox_node_avoided"
 	// neverStartedKeySep joins the (agent, node, pod-start detail) parts of the
 	// never-started self-report key.
 	neverStartedKeySep = "|"
@@ -117,16 +124,27 @@ func (m *Manager) onJobEvent(name string, e kubejob.Event) {
 		m.auditSandbox(name, auditSandboxWaitingForStart, fmt.Sprintf("node=%s %s", e.Node, e.Detail))
 	case kubejob.EventStarted:
 		clearSandboxPhase(agent)
+	case kubejob.EventStartExtended:
+		if agent.OutputBuffer != nil {
+			agent.OutputBuffer.Write("sandbox Job pod on " + e.Node + " is still pulling its images; start grace extended: " + e.Detail)
+		}
+		m.auditSandbox(name, auditSandboxStartExtended, fmt.Sprintf("node=%s %s", e.Node, e.Detail))
+	case kubejob.EventNodeAvoided:
+		if agent.OutputBuffer != nil {
+			agent.OutputBuffer.Write("sandbox Job avoids node " + e.Node + ": its kick pods keep failing to start")
+		}
+		m.auditSandbox(name, auditSandboxNodeAvoided, "node="+e.Node)
 	case kubejob.EventNodeRetry:
 		if agent.OutputBuffer != nil {
-			agent.OutputBuffer.Write("sandbox node preflight failed on " + e.Node + "; retrying on another node")
+			agent.OutputBuffer.Write("sandbox kick failed on node " + e.Node + " before the agent ran; retrying on another node")
 		}
 		m.auditSandbox(name, auditSandboxNodeRetry, fmt.Sprintf("node=%s reason=%s", e.Node, e.Detail))
 	}
 }
 
 // sandboxInfraFailureLocked handles a kick that failed for the infrastructure's
-// reason (node_unhealthy, waiting_for_node, job_never_started): the agent never
+// reason (node_unhealthy, waiting_for_node, job_never_started,
+// job_start_stalled): the agent never
 // ran, so it goes back to Idle with the reason, not to Failed, and nothing that
 // watches Failed agents (restart, escalation, a failure-fix loop) sees it. The
 // next cadence tries again. It reports whether it handled the failure.
@@ -149,6 +167,12 @@ func (m *Manager) sandboxInfraFailureLocked(agent *AgentProcess, name string, re
 		// filed issue instead of an ordinary "kick timed out" (#22253).
 		m.observeCondition(crux.ClassSandboxJobNeverStarted, neverStartedKey(name, res.Sandbox), err.Error(), "")
 	}
+	if reason == sandbox.FailReasonJobStartStalled {
+		// The pod kept pulling past the extended grace (#22507): reported
+		// under its own class so the fleet sees a pull problem, not a silent
+		// node.
+		m.observeCondition(crux.ClassSandboxJobStartStalled, neverStartedKey(name, res.Sandbox), err.Error(), "")
+	}
 	if agent.Paused || agent.State == StatePaused {
 		agent.State = StatePaused
 	} else if agent.State != StateStopped {
@@ -164,9 +188,11 @@ func (m *Manager) sandboxInfraFailureLocked(agent *AgentProcess, name string, re
 		action = auditSandboxWaitingForNodeFail
 	case sandbox.FailReasonJobNeverStarted:
 		action = auditSandboxJobNeverStarted
+	case sandbox.FailReasonJobStartStalled:
+		action = auditSandboxJobStartStalled
 	}
 	detail := fmt.Sprintf("node=%s reason=%s workspace=%s", res.Sandbox.Node, err.Error(), res.Workspace)
-	if reason == sandbox.FailReasonJobNeverStarted && res.Sandbox.FailDetail != "" {
+	if (reason == sandbox.FailReasonJobNeverStarted || reason == sandbox.FailReasonJobStartStalled) && res.Sandbox.FailDetail != "" {
 		detail += " detail=" + res.Sandbox.FailDetail
 	}
 	m.auditSandbox(name, action, detail)

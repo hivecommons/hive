@@ -422,6 +422,24 @@ func TestEvaluateGitHubAppStatusesPermissionStaysLocal(t *testing.T) {
 	}
 }
 
+// A refused plain-HTTP forward to a private destination is the proxy guard
+// working as built; reaching the host is an operator choice (NO_PROXY or
+// HIVE_PROXY_ALLOW_PRIVATE_FORWARD), so the class stays info-only on the
+// spoke and is never filed upstream (#17940, #22499).
+func TestEvaluateProxyPlainForwardRefusedStaysLocal(t *testing.T) {
+	now := time.Date(2026, 12, 8, 22, 0, 0, 0, time.UTC)
+	refusedEv := Evidence{Class: ClassProxyPlainForwardRefused, Component: "github-proxy", Severity: "low", Count: 8, Message: "proxy: plain HTTP forward refused", Attributable: true}
+	panicEv := Evidence{Class: ClassPanicRecovered, Component: "dashboard", Severity: "high", Count: 1, Message: "panic in handler: nil deref", Attributable: true}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v6.112.0", HiveSlug: "example", ProjectOrg: "acme", Evidence: []Evidence{refusedEv, panicEv}, Now: now}
+	res := Evaluate(obs, State{}, false)
+	if len(res.Reports) != 1 || res.Reports[0].Class != ClassPanicRecovered {
+		t.Fatalf("reports = %#v, want only %s", res.Reports, ClassPanicRecovered)
+	}
+	if _, ok := res.State.Open[RuntimeFingerprint(refusedEv.Class, refusedEv.Message)]; ok {
+		t.Fatal("info-only proxy_plain_forward_refused evidence opened a tracker entry")
+	}
+}
+
 func TestDefaultTrackerPackageHelpersAndEviction(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)
@@ -584,6 +602,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassEffectLedgerOpStuck, message: "effect ledger op stuck: issue_create has been Unknown for 31m; retries refused pending reconciliation"},
 		{class: ClassCruxRuntimeUnavailable, message: "crux runtime unavailable: crux server unreachable at /run/hive/crux.sock"},
 		{class: ClassSandboxJobNeverStarted, message: "the kick pod on node p1-worker-93 did not start its sandbox within 5m0s: phase=Pending;ready_to_start_containers=false;waiting=ContainerCreating"},
+		{class: ClassSandboxJobStartStalled, message: "the kick pod on node p1-worker-77 was still pulling its images and had not started its sandbox within 20m0s (4x the start grace): phase=Pending;waiting=ImagePullBackOff"},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {

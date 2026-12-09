@@ -82,9 +82,9 @@ type Result struct {
 	// tell (the Job runtime); empty otherwise.
 	Node string
 	// FailReason is set when the run failed before the agent ran:
-	// FailReasonNodeUnhealthy, FailReasonWaitingForNode or
-	// FailReasonJobNeverStarted (the infrastructure's reasons), or
-	// FailReasonSetupFailed (sandbox.setup). Empty for every other outcome.
+	// FailReasonNodeUnhealthy, FailReasonWaitingForNode,
+	// FailReasonJobNeverStarted or FailReasonJobStartStalled (the
+	// infrastructure's reasons), or FailReasonSetupFailed (sandbox.setup). Empty for every other outcome.
 	FailReason string
 	// FailDetail is a bounded, stable (no pod name, no elapsed time) detail
 	// for FailReason, so a caller can key a report on it. Empty otherwise.

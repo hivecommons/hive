@@ -60,6 +60,11 @@ const (
 	// It is keyed per (agent, node, pod-start detail) so a bad node or storage
 	// backend is reported rather than showing up as an ordinary kick timeout.
 	ClassSandboxJobNeverStarted = "sandbox_job_never_started"
+	// ClassSandboxJobStartStalled: a Job-runtime kick's pod was placed and kept
+	// pulling its images past the extended start grace (hivecommons/hive#22507):
+	// a cold node pulling large images or a registry auth/back-off cycle, not a
+	// silent node. Keyed like ClassSandboxJobNeverStarted.
+	ClassSandboxJobStartStalled = "sandbox_job_start_stalled"
 	// ClassRuntimeUnavailable is raised by the HOST, not the runtime: a
 	// sidecar host whose runtime API stopped answering (hivecommons/hive#14138
 	// stage 4). The runtime cannot report its own absence.

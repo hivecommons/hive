@@ -113,3 +113,34 @@ func TestWaitingForStartEventShowsThePhase(t *testing.T) {
 		t.Errorf("audit = %q, want the node", got)
 	}
 }
+
+// A kick whose pod kept pulling past the extended grace (#22507) is the
+// infrastructure's failure too, but it is audited and self-reported under its
+// own reason, so the fleet sees a pull problem rather than a silent node.
+func TestJobStartStalledIsReportedUnderItsOwnClass(t *testing.T) {
+	const detail = "phase=Pending;ready_to_start_containers=false;waiting=PodInitializing"
+	res := sandbox.Result{ExitCode: kubejob.ExitCodeUnknown, Node: "p1-worker-77", FailReason: sandbox.FailReasonJobStartStalled, FailDetail: detail}
+	err := &sandbox.FailError{Reason: sandbox.FailReasonJobStartStalled, Node: "p1-worker-77", Message: "the kick pod on node p1-worker-77 was still pulling its images and had not started its sandbox within 20m0s (4x the start grace): " + detail}
+	m, audits := infraManager(t, infraLauncher{res: res, err: err})
+	rec := recordConditions(t, m)
+
+	if err := m.SendKick("deps", "bump"); err != nil {
+		t.Fatalf("SendKick: %v", err)
+	}
+	p := waitLastRun(t, m)
+	if p.State != StateIdle {
+		t.Errorf("state = %s, want idle: the agent never ran", p.State)
+	}
+	if got := audits.find(auditSandboxJobStartStalled); !strings.Contains(got, "node=p1-worker-77") || !strings.Contains(got, "detail="+detail) {
+		t.Errorf("audit = %q, want the node and the pod-start detail", got)
+	}
+	if got := audits.find(auditSandboxJobNeverStarted); got != "" {
+		t.Errorf("a stalled pull audited as never-started: %q", got)
+	}
+	if obs := rec.observations(crux.ClassSandboxJobStartStalled); len(obs) != 1 || obs[0].Key != "deps|p1-worker-77|"+detail {
+		t.Errorf("stalled observations = %+v, want one keyed agent|node|detail", obs)
+	}
+	if obs := rec.observations(crux.ClassSandboxJobNeverStarted); len(obs) != 0 {
+		t.Errorf("never-started observations = %d, want 0 for a stalled pull", len(obs))
+	}
+}

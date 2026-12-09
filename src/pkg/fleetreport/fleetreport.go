@@ -473,12 +473,20 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 //     degrades around it (the prow/lgtm binding is skipped and the lgtm label
 //     plus a PR comment stand in; the PR gate is forced off), says so once at
 //     boot and once per run, and nothing in the code is left to fix (#22303).
+//   - proxy_plain_forward_refused: the plain-forward guard refused a request
+//     to a private (RFC 1918) destination, which is the security boundary
+//     working as built. The usual cause is a host the operator wired up on
+//     their own hive (an in-cluster MCP server, a private Prometheus). Making
+//     it reachable is an operator choice (a NO_PROXY entry for that host, or
+//     HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true), so the refusal stays an
+//     info-only signal on the spoke, still counted as a proxy violation
+//     (#17940, #22499).
 //
 // A tracker a pre-fix release opened retires through the ordinary recovery
 // path, because the skipped evidence no longer marks its fingerprint active.
 func localOnlyCondition(ev Evidence) bool {
 	switch ev.Class {
-	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission:
+	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission, ClassProxyPlainForwardRefused:
 		return true
 	}
 	return false

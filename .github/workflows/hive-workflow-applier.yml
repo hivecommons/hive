@@ -78,7 +78,8 @@ jobs:
       # where the hive found the diff, so its last fenced diff block must hash
       # to diff_sha256, and the issue must carry an approval command by the
       # named approver, a person with maintain or admin here, posted after the
-      # diff. A dashboard approval leaves no such comment and is refused.
+      # diff and after its last edit (hivecommons/hive#22519). A dashboard
+      # approval leaves no such comment and is refused.
       - name: Verify the approval
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,10 +96,15 @@ jobs:
             gh api "repos/${APPLY_ISSUE_REPO}/issues/${APPLY_ISSUE}" > "$v/source.json"
           fi
           gh api --paginate --slurp "repos/${APPLY_ISSUE_REPO}/issues/${APPLY_ISSUE}/comments?per_page=100" > "$v/comments.json"
-          python3 -I - "$v/source.json" "$v/comments.json" > "$v/approval.txt" <<'PY'
+          # lastEditedAt moves only when the body is edited, unlike updated_at
+          # (hivecommons/hive#22519).
+          gh api graphql -f query='query($id:ID!){node(id:$id){... on Comment{lastEditedAt}}}' \
+            -f id="$(jq -r .node_id "$v/source.json")" --jq '.data.node.lastEditedAt // ""' > "$v/edited.txt"
+          python3 -I - "$v/source.json" "$v/comments.json" "$v/edited.txt" > "$v/approval.txt" <<'PY'
           import hashlib, json, os, re, sys
           src = json.load(open(sys.argv[1]))
           comments = [c for page in json.load(open(sys.argv[2])) for c in page]
+          edited = open(sys.argv[3]).read().strip()
           if src.get("html_url") != os.environ["APPLY_COMMENT_URL"]:
               sys.exit("::error::comment_url is not a comment on the source issue")
           # Same normalisation and block choice as the hive sender
@@ -134,11 +140,14 @@ jobs:
                   continue
               if c["created_at"] < src["created_at"]:
                   continue
+              # An approval only covers the diff as it stood when it was posted.
+              if edited and edited >= c["created_at"]:
+                  continue
               first = next((l.strip() for l in (c.get("body") or "").splitlines() if l.strip()), "")
               if cmd.match(first):
                   print(c["html_url"])
                   sys.exit(0)
-          sys.exit("::error::no /hive approve by %s on the issue after the diff was posted" % os.environ["APPLY_APPROVER"])
+          sys.exit("::error::no /hive approve by %s on the issue after the diff was posted or last edited" % os.environ["APPLY_APPROVER"])
           PY
           perm=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${APPLY_APPROVER}/permission" --jq '.permission')
           case "$perm" in

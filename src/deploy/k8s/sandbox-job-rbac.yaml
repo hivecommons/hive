@@ -42,6 +42,12 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "pods/log"]
     verbs: ["get", "list"]
+  # The kick pod's events: the start grace reads image-pull progress
+  # (Pulling/Pulled, back-off) off them to tell a pod that is pulling from one
+  # that is silent (#22507). Optional: without it the grace stays at its base.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list"]
   # Names of the Job service account's imagePullSecrets (#18819). Optional:
   # without it hive warns and uses job.image_pull_secrets only.
   - apiGroups: [""]
