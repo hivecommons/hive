@@ -1,1 +1,0 @@
-- An issue with no workable remainder (a tracker whose every listed item is delivered by an open or merged PR) now rests at stage/040-covered-by-pr instead of flapping back to stage/010-actionable, and is never advertised as a good first issue.
