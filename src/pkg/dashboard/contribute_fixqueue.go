@@ -96,6 +96,12 @@ type WSFixPR struct {
 	RerouteFrom   string `json:"rerouted_from,omitempty"`
 	RerouteBy     string `json:"rerouted_by,omitempty"`
 	RerouteReason string `json:"reroute_reason,omitempty"`
+	// BaseRef is the branch the PR targets, and QueueGated says a merge
+	// queue gates it: the prompt then says not to sync the base
+	// (hivecommons/hive#22647). Both are empty when no queue-gate check is
+	// installed or the base could not be read.
+	BaseRef    string `json:"base_ref,omitempty"`
+	QueueGated bool   `json:"queue_gated,omitempty"`
 }
 
 // fixPRInstruction is the prompt shipped with a fix-pr task.
@@ -117,6 +123,9 @@ func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
 		}
 		for _, a := range pr.ReviewAsks {
 			fmt.Fprintf(&b, "  - review ask: %s\n", a)
+		}
+		if pr.QueueGated {
+			fmt.Fprintf(&b, "  - merge queue: %s\n", github.QueueGatedBaseSyncNote(pr.BaseRef))
 		}
 	}
 	if len(prs) > 0 && prs[0].RerouteFrom != "" {
@@ -588,6 +597,11 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 		}
 		if it.Summary != "" && it.Cause.Check == "" {
 			pr.ReviewAsks = []string{it.Summary}
+		}
+		if github.QueueGatedBaseCheckInstalled() {
+			// Read the base only when an answer could change the prompt.
+			pr.BaseRef = h.fixPRBaseRef(context.Background(), it.Repo, it.Number)
+			pr.QueueGated = github.QueueGatedBase(h.canonicalRepoKey(it.Repo), pr.BaseRef)
 		}
 		prs = append(prs, pr)
 		h.rememberFixOwner(user, it.Key())

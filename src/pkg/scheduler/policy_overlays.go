@@ -608,6 +608,12 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 			// the repair is yours, and what the owner found is input to it.
 			b.WriteString("    " + reroutedNoPushNote(from) + "\n")
 		}
+		if !pr.Conflict && github.QueueGatedBase(pr.Repo, pr.BaseRef) {
+			// A merge queue re-tests the PR against its base, so a
+			// base-sync head only re-runs CI (hivecommons/hive#22647). A
+			// conflicted row keeps its rebase-resolve line instead.
+			b.WriteString("    merge queue: " + github.QueueGatedBaseSyncNote(pr.BaseRef) + "\n")
+		}
 		if pr.Held {
 			b.WriteString("    " + heldRedPRNote + "\n")
 		}
