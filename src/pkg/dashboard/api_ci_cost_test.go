@@ -318,3 +318,75 @@ func TestHandleCICostJobSample(t *testing.T) {
 		t.Fatalf("second read made %d job listings, want %d (cached)", jobCalls, ciCostJobSampleRuns)
 	}
 }
+
+// TestCICostRunsPartialSampleNotCached: a job sample cut short by a
+// cancelled request is not cached for the TTL; the next read refills it from
+// the cached runs, and a complete refill is then cached.
+func TestCICostRunsPartialSampleNotCached(t *testing.T) {
+	prevRuns, prevJobs := ciCostListRuns, ciCostListJobs
+	resetCache := func() {
+		ciCostCacheMu.Lock()
+		ciCostCache = map[string]ciCostCacheEntry{}
+		ciCostCacheMu.Unlock()
+	}
+	t.Cleanup(func() {
+		ciCostListRuns, ciCostListJobs = prevRuns, prevJobs
+		resetCache()
+	})
+	resetCache()
+	runCalls := 0
+	ciCostListRuns = func(_ context.Context, _ *Server, _, _ string, since time.Time) ([]ciCostRun, bool, error) {
+		runCalls++
+		start := since.Add(time.Minute)
+		var runs []ciCostRun
+		for i := 0; i < 3; i++ {
+			runs = append(runs, ciCostRun{RunID: int64(i + 1), Status: "completed", CreatedAt: start, StartedAt: start, UpdatedAt: start})
+		}
+		return runs, false, nil
+	}
+	jobCalls := 0
+	ciCostListJobs = func(ctx context.Context, _ *Server, _, _ string, _ int64) ([]ciCostJob, error) {
+		jobCalls++
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return []ciCostJob{{Status: "completed"}}, nil
+	}
+	s := &Server{}
+	now := time.Now()
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	first, err := s.ciCostRuns(cancelled, "o/r", 24, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.jobsIncomplete || len(first.jobs) != 0 || jobCalls != 0 {
+		t.Fatalf("cancelled read: incomplete=%v jobs=%d calls=%d, want true/0/0", first.jobsIncomplete, len(first.jobs), jobCalls)
+	}
+	ciCostCacheMu.Lock()
+	stored := ciCostCache["o/r|24"]
+	ciCostCacheMu.Unlock()
+	if !stored.jobsIncomplete || stored.jobs != nil || len(stored.runs) != 3 {
+		t.Fatalf("cached entry = %+v, want runs kept and jobs nil+incomplete", stored)
+	}
+
+	second, err := s.ciCostRuns(context.Background(), "o/r", 24, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.jobsIncomplete || len(second.jobs) != 3 || jobCalls != 3 || runCalls != 1 {
+		t.Fatalf("refill: incomplete=%v jobs=%d jobCalls=%d runCalls=%d, want false/3/3/1", second.jobsIncomplete, len(second.jobs), jobCalls, runCalls)
+	}
+	if !second.fetchedAt.Equal(now) {
+		t.Fatalf("refill moved fetchedAt to %v, want the original %v", second.fetchedAt, now)
+	}
+
+	third, err := s.ciCostRuns(context.Background(), "o/r", 24, now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(third.jobs) != 3 || jobCalls != 3 || runCalls != 1 {
+		t.Fatalf("cached read made jobCalls=%d runCalls=%d, want 3/1", jobCalls, runCalls)
+	}
+}

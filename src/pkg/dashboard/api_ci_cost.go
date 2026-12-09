@@ -411,23 +411,28 @@ var ciCostListJobs = func(ctx context.Context, s *Server, owner, repo string, ru
 
 // ciCostSampleJobs reads the jobs of the sampled runs. A run whose jobs
 // cannot be read is left out of the sample rather than failing the report;
-// the read stops at the first context error.
-func (s *Server) ciCostSampleJobs(ctx context.Context, owner, repo string, ids []int64) map[int64][]ciCostJob {
-	sample := map[int64][]ciCostJob{}
+// the read stops at the first context error. complete is false when it
+// stopped early (timeout or cancelled request), so the caller does not cache
+// a sample biased toward the oldest runs.
+func (s *Server) ciCostSampleJobs(ctx context.Context, owner, repo string, ids []int64) (sample map[int64][]ciCostJob, complete bool) {
+	sample = map[int64][]ciCostJob{}
 	ctx, cancel := context.WithTimeout(ctx, ciCostJobReadTimeout)
 	defer cancel()
 	for _, id := range ids {
 		if ctx.Err() != nil {
-			break
+			return sample, false
 		}
 		jobs, err := ciCostListJobs(ctx, s, owner, repo, id)
 		if err != nil {
+			if ctx.Err() != nil {
+				return sample, false
+			}
 			slog.Debug("ci-cost: run jobs unavailable", "repo", owner+"/"+repo, "run", id, "error", err)
 			continue
 		}
 		sample[id] = jobs
 	}
-	return sample
+	return sample, true
 }
 
 // ciCostListRuns reads the runs created at or after since; a test seam.
@@ -467,6 +472,11 @@ type ciCostCacheEntry struct {
 	jobs      map[int64][]ciCostJob
 	truncated bool
 	fetchedAt time.Time
+	// since is the start of the window the runs were listed for.
+	since time.Time
+	// jobsIncomplete marks a job sample that stopped early; jobs is then
+	// nil in the cache and the next read refills it from the cached runs.
+	jobsIncomplete bool
 }
 
 var (
@@ -479,10 +489,19 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 	ciCostCacheMu.Lock()
 	cached, ok := ciCostCache[key]
 	ciCostCacheMu.Unlock()
-	if ok && now.Sub(cached.fetchedAt) < ciCostCacheTTL {
-		return cached, nil
-	}
 	owner, name, _ := strings.Cut(repo, "/")
+	if ok && now.Sub(cached.fetchedAt) < ciCostCacheTTL {
+		if !cached.jobsIncomplete {
+			return cached, nil
+		}
+		jobs, complete := s.ciCostSampleJobs(ctx, owner, name, ciCostJobSampleRunIDs(cached.runs, cached.since, ciCostJobSampleRuns))
+		served := cached
+		served.jobs, served.jobsIncomplete = jobs, !complete
+		if complete {
+			ciCostStore(key, served, now)
+		}
+		return served, nil
+	}
 	listCtx, cancel := context.WithTimeout(ctx, ciCostReadTimeout)
 	defer cancel()
 	since := now.Add(-time.Duration(hours) * time.Hour)
@@ -490,9 +509,23 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 	if err != nil {
 		return ciCostCacheEntry{}, err
 	}
-	jobs := s.ciCostSampleJobs(ctx, owner, name, ciCostJobSampleRunIDs(runs, since, ciCostJobSampleRuns))
-	entry := ciCostCacheEntry{runs: runs, jobs: jobs, truncated: truncated, fetchedAt: now}
+	jobs, complete := s.ciCostSampleJobs(ctx, owner, name, ciCostJobSampleRunIDs(runs, since, ciCostJobSampleRuns))
+	entry := ciCostCacheEntry{runs: runs, jobs: jobs, truncated: truncated, fetchedAt: now, since: since, jobsIncomplete: !complete}
+	stored := entry
+	if !complete {
+		// Keep the runs, drop the partial sample: this caller gets what was
+		// read, the next one refills the sample instead of a biased copy
+		// living for the whole TTL.
+		stored.jobs = nil
+	}
+	ciCostStore(key, stored, now)
+	return entry, nil
+}
+
+// ciCostStore writes one cache entry, evicting expired ones first.
+func ciCostStore(key string, entry ciCostCacheEntry, now time.Time) {
 	ciCostCacheMu.Lock()
+	defer ciCostCacheMu.Unlock()
 	for k, e := range ciCostCache {
 		if now.Sub(e.fetchedAt) >= ciCostCacheTTL {
 			delete(ciCostCache, k)
@@ -502,8 +535,6 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 		ciCostCache = map[string]ciCostCacheEntry{}
 	}
 	ciCostCache[key] = entry
-	ciCostCacheMu.Unlock()
-	return entry, nil
 }
 
 // handleCICost serves GET /api/ci-cost?repo=owner/name&hours=N.
