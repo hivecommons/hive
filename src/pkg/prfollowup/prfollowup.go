@@ -700,6 +700,22 @@ func tryOwnerGatedBaseSync(ctx context.Context, env *turn.SessionEnvelope, pr *g
 	if !pr.FromFork || !needsBaseSync(pr) || !baseSyncEnabled(opts, pr.Repo) || !pr.MaintainerCanModify || opts.BranchUpdater == nil {
 		return nil, false
 	}
+	// Queue-aware base sync (hivecommons/hive#22646): on a queue-gated base
+	// the merge queue re-tests on the current base, so the owner-gated sync
+	// would only restart the PR's CI; enforce leaves the branch behind and
+	// the ordinary follow-up events carry on. Like the push relay's guard
+	// (#22648) the writer consults the verdict only in enforce, the only
+	// mode that refuses a base sync.
+	if qs, ok := opts.BranchUpdater.(interface {
+		QueueAwareBaseSyncEnforced() bool
+		ShouldSkipBaseSync(context.Context, github.BaseSyncCandidate) github.BaseSyncDecision
+	}); ok && qs.QueueAwareBaseSyncEnforced() {
+		if d := qs.ShouldSkipBaseSync(ctx, github.BaseSyncCandidate{
+			Repo: pr.Repo, Base: pr.BaseRef, Number: pr.Number, MergeState: pr.MergeableState,
+		}); d.Skip {
+			return nil, false
+		}
+	}
 	if env.Variables[varBaseSyncSuccessPrefix+baseHeadKey(pr)] != "" || env.Variables[varBaseSyncConflictPrefix+pr.BaseSHA] != "" || env.Variables[varBaseSyncStalePrefix+baseHeadKey(pr)] != "" {
 		return nil, false
 	}

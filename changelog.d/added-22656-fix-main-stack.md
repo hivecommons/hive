@@ -1,0 +1,1 @@
+- A fix-main PR carried by an open stack PR stays the fix for a red main: the red-main stamp keeps it, and the fix-main task and the new-PR pause now target landing its stack (review it, repair its CI) instead of directing a second fix (#22656).

@@ -172,6 +172,16 @@ type IssueRequest struct {
 	// consolidation (#14360): when set, the watcher files a new issue instead
 	// of folding the request into an existing one, and records the reason.
 	NoConsolidateReason string `json:"no_consolidate_reason,omitempty"` // issue only
+	// BundleDirective is the decomposer's grouping instruction for the family
+	// the new issue joins (issue only, requires Parent): "separate" (or its
+	// author-facing synonym "parallel") stamps the separate marker on the
+	// root so deliberately parallel children stay one PR each, while
+	// "consolidate" - and the default, empty - stamps the consolidator's
+	// marker so the family bundles into one work package from the moment the
+	// children exist (hivecommons/hive#22364). The stamp never fails the
+	// child's create, and a root already carrying a directive is left alone
+	// unless the instruction is explicit.
+	BundleDirective string `json:"bundle_directive,omitempty"` // issue only, requires parent
 	// BlockedOnPR parks the issue on an open PR in the same repo
 	// (hivecommons/hive#13093). On a "comment" request the watcher prefixes
 	// the note with the blocked-on marker, strips @-mentions so the note
@@ -251,6 +261,15 @@ type IssueResponse struct {
 	// when a requested link did not succeed; the issue is still created OK.
 	ParentLinked    bool   `json:"parent_linked,omitempty"`
 	ParentLinkError string `json:"parent_link_error,omitempty"`
+	// RootBundleDirective reports the decompose-time bundle directive the
+	// watcher stamped on req.Parent's body when it filed this child
+	// (github.BundleDirectiveConsolidate or Separate), so the family bundles
+	// accordingly from the moment the children exist. Empty when the root
+	// already carried a ruling; RootBundleDirectiveError carries the
+	// (non-fatal) reason when no stamp could be made - the issue is still
+	// created OK.
+	RootBundleDirective      string `json:"root_bundle_directive,omitempty"`
+	RootBundleDirectiveError string `json:"root_bundle_directive_error,omitempty"`
 	// RepoFallbackFrom names the repo a cross-repo child asked to be filed
 	// in when the hive does not manage it (hivecommons/hive#18680): the
 	// child was filed in the parent's repo instead, which Number/URL name.
@@ -577,6 +596,16 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 	}
 	if shapeErr == "" && req.WithdrawDecision && (kind != "comment" || req.NeedsDecision) {
 		shapeErr = "withdraw_decision applies to a comment only and cannot be combined with needs_decision"
+	}
+	// The bundle directive is a decomposition instruction: it rules how the
+	// WHOLE family groups, so it rides a child request and is refused
+	// anywhere else, before authorization and before any GitHub call.
+	if shapeErr == "" && strings.TrimSpace(req.BundleDirective) != "" {
+		if kind != "issue" || req.Parent <= 0 {
+			shapeErr = "bundle_directive requires a decomposition child: an issue create with parent"
+		} else if _, dErr := NormalizeBundleDirective(req.BundleDirective); dErr != nil {
+			shapeErr = dErr.Error()
+		}
 	}
 	if shapeErr != "" {
 		c.writeIssueResult(path, IssueResponse{OK: false, Error: shapeErr, At: nowFn().UTC().Format(time.RFC3339)})
@@ -1384,6 +1413,26 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 							slog.String("repo", req.Repo), slog.Int("number", res.Number),
 							slog.Int("parent", req.Parent), slog.String("error", recErr.Error()))
 					}
+				}
+			}
+			// Decompose-time bundle stamp (hivecommons/hive#22364): the child
+			// just filed joins a family, so the family's grouping is ruled now,
+			// on the root, and the dispatch-time bundler has the consolidator's
+			// instruction from the moment the children exist. Best-effort like
+			// the sub-issue link above: never a failure of the create.
+			if req.Parent > 0 && !res.Consolidated {
+				stamped, stampErr := c.stampRootBundleDirective(ctx, req)
+				switch {
+				case stampErr != nil:
+					resp.RootBundleDirectiveError = stampErr.Error()
+					c.logger.Warn("issue-request watcher: could not stamp the bundle directive on the root",
+						slog.String("repo", req.Repo), slog.Int("parent", req.Parent),
+						slog.String("agent", req.Agent), slog.String("error", stampErr.Error()))
+				case stamped != "":
+					resp.RootBundleDirective = stamped
+					c.logger.Info("issue-request watcher: stamped the decompose-time bundle directive on the root",
+						slog.String("repo", req.Repo), slog.Int("parent", req.Parent),
+						slog.String("directive", stamped), slog.String("agent", req.Agent))
 				}
 			}
 			// Best-effort GitHub "blocked by" links (#9839), same contract as

@@ -2717,6 +2717,9 @@ func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult
 			OpenPRsMode:          string(cfg.RepoOpenPRsSetting(repoName)),
 			OpenPRsModeEffective: string(cfg.RepoOpenPRsMode(repoName)),
 		}
+		if cp, ok := github.CIPressureFor(repoName); ok {
+			r.CIPressure = &cp
+		}
 		// Deliberately iterating cfg.Project.Repos above, not ActiveRepos: a
 		// paused repo keeps its card and its counts. Dropping it here would
 		// reproduce the very thing pause exists to avoid — a repo that vanishes

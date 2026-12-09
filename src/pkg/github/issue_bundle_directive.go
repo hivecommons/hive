@@ -1,6 +1,7 @@
 package github
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -33,6 +34,36 @@ const (
 // bundleDirectiveMarkerRe matches the typed grouping markers. Exactly the
 // two canonical instructions parse; anything else is not a directive.
 var bundleDirectiveMarkerRe = regexp.MustCompile(`<!--\s*hive:bundle\s+(consolidate|separate)\s*-->`)
+
+// BundleDirectiveMarker returns the typed root-body marker for directive
+// (BundleDirectiveConsolidate or BundleDirectiveSeparate), or "" for any
+// other value. The decomposition path writes exactly this marker on the
+// root when it files the children, so a decomposed family carries the
+// consolidator's instruction from the moment the children exist.
+func BundleDirectiveMarker(directive string) string {
+	switch directive {
+	case BundleDirectiveConsolidate, BundleDirectiveSeparate:
+		return "<!-- hive:bundle " + directive + " -->"
+	default:
+		return ""
+	}
+}
+
+// NormalizeBundleDirective maps a decompose request's grouping instruction
+// onto the canonical directives: "consolidate" stays consolidate, while
+// "separate" and its author-facing synonym "parallel" (deliberately
+// parallel concerns get one PR each) both mean separate. Any other value is
+// an error the relay refuses before touching GitHub.
+func NormalizeBundleDirective(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case BundleDirectiveConsolidate:
+		return BundleDirectiveConsolidate, nil
+	case BundleDirectiveSeparate, "parallel":
+		return BundleDirectiveSeparate, nil
+	default:
+		return "", fmt.Errorf("bundle_directive must be consolidate or separate (parallel is accepted as separate), got %q", raw)
+	}
+}
 
 // ParseBundleDirective returns the maintainer's grouping instruction for a
 // decomposed root: BundleDirectiveConsolidate, BundleDirectiveSeparate, or

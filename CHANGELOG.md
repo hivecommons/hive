@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.126.0)
+
+### Added
+
+- Add `GET /api/ci-cost?repo=owner/name&hours=N`, reporting per repo the workflow run wall-minutes per merged PR, runs and minutes by head kind (change, base-sync merge, empty retrigger, rerun, merge_group, schedule), and the share of runs cancelled by a newer head, from a bounded and cached runs listing that needs no `integration_orchestration` scope (#22642).
+- With `auto_merge.queue_aware_base_sync: enforce`, the merge relay's `--update-branch` skips the base sync for a BEHIND-but-clean PR on a queue-gated base, and the push relay refuses a head whose only new commit is a clean two-parent merge of that base, saying why; merges that resolved conflicts and non-merge commits still push (#22648).
+- While a repo's main is red, the kick now carries one fix-main task per repo that prefers landing the open fixes-main PR (review it and kick its review) over opening a new one, and still skips per-PR fixes for base-red checks (#22656).
+
+### Changed
+
+- The repo card's red-main line names the commit the red result settled at, for example "main red since 09:00 on unit (settled at abc1234)", since that commit may be older than the branch tip.
+
+### Fixed
+
+- Flow balance now treats every lane as exactly one of produce, drain or check and may only recommend pausing a produce lane, so the scanner (which verifies and closes work) is classified as a drain lane and is never paused; a structural guard rejects any pause suggestion naming a drain or check lane, including replicas such as `scanner-2` and `scanner-3`, and a drain-bound queue now says drain is the bottleneck instead of pausing producers. The impossible your-turn percentage is gone too: the decision count uses matched units (your-turn items over all open items), is clamped to a real 0-100 share, and is rendered as `N of M open items need your decision`. The governor threshold is compared to the actionable queue and the alert states that same quantity (#22630).
+- dashboard: make the flow balance alert compare queue depth with the governor effective (repo-count-scaled) thresholds instead of the raw configured ones, so a 21-repo hive no longer announces surge at depth 10 when the real surge threshold is 210 (#22673)
+- The Governor gauge needle and Pressure label now plot the open issues plus PRs the governor laddered on instead of the Overview actionable-now total, so the needle agrees with the mode; the actionable-now number is shown separately when it differs (#22674).
+- The merge-request watcher now quarantines a pull request whose head has no CI evidence at all with a classified INFO line once its retries run out, instead of the generic "merge failed, giving up after max attempts" WARN that fleet self-reporting filed as an unclassified error (#22684).
+- Scanner instances whose kick mode can open PRs are dispatched to implement, so their kicks now bundle same-file children of one root into one work package like every implementing lane (the lane exemption is scoped to filing/decomposition kicks, where per-child rows are the correct view) (#22685).
+
 ## 2026-12-09 (v6.125.0)
 
 ### Added

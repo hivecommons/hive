@@ -1,1 +1,0 @@
-- dashboard: make the flow balance alert compare queue depth with the governor effective (repo-count-scaled) thresholds instead of the raw configured ones, so a 21-repo hive no longer announces surge at depth 10 when the real surge threshold is 210 (#22673)
