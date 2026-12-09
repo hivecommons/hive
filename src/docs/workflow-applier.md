@@ -19,20 +19,115 @@ The flow has two halves:
    applies the diff on a new branch with the repository's own Actions token, and
    opens a pull request. It never merges. A person reviews and merges that PR.
 
+## Two applier versions
+
+There are two variants of the applier workflow. They share the same dispatch
+contract (`hive.workflow-apply.v1`) and the same validation logic (payload
+checks, attested-approval verification, scope guard, `git apply --check`), but
+they differ in what happens after validation succeeds.
+
+| Aspect | Push-and-PR (original) | Validate-and-hand-off (Option C) |
+|---|---|---|
+| **Permissions** | `contents: write`, `pull-requests: write` | `contents: read`, `issues: write` |
+| **Post-validation action** | Commits, pushes a branch, opens a PR | Uploads `validated-diff` artifact, writes job summary, posts same-repo comment |
+| **Run summary heading** | (no standard heading) | `## Workflow diff validated, ready for maintainer push` |
+| **Maintainer next step** | Review and merge the opened PR | Download artifact, push the diff with Workflows-permission credentials |
+
+### How to tell which version a repository runs
+
+Open the repository's `.github/workflows/hive-workflow-applier.yml` and check
+the `permissions:` block:
+
+- `contents: write` and `pull-requests: write` → push-and-PR version
+- `contents: read` and `issues: write` → validate-and-hand-off version
+
+You can also tell from a successful run: the validate-and-hand-off version's
+job summary starts with the heading
+`## Workflow diff validated, ready for maintainer push`.
+
+### What the validate-and-hand-off version produces
+
+On a successful validation run, the validate-and-hand-off applier produces
+three things:
+
+1. **`validated-diff` artifact** — the normalized diff file (`change.diff`),
+   downloadable with `gh run download <run-id> -R <repo> -n validated-diff`.
+2. **Job summary** — a markdown record titled
+   `## Workflow diff validated, ready for maintainer push` that includes:
+   - approval metadata (approver, source issue, comment URL, diff sha256,
+     dispatched by, validated base and commit SHA)
+   - the list of paths touched
+   - the maintainer push steps (bash snippet)
+   - audit lines for the commit message
+3. **Same-repo comment** — if the source issue lives in the same repository,
+   a `ready-for-maintainer-push` comment is posted on that issue linking to the
+   run and noting the artifact and summary. For cross-repo sources the run
+   token cannot comment, so the summary and artifact are the hand-off record.
+
+### Maintainer push steps (from the workflow summary)
+
+When the validate-and-hand-off applier succeeds, the job summary includes this
+exact push procedure (copied from
+[`hivecommons/docs/.github/workflows/hive-workflow-applier.yml`](https://github.com/hivecommons/docs/blob/main/.github/workflows/hive-workflow-applier.yml)
+and
+[`hivecommons/quorum/.github/workflows/hive-workflow-applier.yml`](https://github.com/hivecommons/quorum/blob/main/.github/workflows/hive-workflow-applier.yml)):
+
+```bash
+gh run download <RUN_ID> -R <REPO> -n validated-diff -D /tmp/hive-validated
+git switch -c hive/workflow-apply/issue-<ISSUE_NUMBER>
+git apply /tmp/hive-validated/change.diff
+git add -A .github/workflows
+git commit -s  # keep the audit lines below in the message
+git push -u origin HEAD
+```
+
+Audit lines to include in the commit message:
+
+```
+Approved-by: <approver>
+Source-comment: <comment_url>
+Diff-sha256: <diff_sha256>
+Applier-run: <run_url>
+```
+
+The maintainer pushing must have credentials that include the **Workflows**
+permission (for example a PAT with `workflow` scope, or an SSH key on a machine
+with that permission). The ephemeral `GITHUB_TOKEN` in the applier run cannot
+push under `.github/workflows/`.
+
+### Repositories running each version
+
+| Repository | Applier version | Notes |
+|---|---|---|
+| `hivecommons/hive` (v5 branch) | Push-and-PR | Original copy; default branch of v5 line |
+| `hivecommons/hive` (v6 branch) | Validate-and-hand-off | Reshaped on v6 (default branch) |
+| `hivecommons/docs` | Validate-and-hand-off | Reshaped in [hivecommons/docs#820](https://github.com/hivecommons/docs/pull/820) |
+| `hivecommons/quorum` | Validate-and-hand-off | Reshaped in [hivecommons/quorum#177](https://github.com/hivecommons/quorum/pull/177) |
+| `hivecommons/quorum-companion` | Validate-and-hand-off | Uses the validate-and-hand-off copy on `main` |
+| `hivecommons/vexa` | Validate-and-hand-off | Uses the validate-and-hand-off copy on `main` at `.github/workflows/quorum-hive-workflow-applier.yml` |
+
+> **Note:** The issue [#22442](https://github.com/hivecommons/hive/issues/22442)
+> originally listed `quorum-companion` and `vexa` as still running the
+> push-and-PR copy. Direct inspection of their default branches shows they
+> have already been reshaped to the validate-and-hand-off version.
+
 ## Install the applier in a repository
 
 The hive dispatches only to a repository that has the applier at exactly
 `.github/workflows/hive-workflow-applier.yml` on its default branch. Copy the
 file from this repository's default branch
-([`hive-workflow-applier.yml`](https://github.com/hivecommons/hive/blob/v5/.github/workflows/hive-workflow-applier.yml)).
+([`hive-workflow-applier.yml`](https://github.com/hivecommons/hive/blob/v6/.github/workflows/hive-workflow-applier.yml)).
 Installing it is itself a workflow change, so a person has to commit it.
 
 The workflow asks for `contents: write` and `pull-requests: write` on its own
-`GITHUB_TOKEN`. If the repository restricts the default token, allow GitHub
-Actions to create pull requests in the repository's Actions settings. If the
-Actions token cannot push workflow files in your setup, the comment in the
+`GITHUB_TOKEN` (push-and-PR version) or `contents: read` and `issues: write`
+(validate-and-hand-off version). If the repository restricts the default token,
+allow GitHub Actions to create pull requests (push-and-PR) or to write issues
+(validate-and-hand-off) in the repository's Actions settings. If the Actions
+token cannot push workflow files in your setup, the comment in the
 `Commit, push and open PR` step names the alternative: a
-`HIVE_WORKFLOW_APPLIER_TOKEN` secret.
+`HIVE_WORKFLOW_APPLIER_TOKEN` secret (push-and-PR version only; the
+validate-and-hand-off version never pushes).
 
 The `Verify the approval` step only accepts source issues in the
 `hivecommons` organization (`issue_repo` must match `hivecommons/...`). Change
@@ -80,7 +175,7 @@ The two halves check the approver differently:
 | Check | Hive (dispatch) | Applier (before applying) |
 |---|---|---|
 | Repository role of the approver | `write`, `maintain` or `admin` on the issue's repository | `maintain` or `admin` on the target repository |
-| Where the approval must be | A `/hive approve` or `/hive decision` comment, or the dashboard | A comment by the approver, posted after the diff, whose first line is an approval command |
+| Where the approval must be | A `/hive approve` or `/hive decision` comment, or the dashboard | A comment by the approver, posted after the diff and after its last edit, whose first line is an approval command; editing the diff after approval needs a fresh `/hive approve` |
 | Diff identity | Computes `diff_sha256` | Recomputes the hash of the last `diff` block at `comment_url` and compares it with `diff_sha256` |
 
 So, in practice:
@@ -107,16 +202,20 @@ dispatches or refuses the same approval twice. The reply is one of:
 |---|---|---|
 | *Workflow diff refused, nothing dispatched.* | The hive's scope guard refused the diff; the reasons are listed. | Post a corrected diff in a new comment, then approve again. |
 | *Workflow diff not dispatched: … is not installed* | The target repository has no applier. | [Install it](#install-the-applier-in-a-repository), or apply the diff by hand. |
-| *Workflow diff dispatched to the applier* | GitHub accepted the `repository_dispatch`. | Watch the linked **Hive Workflow Applier** run in the target repository's Actions tab. On success it opens a PR on branch `hive/workflow-apply/issue-<N>-<run id>`. |
+| *Workflow diff dispatched to the applier* | GitHub accepted the `repository_dispatch`. | Watch the linked **Hive Workflow Applier** run in the target repository's Actions tab. **Push-and-PR version:** on success it opens a PR on branch `hive/workflow-apply/issue-<N>-<run id>`. **Validate-and-hand-off version:** on success the run is green, the `validated-diff` artifact is available, and the job summary carries the maintainer push steps. A same-repo comment may also appear. |
 | *Workflow diff dispatch to … failed* | GitHub refused the dispatch, or the outcome was unclear. The hive does not retry. | Check the target repository's Actions runs before applying the diff by hand, so it is not applied twice. |
 
 A *dispatched* reply does not mean the change applied: the applier can still
 refuse the run. Its failed run names the check that failed, for example
-`no /hive approve by <login> on the issue after the diff was posted` or
+`no /hive approve by <login> on the issue after the diff was posted or last edited` or
 `<login> has 'write' on <repo>; approval needs maintain or admin`.
 
-The applier's pull request is titled
+The push-and-PR version's pull request is titled
 `ci: apply approved workflow change from <owner/repo>#<N>`. Its commit carries
 `Approved-by`, `Source-comment`, `Diff-sha256` and `Applier-run` lines, and its
 body ends with `Refs <owner/repo>#<N>`, so merging it does not close the source
 issue. Close the issue yourself once the PR merges.
+
+For the validate-and-hand-off version, no PR is opened. The maintainer pushes
+the validated diff using the steps in the job summary. After pushing, close the
+source issue.
