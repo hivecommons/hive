@@ -68,6 +68,12 @@ const governorPRModelsHiveCostNote = () => '';
 const governorPRModelsAppliedSample = d => ({ min: (d && d.min_merged_prs) || 5, basis: 'merged_prs' });
 const governorPRModelsSampleControlsHtml = () => '';
 const governorPRModelsSampleNoteHtml = () => '';
+// These checks read the detailed table, behind Detailed analysis (#22628).
+let govPRModelsDetailed = true;
+const governorPRModelsSummaryCounts = () => '';
+const governorPRModelsSummaryCurrent = () => null;
+const governorPRModelsSummaryHtml = () => '';
+function loadGovernorPRModelsSummary() {}
 function isSectionCollapsed(id) { assert.equal(id, 'governor-pr-models-section'); return collapsed; }
 function toggleSection(id, opts) { toggles.push([id, opts]); collapsed = !!opts.collapsed; }
 function loadGovernorPRModels(force, w) { loads.push([force, w]); }

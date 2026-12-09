@@ -130,6 +130,7 @@ js/banners.js
 js/github-reachability.js
 js/governor-pr-models-effort.js
 js/governor-pr-models-sample.js
+js/governor-pr-models-summary.js
 js/governor-view.js
 js/repos.js
 js/overview.js

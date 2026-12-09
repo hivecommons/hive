@@ -488,6 +488,7 @@
       // Re-render now so the expanded tile shows the new pill as active and
       // "Loading" instead of the previous window's ranking until the fetch lands.
       renderGovernorFromLastStatus();
+      loadGovernorPRModelsSummary(true, govPRModelsWindow);
       return loadGovernorPRModels(true, govPRModelsWindow);
     }
     window.setGovernorPRModelsWindow = setGovernorPRModelsWindow;
@@ -1213,11 +1214,14 @@
       // before); under a column sort, the rank leader (rank 1), if any.
       const topRow = colSort.key ? (data?.buckets || []).find(b => b?.effectiveness?.rank === 1) : modelRows[0];
       const topModel = topRow && ((topRow.model || 'unknown') + (topRow.effort ? ` · ${topRow.effort}` : ''));
-      const collapsedSummary = topModel ? `#1 ${escapeHtml(topModel)} · ${modelCount} model${modelCount === 1 ? '' : 's'}` : `${modelCount} model${modelCount === 1 ? '' : 's'}`;
+      const verdictCounts = governorPRModelsSummaryCounts();
+      const collapsedSummary = !govPRModelsDetailed && verdictCounts ? escapeHtml(verdictCounts) : topModel ? `#1 ${escapeHtml(topModel)} · ${modelCount} model${modelCount === 1 ? '' : 's'}` : `${modelCount} model${modelCount === 1 ? '' : 's'}`;
       const minRuns = data?.min_runs || 0;
       const applied = governorPRModelsAppliedSample(data);
       const rankRule = data?.sample_basis === 'runs' ? `${applied.min} runs` : `${data?.min_sample || minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
-      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}${govPRModelsFailures === 'all' ? ' · charging all failures' : ' · model-attributable failures'}`;
+      const summaryData = governorPRModelsSummaryCurrent();
+      const summarySubtitle = summaryData ? `${summaryData.total || 0} agent-authored PR${(summaryData.total || 0) === 1 ? '' : 's'} · good, mixed or poor against this hive's baseline` : 'Loading verdicts…';
+      const subtitle = !govPRModelsDetailed ? summarySubtitle : `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}${govPRModelsFailures === 'all' ? ' · charging all failures' : ' · model-attributable failures'}`;
       // Emit the saved collapse state in the markup itself. renderGovernor
       // replays sparklines (a layout read) before applySectionCollapse runs on
       // this subsection, so a body emitted expanded and collapsed afterwards
@@ -1339,6 +1343,9 @@
       if (cov && Number(cov.runs_excluded_before_pr_history || 0) > 0 && cov.scored_runs_since) covParts.push(`scoring starts ${escapeHtml(String(cov.scored_runs_since).slice(0, 10))}: ${Number(cov.runs_excluded_before_pr_history || 0)} older run${Number(cov.runs_excluded_before_pr_history || 0) === 1 ? '' : 's'} excluded (closed-PR history does not reach back that far)`);
       const coverageNote = covParts.length ? `<div class="gov-pr-model-sub gov-pr-model-sub-spaced gov-pr-models-coverage">Partial history: ${covParts.join(' · ')}. Run columns come from the task-run log; — means no runs recorded, not a measured 0%.</div>` : '';
       const hiveCostNote = governorPRModelsHiveCostNote(data);
+      // Summary by default; the detailed table and its controls one click
+      // away, unchanged (#22628).
+      const detailToggle = `<button type="button" class="${govPRModelsDetailed ? 'active' : ''}" data-action="setGovernorPRModelsDetailed" data-arg0="${govPRModelsDetailed ? '' : '1'}" aria-pressed="${govPRModelsDetailed ? 'true' : 'false'}" title="${govPRModelsDetailed ? 'Back to the verdict summary' : 'Show the detailed table with every metric and control'}">Detailed analysis</button>`;
       const header = data && total > 0 ? `<div class="gov-pr-model-row gov-pr-model-head" aria-hidden="false">
           ${governorPRModelSortHeadHtml('model', '', '')}
           <div>Outcome</div>
@@ -1350,9 +1357,9 @@
           <span class="section-chevron${collapsedCls}" aria-hidden="true">▼</span>
           <span>PRS BY MODEL${dashboardSectionHelpMark('governor-pr-models-section')}<span class="gov-pr-models-subtitle">${escapeHtml(subtitle)}</span></span>
           <span class="gov-pr-models-summary">${collapsedSummary}</span>
-          <span class="gov-pr-models-toggle" data-stop="1">${buttons}${failureButtons}${sortButtons}</span>
+          <span class="gov-pr-models-toggle" data-stop="1">${buttons}${detailToggle}${govPRModelsDetailed ? failureButtons + sortButtons : ''}</span>
         </div>
-        <div class="section-body${collapsedCls}" id="governor-pr-models-section-body"><div class="gov-pr-models">
+        <div class="section-body${collapsedCls}" id="governor-pr-models-section-body">${!govPRModelsDetailed ? `<div class="gov-pr-models">${governorPRModelsSummaryHtml()}</div>` : `<div class="gov-pr-models">
           ${governorPRModelsSampleControlsHtml(data)}
           ${governorPRModelsSampleNoteHtml(data)}
           ${coverageNote}
@@ -1365,7 +1372,7 @@
           ${mostReworked}
           <div class="gov-pr-model-legend"><span class="merged">merged</span><span class="open">open</span><span class="closed">closed-unmerged</span></div>
           <div class="gov-pr-model-sub gov-pr-model-sub-spaced">Ranked rows are grouped into tiers by score-interval overlap; differences within a tier are not significant. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a></div>
-        </div></div>
+        </div>`}</div>
       </div>`;
     }
 
@@ -1455,6 +1462,7 @@
       const holdTooltip = holdItems.length > 0 ? escapeHtml(holdExplain + holdItems.map(h => `${h.type === 'pr' ? 'PR' : 'Issue'} ${h.repo}#${h.number}${h.review_class ? ' [' + h.review_class + ']' : ''}: ${h.title}`).join('\n')) : escapeHtml(holdExplain + 'Nothing is currently on hold.');
       const holdSpark = sparkline('govHold');
       loadGovernorPRModels(false, govPRModelsWindow);
+      loadGovernorPRModelsSummary(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
       loadGovernorEvalHeadToHead(false);
       if (governorBoostNeedsRefresh()) {

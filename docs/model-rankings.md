@@ -7,6 +7,54 @@ Two dashboard views rank the models that wrote pull requests for a hive:
 
 For the same pull requests and runs, both views compute every number below the same way. This page explains the raw score, the evidence-breadth columns, the difficulty buckets, the difficulty-adjusted score, tiers, and what none of them can tell you.
 
+## Verdicts: Good, Mixed, Poor, Not enough data
+
+Governor > PRs by model opens on a verdict summary (#22628) that answers one
+question: which models do good work on this hive, and which do not. The
+detailed table and all of its controls stay one click away under **Detailed
+analysis**, unchanged. The same summary is served by
+`GET /api/governor/pr-models?view=summary`, by
+`GET /api/contribute/effective-models?view=summary` (Operations > Most
+effective models) and by MCP `pr_models_read` with `view=summary`, all from
+one server-side builder, so the three show the same verdicts, reasons and
+numbers for a window.
+
+Each row is one model in one setup (solo, prewalk, advisor, prewalk +
+advisor, or legacy / unknown for records without configuration metadata),
+the same split as the detailed table's configurations. The verdict depends
+on the window only: the summary ignores `sort`, `failures`, `rank_by`,
+`half_life` and the sample overrides, and uses the hive's saved minimum
+sample and model-attributable failures.
+
+The rule:
+
+- **Baseline.** The hive's pooled effectiveness over every attributed row in
+  the window: first-pass merges / merged PRs x (1 - task failures /
+  model-attributable runs) x (1 - nothing-to-ship runs / those runs). It is
+  served as `baseline`. A row with no recorded runs (hive-agent PRs) is
+  compared with `baseline_first_pass`, the first-pass factor alone, because
+  its own score has no run factors.
+- **Confidence.** The row's interval puts every rate at its 95% Wilson
+  bound. The low end is the pessimistic score used for ranking (lower bound
+  of first pass, upper bounds of the failure and nothing-to-ship rates); the
+  high end swaps every bound. It is served as `score_interval`.
+- **Good:** the whole interval is above the baseline. **Poor:** the whole
+  interval is below it. **Mixed:** the interval includes the baseline (an
+  end exactly on the baseline is Mixed).
+- **Not enough data:** fewer merged PRs than
+  `dashboard.effective_models.min_merged_prs` (default 5), fewer runs than
+  `min_runs` when one is set, or no model recorded. Such a row is never Good
+  or Poor, and its reason says how many more it needs.
+
+Rows are grouped Good, Mixed, Poor, Not enough data, and within a group by
+the low end of the interval. Each row carries a one-line `reason` in plain
+words (merge rate, first-pass rate, a run problem when at least a quarter of
+runs failed or shipped nothing, and the typical time to merge) and at most
+five numbers: merged PRs, merge rate (merged over merged + closed unmerged),
+first-pass rate, median time to merge and cost per merged PR. `columns`
+lists only the numbers some row has data for in the window; the dashboard
+hides the rest instead of showing a dash on every row.
+
 ## Raw score
 
 A row is one canonical model (spellings such as `openai-codex/gpt-6.1-sol` and `gpt-6.1-sol` are folded together). Its raw `score` is:

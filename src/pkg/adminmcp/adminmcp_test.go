@@ -891,6 +891,8 @@ func TestModelEffectivenessReadPaths(t *testing.T) {
 		{ToolPRModelsRead, map[string]any{"window": ""}, "/api/governor/pr-models?window=7d"},
 		{ToolPRModelsRead, map[string]any{"window": "30d"}, "/api/governor/pr-models?window=30d"},
 		{ToolPRModelsRead, map[string]any{"window": " ALL "}, "/api/governor/pr-models?window=all"},
+		{ToolPRModelsRead, map[string]any{"window": "30d", "view": "summary"}, "/api/governor/pr-models?window=30d&view=summary"},
+		{ToolPRModelsRead, map[string]any{"view": " Detailed "}, "/api/governor/pr-models?window=7d"},
 		{ToolContributorModelStatsRead, nil, "/api/contribute/run-stats/models?days=7"},
 		{ToolContributorModelStatsRead, map[string]any{"days": float64(0)}, "/api/contribute/run-stats/models?days=0"},
 		{ToolContributorModelStatsRead, map[string]any{"days": float64(365)}, "/api/contribute/run-stats/models?days=365"},
@@ -929,6 +931,8 @@ func TestModelEffectivenessRefusesBadWindows(t *testing.T) {
 		{ToolPRModelsRead, map[string]any{"window": "14d"}, "window must be one of 7d, 30d, all"},
 		{ToolPRModelsRead, map[string]any{"window": "7d&x=1"}, "window must be one of"},
 		{ToolPRModelsRead, map[string]any{"window": float64(7)}, "window must be one of"},
+		{ToolPRModelsRead, map[string]any{"view": "table"}, "view must be one of detailed, summary"},
+		{ToolPRModelsRead, map[string]any{"view": true}, "view must be one of"},
 		{ToolContributorModelStatsRead, map[string]any{"days": float64(-1)}, "days must be a whole number from 0 to 365"},
 		{ToolContributorModelStatsRead, map[string]any{"days": float64(366)}, "days must be a whole number from 0 to 365"},
 		{ToolContributorModelStatsRead, map[string]any{"days": 1.5}, "days must be a whole number"},
@@ -1128,5 +1132,19 @@ func TestFeatureSettingsWritebackUnsolicited(t *testing.T) {
 	}
 	if p, err := (featureSettingsOp{}).Preview(context.Background(), map[string]any{"writebackBackfill": false}); err != nil || strings.Contains(p.WideningDisclosure, "writebackBackfill") {
 		t.Fatalf("turning backfill off is no widening: %q, %v", p.WideningDisclosure, err)
+	}
+}
+
+// The summary view pages its rows, not buckets (#22628).
+func TestModelEffectivenessResultPagesSummaryRows(t *testing.T) {
+	rows := []any{map[string]any{"model": "a"}, map[string]any{"model": "b"}, map[string]any{"model": "c"}}
+	body := map[string]any{"window": "7d", "view": "summary", "rows": rows}
+	got, err := ModelEffectivenessResult(ToolPRModelsRead, body, map[string]any{"limit": float64(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := got.(map[string]any)
+	if len(out["rows"].([]any)) != 2 || out["rows_total"] != 3 || out["next_offset"] != 2 {
+		t.Fatalf("summary page = %v", out)
 	}
 }

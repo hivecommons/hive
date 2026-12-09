@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -361,10 +362,32 @@ type governorPRModelAgentBucket struct {
 }
 
 func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) {
-	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
-	attribution := normalizeEffectiveModelsFailureAttribution(r.URL.Query().Get("failures"))
-	sample := s.effectiveModelsSample().withQuery(r.URL.Query())
-	opts := s.effectiveModelsOptions(r.URL.Query())
+	w.Header().Set("Content-Type", "application/json")
+	// The verdict summary (#22628): the window alone decides it, so the
+	// dashboard, Operations and MCP read the same verdicts.
+	if prModelsSummaryRequested(r.URL.Query()) {
+		_ = json.NewEncoder(w).Encode(s.prModelsVerdictSummary(r.URL.Query().Get("window")))
+		return
+	}
+	resp, attributed, runs := s.buildGovernorPRModels(r.URL.Query())
+	if model, ok := governorPRModelsQueryModel(r); ok {
+		withPRs := withGovernorPRModelPRs(resp, attributed, model, time.Now())
+		if withPRs.PRs != nil {
+			applyGovernorPRModelPRConfigurations(*withPRs.PRs, attributed, runs)
+		}
+		_ = json.NewEncoder(w).Encode(withPRs)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// buildGovernorPRModels computes the PRs-by-model response for query q, with
+// the attributed PRs and scored runs behind it.
+func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, []ghpkg.PullRequest, []TaskRunRecord) {
+	window := normalizeGovernorPRModelsWindow(q.Get("window"))
+	attribution := normalizeEffectiveModelsFailureAttribution(q.Get("failures"))
+	sample := s.effectiveModelsSample().withQuery(q)
+	opts := s.effectiveModelsOptions(q)
 	actionable := s.lastActionableForPRModels()
 	// Live attributed PRs plus the persisted history's closed ones, so the
 	// 30d/All windows keep PRs the bounded live scan no longer lists.
@@ -384,12 +407,12 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	// runs and never rank a row on runs older than its PR history.
 	runs = clampRunsToPRHistory(runs, &resp.Coverage, now)
 	effective, sample := rankEffectiveModels(resp, attributed, runs, effectiveModelsFilterAll, sample, attribution, opts)
-	order := normalizeEffectiveModelsSort(r.URL.Query().Get("sort"))
+	order := normalizeEffectiveModelsSort(q.Get("sort"))
 	applyEffectiveModelsEvidence(&effective, collectEffectiveModelEvidence(attributed, runs, window, effectiveModelsFilterAll, now), order)
 	resp.Sort, resp.ConcentrationThreshold = effective.Sort, effective.ConcentrationThreshold
 	applyGovernorPRModelEffectiveness(&resp, effective, sample.MinMergedPRs)
 	resp.effectiveModelsSampleReport = effective.effectiveModelsSampleReport
-	effortSource := normalizeEffortSourceFilter(r.URL.Query().Get("effort_source"))
+	effortSource := normalizeEffortSourceFilter(q.Get("effort_source"))
 	resp.EffortSource = effortSource
 	applyGovernorPRModelEffortEffectiveness(&resp, runs, sample, attribution, effortSource)
 	applyGovernorPRModelConfigurations(&resp, attributed, runs, sample, now, attribution)
@@ -404,16 +427,7 @@ func (s *Server) handleGovernorPRModels(w http.ResponseWriter, r *http.Request) 
 	}
 	launchCost, launchCostReady := s.launchCostSnapshotForPRModels()
 	applyGovernorPRModelHiveCost(&resp, attributed, launchCost, launchCostReady, now)
-	w.Header().Set("Content-Type", "application/json")
-	if model, ok := governorPRModelsQueryModel(r); ok {
-		withPRs := withGovernorPRModelPRs(resp, attributed, model, now)
-		if withPRs.PRs != nil {
-			applyGovernorPRModelPRConfigurations(*withPRs.PRs, attributed, runs)
-		}
-		_ = json.NewEncoder(w).Encode(withPRs)
-		return
-	}
-	_ = json.NewEncoder(w).Encode(resp)
+	return resp, attributed, runs
 }
 
 func (s *Server) lastActionableForPRModels() *ghpkg.ActionableResult {

@@ -550,6 +550,15 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .ops-sort-arrow{display:inline-block;min-width:1em;text-align:center;color:var(--cc-accent);font-size:var(--fs-xs)}
 .effective-model{color:var(--text);font-weight:600;overflow-wrap:anywhere}
 .effective-sub{color:var(--text-muted);font-size:var(--fs-xs);margin-top:var(--sp-1)}
+.effective-verdicts{padding:0 var(--sp-7)}
+.effective-verdicts-note{margin:var(--sp-3) 0 0}
+.effective-verdict-group{border-left:3px solid var(--border);padding-left:var(--sp-3);margin:var(--sp-3) 0}
+.effective-verdict-group.verdict-good{border-left-color:var(--cc-green)}
+.effective-verdict-group.verdict-mixed{border-left-color:var(--cc-amber,var(--text-muted))}
+.effective-verdict-group.verdict-poor{border-left-color:var(--cc-red,var(--text-muted))}
+.effective-verdict-head{color:var(--text-muted);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.06em;padding:var(--sp-1) 0}
+.effective-verdict-row{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-4);justify-content:space-between;padding:var(--sp-2) 0;border-top:1px solid var(--border)}
+.effective-verdict-nums{display:flex;gap:var(--sp-4);font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:var(--fs-xs)}
 .effective-muted{color:var(--text-muted)}
 .effective-tier-row td{text-align:left;color:var(--text-muted);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.05em;background:var(--surface-1)}
 .effective-badge{display:inline-block;margin-left:var(--sp-1);padding:0 var(--sp-3);border-radius:var(--r-pill);border:1px solid var(--line-strong);color:var(--text-muted);font-size:var(--fs-2xs);font-weight:500;vertical-align:middle}
@@ -2436,6 +2445,10 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
   <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-eff-group="model_effort_config" title="One row per model, reasoning effort and run configuration">Split</button>
 </div>
 <div class="ops-note effective-sample-note" id="effective-models-sample-note" role="status" hidden></div>
+<!-- Verdict summary (#22628): the same verdicts, reasons and numbers as
+     Governor > PRs by model and MCP pr_models_read, from one server builder
+     keyed on the window only. -->
+<div id="effective-models-verdicts" class="effective-verdicts"></div>
 <div id="effective-models-ranked"><div class="ops-empty">Loading effective models&hellip;</div></div>
 <p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, not solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <b>Token columns</b> (e / p / a under each value: executor, prewalk, advisor; the per-PR split also names the roles) come only from runs whose relay reported usage; a dash or unknown means no run reported usage, not a measured 0, and <b>cost per merged PR</b> is derived from the hub's list-price tables only when every role's model is priced. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
 </div>
@@ -3447,8 +3460,43 @@ function loadEffectiveModelsIfOpen(){
   if(effectiveModelsRequested||ccOpsSectionRead('effective-models-card'))return;
   loadEffectiveModels();
 }
+// Verdict summary (#22628): Good / Mixed / Poor / Not enough data per model
+// and setup, the window only, served by the same builder as Governor > PRs
+// by model, so the two pages and MCP pr_models_read always agree.
+var effectiveVerdictLabels=[['good','Good'],['mixed','Mixed'],['poor','Poor'],['not_enough_data','Not enough data']];
+var effectiveVerdictColumns={merged_prs:'merged PRs',merge_rate:'merge rate',first_pass_rate:'first pass',time_to_merge:'time to merge',cost_per_merged_pr:'cost / merged PR'};
+function effectiveVerdictValue(r,c){
+  var pct=function(v){return v==null?'—':Math.round(Number(v)*100)+'%%';};
+  if(c==='merged_prs')return String(Number(r.merged_prs||0));
+  if(c==='merge_rate')return pct(r.merge_rate);
+  if(c==='first_pass_rate')return pct(r.first_pass_rate);
+  if(c==='time_to_merge'){var m=r.median_time_to_merge_minutes;if(m==null)return '—';return m>=60?Math.round(m/60)+'h':Math.round(m)+'m';}
+  if(c==='cost_per_merged_pr')return r.cost_per_merged_pr_usd==null?'—':'$'+Number(r.cost_per_merged_pr_usd).toFixed(2);
+  return '—';
+}
+function renderEffectiveVerdicts(d){
+  var mount=document.getElementById('effective-models-verdicts');if(!mount)return;
+  var rows=(d&&d.rows)||[];
+  if(!rows.length){mount.innerHTML='';return;}
+  var cols=((d.columns&&d.columns.length)?d.columns:['merged_prs']).filter(function(c){return effectiveVerdictColumns[c];});
+  var html='';
+  effectiveVerdictLabels.forEach(function(v){
+    var group=rows.filter(function(r){return r.verdict===v[0];});
+    if(!group.length)return;
+    html+='<div class="effective-verdict-group verdict-'+v[0]+'"><div class="effective-verdict-head">'+esc(v[1])+' &middot; '+group.length+'</div>'+group.map(function(r){
+      return '<div class="effective-verdict-row"><div><b>'+esc(r.model||'unknown')+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span><div class="effective-sub">'+esc(r.reason||'')+'</div></div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
+    }).join('')+'</div>';
+  });
+  mount.innerHTML='<p class="ops-note effective-verdicts-note">Verdicts against this hive&rsquo;s baseline, the same as Governor &rsaquo; PRs by model: <b>Good</b> and <b>Poor</b> are clearly above or below it, <b>Mixed</b> is not clearly different, and a setup under '+Number(d.min_merged_prs||5)+' merged PRs is <b>Not enough data</b>. The table below keeps every column and control.</p>'+html;
+}
+var effectiveVerdictSeq=0;
+function loadEffectiveVerdicts(){
+  var seq=++effectiveVerdictSeq;
+  fetch('/api/contribute/effective-models?window='+encodeURIComponent(effectiveModelsWindow)+'&view=summary').then(function(r){return r.json();}).then(function(d){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts(d||{});}).catch(function(){if(seq===effectiveVerdictSeq)renderEffectiveVerdicts({});});
+}
 function loadEffectiveModels(){
   effectiveModelsRequested=true;
+  loadEffectiveVerdicts();
   var mount=document.getElementById('effective-models-ranked');if(!mount)return;
   mount.innerHTML='<div class="ops-empty">Loading effective models&hellip;</div>';
   document.querySelectorAll('[data-eff-sort]').forEach(function(b){b.classList.toggle('active',b.getAttribute('data-eff-sort')===effectiveModelsSort);});
