@@ -63,3 +63,13 @@ func TestEngine_ProbeDelegatesToThePackageProbe(t *testing.T) {
 		t.Fatalf("probe binary = %q", res.Binary)
 	}
 }
+
+func TestEngine_ResolvesSlugsThroughTheRunner(t *testing.T) {
+	e := NewEngine("openspec", (&scriptedExec{statuses: map[string]string{
+		"list": string(fixture(t, "list-changes.json")),
+	}}).exec)
+	got, err := e.ResolveArtifact(context.Background(), ".", KindSpec, "add-dark-mode")
+	if err != nil || got != "add-dark-mode" {
+		t.Fatalf("ResolveArtifact = %q, %v", got, err)
+	}
+}

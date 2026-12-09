@@ -1,11 +1,13 @@
 package speckit
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/planengine"
 )
@@ -210,4 +212,188 @@ func copyDir(dst, src string) error {
 		}
 	}
 	return nil
+}
+
+func TestFeatureDir_RejectsEmptyInputs(t *testing.T) {
+	dir := featureFixture(t, t.TempDir(), true)
+	if _, err := featureDir("  ", "x"); err == nil {
+		t.Fatal("expected an error for an empty work dir")
+	}
+	if _, err := featureDir(dir, " "); err == nil {
+		t.Fatal("expected an error for an empty artifact name")
+	}
+}
+
+func TestFeatureDir_FallsBackToTheScanWhenTheActiveFeatureDoesNotMatch(t *testing.T) {
+	// feature.json names a feature the lease did not ask for, so the scan
+	// of specs/ resolves the artifact.
+	dir := featureFixture(t, t.TempDir(), true)
+	if err := os.MkdirAll(filepath.Join(dir, specsDir, "002-other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := featureDir(dir, "002-other")
+	if err != nil || got != filepath.Join(specsDir, "002-other") {
+		t.Fatalf("featureDir = %q, %v", got, err)
+	}
+}
+
+func TestFeatureDir_PicksTheNewestMatch(t *testing.T) {
+	dir := featureFixture(t, t.TempDir(), false)
+	// A second matching directory, touched later, wins over the fixture.
+	newer := filepath.Join(dir, specsDir, "002-photo-albums")
+	if err := os.MkdirAll(newer, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(newer, specArtifact), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, specsDir, "001-photo-albums"), past, past); err != nil {
+		t.Fatal(err)
+	}
+	got, err := featureDir(dir, "photo-albums")
+	if err != nil || got != filepath.Join(specsDir, "002-photo-albums") {
+		t.Fatalf("featureDir = %q, %v, want the newest match", got, err)
+	}
+}
+
+func TestActiveFeatureDir_RejectsMalformedAndEscapingState(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, specifyDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	featureFile := filepath.Join(dir, specifyDir, featureJSON)
+	// Not JSON.
+	if err := os.WriteFile(featureFile, []byte("nope"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := activeFeatureDir(dir); ok {
+		t.Fatal("malformed feature.json should leave no active feature")
+	}
+	// Empty pointer.
+	if err := os.WriteFile(featureFile, []byte(`{"feature_directory":"  "}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := activeFeatureDir(dir); ok {
+		t.Fatal("an empty feature_directory should leave no active feature")
+	}
+	// A pointer that escapes the work dir is refused, not followed.
+	outside := t.TempDir()
+	if err := os.WriteFile(featureFile, []byte(`{"feature_directory":"`+outside+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := activeFeatureDir(dir); ok {
+		t.Fatal("a feature_directory outside the work dir must not resolve")
+	}
+	// A pointer at a missing directory is refused.
+	if err := os.WriteFile(featureFile, []byte(`{"feature_directory":"specs/never-created"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := activeFeatureDir(dir); ok {
+		t.Fatal("a missing feature directory should leave no active feature")
+	}
+}
+
+func TestActiveFeatureDir_AcceptsAnAbsolutePointerInsideTheWorkDir(t *testing.T) {
+	dir := featureFixture(t, t.TempDir(), false)
+	abs := filepath.Join(dir, specsDir, "001-photo-albums")
+	if err := os.MkdirAll(filepath.Join(dir, specifyDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]string{"feature_directory": abs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, specifyDir, featureJSON), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := activeFeatureDir(dir)
+	if !ok || got != filepath.Join(specsDir, "001-photo-albums") {
+		t.Fatalf("activeFeatureDir = %q, %v", got, ok)
+	}
+}
+
+func TestResolveArtifact_RejectsUnsupportedKindAndEmptySlug(t *testing.T) {
+	dir := featureFixture(t, t.TempDir(), true)
+	if _, err := ResolveArtifact(dir, "implement", "x"); err == nil {
+		t.Fatal("expected an error for an unsupported kind")
+	}
+	if _, err := ResolveArtifact(dir, KindSpec, " "); err == nil {
+		t.Fatal("expected an error for an empty slug")
+	}
+}
+
+func TestExportPlan_FailurePaths(t *testing.T) {
+	dir := featureFixture(t, t.TempDir(), true)
+	// An empty artifact name.
+	if _, err := ExportPlan(dir, " "); err == nil {
+		t.Fatal("expected an error for an empty artifact name")
+	}
+	// A feature that does not exist.
+	if _, err := ExportPlan(dir, "no-such"); err == nil {
+		t.Fatal("expected an error for a missing feature")
+	}
+	// tasks.md exists but carries no tracked tasks.
+	emptyTasks := filepath.Join(dir, specsDir, "001-photo-albums", tasksArtifact)
+	if err := os.WriteFile(emptyTasks, []byte("# Tasks\n\nProse only.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ExportPlan(dir, "001-photo-albums")
+	var ce *planengine.ContractError
+	if !errors.As(err, &ce) || !strings.Contains(ce.Reason, "cannot be parsed") {
+		t.Fatalf("err = %v, want an unparseable tasks.md ContractError", err)
+	}
+	// A directory entry that cannot be stat-ed is still resolved by name.
+	// (Removing write permission is not portable; the mtime fallback is
+	// exercised by the tie-break test above.)
+}
+
+func TestReadSpec_FailurePaths(t *testing.T) {
+	dir := featureFixture(t, t.TempDir(), true)
+	if _, err := ReadSpec(dir, " "); err == nil {
+		t.Fatal("expected an error for an empty artifact name")
+	}
+	if _, err := ReadSpec(dir, "no-such"); err == nil {
+		t.Fatal("expected an error for a missing feature")
+	}
+	// A missing spec.md is a contract error, not a silent empty body.
+	if err := os.Remove(filepath.Join(dir, specsDir, "001-photo-albums", specArtifact)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ReadSpec(dir, "001-photo-albums")
+	var ce *planengine.ContractError
+	if !errors.As(err, &ce) || !strings.Contains(ce.Reason, "cannot be read") {
+		t.Fatalf("err = %v, want a spec.md read ContractError", err)
+	}
+}
+
+func TestParseTasksMarkdown_AutoNumbersUntrackedIdsAndKeepsDependsNotes(t *testing.T) {
+	tasks, err := ParseTasksMarkdown([]byte("---\ndescription: d\n---\n# Tasks\n\n- [x] Do the first thing\n- [ ] [P] Do a parallel thing\n- [ ] Do the last thing (depends on T1, T2)\n"))
+	if err != nil {
+		t.Fatalf("ParseTasksMarkdown: %v", err)
+	}
+	if len(tasks) != 3 {
+		t.Fatalf("tasks = %d, want 3", len(tasks))
+	}
+	if tasks[0].Ref != "T1" || tasks[1].Ref != "T2" || tasks[2].Ref != "T3" {
+		t.Fatalf("auto-numbered refs = %v", tasks)
+	}
+	if strings.Join(tasks[2].DependsOn, ",") != "T1,T2" {
+		t.Fatalf("depends note = %v", tasks[2].DependsOn)
+	}
+	if strings.Contains(tasks[1].Title, parallelMarker) {
+		t.Fatalf("parallel marker survived in %q", tasks[1].Title)
+	}
+}
+
+func TestStripFrontmatter_Variants(t *testing.T) {
+	if got := stripFrontmatter([]byte("---\r\nx: 1\r\n---\r\nbody")); string(got) != "body" {
+		t.Fatalf("CRLF frontmatter = %q", got)
+	}
+	if got := stripFrontmatter([]byte("---\nnever closed")); string(got) != "---\nnever closed" {
+		t.Fatalf("unterminated frontmatter = %q", got)
+	}
+	if got := stripFrontmatter([]byte("plain")); string(got) != "plain" {
+		t.Fatalf("plain body = %q", got)
+	}
 }

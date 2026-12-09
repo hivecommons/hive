@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -323,5 +324,161 @@ func TestStatus_SkippedArtifactCountsAsSatisfied(t *testing.T) {
 	}
 	if st.Final() || st.CurrentStep != "tasks" {
 		t.Fatalf("plan status = %+v, want draft tasks", st)
+	}
+}
+
+func TestBinaryExec_RunsTheCommandInDirAndSurfacesStderr(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake binary is POSIX-only")
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "openspec-fake")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho '{\"changes\":[]}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exec := BinaryExec(script)
+	out, err := exec(context.Background(), dir, []string{verbList, flagJSON})
+	if err != nil {
+		t.Fatalf("exec: %v (stderr in error)", err)
+	}
+	if string(out) != "{\"changes\":[]}\n" {
+		t.Fatalf("stdout = %q", out)
+	}
+
+	failing := filepath.Join(dir, "openspec-fail")
+	if err := os.WriteFile(failing, []byte("#!/bin/sh\necho 'boom detail' >&2\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exec = BinaryExec(failing)
+	out, err = exec(context.Background(), dir, []string{verbStatus})
+	if err == nil || !strings.Contains(err.Error(), "exit status 7") || !strings.Contains(err.Error(), "boom detail") {
+		t.Fatalf("err = %v, want exit status and stderr in it", err)
+	}
+	if len(out) != 0 {
+		t.Fatalf("stdout = %q, want it empty", out)
+	}
+}
+
+func TestStatus_NonJSONSuccessIsContractError(t *testing.T) {
+	r, _ := runnerWith(map[string]string{"status": "not json at all"})
+	_, err := r.Status(context.Background(), ".", KindSpec, "x")
+	var ce *planengine.ContractError
+	if !errors.As(err, &ce) || ce.Reason != "status is not valid JSON" {
+		t.Fatalf("err = %v, want a status JSON ContractError", err)
+	}
+}
+
+func TestStatus_NonJSONFailureIsContractError(t *testing.T) {
+	r, _ := runnerWith(map[string]string{"status": "@fail@garbage on stdout"})
+	_, err := r.Status(context.Background(), ".", KindSpec, "x")
+	var ce *planengine.ContractError
+	if !errors.As(err, &ce) || ce.Reason != "non-zero exit without a JSON status envelope" {
+		t.Fatalf("err = %v, want an envelope ContractError", err)
+	}
+}
+
+func TestStatus_ZeroExitErrorEnvelopeIsClassified(t *testing.T) {
+	// `show` can print its failure envelope with a zero exit; every verb
+	// classifies the envelope the same way either way.
+	r, _ := runnerWith(map[string]string{
+		"status": string(fixture(t, "change-error-not-found.json")),
+	})
+	_, err := r.Status(context.Background(), ".", KindSpec, "nosuch")
+	var nf *planengine.NotFoundError
+	if !errors.As(err, &nf) {
+		t.Fatalf("err = %v, want NotFoundError", err)
+	}
+}
+
+func TestStatus_EmptyNameIsContractError(t *testing.T) {
+	r, _ := runnerWith(nil)
+	if _, err := r.Status(context.Background(), ".", KindSpec, "  "); err == nil {
+		t.Fatal("expected error for an empty artifact name")
+	}
+	var ce *planengine.ContractError
+	if _, err := r.Status(context.Background(), ".", KindSpec, " "); !errors.As(err, &ce) {
+		t.Fatalf("err = %v, want ContractError", err)
+	}
+}
+
+func TestRunnerWithoutExecFailsClosed(t *testing.T) {
+	r := &Runner{}
+	if _, err := r.Status(context.Background(), ".", KindSpec, "x"); err == nil || !strings.Contains(err.Error(), "no Exec") {
+		t.Fatalf("err = %v, want the no-Exec error", err)
+	}
+}
+
+func TestResolveArtifact_InvalidJSONListIsContractError(t *testing.T) {
+	r, _ := runnerWith(map[string]string{"list": "nope"})
+	_, err := r.ResolveArtifact(context.Background(), ".", KindSpec, "x")
+	var ce *planengine.ContractError
+	if !errors.As(err, &ce) || ce.Reason != "list is not valid JSON" {
+		t.Fatalf("err = %v, want a list JSON ContractError", err)
+	}
+}
+
+func TestResolveArtifact_EmptyNameIsContractError(t *testing.T) {
+	r, _ := runnerWith(nil)
+	if _, err := r.ResolveArtifact(context.Background(), ".", KindSpec, " "); err == nil {
+		t.Fatal("expected error for an empty slug")
+	}
+}
+
+func TestExportPlan_FailurePaths(t *testing.T) {
+	// The status read itself fails.
+	r, _ := runnerWith(map[string]string{
+		"status": "@fail@" + string(fixture(t, "change-error-not-found.json")),
+	})
+	if _, err := r.ExportPlan(context.Background(), ".", "nosuch"); err == nil {
+		t.Fatal("expected the status failure to propagate")
+	}
+	// The apply instructions carry an error envelope.
+	r, _ = runnerWith(map[string]string{
+		"status":       string(fixture(t, "change-planning-complete.json")),
+		"instructions": "@fail@" + string(fixture(t, "change-error-not-found.json")),
+	})
+	if _, err := r.ExportPlan(context.Background(), ".", "add-dark-mode"); err == nil {
+		t.Fatal("expected the apply failure to propagate")
+	}
+	// The apply instructions are not JSON.
+	r, _ = runnerWith(map[string]string{
+		"status":       string(fixture(t, "change-planning-complete.json")),
+		"instructions": "html, somehow",
+	})
+	_, err := r.ExportPlan(context.Background(), ".", "add-dark-mode")
+	var ce *planengine.ContractError
+	if !errors.As(err, &ce) || ce.Reason != "apply instructions are not valid JSON" {
+		t.Fatalf("err = %v, want an apply JSON ContractError", err)
+	}
+	// The apply instructions list no tasks.
+	r, _ = runnerWith(map[string]string{
+		"status":       string(fixture(t, "change-planning-complete.json")),
+		"instructions": `{"changeName":"add-dark-mode","tasks":[]}`,
+	})
+	_, err = r.ExportPlan(context.Background(), ".", "add-dark-mode")
+	if !errors.As(err, &ce) || ce.Reason != "apply instructions carry no tasks" {
+		t.Fatalf("err = %v, want a no-tasks ContractError", err)
+	}
+	// An empty artifact name.
+	r, _ = runnerWith(nil)
+	if _, err := r.ExportPlan(context.Background(), ".", " "); err == nil {
+		t.Fatal("expected error for an empty artifact name")
+	}
+}
+
+func TestReadSpec_NonJSONIsContractError(t *testing.T) {
+	r, _ := runnerWith(map[string]string{"show": "<html>"})
+	_, err := r.ReadSpec(context.Background(), ".", "x")
+	var ce *planengine.ContractError
+	if !errors.As(err, &ce) || ce.Reason != "show is not valid JSON" {
+		t.Fatalf("err = %v, want a show JSON ContractError", err)
+	}
+}
+
+func TestReadSpec_RendersEmptyDeltasToAnEmptyBody(t *testing.T) {
+	r, _ := runnerWith(map[string]string{"show": `{"id":"x","title":"","deltaCount":0,"deltas":[]}`})
+	body, err := r.ReadSpec(context.Background(), ".", "x")
+	if err != nil || body != "" {
+		t.Fatalf("ReadSpec = %q, %v, want an empty body", body, err)
 	}
 }
