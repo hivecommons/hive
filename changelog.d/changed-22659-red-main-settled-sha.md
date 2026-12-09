@@ -1,0 +1,1 @@
+- The repo card's red-main line names the commit the red result settled at, for example "main red since 09:00 on unit (settled at abc1234)", since that commit may be older than the branch tip.

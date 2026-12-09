@@ -44467,7 +44467,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // The your-turn summary says when the fix PR waits on you (#13646).
           const mr = (r.yourTurn || {}).main_red;
           const line = mr && mr.fix && mr.fix_your_turn
-            ? 'main red since ' + formatDashboardDateTime(mr.since) + ' on ' + mr.check + '; fix #' + mr.fix + ' is waiting on you'
+            ? 'main red since ' + formatDashboardDateTime(mr.since) + ' on ' + mr.check + (rm.settled_sha ? ' (settled at ' + String(rm.settled_sha).slice(0, 7) + ')' : '') + '; fix #' + mr.fix + ' is waiting on you'
             : r.redMainLine;
           return `<div class="repo-red-main" title="${esc(tip)}">🚨 ${esc(line)}${run}${fixLink}</div>`;
         })() : '';

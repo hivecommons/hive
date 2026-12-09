@@ -36858,6 +36858,125 @@
         }
       }
     },
+    "/api/ci-cost": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Get CI cost per repo",
+        "description": "Reports, for one repository managed by this hive (others return 403), workflow run wall-minutes per merged PR, runs and wall-minutes by head kind (change, base_sync, rerun, merge_group, schedule, other), and the share of runs cancelled by a newer head. Reads one bounded runs listing (at most 3 pages of 100), cached for 10 minutes; truncated is true when the cap is hit. No job reads, so no runner-minutes or queue wait.",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Exact owner/name repository."
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Look-back window in hours; default 24, capped at 168."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CICost DTO",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "repo": {
+                      "type": "string"
+                    },
+                    "hours": {
+                      "type": "integer"
+                    },
+                    "since": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "source": {
+                      "type": "string",
+                      "description": "Data behind the run counts."
+                    },
+                    "runs": {
+                      "type": "integer"
+                    },
+                    "completed_runs": {
+                      "type": "integer"
+                    },
+                    "wall_minutes": {
+                      "type": "number",
+                      "description": "Sum of each completed run's start-to-last-update time; run wall time, not billed runner time."
+                    },
+                    "merged_prs": {
+                      "type": "integer",
+                      "description": "Merges the hive observed for the repo in the window."
+                    },
+                    "wall_minutes_per_merged_pr": {
+                      "type": "number",
+                      "description": "Omitted when no merges were observed."
+                    },
+                    "by_head_kind": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "runs": {
+                            "type": "integer"
+                          },
+                          "wall_minutes": {
+                            "type": "number"
+                          }
+                        }
+                      },
+                      "description": "Runs and wall-minutes by head kind."
+                    },
+                    "cancelled": {
+                      "type": "integer"
+                    },
+                    "superseded": {
+                      "type": "integer",
+                      "description": "Cancelled runs with a later run of the same workflow on the same branch at a different head."
+                    },
+                    "cancelled_share": {
+                      "type": "number"
+                    },
+                    "superseded_share": {
+                      "type": "number"
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "description": "True when the window held more runs than the read cap."
+                    },
+                    "fetched_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the runs listing was read (it is cached)."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "repo is not owner/name, or hours is not a positive integer"
+          },
+          "502": {
+            "description": "Workflow runs could not be read from GitHub"
+          }
+        }
+      }
+    },
     "/api/diag/agents/{name}/log": {
       "get": {
         "tags": [

@@ -698,6 +698,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Per-repo path ignore list (#21574, api_repo_ignore_paths.go).
 	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("POST /api/repos/ignore-paths", s.handleRepoIgnorePaths)
+	// CI cost per repo (#22642, api_ci_cost.go). Registered last for the
+	// same reason.
+	s.mux.HandleFunc("GET /api/ci-cost", s.handleCICost)
 }
 
 var (
