@@ -1,0 +1,1 @@
+- A relay that declines a spawned fix-pr task (for example as out of its contributor scope) now frees that fix's slot at once instead of leaving it booked in flight until the PR changes stage. The fix is not pushed back to the same contributor, no attempt or failure is counted, and a stale or mismatched decline releases nothing.

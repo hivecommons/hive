@@ -158,6 +158,7 @@ const (
 	ReasonRelayFailed       = "relay-failed"
 	ReasonRelayNotFree      = "relay-not-free"
 	ReasonRelayNeverReplied = "relay-never-reported"
+	ReasonRelayDeclined     = "relay-declined"
 	ReasonOverflow          = "overflow-grace-elapsed"
 	// ReasonUnspecified marks a removal through the plain Remove, whose
 	// caller gave no cause.
@@ -442,6 +443,37 @@ func (s *Scheduler) Return(user, id string, backoff time.Duration) []Item {
 // in flight.
 func (s *Scheduler) Release(user, id string) []Item {
 	return s.unwind(user, id, 0, false, false, "release", ReasonRelayNeverReplied)
+}
+
+// Drop settles an in-flight dispatch the relay declined before starting it
+// (task_declined, hivecommons/hive#22629) and leaves its items out of the
+// queue: a decline such as out_of_contributor_scope says the work does not
+// belong on this contributor, so putting it back would hand it straight to the
+// same relay again. No attempt is counted and no focus window is started.
+// The PR's stage engine re-nudges it if it still needs a fix. It returns the
+// dropped items; nil when id is not in flight.
+func (s *Scheduler) Drop(user, id string) []Item {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.by[norm(user)]
+	if !ok {
+		return nil
+	}
+	for i, d := range c.inflight {
+		if d.id != id {
+			continue
+		}
+		c.inflight = append(c.inflight[:i], c.inflight[i+1:]...)
+		if d.mode == ModePreempt {
+			// The primary was never parked: no focus window.
+			c.preempted = false
+		}
+		out := d.public()
+		out.Reason = ReasonRelayDeclined
+		s.log("drop", user, out, len(c.queue))
+		return out.Items
+	}
+	return nil
 }
 
 func (s *Scheduler) unwind(user, id string, backoff time.Duration, countAttempt, backOff bool, event, reason string) []Item {

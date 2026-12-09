@@ -4837,12 +4837,20 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 		}
 		return
 	}
+	contributor.mu.Unlock()
+	// hivecommons/hive#22629: a relay may decline a spawned fix-pr task it was
+	// pushed (out_of_contributor_scope runs before fix handling). Such a task
+	// lives in fixTasks, never as currentTask, so the check above cannot match
+	// it; settle it here instead of leaving it booked in flight.
+	if h.declineFixTask(contributor, msg) {
+		return
+	}
 	h.logger.Warn("[contribute-ws] ignoring non-preflight task_declined",
 		"username", contributor.profile.GitHubUsername,
 		"task", msg.TaskID,
 		"client_gen", msg.TaskGen,
+		"reason", auditRelayText(msg.Reason),
 	)
-	contributor.mu.Unlock()
 }
 
 // handleRepoScope records a contributor repository scope (hivecommons/hive
