@@ -196,7 +196,7 @@ var appIdentityProbe = func(ctx context.Context, auth *ghpkg.AppAuth) (ghpkg.App
 // non-empty set is rendered as ONE alert enumerating all the gaps, so an
 // operator sees the whole diff at once instead of one banner per permission.
 func (s *Server) reconcileAppPermissionAlerts(missing []apphealth.PermissionRequirement, ctx apphealth.PermissionGapContext) {
-	if len(missing) == 0 {
+	if len(missing) == 0 && len(ctx.InstallationPending) == 0 {
 		s.ClearSystemAlertsExcept(appPermissionAlertPrefix, nil)
 		return
 	}
@@ -289,10 +289,12 @@ func (s *Server) runAppPermissionPreflight(ctx context.Context) {
 			"error", ierr)
 	}
 	missing := apphealth.MissingPermissions(granted, required)
-	if gapCtx.AppOwner != "" && len(missing) > 0 {
+	if gapCtx.AppOwner != "" {
 		// Permissions the App declares but this installation has not granted.
 		// Anything already in `missing` is absent at the App level, so it is
-		// not reported a second time as pending.
+		// not reported a second time as pending. This runs even when `missing`
+		// is empty: an App that declares everything but whose installation has
+		// not accepted a permission update is still a real gap.
 		atApp := make(map[string]struct{}, len(missing))
 		for _, m := range missing {
 			atApp[m.Permission] = struct{}{}

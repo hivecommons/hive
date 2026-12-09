@@ -301,3 +301,23 @@ func TestHiveVersionAtLeast(t *testing.T) {
 		}
 	}
 }
+
+// TestPermissionGapMessagePendingOnly pins the case where the App declares the
+// permission but the installation has not accepted the update: that is still a
+// gap and must raise copy, not an empty message.
+func TestPermissionGapMessagePendingOnly(t *testing.T) {
+	msg := PermissionGapMessage(nil, PermissionGapContext{
+		AppSlug:             "hive-app",
+		AppOwner:            "app-owner",
+		InstallationPending: []PermissionRequirement{{Permission: PermissionOrganizationHooks, Level: PermissionLevelWrite}},
+	})
+	if msg == "" {
+		t.Fatal("pending-only gap rendered an empty message")
+	}
+	if !strings.Contains(msg, "declares `organization_hooks: write`, but this installation has not accepted the permission update") {
+		t.Errorf("pending-only message is not explicit: %s", msg)
+	}
+	if strings.Contains(msg, "missing 0") {
+		t.Errorf("pending-only message claims zero missing permissions: %s", msg)
+	}
+}

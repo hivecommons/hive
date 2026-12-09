@@ -318,7 +318,7 @@ type PermissionGapContext struct {
 // It returns "" when missing is empty, so callers can clear the banner on that
 // signal alone.
 func PermissionGapMessage(missing []PermissionRequirement, ctx PermissionGapContext) string {
-	if len(missing) == 0 {
+	if len(missing) == 0 && len(ctx.InstallationPending) == 0 {
 		return ""
 	}
 	names := make([]string, 0, len(missing))
@@ -334,22 +334,30 @@ func PermissionGapMessage(missing []PermissionRequirement, ctx PermissionGapCont
 		app = "this hive's GitHub App `" + slug + "`"
 	}
 	var msg string
-	if src := strings.TrimSpace(ctx.SourceAppSlug); src != "" {
-		msg = fmt.Sprintf("%s is missing %d %s the source App `%s` declares: %s.",
-			app, len(names), plural(len(names), "permission", "permissions"), src, joinQuoted(names))
-	} else {
-		msg = fmt.Sprintf("%s is missing %d %s this hive needs: %s.",
-			app, len(names), plural(len(names), "permission", "permissions"), joinQuoted(names))
-	}
-	if len(features) > 0 {
-		msg += " They are needed for " + strings.Join(features, "; ") + "."
+	if len(names) > 0 {
+		if src := strings.TrimSpace(ctx.SourceAppSlug); src != "" {
+			msg = fmt.Sprintf("%s is missing %d %s the source App `%s` declares: %s.",
+				app, len(names), plural(len(names), "permission", "permissions"), src, joinQuoted(names))
+		} else {
+			msg = fmt.Sprintf("%s is missing %d %s this hive needs: %s.",
+				app, len(names), plural(len(names), "permission", "permissions"), joinQuoted(names))
+		}
+		if len(features) > 0 {
+			msg += " They are needed for " + strings.Join(features, "; ") + "."
+		}
 	}
 	if len(ctx.InstallationPending) > 0 {
 		pending := make([]string, 0, len(ctx.InstallationPending))
 		for _, m := range ctx.InstallationPending {
 			pending = append(pending, m.String())
 		}
-		msg += " The installation has not accepted: " + joinQuoted(pending) + "."
+		if msg == "" {
+			// The App declares everything, but this installation has not
+			// accepted the permission update — the only gap, so it leads.
+			msg = fmt.Sprintf("%s declares %s, but this installation has not accepted the permission update.", app, joinQuoted(pending))
+		} else {
+			msg += " The installation has not accepted: " + joinQuoted(pending) + "."
+		}
 	}
 	url := github.AppAuthDiagnosis{AppOwner: ctx.AppOwner, AppOwnerType: ctx.AppOwnerType, AppSlug: ctx.AppSlug, APIURL: ctx.APIURL}.AppPermissionsURL()
 	if url != "" {
