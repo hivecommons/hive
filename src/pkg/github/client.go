@@ -1233,6 +1233,13 @@ type Issue struct {
 	// Zero when there is no such decision, it could not be read, or a
 	// maintainer commented after it.
 	WaitForRunDecidedAt time.Time `json:"wait_for_run_decided_at,omitzero"`
+	// RemainderCovered is set by the issue-stage sweep when every item the
+	// issue tracks is delivered by an open or merged PR: the workable
+	// remainder is empty, the issue rests at 040, and the good-first-issue
+	// sweep must not advertise it (hivecommons/hive#22571). It is a fact
+	// the sweep learned, not an enumeration field: the next enumeration
+	// resets it and the sweep marks it again.
+	RemainderCovered bool `json:"remainder_covered,omitempty"`
 }
 
 // IssueDependency is the transport form of a source-aware work dependency.

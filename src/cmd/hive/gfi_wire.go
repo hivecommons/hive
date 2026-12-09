@@ -164,7 +164,8 @@ func gfiCandidates(org string, result *github.ActionableResult, allowed func(str
 		c := gfi.Candidate{
 			Repo: repo, Number: is.Number, Title: is.Title, Body: is.Body, URL: is.URL,
 			Labels: is.Labels, Assignees: is.Assignees, CreatedAt: is.CreatedAt,
-			AuthorTrusted: is.AuthorTrusted,
+			AuthorTrusted:    is.AuthorTrusted,
+			RemainderCovered: is.RemainderCovered,
 		}
 		if is.Children != nil {
 			c.Children = is.Children.Total

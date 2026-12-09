@@ -340,13 +340,17 @@ func noteOpenPRLabelCleared(store *stagelabels.Store, key string, f Facts, remov
 // noteCoveringPR keeps the issue record's memory of its covering PR in
 // step with the stage just observed: the named PR while the issue is at
 // 040-covered-by-pr, nothing at any other stage. A 040 whose PR the facts
-// did not name leaves whatever was remembered in place.
+// did not name leaves whatever was remembered in place - except a 040 that
+// rests on the issue's covered remainder, which names no single PR and so
+// forgets any earlier one (hivecommons/hive#22571).
 func noteCoveringPR(store *stagelabels.Store, key string, f Facts, stage stagelabels.Stage) {
 	if store == nil || f.Issue == nil || f.Ref.Kind != stagelabels.IssueItem {
 		return
 	}
 	switch {
 	case stage != stagelabels.CoveredByPR:
+		store.SetCoveringPR(key, "")
+	case f.Issue.RemainderCovered:
 		store.SetCoveringPR(key, "")
 	case f.Issue.CoveringPR != nil && f.Issue.CoveringPR.Number > 0:
 		store.SetCoveringPR(key, f.Issue.CoveringPR.Key())
