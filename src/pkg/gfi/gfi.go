@@ -622,7 +622,37 @@ type Sweeper struct {
 	mu       sync.Mutex
 	selected map[string]selection
 	released map[string]time.Time
+	// noAccess remembers repos where the App's token was refused with
+	// "Resource not accessible by integration" (App not installed or not
+	// permitted there), so later sweeps skip them instead of retrying and
+	// re-logging the same unclassified error (hivecommons/hive#22598).
+	noAccess map[string]bool
 	stats    Stats
+}
+
+// integrationForbidden reports GitHub's 403 for an App token that lacks
+// access to the repository.
+func integrationForbidden(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "403") && strings.Contains(m, "resource not accessible by integration")
+}
+
+func (s *Sweeper) repoNoAccess(repo string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.noAccess[strings.ToLower(repo)]
+}
+
+func (s *Sweeper) markNoAccess(repo string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.noAccess == nil {
+		s.noAccess = map[string]bool{}
+	}
+	s.noAccess[strings.ToLower(repo)] = true
 }
 
 type selection struct {
@@ -801,6 +831,10 @@ func (s *Sweeper) Sweep(ctx context.Context, forge Forge, candidates []Candidate
 				res.Skipped["archived-repo"]++
 				continue
 			}
+			if s.repoNoAccess(repo) {
+				res.Skipped["no-integration-access"]++
+				continue
+			}
 			if picked >= p.MaxPerSweep {
 				res.Skipped["sweep-cap"]++
 				logger.Debug("gfi skip", "issue", sc.c.Key(), "reason", "sweep-cap")
@@ -844,6 +878,12 @@ func (s *Sweeper) Sweep(ctx context.Context, forge Forge, candidates []Candidate
 					res.Skipped["previously-released"]++
 					logger.Debug("gfi skip", "issue", sc.c.Key(), "reason", "previously-released")
 					s.rememberRelease(sc.c.Key(), now)
+					continue
+				}
+				if integrationForbidden(err) {
+					logger.Info("gfi: app has no write access to repository; skipping until restart", "repo", repo, "error", err)
+					s.markNoAccess(repo)
+					res.Skipped["no-integration-access"]++
 					continue
 				}
 				logger.Warn("gfi: labelling failed", "issue", sc.c.Key(), "error", err)

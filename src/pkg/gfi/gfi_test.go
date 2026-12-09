@@ -722,3 +722,34 @@ func TestSweepRefreshesMaintainerReasons(t *testing.T) {
 		t.Fatalf("stale maintainer endorsement in comment: %s", body)
 	}
 }
+
+type noAccessForge struct {
+	*fakeForge
+	attempts int
+}
+
+func (f *noAccessForge) UpsertIssueMarkerComment(ctx context.Context, repo string, n int, marker, body string, create bool) (MarkerComment, error) {
+	if repo == "acme/external" && create {
+		f.attempts++
+		return MarkerComment{}, errors.New("welcome comment: POST https://api.github.com/repos/acme/external/issues/1/comments: 403 Resource not accessible by integration []")
+	}
+	return f.fakeForge.UpsertIssueMarkerComment(ctx, repo, n, marker, body, create)
+}
+
+func TestSweepSkipsRepoWithoutIntegrationAccess(t *testing.T) {
+	forge := &noAccessForge{fakeForge: newFakeForge()}
+	s := NewSweeper()
+	a := good()
+	a.Repo = "acme/external"
+	b := a
+	b.Number++
+	candidates := []Candidate{a, b}
+	first := s.Sweep(context.Background(), forge, candidates, quietOpts())
+	second := s.Sweep(context.Background(), forge, candidates, quietOpts())
+	if forge.attempts != 1 || first.Errors != 0 || second.Errors != 0 {
+		t.Fatalf("attempts=%d first=%+v second=%+v", forge.attempts, first, second)
+	}
+	if first.Skipped["no-integration-access"] != 2 || second.Skipped["no-integration-access"] != 2 {
+		t.Fatalf("skips: first=%+v second=%+v", first, second)
+	}
+}

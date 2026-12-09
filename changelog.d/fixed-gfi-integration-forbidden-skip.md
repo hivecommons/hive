@@ -1,0 +1,1 @@
+- GFI sweep now treats a 403 "Resource not accessible by integration" on a repo as a classified skip remembered until restart, instead of logging "gfi: labelling failed" on every sweep.
