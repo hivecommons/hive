@@ -438,6 +438,11 @@ func adoptOperatorCadenceOverrides(cfg *Config, overlay *Config) {
 				mode.Cadences = make(map[string]Cadence)
 			}
 			mode.Cadences[agentName] = cadence
+			// The seed's compile pass may already have expanded the policies
+			// shorthand over this agent. Forget that, or the recompile below
+			// would see an operator value equal to the compiled one and put
+			// the replaced pack value back.
+			mode.ReleaseCompiledCadence(agentName)
 			cfg.Governor.Modes[modeName] = mode
 			cfg.Governor.ClaimCadenceOwnership(modeName, agentName)
 		}

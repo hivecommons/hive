@@ -307,6 +307,45 @@ func TestReleaseCompiledCadence_OperatorEditEqualToCompiled(t *testing.T) {
 	}
 }
 
+// An overlay reload compiles the seed, adopts the operator-owned cadences
+// from the dashboard overlay, then compiles again. An operator cadence equal
+// to the compiled value must survive the second pass rather than revert to
+// the pack value the first pass replaced.
+func TestAdoptOperatorCadenceOverrides_EqualToCompiledSurvivesRecompile(t *testing.T) {
+	level := 6
+	cfg := &Config{
+		ACMMLevel: &level,
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
+			"scanner": {Role: "scanner"},
+		}},
+		Governor: GovernorConfig{Modes: map[string]ModeConfig{
+			"surge": {
+				Cadences: map[string]Cadence{"scanner": "1h"},
+				Policies: map[string]string{"produces": "pause"},
+			},
+		}},
+	}
+	cfg.CompileModePolicies()
+	overlay := &Config{Governor: GovernorConfig{Modes: map[string]ModeConfig{
+		"surge": {Cadences: map[string]Cadence{"scanner": "pause"}},
+	}}}
+	overlay.Governor.ClaimCadenceOwnership("surge", "scanner")
+
+	adoptOperatorCadenceOverrides(cfg, overlay)
+	cfg.CompileModePolicies()
+
+	mode := cfg.Governor.Modes["surge"]
+	if got := mode.Cadences["scanner"]; got != "pause" {
+		t.Fatalf("scanner cadence after reload = %q, want the operator's pause", got)
+	}
+	if mode.CompiledFromPolicy("scanner") {
+		t.Fatal("operator-owned cadence reported as compiled")
+	}
+	if got, ok := mode.persistedCadence("scanner"); !ok || got != "pause" {
+		t.Fatalf("persisted scanner cadence = %q (ok=%v), want pause", got, ok)
+	}
+}
+
 func TestCompileModePolicies_PerAgentOverride(t *testing.T) {
 	cfg := &Config{
 		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
