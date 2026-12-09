@@ -109,7 +109,11 @@ jobs:
       - name: omp keyless launch chrome (pinned image)
         if: matrix.lane == 'pinned'
         run: |
+          # The image runs as the non-root USER dev (uid 1000), which rootless
+          # podman maps to a subuid that cannot write into this runner-owned
+          # bind mount; open it up so the pane capture can be written.
           mkdir -p omp-chrome
+          chmod 0777 omp-chrome
           podman run --rm --entrypoint /bin/bash \
             -v "$GITHUB_WORKSPACE/omp-chrome:/out:Z" \
             ghcr.io/hivecommons/hive-contributor:latest \
