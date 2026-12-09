@@ -52,6 +52,8 @@ let govPRModelsLoading = false;
 let govPRModelsData = null;
 let govPRModelsRankOrder = 'raw';
 const governorPRModelsSampleQuery = () => '';
+// The verdict summary (#22628) loads beside the detailed table; not under test here.
+const loadGovernorPRModelsSummary = () => {};
 const fetchURLs = [];
 const renders = [];
 const window = { _lastStatus: { cadenceMatrix: ['cadence-row'], hiveId: 'hive-without-governor-field' } };

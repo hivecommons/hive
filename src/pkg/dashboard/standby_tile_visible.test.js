@@ -27,6 +27,7 @@ const stubs = {
   escapeHtml: id,
   esc: id,
   loadGovernorPRModels: () => {},
+  loadGovernorPRModelsSummary: () => {},
   govPRModelsWindow: '7d',
   loadReviewerAccuracy: () => {},
   governorBoostNeedsRefresh: () => false,

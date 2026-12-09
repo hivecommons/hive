@@ -347,7 +347,7 @@ capped at 256 KiB.
 | `autonomy_readiness`           | Autonomy readiness                                                                                                                               |
 | `spend_read`                   | Spend and budget; with `hours` or `since`/`until`, tokens and $ per agent over that window (see [Spend by agent](#spend-by-agent-over-a-window)) |
 | `launch_cost_read`             | Cost per issue and PR, as on the Cost card (see [Cost by work item](#cost-by-work-item)); optional `ref`, `offset`                               |
-| `pr_models_read`               | PRs by model, as on the Governor card: outcomes, rework and effectiveness rank per model (see note 8); optional `window`                         |
+| `pr_models_read`               | PRs by model, as on the Governor card: outcomes, rework and effectiveness rank per model, or the verdict summary (see note 8); optional `window`, `view`                         |
 | `contributor_model_stats_read` | Contributor run stats by model: runs, verified-PR share, failure rate; optional `days` (0-365, default 7)                                        |
 | `effective_models_read`        | Operations → Most effective models: hive-agent or contributor PRs, coverage (see note 8); optional `window`, `filter`                            |
 | `github_api_usage`             | GitHub API budget and who is spending it (see note 7); optional `limit`                                                                          |
@@ -476,8 +476,15 @@ capped at 256 KiB.
 
      `pr_models_read` always reads `all`, which joins contributor run stats to
      every PR of a model.
+   - `view` (`pr_models_read` only) is `detailed` (default, the full card
+     payload) or `summary`: the verdict summary the Governor card shows by
+     default, one row per model and setup with a Good / Mixed / Poor / Not
+     enough data verdict, a one-line reason and at most five numbers. It
+     depends on the window only and is the same answer as the dashboard card
+     and Operations > Most effective models (`docs/model-rankings.md`,
+     "Verdicts"). `limit` and `offset` then page `rows`.
 
-   Any other `window`, `days` or `filter` value is refused with its reason;
+   Any other `window`, `days`, `filter` or `view` value is refused with its reason;
    the endpoints themselves would quietly use their default.
 
    Paging:

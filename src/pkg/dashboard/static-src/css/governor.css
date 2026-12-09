@@ -93,6 +93,23 @@
     .gov-pr-model-effort { margin-left:var(--sp-2); padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-pill); color:var(--muted); font-size:var(--fs-2xs); font-weight:500; }
     .gov-pr-model-row.unattributed .gov-pr-model-name { color:var(--muted); font-weight:500; }
     .gov-pr-model-tier { padding:var(--sp-3) 0 var(--sp-1); color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; border-top:1px solid var(--border); }
+    /* PRs by model verdict summary (#22628). */
+    .gov-pr-verdict-group { border-left:3px solid var(--border); padding-left:var(--sp-2); margin-top:var(--sp-3); }
+    .gov-pr-verdict-group.verdict-good { border-left-color:var(--green); }
+    .gov-pr-verdict-group.verdict-mixed { border-left-color:var(--amber); }
+    .gov-pr-verdict-group.verdict-poor { border-left-color:var(--red); }
+    .gov-pr-verdict-head { padding:var(--sp-1) 0; color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; }
+    .gov-pr-verdict-row { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:var(--sp-3); align-items:center; width:100%; padding:var(--sp-2) 0; background:none; border:0; border-top:1px solid var(--border); color:inherit; font:inherit; text-align:left; cursor:pointer; }
+    .gov-pr-verdict-row:hover, .gov-pr-verdict-row:focus-visible { background:var(--bg); }
+    .gov-pr-verdict-colhead { cursor:default; color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; border-top:0; }
+    .gov-pr-verdict-nums { display:grid; grid-auto-flow:column; grid-auto-columns:6.5rem; text-align:right; font-variant-numeric:tabular-nums; }
+    .gov-pr-verdict-reason { white-space:normal; }
+    @media (max-width: 620px) {
+      .gov-pr-verdict-row { grid-template-columns:1fr; }
+      .gov-pr-verdict-colhead { display:none; }
+      .gov-pr-verdict-nums { grid-auto-flow:row; grid-auto-columns:auto; grid-template-columns:repeat(2, minmax(0, 1fr)); text-align:left; }
+      .gov-pr-verdict-nums > div::before { content:attr(data-label) " "; color:var(--muted); }
+    }
     .gov-pr-model-evidence { margin-top:2px; }
     .gov-pr-model-rank.unattributed { background:transparent; color:var(--muted); border:1px solid var(--border); text-transform:uppercase; letter-spacing:0.06em; font-size:var(--fs-2xs); font-weight:600; }
     .gov-pr-model-backend { display:inline-block; margin:2px 4px 0 0; padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-pill); color:var(--muted); font-size:var(--fs-2xs); }

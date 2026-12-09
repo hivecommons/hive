@@ -1,0 +1,389 @@
+package dashboard
+
+import (
+	"fmt"
+	"math"
+	"net/url"
+	"sort"
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/modelfamily"
+)
+
+// PRs by model verdict summary (hivecommons/hive#22628).
+//
+// The summary answers one operator question: which models are doing good
+// work on this hive and which are not. Each (model, run configuration) pair
+// is one row with a verdict, a one-line reason and at most five numbers.
+// It is computed once on the server and served by
+// GET /api/governor/pr-models?view=summary, by
+// GET /api/contribute/effective-models?view=summary (Operations → Most
+// effective models) and through MCP pr_models_read with view=summary, so the
+// three surfaces always show the same verdicts, reasons and numbers.
+//
+// The summary depends on the window only: it ignores every ranking knob of
+// the detailed view (sort, failures, rank_by, half_life, min_sample, ...)
+// and uses the hive's saved minimum sample and model-attributable failures.
+//
+// The verdict rule (documented in docs/model-rankings.md):
+//
+//   - Baseline: the hive's pooled effectiveness over every attributed row in
+//     the window: first-pass merges / merged PRs x (1 - task failures /
+//     model-attributable runs) x (1 - nothing-to-ship runs / those runs).
+//     A row with no recorded runs is compared with the first-pass factor of
+//     the baseline only, as its own score has no run factors.
+//   - Interval: the row's effectiveness interval, every rate at its 95%
+//     Wilson bound: the low end is the existing pessimistic score (lower bound
+//     of first pass, upper bounds of the failure and nothing-to-ship rates),
+//     the high end swaps every bound.
+//   - Good: the whole interval is above the baseline. Poor: the whole
+//     interval is below it. Mixed: the interval contains it.
+//   - Not enough data: below the hive's minimum sample, or no model recorded.
+//     Such a row is never Good or Poor.
+
+const (
+	prModelsViewSummary = "summary"
+
+	prModelVerdictGood         = "good"
+	prModelVerdictMixed        = "mixed"
+	prModelVerdictPoor         = "poor"
+	prModelVerdictInsufficient = "not_enough_data"
+
+	prModelSummaryColMergedPRs   = "merged_prs"
+	prModelSummaryColMergeRate   = "merge_rate"
+	prModelSummaryColFirstPass   = "first_pass_rate"
+	prModelSummaryColTimeToMerge = "time_to_merge"
+	prModelSummaryColCost        = "cost_per_merged_pr"
+
+	// prModelSummaryRunConcern is the run-rate share above which a reason
+	// names failed or empty runs: a quarter of runs is worth saying.
+	prModelSummaryRunConcern = 0.25
+)
+
+// prModelVerdictOrder sorts the groups best first.
+var prModelVerdictOrder = map[string]int{
+	prModelVerdictGood: 0, prModelVerdictMixed: 1, prModelVerdictPoor: 2, prModelVerdictInsufficient: 3,
+}
+
+// prModelVerdictRule is the rule the summary applies, in plain words, served
+// with every summary so an operator or agent can read why a row got its
+// verdict.
+const prModelVerdictRule = "Each model and setup is compared with this hive's baseline: the pooled first-pass merge rate times the share of runs that did not fail or ship nothing, over every attributed PR and run in the window. A row's interval puts every rate at its 95% Wilson bound. Good: the whole interval is above the baseline. Poor: the whole interval is below it. Mixed: the interval includes the baseline. Not enough data: fewer merged PRs (or runs) than the hive's minimum sample, or no model recorded; such a row is never Good or Poor. Rows without recorded runs are compared with the first-pass part of the baseline only."
+
+type governorPRModelsSummary struct {
+	Window string `json:"window"`
+	View   string `json:"view"`
+	// Rule is the verdict rule in plain words.
+	Rule string `json:"rule"`
+	// Baseline is the hive's pooled effectiveness; BaselineFirstPass is its
+	// first-pass factor alone, the baseline for rows with no recorded runs.
+	Baseline          float64 `json:"baseline"`
+	BaselineFirstPass float64 `json:"baseline_first_pass"`
+	MinMergedPRs      int     `json:"min_merged_prs"`
+	MinRuns           int     `json:"min_runs,omitempty"`
+	Total             int     `json:"total"`
+	// Columns lists the summary numbers that have data in the window, in
+	// display order; a column no row has data for is left out.
+	Columns []string `json:"columns"`
+	// Counts is the number of rows per verdict.
+	Counts map[string]int              `json:"counts"`
+	Rows   []governorPRModelSummaryRow `json:"rows"`
+}
+
+type governorPRModelSummaryRow struct {
+	Model         string `json:"model"`
+	Setup         string `json:"setup"`
+	ConfigID      string `json:"config_id"`
+	Configuration string `json:"configuration"`
+	Legacy        bool   `json:"legacy,omitempty"`
+	Verdict       string `json:"verdict"`
+	Reason        string `json:"reason"`
+	PRs           int    `json:"prs"`
+	MergedPRs     int    `json:"merged_prs"`
+	// MergeRate is merged over decided (merged + closed unmerged) PRs;
+	// omitted when none was decided.
+	MergeRate     *float64 `json:"merge_rate,omitempty"`
+	FirstPassRate *float64 `json:"first_pass_rate,omitempty"`
+	// MedianTimeToMergeMinutes is omitted when no merged PR had a time.
+	MedianTimeToMergeMinutes *int `json:"median_time_to_merge_minutes,omitempty"`
+	// CostPerMergedPRUSD is omitted unless known.
+	CostPerMergedPRUSD *float64 `json:"cost_per_merged_pr_usd,omitempty"`
+	Runs               int      `json:"runs"`
+	// ScoreInterval is [low, high], the interval the verdict compares with
+	// the baseline; omitted for a row with no merged PR.
+	ScoreInterval []float64 `json:"score_interval,omitempty"`
+}
+
+// prModelSummarySetup is the operator-facing setup name of a run
+// configuration mode.
+func prModelSummarySetup(mode string, legacy bool) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "solo":
+		return "solo"
+	case "prewalk":
+		return "prewalk"
+	case "advisor":
+		return "advisor"
+	case "prewalk+advisor":
+		return "prewalk + advisor"
+	}
+	if legacy {
+		return "legacy / unknown"
+	}
+	return "unknown"
+}
+
+// prModelSummaryCounts are the raw counts one row's verdict rests on, under
+// model-attributable failures.
+type prModelSummaryCounts struct {
+	merged, firstPass   int
+	runs, failed, empty int
+}
+
+func prModelSummaryCountsFor(eff *governorPRModelEffectiveness, merged, firstPass int) prModelSummaryCounts {
+	c := prModelSummaryCounts{merged: merged, firstPass: firstPass}
+	if eff == nil {
+		return c
+	}
+	c.runs = max(0, eff.RunCount-eff.UnspecifiedFailedRuns)
+	c.failed = eff.TaskFailedRuns
+	c.empty = int(math.Round(eff.NothingToShipRate * float64(eff.NothingToShipRateN)))
+	return c
+}
+
+// interval is the row's effectiveness interval at the 95% Wilson bounds.
+func (c prModelSummaryCounts) interval() (low, high float64, ok bool) {
+	fpLow, fpHigh, ok := wilsonInterval(c.firstPass, c.merged)
+	if !ok {
+		return 0, 0, false
+	}
+	low, high = fpLow, fpHigh
+	if c.runs > 0 {
+		failLow, failHigh, _ := wilsonInterval(c.failed, c.runs)
+		emptyLow, emptyHigh, _ := wilsonInterval(c.empty, c.runs)
+		low *= math.Max(0, 1-failHigh) * math.Max(0, 1-emptyHigh)
+		high *= math.Max(0, 1-failLow) * math.Max(0, 1-emptyLow)
+	}
+	return low, high, true
+}
+
+// prModelVerdictFor applies the verdict rule to one eligible row.
+func prModelVerdictFor(low, high, baseline float64) string {
+	switch {
+	case low > baseline:
+		return prModelVerdictGood
+	case high < baseline:
+		return prModelVerdictPoor
+	default:
+		return prModelVerdictMixed
+	}
+}
+
+// buildGovernorPRModelsSummary derives the verdict summary from a PRs-by-model
+// response whose configurations were scored under sample (the hive's default
+// sample rule and model-attributable failures).
+func buildGovernorPRModelsSummary(resp governorPRModelsResponse, sample effectiveModelsSample) governorPRModelsSummary {
+	sample = sample.normalized()
+	out := governorPRModelsSummary{
+		Window: resp.Window, View: prModelsViewSummary, Rule: prModelVerdictRule,
+		MinMergedPRs: sample.MinMergedPRs, MinRuns: sample.MinRuns, Total: resp.Total,
+		Counts: map[string]int{prModelVerdictGood: 0, prModelVerdictMixed: 0, prModelVerdictPoor: 0, prModelVerdictInsufficient: 0},
+		Rows:   []governorPRModelSummaryRow{},
+	}
+	type pending struct {
+		row    governorPRModelSummaryRow
+		counts prModelSummaryCounts
+		ok     bool // eligible for Good / Mixed / Poor
+		low    float64
+		high   float64
+		hasInt bool
+	}
+	var rows []pending
+	var pool prModelSummaryCounts
+	for _, b := range resp.Buckets {
+		unattributed := b.Model == modelfamily.Unknown
+		for _, c := range b.Configurations {
+			counts := prModelSummaryCountsFor(c.Effectiveness, c.Merged, c.FirstPassMerged)
+			if !unattributed {
+				pool.merged += counts.merged
+				pool.firstPass += counts.firstPass
+				pool.runs += counts.runs
+				pool.failed += counts.failed
+				pool.empty += counts.empty
+			}
+			r := governorPRModelSummaryRow{
+				Model: b.Model, Setup: prModelSummarySetup(c.Mode, c.Legacy), ConfigID: c.ConfigID,
+				Configuration: c.Configuration, Legacy: c.Legacy,
+				PRs: c.PRs, MergedPRs: c.Merged, Runs: counts.runs,
+			}
+			if decided := c.Merged + c.ClosedUnmerged; decided > 0 {
+				v := float64(c.Merged) / float64(decided)
+				r.MergeRate = &v
+			}
+			if c.Merged > 0 {
+				v := float64(c.FirstPassMerged) / float64(c.Merged)
+				r.FirstPassRate = &v
+			}
+			if c.Rework.TimeToMergeSamples > 0 {
+				v := c.Rework.MedianTimeToMergeMin
+				r.MedianTimeToMergeMinutes = &v
+			}
+			if c.Effectiveness != nil && c.Effectiveness.CostPerMergedPRUSD != nil && c.Effectiveness.CostPerMergedPRUSD.Total > 0 {
+				v := c.Effectiveness.CostPerMergedPRUSD.Total
+				r.CostPerMergedPRUSD = &v
+			}
+			p := pending{row: r, counts: counts}
+			p.low, p.high, p.hasInt = counts.interval()
+			if p.hasInt {
+				p.row.ScoreInterval = []float64{p.low, p.high}
+			}
+			p.ok = !unattributed && prModelSummaryMeetsSample(sample, counts.merged, c.Effectiveness)
+			rows = append(rows, p)
+		}
+	}
+	if pool.merged > 0 {
+		out.BaselineFirstPass = float64(pool.firstPass) / float64(pool.merged)
+		out.Baseline = out.BaselineFirstPass
+		if pool.runs > 0 {
+			out.Baseline *= math.Max(0, 1-float64(pool.failed)/float64(pool.runs)) * math.Max(0, 1-float64(pool.empty)/float64(pool.runs))
+		}
+	}
+	cols := map[string]bool{prModelSummaryColMergedPRs: true}
+	for i := range rows {
+		p := &rows[i]
+		switch {
+		case !p.ok || !p.hasInt:
+			p.row.Verdict = prModelVerdictInsufficient
+		case p.counts.runs > 0:
+			p.row.Verdict = prModelVerdictFor(p.low, p.high, out.Baseline)
+		default:
+			p.row.Verdict = prModelVerdictFor(p.low, p.high, out.BaselineFirstPass)
+		}
+		p.row.Reason = prModelSummaryReason(p.row, p.counts, sample, p.row.Model == modelfamily.Unknown)
+		out.Counts[p.row.Verdict]++
+		if p.row.MergeRate != nil {
+			cols[prModelSummaryColMergeRate] = true
+		}
+		if p.row.FirstPassRate != nil {
+			cols[prModelSummaryColFirstPass] = true
+		}
+		if p.row.MedianTimeToMergeMinutes != nil {
+			cols[prModelSummaryColTimeToMerge] = true
+		}
+		if p.row.CostPerMergedPRUSD != nil {
+			cols[prModelSummaryColCost] = true
+		}
+	}
+	for _, col := range []string{prModelSummaryColMergedPRs, prModelSummaryColMergeRate, prModelSummaryColFirstPass, prModelSummaryColTimeToMerge, prModelSummaryColCost} {
+		if cols[col] {
+			out.Columns = append(out.Columns, col)
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if oa, ob := prModelVerdictOrder[a.row.Verdict], prModelVerdictOrder[b.row.Verdict]; oa != ob {
+			return oa < ob
+		}
+		if a.low != b.low {
+			return a.low > b.low
+		}
+		if a.row.MergedPRs != b.row.MergedPRs {
+			return a.row.MergedPRs > b.row.MergedPRs
+		}
+		if a.row.Model != b.row.Model {
+			return a.row.Model < b.row.Model
+		}
+		return a.row.Setup < b.row.Setup
+	})
+	for _, p := range rows {
+		out.Rows = append(out.Rows, p.row)
+	}
+	return out
+}
+
+// prModelSummaryMeetsSample is the sample rule on a configuration row: the
+// hive's minimum merged PRs, and its minimum runs when one is set.
+func prModelSummaryMeetsSample(sample effectiveModelsSample, merged int, eff *governorPRModelEffectiveness) bool {
+	runs := 0
+	if eff != nil {
+		runs = eff.RunCount
+	}
+	row := contributeEffectiveModelRow{MergedPRs: merged, RunCount: runs}
+	return sample.ranks(row)
+}
+
+// prModelSummaryReason is the row's one-line reason in plain words.
+func prModelSummaryReason(r governorPRModelSummaryRow, c prModelSummaryCounts, sample effectiveModelsSample, unattributed bool) string {
+	if unattributed {
+		return "No model recorded on these PRs, so they cannot be judged"
+	}
+	if r.Verdict == prModelVerdictInsufficient {
+		if r.MergedPRs < sample.MinMergedPRs || r.MergedPRs == 0 {
+			return fmt.Sprintf("Only %s so far; needs %d to be judged", prModelSummaryPlural(r.MergedPRs, "merged PR", "merged PRs"), sample.MinMergedPRs)
+		}
+		return fmt.Sprintf("Only %s so far; needs %d to be judged", prModelSummaryPlural(r.Runs, "run", "runs"), sample.MinRuns)
+	}
+	var parts []string
+	if r.MergeRate != nil {
+		lead := fmt.Sprintf("Merged %s of its PRs", prModelSummaryPct(*r.MergeRate))
+		if r.FirstPassRate != nil {
+			lead += fmt.Sprintf(", %s on the first try", prModelSummaryPct(*r.FirstPassRate))
+		}
+		parts = append(parts, lead)
+	} else if r.FirstPassRate != nil {
+		parts = append(parts, fmt.Sprintf("%s of merged PRs passed on the first try", prModelSummaryPct(*r.FirstPassRate)))
+	}
+	if c.runs > 0 {
+		if rate := float64(c.empty) / float64(c.runs); rate >= prModelSummaryRunConcern {
+			parts = append(parts, fmt.Sprintf("%s of runs shipped nothing", prModelSummaryPct(rate)))
+		}
+		if rate := float64(c.failed) / float64(c.runs); rate >= prModelSummaryRunConcern {
+			parts = append(parts, fmt.Sprintf("%s of runs failed", prModelSummaryPct(rate)))
+		}
+	}
+	if r.MedianTimeToMergeMinutes != nil {
+		parts = append(parts, "typically merged in "+prModelSummaryDuration(*r.MedianTimeToMergeMinutes))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func prModelSummaryPlural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func prModelSummaryPct(rate float64) string {
+	return fmt.Sprintf("%d%%", int(math.Round(rate*100)))
+}
+
+// durationWords renders a median time to merge in plain words.
+func prModelSummaryDuration(minutes int) string {
+	switch {
+	case minutes < 1:
+		return "under a minute"
+	case minutes < 45:
+		return prModelSummaryPlural(minutes, "minute", "minutes")
+	case minutes < 90:
+		return "about an hour"
+	case minutes < 36*60:
+		return fmt.Sprintf("about %d hours", int(math.Round(float64(minutes)/60)))
+	default:
+		return fmt.Sprintf("about %d days", int(math.Round(float64(minutes)/(24*60))))
+	}
+}
+
+// prModelsVerdictSummary builds the verdict summary for window, independent of
+// any other request knob, so every surface that serves it agrees.
+func (s *Server) prModelsVerdictSummary(window string) governorPRModelsSummary {
+	window = normalizeGovernorPRModelsWindow(window)
+	resp, _, _ := s.buildGovernorPRModels(url.Values{"window": {window}})
+	return buildGovernorPRModelsSummary(resp, s.effectiveModelsSample())
+}
+
+// prModelsSummaryRequested reports whether the request asks for the summary
+// view (?view=summary).
+func prModelsSummaryRequested(q url.Values) bool {
+	return strings.EqualFold(strings.TrimSpace(q.Get("view")), prModelsViewSummary)
+}
