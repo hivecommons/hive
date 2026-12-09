@@ -929,6 +929,12 @@ runs.spektacular.hub_executor.max_concurrent # TODO #11854
 runs.spektacular.hub_executor.model # TODO #11854
 runs.spektacular.hub_executor.timeout_seconds # TODO #11854
 runs.spektacular.interview # TODO #11854
+runs.openspec.binary # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
+runs.openspec.enabled # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
+runs.openspec.poll_interval_s # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
+runs.speckit.binary # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
+runs.speckit.enabled # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
+runs.speckit.poll_interval_s # optional planning engine; yaml-only, selected with runs.engine (settings-exposed as runsEngine)
 task_mcp.launch_token_ttl # TODO #11854
 task_mcp.lease_rate_limit_per_minute # TODO #11854
 upstream_watch.repos.<key>.start_from # TODO #11854
