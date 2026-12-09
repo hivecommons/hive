@@ -754,7 +754,7 @@
       const parts = (s.changes || []).map(function(c) {
         return c.to === 'pause' ? 'pause ' + c.agent + ' in ' + c.mode : 'set ' + c.agent + ' to ' + c.to + ' in ' + c.mode;
       });
-      return 'Flow balance suggests cadence changes' + reasons + ': ' + parts.join(', ');
+      return 'Flow balance suggests cadence changes' + reasons + ': ' + parts.join(', ') + '.';
     }
 
     // #22459: Drain mode's single Resume button.
