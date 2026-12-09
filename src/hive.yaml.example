@@ -648,6 +648,22 @@ governor:
   # merge_gate_self_satisfy_soak: 15m     # PR and current head age; 0 disables the pass
   # merge_gate_self_satisfy_max_per_pass: 3
 
+  # Stacked PRs (docs/stacked-prs.md, hivecommons/hive#22615). A PR another
+  # open PR carries (its head commit is one of the stack PR's commits, or the
+  # stack's body says `Carries #N`) gets no fix-pr, CI repair or re-run,
+  # automerge or stale-draft handling while the stack is open; the work view
+  # lists it as "Carried in #N". GitHub native stacks are read when GitHub
+  # offers them. On by default.
+  # stacked_prs:
+  #   enabled: true
+  #   head_containment: true
+  #   body_convention: true
+  #   on_stack_merged: off     # off | label | close the constituents a merged stack landed
+  #   per_repo:
+  #     owner/repo: { on_stack_merged: label }
+  # ci:
+  #   rerun_queue_limit: 20    # queued runs at which the hive's own CI re-runs wait; 0 = off
+
   # First-time contributor welcome (see docs/good-first-issue.md#welcoming-first-time-contributors).
   # When a human whose GitHub author_association is FIRST_TIME_CONTRIBUTOR /
   # FIRST_TIMER opens a PR, post one comment (per author per repo, marker

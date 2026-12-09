@@ -454,6 +454,11 @@ func (c *Client) CollectReviewThreads(ctx context.Context, prs []PullRequest, no
 		if pr.Draft || (!mediated && !fixHumanPRs) {
 			continue
 		}
+		if _, carried := c.CarriedIn(pr.Repo, pr.Number, pr.HeadSHA); carried {
+			// Carried by an open stack PR (hivecommons/hive#22615): fixes
+			// land on the stack, so the constituent's threads wait for it.
+			continue
+		}
 		if isHeld(pr.Labels) || c.isExempt(pr.Labels) || hasBlockedLabel(pr.Labels) {
 			// hold / do-not-merge / exempt: defense in depth, fetchPRs already
 			// dropped these. "blocked" is enumerate-actionable.sh's extra PR

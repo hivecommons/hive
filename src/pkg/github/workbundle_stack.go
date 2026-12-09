@@ -3,7 +3,10 @@ package github
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,9 +57,6 @@ const (
 	// CarriedViaContainment: the stack PR's head contains the constituent's
 	// head SHA (compare API). Primary signal, needs no convention.
 	CarriedViaContainment = "sha-containment"
-	// CarriedViaDependsOnReverse: the stack PR's `Depends-on:` names the
-	// constituent (the existing DependsOn parsing, reversed).
-	CarriedViaDependsOnReverse = "depends-on-reverse"
 )
 
 // StackConsolidation names the open stack PR that carries one constituent.
@@ -92,7 +92,7 @@ func (i StackConsolidationIndex) CarriedBy(number int) (StackConsolidation, bool
 func (i StackConsolidationIndex) Len() int { return len(i.carried) }
 
 // extendStackCarriedIndex adds the carries no body line declares to the
-// index carriedIndexFromPRs built: SHA containment and the DependsOn
+// index the stacked-PR detection built (detectStackedPRs): SHA containment and the DependsOn
 // reverse direction, both under the stackMayCarry trust rule, with the
 // body lines' declarations always winning. It remembers the combined index
 // for StackCarriedIn and returns it for the enumeration's bucketing, so
@@ -109,7 +109,6 @@ func (c *Client) extendStackCarriedIndex(ctx context.Context, owner, repoName, r
 		return carried
 	}
 	via := map[int]string{}
-	c.dependsOnReverseCarriers(allPRs, repo, carried, via)
 	c.stackContainmentCarriers(ctx, owner, repoName, repo, allPRs, carried, via)
 	c.rememberStackConsolidations(repo, carried, via)
 	return carried
@@ -153,54 +152,6 @@ func stackCarriedOpenPRs(c *Client, prs []*gh.PullRequest, repo string) (bodies 
 		byNumber[body.number] = body
 	}
 	return bodies, byNumber
-}
-
-// dependsOnReverseCarriers reads the stack PRs' own `Depends-on:` lines in
-// reverse: each same-repo open PR a stack lists below itself is a
-// constituent it carries. The same trust rule the body lines pass applies
-// (a trusted stack, or a stack carrying its own author's PRs), a
-// constituent the body lines already carry keeps that carry, and a mutual
-// pair (each lists the other) cancels, the same rule carriedIndex applies
-// to mutual `Carries:` lines.
-func (c *Client) dependsOnReverseCarriers(prs []*gh.PullRequest, repo string, carried map[int]int, via map[int]string) {
-	bodies, byNumber := stackCarriedOpenPRs(c, prs, repo)
-	if len(bodies) == 0 {
-		return
-	}
-	listed := func(stack, n int) bool {
-		body, ok := byNumber[stack]
-		if !ok {
-			return false
-		}
-		for _, d := range body.depends {
-			if d == n {
-				return true
-			}
-		}
-		return false
-	}
-	for _, stack := range bodies {
-		for _, n := range stack.depends {
-			constituent, isOpen := byNumber[n]
-			if !isOpen || n == stack.number {
-				continue
-			}
-			if _, already := carried[n]; already {
-				continue
-			}
-			// A mutual Depends-on pair is a wiring mistake, not a stack:
-			// neither PR is the other's carrier.
-			if listed(n, stack.number) {
-				continue
-			}
-			if !stackMayCarry(stackBody{Number: stack.number, Author: stack.author, Trusted: stack.trusted},
-				stackBody{Number: constituent.number, Author: constituent.author}) {
-				continue
-			}
-			carried[n] = stack.number
-			via[n] = CarriedViaDependsOnReverse
-		}
-	}
 }
 
 // stackContainmentCarriers adds SHA-containment carries: for each open
@@ -254,6 +205,12 @@ func (c *Client) stackContainmentCarriers(ctx context.Context, owner, repoName, 
 		}
 		for _, p := range bodies {
 			if p.number == s.number || p.headSHA == "" || !shas[p.headSHA] {
+				continue
+			}
+			// A declared Depends-on vetoes the carry: the dependent is held
+			// blocked until p merges, so sidelining p behind s deadlocks both
+			// (hivecommons/hive#22615).
+			if slices.Contains(s.depends, p.number) {
 				continue
 			}
 			if !stackMayCarry(stackBody{Number: s.number, Author: s.author, Trusted: s.trusted},
@@ -475,4 +432,54 @@ func (c *Client) stackCarriedRecognitionEnabled() bool {
 		return c.stackCarriedEnabledFn()
 	}
 	return true
+}
+
+// sameRepoName reports whether repo names a and b name one repository:
+// equal (case-insensitively), or a is owner/b and b is the bare name.
+func sameRepoName(a, b string) bool {
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	if !strings.Contains(b, "/") {
+		if i := strings.LastIndex(a, "/"); i >= 0 {
+			return strings.EqualFold(a[i+1:], b)
+		}
+	}
+	return false
+}
+
+// stackBody is the slice of an open PR that carried-PR detection reads.
+type stackBody struct {
+	Number int
+	Body   string
+	// Author is the PR author's login, compared case-insensitively.
+	Author string
+	// Trusted reports whether the PR may declare a stack over other
+	// authors' PRs (Client.stackPRTrusted).
+	Trusted bool
+}
+
+// stackMayCarry reports whether stack may carry constituent: a trusted
+// stack carries any open PR, any stack carries its own author's PRs.
+func stackMayCarry(stack, constituent stackBody) bool {
+	if stack.Trusted {
+		return true
+	}
+	return stack.Author != "" && strings.EqualFold(stack.Author, constituent.Author)
+}
+
+// carriedStackRe reads the stack number back out of a carried row's reason.
+var carriedStackRe = regexp.MustCompile(`Carried in #(\d+)`)
+
+// carriedStackOf returns the stack PR a work row says carries it.
+func carriedStackOf(row *RepoWorkPR) (int, bool) {
+	if row == nil || row.Bucket != workBucketPRCarried {
+		return 0, false
+	}
+	m := carriedStackRe.FindStringSubmatch(row.Reason)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	return n, err == nil && n > 0
 }

@@ -1,0 +1,114 @@
+# Stacked pull requests
+
+Some repositories land work through **stacks**: several open PRs that go
+through CI and the merge queue together. The governor recognises two kinds
+and stops treating each stacked PR as red work of its own
+([#22615](https://github.com/hivecommons/hive/issues/22615)).
+
+## GitHub native stacks
+
+GitHub's [stacked pull requests](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests)
+(public preview; `gh stack`) chain same-repository PRs: each layer targets the
+branch of the layer below, checks run against the stack base, and the stack
+merges bottom-up and atomically.
+
+The hive reads a PR's place in a native stack from GraphQL
+`PullRequest.stackEntry` (position, stack number and size, and the open or
+merged state of every entry). It feature-detects the field once per process:
+on a GitHub without it (GitHub Enterprise Server, or before the preview) the
+hive uses the carrier detection below only. Positions are counted over
+**open** layers, so the last open layer of a stack whose lower layers merged
+is the bottom, whatever GitHub's own position number says.
+
+For a native-stack layer the hive:
+
+- sends a red layer's failure to the **lowest red layer** of its stack: an
+  upper layer whose lower layer is also red leaves the fix lanes (no fix-pr,
+  repair kick or re-run) and waits in the work view's carried bucket as
+  "Stack S, layer k of n open: waiting on #N";
+- never merges a layer above the lowest open one (the automerge lanes refuse
+  it with `native-stack-layer-k-of-n`); GitHub's stack merge, or auto-merge
+  on the top PR, lands the stack, and the next layer becomes the bottom once
+  the one below merges;
+- never updates, rebases or force-pushes a single layer: update-branch on a
+  layer is refused as a deliberate deferral. GitHub re-stacks after a lower
+  layer merges; `gh stack rebase` / `gh stack push` restack by hand;
+- shows the stack and the layer's position on the PR (`native_stack`).
+
+## Carrier PRs (fallback)
+
+Without native stacks, or across forks, a repository can still land several
+PRs through one **stack PR** that carries them. An open PR is **carried** when
+another open, non-draft PR to the same base carries it:
+
+| Signal | Setting | How |
+| --- | --- | --- |
+| Head containment | `head_containment` (default on) | The constituent's head commit is one of the stack PR's own commits. One paginated GraphQL query per repository reads every open PR's newest 100 commits, only when an open head changed; a stack with more commits falls back to the compare API (at most 10 calls per pass). Both are cached by head SHA. |
+| Body convention | `body_convention` (default on) | The stack PR's body has a `Carries #12, #13` or `Stack: #12` line. |
+
+`Depends-on: #N` is never a carrier signal, and it vetoes one: a PR that
+declares it must land after #N is never #N's carrier, even when it contains
+#N's head (a dependent PR branched off its prerequisite). The Depends-on hold
+keeps the dependent PR blocked until #N merges, so treating it as #N's stack
+would leave both refused by every merge lane and #N without a fix. Two layers of one native stack never carry each other. Nested
+stacks report the outermost stack. A cycle of body declarations leaves its
+lowest-numbered PR uncarried.
+
+While a PR is carried:
+
+- it is kept out of the actionable list and of held-PR CI repair, so no
+  fix-pr is dispatched for it, and a fix already queued for a contributor
+  relay is dropped at dispatch;
+- the hive's own CI re-runs (transient triage, shared-CI recovery) skip it;
+- every automerge lane refuses it (`carried-in-#N`);
+- stale-draft and empty-diff handling skip it;
+- the work view lists it in the **carried** bucket, "Carried in #N".
+
+The stack PR stays in the ordinary lanes and lists its constituents in
+`carries`, so a red stack gets one fix instead of one per constituent. A
+constituent pushed since it was classified is no longer carried until the
+next pass re-checks it, because its new commits are not on the stack.
+
+When the stack closes without merging its constituents return to the
+ordinary lanes on the next pass. When it merges, `on_stack_merged` decides
+what happens to constituents still open at the head the stack carried:
+
+- `off` (default): nothing; a person decides.
+- `label`: a "Landed via #N" comment and the `hive/landed-via-stack` label.
+- `close`: the same, then the PR is closed.
+
+Both writes go through the write-back gate (`supersession_notice`,
+`supersession_close`).
+
+## CI re-runs
+
+The hive re-runs failed jobs through the API (`rerun-failed-jobs`); it never
+pushes an empty or no-op commit to restart CI, and the contributor fix-pr
+instruction forbids relays from doing so. Before re-running, the hive reads
+the repository's queued workflow-run count (cached for a minute) and defers
+the re-run while it is at or above `governor.ci.rerun_queue_limit` (default
+20; 0 turns the check off). A deferred transient re-run stays owed and also
+keeps the fix loop off that head.
+
+## Configuration
+
+```yaml
+governor:
+  stacked_prs:
+    enabled: true          # false: every PR is standalone, as before
+    head_containment: true
+    body_convention: true
+    on_stack_merged: off   # off | label | close
+    per_repo:
+      owner/repo: { on_stack_merged: label }
+  ci:
+    rerun_queue_limit: 20
+```
+
+`per_repo` keys are full `owner/name` (or a bare name), matched
+case-insensitively; a field a repository leaves unset inherits the hive-wide
+value.
+
+## Trust
+
+A `Carries:` / `Stack:` line sidelines another PR, so it is believed only from a non-draft stack PR whose head branch is in the repository itself and whose author the hive trusts (the `reporter_trust` rule that decides whether an issue author is trusted). From anyone else it carries only PRs opened by the same login. Head-SHA containment needs no declaration and is not affected.
