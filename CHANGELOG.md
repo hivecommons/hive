@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.127.0)
+
+### Added
+
+- With `auto_merge.queue_aware_base_sync: enforce`, the hive-side update-branch writers also skip the base sync for a BEHIND-but-clean PR on a queue-gated base: the automerge preparation front and lane refreshes, the held-PR mergeability refresh, the stale-red base refresh, the merge train's sibling refresh, and the follow-up session's owner-gated base sync. A head missing a newly required check keeps its one refresh, and `off` keeps today's behaviour (#22646).
+- The push relay now coalesces pushes: a push to a PR whose required CI run is still queued or running is parked (the request stays queued and its result says so) and is pushed once the run completes, rechecked once a minute and released after at most 6 hours. A push that answers a failed required check, or one that declares it answers a review ask (`hive-push-branch --answers-review`), goes through at once, and the contributor task prompt now asks for one push per turn.
+- A fix-main PR carried by an open stack PR stays the fix for a red main: the red-main stamp keeps it, and the fix-main task and the new-PR pause now target landing its stack (review it, repair its CI) instead of directing a second fix (#22656).
+- Admin MCP `agent.cadences` now accepts `continuous` (case-insensitive) as a mode value alongside durations and `pause`; the preview discloses it as widening (more spend), and setting a mode that is already continuous is a no-op (#22675).
+- The governor now observes CI pressure per repo (queued and in-progress workflow runs, oldest queued age) as normal, busy or saturated, shown on the repo card and in `/api/status`; configurable under `governor.ci_pressure` (default `observe`).
+- With `governor.ci_pressure.mode: enforce`, the speculative CI producers are parked for the cycle on each repo whose level is busy or worse (other repos keep running) and each parking is logged: the stale-red base refresh, the held-PR mergeability refresh, transient and shared-CI re-runs, and dependency-bot rebase requests. A parked cycle spends no pass clock or re-run ledger entry, so deferred work resumes on the first cycle after the level drops; `observe` logs what enforce would park and changes nothing.
+- The issue relay stamps the consolidator's bundle directive on the root when it files a decomposition child (`hive-open-issue --parent`), appending `<!-- hive:bundle consolidate -->` to the root's body so the whole family bundles into ONE work package from the moment the children exist, with no waiting on a maintainer ruling and regardless of file overlap; `--bundle-directive separate` (or `parallel`) stamps the separate marker instead for deliberately parallel concerns, the stamp is best-effort and never fails the child's create, and a root that already carries a ruling is left alone (#22364, #22389).
+- New config keys for the newest-settled base read, hive-wide under `project` and per repository under `project.repo_policies`: `red_main_cancelled_is_red` (default `false`) makes a cancelled base-branch run count as red for base-red and the red-main breaker, and `red_main_settled_lookback` (default `20`, 1 to 100) sets how many base commits the settled-result lookback reads. Defaults keep today's behaviour, and PR heads still count a cancelled run as red (#22658).
+
+### Fixed
+
+- A spoke whose new pod boots while the old pod still holds `/data/customers/colony.db` no longer runs with the Customers section off for its whole life. The open is retried in the background with doubling backoff for up to 10 minutes, each retry is logged, and the section comes up when the lock frees, without a restart ([#22690](https://github.com/hivecommons/hive/issues/22690)).
+- The token-restart give-up WARN ("giving up on token-triggered restart: the agent is still at a login prompt") now self-reports under the new `agent_login_restart_gave_up` class with a spoke-owner remedy (sign in to the backend the diagnosis names, then reset the affected agents' restart counts) instead of landing in `unclassified_error_repeated`, which triage treats as a code defect. The heal itself already stops after its capped restarts; several agents giving up inside the window all point at one shared credential the login prompt refutes (#22693).
+
 ## 2026-12-09 (v6.126.0)
 
 ### Added
