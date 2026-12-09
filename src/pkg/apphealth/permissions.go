@@ -2,6 +2,7 @@ package apphealth
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -113,6 +114,132 @@ var permissionRules = []permissionRule{
 	},
 }
 
+// CompiledPermissionsVersion is the version of permissionRules on the same
+// scale as the hub's desired-permissions manifest version (#22483). Bump it
+// when a rule is added or a level is raised, so a hub manifest written before
+// that change (a lower version) is not merged over this build's newer table.
+const CompiledPermissionsVersion = 1
+
+// PermissionManifest is the hub-published desired-permissions manifest, as
+// served by GET /api/hub/permissions-manifest (#22483). It mirrors
+// hub.PermissionsManifest; this package cannot import pkg/hub.
+type PermissionManifest struct {
+	AppSlug     string                    `json:"app_slug"`
+	Version     int                       `json:"version"`
+	Permissions []PermissionManifestEntry `json:"permissions"`
+}
+
+// PermissionManifestEntry is one manifest permission (hub.ManifestPermission).
+// MinHiveVersion, when set, is the first hive release whose features use the
+// permission; an older hive skips the entry.
+type PermissionManifestEntry struct {
+	Name           string `json:"name"`
+	Level          string `json:"level"`
+	Feature        string `json:"feature,omitempty"`
+	MinHiveVersion string `json:"min_hive_version,omitempty"`
+	Rationale      string `json:"rationale,omitempty"`
+	Since          string `json:"since,omitempty"`
+}
+
+// MergePermissionManifest merges the hub manifest into the compiled
+// requirements (hivecommons/hive#22484): the union of both, the highest level
+// winning for a permission both name, and a permission only the manifest
+// names appended in manifest order. The manifest is not merged (applied is
+// false, compiled is returned unchanged) when it is nil, older than
+// CompiledPermissionsVersion, or published for a different App than appSlug.
+// An entry whose min_hive_version is newer than hiveVersion, or whose level is
+// not read, write or admin, is skipped.
+func MergePermissionManifest(compiled []PermissionRequirement, m *PermissionManifest, appSlug, hiveVersion string) (merged []PermissionRequirement, applied bool) {
+	if m == nil || m.Version < CompiledPermissionsVersion {
+		return compiled, false
+	}
+	if appSlug = strings.TrimSpace(appSlug); appSlug != "" && !strings.EqualFold(appSlug, strings.TrimSpace(m.AppSlug)) {
+		return compiled, false
+	}
+	merged = make([]PermissionRequirement, len(compiled), len(compiled)+len(m.Permissions))
+	copy(merged, compiled)
+	index := make(map[string]int, len(merged))
+	for i, r := range merged {
+		index[r.Permission] = i
+	}
+	for _, e := range m.Permissions {
+		name := strings.TrimSpace(e.Name)
+		level := strings.ToLower(strings.TrimSpace(e.Level))
+		if name == "" || permissionLevelRank(level) == 0 {
+			continue
+		}
+		if mv := strings.TrimSpace(e.MinHiveVersion); mv != "" && !hiveVersionAtLeast(hiveVersion, mv) {
+			continue
+		}
+		req := PermissionRequirement{Permission: name, Level: level, Feature: e.Feature}
+		i, ok := index[name]
+		if !ok {
+			index[name] = len(merged)
+			merged = append(merged, req)
+			continue
+		}
+		if permissionLevelRank(level) > permissionLevelRank(merged[i].Level) {
+			if strings.TrimSpace(req.Feature) == "" {
+				req.Feature = merged[i].Feature
+			}
+			merged[i] = req
+		}
+	}
+	return merged, true
+}
+
+// RequiredPermissionsWithManifest is RequiredPermissions merged with the hub
+// manifest (MergePermissionManifest). A hive with no GitHub repos requires
+// nothing from either source, matching the compiled table's predicates.
+func RequiredPermissionsWithManifest(cfg *config.Config, m *PermissionManifest, appSlug, hiveVersion string) ([]PermissionRequirement, bool) {
+	compiled := RequiredPermissions(cfg)
+	if !hasRepos(cfg) {
+		return compiled, false
+	}
+	return MergePermissionManifest(compiled, m, appSlug, hiveVersion)
+}
+
+// hiveVersionAtLeast reports whether hive version have is at least min. Both
+// are compared on their numeric major.minor.patch core ("v6.1.0",
+// "6.1.0-7-gabc"); a version that does not parse is never "at least", so an
+// unknown or development build skips entries gated on a release.
+func hiveVersionAtLeast(have, min string) bool {
+	h, ok := parseHiveVersion(have)
+	if !ok {
+		return false
+	}
+	m, ok := parseHiveVersion(min)
+	if !ok {
+		return false
+	}
+	for i := range h {
+		if h[i] != m[i] {
+			return h[i] > m[i]
+		}
+	}
+	return true
+}
+
+func parseHiveVersion(v string) ([3]int, bool) {
+	var out [3]int
+	v = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(v), "v"), "V")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if v == "" || len(parts) > len(out) {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
 // RequiredPermissions returns the permissions the hive's ENABLED features need,
 // in table order. An empty config requires nothing.
 func RequiredPermissions(cfg *config.Config) []PermissionRequirement {
@@ -129,18 +256,20 @@ func RequiredPermissions(cfg *config.Config) []PermissionRequirement {
 // GitHub reports "read", "write" or "admin"; "admin" satisfies "write" and
 // "write" satisfies "read". An unknown/empty grant never satisfies anything.
 func grantSatisfies(granted, required string) bool {
-	rank := func(level string) int {
-		switch strings.ToLower(strings.TrimSpace(level)) {
-		case PermissionLevelRead:
-			return 1
-		case PermissionLevelWrite:
-			return 2
-		case "admin":
-			return 3
-		}
-		return 0
+	return permissionLevelRank(granted) >= permissionLevelRank(required) && permissionLevelRank(required) > 0
+}
+
+// permissionLevelRank orders GitHub permission levels; 0 is unknown/none.
+func permissionLevelRank(level string) int {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case PermissionLevelRead:
+		return 1
+	case PermissionLevelWrite:
+		return 2
+	case "admin":
+		return 3
 	}
-	return rank(granted) >= rank(required) && rank(required) > 0
+	return 0
 }
 
 // MissingPermissions returns the requirements in reqs that granted does not

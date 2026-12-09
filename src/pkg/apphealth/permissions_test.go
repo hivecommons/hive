@@ -151,3 +151,110 @@ func TestPermissionGapMessageNamesGapsAndSettingsURL(t *testing.T) {
 		t.Error("empty gap list must render an empty message")
 	}
 }
+
+func requirementLevel(reqs []PermissionRequirement, permission string) string {
+	for _, r := range reqs {
+		if r.Permission == permission {
+			return r.Level
+		}
+	}
+	return ""
+}
+
+func TestMergePermissionManifest(t *testing.T) {
+	compiled := []PermissionRequirement{
+		{Permission: PermissionIssues, Level: PermissionLevelWrite, Feature: "issues"},
+		{Permission: PermissionContents, Level: PermissionLevelRead, Feature: "contents"},
+		{Permission: PermissionChecks, Level: PermissionLevelRead, Feature: "checks"},
+	}
+	m := &PermissionManifest{AppSlug: "hive-app", Version: CompiledPermissionsVersion + 2, Permissions: []PermissionManifestEntry{
+		// Hub wins on a higher level.
+		{Name: PermissionContents, Level: "write", Feature: "pushing fixes"},
+		// A lower level never downgrades the compiled requirement.
+		{Name: PermissionIssues, Level: "read"},
+		// A permission the compiled table does not know is added.
+		{Name: "actions", Level: "read", Feature: "reading workflow runs"},
+		// Gated on a newer hive than this one: skipped.
+		{Name: "deployments", Level: "write", MinHiveVersion: "v6.2.0"},
+		// Gated on this hive's release line or older: applied.
+		{Name: "statuses", Level: "read", MinHiveVersion: "v6.1.0"},
+	}}
+
+	merged, applied := MergePermissionManifest(compiled, m, "hive-app", "6.1.3-4-gabcdef0")
+	if !applied {
+		t.Fatal("a current manifest for this App was not applied")
+	}
+	for perm, want := range map[string]string{
+		PermissionContents: "write",
+		PermissionIssues:   PermissionLevelWrite,
+		PermissionChecks:   PermissionLevelRead,
+		"actions":          "read",
+		"statuses":         "read",
+		"deployments":      "",
+	} {
+		if got := requirementLevel(merged, perm); got != want {
+			t.Errorf("merged[%s] = %q, want %q (all: %+v)", perm, got, want, merged)
+		}
+	}
+	if merged[1].Feature != "pushing fixes" {
+		t.Errorf("raised requirement keeps the compiled feature %q, want the manifest's", merged[1].Feature)
+	}
+	if merged[3].Permission != "actions" {
+		t.Errorf("unknown permission not appended after the compiled ones: %+v", merged)
+	}
+	if compiled[1].Level != PermissionLevelRead {
+		t.Errorf("merge mutated the compiled slice: %+v", compiled)
+	}
+
+	// An older manifest than the compiled set is ignored.
+	old := &PermissionManifest{AppSlug: "hive-app", Version: CompiledPermissionsVersion - 1, Permissions: m.Permissions}
+	if got, applied := MergePermissionManifest(compiled, old, "hive-app", "6.1.3"); applied || len(got) != len(compiled) || requirementLevel(got, PermissionContents) != PermissionLevelRead {
+		t.Errorf("older manifest applied: applied=%v %+v", applied, got)
+	}
+	// Another App's manifest is ignored.
+	if _, applied := MergePermissionManifest(compiled, m, "other-app", "6.1.3"); applied {
+		t.Error("manifest for another App applied")
+	}
+	// No manifest: the compiled table alone.
+	if got, applied := MergePermissionManifest(compiled, nil, "hive-app", "6.1.3"); applied || len(got) != len(compiled) {
+		t.Errorf("nil manifest: applied=%v %+v", applied, got)
+	}
+	// An unknown (development) hive version skips every gated entry.
+	merged, _ = MergePermissionManifest(compiled, m, "hive-app", "0.0.0-dev")
+	if requirementLevel(merged, "statuses") != "" || requirementLevel(merged, "actions") != "read" {
+		t.Errorf("dev build merge = %+v, want gated entries skipped and ungated kept", merged)
+	}
+}
+
+func TestRequiredPermissionsWithManifestNeedsRepos(t *testing.T) {
+	isolateWebhookSecretState(t)
+	m := &PermissionManifest{AppSlug: "hive-app", Version: CompiledPermissionsVersion, Permissions: []PermissionManifestEntry{{Name: "actions", Level: "read"}}}
+	if reqs, applied := RequiredPermissionsWithManifest(&config.Config{}, m, "hive-app", "6.1.0"); applied || len(reqs) != 0 {
+		t.Fatalf("no-repo hive required %+v (applied=%v), want none", reqs, applied)
+	}
+	reqs, applied := RequiredPermissionsWithManifest(cfgWithRepos(), m, "hive-app", "6.1.0")
+	if !applied || !hasRequirement(reqs, "actions") || !hasRequirement(reqs, PermissionIssues) {
+		t.Fatalf("repo hive = %+v (applied=%v), want compiled plus actions", reqs, applied)
+	}
+}
+
+func TestHiveVersionAtLeast(t *testing.T) {
+	cases := []struct {
+		have, min string
+		want      bool
+	}{
+		{"6.1.0", "v6.1.0", true},
+		{"v6.2.0", "6.1.9", true},
+		{"6.1.0-7-gabc", "6.1.0", true},
+		{"6.0.9", "6.1.0", false},
+		{"6", "6.0.0", true},
+		{"", "6.0.0", false},
+		{"unknown", "6.0.0", false},
+		{"6.1.0", "not-a-version", false},
+	}
+	for _, c := range cases {
+		if got := hiveVersionAtLeast(c.have, c.min); got != c.want {
+			t.Errorf("hiveVersionAtLeast(%q, %q) = %v, want %v", c.have, c.min, got, c.want)
+		}
+	}
+}
