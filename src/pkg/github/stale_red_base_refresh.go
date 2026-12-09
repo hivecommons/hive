@@ -230,6 +230,20 @@ type StaleRedRefreshOutcome struct {
 // first. A repository whose base refresh belongs to the automerge
 // preparation front (auto_merge.require_current_base) is left to it.
 func (c *Client) RefreshStaleRedPR(ctx context.Context, pr PullRequest, base StaleRedBaseState) (StaleRedRefreshOutcome, error) {
+	// Queue-aware base sync (hivecommons/hive#22646): on a queue-gated base
+	// the merge queue re-tests on the current base, so this sync would only
+	// restart the PR's CI; enforce leaves the branch behind. Like the push
+	// relay's guard (#22648) the writer consults the verdict only in
+	// enforce, the only mode that refuses a base sync. The missing-check
+	// refresh is not gated: a head that never ran a newly required check
+	// stays allowed its one refresh.
+	if c.QueueAwareBaseSyncEnforced() {
+		if d := c.ShouldSkipBaseSync(ctx, BaseSyncCandidate{
+			Repo: pr.Repo, Base: pr.BaseRef, Number: pr.Number, MergeState: pr.MergeableState,
+		}); d.Skip {
+			return StaleRedRefreshOutcome{Settled: true, Skipped: "queue-gated-base"}, nil
+		}
+	}
 	return c.refreshPRBehindBase(ctx, pr, base.SHA, "hive:stale_red_base_refresh", "failing checks green on the base tip")
 }
 

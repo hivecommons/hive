@@ -411,3 +411,26 @@ func (c *Client) QueueAwareBaseSyncEnforced() bool {
 	mode, _, _, _, _ := c.queueGateProbe().settings()
 	return mode == QueueAwareBaseSyncEnforce
 }
+
+// InstallQueueGateForTest swaps the client's queue-gate probe for one that
+// answers gated (or not) for every repo and base in the given
+// auto_merge.queue_aware_base_sync mode, and returns a restore func. Tests
+// outside this package use it because the probe's read is otherwise the
+// live GitHub API.
+func (c *Client) InstallQueueGateForTest(mode string, gated bool) (restore func()) {
+	old := c.queueGate
+	oldOnce := c.queueGateOnce
+	c.queueGateOnce = sync.Once{}
+	c.queueGate = &QueueGateProbe{
+		now: time.Now,
+		log: slog.Default(),
+		read: func(context.Context, string, string) (QueueGate, error) {
+			return QueueGate{QueueRule: gated, MergeGroupChecks: gated, Gated: gated, Reason: "test probe"}, nil
+		},
+	}
+	c.queueGate.configure(mode, DefaultNativeMergeQueueProbeTTL)
+	return func() {
+		c.queueGate = old
+		c.queueGateOnce = oldOnce
+	}
+}
