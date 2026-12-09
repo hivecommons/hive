@@ -1,1 +1,0 @@
-- docs: remove merge-conflict markers from the v6 API reference (#22506)
