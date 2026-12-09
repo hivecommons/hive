@@ -2166,6 +2166,9 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     protocolDriftReported: false,
     serverCapabilities: [],
     contributeNeedsDecisionLabel: DEFAULT_NEEDS_DECISION_LABEL,
+    // #22573: owner/repo names the hub manages, from auth_ok. An older hub
+    // sends none, which keeps every owner-action block as it was.
+    managedRepos: [],
     announcementSeen: new Set(),
     helpLinksPrinted: false,
     operatorMessageSeen: new Set(),
@@ -11001,7 +11004,7 @@ function markIssueBlocked(task, reason) {
     return;
   }
   markIssueLabel(task, reason, BLOCKED_WORKFLOW_LABEL, 'Waiting on something outside this repository; not contributor work until a human clears the label', 'blocked',
-    (env, issueURL) => postOwnerActionMarker(issueURL, reason, env));
+    (env, issueURL) => postOwnerActionMarker(issueURL, reason, env, task));
 }
 
 // BLOCKED_OWNER_REASON_MAX mirrors blockedOwnerReasonMaxRunes in
@@ -11030,13 +11033,68 @@ function ownerActionMarker(reason) {
 // tell a relay's deliberate block from a defect; this comment can. With it the
 // sweep keeps the label until a person lifts it and the row reads Needs human
 // with the reason. Throws on a gh failure (markIssueLabel logs it).
-function postOwnerActionMarker(issueURL, reason, env) {
+function postOwnerActionMarker(issueURL, reason, env, task) {
   if (BLOCKED_REASON_NAMES_TARGET.test(String(reason || ''))) return;
   const text = String(reason || '').replace(/\s+/g, ' ').trim();
+  const followUp = fileSiblingFollowUp(task, text, env);
+  if (followUp) {
+    const body = `<!-- hive:blocked-on issue=${followUp.repo}#${followUp.number} -->\n` +
+      `Blocked: waiting on ${followUp.repo}#${followUp.number}, filed for the change this issue needs there: ${text}\n\n<sub>-- hive contributor relay</sub>`;
+    execSync(`gh issue comment ${shellQuote(issueURL)} --body ${shellQuote(body)} 2>&1`,
+      { encoding: 'utf8', timeout: 20000, env });
+    return;
+  }
   const body = ownerActionMarker(reason) + '\nBlocked: needs an owner action' + (text ? `: ${text}` : '.') +
     '\n\n<sub>-- hive contributor relay</sub>';
   execSync(`gh issue comment ${shellQuote(issueURL)} --body ${shellQuote(body)} 2>&1`,
     { encoding: 'utf8', timeout: 20000, env });
+}
+
+// managedSiblingRepo returns the first owner/repo the reason names that this
+// hive manages (hub.managedRepos, case-insensitive) and that is not the task's
+// own repository: a change there is work the hive's own agents can do, so a
+// follow-up issue beats a block that waits for a person (#22573). '' when none.
+function managedSiblingRepo(task, reason, hub) {
+  const managed = hub && Array.isArray(hub.managedRepos) ? hub.managedRepos : [];
+  if (!managed.length || !task || !task.repo) return '';
+  const own = String(task.repo).toLowerCase();
+  const re = /\b([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\b/g;
+  let m;
+  while ((m = re.exec(String(reason || ''))) !== null) {
+    const cand = m[1].replace(/\.$/, '');
+    const hit = managed.find(r => r.toLowerCase() === cand.toLowerCase());
+    if (hit && hit.toLowerCase() !== own) return hit;
+  }
+  return '';
+}
+
+// fileSiblingFollowUp files (or finds) the follow-up issue for an owner-action
+// block whose reason names a managed sibling repository, so the block can name
+// it with an issue= marker and lift itself when it closes. The title is a pure
+// function of the reason, so two blocked issues waiting on the same change
+// share one issue. Returns { repo, number } or null, in which case the caller
+// keeps the owner-action block; any failure lands there, never throws.
+function fileSiblingFollowUp(task, text, env) {
+  const hub = (task && task._hub) || hubs[activeHubIndex];
+  const repo = managedSiblingRepo(task, text, hub);
+  if (!repo || !text) return null;
+  const title = `Follow-up: ${text.replace(/[\r\n]+/g, ' ').slice(0, 120).trim()}`;
+  try {
+    const found = String(execSync(
+      `gh issue list --repo ${shellQuote(repo)} --state open --search ${shellQuote(`"${title.replace(/"/g, ' ')}" in:title`)} --json number,title --jq ${shellQuote(`map(select(.title == ${JSON.stringify(title)})) | .[0].number // empty`)} 2>/dev/null`,
+      { encoding: 'utf8', timeout: 20000, env }) || '').trim();
+    if (/^\d+$/.test(found)) return { repo, number: parseInt(found, 10) };
+    const body = `Filed because ${task.repo}#${task.number} cannot proceed until this change lands in ${repo}.\n\n` +
+      `What is needed: ${text}\n\nThe blocked issue lifts itself when this one closes.\n\n<sub>-- hive contributor relay</sub>`;
+    const out = String(execSync(
+      `gh issue create --repo ${shellQuote(repo)} --title ${shellQuote(title)} --body ${shellQuote(body)} 2>&1`,
+      { encoding: 'utf8', timeout: 20000, env }) || '');
+    const m = out.match(/\/issues\/(\d+)/);
+    if (m) return { repo, number: parseInt(m[1], 10) };
+  } catch (e) {
+    console.error(`Could not file a follow-up in ${repo} for ${task && task.repo}#${task && task.number}: ${((e && (e.stdout || e.message)) || 'unknown error').toString().trim().slice(0, 200)} — keeping the owner-action block`);
+  }
+  return null;
 }
 
 function markIssueNeedsDecision(task, reason) {
@@ -12501,6 +12559,7 @@ function handleMessage(data, hub) {
       // can succeed at all. An older hub sends none → no label attempts.
       hub.permissions = Array.isArray(msg.permissions) ? msg.permissions.slice() : [];
       hub.contributeNeedsDecisionLabel = typeof msg.contribute_needs_decision_label === 'string' ? msg.contribute_needs_decision_label.trim() : DEFAULT_NEEDS_DECISION_LABEL;
+      hub.managedRepos = Array.isArray(msg.managed_repos) ? msg.managed_repos.filter(r => typeof r === 'string' && /^[\w.-]+\/[\w.-]+$/.test(r)) : [];
       hub.reconnectDelay = BASE_RECONNECT_DELAY_MS;
       // #7732: a fresh session. Whatever this hub was asked before it
       // re-authenticated is not a question it is still going to answer.
@@ -13555,6 +13614,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     alreadyDoneVerdictFields,
     markIssueBlocked,
     ownerActionMarker,
+    managedSiblingRepo,
     markIssueNeedsDecision,
     markIssueAlreadyDone,
     readOpenSubIssues,

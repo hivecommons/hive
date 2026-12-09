@@ -1,0 +1,1 @@
+- A release or port tracker whose body lists its items is now treated as an umbrella, so it is no longer advertised as a good first issue to outside contributors.

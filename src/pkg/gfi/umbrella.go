@@ -28,7 +28,11 @@ import (
 //     DefaultUmbrellaTitlePrefixes), after any leading emoji;
 //   - a task list with at least TaskListMin entries that reference issues or
 //     pull requests (`- [ ] #123`, `- [x] owner/repo#12`);
-//   - sub-issue children (a decomposed parent).
+//   - sub-issue children (a decomposed parent);
+//   - a release or port tracker: the body calls itself one ("release
+//     tracker", "port tracker", "upstream tracker") and lists at least
+//     TaskListMin issue or pull request references, checkbox or not
+//     (hivecommons/hive#22571).
 //
 // An issue is human-only when it carries a label from HumanOnlyLabels (and
 // `<label>:*` reasons such as `human-only:cla`) or HumanOnlyMarker.
@@ -69,7 +73,14 @@ var (
 	// codeSpanRE matches fenced blocks and inline code spans, so a marker that
 	// is merely documented (an issue that explains `<!-- hive:umbrella -->`)
 	// does not mark itself.
-	codeSpanRE         = regexp.MustCompile("(?s)```.*?```|`[^`\\n]*`")
+	codeSpanRE = regexp.MustCompile("(?s)```.*?```|`[^`\\n]*`")
+	// trackerPhraseRE is a body that names itself a release or port tracker.
+	trackerPhraseRE = regexp.MustCompile(`(?i)\b(?:release|port|ports|upstream)\s+tracker\b`)
+	// itemRefRE matches an issue or pull request reference anywhere in a
+	// body line (bullet, table cell or prose), not only a checkbox entry.
+	// Group 1 is the issue number; a "#N" glued to a word (an anchor like
+	// page#12) is not a reference.
+	itemRefRE          = regexp.MustCompile(`(?:^|[^\w&/.-])(?:[\w.-]+/[\w.-]+)?#(\d+)`)
 	umbrellaTaskListRE = regexp.MustCompile(`(?m)^\s*[-*]\s*\[[ xX]\]\s*(?:[\w.-]+/[\w.-]+)?#\d+`)
 )
 
@@ -142,7 +153,7 @@ func (p UmbrellaPolicy) humanOnlyLabels() []string {
 
 // UmbrellaReason classifies an issue as an umbrella and says why:
 // "label:<name>", "marker", "title-prefix:<prefix>", "task-list" or
-// "sub-issues". children is the sub-issue count (0 when unknown).
+// "sub-issues" or "release-tracker". children is the sub-issue count (0 when unknown).
 func (p UmbrellaPolicy) UmbrellaReason(title string, labels []string, body string, children int) (string, bool) {
 	if p.Disabled {
 		return "", false
@@ -165,7 +176,26 @@ func (p UmbrellaPolicy) UmbrellaReason(title string, labels []string, body strin
 	if children > 0 {
 		return "sub-issues", true
 	}
+	if releaseTracker(body, p.taskListMin()) {
+		return "release-tracker", true
+	}
 	return "", false
+}
+
+// releaseTracker reports a body that calls itself a release or port tracker
+// and references at least need distinct issues or pull requests. Code spans
+// are ignored so a documented phrase does not mark its own issue.
+func releaseTracker(body string, need int) bool {
+	body = codeSpanRE.ReplaceAllString(body, "")
+	if !trackerPhraseRE.MatchString(body) {
+		return false
+	}
+	seen := map[string]bool{}
+	// Key by number alone so "#12" and "owner/repo#12" count once.
+	for _, m := range itemRefRE.FindAllStringSubmatch(body, -1) {
+		seen[m[1]] = true
+	}
+	return len(seen) >= need
 }
 
 // HumanOnlyReason classifies an issue as owner-only: "label:<name>" or
@@ -260,6 +290,8 @@ func UmbrellaReasonText(why string) string {
 		return "its title opens with `" + strings.TrimPrefix(why, "title-prefix:") + "`"
 	case why == "task-list":
 		return "its body is a checklist of other issues or pull requests"
+	case why == "release-tracker":
+		return "its body is a release or port tracker listing other issues or pull requests"
 	case why == "sub-issues":
 		return "it is a parent with sub-issues"
 	}
