@@ -1,0 +1,1 @@
+- A scanner instance whose mode can open PRs now also gets the `ClaimWorkPackage` redirect (built over every issue, as its kick is), and a bundle-renewal kick is scoped by the holding instance's mode, so a push-capable scanner replica keeps its work packages; a scanner that only files and decomposes (ADVISORY, ISSUES_ONLY) still claims and sees every issue on its own (#22685).

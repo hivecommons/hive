@@ -269,18 +269,19 @@ func closingIssueLinks(pr github.PullRequest) []github.PRLinkedIssue {
 //
 // available reports whether an issue is free for agent to take (not claimed
 // by, or listed to, anyone else); a nil func treats every issue as free. The
-// scanner lane is exempt exactly as it is from kick bundling: it files and
-// decomposes work rather than implementing it.
+// scanner lane is exempt exactly as it is from kick bundling
+// (scannerFilingKick): only while its mode cannot open PRs, i.e. while it
+// files and decomposes work rather than implementing it (#22685).
 func (s *Scheduler) ClaimWorkPackage(agent, repo string, number int, available func(github.Issue) bool) (github.ClaimBundle, bool) {
 	if s == nil || number <= 0 {
+		return github.ClaimBundle{}, false
+	}
+	if s.scannerFilingKick(agent) {
 		return github.ClaimBundle{}, false
 	}
 	lane := agent
 	if s.cfg != nil {
 		lane = s.cfg.BaseAgentName(agent)
-	}
-	if lane == "scanner" {
-		return github.ClaimBundle{}, false
 	}
 	actionable := s.GetLastActionable()
 	if actionable == nil {
@@ -298,7 +299,9 @@ func (s *Scheduler) ClaimWorkPackage(agent, repo string, number int, available f
 		break
 	}
 	issues := actionable.Issues.Items
-	if lane != "" {
+	// The scanner is offered every issue, not a lane's share (the kick's
+	// substituteTemplate does the same), so its package is built over all.
+	if lane != "" && lane != "scanner" {
 		issues = filterByLane(issues, lane)
 	}
 	return s.claimWorkPackage(issues, repo, number, available)

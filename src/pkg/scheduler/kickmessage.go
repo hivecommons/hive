@@ -175,7 +175,13 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 	// package instead of being deferred behind it.
 	offered := issues
 	var bundles []WorkBundle
-	if !s.scannerFilingKick(agentName) {
+	modeAgent := agentName
+	if lease != nil && lease.holder != "" {
+		modeAgent = lease.holder
+	}
+	// A renewal kick is scoped by the holder instance's mode, not the
+	// lane's, so a push-capable replica keeps its bundles (#22685).
+	if !s.scannerFilingKick(modeAgent) {
 		offered, bundles = s.bundleWorkPackagesLeased(issues, lease)
 	}
 	// #9839: an issue with an open GitHub "blocked by" dependency is not
