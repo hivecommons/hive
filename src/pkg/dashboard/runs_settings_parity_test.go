@@ -9,6 +9,11 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/planengine"
+	// Linked so the optional engine names validate here exactly as they do
+	// in the cmd/hive binary, which links every engine package.
+	_ "github.com/hivecommons/hive/pkg/openspec"
+	_ "github.com/hivecommons/hive/pkg/speckit"
 )
 
 // The runs.* keys round-trip through the Features PUT/GET; invalid values are
@@ -208,5 +213,49 @@ func TestRunsSettingsRenderEveryKey(t *testing.T) {
 	}
 	if strings.Contains(body, "Endpoint and workflow version are yaml-only") {
 		t.Error("runs help text still claims exposed keys are yaml-only")
+	}
+}
+
+// The runs engine selector round-trips through the Features PUT/GET: an
+// unknown engine is rejected without changing anything, an absent key leaves
+// the selection untouched, and the registered names are reported so the
+// dialog can render the choices.
+func TestGovernorFeaturesRunsEngineRoundTrip(t *testing.T) {
+	s := covApiServer(t)
+	for _, name := range []string{config.RunsEngineOpenSpec, config.RunsEngineSpecKit} {
+		if _, ok := planengine.Lookup(name); !ok {
+			t.Fatalf("the %s engine package must be linked for this test", name)
+		}
+	}
+	before := s.deps.Config.Runs.Engine
+
+	if rec := doPut(s, opsFeaturesPath, map[string]any{"runsEngine": "nonesuch"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown engine: expected 400, got %d", rec.Code)
+	}
+	if s.deps.Config.Runs.Engine != before {
+		t.Fatal("a rejected engine PUT changed the config")
+	}
+	if rec := doPut(s, opsFeaturesPath, map[string]any{"runsEngine": " OpenSpec "}); rec.Code != http.StatusOK {
+		t.Fatalf("engine PUT: %d - %s", rec.Code, rec.Body.String())
+	}
+	if got := s.deps.Config.Runs.Engine; got != "openspec" {
+		t.Fatalf("engine = %q, want openspec", got)
+	}
+	if rec := doPut(s, opsFeaturesPath, map[string]any{"runsEngine": ""}); rec.Code != http.StatusOK {
+		t.Fatalf("engine reset PUT: %d", rec.Code)
+	}
+	if got := s.deps.Config.Runs.EngineOrDefault(); got != config.DefaultRunsEngine {
+		t.Fatalf("engine after reset = %q, want the default", got)
+	}
+
+	rec := doOwnerGet(s, "/api/config/governor")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET governor config: %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"runsEngine"`, `"runsEngines"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("governor payload missing %s", want)
+		}
 	}
 }

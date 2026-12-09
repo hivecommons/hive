@@ -150,18 +150,112 @@ documents (ADR-0021, #10293). It is the only engine-selection knob:
   move settings: the `spektacular` engine is still built from
   `runs.spektacular.binary` (`src/pkg/spektacular/register.go:17`), and the
   selected engine's `enabled` switch still decides whether a stage runner is
-  installed at all (`src/cmd/hive/spektacularwire.go:114`).
+  installed at all (`PlanningEngineEnabled`,
+  `src/pkg/config/runs_config.go:432`).
 - **An unknown name fails config validation.** `ValidateEngine` rejects any
   name no engine registered and lists the registered ones
   (`src/pkg/config/runs_config.go:201`). Hive never falls back to another
   engine: if an unregistered name reaches boot anyway, `wirePlanningEngine`
   installs no stage runner and logs the registered names
-  (`src/cmd/hive/spektacularwire.go:56`).
+  (`src/cmd/hive/spektacularwire.go:63`).
 - **The engine name is recorded.** It is published on the dashboard status
   card as `spektacular.engine`, stamped on every stage receipt as
   `Engine.Name` with the engine's `ContractRevision`, and stamped as the
   imported epic's `MetaSource` (`src/pkg/dashboard/stage_leases.go:812`), so
   an epic planned by one engine is never adopted by another.
+
+Two optional engines are registered alongside the default. Each is pinned to
+a verified upstream release (see [the optional planning-engine
+pins](cli-pins.md#the-optional-planning-engine-pins)), is not installed into
+the images, and turns on only when it is both selected and enabled:
+
+| Engine | Select with | Enable with | Contract revision |
+| --- | --- | --- | --- |
+| Spektacular (default) | `runs.engine: spektacular` or unset | `runs.spektacular.enabled` | `spektacular-status/v2` |
+| OpenSpec | `runs.engine: openspec` | `runs.openspec.enabled` | `openspec-status/v1` |
+| Spec Kit | `runs.engine: speckit` | `runs.speckit.enabled` | `speckit-status/v1` |
+
+```yaml
+runs:
+  engine: openspec            # or speckit; unset means spektacular
+  openspec:
+    enabled: true             # default false
+    binary: openspec          # default; resolved through PATH
+    poll_interval_s: 30       # default
+  speckit:
+    enabled: true             # default false
+    binary: specify           # default; resolved through PATH
+    poll_interval_s: 30       # default
+```
+
+The Settings -> Features dialog and the admin MCP `feature_settings` tool
+expose the selector as `runsEngine`, validated against the engines the
+running build registered.
+
+#### The OpenSpec engine
+
+`src/pkg/openspec` adapts [Fission-AI/OpenSpec](https://github.com/Fission-AI/OpenSpec)
+(pinned at `2.3.0`). Every fact arrives through the CLI; Hive never opens an
+OpenSpec file. What maps cleanly:
+
+- **Status** is `openspec status --change <id> --json`. The spec-driven
+  schema's artifacts (`proposal`, `specs`, `design`, `tasks`, in dependency
+  order with statuses `done | skipped | ready | blocked`) map to Hive's two
+  stages: the spec stage observes `specs` (the requirements) and the plan
+  stage observes `tasks` (the implementation checklist). `done` and
+  `skipped` both count as final, because OpenSpec counts a skipped artifact
+  as satisfied without creating it; `ready` and `blocked` are draft.
+- **Slug resolution** is `openspec list --json`: an exact change-name match
+  or the newest change ending in `-<slug>`.
+- **Plan export** is `openspec instructions apply --change <id> --json`,
+  whose `tasks[]` entries (id, description, checkbox state) become Hive
+  tasks. The contract carries no dependency edges, so tasks chain to their
+  predecessor: OpenSpec's apply phase executes them in document order, and
+  the chain preserves that ordering.
+- **Spec read** renders the structured deltas of `openspec show <change>
+  --json` into the checkpoint summary's markdown body; the CLI offers no
+  raw-file read verb, and the deltas are the spec content it serves.
+
+What does not map: OpenSpec has no stale, superseded or archived document
+status, so those lease refusals can never fire for this engine; the
+`proposal` and `design` artifacts are OpenSpec-internal planning steps with
+no Hive stage analogue; and the Spektacular-specific hub executor is not
+installed (its stage prompts drive spektacular CLI verbs), so authoring
+stays with the relay/contributor path.
+
+#### The Spec Kit engine
+
+`src/pkg/speckit` adapts [github/spec-kit](https://github.com/github/spec-kit)
+(pinned at `1.4.9`, whose `specify` CLI ships as `specify-cli` on PyPI). This
+one is an honest partial adapter: the specify CLI scaffolds projects and
+reports its own version (`specify version --json`, which is what Probe
+runs), but it has no status verb for SDD artifacts, so the engine reads the
+project state Spec Kit itself documents and resolves: `.specify/feature.json`
+names the active feature directory, feature directories live under `specs/`
+as `<number>-<name>` or `<timestamp>-<name>`, and each holds `spec.md`,
+`plan.md` and `tasks.md`. What maps:
+
+- **Status** is artifact presence: the spec stage observes `spec.md`, the
+  plan stage observes `tasks.md`. An existing file is final; a missing one
+  is draft with the authoring command (`/speckit.specify`, `/speckit.tasks`)
+  as the current step.
+- **Slug resolution** is the active feature's directory name, or the newest
+  `specs/` directory matching the slug under either naming scheme.
+- **Plan export** parses the documented checkbox task format of `tasks.md`
+  (`- [ ] T001 [P] [US1] Description` under `## Phase N:` headings).
+  Dependency edges come only from the `(depends on T004)` annotations the
+  tasks template defines; the `[P]` parallel marker means no edge, and
+  unannotated tasks carry none.
+- **Spec read** returns `spec.md` with its frontmatter stripped.
+
+What does not map, precisely: Spec Kit has no document lifecycle at all, so
+an artifact exists or it does not and the stale, superseded and archived
+refusals can never fire; the checkbox state of `tasks.md` is implementation
+progress, not plan completeness, so the plan stage advances when the
+checklist exists and Hive's plan approval remains the gate; `plan.md` (the
+design document) has no Hive stage analogue; and, like OpenSpec, the hub
+executor is not installed, so authoring stays with the relay/contributor
+path.
 
 As of v6, the Hive hub/spoke image, hub image, and contributor-agent image
 ship a pinned `spektacular` release binary in `/usr/local/bin`, verified against

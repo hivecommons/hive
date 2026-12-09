@@ -19,6 +19,7 @@ import (
 // GET, never accepted on PUT): it names a local command the hive executes. List
 // keys (triage labels, recheck sources and egress allow-list) stay yaml-only.
 type featuresRunsBody struct {
+	RunsEngine              *string `json:"runsEngine"`
 	RunsCheckpointSpec      *bool   `json:"runsCheckpointSpec"`
 	RunsCheckpointPlan      *bool   `json:"runsCheckpointPlan"`
 	RunsCheckpointImplement *bool   `json:"runsCheckpointImplement"`
@@ -55,6 +56,19 @@ type featuresRunsBody struct {
 // dashboard import ratchet keeps this package off pkg/escalate.
 var runsWaitSeverities = []string{"decision", "info"}
 
+// knownRunsEngines lists the engine names the settings dialog may select:
+// the engines this build actually registered (config.RegisteredRunsEngines,
+// installed by pkg/planengine), or just the default while no engine package
+// is linked.
+func knownRunsEngines() []string {
+	if config.RegisteredRunsEngines != nil {
+		if names := config.RegisteredRunsEngines(); len(names) > 0 {
+			return names
+		}
+	}
+	return []string{config.DefaultRunsEngine}
+}
+
 // maxRunsSettingLen bounds the free-text runs settings (workflow versions and
 // the vibe-kanban project id).
 const maxRunsSettingLen = 200
@@ -65,6 +79,15 @@ const maxRunsSettingLen = 200
 // needs it since the recheck discovery proxy was retired.
 func (b featuresRunsBody) prepare(_ *config.Config) (func(*config.Config), error) {
 	var steps []func(*config.Config)
+
+	if b.RunsEngine != nil {
+		v := strings.ToLower(strings.TrimSpace(*b.RunsEngine))
+		known := knownRunsEngines()
+		if v != "" && !slices.Contains(known, v) {
+			return nil, fmt.Errorf("runs engine must be empty (default %s) or one of %s", config.DefaultRunsEngine, strings.Join(known, ", "))
+		}
+		steps = append(steps, func(c *config.Config) { c.Runs.Engine = v })
+	}
 
 	for _, f := range []struct {
 		v   *bool
@@ -236,6 +259,8 @@ func featuresRunsResponse(cfg *config.Config) map[string]interface{} {
 	r := cfg.Runs
 	vk := r.External.VibeKanban
 	return map[string]interface{}{
+		"runsEngine":              r.EngineOrDefault(),
+		"runsEngines":             knownRunsEngines(),
 		"runsCheckpointSpec":      r.CheckpointBlocks("spec"),
 		"runsCheckpointPlan":      r.CheckpointBlocks("plan"),
 		"runsCheckpointImplement": r.CheckpointBlocks("implement"),
@@ -273,6 +298,7 @@ func featuresRunsResponse(cfg *config.Config) map[string]interface{} {
 		"extVibeKanbanWorkflowVersion": vk.WorkflowVersion,
 
 		"runsDefaults": map[string]interface{}{
+			"runsEngine":                         config.DefaultRunsEngine,
 			"runsWaitTimeoutSeconds":             config.DefaultRunsWaitTimeoutSeconds,
 			"runsWaitSeverity":                   config.DefaultRunsWaitSeverity,
 			"runsTriageMinBodyChars":             config.DefaultTriageMinBodyChars,

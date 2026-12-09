@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.129.0)
+
+### Added
+
+- `GET /api/ci-cost` now reports `job_sample`: runner-minutes (sampled, and estimated per merged PR) and job queue wait p50/p90, read from the jobs of at most 20 completed runs per window and cached with the runs listing (#22642).
+
+### Fixed
+
+- A reviewer's HUMAN DECISION NEEDED line now @-mentions only dashboard mergers and owners who have write, maintain or admin permission on the PR's repository (one cached permission read per login and repo), instead of every dashboard owner; with none confirmed it names no one (#22716).
+- The merge gate no longer refuses a PR when the advisory `mutation` check from `mutation-advisory.yml` ends cancelled; it is exempted by exact name like `coverage-report` ([#22711](https://github.com/hivecommons/hive/issues/22711)).
+
 ## 2026-12-09 (v6.128.0)
 
 ### Added

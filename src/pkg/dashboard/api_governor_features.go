@@ -617,7 +617,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	if body.MaxStageRetries != nil {
 		cfg.Runs.MaxStageRetries = *body.MaxStageRetries
 	}
-	if body.RunStages != nil && !cfg.Runs.Spektacular.Enabled {
+	if body.RunStages != nil && !cfg.Runs.PlanningEngineEnabled() {
 		cfg.Governor.WorkSource.RunStages = *body.RunStages
 	}
 	if body.TriageEnabled != nil {

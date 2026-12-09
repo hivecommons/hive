@@ -36864,7 +36864,7 @@
           "History"
         ],
         "summary": "Get CI cost per repo",
-        "description": "Reports, for one repository managed by this hive (others return 403), workflow run wall-minutes per merged PR, runs and wall-minutes by head kind (change, base_sync, retrigger, rerun, merge_group, schedule, other) and by origin (hive_app, relay_contributor, person, bot), and the share of runs cancelled by a newer head. Reads one bounded runs listing (at most 3 pages of 100), cached for 10 minutes; truncated is true when the cap is hit. Runner-minutes and job queue wait p50/p90 come from a capped job sample: the jobs of at most 20 completed runs spread over the window, one page of 100 each, cached with the runs. Empty retriggers (head tree equal to its first parent's) come from a capped parent-tree read: at most 15 distinct heads, two git commit lookups each, cached with the runs.",
+        "description": "Reports, for one repository managed by this hive (others return 403), workflow run wall-minutes per merged PR, runs and wall-minutes by head kind (change, base_sync, retrigger, rerun, merge_group, schedule, other) and by origin (hive_app, relay_contributor, person, bot), and the share of runs cancelled by a newer head. Reads one bounded runs listing (at most 3 pages of 100), cached for 10 minutes; truncated is true when the cap is hit. Runner-minutes and job queue wait p50/p90 come from a capped job sample: the jobs of at most 20 completed runs spread over the window, one page of 100 each, cached with the runs. Empty retriggers (head tree equal to its first parent's) come from a capped parent-tree read: at most 15 distinct heads, two git commit lookups each, cached with the runs. Merge-queue ejections by reason come from the merge_group runs already in the runs listing, at no extra API cost.",
         "parameters": [
           {
             "name": "repo",
@@ -37029,6 +37029,55 @@
                         },
                         "queue_wait_p90_seconds": {
                           "type": "number"
+                        }
+                      }
+                    },
+                    "merge_queue": {
+                      "type": "object",
+                      "description": "Merge-queue ejections by reason, from the window's merge_group runs (head branch gh-readonly-queue/<base>/pr-<N>-<sha>); omitted when there are none. A PR was ejected when its last merge group in the window had a run conclude failure, timed_out, startup_failure, action_required or cancelled.",
+                      "properties": {
+                        "groups": {
+                          "type": "integer",
+                          "description": "Distinct merge groups with a run created in the window."
+                        },
+                        "prs": {
+                          "type": "integer",
+                          "description": "Distinct PRs those groups were built for."
+                        },
+                        "ejections": {
+                          "type": "integer",
+                          "description": "PRs whose last group in the window was unsuccessful."
+                        },
+                        "requeued": {
+                          "type": "integer",
+                          "description": "Unsuccessful groups followed by a later group for the same PR (queue rebuilt); not ejections."
+                        },
+                        "pending": {
+                          "type": "integer",
+                          "description": "PRs whose last group is still running with no failed run."
+                        },
+                        "ejection_share": {
+                          "type": "number",
+                          "description": "Ejections over PRs whose last group finished; omitted when none finished."
+                        },
+                        "by_reason": {
+                          "type": "object",
+                          "description": "Ejections by reason: the group's most decisive run conclusion (failure, timed_out, startup_failure, action_required, cancelled).",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "ejections": {
+                                "type": "integer"
+                              },
+                              "workflows": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": "integer"
+                                },
+                                "description": "Ejections per workflow name whose run concluded with this reason."
+                              }
+                            }
+                          }
                         }
                       }
                     }
