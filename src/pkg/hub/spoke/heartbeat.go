@@ -1478,6 +1478,7 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 	var freshCollect FreshStatusCollector
 	var onUpgradePolicy UpgradePolicyCallback
 	var onUpgradeAnnounce UpgradeAnnounceCallback
+	var onPermissionsSignal PermissionsSignalCallback
 	var activitySrc *ActivitySource
 	for _, cb := range callbacks {
 		switch fn := cb.(type) {
@@ -1511,6 +1512,8 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 			onUpgradePolicy = fn
 		case UpgradeAnnounceCallback:
 			onUpgradeAnnounce = fn
+		case PermissionsSignalCallback:
+			onPermissionsSignal = fn
 		case ActivitySource:
 			activitySrc = &fn
 		}
@@ -1602,6 +1605,9 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 		}
 		if resp.Breaker != "" && onBreaker != nil {
 			onBreaker(resp.Breaker)
+		}
+		if (resp.PermissionsManifestVersion > 0 || resp.PermissionRecheck != nil) && onPermissionsSignal != nil {
+			onPermissionsSignal(resp.PermissionsManifestVersion, resp.PermissionRecheck)
 		}
 	}
 
@@ -3071,7 +3077,36 @@ type HeartbeatResponse struct {
 	// them (self_host_aliases.go), because on a push-reported cluster the hub
 	// cannot patch it. Empty means the cluster declares none: leave it alone.
 	HostAliases []HostAlias `json:"host_aliases,omitempty"`
+	// PermissionsManifestVersion is the version of the hub's
+	// desired-permissions manifest (#22483), decoded from
+	// hub.HeartbeatResponse.PermissionsManifestVersion. 0 means the hub has
+	// none configured.
+	PermissionsManifestVersion int `json:"permissions_manifest_version,omitempty"`
+	// PermissionRecheck is set when the hub's recorded grant for this hive's
+	// installation is below the manifest: re-run the App permission
+	// preflight now instead of waiting for the poll (#22484).
+	PermissionRecheck *PermissionRecheck `json:"permission_recheck,omitempty"`
 }
+
+// PermissionRecheck mirrors hub.PermissionRecheck (#22483).
+type PermissionRecheck struct {
+	ManifestVersion int             `json:"manifest_version"`
+	InstallationID  int64           `json:"installation_id"`
+	Missing         []PermissionGap `json:"missing"`
+}
+
+// PermissionGap mirrors hub.PermissionGap: one manifest permission the hub's
+// recorded grant does not meet. Granted is "" when not granted at all.
+type PermissionGap struct {
+	Name     string `json:"name"`
+	Required string `json:"required"`
+	Granted  string `json:"granted,omitempty"`
+}
+
+// PermissionsSignalCallback is called on every beat whose response carries a
+// permissions manifest version or a permission recheck (#22484). recheck is
+// nil when the hub sent none.
+type PermissionsSignalCallback func(manifestVersion int, recheck *PermissionRecheck)
 
 // HubBanner is a message from the hub admin displayed on spoke dashboards.
 type HubBanner struct {

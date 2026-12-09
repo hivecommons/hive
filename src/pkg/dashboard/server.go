@@ -751,6 +751,10 @@ type Server struct {
 	hubBannerMu sync.RWMutex
 	hubBanner   *HubBannerState
 
+	// appPermHub is the hub permissions manifest state of the App permission
+	// preflight (app_permission_alert.go, #22484).
+	appPermHub appPermissionHubState
+
 	// workSourceExternalStatsMu guards the last eval cycle's reading of the
 	// configured work_source.external adapter's worksource.DisplaySource
 	// (ADR-0020, "Dashboard terminology", #10174). nil when the configured
