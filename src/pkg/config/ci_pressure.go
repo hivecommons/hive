@@ -7,12 +7,12 @@ import (
 
 // CIPressureConfig is governor.ci_pressure (hivecommons/hive#22649): the CI
 // pressure signal derives normal | busy | saturated from a repo's queued
-// workflow runs. In this slice the signal is observed only; nothing is
-// deferred in any mode.
+// workflow runs. Under enforce, busy or worse parks the speculative CI
+// producers for the cycle (#22650); observe only logs what would be parked.
 type CIPressureConfig struct {
-	// Mode is off | observe | enforce (default observe). enforce is accepted
-	// so configs can be written ahead of the slice that acts on the level; it
-	// behaves as observe until then.
+	// Mode is off | observe | enforce (default observe). off skips the probe;
+	// enforce parks the speculative CI producers while the level is busy or
+	// worse (see decideCIPressureDeferral).
 	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
 	// QueuedBusy / QueuedSaturated are queued-run counts at which the level
 	// becomes busy / saturated (defaults 5 / 20).

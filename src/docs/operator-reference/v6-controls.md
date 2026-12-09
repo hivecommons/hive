@@ -324,3 +324,42 @@ project:
     - repo: docs
       max_open_held_prs: 5            # this repository only
 ```
+
+## CI pressure (`governor.ci_pressure`)
+
+The governor reads each repository's GitHub Actions queue every eval cycle and
+grades it `normal`, `busy` or `saturated`
+([#22649](https://github.com/hivecommons/hive/issues/22649)). The level shows
+as a pill on the repo card and as `repos[].ciPressure` in `/api/status`.
+
+- **Cost:** the probe makes 2 list calls per repository per eval cycle (one
+  page of queued runs, one page of in-progress runs). It is skipped on cycles
+  where the budget governor already drops optional work.
+- **Levels:** a repo is `saturated` when its queued-run count reaches
+  `queued_saturated` (default `20`) or its oldest queued run has waited
+  `oldest_queued_saturated` (default `30m`), and `busy` at `queued_busy`
+  (default `5`) or `oldest_queued_busy` (default `10m`). A `0` or unset
+  threshold takes the default.
+- **Modes:** `observe` (the default) records the level and logs which
+  speculative CI producers `enforce` would park, changing nothing. `enforce`
+  parks those producers for the cycle while the level is busy or worse: the
+  stale-red base refresh, the held-PR mergeability refresh, transient and
+  shared-CI re-runs, and dependency-bot rebase requests
+  ([#22650](https://github.com/hivecommons/hive/issues/22650)). `off` skips
+  the probe and its API calls entirely.
+- **Scope:** `repo` (the default) judges each repository on its own queue;
+  `org` sums the queues and gives every repository the org-wide level.
+
+```yaml
+governor:
+  ci_pressure:
+    mode: observe            # off | observe | enforce
+    scope: repo              # repo | org
+    queued_busy: 5
+    queued_saturated: 20
+    oldest_queued_busy: 10m
+    oldest_queued_saturated: 30m
+```
+
+Implementation: `src/pkg/config/ci_pressure.go`,
+`src/cmd/hive/ci_pressure_decision.go`, `src/pkg/github/ci_pressure.go`.
