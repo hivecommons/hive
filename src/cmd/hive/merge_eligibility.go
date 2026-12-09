@@ -229,6 +229,31 @@ func dashboardOwnerLogin(cfg *config.Config) func(login string) bool {
 	}
 }
 
+// reviewDecidersFor reports whether author holds at least the merger role
+// in dashboard.authorized_users, and the GitHub logins (author excluded) that
+// do: the people a HUMAN DECISION NEEDED line is addressed to when the author
+// cannot decide (hivecommons/hive#22567). Non-GitHub identities are skipped
+// because they cannot be @-mentioned.
+func reviewDecidersFor(cfg *config.Config, author string) (bool, []string) {
+	if cfg == nil {
+		return false, nil
+	}
+	author = strings.TrimSpace(strings.TrimPrefix(author, "@"))
+	authorCanDecide := trustedMergerFunc(cfg)(author)
+	var deciders []string
+	for _, entry := range cfg.Dashboard.AuthorizedUsers {
+		name, _ := dashboard.AuthorizedUserEntry(entry)
+		login := strings.TrimPrefix(strings.TrimSpace(name), "github:")
+		if login == "" || strings.Contains(login, ":") || config.IdentityMatchKey(login) == config.IdentityMatchKey(author) {
+			continue
+		}
+		if role, ok := cfg.Dashboard.AuthorizedRole(login); ok && config.RoleAtLeast(role, config.RoleMerger) {
+			deciders = append(deciders, login)
+		}
+	}
+	return authorCanDecide, deciders
+}
+
 // contributorRelayKnown answers authorkind's weakest author/clanker signal:
 // the login has a contributor profile on this hive, i.e. runs a relay that
 // targets it. It only decides a PR whose body carries no hive marker.

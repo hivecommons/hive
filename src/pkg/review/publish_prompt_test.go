@@ -148,6 +148,7 @@ func TestRoutingDoesNotMentionBotAuthors(t *testing.T) {
 func TestRoutingMentionsHumanAuthors(t *testing.T) {
 	pr := testPR()
 	pr.Author = "@clubanderson"
+	pr.AuthorCanDecide = true
 	got := BuildPerspectivePromptOpts(PerspectiveCorrectness, pr, true)
 
 	if !strings.Contains(got, "mention @clubanderson (the PR author)") {
@@ -159,6 +160,30 @@ func TestRoutingMentionsHumanAuthors(t *testing.T) {
 	}
 	if strings.Contains(got, "Do NOT @-mention the PR author") {
 		t.Error("prompt suppressed the mention for a human author")
+	}
+}
+
+// TestRoutingNamesMergerNotTrustedAuthor covers hivecommons/hive#22567: a
+// trusted contributor who is not a merger cannot make the decision, so the
+// line must not be addressed to them, and a merger who can must be named.
+func TestRoutingNamesMergerNotTrustedAuthor(t *testing.T) {
+	pr := testPR()
+	pr.Author = "kylerankin"
+	pr.Labels = []string{"role/trusted", "author/clanker"}
+	pr.Deciders = []string{"Danathar", "kylerankin", "hive-app[bot]"}
+	got := buildRoutingInstruction(pr)
+
+	if strings.Contains(got, "mention @kylerankin (the PR author) so the person who can act") {
+		t.Error("routing tells the reviewer to mention a non-merger author as the person who acts")
+	}
+	if !strings.Contains(got, "mention @Danathar (a merger on this hive)") {
+		t.Errorf("routing does not name a merger as the decider:\n%s", got)
+	}
+	if !strings.Contains(got, "cannot make this decision") || !strings.Contains(got, "for context") {
+		t.Error("routing does not limit the non-merger author to a context mention")
+	}
+	if strings.Contains(got, "@kylerankin (a merger") || strings.Contains(got, "@hive-app[bot]") {
+		t.Error("routing lists the author or a bot among the deciders")
 	}
 }
 

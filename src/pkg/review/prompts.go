@@ -144,6 +144,15 @@ type PullRequest struct {
 	// passed (checkRecoveredRevisitDue). Never part of a prompt.
 	RequiredChecks           []RequiredCheckRun
 	RequiredChecksObservedAt time.Time
+	// AuthorCanDecide is true when the PR author holds at least the merger
+	// role on this hive, so a HUMAN DECISION NEEDED line can be addressed to
+	// them. Deciders are the logins that hold that role (mergers and owners,
+	// author excluded), named on the line instead when the author cannot
+	// decide (hivecommons/hive#22567). Both are set by the caller from
+	// dashboard.authorized_users; unset means the author is not addressed as
+	// the decider.
+	AuthorCanDecide bool
+	Deciders        []string
 }
 
 func PullRequestBodyDigest(title, body string) string {
