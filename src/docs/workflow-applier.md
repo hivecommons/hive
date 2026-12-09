@@ -175,7 +175,7 @@ The two halves check the approver differently:
 | Check | Hive (dispatch) | Applier (before applying) |
 |---|---|---|
 | Repository role of the approver | `write`, `maintain` or `admin` on the issue's repository | `maintain` or `admin` on the target repository |
-| Where the approval must be | A `/hive approve` or `/hive decision` comment, or the dashboard | A comment by the approver, posted after the diff, whose first line is an approval command |
+| Where the approval must be | A `/hive approve` or `/hive decision` comment, or the dashboard | A comment by the approver, posted after the diff and after its last edit, whose first line is an approval command; editing the diff after approval needs a fresh `/hive approve` |
 | Diff identity | Computes `diff_sha256` | Recomputes the hash of the last `diff` block at `comment_url` and compares it with `diff_sha256` |
 
 So, in practice:
@@ -207,7 +207,7 @@ dispatches or refuses the same approval twice. The reply is one of:
 
 A *dispatched* reply does not mean the change applied: the applier can still
 refuse the run. Its failed run names the check that failed, for example
-`no /hive approve by <login> on the issue after the diff was posted` or
+`no /hive approve by <login> on the issue after the diff was posted or last edited` or
 `<login> has 'write' on <repo>; approval needs maintain or admin`.
 
 The push-and-PR version's pull request is titled
