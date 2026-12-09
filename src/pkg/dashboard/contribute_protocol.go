@@ -171,6 +171,7 @@ func serverCapabilities() []string {
 		capQuotaHoldV1,
 		capBusyElsewhereV1,
 		capEvalTaskV1,
+		capConsoleDiagnosticsV1,
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/hivecommons/hive/pkg/agentaudit"
 	"github.com/hivecommons/hive/pkg/classify"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/consolediag"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -92,9 +93,12 @@ func wsSameOrigin(r *http.Request) bool {
 }
 
 type ContributorConnection struct {
-	ws      *websocket.Conn
-	connID  string
-	profile *ContributorProfile
+	ws     *websocket.Conn
+	connID string
+	// consoleBusy is set while one console_diag batch from this connection
+	// is being stored (contribute_console_diag.go).
+	consoleBusy atomic.Bool
+	profile     *ContributorProfile
 	// Immutable handshake credential: profile refreshes must not adopt a rotated token.
 	registrationTokenHash string
 	cliBackend            string
@@ -611,6 +615,14 @@ func wsMessageFromExternal(msg ExternalExecutionMessage) WSMessage {
 type WSMessage struct {
 	Type string `json:"type"`
 	Seq  int    `json:"seq,omitempty"`
+	// RelayStart, ConsoleEntries, Through and Retry carry the console
+	// diagnostics frames (console_diag / console_diag_ack, capability
+	// console_diagnostics_v1, hivecommons/hive#22607). Additive: no other
+	// frame sets them.
+	RelayStart     string              `json:"relay_start,omitempty"`
+	ConsoleEntries []consolediag.Entry `json:"entries,omitempty"`
+	Through        uint64              `json:"through,omitempty"`
+	Retry          bool                `json:"retry,omitempty"`
 	// Priority, Mode and FixPRs mirror WSTaskAssign for Kind "fix-pr"
 	// task_assign messages (hivecommons/hive#12436).
 	Priority                     string         `json:"priority,omitempty"`
@@ -1490,6 +1502,12 @@ func (c *ContributorConnection) advisor() advisorInfo {
 type ContributeWSHub struct {
 	connections map[string]*ContributorConnection
 	mu          sync.RWMutex
+	// consoleTasks remembers which tasks were assigned to which contributor
+	// identity, so console diagnostics keep only a task association the
+	// connection owns (hivecommons/hive#22607). consoleStoreHook replaces
+	// the server's console diagnostics store; a test hook.
+	consoleTasks     consoleTaskLedger
+	consoleStoreHook func() *consolediag.Store
 	// evalQueue is the operator eval queue (hivecommons/hive#22339;
 	// contribute_eval.go), loaded from evalQueueFile on first use.
 	// evalSelectProduction is a test hook standing in for selectTask in
@@ -3308,6 +3326,11 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			s.handleBusyElsewhere(msg)
 		case "knowledge_state":
 			s.handleKnowledgeState(msg)
+		case "console_sharing":
+			s.handleConsoleSharing(msg)
+		case "console_diag":
+			// #22607: stored off the read loop; never delays the frames above.
+			s.handleConsoleDiag(msg)
 		case "pong":
 			if s.contributor != nil {
 				s.contributor.mu.Lock()
@@ -3910,6 +3933,9 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		h.logger.Warn("[contribute-ws] failed to send auth_ok", "username", profile.GitHubUsername, "error", err)
 		return true
 	}
+	// #22607: an older relay cannot send console diagnostics; say so in the
+	// store, so a read for it reports an unsupported client, not silence.
+	h.noteConsoleClient(s.contributor)
 	if caps != nil && caps.DeclaresCapability(capExtExecOMP) {
 		if h.server != nil && h.server.externalExecLinked(extExecEngineOMP) {
 			s.contributor.startExternalPeer(context.Background(), h, strings.TrimSpace(msg.Incarnation), strings.TrimSpace(msg.WorkbenchVersion))

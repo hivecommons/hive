@@ -1706,7 +1706,7 @@ const RELAY_PROTOCOL_VERSION = '1.4';
 // contributorProtocolVersion), so RELAY_PROTOCOL_VERSION is deliberately NOT
 // bumped here and stays in step with the hub, keeping
 // TestRelayProtocolVersionMatchesHub honest.
-const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1'];
+const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1'];
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
 // When one of this contributor's earlier PRs goes red the hub pushes a
@@ -2375,6 +2375,100 @@ function reportBusyElsewhere(hub) {
 
 function reportBusyElsewhereToHubs() {
   for (const hub of hubs) reportBusyElsewhere(hub);
+}
+
+// ── Console diagnostics transport (#22607) ──────────────────────────────────
+// Forwards the sanitized console capture (#22606) to each hive over its own
+// authenticated socket; see lib/contributor-console-transport.js for the
+// protocol, routing and bounds. The context below is read when a line is
+// PRINTED, so a line keeps the hive and task it was printed for however late
+// it is uploaded. consoleHubContext is set while one hub's socket events run.
+const consoleTransportLib = require('./lib/contributor-console-transport.js');
+const CONSOLE_WS_BUFFER_LIMIT = 256 * 1024;
+const CONSOLE_TICK_MS = 1000;
+let consoleTransport = null;
+let consoleLauncherReader = null;
+let consoleTickTimer = null;
+let consoleHubContext = null;
+let consoleStartupPhase = true;
+
+function consoleContext() {
+  const ctx = {};
+  const hubIdx = consoleHubContext ? hubs.indexOf(consoleHubContext) : -1;
+  if (hubIdx >= 0) ctx.hub = hubIdx;
+  const task = currentTask && !isLocalOnlyTask(currentTask) ? currentTask : null;
+  if (task) {
+    const taskHub = hubs.indexOf(task._hub || hubs[activeHubIndex]);
+    // A line printed while handling another hub's socket is not this task's.
+    if (taskHub >= 0 && (hubIdx < 0 || hubIdx === taskHub)) {
+      ctx.taskHub = taskHub;
+      ctx.task = task.task_id;
+      if (Number.isSafeInteger(task.task_gen)) ctx.gen = task.task_gen;
+    }
+  }
+  if (consoleStartupPhase) ctx.startup = true;
+  return ctx;
+}
+
+function inConsoleHub(hub, fn) {
+  const prev = consoleHubContext;
+  consoleHubContext = hub;
+  try { return fn(); } finally { consoleHubContext = prev; }
+}
+
+function consoleHubSocketOpen(hub) {
+  return !!(hub && hub.authenticated && hub.ws && hub.ws.readyState === WebSocket.OPEN);
+}
+
+function consoleSendRaw(hub, frame) {
+  if (!consoleHubSocketOpen(hub)) return false;
+  try { hub.ws.send(JSON.stringify(frame)); return true; } catch (_) { return false; }
+}
+
+function startConsoleTransport(consent) {
+  if (consoleTransport) return consoleTransport;
+  consoleTransport = consoleTransportLib.createConsoleTransport({
+    hubs: hubs.map((hub, i) => ({ consent: !!consent[i] && !hub.disabled, markers: consoleTransportLib.hubMarkers(hub.url, hub.hiveName) })),
+    relayStart: relaySession,
+    send: (i, frame) => consoleSendRaw(hubs[i], frame),
+    notice: (msg) => console.log(msg),
+  });
+  if (consent.some(Boolean)) {
+    consoleLauncherReader = consoleTransportLib.createLauncherReader(
+      process.env.HIVE_CONSOLE_LAUNCHER_SPOOL_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'contributor-console-launcher.jsonl'),
+      { onRecord: (rec) => consoleTransport.route(rec) });
+  }
+  consoleTickTimer = setInterval(consoleTick, CONSOLE_TICK_MS);
+  if (typeof consoleTickTimer.unref === 'function') consoleTickTimer.unref();
+  return consoleTransport;
+}
+
+function consoleTick() {
+  if (!consoleTransport || shuttingDown) return;
+  try {
+    if (consoleLauncherReader) consoleLauncherReader.poll();
+    consoleTransport.tick((i) => consoleHubSocketOpen(hubs[i]) && hubs[i].ws.bufferedAmount < CONSOLE_WS_BUFFER_LIMIT);
+  } catch (_) { /* diagnostics never stop the relay */ }
+}
+
+function consoleOnAuthenticated(hub) {
+  consoleStartupPhase = false;
+  if (!consoleTransport) return;
+  const i = hubs.indexOf(hub);
+  if (i < 0) return;
+  const frames = consoleTransport.onAuthenticated(i, {
+    serverCapabilities: hub.serverCapabilities,
+    maxFrameBytes: hub.maxFrameBytes,
+    url: hub.url,
+    hiveName: hub.hiveName,
+  });
+  for (const frame of frames) consoleSendRaw(hub, { ...frame, seq: nextSeq() });
+}
+
+function consoleOnDisconnected(hub) {
+  if (!consoleTransport) return;
+  const i = hubs.indexOf(hub);
+  if (i >= 0) consoleTransport.onDisconnected(i);
 }
 
 let progressInterval = null;
@@ -12541,6 +12635,9 @@ function handleMessage(data, hub) {
       hub.authFailed = false;
       hub.connectionId = msg.connection_id || '';
       hub.serverCapabilities = Array.isArray(msg.server_capabilities) ? msg.server_capabilities.slice() : [];
+      // #22607: report this hive's console diagnostics sharing state and
+      // replay what was buffered while disconnected, if the hub takes it.
+      consoleOnAuthenticated(hub);
       // A fresh connection starts out not held on the hub; restate a live hold
       // before anything else so contributor-first cover is right from the start.
       hub.quotaHoldSent = false;
@@ -12627,6 +12724,11 @@ function handleMessage(data, hub) {
       recordHubSeen(hub);
       if (!currentTask && !hubHasSelectedWork(hubs[activeHubIndex])) chooseHubForNextTask('scope_ack');
       maybeAskActiveHubForWork();
+      break;
+
+    case 'console_diag_ack':
+      // #22607: the hub stored (or deduplicated) a console diagnostics batch.
+      if (consoleTransport) consoleTransport.onAck(hubs.indexOf(hub), msg);
       break;
 
     case 'auth_failed':
@@ -13199,12 +13301,12 @@ function connectHub(hub) {
   invalidateReadyRetry(hub, 'connecting');
   if (hub.ws) { try { hub.ws.removeAllListeners(); hub.ws.terminate(); } catch (_) {} }
   const gen = ++hub.connectGeneration;
-  console.log(`Connecting to ${hub.url}...`);
+  inConsoleHub(hub, () => console.log(`Connecting to ${hub.url}...`));
   hub.ws = new WebSocket(hub.url);
 
   hub.ws.on('open', () => {
     if (gen !== hub.connectGeneration) return;
-    console.log(`Connected to ${hub.url}`);
+    inConsoleHub(hub, () => console.log(`Connected to ${hub.url}`));
     hub.reconnectDelay = BASE_RECONNECT_DELAY_MS;
     hub.lastPong = Date.now();
     hub.lastPingSentAt = 0;
@@ -13234,7 +13336,7 @@ function connectHub(hub) {
 
   hub.ws.on('message', (data) => {
     if (gen !== hub.connectGeneration) return;
-    handleMessage(data.toString(), hub);
+    inConsoleHub(hub, () => handleMessage(data.toString(), hub));
   });
 
   // A PROTOCOL-level Pong counts as liveness exactly as the JSON 'pong' does
@@ -13252,9 +13354,10 @@ function connectHub(hub) {
     recordHubSeen(hub, hub.lastPong);
   });
 
-  hub.ws.on('close', (code, reason) => {
+  hub.ws.on('close', (code, reason) => inConsoleHub(hub, () => {
     if (gen !== hub.connectGeneration) return;
     if (hub.heartbeatInterval) { clearInterval(hub.heartbeatInterval); hub.heartbeatInterval = null; }
+    consoleOnDisconnected(hub);
     if (hub.tlsHostMismatch) {
       // The error handler already printed the remediation and either redialed
       // the hub-resolved URL (bumping connectGeneration, so we never get here)
@@ -13281,13 +13384,13 @@ function connectHub(hub) {
     invalidateReadyRetry(hub, 'socket closed');
     hub.reconnectTimer = setTimeout(() => connectHub(hub), hub.reconnectDelay);
     hub.reconnectDelay = Math.min(hub.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
-  });
+  }));
 
-  hub.ws.on('error', (err) => {
+  hub.ws.on('error', (err) => inConsoleHub(hub, () => {
     if (gen !== hub.connectGeneration) return;
     console.error(`WebSocket error on ${hub.url}:`, err.message);
     if (isTLSHostMismatchError(err)) handleTLSHostMismatch(hub, err);
-  });
+  }));
 }
 
 function connect() {
@@ -13761,6 +13864,10 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    // #22607: console diagnostics emit-time context, for routing tests.
+    __consoleContext: () => consoleContext(),
+    __inConsoleHub: (hub, fn) => inConsoleHub(hub, fn),
+    __setConsoleStartupPhase: (v) => { consoleStartupPhase = !!v; },
     // Task-start stamp the usage sum scopes its transcript reads to (#22331).
     setCurrentTaskStartedAt: (v) => { currentTaskStartedAt = v; },
     // Stage-072 fix-pr interrupt surface (hivecommons/hive#12436).
@@ -13944,9 +14051,18 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   }
   // #22606: opt-in, sanitized console diagnostics spool, local and container
   // modes alike. A no-op unless HIVE_CONSOLE_DIAGNOSTICS opts a hive in.
-  require('./lib/contributor-console.js').startRelayConsoleCapture({
-    configDir: CONTRIBUTOR_CONFIG_DIR, session: relaySession, patterns: RELAY_SECRET_PATTERNS,
-  });
+  // #22607: the transport is created whatever the consent, so a hub that
+  // supports console diagnostics learns this relay's sharing state (disabled
+  // included) rather than reading it as an unsupported client.
+  {
+    const consoleLib = require('./lib/contributor-console.js');
+    const { hives } = consoleLib.consentFromEnv(process.env[consoleLib.CONSENT_ENV], hubs.length);
+    const transport = startConsoleTransport(hives);
+    consoleLib.startRelayConsoleCapture({
+      configDir: CONTRIBUTOR_CONFIG_DIR, session: relaySession, patterns: RELAY_SECRET_PATTERNS,
+      context: consoleContext, onRecord: (rec) => transport.route(rec),
+    });
+  }
   if (BACKEND === 'pi' && !PI_SELECTION.valid) {
     console.error(`FATAL: ${PI_SELECTION.error}`);
     if (CONTRIBUTOR_MODE === MODE_HEADLESS) {

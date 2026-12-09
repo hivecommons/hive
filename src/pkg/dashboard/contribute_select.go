@@ -1714,6 +1714,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	c.mu.Lock()
 	c.currentTask = assignment
 	c.currentTaskGen = gen
+	h.noteConsoleTask(c, assignment.TaskID, gen)
 	// #2568: start the hub-owned lease clock. task_progress renews it; cleanupLoop
 	// auto-releases the task if it is not renewed within wsTaskTimeout.
 	c.lastLeaseRenew = assignedAt
