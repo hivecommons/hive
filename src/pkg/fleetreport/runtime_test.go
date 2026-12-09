@@ -422,6 +422,24 @@ func TestEvaluateGitHubAppStatusesPermissionStaysLocal(t *testing.T) {
 	}
 }
 
+// A refused plain-HTTP forward to a private destination is the proxy guard
+// working as built; reaching the host is an operator choice (NO_PROXY or
+// HIVE_PROXY_ALLOW_PRIVATE_FORWARD), so the class stays info-only on the
+// spoke and is never filed upstream (#17940, #22499).
+func TestEvaluateProxyPlainForwardRefusedStaysLocal(t *testing.T) {
+	now := time.Date(2026, 12, 8, 22, 0, 0, 0, time.UTC)
+	refusedEv := Evidence{Class: ClassProxyPlainForwardRefused, Component: "github-proxy", Severity: "low", Count: 8, Message: "proxy: plain HTTP forward refused", Attributable: true}
+	panicEv := Evidence{Class: ClassPanicRecovered, Component: "dashboard", Severity: "high", Count: 1, Message: "panic in handler: nil deref", Attributable: true}
+	obs := Observation{EpochStart: now, HiveID: "hive-a", Version: "v6.112.0", HiveSlug: "example", ProjectOrg: "acme", Evidence: []Evidence{refusedEv, panicEv}, Now: now}
+	res := Evaluate(obs, State{}, false)
+	if len(res.Reports) != 1 || res.Reports[0].Class != ClassPanicRecovered {
+		t.Fatalf("reports = %#v, want only %s", res.Reports, ClassPanicRecovered)
+	}
+	if _, ok := res.State.Open[RuntimeFingerprint(refusedEv.Class, refusedEv.Message)]; ok {
+		t.Fatal("info-only proxy_plain_forward_refused evidence opened a tracker entry")
+	}
+}
+
 func TestDefaultTrackerPackageHelpersAndEviction(t *testing.T) {
 	now, advance := fakeClock(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC))
 	tr := NewRuntimeTracker(now)
