@@ -176,7 +176,7 @@ func TestRoutingNamesMergerNotTrustedAuthor(t *testing.T) {
 	if strings.Contains(got, "mention @kylerankin (the PR author) so the person who can act") {
 		t.Error("routing tells the reviewer to mention a non-merger author as the person who acts")
 	}
-	if !strings.Contains(got, "mention @Danathar (a merger on this hive)") {
+	if !strings.Contains(got, "mention @Danathar (a merger on this hive with write access to this repository)") {
 		t.Errorf("routing does not name a merger as the decider:\n%s", got)
 	}
 	if !strings.Contains(got, "cannot make this decision") || !strings.Contains(got, "for context") {

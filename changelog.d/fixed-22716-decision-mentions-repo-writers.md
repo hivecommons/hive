@@ -1,0 +1,1 @@
+- A reviewer's HUMAN DECISION NEEDED line now @-mentions only dashboard mergers and owners who have write, maintain or admin permission on the PR's repository (one cached permission read per login and repo), instead of every dashboard owner; with none confirmed it names no one (#22716).

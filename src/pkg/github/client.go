@@ -71,6 +71,10 @@ type Client struct {
 	// degrades instead of re-issuing a refused write (statuses_grant.go,
 	// hivecommons/hive#22303). Zero value is ready to use.
 	statusesGrant statusesGrantMemo
+	// reviewWriters caches which logins can write to which repository, for
+	// the HUMAN DECISION NEEDED addressees (review_decider_permission.go,
+	// hivecommons/hive#22716). Zero value is ready to use.
+	reviewWriters reviewWriterCache
 	// lastGoodEnum keeps each repo's newest successful enumeration so a
 	// transiently refused fetch does not publish the repo as empty
 	// (enumerate_lastgood.go). Zero value is ready to use.
