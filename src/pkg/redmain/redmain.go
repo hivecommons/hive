@@ -89,6 +89,10 @@ type FixPR struct {
 	Confirmed bool `json:"confirmed,omitempty"`
 	// WaitingOn names who the fix PR is waiting on (reviewers, CI, author).
 	WaitingOn string `json:"waiting_on,omitempty"`
+	// CarriedBy is the open stack PR that carries this fix, 0 when none: the
+	// fix is the bottom of that stack and lands with it, so the fix-main
+	// task targets the stack, not a second fix (hivecommons/hive#22656).
+	CarriedBy int `json:"carried_by,omitempty"`
 }
 
 // Fact is a repo whose default branch has had a required check red for
@@ -195,7 +199,11 @@ func (f *Fact) PauseReason() string {
 	}
 	b.WriteString(". ")
 	if fix := f.PrimaryFix(); fix != nil {
-		fmt.Fprintf(&b, "The fix is #%d (waiting on %s) — help it land (review it, repair its CI) instead of opening new PRs that will be red too. ", fix.Number, firstNonEmpty(fix.WaitingOn, "review"))
+		if fix.CarriedBy > 0 {
+			fmt.Fprintf(&b, "The fix is #%d, carried by stack #%d: help the stack land (review it, repair its CI) instead of opening new PRs that will be red too. ", fix.Number, fix.CarriedBy)
+		} else {
+			fmt.Fprintf(&b, "The fix is #%d (waiting on %s) — help it land (review it, repair its CI) instead of opening new PRs that will be red too. ", fix.Number, firstNonEmpty(fix.WaitingOn, "review"))
+		}
 	} else {
 		b.WriteString("No fix PR is open yet. ")
 	}
@@ -211,12 +219,17 @@ func (f *Fact) PauseReason() string {
 // FixMainTask is the single fix-main task for the repo while main is red
 // (hivecommons/hive#22656): per-PR fixes for base-red checks stay skipped,
 // and the one task prefers the open PR that FixesMain (kick its review and
-// repair) over starting a new one. Empty for a nil fact.
+// repair) over starting a new one. When that fix PR is the bottom of a
+// stack, the task lands the stack, since the fix gates there. Empty for a
+// nil fact.
 func (f *Fact) FixMainTask() string {
 	if f == nil {
 		return ""
 	}
 	if fix := f.PrimaryFix(); fix != nil {
+		if fix.CarriedBy > 0 {
+			return fmt.Sprintf("FIX-MAIN TASK (one per repo): the fix #%d is the bottom of stack #%d, so land the stack: review it, repair its CI, and kick its review; do not start a second fix. Do not repair other PRs whose only failures are the red base checks.", fix.Number, fix.CarriedBy)
+		}
 		return fmt.Sprintf("FIX-MAIN TASK (one per repo): land #%d (waiting on %s) — review it, repair its CI, and kick its review; do not start a second fix. Do not repair other PRs whose only failures are the red base checks.", fix.Number, firstNonEmpty(fix.WaitingOn, "review"))
 	}
 	if f.TrackingIssue > 0 {

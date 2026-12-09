@@ -295,6 +295,42 @@ func TestRedMainPRRequestPauseAndResume(t *testing.T) {
 	}
 }
 
+// A fix PR carried by an open stack PR is sidelined out of Items and Held,
+// but it stays the fix for a red main: the stamp keeps it, records the
+// stack that carries it, and the pause and the fix-main task then target
+// the stack, not a second fix (hivecommons/hive#22656).
+func TestStampRedMainKeepsCarriedFixPR(t *testing.T) {
+	now := time.Date(2026, 10, 22, 15, 0, 0, 0, time.UTC)
+	c := redMainTestClient(now)
+	actionable := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
+		"widget": {PRs: []RepoWorkPR{
+			{Repo: "acme/widget", Number: 76, Bucket: workBucketPRDraft, Reason: "Draft", Labels: []string{"fixes-main"}},
+			{Repo: "acme/widget", Number: 77, Bucket: workBucketPRCarried, Reason: carriedReason(80), Labels: []string{"fixes-main"}, HeadSHA: "h77", URL: "https://github.test/acme/widget/pull/77"},
+			{Repo: "acme/widget", Number: 78, Bucket: workBucketPRCarried, Reason: "Carried in ?", Labels: []string{"fixes-main"}},
+			{Repo: "acme/other", Number: 79, Bucket: workBucketPRCarried, Reason: carriedReason(80), Labels: []string{"fixes-main"}},
+		}},
+	}}
+	c.StampRedMain(actionable, nil, now)
+	f := RedMainFactFor(actionable.RedMain, "widget")
+	if f == nil || len(f.FixPRs) != 1 {
+		t.Fatalf("stamped red-main = %+v, want only the carried fix #77", actionable.RedMain)
+	}
+	fix := f.FixPRs[0]
+	if fix.Number != 77 || fix.CarriedBy != 80 || fix.Via != redmain.ViaLabel || fix.WaitingOn != "stack #80" {
+		t.Fatalf("carried fix = %+v", fix)
+	}
+	if got := f.FixMainTask(); !strings.Contains(got, "the fix #77 is the bottom of stack #80") {
+		t.Errorf("fix-main task must land the stack: %q", got)
+	}
+
+	reason := c.redMainPRRequestRefusal(context.Background(), PRRequest{Repo: "widget", Title: "feat: new thing"}, now)
+	for _, want := range []string{"#77", "carried by stack #80", "help the stack land"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("refusal missing %q: %s", want, reason)
+		}
+	}
+}
+
 // Fix-main PRs rank ahead of everything else, including a T0 fix.
 func TestReviewQueueFixesMainFirst(t *testing.T) {
 	now := time.Date(2026, 10, 22, 15, 0, 0, 0, time.UTC)
