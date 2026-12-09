@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"bytes"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -253,6 +254,96 @@ func TestFormatIssueList_ScannerLaneDoesNotBundle(t *testing.T) {
 	implOut, _ := s.formatIssueListForAgent("architect", issues, false)
 	if !strings.Contains(implOut, "WORK PACKAGE") {
 		t.Errorf("implementing lane missing the work package:\n%s", implOut)
+	}
+}
+
+// scannerKickScheduler builds a scheduler whose scanner lane runs in the
+// given mode (empty: the ACMM default table at level), optionally with a
+// materialized replica (scanner-4), so a test can pin the kick a filing or an
+// implementing scanner receives. The mode is the kick's own view of what the
+// relays let the lane do (kickWriteMode).
+func scannerKickScheduler(mode string, level int, replica bool) *Scheduler {
+	agents := map[string]config.AgentConfig{
+		"scanner": {Enabled: true, Mode: mode},
+	}
+	if replica {
+		agents["scanner-4"] = config.AgentConfig{Enabled: true, ReplicaOf: "scanner"}
+	}
+	var levelPtr *int
+	if level > 0 {
+		levelPtr = &level
+	}
+	cfg := &config.Config{
+		ACMMLevel:          levelPtr,
+		Project:            config.ProjectConfig{Org: "test-org", Repos: []string{"test-org/console"}},
+		AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: agents},
+	}
+	return New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// hivecommons/hive#22685: a scanner whose kick mode can open PRs is
+// dispatched to implement, so its kick is bundled exactly like every other
+// implementing lane's.
+func TestFormatIssueList_ScannerImplementationKickBundles(t *testing.T) {
+	s := scannerKickScheduler("ISSUES_AND_PRS", 0, false)
+	issues := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
+	)
+
+	out, _ := s.formatIssueListForAgent("scanner", issues, false)
+	if !strings.Contains(out, "WORK PACKAGE (2 children bundled at dispatch)") {
+		t.Errorf("an implementing scanner kick must bundle same-file children:\n%s", out)
+	}
+	if strings.Contains(out, "test-org/console#101 [") {
+		t.Errorf("bundled child #101 must not be offered as its own row:\n%s", out)
+	}
+}
+
+// The filing side of the same distinction: a scanner below ISSUES_AND_PRS
+// only files and decomposes, so its kick keeps every child as its own row.
+func TestFormatIssueList_ScannerFilingKickKeepsPerChildRows(t *testing.T) {
+	s := scannerKickScheduler("ISSUES_ONLY", 0, false)
+	issues := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
+	)
+
+	out, _ := s.formatIssueListForAgent("scanner", issues, false)
+	if strings.Contains(out, "WORK PACKAGE") {
+		t.Errorf("a filing scanner kick keeps per-child rows; it must not be handed implementation bundles:\n%s", out)
+	}
+	for _, row := range []string{"test-org/console#101 [", "test-org/console#102 ["} {
+		if !strings.Contains(out, row) {
+			t.Errorf("filing kick missing the per-child row %q:\n%s", row, out)
+		}
+	}
+}
+
+// The regression from hivecommons/hive#22685: a scanner replica (scanner-4
+// on an L6 hive, whose scanner mode comes from the ACMM default table) took
+// decomposed children one PR at a time because the lane exemption held on
+// its implementing kicks too. Two children with identical file-ref sets must
+// arrive as one work package on that path.
+func TestFormatIssueList_ScannerReplicaIdenticalFileSetsBundle(t *testing.T) {
+	s := scannerKickScheduler("", 6, true)
+	const budgetDecisionFile = "src/cmd/hive/api_budget_decision.go"
+	issues := bundleFamily(t, "",
+		bundleChild(149, 20, "gate the budget decision in "+budgetDecisionFile),
+		bundleChild(150, 10, "log the budget decision from "+budgetDecisionFile),
+	)
+
+	out, _ := s.formatIssueListForAgent("scanner-4", issues, false)
+	for _, want := range []string{
+		"WORK PACKAGE (2 children bundled at dispatch)",
+		"Fixes #149, Fixes #150",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("implementing scanner replica kick missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "test-org/console#149 [") {
+		t.Errorf("bundled child #149 must not be offered as its own row:\n%s", out)
 	}
 }
 

@@ -1,0 +1,1 @@
+- Scanner instances whose kick mode can open PRs are dispatched to implement, so their kicks now bundle same-file children of one root into one work package like every implementing lane (the lane exemption is scoped to filing/decomposition kicks, where per-child rows are the correct view) (#22685).
