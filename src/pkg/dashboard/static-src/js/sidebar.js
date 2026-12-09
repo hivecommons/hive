@@ -677,24 +677,47 @@
     // ── Drain mode (#22459) ────────────────────────────────────────────────
     let _drainStateFetchedAt = 0;
 
+    // Every .oc-drain root (left menu and Settings → Agents header) is painted
+    // from the server state in window._drainState, never from the click.
     function ocDrainRender() {
-      const el = document.getElementById('oc-drain');
-      const toggle = document.getElementById('oc-drain-toggle');
-      if (!el || !toggle) return;
+      const roots = document.querySelectorAll('.oc-drain');
       const st = window._drainState || {};
       const engaged = st.engaged === true;
-      toggle.checked = engaged;
-      el.classList.toggle('drain-engaged', engaged);
-      const until = document.getElementById('oc-drain-until');
-      if (until) {
-        if (engaged) {
-          until.hidden = false;
-          until.textContent = st.until ? ('until ' + ocDrainFormatUntil(st.until)) : 'until off';
-        } else {
-          until.hidden = true;
-          until.textContent = '';
+      roots.forEach(el => {
+        const toggle = el.querySelector('.oc-drain-toggle input');
+        if (!toggle) return;
+        toggle.checked = engaged;
+        el.classList.toggle('drain-engaged', engaged);
+        const until = el.querySelector('.oc-drain-until');
+        if (until) {
+          if (engaged) {
+            until.hidden = false;
+            until.textContent = st.until ? ('until ' + ocDrainFormatUntil(st.until)) : 'until off';
+          } else {
+            until.hidden = true;
+            until.textContent = '';
+          }
         }
-      }
+      });
+    }
+
+    // The same control for the Settings → Agents header (no ids, so the
+    // sidebar copy keeps its own).
+    function drainControlHtml() {
+      const st = window._drainState || {};
+      const on = st.engaged === true;
+      const until = on ? (st.until ? 'until ' + ocDrainFormatUntil(st.until) : 'until off') : '';
+      return `<div class="oc-drain oc-drain-settings${on ? ' drain-engaged' : ''}" data-drain-settings="1">
+        <label class="oc-drain-toggle" title="Drain mode pauses every producing agent in every governor mode. Resume restores their saved cadences.">
+          <input type="checkbox"${on ? ' checked' : ''} data-change-action="toggleDrainMode" data-arg-types="t" data-stop="1" aria-label="Drain mode: pause every producing agent">
+          <span class="oc-drain-text">Drain mode</span>
+          <span class="oc-drain-until"${on ? '' : ' hidden'}>${esc(until)}</span>
+        </label>
+        <div class="oc-drain-controls">
+          <select title="How long producers stay paused" aria-label="Drain duration"><option value="7200">2h</option><option value="28800">8h</option><option value="0">until off</option></select>
+          <input type="text" placeholder="reason (optional)" aria-label="Drain reason" maxlength="200" />
+        </div>
+      </div>`;
     }
 
     function ocDrainFormatUntil(iso) {
@@ -718,8 +741,9 @@
 
     async function toggleDrainMode(el) {
       const engaged = el.checked;
-      const durationEl = document.getElementById('oc-drain-duration');
-      const reasonEl = document.getElementById('oc-drain-reason');
+      const root = (el.closest && el.closest('.oc-drain')) || document;
+      const durationEl = root.querySelector('select');
+      const reasonEl = root.querySelector('input[type="text"]');
       let body;
       if (engaged) {
         body = { action: 'hold' };

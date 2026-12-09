@@ -365,6 +365,7 @@
         : 'Sandbox global gate is off — per-agent opt-ins are staged but not active.';
       return `
         <p class="fs-sm text-muted mb-4">Managed agents. Click name to configure.</p>
+        ${drainControlHtml()}
         <div style="font-size:0.72rem;color:var(--muted);margin-bottom:10px">${esc(sandboxNote)}</div>
         ${govBulkToolbarHtml()}
         <ul class="config-agent-list">${list}</ul>
