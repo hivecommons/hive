@@ -217,27 +217,14 @@ type SandboxKickResult struct {
 	Uncommitted        []string
 	UncommittedTotal   int
 	UncommittedUnknown bool
-	Error              string
-}
-
-// SandboxVerifyResult is one publish.verify command's outcome.
-type SandboxVerifyResult struct {
-	Command  string
-	ExitCode int
-	Output   string
-	Err      string
-	TimedOut bool
-}
-
-// Passed reports whether the command ran to completion with exit 0. A
-// launcher that returned no error but could not read the exit code back
-// (a Complete Job whose pod is already gone) counts as passed too: the
-// Job's own success condition is the fact, the missing code is not a failure.
-func (v SandboxVerifyResult) Passed() bool {
-	if v.Err != "" || v.TimedOut {
-		return false
-	}
-	return v.ExitCode == 0 || v.ExitCode == kubejob.ExitCodeUnknown
+	// AgentLog is the bounded tail of the workspace's streamed agent log
+	// (.hive/agent-<KickID>.log, #22527), captured on every terminal path so
+	// the kick archive keeps the agent's own output even when the container
+	// log was empty (a kick killed at its deadline) or lost with the pod
+	// (#22528). Empty when the tee never ran: another runtime, or a pod whose
+	// container never started.
+	AgentLog string
+	Error    string
 }
 
 type SandboxExecutor struct {
@@ -339,6 +326,13 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		res.Error = err.Error()
 		return res, err
 	}
+	// Resolve the kick ID before the command is built, so the Job command's
+	// tee and the agent-log tail read after the run always name the same
+	// .hive/agent-<KickID>.log file (#22527, #22528).
+	if spec.KickID, err = resolveKickID(spec.KickID); err != nil {
+		res.Error = err.Error()
+		return res, err
+	}
 	command, err := sandboxKickCommand(spec, sandboxPromptRelPath)
 	if err != nil {
 		res.Error = err.Error()
@@ -434,6 +428,11 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 	sres.Stdout = logscrub.ScrubString(sres.Stdout, logscrub.WithMarkers())
 	sres.Stderr = logscrub.ScrubString(sres.Stderr, logscrub.WithMarkers())
 	res.Sandbox = sres
+	// The workspace's agent log (#22527) is the durable twin of the container
+	// log: read its bounded tail on every terminal path, so the archive the
+	// manager writes carries it even when the container log was empty or lost
+	// (#22528). A kick whose tee never ran has no file, and skips cleanly.
+	res.AgentLog = logscrub.ScrubString(readSandboxAgentLogTail(workspace, spec.KickID), logscrub.WithMarkers())
 	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		runErr = res.noteTimeout(spec, sres, provider != nil, runErr)
 	}
