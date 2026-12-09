@@ -38,6 +38,21 @@ const (
 	MergeVerdictUnknown MergeVerdictState = "unknown"
 )
 
+// MergeReasonBlockedCIPending is the verdict reason of a PR GitHub reports
+// blocked only because its CI has not finished: no conflict, no failing or
+// missing required check, and no other branch-protection rule named. It is
+// the state a restart's cold cache leaves a stage-090 PR in
+// (hivecommons/hive#22582).
+const MergeReasonBlockedCIPending = "blocked \u2014 CI pending"
+
+// BlockedOnPendingCI reports a blocked verdict whose only named cause is CI
+// still pending. Such a verdict is not the author's to fix and is not an
+// unread merge state: it resolves on the next refresh that sees the checks
+// report.
+func (v MergeVerdict) BlockedOnPendingCI() bool {
+	return v.State == MergeVerdictBlocked && v.Reason == MergeReasonBlockedCIPending
+}
+
 // MergeVerdict is one PR's sweep classification with the reason an operator
 // reads in the pill tooltip. Reason is display text: for Eligible it names
 // what is still outstanding on the GitHub side that the sweep chooses to
@@ -60,8 +75,9 @@ type MergeVerdict struct {
 	// human-merge-path label, or a breaking-change title); those two also
 	// leave the eligible bucket, so merge-eligible.json does not list them.
 	// In a repo whose auto-merge is off it also marks a verdict that is
-	// outstanding for a Hive-side gate, or unknown because GitHub's
-	// mergeability was not read: no sweep merges there either way.
+	// outstanding for a Hive-side gate, unknown because GitHub's
+	// mergeability was not read, or blocked only because CI is still pending:
+	// no sweep merges there either way.
 	// Only the dashboard reads the flag itself.
 	HandMerge bool `json:"hand_merge,omitempty"`
 	// ReviewChangesRequested marks a verdict for a PR whose current head the
