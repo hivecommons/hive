@@ -176,6 +176,36 @@ func (c *Engine) noteNativeQueueOwnEntry(repo string, number int, head, removal 
 	c.rememberMergeRefusal(nativeQueueOwnEntryKey(repo, number), mergeRefusal{head: strings.TrimSpace(head), state: removal})
 }
 
+// nativeQueueOwnEntryHeadMoved returns the head the hive's App last queued
+// for repo#number and true when that head is not head: an entry of the App's
+// still standing would land the older head (hivecommons/hive#22574). With no
+// mark, or no head to compare, it reports false.
+func (c *Engine) nativeQueueOwnEntryHeadMoved(repo string, number int, head string) (string, bool) {
+	head = strings.TrimSpace(head)
+	if c == nil || head == "" {
+		return "", false
+	}
+	m := c.memory()
+	m.mergeRefusalsMu.Lock()
+	defer m.mergeRefusalsMu.Unlock()
+	own, ok := m.mergeRefusals[nativeQueueOwnEntryKey(repo, number)]
+	if !ok || own.head == "" || strings.EqualFold(own.head, head) {
+		return "", false
+	}
+	return own.head, true
+}
+
+// forgetNativeQueueOwnEntry drops the queue-own mark of repo#number.
+func (c *Engine) forgetNativeQueueOwnEntry(repo string, number int) {
+	if c == nil {
+		return
+	}
+	m := c.memory()
+	m.mergeRefusalsMu.Lock()
+	defer m.mergeRefusalsMu.Unlock()
+	delete(m.mergeRefusals, nativeQueueOwnEntryKey(repo, number))
+}
+
 // knownNativeQueueRejection reports whether the merge queue already
 // rejected the hive's entry for head. Like a queue-method refusal it
 // re-arms after mergeRefusalRecheck, and on a new head; a failed_checks
