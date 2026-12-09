@@ -572,18 +572,29 @@ func (s *Server) applyPack(level int, forceGovernor bool) (*ApplyPackResult, err
 				}
 				if isFirstApplyOrExpansion {
 					from := string(mode.Cadences[agent])
-					if from != interval {
+					// A cadence compiled from the mode's policies shorthand is
+					// re-derived by CompileModePolicies below: it is not a pack
+					// change to report. Writing the seed and releasing the
+					// compiled record keeps the old level's seed from being
+					// saved as if it were hand-written (#22460).
+					compiled := mode.CompiledFromPolicy(agent)
+					if from != interval && !compiled {
 						governorChanges.Cadences = append(governorChanges.Cadences, GovernorCadenceChange{
 							Mode: modeName, Agent: agent, From: from, To: interval,
 						})
-						mode.Cadences[agent] = config.Cadence(interval)
 					}
+					mode.ReleaseCompiledCadence(agent)
+					mode.Cadences[agent] = config.Cadence(interval)
 				} else if _, exists := mode.Cadences[agent]; !exists {
 					mode.Cadences[agent] = config.Cadence(interval)
 				}
 			}
 			s.deps.Config.Governor.Modes[modeName] = mode
 		}
+		// The pack just rewrote the seeds the policies shorthand compares
+		// against: expand it again over the new seeds, or e.g. surge
+		// {produces: pause} stops pausing producers until a restart (#22460).
+		s.deps.Config.CompileModePolicies()
 		for modeName, threshold := range pack.Governor.Thresholds {
 			// On first apply / level expansion, seed the pack's threshold. On a
 			// pure merge, only fill a mode that has NO existing entry — never
@@ -918,7 +929,12 @@ func (s *Server) handlePackSetLevel(w http.ResponseWriter, r *http.Request) {
 				for agent, cadence := range prev {
 					if s.deps.Config.Governor.CadenceIsOperatorOwned(modeName, agent) {
 						mode.Cadences[agent] = cadence
+						continue
 					}
+					// Re-derived below: drop any record that the old value
+					// came from the policies shorthand, and the old level's
+					// seed it replaced (#22460).
+					mode.ReleaseCompiledCadence(agent)
 				}
 				for agent, interval := range agentCadences {
 					if _, operatorOwned := mode.Cadences[agent]; operatorOwned {
@@ -938,6 +954,9 @@ func (s *Server) handlePackSetLevel(w http.ResponseWriter, r *http.Request) {
 			if pack.Governor.EvalIntervalS > 0 {
 				s.deps.Config.Governor.EvalIntervalS = pack.Governor.EvalIntervalS
 			}
+			// Expand the policies shorthand over the new level's seeds
+			// before the save below (#22460).
+			s.deps.Config.CompileModePolicies()
 		}
 	}
 
