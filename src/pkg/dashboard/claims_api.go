@@ -76,6 +76,9 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 		}
 	}
 	base.OnReleased = func(c claims.Claim, reason string) {
+		if reason != claims.ReasonExpired {
+			s.contributeHub.noteContributorClaimReleased(c)
+		}
 		s.integrationRelease(c.Key(), c.Holder, uint64(c.ClaimedAt.UnixNano()), reason)
 		if prevReleased != nil {
 			prevReleased(c, reason)
@@ -83,6 +86,7 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 		s.contributorReleasedForHumanClaim(c, reason)
 	}
 	base.OnTakenOver = func(now, previous claims.Claim) {
+		s.contributeHub.noteContributorClaimReleased(previous)
 		s.integrationRelease(previous.Key(), previous.Holder, uint64(previous.ClaimedAt.UnixNano()), "claim takeover")
 		s.integrationClaimObserved(now)
 		if prevTaken != nil {
@@ -184,7 +188,9 @@ func (h *ContributeWSHub) claimIssueForContributor(c *ContributorConnection, rep
 		h.logger.Warn("[claims] contributor claim not recorded", "repo", repoFull, "number", number, "holder", holder, "error", err)
 		return res, err
 	}
-	if !res.Outcome.Changed() {
+	if res.Outcome.Changed() {
+		h.forgetContributorClaimRelease(identityOf(c), claims.Key(repoFull, number))
+	} else {
 		// Another holder or the live admission check refused the claim.
 		h.logger.Warn("[claims] contributor claim refused",
 			"repo", repoFull, "number", number, "holder", holder, "held_by", res.Claim.Holder, "held_kind", res.Claim.Kind, "reason", res.Reason)
@@ -259,12 +265,19 @@ func (h *ContributeWSHub) preemptForHumanClaimRefusal(res claims.Result, c claim
 // rate-limited, and nothing else would put it back while the task runs. Only a
 // connected relay whose current task is the leased issue is re-claimed; other
 // lease holders (the spektacular hub executor) never had a contributor claim.
+//
+// A claim that ended any other way than by lapsing (a person released it
+// through DELETE /api/claims, a takeover, a human-claim preemption) is not
+// re-recorded: the renewal would otherwise silently undo that decision.
 func (h *ContributeWSHub) rerecordClaimForLease(identity, repo string, number int) {
+	key := claims.Key(repo, number)
+	if h.contributorClaimReleased(identity, key) {
+		return
+	}
 	conn := h.liveConnectionForTask(identity, repo, number)
 	if conn == nil {
 		return
 	}
-	key := claims.Key(repo, number)
 	h.logger.Warn("[claims] contributor claim missing for live lease; re-recording", "issue", key, "holder_id", identity)
 	res, err := h.claimIssueForContributor(conn, repo, number)
 	if err != nil {
@@ -280,6 +293,55 @@ func (h *ContributeWSHub) rerecordClaimForLease(identity, repo string, number in
 		}
 	}
 	h.preemptForHumanClaimRefusal(res, claims.Claim{Repo: repo, Issue: number, Holder: holder, HolderID: identity, Kind: claims.KindContributor})
+}
+
+// releasedClaimRetention bounds how long a deliberate contributor-claim
+// release is remembered; far longer than any lease outlives its claim.
+const releasedClaimRetention = 24 * time.Hour
+
+func releasedClaimKey(holderID, key string) string { return holderID + "\x00" + key }
+
+// noteContributorClaimReleased records that a contributor claim ended other
+// than by lapsing, so rerecordClaimForLease leaves it released.
+func (h *ContributeWSHub) noteContributorClaimReleased(c claims.Claim) {
+	if h == nil || c.Kind != claims.KindContributor || c.HolderID == "" {
+		return
+	}
+	now := time.Now()
+	h.releasedClaimsMu.Lock()
+	defer h.releasedClaimsMu.Unlock()
+	if h.releasedClaims == nil {
+		h.releasedClaims = map[string]time.Time{}
+	}
+	for k, at := range h.releasedClaims {
+		if now.Sub(at) > releasedClaimRetention {
+			delete(h.releasedClaims, k)
+		}
+	}
+	h.releasedClaims[releasedClaimKey(c.HolderID, c.Key())] = now
+}
+
+// forgetContributorClaimRelease clears the mark once the holder is granted
+// the claim again (a fresh assignment of the same issue).
+func (h *ContributeWSHub) forgetContributorClaimRelease(holderID, key string) {
+	if h == nil {
+		return
+	}
+	h.releasedClaimsMu.Lock()
+	delete(h.releasedClaims, releasedClaimKey(holderID, key))
+	h.releasedClaimsMu.Unlock()
+}
+
+// contributorClaimReleased reports whether the holder's claim on key was
+// released on purpose within releasedClaimRetention.
+func (h *ContributeWSHub) contributorClaimReleased(holderID, key string) bool {
+	if h == nil {
+		return false
+	}
+	h.releasedClaimsMu.Lock()
+	defer h.releasedClaimsMu.Unlock()
+	at, ok := h.releasedClaims[releasedClaimKey(holderID, key)]
+	return ok && time.Since(at) <= releasedClaimRetention
 }
 
 // liveConnectionForTask returns the registered relay connection with the

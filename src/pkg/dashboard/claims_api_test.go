@@ -491,6 +491,54 @@ func TestClaims_RenewLeaseReRecordsMissingClaim(t *testing.T) {
 	}
 }
 
+// A person releasing the contributor's claim through DELETE /api/claims is a
+// decision, not a lapse: the next progress renewal must not re-record it,
+// while a claim that lapsed by TTL still is (hivecommons/hive#22701).
+func TestClaims_RenewLeaseKeepsManualReleaseReleased(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	conn := &ContributorConnection{
+		profile:     &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:     "a",
+		currentTask: &WSTaskAssign{TaskID: "t-1", Repo: "myorg/repo1", Number: 1},
+		lastPong:    time.Now(), lastLeaseRenew: time.Now(),
+	}
+	hub.mu.Lock()
+	hub.connections["conn-a"] = conn
+	hub.mu.Unlock()
+	identity := identityOf(conn)
+	if err := hub.recordLease(identity, "t-1", "myorg/repo1", 1, "contributor", 3, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.claimIssueForContributor(conn, "myorg/repo1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := l.Release("myorg/repo1", 1, "maintainer", claims.KindHuman, "released by maintainer"); !ok || err != nil {
+		t.Fatalf("release: ok=%v err=%v", ok, err)
+	}
+	if err := hub.renewLease(identity, "t-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := l.Lookup("myorg/repo1", 1); ok {
+		t.Fatalf("renewal re-recorded a claim a person released: %+v", c)
+	}
+
+	// A fresh grant clears the mark, so a later lapse is re-recorded again.
+	if _, err := hub.claimIssueForContributor(conn, "myorg/repo1", 1); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(claims.DefaultContributorTTL + time.Minute)
+	l.SetNow(func() time.Time { return later })
+	if n := l.Expire(); n != 1 {
+		t.Fatalf("expected the claim to lapse, expired %d", n)
+	}
+	if err := hub.renewLease(identity, "t-1", later); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := l.Lookup("myorg/repo1", 1); !ok || c.HolderID != identity {
+		t.Fatalf("lapsed claim not re-recorded: %+v (live %v)", c, ok)
+	}
+}
+
 // expiredClaimNames names each released claim for the release tick's log.
 func TestClaims_ExpiredClaimNames(t *testing.T) {
 	got := expiredClaimNames([]claims.Claim{{Repo: "projectbluefin/media-writer", Issue: 367, Holder: "Danathar", Kind: claims.KindContributor}})

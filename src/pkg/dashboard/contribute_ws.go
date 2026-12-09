@@ -1502,6 +1502,12 @@ func (c *ContributorConnection) advisor() advisorInfo {
 type ContributeWSHub struct {
 	connections map[string]*ContributorConnection
 	mu          sync.RWMutex
+	// releasedClaims remembers contributor claims that were released on
+	// purpose (a person's DELETE /api/claims, a takeover, a lease end), keyed
+	// by releasedClaimKey, so a progress renewal does not re-record a claim
+	// someone dropped as if it had only lapsed (hivecommons/hive#22701).
+	releasedClaimsMu sync.Mutex
+	releasedClaims   map[string]time.Time
 	// consoleTasks remembers which tasks were assigned to which contributor
 	// identity, so console diagnostics keep only a task association the
 	// connection owns (hivecommons/hive#22607). consoleStoreHook replaces
