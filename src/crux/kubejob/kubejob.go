@@ -91,7 +91,7 @@ const (
 	// by the caller's context (the sandbox kick timeout).
 	requestTimeout = 30 * time.Second
 
-	// maxLogBytes caps how much of the pod log is read back as stdout. The
+	// maxLogBytes caps how much of the pod log (its tail) is read back as stdout. The
 	// transcript is scrubbed and persisted by the executor; a runaway log
 	// must not turn into a runaway allocation on the spoke.
 	maxLogBytes = 16 << 20
@@ -457,10 +457,13 @@ func (l *Launcher) findPod(ctx context.Context, ns, job string) (string, error) 
 	return list.Items[len(list.Items)-1].Metadata.Name, nil
 }
 
-// podLog reads the kick container's log, capped at maxLogBytes.
+// podLog reads the kick container's log, keeping its last maxLogBytes. Not
+// limitBytes, which keeps the first bytes: a Job kick's stdout is claude
+// stream-json whose final result record, read for usage and the summary,
+// is at the end (hivecommons/hive#22527).
 func (l *Launcher) podLog(ctx context.Context, ns, pod string) string {
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/log?container=%s&limitBytes=%d", ns, pod, containerName, maxLogBytes)
-	raw, err := l.do(ctx, http.MethodGet, path, nil)
+	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/log?container=%s", ns, pod, containerName)
+	raw, err := l.doTail(ctx, http.MethodGet, path)
 	if err != nil {
 		return ""
 	}

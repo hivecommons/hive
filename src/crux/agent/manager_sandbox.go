@@ -313,6 +313,7 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 		WorkspaceDir:  m.sandboxWorkspaceDirLocked(),
 		Image:         agent.Config.SandboxImage(m.sandboxConfig),
 		Runtime:       runtime,
+		KickID:        m.InFlightKickID(agent.Name),
 		EnvAllowlist:  agent.Config.SandboxEnvAllowlist(m.sandboxConfig),
 		NetworkMode:   agent.Config.SandboxNetworkMode(m.sandboxConfig),
 		PidsLimit:     m.sandboxConfig.PidsLimit,

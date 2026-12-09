@@ -31,6 +31,9 @@ func validateClineSandbox(agent *AgentProcess, runtime string, job config.Sandbo
 func sandboxKickCommand(spec SandboxKickSpec, promptRel string) ([]string, error) {
 	cfg := spec.AgentConfig
 	if cfg.Backend != "cline" {
+		if spec.Runtime == config.SandboxRuntimeJob {
+			return sandboxJobCommand(cfg, promptRel, spec.KickID)
+		}
 		return sandboxCommand(cfg, promptRel)
 	}
 	if strings.TrimSpace(cfg.LaunchCmd) != "" {

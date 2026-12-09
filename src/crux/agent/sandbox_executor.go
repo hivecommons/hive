@@ -72,6 +72,9 @@ type SandboxKickSpec struct {
 	Branch       string
 	WorkspaceDir string
 	RunKey       string
+	// KickID names the Job runtime's streamed agent log,
+	// .hive/agent-<KickID>.log (#22527). Empty generates one.
+	KickID       string
 	Stage        string
 	Generation   uint64
 	MaxWorktrees int
@@ -588,11 +591,22 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 }
 
 func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
+	cmd, err := sandboxCLICommand(cfg, false)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"sh", "-lc", cmd + " < " + shellQuote(promptRel)}, nil
+}
+
+// sandboxCLICommand is the shell command line that runs the agent CLI, before
+// its stdin redirect. stream asks a claude CLI for stream-json output, which
+// the Job runtime tees to the agent log while it runs (#22527).
+func sandboxCLICommand(cfg configSnapshot, stream bool) (string, error) {
 	if cfg.Backend == "cline" {
-		return nil, fmt.Errorf("Cline requires scoped provider-file staging or Job Secret references through the canonical sandbox kick path; direct command overrides are unsupported")
+		return "", fmt.Errorf("Cline requires scoped provider-file staging or Job Secret references through the canonical sandbox kick path; direct command overrides are unsupported")
 	}
 	if strings.TrimSpace(cfg.LaunchCmd) != "" {
-		return []string{"sh", "-lc", cfg.LaunchCmd + " < " + shellQuote(promptRel)}, nil
+		return cfg.LaunchCmd, nil
 	}
 	backend := cfg.Backend
 	if backend == "" {
@@ -600,7 +614,7 @@ func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
 	}
 	binary, err := sandboxBackendBinary(backend)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	var cmd string
 	switch backend {
@@ -639,9 +653,12 @@ func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
 			// host-state commands stay denied (#10054). Denials still apply
 			// under --dangerously-skip-permissions.
 			cmd += " --dangerously-skip-permissions --settings " + shellQuote(claudeAttributionSettingsJSON) + claudeGitHubWriteDenyFlags + claudeHostStateDenyFlags()
+			if stream {
+				cmd += sandboxClaudeStreamFlags
+			}
 		}
 	}
-	return []string{"sh", "-lc", cmd + " < " + shellQuote(promptRel)}, nil
+	return cmd, nil
 }
 
 // HeadlessPromptCommand returns the same backend-specific unattended launch
