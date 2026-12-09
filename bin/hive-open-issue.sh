@@ -16,7 +16,7 @@
 # forge-resistance as the gh wrapper; this shim adds no privilege.
 #
 # Usage (drop-in for the common gh shapes):
-#   hive-open-issue --repo <owner/repo> --title "<t>" [--body "<b>"|--body-file f] [--label a,b] [--parent <n|owner/repo#n>] [--blocked-by <n[,n]>] [--close-on-merge] [--needs-decision] [--no-consolidate <reason>]
+#   hive-open-issue --repo <owner/repo> --title "<t>" [--body "<b>"|--body-file f] [--label a,b] [--parent <n|owner/repo#n>] [--blocked-by <n[,n]>] [--close-on-merge] [--needs-decision] [--no-consolidate <reason>] [--bundle-directive <consolidate|separate|parallel>]
 #   hive-open-issue comment --repo <owner/repo> <number|url> --body "<b>" [--needs-decision|--withdraw-decision] [--blocked-by <n[,n]>] [--blocked-on-pr <n|owner/repo#n>] [--not-agent-work <verdict>]
 #   hive-open-issue claim   --repo <owner/repo> <number|url>
 #   hive-open-issue close   --repo <owner/repo> <number|url> [--override-reason "..."]
@@ -81,6 +81,19 @@
 # request into an existing open issue (hivecommons/hive#14360); use it when the
 # request is unrelated work that merely shares a file or component with one.
 # The reason is required, and the watcher records it in the result.
+#
+# --bundle-directive <consolidate|separate|parallel> (issue only, requires
+# --parent) rules how the family you are decomposing groups at dispatch time
+# (hivecommons/hive#22364). The watcher stamps the directive on the ROOT when
+# it files this child, so the whole family is one work package - one claim on
+# the root, one PR carrying a Fixes keyword per child - from the moment the
+# children exist. That is also the default with no flag: a decomposition
+# consolidates. Pass separate (or its synonym parallel, for deliberately
+# parallel concerns the author asked to keep independent) to stamp the
+# separate marker instead, so every child stays its own PR. A root that
+# already carries a directive - yours from an earlier child, or a
+# maintainer's ruling - is left alone unless your instruction is explicit;
+# the last marker on the root wins, so a maintainer can always re-rule.
 #
 # --blocked-on-pr <n|owner/repo#n> (comment only) parks the issue on open PR
 # <n> in the same repo, or on owner/repo#n in another one
@@ -198,12 +211,13 @@ BLOCKED_ON_PR_REPO=""
 NOT_AGENT_WORK=""
 NO_CONSOLIDATE=""
 NO_CONSOLIDATE_SET=0
+BUNDLE_DIRECTIVE=""
 DRY_RUN=0
 LABELS=()
 REMOVE_LABELS=()
 REVIEWERS=()
 TEAM_REVIEWERS=()
-SUPPORTED_FLAGS="--repo/-R, --title/-t, --body/-b, --body-file/-F, --label/-l, --remove-label, --reviewer, --team-reviewer, --number, --parent, --blocked-by, --close-on-merge, --needs-decision, --withdraw-decision, --no-consolidate, --blocked-on-pr, --not-agent-work, --step-kind, --release-tag, --release-target, --override-reason, --dry-run/-n (plus the ignored gh flags --assignee/-a, --milestone/-m, --project/-p, --template/-T, --web/-w, --editor/-e)"
+SUPPORTED_FLAGS="--repo/-R, --title/-t, --body/-b, --body-file/-F, --label/-l, --remove-label, --reviewer, --team-reviewer, --number, --parent, --blocked-by, --close-on-merge, --needs-decision, --withdraw-decision, --no-consolidate, --blocked-on-pr, --not-agent-work, --bundle-directive, --step-kind, --release-tag, --release-target, --override-reason, --dry-run/-n (plus the ignored gh flags --assignee/-a, --milestone/-m, --project/-p, --template/-T, --web/-w, --editor/-e)"
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo|-R) REPO="$2"; shift 2;;
@@ -250,6 +264,8 @@ while [ $# -gt 0 ]; do
     --release-target=*) RELEASE_TARGET="${1#*=}"; STEP_REQUESTED=1; shift;;
     --no-consolidate) NO_CONSOLIDATE_SET=1; NO_CONSOLIDATE="${2:-}"; shift $(( $# > 1 ? 2 : 1 ));;
     --no-consolidate=*) NO_CONSOLIDATE_SET=1; NO_CONSOLIDATE="${1#*=}"; shift;;
+    --bundle-directive) BUNDLE_DIRECTIVE="$2"; shift 2;;
+    --bundle-directive=*) BUNDLE_DIRECTIVE="${1#*=}"; shift;;
     --blocked-on-pr) BLOCKED_ON_PR="$2"; shift 2;;
     --blocked-on-pr=*) BLOCKED_ON_PR="${1#*=}"; shift;;
     --not-agent-work) NOT_AGENT_WORK="$2"; shift 2;;
@@ -320,6 +336,22 @@ fi
 if [ "$NO_CONSOLIDATE_SET" -eq 1 ] && [ -z "${NO_CONSOLIDATE//[[:space:]]/}" ]; then
   echo "hive-open-issue: --no-consolidate needs a non-empty reason; nothing was written." >&2
   exit 2
+fi
+
+if [ -n "${BUNDLE_DIRECTIVE:-}" ]; then
+  if [ "$KIND" != "issue" ]; then
+    echo "hive-open-issue: --bundle-directive only applies when creating an issue; nothing was written." >&2
+    exit 2
+  fi
+  if [ -z "${PARENT:-}" ] || [ "$PARENT" = "0" ]; then
+    echo "hive-open-issue: --bundle-directive rules a decomposition family, so it requires --parent; nothing was written." >&2
+    exit 2
+  fi
+  BUNDLE_DIRECTIVE="$(printf '%s' "$BUNDLE_DIRECTIVE" | tr '[:upper:]' '[:lower:]')"
+  if ! [[ "$BUNDLE_DIRECTIVE" =~ ^(consolidate|separate|parallel)$ ]]; then
+    echo "hive-open-issue: --bundle-directive needs consolidate, separate or parallel (parallel is accepted as separate); nothing was written." >&2
+    exit 2
+  fi
 fi
 
 if [ -n "${BLOCKED_ON_PR:-}" ] && [ "$KIND" != "comment" ]; then
@@ -470,13 +502,14 @@ REMOVE_LABELS_JSON="$(printf '%s\n' "${REMOVE_LABELS[@]:-}" | python3 -c 'import
 REVIEWERS_JSON="$(printf '%s\n' "${REVIEWERS[@]:-}" | python3 -c 'import json,sys; print(json.dumps([x.rstrip("\n") for x in sys.stdin if x.rstrip("\n")]))')"
 TEAM_REVIEWERS_JSON="$(printf '%s\n' "${TEAM_REVIEWERS[@]:-}" | python3 -c 'import json,sys; print(json.dumps([x.rstrip("\n") for x in sys.stdin if x.rstrip("\n")]))')"
 BLOCKED_BY_JSON="$(printf '%s\n' "${BLOCKED_BY[@]:-}" | python3 -c 'import json,sys; print(json.dumps([x.rstrip("\n") for x in sys.stdin if x.rstrip("\n")]))')"
-python3 - "$TEMP_FILE" "$REQ_FILE" "$KIND" "$REPO" "$TITLE" "${OVERRIDE_REASON:-$BODY}" "$AGENT" "$LABELS_JSON" "${NUMBER:-0}" "$DRY_RUN" "${PARENT:-0}" "$REMOVE_LABELS_JSON" "$REVIEWERS_JSON" "$TEAM_REVIEWERS_JSON" "$BLOCKED_BY_JSON" "$NEEDS_DECISION" "${BLOCKED_ON_PR:-0}" "$STEP_KIND" "$RELEASE_TAG" "$RELEASE_TARGET" "$STEP_REQUESTED" "$NO_CONSOLIDATE" "$WITHDRAW_DECISION" "$BLOCKED_ON_PR_REPO" "${NOT_AGENT_WORK:-}" <<'PY'
+python3 - "$TEMP_FILE" "$REQ_FILE" "$KIND" "$REPO" "$TITLE" "${OVERRIDE_REASON:-$BODY}" "$AGENT" "$LABELS_JSON" "${NUMBER:-0}" "$DRY_RUN" "${PARENT:-0}" "$REMOVE_LABELS_JSON" "$REVIEWERS_JSON" "$TEAM_REVIEWERS_JSON" "$BLOCKED_BY_JSON" "$NEEDS_DECISION" "${BLOCKED_ON_PR:-0}" "$STEP_KIND" "$RELEASE_TAG" "$RELEASE_TARGET" "$STEP_REQUESTED" "$NO_CONSOLIDATE" "$WITHDRAW_DECISION" "$BLOCKED_ON_PR_REPO" "${NOT_AGENT_WORK:-}" "${BUNDLE_DIRECTIVE:-}" <<'PY'
 import json, os, re, sys
 temporary, path, kind, repo, title, body, agent, labels, number, dry_run, parent, remove_labels, reviewers, team_reviewers, blocked_by, needs_decision, blocked_on_pr = sys.argv[1:18]
 no_consolidate = sys.argv[22]
 withdraw_decision = sys.argv[23]
 blocked_on_pr_repo = sys.argv[24].strip()
 not_agent_work = sys.argv[25]
+bundle_directive = sys.argv[26]
 labels = [part.strip() for value in json.loads(labels)
           for part in value.split(",") if part.strip()]
 remove_labels = [part.strip() for value in json.loads(remove_labels)
@@ -608,6 +641,12 @@ else:
     # the reason (hivecommons/hive#14360).
     if no_consolidate.strip():
         req["no_consolidate_reason"] = no_consolidate.strip()
+    # --bundle-directive: the watcher stamps this grouping instruction on the
+    # root when it files this child (hivecommons/hive#22364). parallel is the
+    # author-facing synonym for separate; the shim already lowercased and
+    # validated the value.
+    if bundle_directive.strip():
+        req["bundle_directive"] = bundle_directive.strip()
 if kind == "comment" and int(blocked_on_pr) > 0:
     # --blocked-on-pr: the watcher adds the marker and the `blocked` label
     # itself (hivecommons/hive#13093).
@@ -699,6 +738,9 @@ else
   fi
   if [ "$NO_CONSOLIDATE_SET" -eq 1 ]; then
     echo "hive-open-issue: will not consolidate into an existing issue: $NO_CONSOLIDATE"
+  fi
+  if [ -n "${BUNDLE_DIRECTIVE:-}" ]; then
+    echo "hive-open-issue: will stamp the $BUNDLE_DIRECTIVE bundle directive on the root (parallel is accepted as separate)"
   fi
 fi
 echo "hive-open-issue: request $REQ_FILE (Hive validates and fulfills it within one watcher tick; result appears at ${REQ_FILE%.json}.result.json)"

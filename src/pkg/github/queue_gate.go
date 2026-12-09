@@ -411,3 +411,33 @@ func (c *Client) QueueAwareBaseSyncEnforced() bool {
 	mode, _, _, _, _ := c.queueGateProbe().settings()
 	return mode == QueueAwareBaseSyncEnforce
 }
+
+// InstallQueueGateForTest swaps the client's queue-gate probe for one that
+// answers gated (or not) for every repo and base in the given
+// auto_merge.queue_aware_base_sync mode, and returns a restore func. Tests
+// outside this package use it because the probe's read is otherwise the
+// live GitHub API.
+func (c *Client) InstallQueueGateForTest(mode string, gated bool) (restore func()) {
+	old := c.queueGate
+	// Mark the lazy init done (a no-op Do fires the once) so queueGateProbe()
+	// keeps returning the installed probe instead of building the live-API
+	// one. The once itself is never copied or reset: sync.Once is a lock.
+	c.queueGateOnce.Do(func() {})
+	c.queueGate = &QueueGateProbe{
+		now: time.Now,
+		log: slog.Default(),
+		read: func(context.Context, string, string) (QueueGate, error) {
+			return QueueGate{QueueRule: gated, MergeGroupChecks: gated, Gated: gated, Reason: "test probe"}, nil
+		},
+	}
+	c.queueGate.configure(mode, DefaultNativeMergeQueueProbeTTL)
+	return func() {
+		if old != nil {
+			c.queueGate = old
+			return
+		}
+		// There was no probe yet: put back the live-API one the lazy init
+		// would have built, so the client stays fully functional.
+		c.queueGate = &QueueGateProbe{read: c.readQueueGate, log: c.logger}
+	}
+}

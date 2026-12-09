@@ -89,3 +89,44 @@ func TestParseBundleFreeze(t *testing.T) {
 		t.Fatalf("freeze must not override consolidate: got %q", got)
 	}
 }
+
+// The marker the decomposition path stamps is exactly the marker the parser
+// reads: what BundleDirectiveMarker writes, ParseBundleDirective honors.
+func TestBundleDirectiveMarkerRoundTrip(t *testing.T) {
+	for _, directive := range []string{BundleDirectiveConsolidate, BundleDirectiveSeparate} {
+		marker := BundleDirectiveMarker(directive)
+		if marker == "" {
+			t.Fatalf("BundleDirectiveMarker(%q) is empty", directive)
+		}
+		if got := ParseBundleDirective("Family tracker.\n\n" + marker); got != directive {
+			t.Fatalf("marker %q parses as %q, want %q", marker, got, directive)
+		}
+	}
+	if got := BundleDirectiveMarker("sideways"); got != "" {
+		t.Fatalf("BundleDirectiveMarker of an unknown directive = %q, want empty", got)
+	}
+}
+
+// A decompose request's instruction maps onto the canonical directives:
+// separate and its author-facing synonym parallel both mean separate, and
+// anything else is refused.
+func TestNormalizeBundleDirective(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"consolidate", BundleDirectiveConsolidate},
+		{"CONSOLIDATE", BundleDirectiveConsolidate},
+		{" separate ", BundleDirectiveSeparate},
+		{"Parallel", BundleDirectiveSeparate},
+	}
+	for _, c := range cases {
+		got, err := NormalizeBundleDirective(c.raw)
+		if err != nil || got != c.want {
+			t.Errorf("NormalizeBundleDirective(%q) = %q, %v; want %q", c.raw, got, err, c.want)
+		}
+	}
+	if _, err := NormalizeBundleDirective("sideways"); err == nil {
+		t.Errorf("NormalizeBundleDirective of an unknown value must be an error")
+	}
+}

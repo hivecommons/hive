@@ -497,6 +497,22 @@ func maintainHeldPRMergeability(
 				"repo", repo, "pr", pr.Number, "head_ref", pr.HeadRef, "author", pr.Author, "mergeable_state", state)
 			continue
 		}
+		// Queue-aware base sync (hivecommons/hive#22646): on a queue-gated
+		// base the merge queue re-tests on the current base, so the
+		// merge-from-base would only restart the PR's CI; enforce leaves the
+		// branch behind. Like the push relay's guard (#22648) the writer
+		// consults the verdict only in enforce, the only mode that refuses a
+		// base sync. A dirty PR is never skipped (its conflict still needs
+		// the notice paths below).
+		if ghClient.QueueAwareBaseSyncEnforced() {
+			if d := ghClient.ShouldSkipBaseSync(ctx, github.BaseSyncCandidate{
+				Repo: repo, Base: pr.BaseRef, Number: pr.Number, MergeState: state,
+			}); d.Skip {
+				logger.Debug("hold guard: held PR base refresh skipped; "+d.Reason,
+					"repo", repo, "pr", pr.Number, "mergeable_state", state)
+				continue
+			}
+		}
 		if state == "dirty" && conflictToAuthor != nil && conflictToAuthor(pr) {
 			logger.Debug("hold guard: held contributor PR conflicts with its base; the stage route returns it to its author",
 				"repo", repo, "pr", pr.Number, "head", head, "author", pr.Author)
