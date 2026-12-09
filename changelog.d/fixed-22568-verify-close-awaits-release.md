@@ -1,0 +1,1 @@
+- The verified-close sweep no longer closes an issue as complete when the scanner's verdict says the fix still waits on an unreleased change or a reporter retest; it parks the issue in the verify-close lane so a person confirms the close.
