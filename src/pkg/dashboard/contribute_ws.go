@@ -613,19 +613,23 @@ type WSMessage struct {
 	Seq  int    `json:"seq,omitempty"`
 	// Priority, Mode and FixPRs mirror WSTaskAssign for Kind "fix-pr"
 	// task_assign messages (hivecommons/hive#12436).
-	Priority                     string                      `json:"priority,omitempty"`
-	Mode                         string                      `json:"mode,omitempty"`
-	FixPRs                       []WSFixPR                   `json:"fix_prs,omitempty"`
-	Nonce                        string                      `json:"nonce,omitempty"`
-	ContributorID                string                      `json:"contributor_id,omitempty"`
-	TrustTier                    string                      `json:"trust_tier,omitempty"`
-	Permissions                  []string                    `json:"permissions,omitempty"`
-	Reason                       string                      `json:"reason,omitempty"`
-	Filtered                     map[string]int              `json:"filtered,omitempty"`
-	State                        string                      `json:"state,omitempty"`
-	Since                        string                      `json:"since,omitempty"`
-	ContributeNeedsDecisionLabel *string                     `json:"contribute_needs_decision_label,omitempty"`
-	OperatorMessage              *ContributorOperatorMessage `json:"operator_message,omitempty"`
+	Priority                     string         `json:"priority,omitempty"`
+	Mode                         string         `json:"mode,omitempty"`
+	FixPRs                       []WSFixPR      `json:"fix_prs,omitempty"`
+	Nonce                        string         `json:"nonce,omitempty"`
+	ContributorID                string         `json:"contributor_id,omitempty"`
+	TrustTier                    string         `json:"trust_tier,omitempty"`
+	Permissions                  []string       `json:"permissions,omitempty"`
+	Reason                       string         `json:"reason,omitempty"`
+	Filtered                     map[string]int `json:"filtered,omitempty"`
+	State                        string         `json:"state,omitempty"`
+	Since                        string         `json:"since,omitempty"`
+	ContributeNeedsDecisionLabel *string        `json:"contribute_needs_decision_label,omitempty"`
+	// ManagedRepos lists the owner/repo names this hive manages, sent on
+	// auth_ok so a relay can file a follow-up in a sibling repository instead
+	// of blocking on an owner action (#22573). Additive; older relays ignore it.
+	ManagedRepos    []string                    `json:"managed_repos,omitempty"`
+	OperatorMessage *ContributorOperatorMessage `json:"operator_message,omitempty"`
 	// FailureKind is the OPTIONAL, client-declared cause of a task_failed
 	// (#2547): "environment" (the client's runtime could not run the work) or
 	// "task" (the work was attempted and failed on its merits). Absent — which
@@ -3873,10 +3877,12 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 
 	announcement := (*config.ContributeAnnouncement)(nil)
 	needsDecisionLabel := (config.HubConfig{}).ContributeNeedsDecisionLabelOrDefault()
+	var managedRepos []string
 	if h.server != nil {
 		announcement = h.server.activeContributeAnnouncement()
 		if h.server.deps != nil && h.server.deps.Config != nil {
 			needsDecisionLabel = h.server.deps.Config.Hub.ContributeNeedsDecisionLabelOrDefault()
+			managedRepos = qualifiedManagedRepos(h.server.deps.Config)
 		}
 	}
 	if err := s.contributor.send(WSMessage{
@@ -3896,6 +3902,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		MaxMessageBytes:              wsMaxMessageSize,
 		Announcement:                 announcement,
 		ContributeNeedsDecisionLabel: &needsDecisionLabel,
+		ManagedRepos:                 managedRepos,
 		HelpLinks:                    h.server.contributeHelpLinks(),
 		HiveName:                     h.server.contributeHiveName(),
 		AuditShareRequested:          h.server.contributeAuditShareRequest(),
@@ -7068,4 +7075,28 @@ func (h *ContributeWSHub) logRoleClaimRejected(username, tier, role, reason stri
 	h.roleRejectLogged.Store(key, now)
 	h.logger.Info("[contribute-ws] agent role claim rejected",
 		"username", username, "tier", tier, "role", role, "reason", reason)
+}
+
+// qualifiedManagedRepos returns the repositories this hive manages as
+// owner/repo, qualifying a bare project.repos entry with project.org (#22573).
+// Entries that cannot be qualified are left out.
+func qualifiedManagedRepos(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	var out []string
+	for _, r := range cfg.Project.Repos {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		if !strings.Contains(r, "/") {
+			if strings.TrimSpace(cfg.Project.Org) == "" {
+				continue
+			}
+			r = strings.TrimSpace(cfg.Project.Org) + "/" + r
+		}
+		out = append(out, r)
+	}
+	return out
 }
