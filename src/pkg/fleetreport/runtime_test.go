@@ -1447,6 +1447,7 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"push-branch-request watcher: lease rejected: remote branch moved":                               ClassPushBranchLeaseRejected,
 		"ioscan classifier failed closed; text withheld":                                                 ClassIOScanClassifierUnavail,
 		"watchdog: agent credential failure":                                                             ClassAgentLoginRequired,
+		"giving up on token-triggered restart: the agent is still at a login prompt":                     ClassAgentLoginRequired,
 		"ioscan classifier failed open; text passes on unclassified":                                     ClassIOScanClassifierUnavail,
 		"[spektacular] stream child exited; restarting":                                                  ClassSpekStreamUnavailable,
 		"[spektacular] stream child keeps exiting; giving up":                                            ClassSpekStreamUnavailable,
