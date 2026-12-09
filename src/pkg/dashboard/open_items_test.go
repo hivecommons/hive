@@ -408,3 +408,18 @@ func TestOpenItemsZeroIssuesBesideOpenPRsIsSyncingNotZero(t *testing.T) {
 		t.Fatalf("stale repo = %+v, want syncing with the supplied since", r)
 	}
 }
+
+// A PR carried by an open stack PR (hivecommons/hive#22615) is counted in
+// its own bucket, not in the safety remainder.
+func TestRebuildPRBreakdownCountsCarried(t *testing.T) {
+	got := rebuildPRBreakdown([]openItemRef{
+		{Kind: "pr", Number: 1},
+		{Kind: "pr", Number: 2, Sidelined: true, Bucket: "carried", Reason: "Carried in #9"},
+		{Kind: "pr", Number: 3, Sidelined: true, Bucket: "carried", Reason: "Held; Carried in #9"},
+		{Kind: "pr", Number: 4, Sidelined: true, Bucket: "draft"},
+	})
+	want := github.RepoPRBreakdown{Actionable: 1, Carried: 2, Draft: 1}
+	if got != want {
+		t.Fatalf("rebuildPRBreakdown = %+v, want %+v", got, want)
+	}
+}

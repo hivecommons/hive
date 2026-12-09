@@ -57,6 +57,9 @@ type wirePR struct {
 	// Body is the PR description; the `-- hive:` attribution trailer, when
 	// present, lives at its end (#7638).
 	Body string `json:"body,omitempty"`
+	// AuthorAssociation is GitHub's author_association; the stacked-PR
+	// trust gate reads it (#22615).
+	AuthorAssociation string `json:"author_association,omitempty"`
 	// Head / Base carry the branch origin (#7386); nil = absent from the
 	// payload, as older fixtures leave them.
 	Head *wireBranch `json:"head,omitempty"`

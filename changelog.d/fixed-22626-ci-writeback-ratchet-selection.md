@@ -1,0 +1,1 @@
+- ci: the writeback direct-write ratchet now runs on every pull request that changes Go code. Its test walks the source tree as text, so affected-package selection never selected pkg/writeback for a pkg/github diff, and an un-baselined raw GitHub write could merge green and only fail the scheduled v6 run (#22626).

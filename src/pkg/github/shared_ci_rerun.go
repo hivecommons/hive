@@ -165,6 +165,9 @@ func (c *Client) SweepSharedCIReruns(ctx context.Context, opts SharedCIRerunOpti
 		if err != nil {
 			return result, err
 		}
+		// A PR carried by an open stack PR has its CI re-run through the
+		// stack, not on its own (stacked_prs.go, hivecommons/hive#22615).
+		carriedBy := c.carriedIndexFromPRs(prs, repo)
 		for _, pr := range prs {
 			if len(result.Rerun) >= maxPRs {
 				break
@@ -173,6 +176,10 @@ func (c *Client) SweepSharedCIReruns(ctx context.Context, opts SharedCIRerunOpti
 				continue
 			}
 			result.Seen++
+			if _, carried := carriedBy[pr.GetNumber()]; carried {
+				result.Skipped++
+				continue
+			}
 			event, ok, err := c.trySharedCIRerun(ctx, repo, owner, repoName, pr, incs)
 			if err != nil {
 				return result, err
