@@ -20,7 +20,9 @@ import (
 // hung NFS/RWX mount) used to hold the slot for the whole activeDeadlineSeconds
 // and then fail as an ordinary timeout; wait now also reads that pod's start
 // state and gives up with sandbox.FailReasonJobNeverStarted after the start
-// grace.
+// grace, or, when the pod is pulling its images, with
+// sandbox.FailReasonJobStartStalled at the extended grace (start_progress.go,
+// #22507).
 
 const (
 	podScheduledCond = "PodScheduled"
@@ -60,6 +62,8 @@ type podState struct {
 	// pod has not started: phase, PodReadyToStartContainers and the last
 	// waiting reason/message.
 	detail string
+	// waitingReason is the first waiting container's reason, raw.
+	waitingReason string
 }
 
 // podWatch is the watch's state across polls.
@@ -72,6 +76,12 @@ type podWatch struct {
 	// started latches once the pod's sandbox is up, so a long kick stops
 	// reading the pod on every poll.
 	started bool
+	// pullMarker is the last image-pull fingerprint read off the pod's
+	// events; pulling latches once it advanced, which extends the start
+	// grace to its cap; extended latches once the extension was reported.
+	pullMarker string
+	pulling    bool
+	extended   bool
 }
 
 func (w *podWatch) waiting() bool  { return !w.since.IsZero() }
@@ -125,7 +135,7 @@ func (l *Launcher) watchPod(ctx context.Context, ns, job string, w *podWatch) (j
 			w.since = time.Time{}
 			l.emit(Event{Kind: EventScheduled, Node: st.node})
 		}
-		return l.watchStart(st, w)
+		return l.watchStart(ctx, ns, st, w)
 	}
 	if !st.unschedulable {
 		if w.waiting() {
@@ -148,8 +158,10 @@ func (l *Launcher) watchPod(ctx context.Context, ns, job string, w *podWatch) (j
 // watchStart reports the outcome once a placed pod has gone the start grace
 // without starting its sandbox or a container: a hung container runtime or a
 // hung volume mount cannot recover inside the kick, and waiting out
-// activeDeadlineSeconds hides the cause (hivecommons/hive#22253).
-func (l *Launcher) watchStart(st podState, w *podWatch) (jobOutcome, bool) {
+// activeDeadlineSeconds hides the cause (hivecommons/hive#22253). A pod that
+// is pulling its images gets up to the grace's cap instead and then fails as
+// job_start_stalled (#22507).
+func (l *Launcher) watchStart(ctx context.Context, ns string, st podState, w *podWatch) (jobOutcome, bool) {
 	if st.started {
 		wasStarting := w.starting()
 		w.started, w.startSince = true, time.Time{}
@@ -163,8 +175,21 @@ func (l *Launcher) watchStart(st podState, w *podWatch) (jobOutcome, bool) {
 		w.startSince = now
 		l.emit(Event{Kind: EventWaitingForStart, Node: st.node, Detail: st.detail})
 	}
-	if now.Sub(w.startSince) >= l.Options.startGrace() {
+	l.observePull(ctx, ns, st, w)
+	elapsed := now.Sub(w.startSince)
+	if elapsed < l.Options.startGrace() {
+		return jobOutcome{}, false
+	}
+	if !w.pulling {
+		// Silence: no image pull past Scheduled in the whole grace.
 		return jobOutcome{failReason: sandbox.FailReasonJobNeverStarted, reason: st.detail, node: st.node}, true
+	}
+	if elapsed >= l.Options.startGraceCap() {
+		return jobOutcome{failReason: sandbox.FailReasonJobStartStalled, reason: st.detail, node: st.node}, true
+	}
+	if !w.extended {
+		w.extended = true
+		l.emit(Event{Kind: EventStartExtended, Node: st.node, Detail: st.detail})
 	}
 	return jobOutcome{}, false
 }
@@ -254,6 +279,7 @@ func (l *Launcher) podState(ctx context.Context, ns, job string) (podState, erro
 		}
 	}
 	st.detail = neverStartedDetail(item.Status.Phase, readyToStart, waitingReason, waitingMessage)
+	st.waitingReason = waitingReason
 	return st, nil
 }
 

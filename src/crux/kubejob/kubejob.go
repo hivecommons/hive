@@ -274,6 +274,10 @@ type Launcher struct {
 	copyPlan *copyPlan
 	// bridgeToken fixes the job bridge token instead of a random one (tests).
 	bridgeToken string
+	// Breaker counts job_never_started failures per node and keeps kicks off
+	// a node that keeps failing (node_breaker.go, #22507); nil uses the
+	// process-wide breaker.
+	Breaker *NodeBreaker
 }
 
 var _ sandbox.Launcher = (*Launcher)(nil)

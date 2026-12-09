@@ -29,6 +29,10 @@ const (
 	// DuplicateReasonMergedFix: a merged PR on the same base already closed an
 	// issue this PR also closes.
 	DuplicateReasonMergedFix = "merged-fix"
+	// DuplicateReasonSameIssueFiles: an open PR by a person references an
+	// issue this PR also references (in any repository, closing keyword or
+	// not) and already edits every file this PR edits.
+	DuplicateReasonSameIssueFiles = "same-issue-files"
 )
 
 // duplicateGuardMarker tags the redirect comment so a retried request does not
@@ -75,10 +79,44 @@ func sharedIssue(a, b map[int]bool) (int, bool) {
 	return best, best != 0
 }
 
+// issueRefRe matches any issue reference, closing keyword or not: an issues
+// URL, owner/repo#N, or a bare #N.
+var issueRefRe = regexp.MustCompile(`(?im)(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|\b([\w.-]+/[\w.-]+)#|(?:^|[^\w&/#])#)(\d+)\b`)
+
+// issueReferences returns every issue body references, as lower-case
+// owner/repo#N keys; a bare #N is an issue of owner/repo.
+func issueReferences(body, owner, repo string) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range issueRefRe.FindAllStringSubmatch(body, -1) {
+		target := m[1]
+		if target == "" {
+			target = m[2]
+		}
+		if target == "" {
+			target = owner + "/" + repo
+		}
+		out[strings.ToLower(target)+"#"+m[3]] = true
+	}
+	return out
+}
+
+// sharedReference returns the lexically smallest key in both sets.
+func sharedReference(a, b map[string]bool) (string, bool) {
+	best := ""
+	for k := range a {
+		if b[k] && (best == "" || k < best) {
+			best = k
+		}
+	}
+	return best, best != ""
+}
+
 type duplicateFinding struct {
 	pr     *gh.PullRequest
 	reason string
 	issue  int
+	// ref is the shared issue reference for DuplicateReasonSameIssueFiles.
+	ref string
 }
 
 // findDuplicatePR is the PR-side admission check CreatePR runs after the
@@ -121,6 +159,9 @@ func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, b
 	f, more, err := c.findOverlappingBotPR(ctx, owner, repo, head, base, body, candidates)
 	superseded = append(superseded, more...)
 	if err != nil || f != nil {
+		return f, nil, err
+	}
+	if f, err := c.findSameIssuePersonPR(ctx, owner, repo, head, base, body, candidates); err != nil || f != nil {
 		return f, nil, err
 	}
 
@@ -249,6 +290,77 @@ func (c *Client) findOverlappingBotPR(ctx context.Context, owner, repo, head, ba
 		}
 	}
 	return nil, superseded, nil
+}
+
+// findSameIssuePersonPR returns an open PR by a person that already makes the
+// change head would: it references an issue head's body also references, in
+// any repository and with or without a closing keyword, and every file head
+// changes is in its file set. The overlapping-files check deliberately ignores
+// people's PRs, and the closes-issue check only sees same-repo closing
+// keywords, so a person fixing a tracker filed in another repository ("Fixes
+// the ocm-status-addon half of kubestellar/console#25376") was invisible to
+// both and an agent opened the same change beside it
+// (kubestellar/ocm-status-addon#203 next to #202, hivecommons/hive#22514).
+// Requiring both signals keeps the false positives of either alone out: a
+// shared epic reference over different files, or a shared file for a
+// different reason, never refuses. Bots other than the hive's own are not
+// people and stay out, as in findOverlappingBotPR.
+func (c *Client) findSameIssuePersonPR(ctx context.Context, owner, repo, head, base, body string, candidates []*gh.PullRequest) (*duplicateFinding, error) {
+	mine := issueReferences(body, owner, repo)
+	if len(mine) == 0 {
+		return nil, nil
+	}
+	hiveBots := c.hiveBotLogins()
+	var headFiles []string
+	loaded, inspected := false, 0
+	for _, pr := range candidates {
+		login := pr.GetUser().GetLogin()
+		if login == "" || isHiveBotLogin(hiveBots, login) || strings.HasSuffix(login, "[bot]") {
+			continue
+		}
+		ref, ok := sharedReference(mine, issueReferences(pr.GetBody(), owner, repo))
+		if !ok {
+			continue
+		}
+		if inspected >= maxDuplicateTreeCandidates {
+			break
+		}
+		inspected++
+		if !loaded {
+			cmp, _, err := c.client.Repositories.CompareCommits(ctx, owner, repo, base, head, &gh.ListOptions{PerPage: 300})
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range cmp.Files {
+				if f != nil && f.GetFilename() != "" {
+					headFiles = append(headFiles, f.GetFilename())
+				}
+			}
+			loaded = true
+		}
+		if len(headFiles) == 0 {
+			return nil, nil
+		}
+		fp, ok := c.prChangedFiles(ctx, owner, repo, pr)
+		if !ok {
+			continue
+		}
+		theirs := map[string]bool{}
+		for _, f := range fp.files {
+			theirs[f] = true
+		}
+		covered := true
+		for _, f := range headFiles {
+			if !theirs[f] {
+				covered = false
+				break
+			}
+		}
+		if covered {
+			return &duplicateFinding{pr: pr, reason: DuplicateReasonSameIssueFiles, ref: ref}, nil
+		}
+	}
+	return nil, nil
 }
 
 // supersedeRedAge is how long an open App-bot PR must have been red before a
@@ -484,6 +596,8 @@ func duplicateGuardComment(f *duplicateFinding, head string) string {
 		why = fmt.Sprintf("this PR already closes #%d", f.issue)
 	case DuplicateReasonMergedFix:
 		why = fmt.Sprintf("this merged PR already closed #%d", f.issue)
+	case DuplicateReasonSameIssueFiles:
+		why = fmt.Sprintf("this PR already edits the same files for %s", f.ref)
 	default:
 		why = "this PR edits an overlapping set of files"
 	}
