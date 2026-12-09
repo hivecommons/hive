@@ -12,6 +12,7 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 ## Unreleased
 
 ## 2026-12-09 (v6.119.1)
+## 2026-12-09 (v5.480.3)
 
 ### Changed
 
@@ -134,6 +135,7 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 ### Changed
 
 - docs: add validate-and-hand-off applier section to workflow-applier.md (two versions, how to identify, maintainer push steps, repo table)
+## 2026-12-08 (v5.480.2)
 
 ### Fixed
 
