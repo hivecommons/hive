@@ -3248,6 +3248,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 				pr.HeadSHA != "" && preparationHeads[github.ReviewQueueKey(fullRepo, pr.Number)] == pr.HeadSHA &&
 				reviewPreparationOwesVerdict(artifact, fullRepo, pr),
 		}
+		// Who can make a HUMAN DECISION NEEDED call on this PR, so the
+		// reviewer does not address it to an author who cannot
+		// (hivecommons/hive#22567).
+		item.AuthorCanDecide, item.Deciders = reviewDecidersFor(cfg, pr.Author)
 		// The linked Linear issue's text for the scope contract, read here
 		// so reviewers never need a Linear token (hivecommons/hive#14906);
 		// only for a PR about to be reviewed at this head.
