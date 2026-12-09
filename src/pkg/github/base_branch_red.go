@@ -204,6 +204,7 @@ func (c *Client) prChangedPaths(ctx context.Context, owner, repo string, number 
 func (c *Client) enrichBaseBranchRed(ctx context.Context, prs []PullRequest) {
 	type baseKey struct{ owner, repo, ref string }
 	baseRed := map[baseKey]map[string]bool{}
+	baseStates := map[baseKey]map[string]baseCheckState{}
 	for i := range prs {
 		pr := &prs[i]
 		pr.BaseRedChecks = nil
@@ -221,6 +222,7 @@ func (c *Client) enrichBaseBranchRed(ctx context.Context, prs []PullRequest) {
 				c.logger.Warn("base branch check runs unavailable; using the base's remembered red checks", "repo", pr.Repo, "base", pr.BaseRef, "remembered", len(red), "error", err)
 			} else {
 				red = c.baseRed.observe(memKey, states)
+				baseStates[key] = states
 			}
 			baseRed[key] = red
 		}
@@ -235,4 +237,9 @@ func (c *Client) enrichBaseBranchRed(ctx context.Context, prs []PullRequest) {
 		pr.ChangedPaths = files
 		pr.BaseRedChecks = BaseRedChecksFor(pr.FailingChecks, red, files)
 	}
+	c.enrichSignatureBaseRed(ctx, prs, func(pr *PullRequest) (map[string]bool, map[string]baseCheckState) {
+		owner, repoName := c.splitRepo(pr.Repo)
+		key := baseKey{owner, repoName, pr.BaseRef}
+		return baseRed[key], baseStates[key]
+	})
 }
