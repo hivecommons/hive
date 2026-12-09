@@ -104,7 +104,7 @@ push under `.github/workflows/`.
 | `hivecommons/docs` | Validate-and-hand-off | Reshaped in [hivecommons/docs#820](https://github.com/hivecommons/docs/pull/820) |
 | `hivecommons/quorum` | Validate-and-hand-off | Reshaped in [hivecommons/quorum#177](https://github.com/hivecommons/quorum/pull/177) |
 | `hivecommons/quorum-companion` | Validate-and-hand-off | Uses the validate-and-hand-off copy on `main` |
-| `hivecommons/vexa` | Validate-and-hand-off | Uses the validate-and-hand-off copy on `main` at `.github/workflows/quorum-hive-workflow-applier.yml` |
+| `hivecommons/vexa` | Validate-and-hand-off | Installed at `.github/workflows/quorum-hive-workflow-applier.yml`, a path the hive does not check, so the hive replies *not installed* until it is moved to `.github/workflows/hive-workflow-applier.yml` |
 
 > **Note:** The issue [#22442](https://github.com/hivecommons/hive/issues/22442)
 > originally listed `quorum-companion` and `vexa` as still running the
@@ -114,10 +114,13 @@ push under `.github/workflows/`.
 ## Install the applier in a repository
 
 The hive dispatches only to a repository that has the applier at exactly
-`.github/workflows/hive-workflow-applier.yml` on its default branch. Copy the
-file from this repository's default branch
-([`hive-workflow-applier.yml`](https://github.com/hivecommons/hive/blob/v6/.github/workflows/hive-workflow-applier.yml)).
-Installing it is itself a workflow change, so a person has to commit it.
+`.github/workflows/hive-workflow-applier.yml` on its default branch, and only
+when that file is a byte-for-byte copy of the one on this repository's default
+branch
+([`hive-workflow-applier.yml`](https://github.com/hivecommons/hive/blob/v6/.github/workflows/hive-workflow-applier.yml)):
+the hive compares the two git blob SHAs before each dispatch. Copy the file
+unchanged, and copy it again whenever the canonical one changes. Installing it
+is itself a workflow change, so a person has to commit it.
 
 The workflow asks for `contents: write` and `pull-requests: write` on its own
 `GITHUB_TOKEN` (push-and-PR version) or `contents: read` and `issues: write`
@@ -136,7 +139,14 @@ organization.
 
 Without the file, an approval still un-parks the issue, and the hive replies
 once: *Workflow diff not dispatched: `.github/workflows/hive-workflow-applier.yml`
-is not installed in `<repo>`*.
+is not installed in `<repo>`*. The hive does not look for the applier under
+any other file name.
+
+With a copy that differs from the canonical one (an older version, or a local
+edit), the approval still un-parks the issue, and the hive replies once:
+*Workflow diff not dispatched: the applier in `<repo>` is blob `<x>`, canonical
+is `<y>`; update it first*. An outdated copy may lack a fix to the approval
+checks, so the hive refuses to dispatch to it.
 
 ## What the issue must contain
 
@@ -201,7 +211,8 @@ dispatches or refuses the same approval twice. The reply is one of:
 | Reply starts with | Meaning | What to do |
 |---|---|---|
 | *Workflow diff refused, nothing dispatched.* | The hive's scope guard refused the diff; the reasons are listed. | Post a corrected diff in a new comment, then approve again. |
-| *Workflow diff not dispatched: … is not installed* | The target repository has no applier. | [Install it](#install-the-applier-in-a-repository), or apply the diff by hand. |
+| *Workflow diff not dispatched: … is not installed* | The target repository has no applier at `.github/workflows/hive-workflow-applier.yml`. | [Install it](#install-the-applier-in-a-repository) at that exact path, or apply the diff by hand. |
+| *Workflow diff not dispatched: the applier in … is blob …, canonical is …* | The installed applier is not a copy of the canonical one on this repository's default branch. | Replace it with the canonical file, then approve again with a new `/hive approve` comment; or apply the diff by hand. |
 | *Workflow diff dispatched to the applier* | GitHub accepted the `repository_dispatch`. | Watch the linked **Hive Workflow Applier** run in the target repository's Actions tab. **Push-and-PR version:** on success it opens a PR on branch `hive/workflow-apply/issue-<N>-<run id>`. **Validate-and-hand-off version:** on success the run is green, the `validated-diff` artifact is available, and the job summary carries the maintainer push steps. A same-repo comment may also appear. |
 | *Workflow diff dispatch to … failed* | GitHub refused the dispatch, or the outcome was unclear. The hive does not retry. | Check the target repository's Actions runs before applying the diff by hand, so it is not applied twice. |
 
