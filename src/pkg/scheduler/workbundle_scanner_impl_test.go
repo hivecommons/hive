@@ -25,9 +25,12 @@ func TestFormatIssueList_PushCapableScannerBundles(t *testing.T) {
 		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
 	)
 	for _, mode := range []string{"ISSUES_AND_PRS", "ISSUES_PRS_MERGE"} {
-		s := newSchedulerWithIoscan(false)
-		withScannerMode(s, mode)
 		for _, agent := range []string{"scanner", "scanner-4"} {
+			// A fresh scheduler per holder: the bundle ledger is shared, so a
+			// bundle leased to "scanner" would correctly be withheld from
+			// "scanner-4" as another holder's living bundle.
+			s := newSchedulerWithIoscan(false)
+			withScannerMode(s, mode)
 			out, _ := s.formatIssueListLeased("scanner", issues, false, &bundleLease{holder: agent})
 			if !strings.Contains(out, "WORK PACKAGE") {
 				t.Errorf("mode %s, %s: an implementing scanner kick must carry the work package:\n%s", mode, agent, out)
