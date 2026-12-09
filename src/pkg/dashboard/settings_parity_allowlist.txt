@@ -330,6 +330,12 @@ governor.budget.coins.<key>.tokens_per_coin # TODO #11854
 governor.budget.coins.<key>.usd_per_coin # TODO #11854
 governor.ci_failure_kick_cooldown_s # webhook CI-failure kick cooldown (#15291); yaml-only
 governor.ci_failure_webhook_kick # webhook CI-failure kick flag (#15291); yaml-only
+governor.ci_pressure.mode # CI pressure signal mode, off|observe|enforce (#22649); yaml-only
+governor.ci_pressure.queued_busy # CI pressure busy threshold, queued runs (#22649); yaml-only
+governor.ci_pressure.queued_saturated # CI pressure saturated threshold, queued runs (#22649); yaml-only
+governor.ci_pressure.oldest_queued_busy # CI pressure busy threshold, oldest queued age (#22649); yaml-only
+governor.ci_pressure.oldest_queued_saturated # CI pressure saturated threshold, oldest queued age (#22649); yaml-only
+governor.ci_pressure.scope # CI pressure scope, repo or org (#22649); yaml-only
 governor.dependency_bot_rebase_after_s # stranded dependency-bot PR window (bot_rebase_request); yaml-only
 governor.inference_resilience.connect_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.idle_stream_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
