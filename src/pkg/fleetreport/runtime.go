@@ -106,8 +106,19 @@ const (
 	ClassOpenPRGuardListingFailed    = "open_pr_guard_listing_failed"
 	ClassModelsEndpointEmpty         = "models_endpoint_empty"
 	ClassAgentLoginRequired          = "agent_login_required"
-	ClassPRRequestHeadUnpushed       = "pr_request_head_unpushed"
-	ClassPRRequestHeadInvalid        = "pr_request_head_invalid"
+	// ClassAgentLoginRestartGaveUp: the token-restart heal exhausted its
+	// per-agent cap while the agent still sits at a login prompt
+	// (hivecommons/hive#22693). The WARN is latched to once per agent per
+	// episode by the heal's own give-up latch plus the 24h window (#17483),
+	// so the repeat threshold is only crossed when SEVERAL agents gave up
+	// inside the window, all pointing at the same dead shared credential the
+	// file-level probe cannot refute (the #18732 revoked-grant shape, on a
+	// backend with no live verifier). Unlike agent_login_required this is
+	// filed upstream: the login detector defers to the heal exactly when the
+	// credential file looks valid, so the report IS the operator alert.
+	ClassAgentLoginRestartGaveUp = "agent_login_restart_gave_up"
+	ClassPRRequestHeadUnpushed   = "pr_request_head_unpushed"
+	ClassPRRequestHeadInvalid    = "pr_request_head_invalid"
 	// ClassPushBranchLeaseRejected: the push relay's --force-with-lease could
 	// not be verified because the remote branch moved after the agent last
 	// fetched (hivecommons/hive#21225). The watcher recovers the recoverable
@@ -304,6 +315,7 @@ var Classes = map[string]ClassSpec{
 	ClassOpenPRGuardListingFailed:    {Component: "github-client", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"open-pr guard: could not list open prs"}},
 	ClassModelsEndpointEmpty:         {Component: "dashboard", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"no models found from any endpoint"}},
 	ClassAgentLoginRequired:          {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"login required detected", "watchdog: agent credential failure"}},
+	ClassAgentLoginRestartGaveUp:     {Component: "agent-runtime", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"giving up on token-triggered restart"}},
 	ClassPRRequestHeadUnpushed:       {Component: "github-relay", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"head branch is not on the remote"}},
 	ClassPRRequestHeadInvalid:        {Component: "github-relay", Severity: "medium", MinCount: 1, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"head is not a pushable branch"}},
 	ClassPushBranchLeaseRejected:     {Component: "github-relay", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"push-branch-request watcher: lease rejected"}},

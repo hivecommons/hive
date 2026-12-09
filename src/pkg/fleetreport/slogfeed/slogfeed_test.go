@@ -1273,6 +1273,30 @@ func TestNoPusherBaseRepairLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #22693: the token-restart heal's give-up WARN means the affected agents
+// need an interactive login the shared credential cannot provide. The heal
+// has already stopped (the give-up latch plus the 24h window), so the report
+// is the operator alert: it must carry its own class and remedy rather than
+// filing as unclassified_error_repeated, which triage treats as a code
+// defect.
+func TestTokenRestartGiveUpFeedClass(t *testing.T) {
+	const msg = "giving up on token-triggered restart: the agent is still at a login prompt"
+	logger, seen, out := newFeed(t)
+	logger.Warn(msg,
+		"agent", "telemetry",
+		"attempts", 3,
+		"restarts_24h", 3,
+		"window_max", 3,
+		"diagnosis", "still at a login prompt after 3 restarts with a valid shared credential present; restarting does not clear it, so the agent needs an interactive login",
+	)
+	if len(*seen) != 1 || (*seen)[0].class != fleetreport.ClassAgentLoginRestartGaveUp {
+		t.Fatalf("observations=%+v, want one %s observation", *seen, fleetreport.ClassAgentLoginRestartGaveUp)
+	}
+	if !strings.Contains(out.String(), msg) {
+		t.Errorf("local log lost warning: %s", out.String())
+	}
+}
+
 // #20818: the connection dropping mid-read of the check runs is retried on the
 // poller's next tick, so it is not reported as unclassified.
 func TestCheckRunsTransportDropLogsWithoutFleetReport(t *testing.T) {
