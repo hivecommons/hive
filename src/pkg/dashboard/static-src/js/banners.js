@@ -676,7 +676,7 @@
         // mode shows one Resume button that restores the saved cadences.
         var actionBtn = '';
         if (alertID === 'flow-balance') {
-          actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="applyFlowBalanceSuggestion" data-stop="1" title="Apply the suggested cadence changes">Apply</button>';
+          actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="applyFlowBalanceSuggestion" data-arg0="' + esc(a.flow_balance_id || '') + '" data-stop="1" title="Apply the suggested cadence changes">Apply</button>';
         } else if (alertID === 'producer-hold') {
           actionBtn = '<button type="button" class="hv-btn btn-primary btn-sm" data-action="resumeProducerHold" data-stop="1" title="Restore saved cadences and resume producers">Resume</button>';
         }
@@ -708,20 +708,32 @@
       renderSystemAlerts((last && last.systemAlerts) || []);
     }
 
-    // #22459: apply the outstanding auto-balancer suggestion. The id is read
-    // fresh from GET /api/flow-balance so a suggestion that moved under us is
-    // refused as stale (409) rather than applied blind.
-    async function applyFlowBalanceSuggestion() {
+    // #22469: apply the suggestion the alert shows. The alert's own
+    // flow_balance_id is posted (not a fresh GET), so a suggestion that moved
+    // under us is refused as stale (409) and the alert is replaced with the
+    // current suggestion from the 409 body.
+    async function applyFlowBalanceSuggestion(flowBalanceID) {
       try {
-        const cur = await (await fetch('/api/flow-balance')).json();
-        if (!cur || cur.none || !cur.id) { showToast('No current suggestion to apply', 'info'); return; }
+        const id = (flowBalanceID || '').trim();
+        if (!id) { showToast('No current suggestion to apply', 'info'); return; }
         const resp = await fetch('/api/flow-balance/apply', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: cur.id })
+          body: JSON.stringify({ id: id })
         });
         if (resp.status === 409) {
-          showToast('The suggestion changed — refreshing the banner', 'info');
+          let body = null;
+          try { body = await resp.json(); } catch (_) { body = null; }
+          const last = window._lastStatus;
+          if (last && Array.isArray(last.systemAlerts)) {
+            const sug = body && body.suggestion;
+            last.systemAlerts = last.systemAlerts.filter(a => a.id !== 'flow-balance');
+            if (sug && sug.id) {
+              last.systemAlerts.push({ id: 'flow-balance', severity: 'warning', message: flowBalanceSuggestionMessage(sug), flow_balance_id: sug.id });
+            }
+            renderSystemAlerts(last.systemAlerts);
+          }
+          showToast('The suggestion changed, review the updated one', 'info');
           if (typeof refreshStatus === 'function') refreshStatus();
           return;
         }
@@ -733,6 +745,16 @@
       } catch (err) {
         showToast('Could not apply suggestion: ' + (err && err.message ? err.message : err), 'error');
       }
+    }
+
+    // Mirrors flowBalanceMessage in flow_balance.go for a suggestion returned
+    // in a 409 body.
+    function flowBalanceSuggestionMessage(s) {
+      const reasons = Array.isArray(s.reasons) && s.reasons.length ? ' (' + s.reasons.join('; ') + ')' : '';
+      const parts = (s.changes || []).map(function(c) {
+        return c.to === 'pause' ? 'pause ' + c.agent + ' in ' + c.mode : 'set ' + c.agent + ' to ' + c.to + ' in ' + c.mode;
+      });
+      return 'Flow balance suggests cadence changes' + reasons + ': ' + parts.join(', ') + '.';
     }
 
     // #22459: Drain mode's single Resume button.

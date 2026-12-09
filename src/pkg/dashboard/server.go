@@ -1145,6 +1145,9 @@ type SystemAlert struct {
 	// so the alert row can offer "open the 🧭 Guide → step …".
 	Onboarding bool   `json:"onboarding,omitempty"`
 	GuideStep  string `json:"guideStep,omitempty"`
+	// FlowBalanceID is the auto-balancer suggestion id this alert shows, so
+	// Apply can post the id the operator actually saw.
+	FlowBalanceID string `json:"flow_balance_id,omitempty"`
 }
 
 // InferenceBackend describes a live inference endpoint and its available models.
@@ -3680,6 +3683,18 @@ func (s *Server) AddSystemAlert(id, severity, message string) {
 		}
 	}
 	s.systemAlerts = append(s.systemAlerts, SystemAlert{ID: id, Severity: severity, Message: message, Onboarding: onboarding, GuideStep: guideStep})
+}
+
+// SetSystemAlertFlowBalanceID records the suggestion id on an existing alert.
+func (s *Server) SetSystemAlertFlowBalanceID(id, flowBalanceID string) {
+	s.systemAlertsMu.Lock()
+	defer s.systemAlertsMu.Unlock()
+	for i, a := range s.systemAlerts {
+		if a.ID == id {
+			s.systemAlerts[i].FlowBalanceID = flowBalanceID
+			return
+		}
+	}
 }
 
 // ClearSystemAlert removes an alert by ID.
