@@ -57,6 +57,23 @@ func sandboxKickLogBody(runtime string, res SandboxKickResult, runErr error) str
 	if runErr != nil {
 		fmt.Fprintf(&b, "error: %s\n", runErr.Error())
 	}
+	switch {
+	case res.UncommittedUnknown:
+		// A refused or failed read is not a clean workspace.
+		b.WriteString("uncommitted: unknown\n")
+	case res.TimedOut || res.UncommittedTotal > 0:
+		// With commits: above, this says whether work was lost at the kill.
+		fmt.Fprintf(&b, "uncommitted: %d\n", res.UncommittedTotal)
+	}
+	if len(res.Uncommitted) > 0 {
+		b.WriteString("\n---- uncommitted ----\n")
+		for _, entry := range res.Uncommitted {
+			b.WriteString(entry + "\n")
+		}
+		if more := res.UncommittedTotal - len(res.Uncommitted); more > 0 {
+			fmt.Fprintf(&b, "... and %d more\n", more)
+		}
+	}
 	b.WriteString("\n---- stdout ----\n")
 	b.WriteString(res.Sandbox.Stdout)
 	if !strings.HasSuffix(res.Sandbox.Stdout, "\n") {
