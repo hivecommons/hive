@@ -26,6 +26,11 @@
 #   # --dir defaults to the current checkout's top level.
 #   # --force-with-lease reworks a branch the relay already pushed; there is
 #   #   deliberately no plain --force.
+#   # --answers-review marks a push that answers a review ask. Otherwise a
+#   #   push to a PR whose required CI run is queued or running is PARKED
+#   #   until that run completes (push coalescing, hivecommons/hive#22652);
+#   #   a push answering a failed required check is never parked. Push once
+#   #   per turn.
 #
 # On success it prints the request path and returns 0. The push happens
 # asynchronously (within one watcher tick); poll the .result.json next to the
@@ -35,13 +40,14 @@ set -euo pipefail
 
 REQ_DIR="/var/run/hive-metrics/push-requests"
 
-REPO=""; BRANCH=""; DIR=""; FORCE_WITH_LEASE="false"
+REPO=""; BRANCH=""; DIR=""; FORCE_WITH_LEASE="false"; ANSWERS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo)             REPO="$2"; shift 2;;
     --branch)           BRANCH="$2"; shift 2;;
     --dir)              DIR="$2"; shift 2;;
     --force-with-lease) FORCE_WITH_LEASE="true"; shift;;
+    --answers-review)   ANSWERS="review"; shift;;
     --repo=*)           REPO="${1#*=}"; shift;;
     --branch=*)         BRANCH="${1#*=}"; shift;;
     --dir=*)            DIR="${1#*=}"; shift;;
@@ -86,18 +92,20 @@ mkdir -p "$REQ_DIR" 2>/dev/null || true
 
 REQ_FILE="$REQ_DIR/${AGENT}-$(date +%s%N).json"
 if command -v python3 >/dev/null 2>&1; then
-  python3 - "$REQ_FILE" "$REPO" "$BRANCH" "$DIR" "$AGENT" "$FORCE_WITH_LEASE" <<'PY'
+  python3 - "$REQ_FILE" "$REPO" "$BRANCH" "$DIR" "$AGENT" "$FORCE_WITH_LEASE" "$ANSWERS" <<'PY'
 import json, sys
-path, repo, branch, dir_, agent, force = sys.argv[1:7]
+path, repo, branch, dir_, agent, force, answers = sys.argv[1:8]
 req = {"repo": repo, "branch": branch, "dir": dir_, "agent": agent,
        "force_with_lease": force == "true"}
+if answers:
+    req["answers"] = answers
 json.dump(req, open(path, "w"))
 PY
 else
   esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
   FWL="false"; [ "$FORCE_WITH_LEASE" = "true" ] && FWL="true"
-  printf '{"repo":"%s","branch":"%s","dir":"%s","agent":"%s","force_with_lease":%s}\n' \
-    "$(esc "$REPO")" "$(esc "$BRANCH")" "$(esc "$DIR")" "$(esc "$AGENT")" "$FWL" \
+  printf '{"repo":"%s","branch":"%s","dir":"%s","agent":"%s","force_with_lease":%s,"answers":"%s"}\n' \
+    "$(esc "$REPO")" "$(esc "$BRANCH")" "$(esc "$DIR")" "$(esc "$AGENT")" "$FWL" "$ANSWERS" \
     > "$REQ_FILE"
 fi
 

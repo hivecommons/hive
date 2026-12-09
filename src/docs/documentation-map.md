@@ -163,6 +163,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Local development](../../docs/development.md) — the local workflow for contributing to the Go codebase on `v4`: prerequisites, build, and test loop.
 - [ClankeR contributor relay](contributor-relay.md) — local contributor setup, multi-hub subscriptions, moving a relay to another machine, and role requests.
 - [Concurrent isolated contributor relays](contributor-relay.md#concurrent-isolated-relays) — **v6:** per-Hive backend/model setup, separate launch terminals, scoped controls, restart rules, and runtime limitations.
+- [Contributor console diagnostics](contributor-console-diagnostics.md) - **v6:** opt-in sharing of the launcher and relay console output with a hive: capture scope, consent, redaction limits, routing, retention, the offline limitation, and readback through MCP `log_read` and the dashboard.
 - [Hive-curated good first issues](good-first-issue.md) — find or configure contributor-friendly work, welcome comments, relay links, and qualification rules.
 - [Backend smoke](backend-smoke.md) — **CI-maintainer reference, not an operator task:** interpret CLI integration canaries and their failure reports.
 - [CLI pins and the automated pin bump](cli-pins.md) — **Maintainer:** update pinned CLI versions/digests through tested, labelled PRs.

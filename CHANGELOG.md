@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.125.0)
+
+### Added
+
+- Contributor console diagnostics now reach the Hive: a relay that opted a hive in with `HIVE_CONSOLE_DIAGNOSTICS` forwards its sanitized launcher and relay lines to that hive only, over the authenticated contributor websocket (capability `console_diagnostics_v1`), in bounded, acknowledged batches that replay in order after a reconnect, with explicit gap markers for anything dropped or cut; the hub binds every line to the authenticated connection and keeps a task association only for a task it assigned to that contributor. Older hubs and relays keep working, and an older relay is reported as an unsupported client.
+- The hub keeps contributor console diagnostics in a bounded store of their own that survives a restart (7 days or 16 MiB), scrubbed on arrival and again on read, and serves them as the `contributor-console` log source ([#22612](https://github.com/hivecommons/hive/issues/22612)). MCP `log_read` and the dashboard read the same `GET /api/logs/read` with `contributor`, `instance`, `session` and `task` selectors, under the same read-write role. A read reports gaps, retention loss, disabled sharing and unsupported clients instead of an empty answer. The dashboard links to a text view and a text or JSONL download, with a header, from a contributor's run history and Fleet entry. The contributor transport that fills the store is #22607.
+- New `auto_merge.queue_aware_base_sync: off|shadow|enforce` (default `shadow`) with a per-base queue-gate probe: a base counts as queue-gated only when a `merge_queue` rule applies and every required check ran on its newest merge group, detected from the branch rules without waiting for a refused merge and cached per base for `native_merge_queue.probe_ttl`. `ShouldSkipBaseSync` says when a BEHIND, non-DIRTY pull request with no base-caused failure and no missing required check needs no base sync; `shadow` only logs and counts each would-skip with an estimated runner-minute cost and writes nothing differently. Settable from the dashboard auto-merge API and the admin MCP (#22645).
+- On a base gated by a merge queue, the fix-pr prompt and the FIX-BEFORE-NEW kick block now tell the agent that the queue re-tests the PR against that base, and not to merge or rebase the base unless the PR conflicts or the failure is already fixed there ([#22647](https://github.com/hivecommons/hive/issues/22647), part of [#22639](https://github.com/hivecommons/hive/issues/22639)). PRs on other bases get no new text. For now a base counts as queue-gated once a direct merge into it has been refused as merge-queue-only; the proactive probe from [#22645](https://github.com/hivecommons/hive/issues/22645) plugs into the same check.
+
+### Changed
+
+- Base-red and the red-main breaker now read a busy base branch by each check's newest settled result: when the tip's run is still running or was cancelled, they use a completed run of the check on the tip (such as its `merge_group` run) or on one of the branch's last 20 commits, so a failure inherited from a red main is recognised even while every merge cancels the previous post-merge run. A cancelled base run now counts as unknown rather than red, so it never starts or extends a red-main window; PR heads still treat cancelled as red (#22641).
+
+### Fixed
+
+- A check failing at the same job and step on three or more open PRs that share a base SHA is now marked base red at once when the base tip has no settled answer for it (running or no run), so a busy base no longer sends inherited failures back to PR authors or the fix loop (#22655).
+- PR creation no longer treats a closing keyword inside an inline code span or fenced block (such as a body demonstrating `` `Fixes #12` ``) as a real closing target: the post-create issue-linking hook, the tracking-issue and in-progress lookups, and the duplicate guard's closes-issue and merged-fix checks now ignore Markdown code examples while still honouring real bare, same-repository and issue-URL trailers (#22664).
+
 ## 2026-12-09 (v6.124.0)
 
 ### Added

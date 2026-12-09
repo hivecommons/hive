@@ -934,6 +934,13 @@ func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrain
 			if c.requireCurrentBaseFor(plan.owner + "/" + plan.repo) {
 				continue // the next admitted preparation front owns its refresh
 			}
+			// Queue-aware base sync (#22646): on a queue-gated base the
+			// merge queue re-tests on the current base, so the sibling's
+			// base sync would only restart its CI.
+			if d, skip := c.skipBaseSyncForPR(ctx, plan.owner, plan.repo, n, g.Base, state); skip {
+				c.info("merge train: sibling base sync skipped; "+d.Reason, "repo", plan.displayRepo, "pr", n, "front", front)
+				continue
+			}
 			if err := c.executeUpdateBranchEffect(ctx, plan.owner, plan.repo, n, head, "merge-train:front-merged#"+strconv.Itoa(front)); err != nil {
 				switch classifyUpdateBranchError(err, c.isForkPR(live)) {
 				case updateBranchUpToDate:

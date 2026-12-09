@@ -178,6 +178,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	client.SetRepoPausedFunc(b.cfg.IsRepoPaused)
 	// Red-main circuit breaker threshold (#13630), live per repo.
 	client.SetRedMainThresholdFunc(b.cfg.RepoRedMainThreshold)
+	// Base-read knobs (#22658), live per repo: whether a cancelled base run
+	// counts as red, and how many base commits the settled-result lookback
+	// walks.
+	client.SetRedMainCancelledIsRedFunc(b.cfg.RepoRedMainCancelledIsRed)
+	client.SetRedMainSettledLookbackFunc(b.cfg.RepoRedMainSettledLookback)
 	// Open-held-PR cap (#13645), live per repo.
 	client.SetMaxOpenHeldPRsFunc(b.cfg.RepoMaxOpenHeldPRs)
 	// Changed-digest rewrite floor (#17435); the eval cycle re-applies it

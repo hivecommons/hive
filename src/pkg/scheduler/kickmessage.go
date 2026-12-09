@@ -133,13 +133,29 @@ func (s *Scheduler) formatIssueListWithPolicy(issues []github.Issue) (string, bo
 }
 
 // formatIssueListForAgent renders a lane's offered issues. agentName scopes
-// the dispatch-time work bundling (#22364): the scanner lane keeps every
-// issue as its own row because it files and decomposes work rather than
-// implementing it, while every implementing lane groups same-file children
-// of one root into a single work package. An empty agentName (the legacy
-// wrapper and direct tests) bundles.
+// the dispatch-time work bundling (#22364): a filing/decomposition kick to
+// the scanner lane keeps every issue as its own row, while every implementing
+// kick, the scanner lane included (#22685), groups same-file children of one
+// root into a single work package. An empty agentName (the legacy wrapper and
+// direct tests) bundles.
 func (s *Scheduler) formatIssueListForAgent(agentName string, issues []github.Issue, refsOnly bool) (string, bool) {
 	return s.formatIssueListLeased(agentName, issues, refsOnly, nil)
+}
+
+// scannerFilingKick reports whether this kick to the scanner lane is a
+// filing/decomposition dispatch rather than an implementation one
+// (hivecommons/hive#22685). The scanner lane's exemption from dispatch-time
+// bundling (#22364) is scoped to exactly these kicks: a scanner whose kick
+// mode cannot open PRs (kickWriteMode, the same mode the relays check) only
+// files and decomposes work, so it keeps every child as its own row. A
+// scanner whose mode can open PRs is dispatched to implement, so it is
+// handed the same work packages every implementing lane gets. A nil config
+// is the legacy stateless path and bundles, as it always has.
+func (s *Scheduler) scannerFilingKick(agentName string) bool {
+	if s == nil || s.cfg == nil {
+		return false
+	}
+	return s.cfg.BaseAgentName(agentName) == "scanner" && !s.kickWriteMode(agentName).CanCreatePRs()
 }
 
 // formatIssueListLeased is formatIssueListForAgent for a kick that renews
@@ -159,7 +175,7 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 	// package instead of being deferred behind it.
 	offered := issues
 	var bundles []WorkBundle
-	if s.cfg == nil || s.cfg.BaseAgentName(agentName) != "scanner" {
+	if !s.scannerFilingKick(agentName) {
 		offered, bundles = s.bundleWorkPackagesLeased(issues, lease)
 	}
 	// #9839: an issue with an open GitHub "blocked by" dependency is not

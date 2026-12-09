@@ -15,19 +15,31 @@ import (
 
 // A cancelled run is unknown for a base reading but stays red for a PR head.
 func TestBaseConclusionIsRed(t *testing.T) {
-	if baseConclusionIsRed("cancelled") {
+	if baseConclusionIsRed("cancelled", false) {
 		t.Fatal("a cancelled base run must be unknown, not red")
 	}
 	if !checkConclusionIsRed("cancelled") {
 		t.Fatal("PR heads keep counting cancelled as red")
 	}
 	for _, c := range []string{"failure", "timed_out", "startup_failure"} {
-		if !baseConclusionIsRed(c) {
+		if !baseConclusionIsRed(c, false) {
 			t.Fatalf("%s must be red on the base", c)
 		}
 	}
-	if baseConclusionIsRed("success") || baseConclusionIsRed("skipped") {
+	if baseConclusionIsRed("success", false) || baseConclusionIsRed("skipped", false) {
 		t.Fatal("success and skipped are not red")
+	}
+	// red_main_cancelled_is_red (#22658) makes a cancelled base run settled
+	// and red.
+	if !baseConclusionIsRed("cancelled", true) {
+		t.Fatal("with red_main_cancelled_is_red a cancelled base run is red")
+	}
+	if baseConclusionIsRed("success", true) {
+		t.Fatal("red_main_cancelled_is_red must not make success red")
+	}
+	cancelled := &gh.CheckRun{Status: gh.Ptr("completed"), Conclusion: gh.Ptr("cancelled")}
+	if baseRunSettled(cancelled, false) || !baseRunSettled(cancelled, true) {
+		t.Fatal("a cancelled base run is settled only with red_main_cancelled_is_red")
 	}
 }
 
@@ -53,7 +65,7 @@ func TestBaseSettledByName(t *testing.T) {
 	add(9, "vet", "completed", "success", 1)
 	add(10, "vet", "completed", "failure", 2)
 	got := map[string]bool{}
-	for name, res := range baseSettledByName(decodeCheckRuns(t, runs)) {
+	for name, res := range baseSettledByName(decodeCheckRuns(t, runs), false) {
 		got[name] = res.red
 		if res.sha != "abc" || res.run == nil {
 			t.Fatalf("%s: result %+v lacks its run", name, res)
@@ -72,6 +84,8 @@ type lookbackServer struct {
 	mu    sync.Mutex
 	runs  map[string][]map[string]any
 	reads map[string]int
+	// perPage is the per_page of the last commits listing.
+	perPage string
 }
 
 func (l *lookbackServer) set(sha string, runs ...map[string]any) {
@@ -87,6 +101,12 @@ func (l *lookbackServer) count(ref string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.reads[ref]
+}
+
+func (l *lookbackServer) lastPerPage() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.perPage
 }
 
 func (l *lookbackServer) start(t *testing.T) *httptest.Server {
@@ -109,6 +129,9 @@ func (l *lookbackServer) start(t *testing.T) *httptest.Server {
 		if r.URL.Query().Get("sha") != "main" {
 			t.Errorf("commits listed for sha=%q, want the base branch", r.URL.Query().Get("sha"))
 		}
+		l.mu.Lock()
+		l.perPage = r.URL.Query().Get("per_page")
+		l.mu.Unlock()
 		_ = json.NewEncoder(w).Encode([]map[string]any{{"sha": "c3"}, {"sha": "c2"}, {"sha": "c1"}})
 	})
 	for _, ref := range []string{"main", "c2", "c1"} {
@@ -214,6 +237,107 @@ func TestSweepRedMainUsesNewestSettledResult(t *testing.T) {
 	l.set("c1")
 	if res, err := fresh.SweepRedMain(context.Background(), failed.Add(3*time.Hour)); err != nil || res.Red != 0 {
 		t.Fatalf("SweepRedMain = %+v, %v; a cancelled run must not count as red", res, err)
+	}
+}
+
+// red_main_cancelled_is_red (#22658): with it set, a cancelled tip run is
+// red for base-red and red-main instead of resolving to an older settled
+// result; unset keeps it unknown.
+func TestBaseReadsCountCancelledRedWhenEnabled(t *testing.T) {
+	l := &lookbackServer{}
+	srv := l.start(t)
+	defer srv.Close()
+	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	l.set("c3", lookbackRun(31, "unit", "completed", "cancelled", at.Format(time.RFC3339)))
+	l.set("c2", lookbackRun(21, "unit", "completed", "success", at.Add(-time.Hour).Format(time.RFC3339)))
+
+	off := newTestClient(t, srv, "acme", []string{"widget"})
+	got, err := off.baseCheckStatesForRef(context.Background(), "acme", "widget", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["unit"] != baseCheckGreen {
+		t.Fatalf("default: unit = %v, want green from c2 (cancelled is unknown)", got["unit"])
+	}
+
+	on := newTestClient(t, srv, "acme", []string{"widget"})
+	var asked []string
+	on.SetRedMainCancelledIsRedFunc(func(repo string) bool {
+		asked = append(asked, repo)
+		return true
+	})
+	reads := l.count("c2")
+	got, err = on.baseCheckStatesForRef(context.Background(), "acme", "widget", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["unit"] != baseCheckRed {
+		t.Fatalf("cancelled_is_red: unit = %v, want red from the cancelled tip run", got["unit"])
+	}
+	if n := l.count("c2"); n != reads {
+		t.Fatalf("c2 listed %d more times; a cancelled tip run is settled and needs no lookback", n-reads)
+	}
+	if len(asked) == 0 || asked[0] != "acme/widget" {
+		t.Fatalf("resolver asked for %v, want acme/widget", asked)
+	}
+	res, err := on.SweepRedMain(context.Background(), at.Add(time.Hour))
+	if err != nil || res.Red != 1 {
+		t.Fatalf("SweepRedMain = %+v, %v; want the cancelled tip run counted red", res, err)
+	}
+	// PR heads are unaffected: cancelled stays red there either way.
+	if !checkConclusionIsRed("cancelled") {
+		t.Fatal("PR heads keep counting cancelled as red")
+	}
+}
+
+// red_main_settled_lookback (#22658): the walk lists and reads at most the
+// configured number of commits, the tip included.
+func TestNewestSettledBaseChecksHonoursLookback(t *testing.T) {
+	l := &lookbackServer{}
+	srv := l.start(t)
+	defer srv.Close()
+	l.set("c3", lookbackRun(31, "unit", "in_progress", "", ""))
+	l.set("c2")
+	l.set("c1", lookbackRun(11, "unit", "completed", "failure", "2026-12-09T08:00:00Z"))
+
+	short := newTestClient(t, srv, "acme", []string{"widget"})
+	short.SetRedMainSettledLookbackFunc(func(repo string) int {
+		if repo != "acme/widget" {
+			t.Errorf("lookback asked for %q, want acme/widget", repo)
+		}
+		return 2
+	})
+	got, err := short.baseCheckStatesForRef(context.Background(), "acme", "widget", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["unit"] != baseCheckRunning {
+		t.Fatalf("lookback 2: unit = %v, want still unknown (c1 is outside the window)", got["unit"])
+	}
+	if n := l.count("c1"); n != 0 {
+		t.Fatalf("c1 listed %d times with a lookback of 2", n)
+	}
+	if pp := l.lastPerPage(); pp != "2" {
+		t.Fatalf("commits per_page = %q, want 2", pp)
+	}
+
+	deflt := newTestClient(t, srv, "acme", []string{"widget"})
+	got, err = deflt.baseCheckStatesForRef(context.Background(), "acme", "widget", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["unit"] != baseCheckRed {
+		t.Fatalf("default lookback: unit = %v, want red from c1", got["unit"])
+	}
+	if pp := l.lastPerPage(); pp != "20" {
+		t.Fatalf("default commits per_page = %q, want 20", pp)
+	}
+
+	// An out-of-range resolver value falls back to the default.
+	bad := newTestClient(t, srv, "acme", []string{"widget"})
+	bad.SetRedMainSettledLookbackFunc(func(string) int { return 0 })
+	if n := bad.baseSettledLookback("acme", "widget"); n != 20 {
+		t.Fatalf("lookback for 0 = %d, want the default 20", n)
 	}
 }
 

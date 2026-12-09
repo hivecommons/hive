@@ -201,6 +201,78 @@ func TestAgentCadencesOpFlagsWidening(t *testing.T) {
 	}
 }
 
+func TestAgentCadencesOpSetsContinuous(t *testing.T) {
+	p := newCadenceWBProvider()
+	h := cadenceWBHandler(p)
+	preview, id := capPreview(t, h, WriteOpAgentCadences, map[string]any{"agent": "scanner", "modes": map[string]any{"surge": "Continuous"}})
+	if got := bodyJSON(t, preview.Request.Body); got != `{"surge":"continuous"}` {
+		t.Fatalf("body = %s", got)
+	}
+	if !isWidening(preview) || !strings.Contains(preview.WideningDisclosure, "scanner runs continuously in surge: more spend") {
+		t.Fatalf("disclosure = %q", preview.WideningDisclosure)
+	}
+	if !strings.Contains(strings.Join(preview.Effects, "\n"), "surge: 4h → continuous") {
+		t.Fatalf("effects = %v", preview.Effects)
+	}
+	if _, err := h.ConfirmWrite(context.Background(), map[string]any{"confirmation_id": id}); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	if len(p.requests) != 1 || bodyJSON(t, p.requests[0].Body) != `{"surge":"continuous"}` {
+		t.Fatalf("executed %+v", p.requests)
+	}
+}
+
+func TestAgentCadencesOpContinuousDurationContinuous(t *testing.T) {
+	p := newCadenceWBProvider()
+	p.agents["shifted"] = map[string]any{
+		"cadences": map[string]any{"surge": "continuous", "busy": 3600, "quiet": 3600, "idle": 3600},
+		"models":   map[string]any{"surge": "", "busy": "", "quiet": "", "idle": ""},
+	}
+	h := cadenceWBHandler(p)
+	args := func(value string) map[string]any {
+		return map[string]any{"agent": "shifted", "modes": map[string]any{"surge": value}}
+	}
+	// A continuous cell written back as continuous is a no-op.
+	if _, err := h.PreviewWrite(context.Background(), map[string]any{"operation": WriteOpAgentCadences, "args": args("continuous")}); err == nil || !strings.Contains(err.Error(), "changes nothing") {
+		t.Fatalf("no-op err = %v", err)
+	}
+	for _, step := range []struct {
+		value, body string
+		stored      any
+	}{
+		{"1h", `{"surge":3600}`, 3600},
+		{"continuous", `{"surge":"continuous"}`, "continuous"},
+	} {
+		preview, id := capPreview(t, h, WriteOpAgentCadences, args(step.value))
+		if got := bodyJSON(t, preview.Request.Body); got != step.body {
+			t.Fatalf("%s: body = %s, want %s", step.value, got, step.body)
+		}
+		if _, err := h.ConfirmWrite(context.Background(), map[string]any{"confirmation_id": id}); err != nil {
+			t.Fatalf("confirm %s: %v", step.value, err)
+		}
+		p.agents["shifted"]["cadences"].(map[string]any)["surge"] = step.stored
+	}
+	if len(p.requests) != 2 {
+		t.Fatalf("executed %+v", p.requests)
+	}
+}
+
+func TestAgentCadencesOpContinuousRefusesStalePreview(t *testing.T) {
+	p := newCadenceWBProvider()
+	h := cadenceWBHandler(p)
+	_, id := capPreview(t, h, WriteOpAgentCadences, map[string]any{"agent": "scanner", "modes": map[string]any{"surge": "continuous"}})
+	// Somebody edits surge on the dashboard in between. Setting it to
+	// continuous itself would make the change a no-op, which the recheck
+	// refuses as "changes nothing" rather than as stale.
+	p.agents["scanner"]["cadences"].(map[string]any)["surge"] = 7200
+	if _, err := h.ConfirmWrite(context.Background(), map[string]any{"confirmation_id": id}); !errors.Is(err, ErrConfirmationStale) {
+		t.Fatalf("stale confirm err = %v, want ErrConfirmationStale", err)
+	}
+	if len(p.requests) != 0 {
+		t.Fatalf("a stale confirm wrote %+v", p.requests)
+	}
+}
+
 func TestAgentCadencesOpRefusesStalePreview(t *testing.T) {
 	p := newCadenceWBProvider()
 	h := cadenceWBHandler(p)

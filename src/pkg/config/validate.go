@@ -55,6 +55,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		if err := ValidateRedMainThreshold(fmt.Sprintf("project.repo_policies: repo %q", rp.Repo), rp.RedMainThreshold); err != nil {
 			return err
 		}
+		if err := ValidateRedMainSettledLookback(fmt.Sprintf("project.repo_policies: repo %q", rp.Repo), rp.RedMainSettledLookback); err != nil {
+			return err
+		}
 		if err := ValidateMaxOpenHeldPRs(fmt.Sprintf("project.repo_policies: repo %q", rp.Repo), rp.MaxOpenHeldPRs); err != nil {
 			return err
 		}
@@ -72,6 +75,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := ValidateRedMainThreshold("project", c.Project.RedMainThreshold); err != nil {
+		return err
+	}
+	if err := ValidateRedMainSettledLookback("project", c.Project.RedMainSettledLookback); err != nil {
 		return err
 	}
 	if err := c.validateReferenceRepos(); err != nil {
