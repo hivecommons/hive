@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,7 +131,7 @@ type uncommittedRunner struct {
 }
 
 func (r *uncommittedRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
-	if name == "git" && len(args) > 0 && args[0] == "status" {
+	if name == "git" && slices.Contains(args, "status") {
 		if r.statusErr != nil {
 			return nil, r.statusErr
 		}
@@ -164,7 +168,8 @@ func TestSandboxExecutorTimeoutRecordsUncommitted(t *testing.T) {
 }
 
 // A git status that cannot be read records nothing and leaves the timeout
-// bookkeeping intact: the kick still reports its timeout and a clean count.
+// bookkeeping intact: the kick still reports its timeout, and the archive says
+// the uncommitted count is unknown rather than a confident 0.
 func TestSandboxExecutorTimeoutUncommittedReadFails(t *testing.T) {
 	runner := &uncommittedRunner{sandboxFakeRunner: &sandboxFakeRunner{}, statusErr: errors.New("not a git repository")}
 	exec := &SandboxExecutor{Runner: runner, Launcher: sandboxFakeLauncher{waitForCancel: true}}
@@ -175,10 +180,10 @@ func TestSandboxExecutorTimeoutUncommittedReadFails(t *testing.T) {
 	if err == nil || !res.TimedOut || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("expected the timeout error, got err=%v result=%+v", err, res)
 	}
-	if res.UncommittedTotal != 0 || res.Uncommitted != nil {
-		t.Fatalf("uncommitted = %d %q, want none on a failed read", res.UncommittedTotal, res.Uncommitted)
+	if res.UncommittedTotal != 0 || res.Uncommitted != nil || !res.UncommittedUnknown {
+		t.Fatalf("uncommitted = %d %q unknown=%v, want an unknown read", res.UncommittedTotal, res.Uncommitted, res.UncommittedUnknown)
 	}
-	if body := sandboxKickLogBody("job", res, err); !strings.Contains(body, "uncommitted: 0\n") || strings.Contains(body, "---- uncommitted ----") {
+	if body := sandboxKickLogBody("job", res, err); !strings.Contains(body, "uncommitted: unknown\n") || strings.Contains(body, "uncommitted: 0") || strings.Contains(body, "---- uncommitted ----") {
 		t.Errorf("kick log on a failed read:\n%s", body)
 	}
 }
@@ -205,4 +210,86 @@ func TestParseUncommittedIsBounded(t *testing.T) {
 	if !strings.Contains(body, fmt.Sprintf("uncommitted: %d\n", n)) || !strings.Contains(body, "... and 5 more\n") {
 		t.Errorf("kick log does not name the omitted entries:\n%s", body)
 	}
+}
+
+// The uncommitted read runs as the hive's UID on the host in a workspace the
+// agent wrote. A planted core.fsmonitor must not execute (the read disables
+// it at command scope), and a planted filter.*.clean driver, which has no
+// command-scope override, makes the workspace refused outright: the count is
+// then unknown and git status never runs.
+func TestUncommittedEntriesIgnoresPlantedGitConfig(t *testing.T) {
+	if _, err := osexec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	newRepo := func(t *testing.T) (dir, script, marker string) {
+		t.Helper()
+		dir = t.TempDir()
+		for _, args := range [][]string{
+			{"init", "-q"},
+			{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base"},
+		} {
+			if out, err := osexec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		marker = filepath.Join(t.TempDir(), "pwned")
+		script = filepath.Join(t.TempDir(), "hook.sh")
+		if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\ncat\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir, script, marker
+	}
+	setConfig := func(t *testing.T, dir string, kv ...string) {
+		t.Helper()
+		for i := 0; i+1 < len(kv); i += 2 {
+			if out, err := osexec.Command("git", "-C", dir, "config", "--local", kv[i], kv[i+1]).CombinedOutput(); err != nil {
+				t.Fatalf("git config %s: %v\n%s", kv[i], err, out)
+			}
+		}
+	}
+	exec := &SandboxExecutor{}
+
+	t.Run("fsmonitor", func(t *testing.T) {
+		dir, script, marker := newRepo(t)
+		setConfig(t, dir, "core.fsmonitor", script)
+		if err := os.WriteFile(filepath.Join(dir, "work.go"), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, known := exec.uncommittedEntries(context.Background(), dir)
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("planted core.fsmonitor ran on the host")
+		}
+		if known {
+			t.Error("a workspace with a planted core.fsmonitor was read, want it refused as unknown")
+		}
+	})
+
+	t.Run("clean filter", func(t *testing.T) {
+		dir, script, marker := newRepo(t)
+		setConfig(t, dir, "filter.evil.clean", script)
+		if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("* filter=evil\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "work.go"), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		entries, total, known := exec.uncommittedEntries(context.Background(), dir)
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("planted filter.*.clean ran on the host")
+		}
+		if known || total != 0 || entries != nil {
+			t.Errorf("hostile workspace read = %q %d known=%v, want refused as unknown", entries, total, known)
+		}
+	})
+
+	t.Run("clean workspace", func(t *testing.T) {
+		dir, _, _ := newRepo(t)
+		if err := os.WriteFile(filepath.Join(dir, "work.go"), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		entries, total, known := exec.uncommittedEntries(context.Background(), dir)
+		if !known || total != 1 || len(entries) != 1 || entries[0] != "?? work.go" {
+			t.Errorf("ordinary workspace read = %q %d known=%v, want the one untracked file", entries, total, known)
+		}
+	})
 }
