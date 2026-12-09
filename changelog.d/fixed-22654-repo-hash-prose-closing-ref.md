@@ -1,1 +1,0 @@
-- The closing-reference parser no longer reads prose like `closed utah#1857` as a closing claim on `#1857` in the PR's own repository, so the Activity Monitor link and re-author recovery stop looking up a nonexistent local issue (#22654).
