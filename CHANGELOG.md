@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.130.0)
+
+### Added
+
+- `GET /api/ci-cost` now reports `merge_queue`: merge-queue ejections by reason (failure, timed out, startup failure, action required, cancelled) with the workflows behind them, plus requeued groups and the ejection share, from the window's `merge_group` runs at no extra API cost (#22734).
+- Add OpenSpec and Spec Kit as optional planning engines for inception runs, selected with `runs.engine: openspec` or `runs.engine: speckit` (each behind its own `runs.<engine>.enabled` switch, with Spektacular remaining the default), including the `runsEngine` settings key, per-engine binary/poll config, pinned and hash-verified upstream releases, and stage-observer adapters documented with exactly what each tool's contract does and does not map.
+
+### Fixed
+
+- The opt-in contributor console-diagnostics spool now also carries the `just contribute-hive` launcher's own failure reports — a container that died during startup, or exited non-zero after running — sanitized the same way as everything else in the spool; before, those reports went to the terminal only, leaving the spool silent on exactly the runs most worth diagnosing ([#22606](https://github.com/hivecommons/hive/issues/22606), part of [#22604](https://github.com/hivecommons/hive/issues/22604)).
+- A relay that declines a spawned fix-pr task (for example as out of its contributor scope) now frees that fix's slot at once instead of leaving it booked in flight until the PR changes stage. The fix is not requeued for the same contributor and no attempt or failure is counted, though the stage engine's next re-nudge can still offer the PR to that relay. A stale or mismatched decline releases nothing.
+- The open-PR backpressure notice (`open hive PR backpressure: withholding agent kicks`) no longer files a repeated selfreport: the gate holding filing agents at `governor.max_open_hive_prs` is working as designed and stays in local logs (#22724).
+
 ## 2026-12-09 (v6.129.0)
 
 ### Added
