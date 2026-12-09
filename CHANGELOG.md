@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.119.3)
+
+### Fixed
+
+- A HUMAN DECISION NEEDED review line no longer addresses the decision to a PR author who is not a merger on the hive; it names the hive's mergers or owners as the deciders and mentions the author only for context.
+
 ## 2026-12-09 (v6.119.2)
 
 ### Fixed
