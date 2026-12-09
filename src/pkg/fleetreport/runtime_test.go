@@ -585,6 +585,7 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassCruxRuntimeUnavailable, message: "crux runtime unavailable: crux server unreachable at /run/hive/crux.sock"},
 		{class: ClassSandboxJobNeverStarted, message: "the kick pod on node p1-worker-93 did not start its sandbox within 5m0s: phase=Pending;ready_to_start_containers=false;waiting=ContainerCreating"},
 		{class: ClassSandboxJobStartStalled, message: "the kick pod on node p1-worker-77 was still pulling its images and had not started its sandbox within 20m0s (4x the start grace): phase=Pending;waiting=ImagePullBackOff"},
+		{class: ClassGFILabellingForbidden, message: "gfi: labelling forbidden: the App installation lacks access to ibm/ado, so GFI invitations cannot be posted there; install the hive App on the repository or drop it from the project's repos"},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {
@@ -1488,6 +1489,8 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"agent tmux session missing":                                                                     ClassAgentLifecycleRepeated,
 		"scoped token mint with vulnerability_alerts:read failed; retrying without it":                   ClassGitHubAppAlertsPermission,
 		"could not set the prow/lgtm commit status: the GitHub App lacks the statuses: write permission": ClassGitHubAppStatusesPermission,
+		"gfi: labelling forbidden: the App installation lacks access to ibm/ado, so GFI invitations cannot be posted there; install the hive App on the repository or drop it from the project's repos":                              ClassGFILabellingForbidden,
+		"gfi: welcome comment skipped: the App installation cannot post the invitation comment on ibm/ado; the good first issue label stands without it; install the hive App on the repository or drop it from the project's repos": ClassGFILabellingForbidden,
 	}
 	for msg, want := range fed {
 		if got := LogFedClass(msg); got != want {
@@ -1501,6 +1504,11 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 	// operator-only permission class; only the 403 wording names it.
 	if got := LogFedClass("could not set the prow/lgtm commit status"); got == ClassGitHubAppStatusesPermission {
 		t.Errorf("neutral prow/lgtm status failure classified as %q", got)
+	}
+	// Likewise the plain gfi failure (transient errors, 5xx) stays
+	// unclassified; only the 403-by-integration wording names the class.
+	if got := LogFedClass("gfi: labelling failed"); got == ClassGFILabellingForbidden {
+		t.Errorf("neutral gfi labelling failure classified as %q", got)
 	}
 	for _, m := range []string{
 		"github REST 404 cached; suppressing repeated fetches",
