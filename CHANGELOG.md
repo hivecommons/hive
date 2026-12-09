@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.115.0)
+
+### Added
+
+- Hives now merge the hub's desired-permissions manifest with their compiled App permission table (union, highest level wins, entries gated on a newer `min_hive_version` skipped, a manifest older than the compiled set ignored) and re-run the App permission preflight as soon as a heartbeat carries `permission_recheck`. The 10-minute poll stays the floor and the compiled table is used alone when the hive is not hub-linked or the hub is unreachable. Each preflight logs the effective set as `permission_set` ([#22484](https://github.com/hivecommons/hive/issues/22484), part of [#22480](https://github.com/hivecommons/hive/issues/22480)).
+
+### Changed
+
+- chore: record the pre-squash v5 lineage as an ancestry merge on v6 (tree unchanged) (#22435)
+
+<!-- remediation for kellyaa sign-off case mismatches, authorized by the org owner 2026-12-08 -->
+
 ## 2026-12-09 (v6.114.0)
 
 ### Added
