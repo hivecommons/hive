@@ -765,6 +765,11 @@ type Client struct {
 	// one timeline read per label change, not one per stage sync.
 	hiveStageMu sync.Mutex
 	hiveStage   map[string]hiveStageFact
+
+	// queueGate answers "is this base queue-gated?" for queue-aware base
+	// sync (queue_gate.go); created on first use.
+	queueGateOnce sync.Once
+	queueGate     *QueueGateProbe
 }
 
 func (c *Client) SetCanaryScanner(enabled, failClosed bool, reg *ioscan.CanaryRegistry, onLeak func(ioscan.CanaryLeak)) {

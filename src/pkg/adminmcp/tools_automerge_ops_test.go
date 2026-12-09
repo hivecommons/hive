@@ -65,6 +65,7 @@ func autoMergeFixture() map[string]any {
 		"require_current_base_default":     false,
 		"merge_train":                      map[string]any{"enabled": true, "max_rebase_attempts": 2},
 		"native_merge_queue":               map[string]any{"enabled": true, "repos": []string{"org/a"}, "bases": []string{"org/a#main"}, "skip_current_base_gate": false, "probe_ttl": "30m0s"},
+		"queue_aware_base_sync":            "shadow",
 		"trusted_authors":                  map[string]any{"enabled": false, "repos": []string{}, "require_role": "owner", "require_github_permission": true, "exclude_labels": []string{"hold"}},
 		"contributor_lane": map[string]any{
 			"enabled": true, "soak_minutes": 30, "require_reviewer_verdict": true, "repos": []string{"org/a"},

@@ -226,6 +226,10 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 			// keep their override; the hive-wide value is never changed here.
 			WorkflowFenceScopeRepos map[string]*string `json:"workflow_fence_scope_repos"`
 		} `json:"contributor_lane"`
+
+		// QueueAwareBaseSync is auto_merge.queue_aware_base_sync: off,
+		// shadow or enforce (hivecommons/hive#22645).
+		QueueAwareBaseSync *string `json:"queue_aware_base_sync"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
@@ -241,6 +245,14 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	var queueAwareBaseSync string
+	if body.QueueAwareBaseSync != nil {
+		queueAwareBaseSync = strings.ToLower(strings.TrimSpace(*body.QueueAwareBaseSync))
+		if err := (config.AutoMergeConfig{QueueAwareBaseSync: queueAwareBaseSync}).ValidateQueueAwareBaseSync(); err != nil || queueAwareBaseSync == "" {
+			jsonError(w, "queue_aware_base_sync must be off, shadow or enforce", http.StatusBadRequest)
+			return
+		}
 	}
 	if body.MaxMerges != nil && *body.MaxMerges < 0 {
 		jsonError(w, "max_merges must be 0 (default) or greater", http.StatusBadRequest)
@@ -429,6 +441,9 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.NativeMergeQueue != nil {
 		cfg.AutoMerge.NativeMergeQueue = nativeQueue
+	}
+	if body.QueueAwareBaseSync != nil {
+		cfg.AutoMerge.QueueAwareBaseSync = queueAwareBaseSync
 	}
 	if body.SelfAuthored != nil {
 		v := *body.SelfAuthored
@@ -753,6 +768,8 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 			"skip_current_base_gate": am.NativeMergeQueue.SkipCurrentBaseGate,
 			"probe_ttl":              am.NativeMergeQueue.EffectiveProbeTTL().String(),
 		},
+		"queue_aware_base_sync":       am.EffectiveQueueAwareBaseSync(),
+		"queue_aware_base_sync_modes": config.QueueAwareBaseSyncModes,
 		"trusted_authors": map[string]interface{}{
 			"enabled":                   ta.Enabled,
 			"repos":                     trustedAuthorRepos,
@@ -938,6 +955,7 @@ func syncAutoMergePolicyToGitHubClient(cfg *config.Config, ghClient *ghpkg.Clien
 	}
 	ghClient.SetHumanMergePinOnly(pinOnly)
 	ghClient.SetAutoMergeMinHeadAge(cfg.AutoMerge.EffectiveMinHeadAge())
+	ghClient.SetQueueAwareBaseSync(cfg.AutoMerge.EffectiveQueueAwareBaseSync(), cfg.AutoMerge.NativeMergeQueue.EffectiveProbeTTL())
 }
 
 func normalizeAutoMergeRepoList(repos []string) []string {
