@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -362,8 +363,8 @@ func (c *openVikingConnector) Sync(ctx context.Context, cur Cursor, emit func(Pa
 		}
 	}
 	maxPages := openVikingMaxPages(c.cfg)
-	emitted := 0
 	seen := map[string]bool{}
+	var pending []openVikingFile
 	for _, root := range roots {
 		files, err := c.list(ctx, base, header, root)
 		if err != nil {
@@ -377,26 +378,34 @@ func (c *openVikingConnector) Sync(ctx context.Context, cur Cursor, emit func(Pa
 			if !since.IsZero() && !f.modTime.IsZero() && f.modTime.Before(since) {
 				continue
 			}
-			if emitted >= maxPages {
-				c.mu.Lock()
-				c.truncated = true
-				c.mu.Unlock()
-				return openVikingCursor(newest, cur), nil
-			}
-			body, ok, err := c.read(ctx, base, header, f.uri)
-			if err != nil {
-				return cur, err
-			}
-			if !ok {
-				continue
-			}
-			if err := emit(openVikingPage(f, body)); err != nil {
-				return cur, err
-			}
-			emitted++
-			if f.modTime.After(newest) {
-				newest = f.modTime
-			}
+			pending = append(pending, f)
+		}
+	}
+	// Read oldest first, so a sync stopped by max_pages has read every file
+	// older than the cursor it returns: the next incremental sync then
+	// resumes at the files it did not reach instead of skipping them.
+	sort.SliceStable(pending, func(i, j int) bool { return pending[i].modTime.Before(pending[j].modTime) })
+	emitted := 0
+	for _, f := range pending {
+		if emitted >= maxPages {
+			c.mu.Lock()
+			c.truncated = true
+			c.mu.Unlock()
+			return openVikingCursor(newest, cur), nil
+		}
+		body, ok, err := c.read(ctx, base, header, f.uri)
+		if err != nil {
+			return cur, err
+		}
+		if !ok {
+			continue
+		}
+		if err := emit(openVikingPage(f, body)); err != nil {
+			return cur, err
+		}
+		emitted++
+		if f.modTime.After(newest) {
+			newest = f.modTime
 		}
 	}
 	return openVikingCursor(newest, cur), nil

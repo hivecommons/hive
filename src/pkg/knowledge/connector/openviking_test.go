@@ -256,3 +256,53 @@ func TestOpenVikingRefusesPrivateHostByDefault(t *testing.T) {
 		t.Errorf("request reached the server without allow_private: %v", fake.listed)
 	}
 }
+
+// A sync stopped by max_pages must not move the cursor past files it never
+// read: the next incremental sync picks up the rest.
+func TestOpenVikingTruncatedSyncResumesIncrementally(t *testing.T) {
+	t.Setenv(openVikingKeyEnv, "k")
+	fake := &fakeOpenViking{
+		files: map[string]string{
+			"viking://resources/a/1.md": "one", "viking://resources/a/2.md": "two",
+			"viking://resources/a/3.md": "three", "viking://resources/a/4.md": "four",
+		},
+		mtime: map[string]string{
+			"viking://resources/a/1.md": "2026-12-01T10:00:00Z", "viking://resources/a/2.md": "2026-12-02T10:00:00Z",
+			"viking://resources/a/3.md": "2026-12-03T10:00:00Z", "viking://resources/a/4.md": "2026-12-04T10:00:00Z",
+		},
+	}
+	srv := httptest.NewServer(fake.handler(t))
+	defer srv.Close()
+	cfg := openVikingCfg(map[string]string{"base_url": srv.URL, "roots": "viking://resources/a/", "allow_private": "true", "max_pages": "2"})
+	c, err := DefaultRegistry().New(cfg, Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	collect := func(p Page) error { got[p.ID] = true; return nil }
+	cur, err := c.Sync(context.Background(), "", collect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.(Truncator).Truncated() {
+		t.Fatal("first sync not truncated")
+	}
+	if cur != "2026-12-02T10:00:00Z" {
+		t.Errorf("cursor after truncated sync = %q, want newest file read", cur)
+	}
+	// The cursor overlap re-reads the newest file, so draining the rest may
+	// take more than one capped incremental sync; it must still finish.
+	for i := 0; c.(Truncator).Truncated(); i++ {
+		if i == 5 {
+			t.Fatal("incremental syncs never caught up")
+		}
+		if cur, err = c.Sync(context.Background(), cur, collect); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for u := range fake.files {
+		if !got[u] {
+			t.Errorf("%s never emitted after truncated + incremental sync", u)
+		}
+	}
+}
