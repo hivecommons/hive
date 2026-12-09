@@ -265,7 +265,14 @@ func (s *Store) Ingest(id Identity, entries []Entry) (IngestResult, error) {
 			if last.seq > 0 && e.Seq > last.seq+1 {
 				g := base
 				g.Kind, g.GapReason, g.GapCount, g.Seq = KindGap, GapSequence, clampGapCount(e.Seq-last.seq-1), 0
-				kept = append(kept, g)
+				// Sequence-gap records are stored too, so they are charged
+				// to the quota like client gap markers; otherwise skipping
+				// sequence numbers would flood the store past the quota.
+				if s.takeQuotaLocked(id.Contributor, g.size(), now) {
+					kept = append(kept, g)
+				} else {
+					res.QuotaDrops++
+				}
 			}
 			s.lastSeq[key] = seqMark{seq: e.Seq, seen: now}
 		}
