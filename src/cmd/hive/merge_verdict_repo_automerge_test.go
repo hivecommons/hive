@@ -221,7 +221,7 @@ func TestWriteMergeEligible_RepoAutoMergeOffBlockedOnPendingCIIsHandMerge(t *tes
 
 	off := &config.Config{ACMMLevel: &l5, Project: config.ProjectConfig{Org: "org"}}
 	v := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, off, logger)[github.MergeVerdictKey(p)]
-	if v.State != github.MergeVerdictBlocked || v.Reason != github.MergeReasonBlockedCIPending {
+	if v.State != github.MergeVerdictBlocked || !strings.HasPrefix(v.Reason, github.MergeReasonBlockedCIPending) {
 		t.Fatalf("auto-merge off: verdict = %+v, want %q", v, github.MergeReasonBlockedCIPending)
 	}
 	if !v.HandMerge || !strings.HasSuffix(v.Reason, repoAutoMergeOffReason) {
