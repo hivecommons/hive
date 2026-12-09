@@ -234,9 +234,11 @@ subsequent reds.
 ## How long-running runs start
 
 Long-running runs are the Hive workflow behind `spec` -> `plan` -> `implement`
-work. The workflow is default-off: with `runs.spektacular.enabled` unset or
-`false`, Hive does not create the first stage lease and does not
-start the Spek poll loop.
+work. The workflow is default-off: with the selected planning engine's
+`enabled` switch unset or `false` (`runs.spektacular.enabled` for the default
+engine; `runs.openspec.enabled` / `runs.speckit.enabled` for the optional
+engines, see [Selecting a planning engine](spektacular.md#selecting-a-planning-engine)),
+Hive does not create the first stage lease and does not start the poll loop.
 
 ## How a run starts
 
@@ -247,7 +249,7 @@ that lease to agents when `governor.work_source.run_stages` is enabled. Repeated
 admission of the same repo/issue is idempotent and leaves one run active.
 
 Today the admission path is **run triage**: when `runs.triage.enabled` and
-`runs.spektacular.enabled` are both true, incoming actionable issues
+the selected engine's `enabled` switch are both true, incoming actionable issues
 classified as `spec` call `AdmitRun` before the ordinary direct-fix dispatch
 path. (Inception approval, `POST /api/inception/approve` with an explicit
 issue, was the second path; it was retired with the inception API, which now

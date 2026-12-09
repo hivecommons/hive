@@ -815,6 +815,8 @@
     "spektacular": {
       "hub_executor": {}
     },
+    "openspec": {},
+    "speckit": {},
     "external": {
       "flue": {
         "enabled": false

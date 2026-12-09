@@ -1,0 +1,9 @@
+{
+  "status": [
+    {
+      "severity": "error",
+      "code": "change_error",
+      "message": "Change 'nonexistent' not found. Available changes:\n  add-dark-mode"
+    }
+  ]
+}
