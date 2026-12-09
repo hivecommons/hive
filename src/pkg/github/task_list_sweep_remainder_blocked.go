@@ -34,6 +34,8 @@ import (
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // partialRemainderBlockedMarker tags the comment this sweep posts when it
@@ -206,12 +208,26 @@ func (c *Client) tryBlockPartialRemainder(ctx context.Context, owner, repo strin
 	if len(open) == 0 {
 		return nil
 	}
+	body := renderPartialRemainderBlockedComment(open)
+	// The label and its blocked-on comment are unsolicited: they go through
+	// the write-back gate as one decision. A refusal leaves the issue as it
+	// was (no marker posted), so a later sweep asks again.
+	item, err := c.WritebackItemForNumber(ctx, fullRepo, number)
+	if err != nil {
+		return err
+	}
+	if d := c.WritebackAllowed(fullRepo, item, writeback.KindGateComment, body); !d.Allowed {
+		if c.logger != nil {
+			c.logger.Debug("task-list sweep: remainder block held by writeback gate", "repo", fullRepo, "issue", number, "reason", d.Reason, "detail", d.Detail)
+		}
+		return nil
+	}
 	if !labelPresent(labels, BlockedLabel) {
-		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{BlockedLabel}); err != nil {
+		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{BlockedLabel}); err != nil { // writeback:gated
 			return fmt.Errorf("adding %s label to %s#%d: %w", BlockedLabel, fullRepo, number, err)
 		}
 	}
-	if _, _, err := c.client.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(renderPartialRemainderBlockedComment(open))}); err != nil {
+	if _, _, err := c.client.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(body)}); err != nil { // writeback:gated
 		return fmt.Errorf("posting remainder blocked-on comment on %s#%d: %w", fullRepo, number, err)
 	}
 	if c.logger != nil {
