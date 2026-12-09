@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -263,7 +264,7 @@ func (s *Store) Ingest(id Identity, entries []Entry) (IngestResult, error) {
 			}
 			if last.seq > 0 && e.Seq > last.seq+1 {
 				g := base
-				g.Kind, g.GapReason, g.GapCount, g.Seq = KindGap, GapSequence, int(e.Seq-last.seq-1), 0
+				g.Kind, g.GapReason, g.GapCount, g.Seq = KindGap, GapSequence, clampGapCount(e.Seq-last.seq-1), 0
 				kept = append(kept, g)
 			}
 			s.lastSeq[key] = seqMark{seq: e.Seq, seen: now}
@@ -518,4 +519,14 @@ func cutUTF8(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// clampGapCount converts a client-supplied sequence jump to a gap count.
+// Sequence numbers come from the contributor, so the jump can exceed int;
+// clamp rather than wrap to a negative or bogus count.
+func clampGapCount(missing uint64) int {
+	if missing > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(missing)
 }
