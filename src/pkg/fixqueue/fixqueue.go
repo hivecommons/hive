@@ -450,7 +450,8 @@ func (s *Scheduler) Release(user, id string) []Item {
 // queue: a decline such as out_of_contributor_scope says the work does not
 // belong on this contributor, so putting it back would hand it straight to the
 // same relay again. No attempt is counted and no focus window is started.
-// The PR's stage engine re-nudges it if it still needs a fix. It returns the
+// The PR's stage engine re-nudges it if it still needs a fix, which can reach
+// the same relay again (Drop records no per-relay decline). It returns the
 // dropped items; nil when id is not in flight.
 func (s *Scheduler) Drop(user, id string) []Item {
 	s.mu.Lock()

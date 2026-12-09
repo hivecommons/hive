@@ -867,10 +867,12 @@ func (h *ContributeWSHub) revokeFixTask(c *ContributorConnection, taskID string)
 // leaves every other task on the connection alone. The dispatch leaves the
 // connection and the scheduler's in-flight set, but its PRs are not put back
 // in this contributor's queue: a decline (out_of_contributor_scope, say) means
-// the work does not belong on this relay, and requeueing would push it back
-// in a loop. No attempt, failure, or cooldown is recorded; the stage engine
-// re-nudges a PR that still needs a fix. It returns false when msg is not
-// such a decline.
+// the work does not belong on this relay, and requeueing would hand it straight
+// back. No attempt, failure, or cooldown is recorded; the stage engine
+// re-nudges a PR that still needs a fix. That re-nudge still targets the PR's
+// author, so an out-of-scope relay can get it again and decline it once per
+// nudge interval; the slot is freed each time, but nothing yet keeps the PR off
+// this relay. It returns false when msg is not such a decline.
 func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage) bool {
 	if c == nil || msg.TaskID == "" || msg.TaskGen == 0 {
 		return false
