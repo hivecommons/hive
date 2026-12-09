@@ -28,6 +28,11 @@ const (
 	// reasonIssueOpenPRPartial is 040 under a PR that references the issue
 	// without closing it (ClaimFact.Partial); ReasonIsPartialCover reads it.
 	reasonIssueOpenPRPartial = "open PR addresses part of it (references it without a closing keyword)"
+	// reasonIssueRemainderCovered is 040 for an issue whose workable
+	// remainder is empty: every item it tracks is delivered by an open or
+	// merged PR, so the issue waits on its items rather than offering work
+	// (hivecommons/hive#22571).
+	reasonIssueRemainderCovered = "every listed item is covered by an open or merged PR"
 	// reasonIssueDecidedHumanWork prefixes the reason of an issue whose
 	// direction a person already gave and whose remainder is held for a
 	// person (hivecommons/hive#16579).
@@ -250,6 +255,18 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 	prStarted := claim != nil && claim.PRStarted
 	switch is.Bucket {
 	case BucketActionable, BucketReporterTriage:
+		// An issue whose workable remainder is empty rests at 040, the
+		// same stage an open cover gives it, instead of falling back to
+		// 010 between covering PRs (hivecommons/hive#22571): the merged
+		// Refs claim of a fully picked-up tracker released the issue to
+		// the actionable set, the next open reference covered it again,
+		// and the label flapped while nothing was left to claim. 040
+		// outranks the 015 the reporter-trust bucket would derive for the
+		// same reason a covering PR does: it is a tracking state, not a
+		// gate.
+		if is.RemainderCovered {
+			return stagelabels.CoveredByPR, false, reasonIssueRemainderCovered
+		}
 		stage, reason := unclaimedIssueStage(is, reasonIssueActionable)
 		return stage, false, reason
 	case BucketClaimed:

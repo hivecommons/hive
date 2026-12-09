@@ -229,6 +229,18 @@ type IssueFacts struct {
 	// it: the evidence is its listing, so an out-of-cycle fact keeps the
 	// label as found.
 	StaleOpenPRLabel string
+	// RemainderCovered says the workable remainder is empty: every item the
+	// issue tracks is delivered, closed or brought by an open or merged
+	// pull request (a release or port tracker fully picked up,
+	// hivecommons/hive#22571). Such an issue rests at 040-covered-by-pr -
+	// waiting on its items, offering no work - instead of falling back to
+	// 010-actionable when the covering PRs merge, where it flapped between
+	// the two stages, agents claimed it with nothing to do, and one was
+	// advertised as a good first issue. The enumeration sets it from the
+	// tracker evidence reads (pkg/github's withTrackerRemainderCovered); a
+	// live claim still stages 020/030, so the fact only changes where an
+	// unclaimed issue rests.
+	RemainderCovered bool
 }
 
 // ClaimFact is the live claim on an issue.

@@ -463,7 +463,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 		if err != nil && logger != nil {
 			logger.Warn("issue stage labels: verify-close issue unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
 		}
-		trackerSettled(settleKey, now, "", false)
+		trackerSettled(settleKey, now, "", false, false)
 		return false
 	}
 	labels := issueLabelNames(issue.Labels)
@@ -475,7 +475,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 	f.OpenChildren = in.Children != nil && in.Children.Total > 0 && !in.Children.AllClosed()
 	if f.Held || f.Tracking != "" || f.Umbrella || f.OpenChildren {
 		// Exempt whatever else it says: no further reads.
-		trackerSettled(settleKey, now, "", false)
+		trackerSettled(settleKey, now, "", false, false)
 		return false
 	}
 	events, err := c.IssueTimelineSince(ctx, owner+"/"+name, in.Number, time.Time{})
@@ -483,7 +483,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 		if logger != nil {
 			logger.Warn("issue stage labels: verify-close timeline unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
 		}
-		trackerSettled(settleKey, now, "", false)
+		trackerSettled(settleKey, now, "", false, false)
 		return false
 	}
 	linked := c.verifyCloseTimelineFacts(events, repoFull, &f)
@@ -506,7 +506,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 				if logger != nil {
 					logger.Warn("issue stage labels: verify-close PR unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
 				}
-				trackerSettled(settleKey, now, "", false)
+				trackerSettled(settleKey, now, "", false, false)
 				return false
 			}
 			// A cited PR in another repository, or a bare number that
@@ -534,9 +534,9 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 	})
 	action, reason := decideVerifyClose(f)
 	hash := verifyCloseEvidenceHash(action, reason, f.PRs)
-	if action == verifyCloseSkip || !trackerSettled(settleKey, now, hash, true) {
+	if action == verifyCloseSkip || !trackerSettled(settleKey, now, hash, true, false) {
 		if action == verifyCloseSkip {
-			trackerSettled(settleKey, now, "", false)
+			trackerSettled(settleKey, now, "", false, false)
 		}
 		return false
 	}

@@ -227,12 +227,15 @@ func trackerEvidenceComment(items []trackerItem, explicit bool, hash string) str
 }
 
 // trackerReadRecord is the per-tracker cache: the last read's evidence and
-// when it was taken, plus the fingerprint of the previous finished read.
+// when it was taken, plus the fingerprint of the previous finished read and
+// whether every referenced item was delivered (the covered verdict the
+// stage derivation reads between reads, hivecommons/hive#22571).
 type trackerReadRecord struct {
 	at       time.Time
 	hash     string
 	doneHash string
 	doneAt   time.Time
+	covered  bool
 }
 
 var (
@@ -250,13 +253,15 @@ func trackerReadDue(key string, now time.Time) bool {
 
 // trackerSettled records a fresh read and reports whether the same finished
 // evidence was already seen by an earlier read at least trackerSettleInterval
-// ago. Unfinished evidence clears the settle state.
-func trackerSettled(key string, now time.Time, hash string, done bool) bool {
+// ago. Unfinished evidence clears the settle state. covered is the same
+// read's verdict on whether every referenced item is delivered; it needs no
+// settle of its own, since resting a stage on it is reversible.
+func trackerSettled(key string, now time.Time, hash string, done, covered bool) bool {
 	trackerMu.Lock()
 	defer trackerMu.Unlock()
 	rec := trackerReads[key]
 	settled := done && rec.doneHash == hash && !rec.doneAt.IsZero() && now.Sub(rec.doneAt) >= trackerSettleInterval
-	next := trackerReadRecord{at: now, hash: hash}
+	next := trackerReadRecord{at: now, hash: hash, covered: covered}
 	switch {
 	case !done:
 	case rec.doneHash == hash && !rec.doneAt.IsZero():
@@ -266,6 +271,37 @@ func trackerSettled(key string, now time.Time, hash string, done bool) bool {
 	}
 	trackerReads[key] = next
 	return settled
+}
+
+// trackerCoveredVerdict is the cached verdict of the last evidence read: no
+// API call, so the stage derivation and the out-of-cycle facts can read it
+// every pass. False when no read has happened yet.
+func trackerCoveredVerdict(key string) bool {
+	trackerMu.Lock()
+	defer trackerMu.Unlock()
+	return trackerReads[key].covered
+}
+
+// trackerAllDelivered reports whether every item a tracker references is
+// delivered: closed (settled, merged or otherwise finished) or an open pull
+// request still bringing it. An open issue item is work that remains, and so
+// is an unticked text-only checklist entry, so neither counts. The empty set
+// does not either: a tracker that names nothing has nothing to rest on
+// (hivecommons/hive#22571).
+func trackerAllDelivered(items []trackerItem) bool {
+	if len(items) == 0 {
+		return false
+	}
+	for _, it := range items {
+		if it.Done {
+			continue
+		}
+		if it.PR && strings.EqualFold(strings.TrimSpace(it.State), "open") {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // readTrackerItem reads one referenced issue or PR from its own repo.
@@ -432,12 +468,12 @@ func (c *Client) closeDoneTracker(ctx context.Context, in IssueStageInput, store
 			logger.Warn("issue stage labels: tracker references unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
 		}
 		// Forget the settle state: the evidence is unknown.
-		trackerSettled(key, now, "", false)
+		trackerSettled(key, now, "", false, false)
 		return false
 	}
 	hash := trackerEvidenceHash(items)
 	done := trackerAllDone(items)
-	if !trackerSettled(key, now, hash, done) {
+	if !trackerSettled(key, now, hash, done, trackerAllDelivered(items)) {
 		return false
 	}
 	if by, kept := c.parentKeptOpenBy(ctx, owner, name, in.Number, logger); kept || by != "" {

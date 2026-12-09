@@ -82,6 +82,11 @@ const (
 	// SkipLinkedPR is the Decision.Skip reason for an issue a pull request
 	// already covers (Candidate.HasLinkedPR).
 	SkipLinkedPR = "linked-pr"
+	// SkipRemainderCovered is the Decision.Skip reason for an issue whose
+	// workable remainder is empty (Candidate.RemainderCovered): every item
+	// it tracks is delivered by an open or merged PR, so there is no work
+	// to invite a newcomer to (hivecommons/hive#22571).
+	SkipRemainderCovered = "remainder-covered"
 	// SkipRelaySkip prefixes the Decision.Skip reason for an issue wearing a
 	// label the contributor relay refuses (Policy.RelaySkip).
 	SkipRelaySkip = "relay-skip"
@@ -202,6 +207,12 @@ type Candidate struct {
 	// Children is the number of sub-issues of a decomposed parent (0 when
 	// the issue has none or the count is unknown).
 	Children int
+	// RemainderCovered says every item the issue tracks is delivered by an
+	// open or merged pull request: the workable remainder is empty
+	// (hivecommons/hive#22571). Such an issue is never advertised, however
+	// eligible its labels look, and an advertisement that already landed is
+	// withdrawn.
+	RemainderCovered bool
 }
 
 // Key is the owner/name#number identity.
@@ -332,6 +343,8 @@ func Score(c Candidate, p Policy, now time.Time) Decision {
 		return skip(d, "assigned")
 	case c.HasLinkedPR:
 		return skip(d, SkipLinkedPR)
+	case c.RemainderCovered:
+		return skip(d, SkipRemainderCovered)
 	}
 	for _, l := range AlwaysExcludeLabels {
 		if labels[l] {
@@ -929,6 +942,8 @@ func WithdrawnComment(c Candidate, reason string, l Links, at time.Time) string 
 		why = "it needs a person, not a contributor (" + UmbrellaReasonText(strings.TrimPrefix(reason, SkipHumanOnly+":")) + ")"
 	case strings.HasPrefix(reason, SkipOpsTracking):
 		why = "it is a maintainer's operations checklist, not a code change"
+	case reason == SkipRemainderCovered:
+		why = "every item it tracks is delivered by an open or merged pull request, so there is no work left for a contributor"
 	case reason == SkipTimeGated:
 		why = "its checklist cannot be completed until a deadline has passed"
 	case strings.HasPrefix(reason, "hard-suppress:"):
