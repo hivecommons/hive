@@ -227,6 +227,7 @@ func TestContributeOperationsEffectiveModelsDefaultCollapsedBehaviour(t *testing
 	script := `
 var OPS_SECTION_LS_PREFIX='hive-section-collapsed-';
 var effectiveModelsWindow='7d',effectiveModelsFilter='all',effectiveModelsSort='raw',effectiveModelsFailures='model',effectiveModelsRequested=false,effectiveModelsLoadSeq=0;
+function loadEffectiveVerdicts(){}
 var effectiveModelsRankBy='success',effectiveModelsHalfLife='';
 function effectiveModelsViewSync(){}
 function effectiveModelsViewQuery(){return '';}
