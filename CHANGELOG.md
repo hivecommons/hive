@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.123.0)
+
+### Added
+
+- `just contribute-hive` can now keep a sanitized copy of the relay's console output and the launcher's launch summary in a bounded, contributor-private spool (`contributor-console.jsonl` and `contributor-console-launcher.jsonl` in the contributor config directory), in local and container modes ([#22606](https://github.com/hivecommons/hive/issues/22606), part of [#22604](https://github.com/hivecommons/hive/issues/22604)). It is off by default and opted into per Hive with `HIVE_CONSOLE_DIAGNOSTICS` (one value, or one entry per `HIVE_HUB`), separate from `HIVE_RELAY_AUDIT_LEVEL`. Each record is framed from partial writes, stripped of ANSI/control sequences, tagged with origin, stream, sequence and timestamp, and scrubbed of tokens, authorization headers, registration secrets, credential-bearing URLs, MCP config, auth prompts and task payloads before it is written; oversized lines are cut and flagged, and rotation or unavailable storage leaves an explicit gap record instead of stalling the relay. Terminal output, exit status and signals are unchanged, and nothing is uploaded yet.
+- A pull request named on a `Carries: #N` or `Stack: #N` line of another open pull request is now treated as carried by that stack: it leaves the actionable and held-repair sets, so the hive no longer dispatches fix-pr or CI repair for it, and the work view lists it as "Carried in #N" until the stack closes or drops it. Only a trusted, non-draft, same-repository stack PR can carry someone else's PR; any author can stack their own (#22615).
+
+### Fixed
+
+- The relay now refuses a `--parent N` child request when another agent is already breaking N down (its open children came first in the current batch window, read from the split-parent ledger's agent or the child's attribution trailer) or when another principal holds N's claim, and audits the refusal naming both agents, so two scanners no longer file overlapping sub-issue sets for the same parent at once (#22614).
+- ci: the writeback direct-write ratchet now runs on every pull request that changes Go code. Its test walks the source tree as text, so affected-package selection never selected pkg/writeback for a pkg/github diff, and an un-baselined raw GitHub write could merge green and only fail the scheduled v6 run (#22626).
+
 ## 2026-12-09 (v6.122.0)
 
 ### Added
