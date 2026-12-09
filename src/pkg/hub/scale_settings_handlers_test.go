@@ -178,10 +178,9 @@ func TestHandleSetScaleSettingsPersistFailure(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatalf("write blocker: %v", err)
 	}
-	orig := scaleSettingsPath
-	scaleSettingsPath = filepath.Join(blocker, "nested", "scale_settings.json")
+	orig := setScaleSettingsPathForTest(filepath.Join(blocker, "nested", "scale_settings.json"))
 	t.Cleanup(func() {
-		scaleSettingsPath = orig
+		setScaleSettingsPathForTest(orig)
 		resetScaleSettingsForTest()
 	})
 
