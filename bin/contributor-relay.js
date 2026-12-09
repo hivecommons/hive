@@ -13942,6 +13942,11 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   if (process.env.HIVE_RELAY_LOG_FILE && !process.env.HIVE_CONTAINER_NAME) {
     require('./lib/contributor-relay-log.js').mirrorRelayOutput(process.env.HIVE_RELAY_LOG_FILE);
   }
+  // #22606: opt-in, sanitized console diagnostics spool, local and container
+  // modes alike. A no-op unless HIVE_CONSOLE_DIAGNOSTICS opts a hive in.
+  require('./lib/contributor-console.js').startRelayConsoleCapture({
+    configDir: CONTRIBUTOR_CONFIG_DIR, session: relaySession, patterns: RELAY_SECRET_PATTERNS,
+  });
   if (BACKEND === 'pi' && !PI_SELECTION.valid) {
     console.error(`FATAL: ${PI_SELECTION.error}`);
     if (CONTRIBUTOR_MODE === MODE_HEADLESS) {

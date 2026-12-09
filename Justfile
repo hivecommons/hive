@@ -1033,6 +1033,17 @@ contribute-hive backend="" mode="docker": check-version
     source "{{config_dir}}/gh-auth.env"
     source "{{config_dir}}/contributor.env"
     set +a
+    # Launcher diagnostics (#22606): with HIVE_CONSOLE_DIAGNOSTICS opting a hive
+    # in, the launch summary also goes, sanitized, to a contributor-private
+    # spool. The terminal text is unchanged; without the opt-in (or without
+    # node on the host) this is a plain pass-through.
+    _console_launcher() {
+      if [[ -n "${HIVE_CONSOLE_DIAGNOSTICS:-}" ]] && command -v node >/dev/null 2>&1; then
+        node "{{justfile_directory()}}/bin/lib/contributor-console.js" launcher "{{config_dir}}/contributor-console-launcher.jsonl" || true
+      else
+        cat
+      fi
+    }
     # Retired hosted-hive apex: a contributor.env written before the
     # *.hive.kubestellar.io -> *.hive.hivecommons.dev move names a host the
     # certificate no longer covers. Relocate in-memory (label intact) so the
@@ -1718,6 +1729,7 @@ contribute-hive backend="" mode="docker": check-version
       export HIVE_RELAY_LOG_FILE="{{config_dir}}/contributor-relay.log"
       node "$RELAY" &
       RELAY_PID=$!
+      {
       echo ""
       echo "✓ Contributor running in local mode."
       if [[ "${CONTRIBUTOR_MODE:-}" == "headless" ]]; then
@@ -1735,6 +1747,7 @@ contribute-hive backend="" mode="docker": check-version
       fi
       echo ""
       echo "Relay logs:"
+      } | _console_launcher
       wait "$RELAY_PID"
     else
       # ── Container mode: stop existing, start fresh ──
@@ -2663,6 +2676,7 @@ contribute-hive backend="" mode="docker": check-version
       # ^ HIVE_CONTRIBUTOR_QUOTA_GUARD is forwarded for the same reason: the
       #   guard banner tells the operator to set it at launch to opt out.
 
+      {
       echo "Container: ${CONTAINER_NAME}"
       echo "Limits:    ${CONTAINER_MEMORY} memory, ${CONTAINER_CPUS} CPUs"
       if [[ "$KRUN_MODE" == "true" ]]; then
@@ -2682,6 +2696,7 @@ contribute-hive backend="" mode="docker": check-version
         fi
       fi
       echo "Waiting for CLI session to start..."
+      } | _console_launcher
       # Grace period for the container entrypoint to bring up the tmux
       # session before we try to attach to it.
       readonly STARTUP_GRACE_SECONDS=3

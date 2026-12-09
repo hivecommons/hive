@@ -15709,6 +15709,216 @@ test('#13236 local log mirrors both streams without losing terminal output', () 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// ---------------------------------------------------------------------------
+// #22606: opt-in, sanitized contributor console diagnostics spool.
+
+function consoleSpoolRecords(file) {
+  const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
+  return (read(file + '.1') + read(file)).split('\n').filter(Boolean).map(l => JSON.parse(l));
+}
+
+test('#22606 console diagnostics are off by default and opt in per hive', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  assert.deepStrictEqual(consoleLib.consentFromEnv(undefined, 2), { hives: [false, false] });
+  assert.deepStrictEqual(consoleLib.consentFromEnv('', 2), { hives: [false, false] });
+  assert.deepStrictEqual(consoleLib.consentFromEnv('on', 2), { hives: [true, true] });
+  assert.deepStrictEqual(consoleLib.consentFromEnv('on,', 2), { hives: [true, false] });
+  assert.deepStrictEqual(consoleLib.consentFromEnv(',true', 2), { hives: [false, true] });
+  for (const bad of ['maybe', 'on,off,on', 'on,perhaps']) {
+    const got = consoleLib.consentFromEnv(bad, 2);
+    assert.deepStrictEqual(got.hives, [false, false], bad);
+    assert.ok(got.error, bad);
+  }
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-consent-'));
+  try {
+    const file = path.join(dir, 'console.jsonl');
+    const env = { HIVE_HUB: 'wss://a.example/ws', HIVE_CONSOLE_SPOOL_FILE: file };
+    assert.strictEqual(consoleLib.startRelayConsoleCapture({ env, configDir: dir }), null);
+    assert.ok(!fs.existsSync(file), 'no spool is written without an opt-in');
+    // The opt-in is its own setting: a raised audit level does not enable it.
+    assert.strictEqual(consoleLib.startRelayConsoleCapture({ env: { ...env, HIVE_RELAY_AUDIT_LEVEL: 'reasoning' }, configDir: dir }), null);
+    assert.ok(!fs.existsSync(file));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 secret canaries in split writes, URLs, headers, tokens and printed config never reach the spool', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-canary-'));
+  try {
+    const file = path.join(dir, 'console.jsonl');
+    const env = { HIVE_REGISTRATION_TOKEN: 'regtok-CANARY-1234567890,regtok-CANARY-0987654321', HOME: '/home/x' };
+    const capture = consoleLib.createConsoleCapture({
+      file, origin: 'relay', consent: [true, false], hubs: ['wss://a.example/ws', 'wss://b.example/ws'],
+      session: 'sess-1', literals: consoleLib.secretLiteralsFromEnv(env),
+    });
+    const writes = [
+      ['stdout', 'Authorization: Bear'], ['stdout', 'er CANARYbearer0123456789abcdef\n'],
+      ['stdout', 'cloning https://x-access-token:ghs_CANA'], ['stdout', 'RYabcdefghij12345@github.com/o/r\n'],
+      ['stdout', 'remote: https://CANARYuserinfotoken@github.com/o/r\n'],
+      ['stdout', 'GET https://hub.example/api?x=1&token=CANARYquery123&y=2\n'],
+      ['stdout', 'joined with regtok-CANA'], ['stdout', 'RY-1234567890 ok\n'],
+      ['stdout', 'second hive regtok-CANARY-0987654321\n'],
+      ['stdout', 'GH_TOKEN=CANARYghtoken0001\n'],
+      ['stdout', 'HIVE_SECRET_THING: CANARYsecretvalue\n'],
+      ['stdout', '  "api_key": "CANARYjsonkey123",\n'],
+      ['stdout', '{"mcpServers":{"hive":{"url":"https://h/mcp","headers":{"X-Hive":"CANARYmcpheader"}}}}\n'],
+      ['stdout', 'Cookie: session=CANARYcookie\n'],
+      ['stderr', 'Enter the code CANARYDEVICE at https://github.com/login/device\n'],
+      ['stdout', 'task payload {"prompt": "CANARYprompt do the thing"}\n'],
+      ['stdout', 'token ghp_CANARYabcdefghijklmnop leaked\n'],
+      ['stdout', '\x1b[31mred\x1b[0m line\x07\n'],
+      ['stderr', 'warn: plain stderr\r\n'],
+      ['stdout', '-----BEGIN OPENSSH PRIVATE KEY-----\nCANARYkeybody0001\nCANARYkeybody0002\n'],
+      ['stdout', '-----END OPENSSH PRIVATE KEY-----\nafter key\n'],
+    ];
+    for (const [stream, chunk] of writes) capture.write(stream, Buffer.from(chunk));
+    capture.write('stdout', 'unterminated tail regtok-CANARY-');
+    capture.write('stdout', '1234567890');
+    capture.close();
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.ok(!raw.includes('CANARY'), raw);
+    assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+    const records = consoleSpoolRecords(file);
+    assert.deepStrictEqual(records[0].kind, 'start');
+    assert.deepStrictEqual(records[0].consent, ['wss://a.example/ws'], 'only opted-in hives are named');
+    assert.strictEqual(records[0].session, 'sess-1');
+    const lines = records.filter(r => r.kind === 'line');
+    for (const r of lines) {
+      assert.strictEqual(r.origin, 'relay');
+      assert.ok(r.stream === 'stdout' || r.stream === 'stderr');
+      assert.ok(!Number.isNaN(Date.parse(r.ts)));
+      assert.strictEqual(r.level, undefined, 'stderr is a stream, not an error level');
+      assert.ok(!/[\x00-\x08\x0a-\x1f\x7f]/.test(r.text), JSON.stringify(r.text));
+    }
+    const seqs = records.map(r => r.seq);
+    assert.deepStrictEqual(seqs, [...seqs].sort((a, b) => a - b));
+    assert.strictEqual(new Set(seqs).size, seqs.length);
+    assert.ok(lines.some(r => r.text === 'red line'), 'ANSI and control sequences are stripped');
+    assert.ok(lines.some(r => r.stream === 'stderr' && r.text === 'warn: plain stderr'));
+    assert.ok(lines.some(r => r.text === consoleLib.AUTH_PROMPT_OMITTED));
+    assert.ok(lines.some(r => r.text === consoleLib.PAYLOAD_OMITTED));
+    assert.ok(lines.some(r => r.text.startsWith('joined with [redacted] ok')));
+    assert.ok(lines.some(r => r.text === 'after key'), 'capture resumes after a private key block');
+    assert.ok(lines.some(r => r.text.startsWith('unterminated tail')), 'a partial last line is flushed on close');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 oversized lines are cut and flagged, and the spool is bounded with gap markers', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-bound-'));
+  try {
+    const file = path.join(dir, 'sub', 'console.jsonl');
+    const capture = consoleLib.createConsoleCapture({ file, consent: [true], hubs: ['wss://a'], maxRecordBytes: 64, cap: 1024 });
+    capture.write('stdout', 'x'.repeat(50) + ' ghp_CANA');
+    for (let i = 0; i < 200; i++) capture.write('stdout', 'RYyyyyyyyyyyyyyyyyyyyyyyyy');
+    capture.write('stdout', '\nnext\n');
+    const records = consoleSpoolRecords(file).filter(r => r.kind === 'line');
+    assert.deepStrictEqual(records.map(r => [r.text, !!r.truncated]), [['x'.repeat(50), true], ['next', false]]);
+    for (let i = 0; i < 100; i++) capture.write('stdout', `line ${i} ${'z'.repeat(40)}\n`);
+    capture.close();
+    assert.strictEqual(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
+    assert.ok(fs.statSync(file).size <= 1024);
+    assert.ok(fs.statSync(file + '.1').size <= 1024);
+    assert.strictEqual(fs.statSync(file + '.1').mode & 0o777, 0o600);
+    const all = consoleSpoolRecords(file);
+    const gap = all.find(r => r.kind === 'gap' && r.reason === 'spool_rotated');
+    assert.ok(gap, 'a dropped rotation is marked');
+    assert.ok(gap.first_seq <= gap.last_seq);
+    const kept = all.filter(r => r.seq !== undefined).map(r => r.seq);
+    assert.ok(kept.every(s => s < gap.first_seq || s > gap.last_seq), 'the gap names only records that are gone');
+    assert.ok(!fs.readFileSync(file, 'utf8').includes('CANARY'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 unavailable storage drops records with a gap marker and never throws', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-storage-'));
+  const realWrite = fs.writeSync;
+  try {
+    // A spool that cannot be created at all leaves the relay running.
+    fs.writeFileSync(path.join(dir, 'blocker'), '');
+    const errors = [];
+    const logError = console.error;
+    console.error = (m) => errors.push(String(m));
+    let started;
+    try {
+      started = consoleLib.startRelayConsoleCapture({ configDir: dir,
+        env: { HIVE_HUB: 'wss://a', HIVE_CONSOLE_DIAGNOSTICS: 'on', HIVE_CONSOLE_SPOOL_FILE: path.join(dir, 'blocker', 'x.jsonl') } });
+    } finally { console.error = logError; }
+    assert.strictEqual(started, null);
+    assert.ok(errors.some(e => e.includes('console diagnostics spool not started')), errors.join('\n'));
+
+    // Storage failing mid-run: records are dropped, one warning, then a gap.
+    let clock = 1000;
+    const warnings = [];
+    const file = path.join(dir, 'console.jsonl');
+    const spool = consoleLib.createConsoleSpool(file, { now: () => clock, retryMs: 5000, warn: (m) => warnings.push(m) });
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'a' }), true);
+    fs.writeSync = () => { const e = new Error('no space left on device'); e.code = 'ENOSPC'; throw e; };
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'b' }), false);
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'c' }), false);
+    clock += 1000;
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'd' }), false);
+    fs.writeSync = realWrite;
+    clock += 1000;
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'e' }), false, 'no retry before the backoff');
+    clock += 10000;
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'f' }), true);
+    spool.close();
+    assert.strictEqual(warnings.length, 1);
+    const records = consoleSpoolRecords(file);
+    assert.deepStrictEqual(records.map(r => r.kind === 'gap' ? `gap:${r.reason}:${r.first_seq}-${r.last_seq}` : r.text),
+      ['a', 'gap:storage_unavailable:2-5', 'f']);
+  } finally { fs.writeSync = realWrite; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 relay capture keeps terminal output and exit status and spools only for opted-in hives', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-relay-'));
+  try {
+    const file = path.join(dir, 'console.jsonl');
+    const helper = path.join(__dirname, 'lib/contributor-console.js');
+    const code = `require(${JSON.stringify(helper)}).startRelayConsoleCapture({ configDir: ${JSON.stringify(dir)}, session: 's1' });` +
+      `process.stdout.write('hello tokB-CA'); process.stdout.write('NARY-0000002\\n'); process.stderr.write('err\\n');` +
+      `process.stdout.write('tail-no-newline'); process.exit(3);`;
+    const env = { ...process.env, HIVE_HUB: 'wss://a.example,wss://b.example', HIVE_CONSOLE_DIAGNOSTICS: 'off,on',
+      HIVE_CONSOLE_SPOOL_FILE: file, HIVE_REGISTRATION_TOKEN: 'tokA-CANARY-0000001,tokB-CANARY-0000002' };
+    const child = require('child_process').spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', env });
+    assert.strictEqual(child.status, 3, child.stderr);
+    assert.strictEqual(child.stdout, 'hello tokB-CANARY-0000002\ntail-no-newline', 'the terminal is unchanged');
+    assert.strictEqual(child.stderr, 'err\n');
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.ok(!raw.includes('CANARY'), raw);
+    const records = consoleSpoolRecords(file);
+    assert.deepStrictEqual(records[0].consent, ['wss://b.example']);
+    assert.deepStrictEqual(records.filter(r => r.kind === 'line').map(r => [r.stream, r.text]),
+      [['stdout', 'hello [redacted]'], ['stderr', 'err'], ['stdout', 'tail-no-newline']]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 launcher capture passes text through unchanged and spools it only with an opt-in', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-launcher-'));
+  try {
+    const file = path.join(dir, 'launcher.jsonl');
+    const helper = path.join(__dirname, 'lib/contributor-console.js');
+    const input = '\n✓ Contributor running in local mode.\n  Relay:  PID 42\nGH_TOKEN=CANARYlauncher0001\n';
+    const base = { ...process.env, HIVE_HUB: 'wss://a.example' };
+    delete base.HIVE_CONSOLE_DIAGNOSTICS;
+    const off = require('child_process').spawnSync(process.execPath, [helper, 'launcher', file], { input, encoding: 'utf8', env: base });
+    assert.strictEqual(off.status, 0);
+    assert.strictEqual(off.stdout, input);
+    assert.ok(!fs.existsSync(file), 'nothing is spooled without an opt-in');
+    const on = require('child_process').spawnSync(process.execPath, [helper, 'launcher', file],
+      { input, encoding: 'utf8', env: { ...base, HIVE_CONSOLE_DIAGNOSTICS: 'on' } });
+    assert.strictEqual(on.status, 0);
+    assert.strictEqual(on.stdout, input);
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.ok(!raw.includes('CANARY'), raw);
+    const lines = consoleSpoolRecords(file).filter(r => r.kind === 'line');
+    assert.ok(lines.every(r => r.origin === 'launcher' && r.stream === 'stdout'));
+    assert.deepStrictEqual(lines.map(r => r.text), ['✓ Contributor running in local mode.', '  Relay:  PID 42', 'GH_TOKEN=[redacted]']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('#13236 PID record advertises session, mode and local log without another state file', () => {
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-watch-pid-'));
   function writeRecord(relay, env) {
@@ -21535,4 +21745,53 @@ test('eval: a failed agent run reports a failed eval_result, not task_failed (#2
     assert.ok(result.reason && result.reason.includes('code 3'), `failure reason wrong: ${result.reason}`);
     assert.ok(!relay.__sent.some(m => m.type === 'task_failed'), 'an eval failure must not be reported as task_failed');
   } finally { teardown(relay); }
+});
+
+test('#22606 opt-in works with HIVE_HUB unset (default hub counts as one hive)', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-defhub-'));
+  try {
+    const file = path.join(dir, 'console.jsonl');
+    const capture = consoleLib.startRelayConsoleCapture({ configDir: dir, env: { HIVE_CONSOLE_DIAGNOSTICS: 'on', HIVE_CONSOLE_SPOOL_FILE: file } });
+    assert.ok(capture, 'spool starts without HIVE_HUB');
+    capture.close();
+    assert.deepStrictEqual(consoleLib.hubListFromEnv({}), ['wss://hive.hivecommons.dev/contribute']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 hyphenated API-key forms are redacted before spooling', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  for (const line of ['x-api-key: CANARYkey123456', 'curl --api-key CANARYkey123456 https://h', 'api-key=CANARYkey123456', '--token CANARYkey123456']) {
+    const out = consoleLib.sanitizeConsoleText(line);
+    assert.ok(!out.includes('CANARYkey123456'), `${line} -> ${out}`);
+  }
+  assert.strictEqual(consoleLib.sanitizeConsoleText('--verbose --name x'), '--verbose --name x');
+});
+
+test('#22606 a failed gap write keeps the dropped range and a partial line is not left corrupt', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-gap-'));
+  const realWrite = fs.writeSync;
+  try {
+    let clock = 1000;
+    const file = path.join(dir, 'console.jsonl');
+    const spool = consoleLib.createConsoleSpool(file, { now: () => clock, retryMs: 1000, warn: () => {} });
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'a' }), true);
+    // Partial write, then ENOSPC: leaves an unterminated line behind.
+    let calls = 0;
+    fs.writeSync = (fd, buf, off, len) => {
+      if (calls++ === 0) return realWrite(fd, buf, off, 5);
+      const e = new Error('no space left on device'); e.code = 'ENOSPC'; throw e;
+    };
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'b' }), false);
+    clock += 2000;
+    // Recovery's gap write fails too: the range must survive.
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'c' }), false);
+    fs.writeSync = realWrite;
+    clock += 2000;
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'd' }), true);
+    spool.close();
+    const records = consoleSpoolRecords(file); // JSON.parse throws on a corrupt line
+    assert.deepStrictEqual(records.map(r => r.kind === 'gap' ? `gap:${r.first_seq}-${r.last_seq}` : r.text), ['a', 'gap:2-3', 'd']);
+  } finally { fs.writeSync = realWrite; fs.rmSync(dir, { recursive: true, force: true }); }
 });
