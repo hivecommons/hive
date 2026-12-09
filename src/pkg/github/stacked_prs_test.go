@@ -172,6 +172,52 @@ func TestClassifyStackedPRs_NativeLayersNeverCarryEachOther(t *testing.T) {
 	}
 }
 
+// A dependent PR branched off its prerequisite contains the prerequisite's
+// head, but it declares it must land after it: it is never its carrier, or
+// the Depends-on hold and the carried refusal would deadlock both PRs.
+func TestClassifyStackedPRs_DependsOnVetoesCarrier(t *testing.T) {
+	cands := []stackCandidate{
+		{Number: 31, HeadSHA: "B", BaseRef: "main", DependsOn: map[int]bool{30: true}},
+		{Number: 30, HeadSHA: "A", BaseRef: "main"},
+		{Number: 32, HeadSHA: "C", BaseRef: "main"},
+	}
+	contains, _ := containsFrom(map[string][]string{"B": {"A", "C"}})
+	got := classifyStackedPRs(cands, defaultStackPolicy(), contains)
+	if _, ok := got[30]; ok {
+		t.Fatalf("prerequisite #30 carried by its dependent #31: %+v", got)
+	}
+	if got[32].Stack != 31 {
+		t.Fatalf("carried = %+v, want #32 still carried in #31 (the veto is per pair)", got)
+	}
+}
+
+func TestFetchPRs_DependsOnLineKeepsPrerequisiteActionable(t *testing.T) {
+	f := &fakeStackGitHub{merged: map[int]bool{}}
+	dep := stackPR(61, "B", "main")
+	dep.Body = "Follow-up.\n\nDepends-on: #60"
+	f.prs = []wirePR{stackPR(60, "A", "main"), dep}
+	f.nodes = []fakeStackNode{
+		{Number: 60, Head: "A", Commits: []string{"A"}},
+		{Number: 61, Head: "B", Commits: []string{"A", "B"}},
+	}
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	_, _, _, _, _, _, b, _, err := c.fetchPRsWithDetails(t.Context(), "widget", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Carried != 0 {
+		t.Fatalf("carried = %d, want 0: #61 depends on #60, so it cannot be #60's stack", b.Carried)
+	}
+	// Editing the body to drop the Depends-on line reclassifies.
+	f.setPRs([]wirePR{stackPR(60, "A", "main"), stackPR(61, "B", "main")})
+	_, _, _, _, _, _, b, _, err = c.fetchPRsWithDetails(t.Context(), "widget", nil)
+	if err != nil || b.Carried != 1 {
+		t.Fatalf("carried = %d err=%v after the Depends-on line went, want 1", b.Carried, err)
+	}
+}
+
 func TestClassifyStackedPRs_Disabled(t *testing.T) {
 	cands := []stackCandidate{
 		{Number: 10, HeadSHA: "S", BaseRef: "main", BodyTrusted: true, Body: "Carries #1"},

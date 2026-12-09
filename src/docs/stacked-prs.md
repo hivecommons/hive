@@ -46,9 +46,11 @@ another open, non-draft PR to the same base carries it:
 | Head containment | `head_containment` (default on) | The constituent's head commit is one of the stack PR's own commits. One paginated GraphQL query per repository reads every open PR's newest 100 commits, only when an open head changed; a stack with more commits falls back to the compare API (at most 10 calls per pass). Both are cached by head SHA. |
 | Body convention | `body_convention` (default on) | The stack PR's body has a `Carries #12, #13` or `Stack: #12` line. |
 
-`Depends on #N` is not a signal: it names a prerequisite, not a carrier, and
-a dependent PR that really contains #N's head is already found by head
-containment. Two layers of one native stack never carry each other. Nested
+`Depends-on: #N` is never a carrier signal, and it vetoes one: a PR that
+declares it must land after #N is never #N's carrier, even when it contains
+#N's head (a dependent PR branched off its prerequisite). The Depends-on hold
+keeps the dependent PR blocked until #N merges, so treating it as #N's stack
+would leave both refused by every merge lane and #N without a fix. Two layers of one native stack never carry each other. Nested
 stacks report the outermost stack. A cycle of body declarations leaves its
 lowest-numbered PR uncarried.
 

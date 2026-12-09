@@ -142,6 +142,9 @@ type stackCandidate struct {
 	BodyTrusted bool
 	// Native is the PR's native-stack membership (zero when none).
 	Native NativeStackEntry
+	// DependsOn is the same-repo PRs this PR's body says it must land after
+	// (`Depends-on: #N`): such a PR is never their carrier.
+	DependsOn map[int]bool
 }
 
 // stackCommitSet is one PR head's own commits (those not on its base).
@@ -343,6 +346,12 @@ func classifyStackedPRs(cands []stackCandidate, pol config.StackedPRsPolicy, con
 			if s.Number == k.Number || s.Draft || s.BaseRef != k.BaseRef {
 				continue
 			}
+			if s.DependsOn[k.Number] {
+				// s waits on k: the Depends-on hold keeps s blocked until k
+				// merges, so s carrying k would leave both refused by every
+				// merge lane, and k without a fix.
+				continue
+			}
 			if s.Native.Stack != 0 && s.Native.Stack == k.Native.Stack {
 				// Layers of one native stack: GitHub owns their relation.
 				continue
@@ -450,7 +459,7 @@ func stackFingerprint(cands []stackCandidate, pol config.StackedPRsPolicy) strin
 	parts := make([]string, 0, len(cands)+1)
 	parts = append(parts, fmt.Sprintf("%t%t%t", pol.Enabled, pol.HeadContainment, pol.BodyConvention))
 	for _, k := range cands {
-		parts = append(parts, fmt.Sprintf("%d:%s:%s:%t:%s:%t:%v", k.Number, k.HeadSHA, k.BaseRef, k.Draft, k.Author, k.BodyTrusted, ParseStackCarries(k.Body)))
+		parts = append(parts, fmt.Sprintf("%d:%s:%s:%t:%s:%t:%v:%v", k.Number, k.HeadSHA, k.BaseRef, k.Draft, k.Author, k.BodyTrusted, ParseStackCarries(k.Body), stackDependsOnList(k.DependsOn)))
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "|")
@@ -482,6 +491,14 @@ func (c *Client) detectStackedPRs(ctx context.Context, owner, name string, prs [
 			Body:    pr.GetBody(),
 			Draft:   pr.GetDraft(),
 			Author:  strings.TrimSpace(safeGetLogin(pr.GetUser())),
+		}
+		for _, d := range ParseDependsOn(cand.Body, repo) {
+			if strings.EqualFold(d.Repo, repo) {
+				if cand.DependsOn == nil {
+					cand.DependsOn = map[int]bool{}
+				}
+				cand.DependsOn[d.Number] = true
+			}
 		}
 		// Only a PR that declares a stack needs its trust worked out.
 		if pol.BodyConvention && len(ParseStackCarries(cand.Body)) > 0 {
@@ -567,4 +584,14 @@ func (c *Client) stackPRTrusted(pr *gh.PullRequest) bool {
 		return false
 	}
 	return c.authorTrusted(pr.GetUser(), pr.GetAuthorAssociation())
+}
+
+// stackDependsOnList is a Depends-on set in order, for the fingerprint.
+func stackDependsOnList(m map[int]bool) []int {
+	out := make([]int, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Ints(out)
+	return out
 }
