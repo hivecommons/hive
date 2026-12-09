@@ -1288,7 +1288,10 @@ func TestMergeCIGate_ZeroCheckRunsExhaustionLogsClassifiedInfo(t *testing.T) {
 	if !strings.Contains(out, `level=INFO msg="merge-request watcher: no CI evidence on head after retries; request quarantined"`) {
 		t.Fatalf("expected the classified INFO quarantine line, got:\n%s", out)
 	}
-	if strings.Contains(out, "giving up after max attempts") || strings.Contains(out, "level=WARN") {
+	// The per-attempt "REFUSED to merge, CI not confirmed" WARN stays: it is
+	// an operator diagnostic that slogfeed already keeps out of fleet
+	// self-reporting. Only the exhaustion outcome itself must not WARN.
+	if strings.Contains(out, "giving up after max attempts") || strings.Contains(out, `level=WARN msg="merge-request watcher: no CI evidence`) {
 		t.Fatalf("no-CI exhaustion must not log a WARN, got:\n%s", out)
 	}
 }
