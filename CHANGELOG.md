@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.112.0)
+
+### Added
+
+- Hub: operators can publish the GitHub App's desired permissions as a versioned manifest (`/data/saas/app-permissions-manifest.json` or `HIVE_HUB_PERMISSIONS_MANIFEST`). Every heartbeat response carries the manifest version, hives fetch the full manifest from `GET /api/hub/permissions-manifest` with their heartbeat credential, and a hive whose installation's recorded grant is below the manifest gets a `permission_recheck` signal. A malformed or older manifest is refused and the last good one stays in force ([#22483](https://github.com/hivecommons/hive/issues/22483), part of [#22480](https://github.com/hivecommons/hive/issues/22480)).
+- Most effective models and PRs by model gain a rank_by composite selector (success, quality with maintainer-edit and 14-day revert factors, cost over relay-reported tokens per merged PR), an optional recency half-life (?half_life=, default dashboard.effective_models.half_life_days, off), a 14-day revert rate column, a model x effort x run-configuration split view (?group_by=model_effort_config, legacy records in an explicit configuration-unknown bucket), and a per-executor prewalk/advisor configuration comparison with deltas against the solo baseline (#22315).
+- New opt-in head-to-head evaluation mode ([#22316](https://github.com/hivecommons/hive/issues/22316)), building on the v6 eval queue and `eval_assign` protocol ([#22369](https://github.com/hivecommons/hive/issues/22369)): operators queue issues as eval entries (`POST /api/contribute/eval/tasks`) and opted-in relays (`HIVE_EVAL_OPT_IN=1`, daily-capped) run them sandboxed - no GitHub credentials, a `gh` shim refusing outward writes, invalid push URLs and a failing pre-push hook - reporting an `eval_result` frame (diff, test results, timings, usage) instead of a PR. Results live in a separate `eval-runs.jsonl` and never enter the production task-run log or the effective-models score. Pairwise scoring (tests first) feeds Bradley-Terry ratings per model × effort × run configuration with 95% bootstrap intervals, served identically by `/api/contribute/eval/ratings` and `/api/contribute/eval-head-to-head` and shown as a "Head-to-head (eval)" card on the Operations page and a panel in the dashboard governor view. An optional blinded LLM judge (`hub.eval_judge_model` + `hub.eval_judge_max_per_day`, off by default) adds a separate "judge score" column. Everything is default-off: `hub.contribute_eval_enabled` gates dispatch, relay opt-in gates acceptance, and the judge needs an explicit model, cap and endpoint. See `docs/contribute-eval.md` and `docs/model-rankings.md` ([#22336](https://github.com/hivecommons/hive/issues/22336), [#22338](https://github.com/hivecommons/hive/issues/22338), [#22350](https://github.com/hivecommons/hive/issues/22350), [#22351](https://github.com/hivecommons/hive/issues/22351), [#22354](https://github.com/hivecommons/hive/issues/22354), [#22357](https://github.com/hivecommons/hive/issues/22357), [#22358](https://github.com/hivecommons/hive/issues/22358), [#22359](https://github.com/hivecommons/hive/issues/22359)).
+
+### Fixed
+
+- Activity monitor: a PR row with many open linked issues no longer squeezes its issue title to one character per line. The issue slot keeps a readable minimum width, and the `Issue #N ⋯` chips wrap onto following lines, each staying on one line with its menu beside the number (#22500).
+
 ## 2026-12-08 (v6.111.0)
 
 ### Added
