@@ -1,1 +1,0 @@
-- A check failing at the same job and step on three or more open PRs that share a base SHA is now marked base red at once when the base tip has no settled answer for it (running or no run), so a busy base no longer sends inherited failures back to PR authors or the fix loop (#22655).
