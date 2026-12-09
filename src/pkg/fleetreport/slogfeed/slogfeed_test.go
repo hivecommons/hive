@@ -1344,6 +1344,29 @@ func TestForkSweepFetchTimeoutFeedClass(t *testing.T) {
 	}
 }
 
+// #22566: a PR mergeability read that times out is re-read next poll, so it
+// is a transient GitHub fetch; HTTP status failures stay unclassified.
+func TestPRMergeabilityFetchTimeoutFeedClass(t *testing.T) {
+	const msg = "failed to fetch PR mergeability"
+	for _, tc := range []struct {
+		err   string
+		class string
+	}{
+		{`Get "https://api.github.com/repos/o/r/pulls/1896": net/http: request canceled (Client.Timeout exceeded while awaiting headers)`, fleetreport.ClassGitHubFetchTransient},
+		{`Get "https://api.github.com/repos/o/r/pulls/1896": context deadline exceeded`, fleetreport.ClassGitHubFetchTransient},
+		{"GET https://api.github.com/repos/o/r/pulls/1896: 404 Not Found []", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		logger, seen, out := newFeed(t)
+		logger.Warn(msg, "repo", "o/r", "pr", 1896, "error", tc.err)
+		if len(*seen) != 1 || (*seen)[0].class != tc.class {
+			t.Errorf("error=%q: observations=%+v, want %s", tc.err, *seen, tc.class)
+		}
+		if !strings.Contains(out.String(), msg) {
+			t.Errorf("local log lost warning: %s", out.String())
+		}
+	}
+}
+
 // #15785, #15786, #16778: fail-closed gates hitting a GitHub 500 on the status read
 // are expected and retried, so they are not reported as unclassified.
 func TestFailClosedStatus500LogsWithoutFleetReport(t *testing.T) {

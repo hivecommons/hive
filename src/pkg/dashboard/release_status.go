@@ -32,6 +32,13 @@ type ReleaseChannelStatus struct {
 	// PendingChannel is a just-requested hub intent that has not landed in the
 	// Deployment image yet. Channel remains the observed truth while this is set.
 	PendingChannel string `json:"pendingChannel,omitempty"`
+	// DesiredChannel is the channel the hub's policy says this hive should
+	// follow, when the running image tag does not itself name a channel (a
+	// hub-managed line can run a moving branch tag such as "v6-latest" between
+	// rolls). It is set only when Resolved was achieved FROM the hub policy;
+	// Channel then carries the same value. Empty when the image tag resolved on
+	// its own or no hub target was available.
+	DesiredChannel string `json:"desiredChannel,omitempty"`
 	// Branch is the branch this binary was built from — the same value the
 	// version menu shows. It lets the panel name what the hive is tracking when
 	// its image reference cannot be read, instead of saying only "unknown".
@@ -59,6 +66,35 @@ func buildReleaseChannelStatus(imageRef, trackedChannel string) ReleaseChannelSt
 		st.Detail = fmt.Sprintf("Not following a release channel: this hive's image ref %q has no release-channel tag.", strings.TrimSpace(imageRef))
 	default:
 		st.Detail = "Release channel unknown: this hive's own image reference could not be read, so it cannot say which channel (if any) it follows."
+	}
+	return st
+}
+
+// applyHubDesiredChannel resolves the channel from the hub's upgrade policy
+// when the running image tag does not itself name a release channel. A
+// hub-managed hive can sit on a moving branch tag (v6-latest) between rolls,
+// and that tag says nothing about the channel the hub has it on. Reporting
+// "unknown" there contradicted a hub policy that plainly said "edge", and
+// disabled the channel selector even though the hub's intent was known.
+//
+// The observed image tag remains authoritative whenever it names a channel:
+// this only fills a gap the tag left. Nothing is invented when the policy has
+// no valid channel either.
+func applyHubDesiredChannel(st ReleaseChannelStatus, policy *spoke.HeartbeatUpgradePolicy) ReleaseChannelStatus {
+	if st.Resolved || policy == nil || !(policy.HubManaged || policy.SpokeManaged) {
+		return st
+	}
+	desired := strings.TrimSpace(policy.Channel)
+	if !spoke.IsReleaseChannel(desired) {
+		return st
+	}
+	st.DesiredChannel = desired
+	st.Channel = desired
+	st.Resolved = true
+	if tag := strings.TrimSpace(st.ImageTag); tag != "" {
+		st.Detail = fmt.Sprintf("Following the hub's desired %q release channel; this hive's image tag %q is a moving branch tag, so the Deployment is rolled onto the channel when it advances.", desired, tag)
+	} else {
+		st.Detail = fmt.Sprintf("Following the hub's desired %q release channel; this hive's image reference does not itself name a channel.", desired)
 	}
 	return st
 }

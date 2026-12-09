@@ -151,6 +151,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+forkSweepFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if prMergeabilityFetchTimeout(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+prMergeabilityFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	if sentinelListingTransportDrop(r) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"sentinel listing transport drop", r.Message, diagnostics(r, h.attrs))
 		return
@@ -818,6 +822,29 @@ const forkSweepFetchTimeoutKey = "fork-pr sweep fetch timeout"
 // Any other sweep error stays unclassified.
 func forkSweepFetchTimeout(r slog.Record) bool {
 	if strings.TrimSpace(r.Message) != "fork-pr automation sweep failed" {
+		return false
+	}
+	err := ""
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			err = a.Value.String()
+			return false
+		}
+		return true
+	})
+	return isTimeoutText(err)
+}
+
+const prMergeabilityFetchTimeoutKey = "pr mergeability fetch timeout"
+
+// prMergeabilityFetchTimeout reports whether r is the PR poller's "failed to
+// fetch PR mergeability" warning caused by the GitHub read timing out
+// (client timeout awaiting headers, context deadline). enrichPRCI leaves the
+// PR's mergeability unread for that pass and re-reads it next tick, so the
+// stall is a transient fetch failure rather than an unclassified runtime
+// error (hivecommons/hive#22566). HTTP status failures stay unclassified.
+func prMergeabilityFetchTimeout(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "failed to fetch PR mergeability" {
 		return false
 	}
 	err := ""

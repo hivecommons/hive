@@ -284,15 +284,42 @@ func MissingPermissions(granted map[string]string, reqs []PermissionRequirement)
 	return missing
 }
 
+// PermissionGapContext describes the installed App a permission banner is
+// about and where its owner fixes it.
+type PermissionGapContext struct {
+	// AppSlug is the installed App's slug (GET /app .slug).
+	AppSlug string
+	// AppOwner is the account that OWNS the App (GET /app .owner.login), which
+	// is where its Permissions & events page lives. It is NOT the installation
+	// account: an App owned by one org can be installed on another, and using
+	// the installation account produced a 404 on exactly that split. Empty
+	// means the owner could not be resolved and no link is rendered.
+	AppOwner string
+	// AppOwnerType is "User" or "Organization" for AppOwner.
+	AppOwnerType string
+	// SourceAppSlug is the source/reference App whose declared permissions the
+	// installed App is compared against — the hub permissions manifest's
+	// app_slug. Empty when no source manifest is in force, in which case the
+	// message names the compiled requirement table instead.
+	SourceAppSlug string
+	// InstallationPending are requirements the App declares but the
+	// installation has not yet accepted. Reported separately so an operator
+	// knows whether to edit the App or accept an existing permission request.
+	InstallationPending []PermissionRequirement
+	// APIURL is the GitHub API base, so the link is correct on Enterprise too.
+	APIURL string
+}
+
 // PermissionGapMessage renders banner copy for missing permissions. It names
-// every gap and, when account/slug/API URL are known, links the App's
-// Permissions & events page where the owner adds them. The appSlug is the
-// installation's slug; apiURL chooses the github.com or Enterprise URL form.
+// every gap, names the App and — when a source manifest is in force — the
+// source App it was compared against, and links the App's Permissions & events
+// page at the App OWNER when that is known.
 //
-// It returns "" when missing is empty, so callers can clear the banner on that
-// signal alone.
-func PermissionGapMessage(missing []PermissionRequirement, account, appSlug, apiURL string) string {
-	if len(missing) == 0 {
+// It returns "" only when there is nothing to report at either level (no
+// App-level gap and no unaccepted installation grant), so callers can clear
+// the banner on that signal alone.
+func PermissionGapMessage(missing []PermissionRequirement, ctx PermissionGapContext) string {
+	if len(missing) == 0 && len(ctx.InstallationPending) == 0 {
 		return ""
 	}
 	names := make([]string, 0, len(missing))
@@ -303,15 +330,51 @@ func PermissionGapMessage(missing []PermissionRequirement, account, appSlug, api
 			features = append(features, m.Feature)
 		}
 	}
-	msg := fmt.Sprintf("The GitHub App installation is missing %s, which this hive needs for %s.",
-		joinQuoted(names), strings.Join(features, "; "))
-	url := github.AppAuthDiagnosis{ExpectedAccount: account, AppSlug: appSlug, APIURL: apiURL}.AppPermissionsURL()
+	app := "this hive's GitHub App"
+	if slug := strings.TrimSpace(ctx.AppSlug); slug != "" {
+		app = "this hive's GitHub App `" + slug + "`"
+	}
+	var msg string
+	if len(names) > 0 {
+		if src := strings.TrimSpace(ctx.SourceAppSlug); src != "" {
+			msg = fmt.Sprintf("%s is missing %d %s the source App `%s` declares: %s.",
+				app, len(names), plural(len(names), "permission", "permissions"), src, joinQuoted(names))
+		} else {
+			msg = fmt.Sprintf("%s is missing %d %s this hive needs: %s.",
+				app, len(names), plural(len(names), "permission", "permissions"), joinQuoted(names))
+		}
+		if len(features) > 0 {
+			msg += " They are needed for " + strings.Join(features, "; ") + "."
+		}
+	}
+	if len(ctx.InstallationPending) > 0 {
+		pending := make([]string, 0, len(ctx.InstallationPending))
+		for _, m := range ctx.InstallationPending {
+			pending = append(pending, m.String())
+		}
+		if msg == "" {
+			// The App declares everything, but this installation has not
+			// accepted the permission update — the only gap, so it leads.
+			msg = fmt.Sprintf("%s declares %s, but this installation has not accepted the permission update.", app, joinQuoted(pending))
+		} else {
+			msg += " The installation has not accepted: " + joinQuoted(pending) + "."
+		}
+	}
+	url := github.AppAuthDiagnosis{AppOwner: ctx.AppOwner, AppOwnerType: ctx.AppOwnerType, AppSlug: ctx.AppSlug, APIURL: ctx.APIURL}.AppPermissionsURL()
 	if url != "" {
 		msg += " Grant the missing permissions at " + url + " and accept the installation update."
 	} else {
 		msg += " Grant the missing permissions on the App's Permissions & events page and accept the installation update."
 	}
 	return msg
+}
+
+// plural picks the singular or plural noun for n.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // joinQuoted renders ["issues: write","checks: read"] as "`issues: write` and

@@ -257,6 +257,10 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 		unreachable := false
 		releaseStatus.HubReachable = &unreachable
 	}
+	// A hub-managed hive on a moving branch tag (v6-latest) has a known
+	// channel from the hub even though the tag names none. Resolve it from the
+	// hub policy so the panel does not contradict the hub with "unknown".
+	releaseStatus.Channel = applyHubDesiredChannel(releaseStatus.Channel, policy)
 	if versionBranch != "" && versionBranch != "unknown" {
 		releaseStatus.Channel.Branch = versionBranch
 	}

@@ -136,12 +136,30 @@ func (s *Server) appInstallationSettingsURL(installationID int64, owner string, 
 }
 
 // appPermissionsURL is the App's own Permissions & events page: step one of
-// adding a permission, before the installation has anything to accept.
-func (s *Server) appPermissionsURL(owner string, info *ghpkg.InstallationInfo) string {
-	if s.deps == nil || s.deps.Config == nil || strings.TrimSpace(owner) == "" {
+// adding a permission, before the installation has anything to accept. It
+// resolves the App OWNER from GET /app (cached) rather than assuming the
+// installation's account also owns the App — that assumption 404s whenever the
+// App lives under a different org. When the App cannot be resolved it returns
+// no link rather than a guessed one.
+func (s *Server) appPermissionsURL(_ string, _ *ghpkg.InstallationInfo) string {
+	if s.deps == nil || s.deps.Config == nil {
 		return ""
 	}
-	return s.appDiagnosis(0, owner, info).AppPermissionsURL()
+	appOwner, appSlug, appOwnerType := "", "", ""
+	if s.deps.GHAppAuth != nil {
+		if id, err := appIdentityProbe(context.Background(), s.deps.GHAppAuth); err == nil {
+			appOwner, appSlug, appOwnerType = id.Owner, id.Slug, id.OwnerType
+		}
+	}
+	if appOwner == "" || appSlug == "" {
+		return ""
+	}
+	return ghpkg.AppAuthDiagnosis{
+		AppOwner:     appOwner,
+		AppOwnerType: appOwnerType,
+		AppSlug:      appSlug,
+		APIURL:       s.deps.Config.GitHub.ResolvedAPIURL(),
+	}.AppPermissionsURL()
 }
 
 func (s *Server) appDiagnosis(installationID int64, owner string, info *ghpkg.InstallationInfo) ghpkg.AppAuthDiagnosis {

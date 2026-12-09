@@ -1,0 +1,1 @@
+- A PR mergeability read that times out against GitHub (`failed to fetch PR mergeability` with a client timeout or context deadline) is now reported as a transient GitHub fetch instead of filing an `unclassified_error_repeated` self-report; the poller re-reads the PR on its next tick, and HTTP status failures on the same read stay reportable (hivecommons/hive#22566).

@@ -120,7 +120,10 @@ GENERATED_NOTICE="${WORK_DIR}/NOTICE.generated"
 # "http://gopkg.in/<mod>?go-get=1" — and a timeout is logged as a klog
 # WARNING, not returned as an error. The entry is still rendered, with the URL
 # degraded to this literal, and the byte-exact drift gate then reports a
-# transient network failure as NOTICE drift.
+# transient network failure as NOTICE drift. For gopkg.in modules the sibling
+# script resolve-gopkg-in-sources.sh repairs exactly these entries before the
+# retry loop gives up (see its header for why the gopkg.in-to-GitHub path
+# convention makes that recoverable offline, #22543).
 UNRESOLVED_SOURCE_PATTERN='^Source:   Unknown$'
 
 render_report() {
@@ -143,12 +146,18 @@ render_report() {
 # that failed. The last attempt's output is kept either way — the downstream
 # gates (validate-generated-notice.sh, check-notice-drift.sh) name the
 # unresolved entries rather than this script guessing a URL.
+#
+# gopkg.in entries are recovered first via resolve-gopkg-in-sources.sh, which
+# derives the GitHub repository from the gopkg.in path convention and
+# verifies the license text before substituting the URL, so a gopkg.in outage
+# no longer exhausts these retries (#22543).
 render_report_with_retry() {
   local attempt max_attempts sleep_seconds unresolved
   max_attempts="${NOTICE_SOURCE_LOOKUP_ATTEMPTS:-3}"
   for ((attempt = 1; attempt <= max_attempts; attempt++)); do
     echo "Walking the module graph and rendering license entries (attempt ${attempt}/${max_attempts})..." >&2
     render_report "$1"
+    "${SCRIPT_DIR}/resolve-gopkg-in-sources.sh" "$1"
     unresolved="$(grep -cE "${UNRESOLVED_SOURCE_PATTERN}" -- "$1" || true)"
     if (( unresolved == 0 )); then
       return 0

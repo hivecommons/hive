@@ -400,6 +400,12 @@ jobs:
       - name: Exercise generated-NOTICE validation
         run: src/scripts/test-validate-generated-notice.sh
 
+      # The gopkg.in source fallback runs inside generate-notice.sh on every
+      # regeneration, so its verify-before-substitute contract needs the same
+      # regression coverage here (#22543).
+      - name: Exercise gopkg.in source fallback
+        run: src/scripts/test-resolve-gopkg-in-sources.sh
+
       # Populate the shared node-local Go tool cache under the runner pods'
       # node-wide lock before setup-go, so parallel jobs on a cold cache (a
       # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
