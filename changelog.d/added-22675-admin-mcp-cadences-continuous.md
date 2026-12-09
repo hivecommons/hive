@@ -1,0 +1,1 @@
+- Admin MCP `agent.cadences` now accepts `continuous` (case-insensitive) as a mode value alongside durations and `pause`; the preview discloses it as widening (more spend), and setting a mode that is already continuous is a no-op (#22675).

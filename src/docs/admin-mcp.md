@@ -1414,8 +1414,11 @@ refuses any other role.
 - `agent.cadences` sets one agent's cadence in one or more governor modes,
   through `PUT /api/config/agent/{name}/cadences` (the agent's Cadences
   settings). It takes `agent` and `modes`, an object with any of `surge`,
-  `busy`, `quiet` and `idle`, each a duration such as `1h` or `90m`, or
-  `pause`. Modes you do not name keep their cadence. A mode the hive does not
+  `busy`, `quiet` and `idle`, each a duration such as `1h` or `90m`, `pause`,
+  or `continuous` (case-insensitive; the agent takes another work prompt after
+  each turn plus `continuous_cooldown`, bounded by `continuous_budget_pct`).
+  The preview names `continuous` as widening (more spend), and setting a mode
+  that is already continuous changes nothing. Modes you do not name keep their cadence. A mode the hive does not
   configure is refused, because the endpoint would skip it. Time-of-day and
   cron schedules are still set on the dashboard. Each mode it sets becomes
   operator-owned (`governor.cadence_owners`), as a dashboard edit does, so a
@@ -1458,7 +1461,8 @@ label at L6:
 ```
 
 The preview shows each mode or kind before and after. It names as widening a
-cadence that gets shorter ("scanner runs more often in surge: more spend"),
+cadence that gets shorter or becomes continuous ("scanner runs more often in
+surge: more spend"),
 and a kind that would write at a lower level, without the opt-in label, or on
 items the hive did not author. If the agent's cadences or the overrides
 change between the preview and the confirm, the confirm is refused; preview
