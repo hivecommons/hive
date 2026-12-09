@@ -16,6 +16,15 @@
 // The terminal is never changed: capture wraps stream.write the same way
 // mirrorRelayOutput does (no tee child, same PID and signals), and a capture or
 // storage failure only drops spool records, never terminal output.
+//
+// Scope: the relay's own stdout/stderr, and the launcher's launch summary (the
+// echo blocks piped through `launcher` below), not the whole launcher recipe.
+//
+// One spool serves the whole process, and lines are not attributed to a hive.
+// Consent is per hive, so the start record lists the hubs that opted in, but a
+// hive that did not opt in can still have its output in the spool when another
+// did. The transport (#22607) must account for that and not upload on behalf
+// of a hive that did not consent.
 
 const fs = require('fs');
 const path = require('path');
@@ -41,6 +50,10 @@ const MIN_LITERAL_SECRET = 8;
 
 // Token shapes for a process that cannot see the relay's RELAY_SECRET_PATTERNS
 // (the launcher CLI). The relay passes its own list instead.
+// Same default as bin/contributor-relay.js (rawHub) and the Justfile hive_hub,
+// so the opt-in works when HIVE_HUB is unset.
+const DEFAULT_HUB = 'wss://hive.hivecommons.dev/contribute';
+
 const DEFAULT_SECRET_PATTERNS = Object.freeze([
   { category: 'github-token', pattern: /(ghs_|ghp_|gho_|ghu_|ghr_|github_pat_)[A-Za-z0-9_]{10,}/g },
   { category: 'jwt', pattern: /eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g },
@@ -110,7 +123,9 @@ function secretLiteralsFromEnv(env) {
 const AUTH_PROMPT = /\b(password|passphrase|passcode|one[- ]time (?:code|password)|verification code|device code|user code|login code|enter (?:the |this |your )?code|paste (?:the |your )?(?:code|token|key)|authorization code)\b|https?:\/\/\S*\/(?:login\/device|device|oauth\/authorize|authorize)\b/i;
 const PAYLOAD_DUMP = /["'](?:mcpServers|prompt|task_prompt|system_prompt|instructions|messages|env|headers)["']\s*:/;
 const SECRET_JSON_KEY = /(["'][^"'\n]*(?:token|secret|password|passwd|api[_-]?key|authorization|credential|cookie)[^"'\n]*["']\s*:\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s,}]+)/gi;
-const SECRET_ASSIGNMENT = /\b([A-Za-z0-9_.-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|PRIVATE_KEY|CREDENTIALS?|COOKIE)[A-Za-z0-9_.-]*\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi;
+const SECRET_ASSIGNMENT = /\b([A-Za-z0-9_.-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|PRIVATE[_-]?KEY|CREDENTIALS?|COOKIE)[A-Za-z0-9_.-]*\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi;
+// Command-line flags carry the value after whitespace: --api-key v, --token v.
+const SECRET_FLAG = /(--[a-z0-9-]*(?:token|secret|password|passwd|api-?key|private-?key|credentials?|cookie)[a-z0-9-]*\s+)("[^"]*"|'[^']*'|[^\s-]\S*)/gi;
 const URL_SECRET_PARAM = /([?&#;](?:access_token|refresh_token|id_token|token|auth|key|api_key|apikey|secret|client_secret|password|sig|signature|code|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^&#\s"'<>]+/gi;
 const URL_USERINFO_TOKEN = /(:\/\/)[^/\s:@]{8,}@/g;
 const COOKIE_HEADER = /(\b(?:set-)?cookie\s*:\s*)[^\n]*/gi;
@@ -131,6 +146,7 @@ function sanitizeConsoleText(text, { patterns = DEFAULT_SECRET_PATTERNS, literal
   out = out.replace(URL_USERINFO_TOKEN, `$1${REDACTED}@`);
   out = relayAudit.redactAuditText(out, patterns);
   out = out.replace(SECRET_ASSIGNMENT, (m, key, value) => (value === REDACTED ? m : `${key}${REDACTED}`));
+  out = out.replace(SECRET_FLAG, (m, flag, value) => (value === REDACTED ? m : `${flag}${REDACTED}`));
   return out;
 }
 
@@ -247,11 +263,16 @@ function createConsoleSpool(file, { cap = SPOOL_CAP, origin = 'relay', now = () 
       if (down) {
         if (now() - down.since < retryMs) { down.last = record.seq; return false; }
         try {
+          // Drop any partial line a failed write left behind, so the gap
+          // record starts on its own line.
+          const good = size;
           open(false);
-          const gap = { v: RECORD_VERSION, kind: 'gap', ts: record.ts, origin, reason: 'storage_unavailable', first_seq: down.first, last_seq: record.seq - 1 };
+          if (size > good) { fs.ftruncateSync(fd, good); size = good; }
+          writeLine({ v: RECORD_VERSION, kind: 'gap', ts: record.ts, origin, reason: 'storage_unavailable', first_seq: down.first, last_seq: record.seq - 1 });
+          // Only now is the dropped range reported; a failed gap write above
+          // keeps `down` so the range is still named on the next attempt.
           down = null;
           warned = false;
-          writeLine(gap);
         } catch (err) { fail(err, record); return false; }
       }
       try { writeLine(record); return true; } catch (err) { fail(err, record); return false; }
@@ -300,7 +321,11 @@ function createConsoleCapture({ file, origin = 'relay', consent = [], hubs = [],
 }
 
 // captureConsoleOutput tees this process's stdout/stderr into a capture. The
-// original write always runs, with its own arguments and return value.
+// original write always runs, with its own arguments and return value. This
+// wraps stream.write itself instead of reusing mirrorRelayOutput because that
+// helper tees to one log file as text; here the bytes must be framed per stream
+// and sanitized first. In local mode both wrappers stack on stdout/stderr,
+// which is harmless: each calls the one beneath it unchanged.
 function captureConsoleOutput(options) {
   const warn = process.stderr.write.bind(process.stderr);
   const capture = createConsoleCapture({ warn: (msg) => { try { warn(msg); } catch (_) {} }, ...options });
@@ -318,12 +343,14 @@ function captureConsoleOutput(options) {
       return original(chunk, encoding, callback);
     };
   }
+  const close = capture.close.bind(capture);
+  capture.close = () => { enabled = false; close(); };
   process.once('exit', () => { try { capture.close(); } catch (_) {} });
   return capture;
 }
 
 function hubListFromEnv(env) {
-  return String(env.HIVE_HUB || '').split(',').map(s => s.trim()).filter(Boolean);
+  return String(env.HIVE_HUB || DEFAULT_HUB).split(',').map(s => s.trim()).filter(Boolean);
 }
 
 // startRelayConsoleCapture is the relay's startup hook: a no-op unless at least
@@ -389,4 +416,5 @@ module.exports = {
   captureConsoleOutput,
   startRelayConsoleCapture,
   runLauncherCli,
+  hubListFromEnv,
 };

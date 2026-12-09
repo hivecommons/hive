@@ -1730,23 +1730,23 @@ contribute-hive backend="" mode="docker": check-version
       node "$RELAY" &
       RELAY_PID=$!
       {
-        echo ""
-        echo "✓ Contributor running in local mode."
-        if [[ "${CONTRIBUTOR_MODE:-}" == "headless" ]]; then
-          echo "  CLI:    $CMD (headless: no tmux session)"
-        else
-          echo "  CLI:    $CMD (tmux session: $TMUX_SESSION)"
-        fi
-        echo "  Relay:  PID $RELAY_PID"
-        echo "  Watch it: just contribute-watch"
-        if [[ -n "$QUOTA_PUBLISHER_PID" ]]; then
-          echo "  Quota:  publisher PID $QUOTA_PUBLISHER_PID (HIVE_CONTRIBUTOR_QUOTA_PUBLISH=0 to opt out)"
-        fi
-        if [[ "${CONTRIBUTOR_MODE:-}" != "headless" ]]; then
-          echo "  Attach: tmux attach -t $TMUX_SESSION"
-        fi
-        echo ""
-        echo "Relay logs:"
+      echo ""
+      echo "✓ Contributor running in local mode."
+      if [[ "${CONTRIBUTOR_MODE:-}" == "headless" ]]; then
+        echo "  CLI:    $CMD (headless: no tmux session)"
+      else
+        echo "  CLI:    $CMD (tmux session: $TMUX_SESSION)"
+      fi
+      echo "  Relay:  PID $RELAY_PID"
+      echo "  Watch it: just contribute-watch"
+      if [[ -n "$QUOTA_PUBLISHER_PID" ]]; then
+        echo "  Quota:  publisher PID $QUOTA_PUBLISHER_PID (HIVE_CONTRIBUTOR_QUOTA_PUBLISH=0 to opt out)"
+      fi
+      if [[ "${CONTRIBUTOR_MODE:-}" != "headless" ]]; then
+        echo "  Attach: tmux attach -t $TMUX_SESSION"
+      fi
+      echo ""
+      echo "Relay logs:"
       } | _console_launcher
       wait "$RELAY_PID"
     else
@@ -2677,25 +2677,25 @@ contribute-hive backend="" mode="docker": check-version
       #   guard banner tells the operator to set it at launch to opt out.
 
       {
-        echo "Container: ${CONTAINER_NAME}"
-        echo "Limits:    ${CONTAINER_MEMORY} memory, ${CONTAINER_CPUS} CPUs"
-        if [[ "$KRUN_MODE" == "true" ]]; then
-          if [[ -n "$KRUN_RAM_MIB" ]]; then
-            KRUN_MEM_DESC="${KRUN_RAM_MIB} MiB guest of a ${CONTAINER_MEMORY} container limit"
-          else
-            KRUN_MEM_DESC="krun's 1 GiB default (no container memory limit)"
-          fi
-          if [[ -n "$KRUN_CPUS" ]]; then
-            KRUN_CPU_DESC="${KRUN_CPUS} vCPUs"
-          else
-            KRUN_CPU_DESC="vCPUs follow the host's CPU count (at most 16)"
-          fi
-          echo "Isolation: microVM (krun), guest kernel ${KRUN_GUEST_KERNEL}, ${KRUN_MEM_DESC}, ${KRUN_CPU_DESC}"
-          if [[ -n "$KRUN_NESTED" ]]; then
-            echo "WARNING:   this host is itself a virtual machine (${KRUN_NESTED}); nested krun is untested and may be unstable."
-          fi
+      echo "Container: ${CONTAINER_NAME}"
+      echo "Limits:    ${CONTAINER_MEMORY} memory, ${CONTAINER_CPUS} CPUs"
+      if [[ "$KRUN_MODE" == "true" ]]; then
+        if [[ -n "$KRUN_RAM_MIB" ]]; then
+          KRUN_MEM_DESC="${KRUN_RAM_MIB} MiB guest of a ${CONTAINER_MEMORY} container limit"
+        else
+          KRUN_MEM_DESC="krun's 1 GiB default (no container memory limit)"
         fi
-        echo "Waiting for CLI session to start..."
+        if [[ -n "$KRUN_CPUS" ]]; then
+          KRUN_CPU_DESC="${KRUN_CPUS} vCPUs"
+        else
+          KRUN_CPU_DESC="vCPUs follow the host's CPU count (at most 16)"
+        fi
+        echo "Isolation: microVM (krun), guest kernel ${KRUN_GUEST_KERNEL}, ${KRUN_MEM_DESC}, ${KRUN_CPU_DESC}"
+        if [[ -n "$KRUN_NESTED" ]]; then
+          echo "WARNING:   this host is itself a virtual machine (${KRUN_NESTED}); nested krun is untested and may be unstable."
+        fi
+      fi
+      echo "Waiting for CLI session to start..."
       } | _console_launcher
       # Grace period for the container entrypoint to bring up the tmux
       # session before we try to attach to it.

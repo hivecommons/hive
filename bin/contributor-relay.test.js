@@ -21746,3 +21746,52 @@ test('eval: a failed agent run reports a failed eval_result, not task_failed (#2
     assert.ok(!relay.__sent.some(m => m.type === 'task_failed'), 'an eval failure must not be reported as task_failed');
   } finally { teardown(relay); }
 });
+
+test('#22606 opt-in works with HIVE_HUB unset (default hub counts as one hive)', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-defhub-'));
+  try {
+    const file = path.join(dir, 'console.jsonl');
+    const capture = consoleLib.startRelayConsoleCapture({ configDir: dir, env: { HIVE_CONSOLE_DIAGNOSTICS: 'on', HIVE_CONSOLE_SPOOL_FILE: file } });
+    assert.ok(capture, 'spool starts without HIVE_HUB');
+    capture.close();
+    assert.deepStrictEqual(consoleLib.hubListFromEnv({}), ['wss://hive.hivecommons.dev/contribute']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#22606 hyphenated API-key forms are redacted before spooling', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  for (const line of ['x-api-key: CANARYkey123456', 'curl --api-key CANARYkey123456 https://h', 'api-key=CANARYkey123456', '--token CANARYkey123456']) {
+    const out = consoleLib.sanitizeConsoleText(line);
+    assert.ok(!out.includes('CANARYkey123456'), `${line} -> ${out}`);
+  }
+  assert.strictEqual(consoleLib.sanitizeConsoleText('--verbose --name x'), '--verbose --name x');
+});
+
+test('#22606 a failed gap write keeps the dropped range and a partial line is not left corrupt', () => {
+  const consoleLib = require('./lib/contributor-console.js');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-gap-'));
+  const realWrite = fs.writeSync;
+  try {
+    let clock = 1000;
+    const file = path.join(dir, 'console.jsonl');
+    const spool = consoleLib.createConsoleSpool(file, { now: () => clock, retryMs: 1000, warn: () => {} });
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'a' }), true);
+    // Partial write, then ENOSPC: leaves an unterminated line behind.
+    let calls = 0;
+    fs.writeSync = (fd, buf, off, len) => {
+      if (calls++ === 0) return realWrite(fd, buf, off, 5);
+      const e = new Error('no space left on device'); e.code = 'ENOSPC'; throw e;
+    };
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'b' }), false);
+    clock += 2000;
+    // Recovery's gap write fails too: the range must survive.
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'c' }), false);
+    fs.writeSync = realWrite;
+    clock += 2000;
+    assert.strictEqual(spool.append({ kind: 'line', stream: 'stdout', text: 'd' }), true);
+    spool.close();
+    const records = consoleSpoolRecords(file); // JSON.parse throws on a corrupt line
+    assert.deepStrictEqual(records.map(r => r.kind === 'gap' ? `gap:${r.first_seq}-${r.last_seq}` : r.text), ['a', 'gap:2-3', 'd']);
+  } finally { fs.writeSync = realWrite; fs.rmSync(dir, { recursive: true, force: true }); }
+});
