@@ -229,17 +229,37 @@ func dashboardOwnerLogin(cfg *config.Config) func(login string) bool {
 	}
 }
 
-// reviewDecidersFor reports whether author holds at least the merger role
-// in dashboard.authorized_users, and the GitHub logins (author excluded) that
-// do: the people a HUMAN DECISION NEEDED line is addressed to when the author
-// cannot decide (hivecommons/hive#22567). Non-GitHub identities are skipped
-// because they cannot be @-mentioned.
-func reviewDecidersFor(cfg *config.Config, author string) (bool, []string) {
+// reviewRepoWriterReader reads whether a login can write to a repository
+// (github.Client.ReviewRepoWriter). known is false when the read failed or
+// the repository is not on GitHub.
+type reviewRepoWriterReader interface {
+	ReviewRepoWriter(ctx context.Context, repo, login string) (writer, known bool)
+}
+
+// reviewDecidersFor reports whether author can make a HUMAN DECISION NEEDED
+// call on a PR in repo, and the GitHub logins (author excluded) that can: the
+// people the line is addressed to when the author cannot
+// (hivecommons/hive#22567). A decider holds at least the merger role in
+// dashboard.authorized_users AND write, maintain or admin on repo
+// (hivecommons/hive#22716): dashboard access alone is not a role in the
+// project, and a hub-managed hive's owners include people who cannot merge,
+// close or label there. A login whose permission is unknown — no reader, a
+// failed read, a repository on another forge — is left out, so the line falls
+// back to naming no one rather than @-mentioning a non-maintainer.
+// Non-GitHub identities are skipped because they cannot be @-mentioned.
+func reviewDecidersFor(ctx context.Context, cfg *config.Config, perms reviewRepoWriterReader, repo, author string) (bool, []string) {
 	if cfg == nil {
 		return false, nil
 	}
+	canWrite := func(login string) bool {
+		if perms == nil || strings.TrimSpace(repo) == "" {
+			return false
+		}
+		writer, known := perms.ReviewRepoWriter(ctx, repo, login)
+		return known && writer
+	}
 	author = strings.TrimSpace(strings.TrimPrefix(author, "@"))
-	authorCanDecide := trustedMergerFunc(cfg)(author)
+	authorCanDecide := trustedMergerFunc(cfg)(author) && canWrite(author)
 	var deciders []string
 	for _, entry := range cfg.Dashboard.AuthorizedUsers {
 		name, _ := dashboard.AuthorizedUserEntry(entry)
@@ -247,7 +267,7 @@ func reviewDecidersFor(cfg *config.Config, author string) (bool, []string) {
 		if login == "" || strings.Contains(login, ":") || config.IdentityMatchKey(login) == config.IdentityMatchKey(author) {
 			continue
 		}
-		if role, ok := cfg.Dashboard.AuthorizedRole(login); ok && config.RoleAtLeast(role, config.RoleMerger) {
+		if role, ok := cfg.Dashboard.AuthorizedRole(login); ok && config.RoleAtLeast(role, config.RoleMerger) && canWrite(login) {
 			deciders = append(deciders, login)
 		}
 	}
