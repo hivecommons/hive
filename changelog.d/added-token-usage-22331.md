@@ -1,1 +1,0 @@
-- Relay and hub: per-role token usage (executor, prewalk, advisor) reported on task_complete/task_failed, stored on run records, and shown as tokens-per-run, tokens-per-merged-PR and cost columns on effective models, run configurations and the governor's PRs-by-model view.

@@ -1,1 +1,0 @@
-- The PR duplicate guard now refuses an agent PR when an open PR by a person references the same issue (in any repository, with or without a closing keyword) and already edits every file the agent's PR would, so the hive no longer opens a second PR beside a contributor's fix for a cross-repo tracker ([#22514](https://github.com/hivecommons/hive/issues/22514)).
