@@ -199,7 +199,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		return
 	}
 	ledger.SetAdmissionCheck(func(req claims.Request) (string, error) {
-		if _, held := ledger.Lookup(req.Repo, req.Issue); !held && !req.PRStarted {
+		if _, held := ledger.Lookup(req.Repo, req.Issue); !held && !req.PRStarted && !req.Readmit {
 			for _, check := range integrationCheck {
 				if check != nil {
 					if reason := check(req.Repo, req.Issue); reason != "" {
@@ -229,7 +229,7 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 				return "", fmt.Errorf("forge claim safety gate unavailable for %s", req.Repo)
 			}
 			_, held := ledger.Lookup(req.Repo, req.Issue)
-			return claimGate(ctx, req.Repo, req.Issue, req.Holder, !held && !req.PRStarted, req.Kind == claims.KindContributor)
+			return claimGate(ctx, req.Repo, req.Issue, req.Holder, !held && !req.PRStarted && !req.Readmit, req.Kind == claims.KindContributor)
 		}
 		gh := client()
 		if gh == nil {
@@ -254,17 +254,21 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 				prev, held = ledger.Lookup(req.Repo, req.Issue)
 			}
 		}
+		// A re-record of a lapsed claim under a live lease (Readmit,
+		// hivecommons/hive#22701) is a renewal too: the relay may already
+		// have opened its own PR for the issue.
+		fresh := !held && !req.PRStarted && !req.Readmit
 		var reason string
 		var err error
 		switch {
-		case !held && !req.PRStarted && req.Kind == claims.KindAgent:
+		case fresh && req.Kind == claims.KindAgent:
 			reason, err = gh.IssueStartBlockReason(ctx, req.Repo, req.Issue, req.Holder)
-		case !held && !req.PRStarted && req.Kind == claims.KindContributor:
+		case fresh && req.Kind == claims.KindContributor:
 			// A contributor's fresh claim also waits out the owner grace on
 			// an issue an owner, maintainer or this hive filed moments ago
 			// (hivecommons/hive#18898).
 			reason, err = gh.IssueContributorDispatchBlockReason(ctx, req.Repo, req.Issue)
-		case !held && !req.PRStarted:
+		case fresh:
 			reason, err = gh.IssueDispatchBlockReason(ctx, req.Repo, req.Issue)
 		default:
 			reason, err = gh.IssueClaimBlockReason(ctx, req.Repo, req.Issue)
