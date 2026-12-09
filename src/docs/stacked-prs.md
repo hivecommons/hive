@@ -106,3 +106,7 @@ governor:
 `per_repo` keys are full `owner/name` (or a bare name), matched
 case-insensitively; a field a repository leaves unset inherits the hive-wide
 value.
+
+## Trust
+
+A `Carries:` / `Stack:` line sidelines another PR, so it is believed only from a non-draft stack PR whose head branch is in the repository itself and whose author the hive trusts (the `reporter_trust` rule that decides whether an issue author is trusted). From anyone else it carries only PRs opened by the same login. Head-SHA containment needs no declaration and is not affected.
