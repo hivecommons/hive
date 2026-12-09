@@ -1,1 +1,0 @@
-- Contributor dispatch now honors GitHub native "blocked by" issue dependencies even when the issue has no bead record, so an issue with an open blocker is withheld from the contributor ready queue and refused by live WebSocket assignment, and a blocker edge with no readable issue identity withholds the issue as dependency_unknown instead of being treated as satisfied (#22618).

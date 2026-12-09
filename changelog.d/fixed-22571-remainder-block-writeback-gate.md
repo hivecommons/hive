@@ -1,1 +1,0 @@
-- The task-list sweep's `blocked` label and blocked-on comment for a partially addressed issue whose remainder waits on open work now go through the write-back gate, so a paused or write-restricted repo is left untouched (#22571).
