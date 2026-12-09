@@ -16,6 +16,13 @@ func isReleaseChannel(tag string) bool {
 	return imageref.IsReleaseChannel(tag)
 }
 
+// IsReleaseChannel reports whether tag names one of Hive's moving release
+// channels. It re-exports the imageref test for callers in packages that are
+// not allowed to depend on imageref directly (pkg/dashboard's import ratchet).
+func IsReleaseChannel(tag string) bool {
+	return imageref.IsReleaseChannel(tag)
+}
+
 // ResolveReleaseChannel is the spoke-side entry point for "what release channel
 // does this spoke follow?" (#7092). It delegates to imageref so pkg/dashboard
 // can answer without depending on pkg/hub. See imageref.ResolveSpokeChannel
