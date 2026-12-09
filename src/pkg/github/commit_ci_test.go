@@ -469,10 +469,21 @@ func TestEvaluateCommitCICancelledCheckUnknownRequiredSet(t *testing.T) {
 			name: "cancelled check blocks when nothing enforces required checks server-side",
 			checks: []map[string]string{
 				{"name": "build", "status": "completed", "conclusion": "success"},
-				{"name": "mutation", "status": "completed", "conclusion": "cancelled"},
+				{"name": "integration", "status": "completed", "conclusion": "cancelled"},
 			},
 			opts: CommitCIOptions{NoServerBackstop: true},
 			want: "check-cancelled",
+		},
+		{
+			// hivecommons/hive#22711: the mutation job is advisory, so a
+			// cancelled run does not block even without a server backstop.
+			name: "cancelled advisory mutation check does not block without server backstop",
+			checks: []map[string]string{
+				{"name": "build", "status": "completed", "conclusion": "success"},
+				{"name": "mutation", "status": "completed", "conclusion": "cancelled"},
+			},
+			opts:      CommitCIOptions{NoServerBackstop: true},
+			wantGreen: true,
 		},
 		{
 			name: "failure still blocks next to a cancelled check",
