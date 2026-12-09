@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -33,7 +34,10 @@ const (
 	ciCostPerPage      = 100
 	ciCostMaxPages     = 3
 	ciCostCacheTTL     = 10 * time.Minute
-	ciCostReadTimeout  = 20 * time.Second
+	// ciCostCacheMaxEntries bounds the cache: repos are limited to the managed
+	// set and hours to 1..168, so this is a backstop, not a working limit.
+	ciCostCacheMaxEntries = 512
+	ciCostReadTimeout     = 20 * time.Second
 
 	ciCostSource = "github-actions-runs"
 
@@ -66,7 +70,7 @@ type CICost struct {
 	MergedPRs              int      `json:"merged_prs"`
 	WallMinutesPerMergedPR *float64 `json:"wall_minutes_per_merged_pr,omitempty"`
 	// ByHeadKind splits runs and wall-minutes by what the run's head was:
-	// change, base_sync, retrigger, rerun, merge_group, schedule, other.
+	// change, base_sync, rerun, merge_group, schedule, other.
 	ByHeadKind map[string]CICostKind `json:"by_head_kind"`
 	// Cancelled counts completed runs concluded cancelled; Superseded those
 	// of them with a later run of the same workflow on the same branch at a
@@ -320,6 +324,14 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 	}
 	entry := ciCostCacheEntry{runs: runs, truncated: truncated, fetchedAt: now}
 	ciCostCacheMu.Lock()
+	for k, e := range ciCostCache {
+		if now.Sub(e.fetchedAt) >= ciCostCacheTTL {
+			delete(ciCostCache, k)
+		}
+	}
+	if len(ciCostCache) >= ciCostCacheMaxEntries {
+		ciCostCache = map[string]ciCostCacheEntry{}
+	}
 	ciCostCache[key] = entry
 	ciCostCacheMu.Unlock()
 	return entry, nil
@@ -330,6 +342,10 @@ func (s *Server) handleCICost(w http.ResponseWriter, r *http.Request) {
 	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
 	if !validPRThroughputRepo(repo) {
 		jsonError(w, "repo must be owner/name", http.StatusBadRequest)
+		return
+	}
+	if !s.prQueueRepoAllowed(repo) {
+		jsonError(w, "repo is not managed by this hive", http.StatusForbidden)
 		return
 	}
 	hours := ciCostDefaultHours
@@ -348,7 +364,8 @@ func (s *Server) handleCICost(w http.ResponseWriter, r *http.Request) {
 	since := now.Add(-time.Duration(hours) * time.Hour)
 	runs, err := s.ciCostRuns(r.Context(), repo, hours, now)
 	if err != nil {
-		jsonError(w, "workflow runs unavailable: "+err.Error(), http.StatusBadGateway)
+		slog.Warn("ci-cost: workflow runs unavailable", "repo", repo, "error", err)
+		jsonError(w, "workflow runs unavailable", http.StatusBadGateway)
 		return
 	}
 	audit := s.audit

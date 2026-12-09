@@ -11,6 +11,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -131,7 +132,7 @@ func TestHandleCICost(t *testing.T) {
 	now := time.Now().UTC()
 	audit.LogRecordAt(now.Add(-time.Hour).Format(time.RFC3339), "system", ghpkg.AuditActionPRMerged, "repo=o/r, number=7, path=sweep", "governor", "o/r", 7)
 	audit.LogRecordAt(now.Add(-time.Hour).Format(time.RFC3339), "system", ghpkg.AuditActionPRMerged, "repo=o/other, number=8, path=sweep", "governor", "o/other", 8)
-	s := &Server{audit: audit}
+	s := &Server{audit: audit, deps: &Dependencies{Config: &config.Config{Project: config.ProjectConfig{Repos: []string{"o/r"}}}}}
 
 	get := func(query string) (int, CICost) {
 		req := httptest.NewRequest(http.MethodGet, "/api/ci-cost"+query, nil)
@@ -149,6 +150,9 @@ func TestHandleCICost(t *testing.T) {
 		if code, _ := get(q); code != http.StatusBadRequest {
 			t.Fatalf("GET /api/ci-cost%s = %d, want 400", q, code)
 		}
+	}
+	if code, _ := get("?repo=x/unmanaged"); code != http.StatusForbidden {
+		t.Fatalf("unmanaged repo = %d, want 403", code)
 	}
 	code, body := get("?repo=o/r&hours=9999")
 	if code != http.StatusOK {
