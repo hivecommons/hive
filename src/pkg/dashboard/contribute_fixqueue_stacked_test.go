@@ -46,7 +46,7 @@ func TestFixQueueDropsPRCarriedByStack(t *testing.T) {
 // re-run API, the runner-queue back-off and the native-stack rule
 // (hivecommons/hive#22615: a relay answered a runner shutdown with an empty
 // "ci: re-run after runner shutdown" commit on 30 carried PRs).
-func TestFixPRInstructionForbidsEmptyRetriggerCommits(t *testing.T) {
+func TestFixPRInstructionRetriggerRulesNameStacksAndQueueBackoff(t *testing.T) {
 	text := fixPRInstruction([]WSFixPR{{Repo: "tuna-os/tuna-desktop", Number: 1, HeadSHA: "abc"}}, fixqueue.ModeSpawn)
 	for _, want := range []string{
 		"NEVER push an empty, no-op or amend-only commit to restart CI",
