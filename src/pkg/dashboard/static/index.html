@@ -3180,6 +3180,23 @@
     .gov-pr-model-effort { margin-left:var(--sp-2); padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-pill); color:var(--muted); font-size:var(--fs-2xs); font-weight:500; }
     .gov-pr-model-row.unattributed .gov-pr-model-name { color:var(--muted); font-weight:500; }
     .gov-pr-model-tier { padding:var(--sp-3) 0 var(--sp-1); color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; border-top:1px solid var(--border); }
+    /* PRs by model verdict summary (#22628). */
+    .gov-pr-verdict-group { border-left:3px solid var(--border); padding-left:var(--sp-2); margin-top:var(--sp-3); }
+    .gov-pr-verdict-group.verdict-good { border-left-color:var(--green); }
+    .gov-pr-verdict-group.verdict-mixed { border-left-color:var(--amber); }
+    .gov-pr-verdict-group.verdict-poor { border-left-color:var(--red); }
+    .gov-pr-verdict-head { padding:var(--sp-1) 0; color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; }
+    .gov-pr-verdict-row { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:var(--sp-3); align-items:center; width:100%; padding:var(--sp-2) 0; background:none; border:0; border-top:1px solid var(--border); color:inherit; font:inherit; text-align:left; cursor:pointer; }
+    .gov-pr-verdict-row:hover, .gov-pr-verdict-row:focus-visible { background:var(--bg); }
+    .gov-pr-verdict-colhead { cursor:default; color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; border-top:0; }
+    .gov-pr-verdict-nums { display:grid; grid-auto-flow:column; grid-auto-columns:6.5rem; text-align:right; font-variant-numeric:tabular-nums; }
+    .gov-pr-verdict-reason { white-space:normal; }
+    @media (max-width: 620px) {
+      .gov-pr-verdict-row { grid-template-columns:1fr; }
+      .gov-pr-verdict-colhead { display:none; }
+      .gov-pr-verdict-nums { grid-auto-flow:row; grid-auto-columns:auto; grid-template-columns:repeat(2, minmax(0, 1fr)); text-align:left; }
+      .gov-pr-verdict-nums > div::before { content:attr(data-label) " "; color:var(--muted); }
+    }
     .gov-pr-model-evidence { margin-top:2px; }
     .gov-pr-model-rank.unattributed { background:transparent; color:var(--muted); border:1px solid var(--border); text-transform:uppercase; letter-spacing:0.06em; font-size:var(--fs-2xs); font-weight:600; }
     .gov-pr-model-backend { display:inline-block; margin:2px 4px 0 0; padding:0 var(--sp-2); border:1px solid var(--border); border-radius:var(--r-pill); color:var(--muted); font-size:var(--fs-2xs); }
@@ -37141,6 +37158,123 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return parts.length ? `<div class="gov-pr-model-sub gov-pr-model-sub-spaced gov-pr-models-sample-note" role="status">${parts.map(escapeHtml).join(' ')}</div>` : '';
     }
+    // PRs by model verdict summary (#22628): the card's default view. Each
+    // model and setup is Good, Mixed, Poor or Not enough data against this
+    // hive's baseline, with a one-line reason and at most five numbers. The
+    // server computes it (GET /api/governor/pr-models?view=summary, which
+    // depends on the window only), so this view, Operations → Most effective
+    // models and MCP pr_models_read show the same verdicts. The detailed
+    // table and its controls stay behind "Detailed analysis", unchanged; the
+    // choice lives in the page URL (?gov_pr_view=detailed).
+    let govPRModelsDetailed = (() => { try { return new URLSearchParams(window.location.search).get('gov_pr_view') === 'detailed'; } catch (_) { return false; } })();
+    let govPRModelsSummaryData = null;
+    let govPRModelsSummaryLoading = false;
+    const GOV_PR_MODEL_VERDICTS = [
+      ['good', 'Good', 'Clearly better than this hive’s baseline'],
+      ['mixed', 'Mixed', 'Not clearly different from the baseline'],
+      ['poor', 'Poor', 'Clearly worse than the baseline'],
+      ['not_enough_data', 'Not enough data', 'Below the minimum sample: never judged Good or Poor'],
+    ];
+    const GOV_PR_MODEL_SUMMARY_COLUMNS = {
+      merged_prs: 'Merged PRs',
+      merge_rate: 'Merge rate',
+      first_pass_rate: 'First pass',
+      time_to_merge: 'Time to merge',
+      cost_per_merged_pr: 'Cost / merged PR',
+    };
+
+    async function loadGovernorPRModelsSummary(force, windowName = govPRModelsWindow) {
+      const requestedWindow = normalizeGovernorPRModelsWindowName(windowName);
+      if (govPRModelsSummaryLoading) return;
+      if (!force && govPRModelsSummaryData && govPRModelsSummaryData.window === requestedWindow) return;
+      govPRModelsSummaryLoading = true;
+      try {
+        const res = await fetch(`/api/governor/pr-models?window=${encodeURIComponent(requestedWindow)}&view=summary`);
+        if (res.ok) {
+          const data = await res.json();
+          govPRModelsSummaryData = { ...data, window: data?.window || requestedWindow };
+        }
+      } catch (_) {
+        govPRModelsSummaryData = { window: requestedWindow, rows: [], columns: [], counts: {} };
+      } finally {
+        govPRModelsSummaryLoading = false;
+        renderGovernorFromLastStatus();
+      }
+      if (govPRModelsWindow !== requestedWindow) loadGovernorPRModelsSummary(true, govPRModelsWindow);
+    }
+
+    function setGovernorPRModelsDetailed(on) {
+      govPRModelsDetailed = !!on && on !== '0';
+      try {
+        const u = new URL(window.location.href);
+        if (govPRModelsDetailed) u.searchParams.set('gov_pr_view', 'detailed'); else u.searchParams.delete('gov_pr_view');
+        window.history.replaceState(window.history.state, '', u.toString());
+      } catch (_) { /* the view still switches */ }
+      expandGovernorPRModelsSection();
+      renderGovernorFromLastStatus();
+    }
+    window.setGovernorPRModelsDetailed = setGovernorPRModelsDetailed;
+
+    // Selecting a summary row opens the detailed table on that model's PR
+    // list, beside its configurations, effort split and full metrics.
+    function openGovernorPRModelDetail(model) {
+      setGovernorPRModelsDetailed(true);
+      if (govPRModelPRsOpen !== model) toggleGovernorPRModelPRs(model);
+    }
+    window.openGovernorPRModelDetail = openGovernorPRModelDetail;
+
+    function governorPRModelSummaryValue(row, col) {
+      const pct = v => `${Math.round((Number(v) || 0) * 100)}%`;
+      switch (col) {
+        case 'merged_prs': return String(row.merged_prs || 0);
+        case 'merge_rate': return row.merge_rate == null ? '—' : pct(row.merge_rate);
+        case 'first_pass_rate': return row.first_pass_rate == null ? '—' : pct(row.first_pass_rate);
+        case 'time_to_merge': return row.median_time_to_merge_minutes == null ? '—' : formatFixTime(row.median_time_to_merge_minutes);
+        case 'cost_per_merged_pr': return row.cost_per_merged_pr_usd == null ? '—' : `$${Number(row.cost_per_merged_pr_usd).toFixed(2)}`;
+      }
+      return '—';
+    }
+
+    function governorPRModelsSummaryCurrent() {
+      const d = govPRModelsSummaryData;
+      return d && d.window === govPRModelsWindow ? d : null;
+    }
+
+    function governorPRModelsSummaryHtml() {
+      const d = governorPRModelsSummaryCurrent();
+      if (!d) return '<div class="gov-pr-models-empty">Loading verdicts…</div>';
+      const rows = Array.isArray(d.rows) ? d.rows : [];
+      if (!rows.length) return '<div class="gov-pr-models-empty">No agent-authored PRs in window.</div>';
+      // Only the columns some row has data for (the server lists them).
+      const cols = (Array.isArray(d.columns) && d.columns.length ? d.columns : ['merged_prs']).filter(c => GOV_PR_MODEL_SUMMARY_COLUMNS[c]);
+      const head = `<div class="gov-pr-verdict-row gov-pr-verdict-colhead" aria-hidden="true"><div>Model · setup</div><div class="gov-pr-verdict-nums">${cols.map(c => `<div>${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}</div>`).join('')}</div></div>`;
+      const groups = GOV_PR_MODEL_VERDICTS.map(([verdict, label, help]) => {
+        const inGroup = rows.filter(r => r.verdict === verdict);
+        if (!inGroup.length) return '';
+        const items = inGroup.map(r => {
+          const model = r.model || 'unknown';
+          const interval = Array.isArray(r.score_interval) && r.score_interval.length === 2 ? ` · score interval ${(Number(r.score_interval[0]) || 0).toFixed(3)}–${(Number(r.score_interval[1]) || 0).toFixed(3)}` : '';
+          const tip = `${model} · ${r.setup || 'unknown'}\n${r.configuration || ''}\n${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
+          return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
+            <div><div class="gov-pr-model-name">${escapeHtml(model)}<span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.reason || '')}</div></div>
+            <div class="gov-pr-verdict-nums">${cols.map(c => `<div data-label="${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}">${escapeHtml(governorPRModelSummaryValue(r, c))}</div>`).join('')}</div>
+          </button>`;
+        }).join('');
+        return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
+      }).join('');
+      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%). A setup is judged once it has ${d.min_merged_prs || 5} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}.`;
+      return `<div class="gov-pr-verdicts">${head}${groups}
+        <div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(d.rule || '')}">${escapeHtml(baseline)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
+      </div>`;
+    }
+
+    // The collapsed-header line in summary mode: how many setups got each
+    // verdict, best first.
+    function governorPRModelsSummaryCounts() {
+      const d = governorPRModelsSummaryCurrent();
+      if (!d || !d.counts) return '';
+      return GOV_PR_MODEL_VERDICTS.filter(([v]) => Number(d.counts[v] || 0) > 0).map(([v, label]) => `${Number(d.counts[v])} ${label.toLowerCase()}`).join(' · ');
+    }
     const RUN_STALL_THRESHOLD_MS = 60 * 60 * 1000;
     const RUN_ACTIVITY_WARN_MS = 90 * 1000;
     const RUN_ACTIVITY_STALL_MS = 5 * 60 * 1000;
@@ -37631,6 +37765,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Re-render now so the expanded tile shows the new pill as active and
       // "Loading" instead of the previous window's ranking until the fetch lands.
       renderGovernorFromLastStatus();
+      loadGovernorPRModelsSummary(true, govPRModelsWindow);
       return loadGovernorPRModels(true, govPRModelsWindow);
     }
     window.setGovernorPRModelsWindow = setGovernorPRModelsWindow;
@@ -38356,11 +38491,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // before); under a column sort, the rank leader (rank 1), if any.
       const topRow = colSort.key ? (data?.buckets || []).find(b => b?.effectiveness?.rank === 1) : modelRows[0];
       const topModel = topRow && ((topRow.model || 'unknown') + (topRow.effort ? ` · ${topRow.effort}` : ''));
-      const collapsedSummary = topModel ? `#1 ${escapeHtml(topModel)} · ${modelCount} model${modelCount === 1 ? '' : 's'}` : `${modelCount} model${modelCount === 1 ? '' : 's'}`;
+      const verdictCounts = governorPRModelsSummaryCounts();
+      const collapsedSummary = !govPRModelsDetailed && verdictCounts ? escapeHtml(verdictCounts) : topModel ? `#1 ${escapeHtml(topModel)} · ${modelCount} model${modelCount === 1 ? '' : 's'}` : `${modelCount} model${modelCount === 1 ? '' : 's'}`;
       const minRuns = data?.min_runs || 0;
       const applied = governorPRModelsAppliedSample(data);
       const rankRule = data?.sample_basis === 'runs' ? `${applied.min} runs` : `${data?.min_sample || minMerged} merged${minRuns ? ` and ${minRuns} runs` : ''}`;
-      const subtitle = `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}${govPRModelsFailures === 'all' ? ' · charging all failures' : ' · model-attributable failures'}`;
+      const summaryData = governorPRModelsSummaryCurrent();
+      const summarySubtitle = summaryData ? `${summaryData.total || 0} agent-authored PR${(summaryData.total || 0) === 1 ? '' : 's'} · good, mixed or poor against this hive's baseline` : 'Loading verdicts…';
+      const subtitle = !govPRModelsDetailed ? summarySubtitle : `${total} agent-authored PR${total === 1 ? '' : 's'} · rank requires ${rankRule}${data?.sample_fallback ? ' (no runs recorded: counted on merged PRs)' : ''}${govPRModelsFailures === 'all' ? ' · charging all failures' : ' · model-attributable failures'}`;
       // Emit the saved collapse state in the markup itself. renderGovernor
       // replays sparklines (a layout read) before applySectionCollapse runs on
       // this subsection, so a body emitted expanded and collapsed afterwards
@@ -38482,6 +38620,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (cov && Number(cov.runs_excluded_before_pr_history || 0) > 0 && cov.scored_runs_since) covParts.push(`scoring starts ${escapeHtml(String(cov.scored_runs_since).slice(0, 10))}: ${Number(cov.runs_excluded_before_pr_history || 0)} older run${Number(cov.runs_excluded_before_pr_history || 0) === 1 ? '' : 's'} excluded (closed-PR history does not reach back that far)`);
       const coverageNote = covParts.length ? `<div class="gov-pr-model-sub gov-pr-model-sub-spaced gov-pr-models-coverage">Partial history: ${covParts.join(' · ')}. Run columns come from the task-run log; — means no runs recorded, not a measured 0%.</div>` : '';
       const hiveCostNote = governorPRModelsHiveCostNote(data);
+      // Summary by default; the detailed table and its controls one click
+      // away, unchanged (#22628).
+      const detailToggle = `<button type="button" class="${govPRModelsDetailed ? 'active' : ''}" data-action="setGovernorPRModelsDetailed" data-arg0="${govPRModelsDetailed ? '' : '1'}" aria-pressed="${govPRModelsDetailed ? 'true' : 'false'}" title="${govPRModelsDetailed ? 'Back to the verdict summary' : 'Show the detailed table with every metric and control'}">Detailed analysis</button>`;
       const header = data && total > 0 ? `<div class="gov-pr-model-row gov-pr-model-head" aria-hidden="false">
           ${governorPRModelSortHeadHtml('model', '', '')}
           <div>Outcome</div>
@@ -38493,9 +38634,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <span class="section-chevron${collapsedCls}" aria-hidden="true">▼</span>
           <span>PRS BY MODEL${dashboardSectionHelpMark('governor-pr-models-section')}<span class="gov-pr-models-subtitle">${escapeHtml(subtitle)}</span></span>
           <span class="gov-pr-models-summary">${collapsedSummary}</span>
-          <span class="gov-pr-models-toggle" data-stop="1">${buttons}${failureButtons}${sortButtons}</span>
+          <span class="gov-pr-models-toggle" data-stop="1">${buttons}${detailToggle}${govPRModelsDetailed ? failureButtons + sortButtons : ''}</span>
         </div>
-        <div class="section-body${collapsedCls}" id="governor-pr-models-section-body"><div class="gov-pr-models">
+        <div class="section-body${collapsedCls}" id="governor-pr-models-section-body">${!govPRModelsDetailed ? `<div class="gov-pr-models">${governorPRModelsSummaryHtml()}</div>` : `<div class="gov-pr-models">
           ${governorPRModelsSampleControlsHtml(data)}
           ${governorPRModelsSampleNoteHtml(data)}
           ${coverageNote}
@@ -38508,7 +38649,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${mostReworked}
           <div class="gov-pr-model-legend"><span class="merged">merged</span><span class="open">open</span><span class="closed">closed-unmerged</span></div>
           <div class="gov-pr-model-sub gov-pr-model-sub-spaced">Ranked rows are grouped into tiers by score-interval overlap; differences within a tier are not significant. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a></div>
-        </div></div>
+        </div>`}</div>
       </div>`;
     }
 
@@ -38598,6 +38739,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const holdTooltip = holdItems.length > 0 ? escapeHtml(holdExplain + holdItems.map(h => `${h.type === 'pr' ? 'PR' : 'Issue'} ${h.repo}#${h.number}${h.review_class ? ' [' + h.review_class + ']' : ''}: ${h.title}`).join('\n')) : escapeHtml(holdExplain + 'Nothing is currently on hold.');
       const holdSpark = sparkline('govHold');
       loadGovernorPRModels(false, govPRModelsWindow);
+      loadGovernorPRModelsSummary(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
       loadGovernorEvalHeadToHead(false);
       if (governorBoostNeedsRefresh()) {

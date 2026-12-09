@@ -365,7 +365,12 @@ func TestGovernorPRModelsNestedSubsectionIsCollapsible(t *testing.T) {
 		`gov-pr-models-subtitle`,
 		`gov-pr-models-summary`,
 		`#1 ${escapeHtml(topModel)} · ${modelCount} model`,
-		`<span class="gov-pr-models-toggle" data-stop="1">${buttons}${failureButtons}${sortButtons}</span>`,
+		// The verdict summary is the default; the detailed controls show only
+		// under Detailed analysis (#22628).
+		`<span class="gov-pr-models-toggle" data-stop="1">${buttons}${detailToggle}${govPRModelsDetailed ? failureButtons + sortButtons : ''}</span>`,
+		`governorPRModelsSummaryHtml()`,
+		`data-action="setGovernorPRModelsDetailed"`,
+		`Detailed analysis`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("Governor PRs-by-model subsection missing %q", want)

@@ -42,12 +42,21 @@ const (
 // /api/contribute/effective-models knows the same three.
 var prModelsWindows = []string{"7d", "30d", "all"}
 
+// prModelsViews are pr_models_read's views: the detailed card payload, or
+// the verdict summary (#22628) the card shows by default.
+const (
+	prModelsViewDetailed = "detailed"
+	prModelsViewSummary  = "summary"
+)
+
+var prModelsViews = []string{prModelsViewDetailed, prModelsViewSummary}
+
 // effectiveModelsFilters are the filters GET /api/contribute/effective-models
 // knows, the Operations panel's All work / Hive agents / Contributor relays
 // chips.
 var effectiveModelsFilters = []string{"all", "hive", "contributor"}
 
-const prModelsReadDescription = "Read Governor → \"PRs by model\" through GET /api/governor/pr-models, the endpoint the dashboard card reads. window is 7d (default), 30d or all. Returns window, min_merged_prs, total, unknown, and buckets: one per canonical model with prs, merged, closed_unmerged, open, rework (first-pass merge rate, review rounds, fix attempts, follow-up commits, median time to merge), effectiveness (rank, eligible, score, runs, verified-PR run rate, failure rate, nothing-to-ship rate) and per-agent counts (agents); buckets are the model-only rollup (model_rollup: \"model_only\"), mixing every run configuration of a model, and each bucket's configurations splits its PRs by run configuration (config_id, a readable configuration line naming backend, executor, prewalk planner and advisor with each effort, mode solo/prewalk/advisor/prewalk+advisor/unknown, legacy, counts, rework and effectiveness joined to runs of that configuration only). Also most_reworked (up to ten PRs) and fixer_queue. limit caps the buckets rows and offset skips rows; a capped answer says so in _admin_mcp and gives next_offset. No cost: use spend_read for spend by model. Run stats here join contributor runs to every PR of a model; effective_models_read splits hive-agent PRs from contributor PRs. Read-only."
+const prModelsReadDescription = "Read Governor → \"PRs by model\" through GET /api/governor/pr-models, the endpoint the dashboard card reads. window is 7d (default), 30d or all. Returns window, min_merged_prs, total, unknown, and buckets: one per canonical model with prs, merged, closed_unmerged, open, rework (first-pass merge rate, review rounds, fix attempts, follow-up commits, median time to merge), effectiveness (rank, eligible, score, runs, verified-PR run rate, failure rate, nothing-to-ship rate) and per-agent counts (agents); buckets are the model-only rollup (model_rollup: \"model_only\"), mixing every run configuration of a model, and each bucket's configurations splits its PRs by run configuration (config_id, a readable configuration line naming backend, executor, prewalk planner and advisor with each effort, mode solo/prewalk/advisor/prewalk+advisor/unknown, legacy, counts, rework and effectiveness joined to runs of that configuration only). Also most_reworked (up to ten PRs) and fixer_queue. view=summary returns instead the verdict summary the card shows by default (#22628): rule, baseline, baseline_first_pass, min_merged_prs, columns (the summary numbers with data in the window), counts per verdict, and rows, one per model and setup (solo, prewalk, advisor, prewalk + advisor, legacy / unknown), grouped good, mixed, poor, not_enough_data, each with reason, prs, merged_prs, merge_rate, first_pass_rate, median_time_to_merge_minutes, cost_per_merged_pr_usd when known, runs and score_interval; it depends on the window only, and matches the dashboard and Operations → Most effective models exactly. limit caps the buckets rows and offset skips rows; a capped answer says so in _admin_mcp and gives next_offset. No cost: use spend_read for spend by model. Run stats here join contributor runs to every PR of a model; effective_models_read splits hive-agent PRs from contributor PRs. Read-only."
 
 const contributorModelStatsReadDescription = "Read the contributor run stats by model through GET /api/contribute/run-stats/models: per model, runs, verified_pr_share (runs that ended in a verified PR) and failure_rate, over window_days. models is the model-only rollup (model_rollup: \"model_only\"); configurations splits the same runs by run configuration, each run in one row, with config_id, a readable configuration line, mode, legacy, run_config and role_usage (per role: used, not_observed, off, unknown). Records without configuration metadata are legacy/unknown, never solo. days is 0-365 (default 7); 0 reads every recorded run. Rows are sorted by model name. limit caps the models rows and offset skips rows; a capped answer says so in _admin_mcp and gives next_offset. Read-only."
 
@@ -72,6 +81,13 @@ func ModelEffectivenessReadPath(tool string, args map[string]any) (string, error
 		window, err := prModelsWindowArg(args)
 		if err != nil {
 			return "", err
+		}
+		view, err := prModelsViewArg(args)
+		if err != nil {
+			return "", err
+		}
+		if view == prModelsViewSummary {
+			return prModelsPath + "?window=" + window + "&view=" + prModelsViewSummary, nil
 		}
 		return prModelsPath + "?window=" + window, nil
 	case ToolContributorModelStatsRead:
@@ -113,6 +129,30 @@ func prModelsWindowArg(args map[string]any) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("window must be one of %s, got %q", strings.Join(prModelsWindows, ", "), s)
+}
+
+// prModelsViewArg is pr_models_read's view: detailed (default, the full
+// card payload) or summary, the verdict summary the card shows by default
+// (#22628).
+func prModelsViewArg(args map[string]any) (string, error) {
+	raw, ok := args["view"]
+	if !ok || raw == nil {
+		return prModelsViewDetailed, nil
+	}
+	s, ok := raw.(string)
+	if !ok {
+		return "", fmt.Errorf("view must be one of %s, got %v", strings.Join(prModelsViews, ", "), raw)
+	}
+	view := strings.ToLower(strings.TrimSpace(s))
+	if view == "" {
+		return prModelsViewDetailed, nil
+	}
+	for _, v := range prModelsViews {
+		if view == v {
+			return view, nil
+		}
+	}
+	return "", fmt.Errorf("view must be one of %s, got %q", strings.Join(prModelsViews, ", "), s)
 }
 
 func effectiveModelsFilterArg(args map[string]any) (string, error) {
@@ -198,6 +238,9 @@ func ModelEffectivenessResult(tool string, data any, args map[string]any) (any, 
 		return nil, err
 	}
 	field := modelRowsField(tool)
+	if view, _ := body["view"].(string); view == prModelsViewSummary {
+		field = "rows"
+	}
 	rows, _ := body[field].([]any)
 	limit := LimitFromArgs(args)
 	total := len(rows)
@@ -241,6 +284,7 @@ func ModelEffectivenessResult(tool string, data any, args map[string]any) (any, 
 func prModelsReadSchema() map[string]any {
 	return map[string]any{
 		"window": map[string]any{"type": "string", "enum": prModelsWindows, "description": "PRs opened in the last 7 days (7d, the default), the last 30 days (30d), or ever (all)."},
+		"view":   map[string]any{"type": "string", "enum": prModelsViews, "description": "detailed (default): the full card payload. summary: the verdict summary the card shows by default, one row per model and setup with verdict (good, mixed, poor, not_enough_data), a one-line reason and at most five numbers; the same verdicts as the dashboard and Operations → Most effective models. limit and offset then page rows."},
 		"limit":  modelRowsLimitSchema("buckets"),
 		"offset": modelRowsOffsetSchema("buckets"),
 	}

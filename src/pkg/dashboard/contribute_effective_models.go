@@ -381,6 +381,13 @@ type effectiveRunStats struct {
 }
 
 func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.Request) {
+	// Operations → Most effective models reads the same verdict summary as
+	// Governor → PRs by model (#22628): one builder, keyed on the window only.
+	if prModelsSummaryRequested(r.URL.Query()) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(s.prModelsVerdictSummary(r.URL.Query().Get("window")))
+		return
+	}
 	window := normalizeGovernorPRModelsWindow(r.URL.Query().Get("window"))
 	filter := normalizeEffectiveModelsFilter(r.URL.Query().Get("filter"))
 	attribution := normalizeEffectiveModelsFailureAttribution(r.URL.Query().Get("failures"))
