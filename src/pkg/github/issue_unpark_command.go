@@ -455,6 +455,16 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 			policy, labelApproval = c.resolveLabelApproval(opts, repo)
 		}
 		issues, err := c.listOpenIssuesForTaskListSweep(ctx, owner, repoName)
+		if err != nil && githubStatusError(err, http.StatusNotFound) {
+			// A 404 on the repository's issue list means it was deleted,
+			// renamed or is no longer readable by this hive: a configuration
+			// matter, not a sweep defect, and it repeats every pass. Skip it
+			// without failing the pass (hivecommons/hive#22706).
+			if c.logger != nil {
+				c.logger.Debug("unpark sweep: repository not found, skipping", "repo", repo, "error", err)
+			}
+			continue
+		}
 		if err != nil {
 			// One repository whose list fails must not hold up label
 			// approvals and replies in the repositories after it. A pacing
