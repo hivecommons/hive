@@ -399,6 +399,26 @@ func TestCreatePR_DuplicateGuard(t *testing.T) {
 			wantNumber: 99,
 		},
 		{
+			// hivecommons/hive#22664: sharing only a code-example number is
+			// not sharing a closing issue.
+			name:       "open PR whose only shared number is a code example does not block",
+			g:          &guardServer{open: []guardPR{{Number: 7, Ref: "a", Body: "Syntax: `Fixes #42`. Closes #1", User: "human"}}},
+			body:       "Closes #42",
+			wantNumber: 99,
+		},
+		{
+			name:       "head whose only shared number is a code example is not a duplicate",
+			g:          &guardServer{open: []guardPR{{Number: 7, Ref: "a", Body: "Fixes #42", User: "human"}}},
+			body:       "Demonstrates `Fixes #42`.\n\nCloses #43",
+			wantNumber: 99,
+		},
+		{
+			name:       "merged PR whose only shared number is a fenced example is not a merged fix",
+			g:          &guardServer{closed: []guardPR{{Number: 5, Ref: "c", Body: "```\nresolves #42\n```\nresolves #1", Merged: true}}},
+			body:       "Closes #42",
+			wantNumber: 99,
+		},
+		{
 			name:       "merged fix for a reopened issue does not block the follow-up",
 			g:          &guardServer{closed: []guardPR{{Number: 5, Ref: "c", Body: "resolves #42", Merged: true}}, openIssues: []int{42}},
 			body:       "Closes #42",
@@ -716,6 +736,36 @@ func TestClosingIssueRefs(t *testing.T) {
 	}
 	if got[4] || got[5] {
 		t.Errorf("foreign-repo or non-closing refs leaked: %v", got)
+	}
+}
+
+// TestClosingIssueRefsIgnoresCodeExamples covers hivecommons/hive#22664: a
+// closing keyword inside an inline code span or a fenced block demonstrates
+// the syntax and closes nothing, while a real trailer beside it still counts.
+func TestClosingIssueRefsIgnoresCodeExamples(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want []int
+	}{
+		{"inline example only", "`Fixes #12`, `o/r#12` and `Fixes the bug in #12` are unchanged.", nil},
+		{"fenced example only", "Usage:\n\n```markdown\nCloses #12\nfixes https://github.com/o/r/issues/13\n```\n", nil},
+		{"inline example beside a real trailer", "`Fixes #12`, `o/r#12` and `Fixes the bug in #12` are unchanged.\n\nCloses #22654", []int{22654}},
+		{"fenced example beside a real trailer", "```\nFixes #12\n```\nFixes o/r#22654", []int{22654}},
+		{"real URL trailer still counts", "Example: `closes #12`.\nResolves https://github.com/o/r/issues/22654", []int{22654}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := closingIssueRefs(tt.body, "o", "r")
+			if len(got) != len(tt.want) {
+				t.Fatalf("closingIssueRefs = %v, want %v", got, tt.want)
+			}
+			for _, n := range tt.want {
+				if !got[n] {
+					t.Fatalf("closingIssueRefs = %v, want %v", got, tt.want)
+				}
+			}
+		})
 	}
 }
 

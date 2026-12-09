@@ -51,10 +51,14 @@ const guardHeadSentinelNumber = math.MaxInt32
 var closingRefRe = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)#|#)(\d+)`)
 
 // closingIssueRefs returns the issue numbers body closes in owner/repo via a
-// GitHub closing keyword. References into other repositories are ignored.
+// GitHub closing keyword. References into other repositories are ignored, and
+// so is anything inside a fenced block or an inline code span: a PR body that
+// demonstrates "`Fixes #12`" closes nothing, and treating it as a closing
+// target made CreatePR look up (and could link) #12 (hivecommons/hive#22664).
+// Issue URLs stay supported, unlike stripClosingFalsePositiveText.
 func closingIssueRefs(body, owner, repo string) map[int]bool {
 	out := map[int]bool{}
-	for _, m := range closingRefRe.FindAllStringSubmatch(body, -1) {
+	for _, m := range closingRefRe.FindAllStringSubmatch(stripMarkdownCode(body), -1) {
 		target := m[1]
 		if target == "" {
 			target = m[2]
