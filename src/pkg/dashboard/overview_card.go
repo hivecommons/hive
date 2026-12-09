@@ -651,6 +651,8 @@ func cardIssueWaitingBand(row cardIssueRow, o *Ownership, in cardInputs) Overvie
 		return cardBand(cardBandReporterConfirm, code, "The fix landed; the person who filed it has not confirmed yet.")
 	case cardWaitMaintainerReply:
 		return cardBand(cardBandWaitingOnItem, code, nonEmpty(o.Reason, "A maintainer replied last; it waits on a reply."))
+	case cardWaitTriageAccepted:
+		return cardBand(cardBandWaitingOnItem, code, "A maintainer accepted triage; the hive re-evaluates it on its next pass.")
 	}
 	// The stored decision says someone else has the next move, but the row
 	// changed since it was made (a webhook patch between publishes): display

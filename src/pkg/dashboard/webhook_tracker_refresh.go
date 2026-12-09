@@ -442,6 +442,9 @@ func (s *Server) applyWebhookItemSnapshots(snaps []github.WebhookItemSnapshot) i
 			// A patched or inserted PR reads its held-back stage again
 			// (pr_suppressed_stage.go, hivecommons/hive#22488).
 			restampSuppressedStages(repo, s.stageStoreOrShared())
+			// An accepted triage label reads as re-evaluating now, not at
+			// the next enumeration (hivecommons/hive#22591).
+			restageAcceptedTriageOwnership(repo, s.triageAcceptLabelsLive())
 		}
 		changed += repoChanged
 	}
@@ -612,6 +615,9 @@ func (s *Server) replayWebhookPatchesLocked(status *StatusPayload, now time.Time
 			// A patched or inserted PR reads its held-back stage again
 			// (pr_suppressed_stage.go, hivecommons/hive#22488).
 			restampSuppressedStages(repo, s.stageStoreOrShared())
+			// An accepted triage label reads as re-evaluating now, not at
+			// the next enumeration (hivecommons/hive#22591).
+			restageAcceptedTriageOwnership(repo, s.triageAcceptLabelsLive())
 		}
 		changed += repoChanged
 	}

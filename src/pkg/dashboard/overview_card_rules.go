@@ -249,13 +249,15 @@ const (
 	cardWaitAdjudicator     = "adjudicator"
 	cardWaitAnswered        = "answered"
 	cardWaitMaintainerReply = "maintainer_reply"
+	cardWaitTriageAccepted  = "triage_accepted"
 )
 
 // cardIssueWaitingCause copies the order of the waiting returns in
 // decideIssueOwnership (ownership.go) and blockedIssueOwnership
 // (ownership_gates.go): a person's hold or the dashboard pause, an open PR
 // that covers the issue, a decision park a hive PR closes, a decision park
-// another decision blocks, an untrusted reporter's issue a maintainer
+// another decision blocks, an untrusted reporter's issue whose triage a
+// maintainer just accepted, an untrusted reporter's issue a maintainer
 // replied on last, the reporter's confirmation, an issue-filter row a PR
 // closes, and a blocked issue with an open blocked-by link. "" means none
 // of them matches.
@@ -275,6 +277,9 @@ func cardIssueWaitingCause(row cardIssueRow, parking string, in cardInputs) stri
 			return cardWaitDecisionBlocker
 		}
 		return ""
+	}
+	if row.bucket() == repoWorkBucketReporterTriage && reporterTriageAccepted(row.labels(), reporterTriageAcceptLabels(in.cfg)) {
+		return cardWaitTriageAccepted
 	}
 	if row.bucket() == repoWorkBucketReporterTriage && maintainerReplyWaitReason(labels, row.work.Author, row.work.LatestPersonComment, cardStaleDays(in.cfg), in.now) != "" {
 		return cardWaitMaintainerReply
