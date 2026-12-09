@@ -145,11 +145,12 @@ type PullRequest struct {
 	RequiredChecks           []RequiredCheckRun
 	RequiredChecksObservedAt time.Time
 	// AuthorCanDecide is true when the PR author holds at least the merger
-	// role on this hive, so a HUMAN DECISION NEEDED line can be addressed to
+	// role on this hive and can write to the PR's repository, so a HUMAN DECISION NEEDED line can be addressed to
 	// them. Deciders are the logins that hold that role (mergers and owners,
 	// author excluded), named on the line instead when the author cannot
 	// decide (hivecommons/hive#22567). Both are set by the caller from
-	// dashboard.authorized_users; unset means the author is not addressed as
+	// dashboard.authorized_users, kept only for logins GitHub reports write,
+	// maintain or admin on the repository (hivecommons/hive#22716); unset means the author is not addressed as
 	// the decider.
 	AuthorCanDecide bool
 	Deciders        []string

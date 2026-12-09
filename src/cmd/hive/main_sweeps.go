@@ -3195,6 +3195,9 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	})
 
 	scopeReader := reviewScopeLinearReader(cfg, logger)
+	// Repo write permission for the HUMAN DECISION NEEDED addressees
+	// (hivecommons/hive#22716); nil leaves every decider unconfirmed.
+	deciderPerms, _ := ghr.(reviewRepoWriterReader)
 	preparationHeads := reviewPreparationHeads(ctx, cfg, candidates, reviewPreparationObserver(cfg, ghr, logger), artifact, logger)
 	prs := make([]review.PullRequest, 0, len(candidates))
 	for _, pr := range candidates {
@@ -3260,8 +3263,9 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		}
 		// Who can make a HUMAN DECISION NEEDED call on this PR, so the
 		// reviewer does not address it to an author who cannot
-		// (hivecommons/hive#22567).
-		item.AuthorCanDecide, item.Deciders = reviewDecidersFor(cfg, pr.Author)
+		// (hivecommons/hive#22567), nor to a dashboard owner who cannot
+		// write to this repository (hivecommons/hive#22716).
+		item.AuthorCanDecide, item.Deciders = reviewDecidersFor(ctx, cfg, deciderPerms, fullRepo, pr.Author)
 		// The linked Linear issue's text for the scope contract, read here
 		// so reviewers never need a Linear token (hivecommons/hive#14906);
 		// only for a PR about to be reviewed at this head.
