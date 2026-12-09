@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
+	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 func TestReleaseChannelSwitchRelaysIntentAndReportsPending(t *testing.T) {
@@ -276,5 +277,50 @@ func TestVersionReleaseStatusRootlessPodmanWithoutSelfImage(t *testing.T) {
 	}
 	if ch.SelectorReason != "podman-self-hosted" || !strings.Contains(ch.SelectorDetail, "HIVE_SELF_IMAGE") {
 		t.Fatalf("selector = %q / %q, want podman guidance naming HIVE_SELF_IMAGE", ch.SelectorReason, ch.SelectorDetail)
+	}
+}
+
+// TestReleaseChannelResolvesFromHubPolicyForBranchTag reproduces the reported
+// panel: a hub-managed hive on the moving v6-latest tag must show the hub's
+// desired channel (edge), keep the selector enabled, and never render
+// "unknown" / "Selection unavailable".
+func TestReleaseChannelResolvesFromHubPolicyForBranchTag(t *testing.T) {
+	oldImage := selfDeploymentImageForDashboard
+	oldVersionSource := versionImageSource
+	selfDeploymentImageForDashboard = func() string { return "ghcr.io/hivecommons/hive:v6-latest" }
+	versionImageSource = selfDeploymentImageForDashboard
+	setPendingReleaseChannel("")
+	t.Cleanup(func() {
+		selfDeploymentImageForDashboard = oldImage
+		versionImageSource = oldVersionSource
+		setPendingReleaseChannel("")
+	})
+
+	srv := NewServerWithAuth(0, "token", slog.Default())
+	srv.RegisterAPI(&Dependencies{Config: &config.Config{Hub: config.HubConfig{URL: "https://hub.example"}, HiveID: "hosted-test"}, Logger: slog.Default()})
+	srv.hubUpgradePolicy = &spoke.HeartbeatUpgradePolicy{HubManaged: true, Channel: "edge", Branch: "v6", TargetResolved: true}
+
+	rec := doGet(srv, "/api/version")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/version status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		ReleaseStatus SpokeReleaseStatus `json:"releaseStatus"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	ch := out.ReleaseStatus.Channel
+	if !ch.Resolved || ch.Channel != "edge" || ch.DesiredChannel != "edge" {
+		t.Fatalf("hub-managed v6-latest did not resolve to the hub's desired channel: %+v", ch)
+	}
+	if ch.ImageTag != "v6-latest" {
+		t.Errorf("observed image tag = %q, want v6-latest", ch.ImageTag)
+	}
+	if !ch.SelectorEnabled {
+		t.Errorf("selector disabled despite a known hub channel: %+v", ch)
+	}
+	if strings.Contains(ch.SelectorDetail, "unsupported") || strings.Contains(ch.SelectorDetail, "branch-tracking") {
+		t.Errorf("selector detail still claims the channel is unsupported: %q", ch.SelectorDetail)
 	}
 }

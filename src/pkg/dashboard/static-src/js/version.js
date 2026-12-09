@@ -1304,6 +1304,12 @@
       if (ch.resolved && ch.channel) {
         chTone = 'info'; chIcon = '📡';
         chLabel = 'Channel <strong>' + escapeHtml(ch.channel) + '</strong>';
+        if (ch.desiredChannel) {
+          // The image tag names no channel; the hub's policy does. Say so, and
+          // keep the observed tag visible instead of hiding it.
+          chLabel += ' <span class="text-muted">(desired' +
+            (ch.imageTag ? '; running image tag <code>' + escapeHtml(ch.imageTag) + '</code>' : '') + ')</span>';
+        }
         if (ch.pendingChannel && ch.pendingChannel !== ch.channel) {
           chLabel += ' <span class="release-status-row--warn">(switch to <code>' + escapeHtml(ch.pendingChannel) + '</code> requested)</span>';
         }
@@ -1329,7 +1335,10 @@
           (ch.pendingChannel && ch.pendingChannel !== ch.channel ? '<span class="release-status-row--warn">switch to <code>' + escapeHtml(ch.pendingChannel) + '</code> pending</span>' : '') +
           '<span class="release-status-hint" id="release-channel-switch-msg" title="' + escapeHtml(channelHelp) + '">?</span>' +
           '</div>';
-      } else if (ch.selectorDetail) {
+      } else if (ch.selectorDetail && !ch.desiredChannel) {
+        // Never call selection "unavailable" when the hub reports a target
+        // channel: the desired channel is known and actionable even if this
+        // particular surface cannot render the switch control.
         channelHtml += '<div class="release-status-row text-muted">Selection unavailable <span class="release-status-hint" title="' + escapeHtml(ch.selectorDetail) + '">?</span></div>';
       }
 
