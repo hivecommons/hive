@@ -18,6 +18,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/crux/sessiontaint"
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/decisionpolicy"
 	"github.com/hivecommons/hive/pkg/effects"
@@ -2248,7 +2249,7 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		fileSetTwin = scan.fileSet
 		componentTwin, componentPath, componentCount = scan.component, scan.componentPath, scan.componentCount
 		openComponent, openComponentOldest = scan.componentCounts, scan.componentOldest
-		if req.SkipSharedPathFold {
+		if req.SkipSharedPathFold || findingBreaksBuild(title, body) {
 			fileSetTwin, componentTwin, openComponent = nil, nil, nil
 		}
 	}
@@ -2813,11 +2814,29 @@ func (c *Client) foldTargetEligible(is *gh.Issue, originLabel string) bool {
 				return false
 			}
 		}
+		// A covered or claimed issue already has a PR or an agent on its own
+		// scope, and the claim gate refuses new work on it (#22570).
+		if strings.EqualFold(name, CoveredByPRLabel) || strings.HasPrefix(strings.ToLower(name), claims.ClaimedByPrefix) {
+			return false
+		}
 		if wantLane != "" && strings.HasPrefix(strings.ToLower(name), agentLaneLabelPrefix) && !strings.EqualFold(name, wantLane) {
 			return false
 		}
 	}
 	return true
+}
+
+// findingBreaksBuild reports whether a finding says the build or an update
+// path is broken. Such a finding is never folded (#22570): it must stay
+// claimable on its own, not wait behind an unrelated tracker.
+func findingBreaksBuild(title, body string) bool {
+	t := strings.ToLower(title + "\n" + body)
+	for _, k := range []string{"fix(build)", "fails to build", "failing build", "build fails", "build is broken", "breaks the build", "update fails", "update path"} {
+		if strings.Contains(t, k) {
+			return true
+		}
+	}
+	return false
 }
 
 // pickFoldComponent picks the shared path to fold into: among paths cited by

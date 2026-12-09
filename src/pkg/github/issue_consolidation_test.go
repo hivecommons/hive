@@ -737,6 +737,45 @@ func TestIssueRequestWatcher_DoesNotFoldIntoParkedOrOtherLaneIssue(t *testing.T)
 	}
 }
 
+// The #22570 failure: a build-blocking finding was folded into an unrelated
+// issue already covered by a PR, so the claim gate then refused work on it.
+// A covered or claimed sibling takes no fold, and a finding that says the
+// build is broken is never folded.
+func TestIssueRequestWatcher_DoesNotFoldIntoCoveredOrClaimedIssue(t *testing.T) {
+	closedSiblings := []closedTwin{
+		{number: 290, author: testBot, title: "[scanner] a", body: "scripts/configure-services.sh a", stateReason: "completed", closedAgo: 24 * time.Hour},
+		{number: 291, author: testBot, title: "[scanner] b", body: "scripts/configure-services.sh b", stateReason: "completed", closedAgo: 24 * time.Hour},
+	}
+	cases := []struct {
+		name   string
+		labels []string
+		title  string
+		body   string
+	}{
+		{name: "covered by PR", labels: []string{"agent/scanner", CoveredByPRLabel}, title: "[scanner] fastfetch guard exits", body: "scripts/configure-services.sh guard exits"},
+		{name: "claimed", labels: []string{"agent/scanner", "hive/claimed-by-scanner-2"}, title: "[scanner] fastfetch guard exits", body: "scripts/configure-services.sh guard exits"},
+		{name: "build-breaking finding", labels: []string{"agent/scanner"}, title: "[scanner] fix(build): let image builds remove stats", body: "scripts/configure-services.sh fails to build"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &consolidationMock{closed: closedSiblings}
+			srv := consolidationMockServer(t, []openTwin{{
+				number: 1912, author: testBot, labels: tc.labels,
+				title: "[scanner] chore: remove dead wallpaper units",
+				body:  "scripts/configure-services.sh wallpaper units",
+			}}, m)
+			defer srv.Close()
+			c := issueTestClient(t, srv.URL)
+			c.appBotLogin = testBot
+
+			_, res := fileRequest(t, c, withIssueDir(t), IssueRequest{Repo: "o/r", Agent: "scanner", Title: tc.title, Body: tc.body})
+			if m.created != 1 || len(m.commentedOn) != 0 || res.Consolidated {
+				t.Fatalf("created=%d comments=%v result=%+v, want a fresh issue, not a fold into #1912", m.created, m.commentedOn, res)
+			}
+		})
+	}
+}
+
 // The same stream folds as before when the open sibling is in the requester's
 // own lane and not parked: the #14360 vetoes only remove ineligible targets.
 func TestIssueRequestWatcher_FoldsIntoSameLaneUnparkedSibling(t *testing.T) {
