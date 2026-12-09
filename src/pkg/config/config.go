@@ -269,6 +269,12 @@ type Config struct {
 	// `<!-- hive-shared-ci-<n> -->` once incident #n closes
 	// (hivecommons/hive#12253). Default on.
 	SharedCIRerun SharedCIRerunConfig `yaml:"shared_ci_rerun,omitempty" json:"shared_ci_rerun,omitempty"`
+	// Consolidator configures the consolidator's inbound half: recognizing
+	// stack PRs a repository maintainer assembled to carry several open
+	// constituent PRs through the merge queue together
+	// (hivecommons/hive#22620). The outbound half (dispatch-time work
+	// bundling, scheduler/workbundle.go) needs no settings. Default on.
+	Consolidator ConsolidatorConfig `yaml:"consolidator,omitempty" json:"consolidator,omitempty"`
 	// SharedCIIssues files one `[shared-ci]` tracking issue when a check
 	// fails on several open PRs in a repository (or trips the red-main
 	// breaker) and no incident is open for it yet. Default on.

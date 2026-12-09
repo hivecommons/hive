@@ -134,6 +134,12 @@ func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
 		b.WriteString("\nWork on the EXISTING PR branch: check it out, fix the cause, and push a new head to the same branch with the same DCO sign-off. ")
 		b.WriteString("Do not open a new PR. When the new head is green the PR returns to the normal review → merge path automatically.\n")
 	}
+	// hivecommons/hive#22622: a cancelled or cut-off run is infrastructure,
+	// not a broken change. The empty "retrigger CI" commit this task used
+	// to invite discards the run's cache and starts every workflow from
+	// scratch; the hub re-runs the failed jobs itself through the Actions
+	// API whenever the whole failing set is runner noise.
+	b.WriteString("If every failing check was cancelled or cut off by a runner shutdown (infrastructure, not this change), do NOT push an empty or \"retrigger CI\" commit: a push re-arms review fences, discards the run's cache and starts every workflow from scratch, and the hive re-runs the failed jobs itself. Verify the failure is real before changing code.\n")
 	switch mode {
 	case fixqueue.ModeSpawn:
 		b.WriteString("\nThis task runs in a parallel fix session; your primary session keeps its current task.\n")
