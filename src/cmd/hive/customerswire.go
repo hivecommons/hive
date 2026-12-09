@@ -52,9 +52,10 @@ type customersDashboard struct {
 // wireCustomers opens the people store and the edge index when
 // customers.enabled is on. It returns nil when the feature is off or the
 // store cannot be opened; the routes then answer 503 and the section hides.
-func wireCustomers(cfg *config.Config, resolvers customers.Resolvers, logger *slog.Logger) (*customersDashboard, func()) {
+// The error says why the store did not open (nil when the feature is off).
+func wireCustomers(cfg *config.Config, resolvers customers.Resolvers, logger *slog.Logger) (*customersDashboard, func(), error) {
 	if !cfg.CustomersEnabled() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// colony is the only store (#20150): a retired json or shadow setting
 	// is logged and the hive runs on colony, importing the JSON once.
@@ -63,7 +64,7 @@ func wireCustomers(cfg *config.Config, resolvers customers.Resolvers, logger *sl
 			"value", retired)
 	}
 	mode := customers.ParseStoreMode(cfg.CustomersStoreMode())
-	return wireCustomersAtMode(customersDataDir, customersGraphDir, mode, resolvers, logger)
+	return openCustomersAtMode(customersDataDir, customersGraphDir, mode, resolvers, logger)
 }
 
 func wireCustomersAt(dataDir, graphDir string, resolvers customers.Resolvers, logger *slog.Logger) (*customersDashboard, func()) {
@@ -75,6 +76,14 @@ func wireCustomersAt(dataDir, graphDir string, resolvers customers.Resolvers, lo
 // offline tools. A colony store that cannot be opened leaves the section
 // off and every file untouched.
 func wireCustomersAtMode(dataDir, graphDir string, mode customers.StoreMode, resolvers customers.Resolvers, logger *slog.Logger) (*customersDashboard, func()) {
+	svc, stop, _ := openCustomersAtMode(dataDir, graphDir, mode, resolvers, logger)
+	return svc, stop
+}
+
+// openCustomersAtMode is wireCustomersAtMode that also returns why the
+// section is off, so boot can tell a colony.db another process still holds
+// (store.ErrLocked, #22690) from a store that will not open at all.
+func openCustomersAtMode(dataDir, graphDir string, mode customers.StoreMode, resolvers customers.Resolvers, logger *slog.Logger) (*customersDashboard, func(), error) {
 	if mode != customers.StoreColonyOnly && customersOnlyInColony(dataDir) {
 		// The data lives only in colony.db and nothing writes it back any
 		// more: starting here would begin an empty people.json. The way out
@@ -82,14 +91,14 @@ func wireCustomersAtMode(dataDir, graphDir string, mode customers.StoreMode, res
 		if logger != nil {
 			logger.Error("[customers] people.json is in colony.db only; the Customers section is off outside the colony store")
 		}
-		return nil, nil
+		return nil, nil, nil
 	}
 	store, err := customers.Open(dataDir, nil)
 	if err != nil {
 		if logger != nil {
 			logger.Error("[customers] people store unavailable; the Customers section is off", "error", err)
 		}
-		return nil, nil
+		return nil, nil, err
 	}
 	colony, err := customers.AttachColony(store, mode, logger)
 	if err != nil && mode == customers.StoreColonyOnly {
@@ -100,7 +109,7 @@ func wireCustomersAtMode(dataDir, graphDir string, mode customers.StoreMode, res
 			logger.Error("[customers] colony-only store unavailable; the Customers section is off until it opens",
 				"error", err)
 		}
-		return nil, nil
+		return nil, nil, err
 	}
 	if err != nil {
 		colony = nil
@@ -138,7 +147,7 @@ func wireCustomersAtMode(dataDir, graphDir string, mode customers.StoreMode, res
 			logger.Error("[customers] graph endpoint unavailable", "error", err)
 		}
 	}
-	return &customersDashboard{svc: svc, graph: graph, logger: logger}, stop
+	return &customersDashboard{svc: svc, graph: graph, logger: logger}, stop, nil
 }
 
 // logCustomersColonyParity logs the colony parity check: counts only, never

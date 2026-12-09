@@ -4074,38 +4074,7 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 		}
 	}
 	// Customers: the people store behind the Customers section (#18742).
-	if svc, stop := wireCustomers(b.cfg, b.customersResolvers(), b.logger); svc != nil {
-		b.cleanup.push(stop)
-		b.customers = svc
-		// Step E (#18884): the budgeted GitHub search on accept. Off unless
-		// customers.mention_search.enabled; never reached by the sweep.
-		svc.mentions = newCustomersMentionSearch(svc.svc, b.customersMentionConfig, b.currentGitHubClient)
-		// Phase 3 of customers-hub-consent (#19163): pull hub-consented
-		// fields for a person just accepted. Off unless
-		// customers.hub_import.enabled and a hub registration.
-		svc.hubImport = func(ctx context.Context, person string) {
-			b.runCustomersHubImport(ctx, b.customersMentionConfig(), person)
-		}
-		// #19302: fill profile fields from each customer's public forge
-		// profile (backfill, periodic refresh, on accept and on demand).
-		// Off unless customers.profile_fill.enabled.
-		svc.profileFill = newCustomersProfileFill(svc.svc.Store(), customersProfileFillDeps{
-			cfg:         b.customersMentionConfig,
-			client:      b.currentGitHubClient,
-			linearToken: b.dashSrv.LinearAgentAccessToken,
-			orgs:        newCustomersOrgNames(),
-			logger:      b.logger,
-		})
-		b.cleanup.push(svc.startCustomersProfileFill(b.ctx))
-		// Customers enrichment: public affiliation from cncf/gitdm (on by
-		// default with Customers) and devstats activity (on by default only
-		// on a CNCF-project hive); explicit switches win.
-		wireCustomersEnrichment(svc.svc, customersDataDir, b.customersMentionConfig, b.logger)
-		b.dashSrv.SetCustomersService(svc)
-		if b.sched != nil {
-			installCustomersAgentContext(svc, b.sched.SetCustomerContextLookup)
-		}
-	}
+	b.bootCustomers()
 	// #8380: chain GitHub comments/labels behind the relay yank on takeover.
 	ghClientFn := func() *github.Client { return b.ghClient }
 	b.dashSrv.InstallClaimHooks(gfiClaimHooks(b.ctx, b.cfg, b.gfiState(), ghClientFn, b.dashSrv, b.logger,

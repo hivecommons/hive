@@ -396,8 +396,10 @@ type boot struct {
 	// opened. The customers sweep reads proven emails from it (#18742).
 	mailAllow *mailallow.Store
 	// customers is the people store behind the Customers section
-	// (hivecommons/hive#18742); nil when customers are off.
-	customers *customersDashboard
+	// (hivecommons/hive#18742); nil when customers are off. Atomic because
+	// a colony.db another process held at boot is attached later, from a
+	// background retry (#22690), while the sweeps read it.
+	customers atomic.Pointer[customersDashboard]
 	// customersEnricher holds the colony providers across enrichment
 	// passes (customers.enrichment); built on first use.
 	customersEnricher *customersEnricher
