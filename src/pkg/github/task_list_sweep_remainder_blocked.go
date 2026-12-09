@@ -123,9 +123,9 @@ func (c *Client) latestPartialVerificationNote(comments []*gh.IssueComment) stri
 	return body
 }
 
-// commentsNameBlocker reports whether any comment already carries a
+// commentsCarryBlockedOnMarker reports whether any comment already carries a
 // blocked-on marker of any form.
-func commentsNameBlocker(comments []*gh.IssueComment) bool {
+func commentsCarryBlockedOnMarker(comments []*gh.IssueComment) bool {
 	for _, cm := range comments {
 		if cm != nil && strings.Contains(cm.GetBody(), "hive:blocked-on") {
 			return true
@@ -170,7 +170,7 @@ func renderPartialRemainderBlockedComment(blockers []openRemainderBlocker) strin
 // remainder waits on open issues or pull requests (see the file comment).
 // refs are the merged PRs that addressed it; comments are the issue's.
 func (c *Client) tryBlockPartialRemainder(ctx context.Context, owner, repo string, number int, labels []string, refs []mergedPRRef, comments []*gh.IssueComment) error {
-	if !labelPresent(labels, PartiallyAddressedLabel) || commentsNameBlocker(comments) {
+	if !labelPresent(labels, PartiallyAddressedLabel) || commentsCarryBlockedOnMarker(comments) {
 		return nil
 	}
 	fullRepo := owner + "/" + repo
