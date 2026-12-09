@@ -351,3 +351,52 @@ func TestOpenVikingCappedSyncsDrainBulkImport(t *testing.T) {
 		t.Errorf("final cursor = %q, want newest file time", cur)
 	}
 }
+
+// Files with no modification time must not stall capped syncs: a first sync
+// made of more such files than max_pages has to resume past the ones it read.
+func TestOpenVikingCappedSyncsDrainFilesWithoutModTime(t *testing.T) {
+	t.Setenv(openVikingKeyEnv, "k")
+	fake := &fakeOpenViking{files: map[string]string{}, mtime: map[string]string{}}
+	for i := 0; i < 5; i++ {
+		fake.files[fmt.Sprintf("viking://resources/a/%d.md", i)] = "x"
+	}
+	fake.files["viking://resources/a/timed.md"] = "y"
+	fake.mtime["viking://resources/a/timed.md"] = "2026-12-01T10:00:00Z"
+	srv := httptest.NewServer(fake.handler(t))
+	defer srv.Close()
+	cfg := openVikingCfg(map[string]string{"base_url": srv.URL, "roots": "viking://resources/a/", "allow_private": "true", "max_pages": "2"})
+	c, err := DefaultRegistry().New(cfg, Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	collect := func(p Page) error { got[p.ID] = true; return nil }
+	var cur Cursor
+	for i := 0; i == 0 || c.(Truncator).Truncated(); i++ {
+		if i == 6 {
+			t.Fatalf("capped syncs never caught up; cursor %q, emitted %d of %d", cur, len(got), len(fake.files))
+		}
+		if cur, err = c.Sync(context.Background(), cur, collect); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for u := range fake.files {
+		if !got[u] {
+			t.Errorf("%s never emitted", u)
+		}
+	}
+	if cur != "2026-12-01T10:00:00Z" {
+		t.Errorf("final cursor = %q, want newest file time", cur)
+	}
+}
+
+func TestOpenVikingCursorWithoutModTimeRoundTrips(t *testing.T) {
+	p := openVikingPos{uri: "viking://resources/a/1.md"}
+	cur := p.cursor(false, "")
+	if got := parseOpenVikingCursor(cur); got != p {
+		t.Errorf("parse(%q) = %+v, want %+v", cur, got, p)
+	}
+	if got := (openVikingPos{}).cursor(true, "keep"); got != "keep" {
+		t.Errorf("unset position cursor = %q, want unchanged", got)
+	}
+}

@@ -361,7 +361,7 @@ func (c *openVikingConnector) Sync(ctx context.Context, cur Cursor, emit func(Pa
 			if !since.IsZero() && !f.modTime.IsZero() && f.modTime.Before(since) {
 				continue
 			}
-			if full || curPos.at.IsZero() || curPos.before(openVikingPos{at: f.modTime, uri: f.uri}) {
+			if full || !curPos.set() || curPos.before(openVikingPos{at: f.modTime, uri: f.uri}) {
 				fresh = append(fresh, f)
 			} else {
 				overlap = append(overlap, f)
@@ -399,7 +399,10 @@ func (c *openVikingConnector) Sync(ctx context.Context, cur Cursor, emit func(Pa
 			}
 			emitted++
 		}
-		if i < len(fresh) && !f.modTime.IsZero() && last.before(openVikingPos{at: f.modTime, uri: f.uri}) {
+		// Files with no modification time sort first and advance the cursor
+		// by URI alone, so a capped first or full sync made of them resumes
+		// past the ones it read instead of re-reading the same pages.
+		if i < len(fresh) && (!last.set() || last.before(openVikingPos{at: f.modTime, uri: f.uri})) {
 			last = openVikingPos{at: f.modTime, uri: f.uri}
 		}
 	}
@@ -423,12 +426,21 @@ func (p openVikingPos) before(q openVikingPos) bool {
 	return p.uri != "" && p.uri < q.uri
 }
 
+// set reports whether p names a position: a time, a URI, or both. A
+// position with no time but a URI lies among the files that have no
+// modification time, which sort before every timed file.
+func (p openVikingPos) set() bool {
+	return !p.at.IsZero() || p.uri != ""
+}
+
 func (p openVikingPos) cursor(withURI bool, cur Cursor) Cursor {
-	if p.at.IsZero() {
+	if !p.set() {
 		return cur
 	}
 	s := p.at.UTC().Format(time.RFC3339Nano)
-	if withURI && p.uri != "" {
+	// A position among files with no modification time needs its URI even
+	// after a complete pass: the zero time alone would cover none of them.
+	if (withURI || p.at.IsZero()) && p.uri != "" {
 		s += " " + p.uri
 	}
 	return Cursor(s)
