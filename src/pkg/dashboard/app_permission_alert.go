@@ -19,11 +19,11 @@ import (
 
 // GitHub App permission preflight banners (hivecommons/hive#22441).
 //
-// apphealth.RequiredPermissions is the table of permissions the hive's enabled
-// features need; this file turns the gaps into the dashboard's existing
-// system-alert banners (the `systemAlerts` list in /api/status). One alert per
-// missing permission, so a banner disappears the moment that single grant
-// lands rather than waiting for all of them.
+// apphealth.RequiredPermissions is the floor of permissions the hive's enabled
+// features need; this file turns the gap between the installed App's declared
+// permissions and the source App's set into the dashboard's existing
+// system-alert banner (the `systemAlerts` list in /api/status). A single alert
+// enumerates every gap, so an operator sees the whole diff and one remedy.
 
 // appPermissionAlertPrefix keys the "App is missing permissions" banner. The
 // prefix is kept (and still matched by ClearSystemAlertsExcept) so alerts from
