@@ -1564,3 +1564,20 @@ the window. **Repos ▾** expands a per-repo table (start→PR p50/p95,
 PR→merge p50/p95, merged in 7d, 30-day open→merge sparkline) and the
 stale-issue list. The same numbers are in `GET /api/status` under `sla`
 (fleet) and `repos[].sla`; see [api-reference.md](../api-reference.md).
+
+## Stack-carried PR recognition (`consolidator.stack_prs`)
+
+The consolidator's inbound half (hivecommons/hive#22620): each repository
+enumeration recognizes which open PRs an open stack PR carries - the stack
+head containing the constituent's head SHA (compare API, cached per stack
+head, bounded per sweep), a `Carries: #N` / `Stack: #N` body line on the
+stack PR, or the stack PR's own `Depends-on:` naming its constituents - and
+exposes the predicate (`Client.StackCarriedIn`) the governor's carried-PR
+skip rules and the runner-shutdown CI re-run read. Recognition is read-only
+GitHub traffic and needs no convention when the stack literally contains
+the constituents' commits; the body lines cover stacks assembled by
+rebase or cherry-pick, where the SHAs differ.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `consolidator.stack_prs.enabled` | `true` (unset) | Set `false` to stop recognizing stack-carried PRs (debug only: the detection is read-only). Settings → Features → Work intake & issue lifecycle → **Stack-carried PR recognition**, or the admin MCP `governor.feature_settings` field `consolidatorStackPRsEnabled`. |

@@ -591,6 +591,17 @@ type Client struct {
 	// the life of the process.
 	defaultBranchMu sync.RWMutex
 	defaultBranches map[string]string
+	// stackCarriedEnabledFn is the live predicate for the consolidator's
+	// inbound recognition (workbundle_stack.go, config leaf
+	// consolidator.stack_prs.enabled). nil means enabled: the recognition
+	// is read-only and bounded.
+	stackCarriedEnabledFn func() bool
+	// stackConsolidationsMu guards stackConsolidations, which holds each
+	// repository's newest stack-carried recognition (workbundle_stack.go)
+	// for the carried-PR skip rules and the runner-shutdown re-run to
+	// query between enumerations. Zero value is ready to use.
+	stackConsolidationsMu sync.RWMutex
+	stackConsolidations   map[string]StackConsolidationIndex
 	// closingLinks memoises issue↔PR pairs already pushed to GitHub's
 	// Development sidebar for PRs GitHub did not link itself (hivecommons/hive#11888).
 	// Zero value is ready to use.
@@ -2747,6 +2758,13 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	// out of Items and Held so neither fix-pr dispatch nor CI repair acts on
 	// them (stacked_prs.go, hivecommons/hive#22615).
 	carriedBy := c.carriedIndexFromPRs(allPRs, repo)
+	// The consolidator's inbound half extends the recognized carries past
+	// the body lines (#22620): SHA containment and the Depends-on reverse
+	// direction, under the same trust rule, with the body lines' carries
+	// always winning. The combined index feeds the same sideline below and
+	// is remembered so StackCarriedIn answers for the runner-shutdown
+	// re-run (#22622) between enumerations.
+	carriedBy = c.extendStackCarriedIndex(ctx, owner, repoName, repo, allPRs, carriedBy)
 
 	for _, pr := range allPRs {
 		totalPRs++

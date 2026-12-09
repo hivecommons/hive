@@ -898,6 +898,9 @@
   "good_first_issue": {},
   "supersession_sweep": {},
   "shared_ci_rerun": {},
+  "consolidator": {
+    "stack_prs": {}
+  },
   "search": {},
   "scanner": {},
   "upstream_watch": {},

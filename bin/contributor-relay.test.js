@@ -17299,6 +17299,30 @@ test('footer setting is isolated for headless and parallel children', () => {
   } finally { console.log = log; teardown(relay); }
 });
 
+// hivecommons/hive#22622 - a fix-pr task for a runner-shutdown failure must
+// arrive carrying the hub's no-retrigger instruction, and the relay must
+// hand it to the fix session verbatim: the hub re-runs the failed jobs
+// itself through the Actions API (the relay's task token has no Actions
+// write), so nothing here may invite an empty "retrigger CI" commit.
+test('#22622 fix-pr prompt keeps the no-retrigger instruction for runner-shutdown failures', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless', env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' }, execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  try {
+    const [hubA, hubB] = relay.getHubs();
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'issue-primary', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' }), hubA);
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-shutdown', {
+      fix_prs: [{ repo: 'foo/bar', number: 99, head_sha: 'abc', failing_checks: ['ci (runner shutdown)'] }],
+      prompt: 'Your PR foo/bar#99 is off the happy path and the hive has returned it to you.\n\n- foo/bar#99 (head abc)\n  - failing check: ci (runner shutdown)\n\nIf every failing check was cancelled or cut off by a runner shutdown (infrastructure, not this change), do NOT push an empty or "retrigger CI" commit: a push re-arms review fences, discards the run\'s cache and starts every workflow from scratch, and the hive re-runs the failed jobs itself. Verify the failure is real before changing code.\n',
+    })), hubB);
+    const fix = relay.__execFileCalls.filter(c => c.bin === 'claude').at(-1);
+    assert.ok(fix, 'the fix session must spawn');
+    const prompt = fix.args.join(' ');
+    assert.ok(prompt.includes('do NOT push an empty or "retrigger CI" commit'), 'prompt must carry the no-retrigger instruction');
+    assert.ok(prompt.includes('the hive re-runs the failed jobs itself'), 'prompt must name the hive re-run as the answer');
+    assert.ok(!prompt.includes('--allow-empty'), 'nothing may invite an empty commit');
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('footer setting and interrupt state clear when the primary is revoked during preemption', () => {
   const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   const log = console.log; console.log = () => {};

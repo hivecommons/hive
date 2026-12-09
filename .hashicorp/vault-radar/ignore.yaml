@@ -1,0 +1,12 @@
+# Vault Radar repository ignore rules.
+#
+# bin/contributor-relay.test.js carries the contributor relay's secret
+# sanitizer test table: deliberate dummy fixtures, marker strings wrapping
+# the literal filler text "key-data". They are not key material and never
+# were. The paths rule exempts that fixture table; the value rule matches
+# only the dummy filler so a private-key-shaped fixture is let through by
+# its exact value.
+- paths:
+    - bin/contributor-relay.test.js
+- secret_values:
+    - key-data
