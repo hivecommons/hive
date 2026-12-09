@@ -73,7 +73,12 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 			l.emit(Event{Kind: EventNeverStartedRetry, Node: res.Node, Detail: res.FailDetail, Message: detail})
 		}
 		avoid = append(avoid, res.Node)
-		if d := l.Options.PreflightRetryDelay; d > 0 {
+		// The retry delay is a preflight knob (#18811): it paces a
+		// node_unhealthy retry. A job_never_started kick has already waited
+		// out its whole start grace in silence, and its retry excludes the
+		// hung node, so waiting the delay here would only stall the kick
+		// further (#22510).
+		if d := l.Options.PreflightRetryDelay; d > 0 && res.FailReason != sandbox.FailReasonJobNeverStarted {
 			select {
 			case <-ctx.Done():
 				res.Stdout = earlier.String()

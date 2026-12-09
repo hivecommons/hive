@@ -71,6 +71,31 @@ func TestRunStuckPodFailsFastWithJobNeverStarted(t *testing.T) {
 	}
 }
 
+// A job_never_started retry does not wait out the preflight retry delay: the
+// kick already waited its whole start grace in silence, and the retry excludes
+// the hung node, so the delay would only stall it further (#22510).
+func TestNeverStartedRetryDoesNotWaitOutTheRetryDelay(t *testing.T) {
+	api := newFakeAPI()
+	api.statuses = []string{statusPending}
+	api.podLists = []string{sickPod}
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	opts := Options{StartGrace: 2 * time.Minute, PreflightRetryDelay: time.Hour}
+	l := newLauncher(srv, opts)
+	l.Now = steppingClock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := l.Run(ctx, specFor(preflightWorkspace))
+	var fe *sandbox.FailError
+	if !errors.As(err, &fe) || fe.Reason != sandbox.FailReasonJobNeverStarted {
+		t.Fatalf("Run error = %v, want job_never_started after an immediate retry", err)
+	}
+	if api.jobCreations != 2 {
+		t.Errorf("Jobs created = %d, want the retry placed without waiting out the delay", api.jobCreations)
+	}
+}
+
 func TestRunStuckPodOnAnOldClusterAlsoTrips(t *testing.T) {
 	api := newFakeAPI()
 	api.statuses = []string{statusPending}
