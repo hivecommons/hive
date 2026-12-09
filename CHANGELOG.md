@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.124.0)
+
+### Added
+
+- Governor → PRs by model now opens on a verdict summary: each model and setup (solo, prewalk, advisor, prewalk + advisor) is grouped as Good, Mixed, Poor or Not enough data against this hive's baseline, with a one-line plain-words reason and at most five numbers (merged PRs, merge rate, first-pass rate, time to merge, cost per merged PR when known; columns with no data are hidden). The detailed table and every existing control stay one click away under **Detailed analysis**. The verdict rule is computed on the server and documented in `docs/model-rankings.md`; `GET /api/governor/pr-models?view=summary`, `GET /api/contribute/effective-models?view=summary` (Operations → Most effective models, which now shows the same verdicts) and MCP `pr_models_read` with `view=summary` all return the same verdicts, reasons and numbers for a window (#22628).
+
+### Fixed
+
+- integration: let claim release clean up generation-fenced reservations when the policy set cannot be persisted at the journal index bound, while admissions still fail closed (#22635)
+- The closing-reference parser no longer reads prose like `closed utah#1857` as a closing claim on `#1857` in the PR's own repository, so the Activity Monitor link and re-author recovery stop looking up a nonexistent local issue (#22654).
+
 ## 2026-12-09 (v6.123.0)
 
 ### Added
