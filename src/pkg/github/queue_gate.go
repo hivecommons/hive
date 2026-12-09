@@ -34,6 +34,11 @@ const (
 
 // queueGateMergeGroupRunsPage bounds how many recent merge_group workflow
 // runs the probe reads to find the newest merge group of a base.
+// DefaultNativeMergeQueueProbeTTL mirrors
+// config.DefaultNativeMergeQueueProbeTTL (pkg/github cannot import config):
+// how long a base's queue-gate answer is cached when no TTL was pushed.
+const DefaultNativeMergeQueueProbeTTL = 30 * time.Minute
+
 const queueGateMergeGroupRunsPage = 30
 
 // queueGateCheckRunsPage bounds the check runs read on that merge group.
