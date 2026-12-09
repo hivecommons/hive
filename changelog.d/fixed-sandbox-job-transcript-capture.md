@@ -1,0 +1,1 @@
+- Sandbox kicks: a kick that timed out or failed now records the uncommitted changes the agent left in its workspace (bounded `git status`, hive's own `.hive/` files excluded) in its kick log, so `commits: 0` says whether work was lost at the kill ([#22526](https://github.com/hivecommons/hive/issues/22526), part of [#22520](https://github.com/hivecommons/hive/issues/22520)).

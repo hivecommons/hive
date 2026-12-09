@@ -204,7 +204,14 @@ type SandboxKickResult struct {
 	// LastAction is the last meaningful line of the transcript at the
 	// deadline, bounded; the operator's clue to the blocker that hung.
 	LastAction string
-	Error      string
+	// Uncommitted lists the workspace's uncommitted entries (`git status
+	// --porcelain` lines, hive's own .hive/ files excluded) after a run that
+	// timed out or failed, bounded by sandboxUncommittedMax; UncommittedTotal
+	// is the full count. Together with CommitCount they say whether work was
+	// lost at the kill (#22526).
+	Uncommitted      []string
+	UncommittedTotal int
+	Error            string
 }
 
 // SandboxVerifyResult is one publish.verify command's outcome.
@@ -430,6 +437,7 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 	headSHA, count, commitErr := e.commitsSince(ctx, workspace, baseSHA)
 	res.HeadSHA, res.CommitCount = headSHA, count
 	if runErr != nil {
+		res.Uncommitted, res.UncommittedTotal = e.uncommittedEntries(ctx, workspace)
 		res.Error = runErr.Error()
 		return res, runErr
 	}

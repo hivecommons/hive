@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -113,5 +115,94 @@ func TestRecentSandboxTimeouts(t *testing.T) {
 	}
 	if none := crux.RecentSandboxTimeouts(workDir, "nobody", "", now, crux.SandboxTimeoutPostmortemWindow, 10); len(none) != 0 {
 		t.Errorf("unknown agent = %+v, want none", none)
+	}
+}
+
+// uncommittedRunner is the sandbox fake runner with a scripted `git status`:
+// porcelain output, or an error when statusErr is set.
+type uncommittedRunner struct {
+	*sandboxFakeRunner
+	status    string
+	statusErr error
+}
+
+func (r *uncommittedRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
+	if name == "git" && len(args) > 0 && args[0] == "status" {
+		if r.statusErr != nil {
+			return nil, r.statusErr
+		}
+		return []byte(r.status), nil
+	}
+	return r.sandboxFakeRunner.Run(ctx, dir, env, name, args...)
+}
+
+// A timed-out kick records what the agent left uncommitted in the workspace,
+// so `commits: 0` in the kick record says whether work was lost at the kill
+// (#22526); hive's own .hive/ files are not the agent's work.
+func TestSandboxExecutorTimeoutRecordsUncommitted(t *testing.T) {
+	runner := &uncommittedRunner{
+		sandboxFakeRunner: &sandboxFakeRunner{},
+		status:            " M go.mod\n?? pkg/new.go\n?? .hive/\n",
+	}
+	exec := &SandboxExecutor{Runner: runner, Launcher: sandboxFakeLauncher{waitForCancel: true}}
+	res, err := exec.Run(context.Background(), SandboxKickSpec{
+		Agent: "deps", AgentConfig: configSnapshot{Backend: "claude"}, Message: "bump",
+		Org: "kubestellar", Repo: "hive", WorkspaceDir: t.TempDir(), Image: "agent-image", Timeout: time.Millisecond,
+	})
+	if err == nil || !res.TimedOut {
+		t.Fatalf("expected timeout, got err=%v result=%+v", err, res)
+	}
+	if res.UncommittedTotal != 2 || len(res.Uncommitted) != 2 || res.Uncommitted[0] != " M go.mod" || res.Uncommitted[1] != "?? pkg/new.go" {
+		t.Fatalf("uncommitted = %d %q, want the two agent entries", res.UncommittedTotal, res.Uncommitted)
+	}
+	body := sandboxKickLogBody("job", res, err)
+	for _, want := range []string{"timed_out: true\n", "commits: 0\n", "uncommitted: 2\n", "---- uncommitted ----\n M go.mod\n?? pkg/new.go\n"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("kick log missing %q:\n%s", want, body)
+		}
+	}
+}
+
+// A git status that cannot be read records nothing and leaves the timeout
+// bookkeeping intact: the kick still reports its timeout and a clean count.
+func TestSandboxExecutorTimeoutUncommittedReadFails(t *testing.T) {
+	runner := &uncommittedRunner{sandboxFakeRunner: &sandboxFakeRunner{}, statusErr: errors.New("not a git repository")}
+	exec := &SandboxExecutor{Runner: runner, Launcher: sandboxFakeLauncher{waitForCancel: true}}
+	res, err := exec.Run(context.Background(), SandboxKickSpec{
+		Agent: "deps", AgentConfig: configSnapshot{Backend: "claude"}, Message: "bump",
+		Org: "kubestellar", Repo: "hive", WorkspaceDir: t.TempDir(), Image: "agent-image", Timeout: time.Millisecond,
+	})
+	if err == nil || !res.TimedOut || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("expected the timeout error, got err=%v result=%+v", err, res)
+	}
+	if res.UncommittedTotal != 0 || res.Uncommitted != nil {
+		t.Fatalf("uncommitted = %d %q, want none on a failed read", res.UncommittedTotal, res.Uncommitted)
+	}
+	if body := sandboxKickLogBody("job", res, err); !strings.Contains(body, "uncommitted: 0\n") || strings.Contains(body, "---- uncommitted ----") {
+		t.Errorf("kick log on a failed read:\n%s", body)
+	}
+}
+
+// The recorded list is bounded in entries and per-entry length; the total
+// still counts everything, and the archive names what was left out.
+func TestParseUncommittedIsBounded(t *testing.T) {
+	var b strings.Builder
+	n := sandboxUncommittedMax + 5
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "?? dir/file-%d-%s\n", i, strings.Repeat("x", sandboxUncommittedEntryMax))
+	}
+	b.WriteString("?? .hive/agent-report.json\n")
+	entries, total := parseUncommitted(b.String())
+	if total != n || len(entries) != sandboxUncommittedMax {
+		t.Fatalf("total=%d entries=%d, want %d and %d", total, len(entries), n, sandboxUncommittedMax)
+	}
+	for _, e := range entries {
+		if len([]rune(e)) > sandboxUncommittedEntryMax {
+			t.Fatalf("entry not bounded: %d runes", len([]rune(e)))
+		}
+	}
+	body := sandboxKickLogBody("job", SandboxKickResult{Uncommitted: entries, UncommittedTotal: total}, nil)
+	if !strings.Contains(body, fmt.Sprintf("uncommitted: %d\n", n)) || !strings.Contains(body, "... and 5 more\n") {
+		t.Errorf("kick log does not name the omitted entries:\n%s", body)
 	}
 }
