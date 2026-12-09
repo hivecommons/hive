@@ -809,6 +809,15 @@ type AutoMergeConfig struct {
 	// opt-in per repo: a hive that never sets it keeps the pre-queue
 	// behaviour, including the `merge-queue-required` park.
 	NativeMergeQueue NativeMergeQueueAutoMergeConfig `yaml:"native_merge_queue,omitempty" json:"native_merge_queue,omitempty"`
+	// QueueAwareBaseSync decides whether a BEHIND pull request on a base
+	// whose merge queue re-tests the merged result skips the base sync
+	// (update-branch/rebase) that would only cost a fresh CI run
+	// (hivecommons/hive#22645): "off" keeps today's behaviour exactly,
+	// "shadow" (the default) only logs and counts each sync it would skip
+	// with an estimated runner-minute cost, "enforce" skips it. The probe
+	// runs independently of native_merge_queue.enabled and reuses
+	// native_merge_queue.probe_ttl for its cache.
+	QueueAwareBaseSync string `yaml:"queue_aware_base_sync,omitempty" json:"queue_aware_base_sync,omitempty"`
 	// HiveSuperseding is the owner's rule for the hive's own superseding
 	// copies of other PRs (@clubanderson: "if a pr is superseded by a pr
 	// that a hive agent creates, it should auto merge"). Default ON.
@@ -820,6 +829,37 @@ type AutoMergeConfig struct {
 	// repository scope: nothing is posted unless a mode is set AND the
 	// repository is listed.
 	PRGate PRGateConfig `yaml:"pr_gate,omitempty" json:"pr_gate,omitempty"`
+}
+
+// Queue-aware base sync modes (auto_merge.queue_aware_base_sync).
+const (
+	QueueAwareBaseSyncOff     = "off"
+	QueueAwareBaseSyncShadow  = "shadow"
+	QueueAwareBaseSyncEnforce = "enforce"
+)
+
+// QueueAwareBaseSyncModes lists the accepted auto_merge.queue_aware_base_sync
+// values.
+var QueueAwareBaseSyncModes = []string{QueueAwareBaseSyncOff, QueueAwareBaseSyncShadow, QueueAwareBaseSyncEnforce}
+
+// EffectiveQueueAwareBaseSync is auto_merge.queue_aware_base_sync with the
+// default applied: empty means shadow. An unknown value (Validate refuses it
+// at load) is read as shadow, which never changes what is written.
+func (a AutoMergeConfig) EffectiveQueueAwareBaseSync() string {
+	switch mode := strings.ToLower(strings.TrimSpace(a.QueueAwareBaseSync)); mode {
+	case QueueAwareBaseSyncOff, QueueAwareBaseSyncEnforce:
+		return mode
+	}
+	return QueueAwareBaseSyncShadow
+}
+
+// ValidateQueueAwareBaseSync rejects an unknown auto_merge.queue_aware_base_sync.
+func (a AutoMergeConfig) ValidateQueueAwareBaseSync() error {
+	switch strings.ToLower(strings.TrimSpace(a.QueueAwareBaseSync)) {
+	case "", QueueAwareBaseSyncOff, QueueAwareBaseSyncShadow, QueueAwareBaseSyncEnforce:
+		return nil
+	}
+	return fmt.Errorf("auto_merge.queue_aware_base_sync must be off, shadow or enforce, got %q", a.QueueAwareBaseSync)
 }
 
 // PR gate modes (auto_merge.pr_gate.mode).

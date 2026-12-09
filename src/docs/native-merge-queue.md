@@ -46,6 +46,7 @@ auto_merge:
 | `auto_merge.native_merge_queue.bases` | unset (all queue bases in opted-in repos) | Additional exact `owner/repo#base` allow-list. Branch names are case-sensitive. Unlisted bases never enqueue or bypass current-base refresh. |
 | `auto_merge.native_merge_queue.skip_current_base_gate` | `false` | Lets a queue-enabled base bypass the `auto_merge.require_current_base` gate and the `behind` update-branch. Off keeps both gates in force on queue bases. |
 | `auto_merge.native_merge_queue.probe_ttl` | `30m` | How long one base branch's `isMergeQueueEnabled` answer is reused before it is re-read. |
+| `auto_merge.queue_aware_base_sync` | `shadow` | Queue-aware base sync (#22645): `off` keeps today's behaviour, `shadow` only logs and counts each base sync of a BEHIND pull request that a queue-gated base (a `merge_queue` rule whose required checks all run on `merge_group`) would make unnecessary, with an estimated runner-minute cost, and `enforce` skips that sync. The probe reads the branch rules and the newest merge group, independently of `native_merge_queue.enabled`, and caches per base for `native_merge_queue.probe_ttl`. |
 
 Owners can configure the same policy at **Settings → Features → Auto-Merge →
 Native GitHub merge queue**, then click **Save**. The enable switch and
