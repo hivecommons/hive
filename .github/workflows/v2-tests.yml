@@ -1255,7 +1255,7 @@ jobs:
                 # affected-go-packages.sh); a failure here falls back to the
                 # unnarrowed selection.
                 if go list ./crux/... \
-                     ./internal/... ./pkg/config ./pkg/rotation > ../crux-pkgs.txt 2>/dev/null \
+                     ./internal/... ./pkg/config ./pkg/rotation ./pkg/writeback > ../crux-pkgs.txt 2>/dev/null \
                    && [ -s ../crux-pkgs.txt ]; then
                   grep -Fx -f ../crux-pkgs.txt "$sel" > "$sel.crux" || true
                   echo "crux-only diff: narrowing $(grep -c . "$sel" || true) selected packages to $(grep -c . "$sel.crux" || true) Crux/always-on packages; hub, dashboard and scheduler slices and the dashboard shuffle lane will not run"
@@ -1375,6 +1375,7 @@ jobs:
               */pkg/fleetreport) echo 11 ;;
               */pkg/hivectl/commands) echo 10 ;;
               */pkg/stageengine) echo 10 ;;
+              */pkg/writeback) echo 10 ;;
               */pkg/apphealth)  echo 9 ;;
               */pkg/rotation)   echo 9 ;;
               */pkg/beads)      echo 8 ;;
