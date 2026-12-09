@@ -34,6 +34,11 @@ import (
 // way. It backs off for the forbidden TTL when GitHub refuses, and never
 // acts for a PR an open stack PR carries: the stack gates the merge, so
 // re-running the constituent's jobs only competes for runners (#22615).
+// Nor does it re-run while the repository's runner queue is saturated
+// (the CI pressure level published each eval cycle, #22649): a re-run
+// there only lengthens the queue that cancelled the run, so the head is
+// skipped as "queue-saturated" without spending its budget, and a later
+// pass re-runs it once the queue drains.
 
 // ciShutdownRerunMaxPerHead bounds how many API re-runs one head gets.
 // Two covers the single retry that distinguishes a dead runner from a
@@ -58,7 +63,8 @@ type CIShutdownRerunOutcome struct {
 	// carries this PR), "no-failed-runs" (no Actions run backs the red
 	// check: external CI, or already resolved - the nudge proceeds),
 	// "not-shutdown" (a real failure is among the red runs),
-	// "already-rerun" (the per-head budget is spent), "rerun-forbidden",
+	// "already-rerun" (the per-head budget is spent), "queue-saturated"
+	// (the repository's runner queue is saturated), "rerun-forbidden",
 	// or the write-back gate's reason.
 	Skipped string
 }
@@ -85,8 +91,9 @@ func ciShutdownRerunKey(repo string, number int, headSHA string) string {
 // fix task push an empty retrigger commit. It re-runs only when every
 // completed red run on the head was cancelled (a pure infrastructure
 // failure), only when the PR still gates something (never for a PR an
-// open stack PR carries, #22615), at most ciShutdownRerunMaxPerHead times
-// per head, and only when the write-back gate allows the write. It never
+// open stack PR carries, #22615), only while the repository's runner
+// queue is not saturated, at most ciShutdownRerunMaxPerHead times per
+// head, and only when the write-back gate allows the write. It never
 // pushes a commit.
 func (c *Client) RerunShutDownCIHead(ctx context.Context, repo string, number int, headSHA, author string) (CIShutdownRerunOutcome, error) {
 	if c == nil || c.client == nil {
@@ -139,6 +146,14 @@ func (c *Client) RerunShutDownCIHead(ctx context.Context, repo string, number in
 			// fix, not a re-run's.
 			return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
 		}
+	}
+	// The runner queue gate (#22622): on a saturated queue (the 71-queued-
+	// runs motivating case) a re-run only adds to the backlog. Checked
+	// last, after the in-flight wait, so a head with a run still settling
+	// keeps waiting; the budget is untouched, so the head is re-run on a
+	// later pass once the queue drains.
+	if CIPressureSaturatedFor(repo) {
+		return CIShutdownRerunOutcome{Skipped: "queue-saturated"}, nil
 	}
 	out := CIShutdownRerunOutcome{}
 	for _, run := range runs {
