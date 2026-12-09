@@ -1,0 +1,1 @@
+- While a repo's main is red, the kick now carries one fix-main task per repo that prefers landing the open fixes-main PR (review it and kick its review) over opening a new one, and still skips per-PR fixes for base-red checks (#22656).

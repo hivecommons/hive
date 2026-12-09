@@ -20,7 +20,7 @@ func TestAddRedMainNotice(t *testing.T) {
 	a := &github.ActionableResult{RedMain: map[string]*redmain.Fact{"my-org/console": fact}}
 
 	got := s.addRedMainNotice("", a, "BASE")
-	for _, want := range []string{"BASE", "RED MAIN — NEW PRs PAUSED", "my-org/console", "main red since 2026-10-22 08:00 UTC on unit; fix: #77 waiting on @alice", "Fixes #42", "existing PRs and issue filing are not affected"} {
+	for _, want := range []string{"BASE", "RED MAIN — NEW PRs PAUSED", "my-org/console", "main red since 2026-10-22 08:00 UTC on unit; fix: #77 waiting on @alice", "Fixes #42", "existing PRs and issue filing are not affected", "FIX-MAIN TASK (one per repo): land #77", "kick its review"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("notice missing %q:\n%s", want, got)
 		}

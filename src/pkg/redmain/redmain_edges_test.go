@@ -161,3 +161,22 @@ func TestSortFixPRsIsStableAcrossConfirmed(t *testing.T) {
 		}
 	}
 }
+
+func TestFixMainTask(t *testing.T) {
+	var nilFact *Fact
+	if nilFact.FixMainTask() != "" {
+		t.Error("nil fact must give no task")
+	}
+	f := &Fact{Repo: "o/r", Check: "ci", TrackingIssue: 5}
+	if got := f.FixMainTask(); !strings.Contains(got, "Fixes #5") {
+		t.Errorf("no fix PR with tracker: %q", got)
+	}
+	f.TrackingIssue = 0
+	if got := f.FixMainTask(); !strings.Contains(got, "[shared-ci] ci failing across o/r") {
+		t.Errorf("no fix PR, no tracker: %q", got)
+	}
+	f.FixPRs = []FixPR{{Number: 9, WaitingOn: "@a"}}
+	if got := f.FixMainTask(); !strings.Contains(got, "land #9 (waiting on @a)") {
+		t.Errorf("fix PR preferred: %q", got)
+	}
+}
