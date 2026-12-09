@@ -1225,10 +1225,10 @@ governor:
     surge:
       threshold: 20
       policies: {produces: pause, resolves: keep, gates: keep}
-      scanner: 4h          # an explicit cadence in the same mode wins over the policy
+      scanner: 90m         # not the level pack's value: a hand-tuned cadence wins over the policy
 ```
 
-Each policy value is `keep` (leave the category's cadences as configured), `pause`, `continuous`, or an interval such as `30m`. When the config loads, the policy sets that cadence for every agent in the category unless an operator owns that agent's cadence in that mode (one set in the dashboard's Governor grid or agent editor, recorded under `governor.cadence_owners`), so hand-tuned cadences keep their behaviour. Cadences a level pack seeded, and cadences in the file with no ownership marker, are not operator-owned: the policy replaces them. A save writes the `policies` line back, together with the cadences it replaced, not one compiled cadence per agent, so removing the policy restores them. A config without `policies` behaves exactly as before.
+Each policy value is `keep` (leave the category's cadences as configured), `pause`, `continuous`, or an interval such as `30m`. When the config loads, the policy sets that cadence for every agent in the category unless that agent (or its base agent) already has an explicit cadence in that mode, so hand-tuned cadences keep their behaviour. A cadence is explicit when an operator owns it (one set in the dashboard's Governor grid or agent editor, recorded under `governor.cadence_owners`) or when it differs from the cadence the active `acmm_level` pack seeds for that agent and mode. A cadence equal to the pack's seed is treated as pack-owned and the policy replaces it; in the example above, `scanner: 4h` would be replaced at levels 2–5, whose packs seed exactly that, while `90m` is kept. With no `acmm_level`, every cadence already in the mode wins. A save writes the `policies` line back, together with the cadences it replaced, not one compiled cadence per agent, so removing the policy restores them. A config without `policies` behaves exactly as before.
 
 ### Continuous scheduling: configure and verify
 

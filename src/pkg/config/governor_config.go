@@ -1291,7 +1291,7 @@ type ModeConfig struct {
 	// (hivecommons/hive#22460): queue_effect → "keep", "pause" or a cadence,
 	// e.g. {produces: pause, resolves: keep, gates: keep}. Config load
 	// compiles it into Cadences for every agent of that category whose
-	// cadence in this mode is not operator-owned (see
+	// cadence in this mode is not explicit (see
 	// Config.CompileModePolicies).
 	Policies map[string]string `yaml:"policies,omitempty" json:"policies,omitempty"`
 	// compiled records the Cadences entries CompileModePolicies produced, so

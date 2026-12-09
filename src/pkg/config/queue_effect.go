@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -165,11 +166,13 @@ func modePolicyFor(policies map[string]string, effect string) (Cadence, bool) {
 // (governor.modes.<mode>.policies: {produces: pause, resolves: keep, …}) into
 // per-agent cadences for that mode.
 //
-// An operator-owned cadence in the same mode (Governor.CadenceIsOperatorOwned)
-// — for the agent or for its base agent — wins over the shorthand, so
-// hand-tuned cadences keep their behaviour. Any other cadence in the mode is
-// pack-owned (or predates ownership markers, which CadenceOwners documents as
-// the same thing), and the shorthand replaces it: otherwise every level pack,
+// An explicit cadence in the same mode — for the agent or for its base agent —
+// wins over the shorthand, so hand-tuned configs keep their behaviour
+// (hivecommons/hive#22460). A cadence is explicit when an operator claimed it
+// (Governor.CadenceIsOperatorOwned) or when it differs from the value the
+// active level pack seeds for that mode and agent, which covers cadences
+// written by hand in hive.yaml without an ownership marker. Only a cadence
+// equal to the active pack's seed is replaced: otherwise every level pack,
 // which seeds per-agent cadences in each mode, would turn the shorthand into a
 // silent no-op. The value the shorthand replaced is remembered and is what a
 // save writes back, so the config file keeps the pack's cadence plus the
@@ -181,6 +184,7 @@ func (c *Config) CompileModePolicies() {
 	if c == nil {
 		return
 	}
+	packSeeds := c.activePackCadences()
 	for modeName, mode := range c.Governor.Modes {
 		// Undo the previous expansion, keeping any entry changed since.
 		for agentName, compiled := range mode.compiled {
@@ -208,10 +212,10 @@ func (c *Config) CompileModePolicies() {
 			if !ok {
 				continue
 			}
-			if c.modeCadenceOperatorOwned(modeName, mode, name) {
+			if c.modeCadenceExplicit(modeName, mode, name, packSeeds[modeName]) {
 				continue
 			}
-			if base := c.BaseAgentName(name); base != name && c.modeCadenceOperatorOwned(modeName, mode, base) {
+			if base := c.BaseAgentName(name); base != name && c.modeCadenceExplicit(modeName, mode, base, packSeeds[modeName]) {
 				continue
 			}
 			if mode.Cadences == nil {
@@ -233,13 +237,39 @@ func (c *Config) CompileModePolicies() {
 	}
 }
 
-// modeCadenceOperatorOwned reports whether agent has a cadence in mode that an
-// operator claimed. A dangling ownership marker with no cadence does not count.
-func (c *Config) modeCadenceOperatorOwned(modeName string, mode ModeConfig, agent string) bool {
-	if _, ok := mode.Cadences[agent]; !ok {
+// modeCadenceExplicit reports whether agent has a cadence in mode that the
+// policies shorthand must leave alone: one an operator claimed, or one that is
+// not the active level pack's seed for that mode and agent (packSeeds). A
+// cadence this pass already compiled is not explicit, and a dangling
+// ownership marker with no cadence does not count.
+func (c *Config) modeCadenceExplicit(modeName string, mode ModeConfig, agent string, packSeeds map[string]string) bool {
+	cur, ok := mode.Cadences[agent]
+	if !ok {
 		return false
 	}
-	return c.Governor.CadenceIsOperatorOwned(modeName, agent)
+	if c.Governor.CadenceIsOperatorOwned(modeName, agent) {
+		return true
+	}
+	if _, compiled := mode.compiled[agent]; compiled {
+		return false
+	}
+	seed, seeded := packSeeds[agent]
+	return !seeded || !strings.EqualFold(strings.TrimSpace(string(cur)), strings.TrimSpace(seed))
+}
+
+// activePackCadences returns the per-mode, per-agent cadences the level pack
+// for the hive's ACMM level seeds, or nil when no level (or an unknown one)
+// is set — then every cadence already in a mode counts as explicit.
+func (c *Config) activePackCadences() map[string]map[string]string {
+	level := c.ACMMLevelOrZero()
+	if level <= 0 {
+		return nil
+	}
+	pack, err := ACMMPackByLevel(level)
+	if err != nil {
+		return nil
+	}
+	return pack.Governor.Cadences
 }
 
 // CompiledFromPolicy reports whether the cadence of agentName in this mode
@@ -264,4 +294,20 @@ func (m ModeConfig) persistedCadence(agentName string) (Cadence, bool) {
 	}
 	cur, ok := m.Cadences[agentName]
 	return cur, ok
+}
+
+// ReleaseCompiledCadence forgets that agentName's cadence in this mode came
+// from the policies shorthand, and the pack value it replaced. Call it when an
+// operator sets the cadence: otherwise a value equal to the compiled one would
+// still be saved as the replaced pack value. The maps are copied, not edited,
+// so a ModeConfig saved earlier for rollback keeps its own record.
+func (m *ModeConfig) ReleaseCompiledCadence(agentName string) {
+	if _, ok := m.compiled[agentName]; ok {
+		m.compiled = maps.Clone(m.compiled)
+		delete(m.compiled, agentName)
+	}
+	if _, ok := m.shadowed[agentName]; ok {
+		m.shadowed = maps.Clone(m.shadowed)
+		delete(m.shadowed, agentName)
+	}
 }

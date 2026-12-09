@@ -691,6 +691,7 @@ func (s *Server) handleGovernorCadenceTemplates(w http.ResponseWriter, r *http.R
 					continue
 				}
 				mode.Cadences[agentName] = cadVal
+				mode.ReleaseCompiledCadence(agentName)
 				updatedAgents[agentName] = true
 				s.deps.Config.Governor.ClaimCadenceOwnership(modeName, agentName)
 			}

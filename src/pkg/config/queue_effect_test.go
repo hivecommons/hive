@@ -144,15 +144,16 @@ func TestCompileModePolicies_ExplicitCadenceWins(t *testing.T) {
 			},
 		}},
 	}
-	cfg.Governor.ClaimCadenceOwnership("surge", "scanner")
+	// scanner's cadence is hand-written YAML with no ownership marker and no
+	// level pack: it still beats the shorthand (#22460).
 	cfg.Governor.ClaimCadenceOwnership("surge", "reviewer")
 	cfg.CompileModePolicies()
 	want := map[string]Cadence{
-		"scanner":  "4h",         // operator-owned beats the shorthand
+		"scanner":  "4h",         // hand-written beats the shorthand
 		"quality":  "pause",      // compiled
 		"dedupe":   "15m",        // compiled from a non-pause cadence
 		"reviewer": "continuous", // operator-owned beats the shorthand
-		// scanner-2 inherits its base's operator-owned cadence: no entry.
+		// scanner-2 inherits its base's explicit cadence: no entry.
 	}
 	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, want) {
 		t.Fatalf("cadences = %v, want %v", got, want)
@@ -167,7 +168,9 @@ func TestCompileModePolicies_ExplicitCadenceWins(t *testing.T) {
 // silent no-op for every pack-covered agent — and a save must write the pack
 // value back rather than the expansion.
 func TestCompileModePolicies_OverridesPackSeededCadences(t *testing.T) {
+	level := 6
 	cfg := &Config{
+		ACMMLevel: &level,
 		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
 			"scanner":   {Role: "scanner"},
 			"scanner-2": {Role: "scanner", ReplicaOf: "scanner"},
@@ -178,7 +181,7 @@ func TestCompileModePolicies_OverridesPackSeededCadences(t *testing.T) {
 		Governor: GovernorConfig{Modes: map[string]ModeConfig{
 			"surge": {
 				// Pack-seeded (level-6 surge): no ownership markers.
-				Cadences: map[string]Cadence{"scanner": "1h", "quality": "3h", "dedupe": "30m", "architect": "2h"},
+				Cadences: map[string]Cadence{"scanner": "1h", "quality": "3h", "dedupe": "24h", "architect": "2h"},
 				Policies: map[string]string{"produces": "pause", "resolves": "keep"},
 			},
 		}},
@@ -191,7 +194,7 @@ func TestCompileModePolicies_OverridesPackSeededCadences(t *testing.T) {
 		"scanner":   "pause",
 		"scanner-2": "pause",
 		"quality":   "pause",
-		"dedupe":    "30m", // resolves: keep
+		"dedupe":    "24h", // resolves: keep
 		"architect": "2h",  // operator-owned
 	}
 	mode := cfg.Governor.Modes["surge"]
@@ -211,7 +214,7 @@ func TestCompileModePolicies_OverridesPackSeededCadences(t *testing.T) {
 	if err := yaml.Unmarshal(out, &back); err != nil {
 		t.Fatal(err)
 	}
-	wantSaved := map[string]Cadence{"scanner": "1h", "quality": "3h", "dedupe": "30m", "architect": "2h"}
+	wantSaved := map[string]Cadence{"scanner": "1h", "quality": "3h", "dedupe": "24h", "architect": "2h"}
 	if !reflect.DeepEqual(back.Cadences, wantSaved) {
 		t.Fatalf("saved cadences = %v, want the pack values %v\n%s", back.Cadences, wantSaved, out)
 	}
@@ -227,6 +230,80 @@ func TestCompileModePolicies_OverridesPackSeededCadences(t *testing.T) {
 	cfg.CompileModePolicies()
 	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, wantSaved) {
 		t.Fatalf("after dropping policies = %v, want the pack values %v", got, wantSaved)
+	}
+}
+
+// With a level pack active, an unowned cadence that differs from the pack's
+// seed was written by hand and wins; one equal to the seed is replaced.
+func TestCompileModePolicies_HandWrittenBeatsPackSeed(t *testing.T) {
+	level := 6
+	cfg := &Config{
+		ACMMLevel: &level,
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
+			"scanner": {Role: "scanner"},
+			"quality": {Role: "quality"},
+		}},
+		Governor: GovernorConfig{Modes: map[string]ModeConfig{
+			"surge": {
+				// Level-6 surge seeds scanner 1h and quality 3h.
+				Cadences: map[string]Cadence{"scanner": "4h", "quality": "3h"},
+				Policies: map[string]string{"produces": "pause"},
+			},
+		}},
+	}
+	cfg.CompileModePolicies()
+	want := map[string]Cadence{"scanner": "4h", "quality": "pause"}
+	if got := cfg.Governor.Modes["surge"].Cadences; !reflect.DeepEqual(got, want) {
+		t.Fatalf("cadences = %v, want %v", got, want)
+	}
+}
+
+// An operator edit that sets a compiled cadence to the same value it already
+// has must be saved as that value, not as the pack value the shorthand
+// replaced, so the next load does not run the agent at the pack cadence.
+func TestReleaseCompiledCadence_OperatorEditEqualToCompiled(t *testing.T) {
+	level := 6
+	cfg := &Config{
+		ACMMLevel: &level,
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
+			"scanner": {Role: "scanner"},
+		}},
+		Governor: GovernorConfig{Modes: map[string]ModeConfig{
+			"surge": {
+				Cadences: map[string]Cadence{"scanner": "1h"},
+				Policies: map[string]string{"produces": "pause"},
+			},
+		}},
+	}
+	cfg.CompileModePolicies()
+	mode := cfg.Governor.Modes["surge"]
+	before := mode
+	// What the dashboard cadence edit does.
+	mode.Cadences["scanner"] = "pause"
+	mode.ReleaseCompiledCadence("scanner")
+	cfg.Governor.Modes["surge"] = mode
+	cfg.Governor.ClaimCadenceOwnership("surge", "scanner")
+
+	if mode.CompiledFromPolicy("scanner") {
+		t.Fatal("operator-set cadence still reported as compiled")
+	}
+	if !before.CompiledFromPolicy("scanner") {
+		t.Fatal("release edited the rollback copy's compiled record")
+	}
+	out, err := yaml.Marshal(mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back ModeConfig
+	if err := yaml.Unmarshal(out, &back); err != nil {
+		t.Fatal(err)
+	}
+	if got := back.Cadences["scanner"]; got != "pause" {
+		t.Fatalf("saved scanner cadence = %q, want pause\n%s", got, out)
+	}
+	cfg.CompileModePolicies()
+	if got := cfg.Governor.Modes["surge"].Cadences["scanner"]; got != "pause" {
+		t.Fatalf("recompiled scanner cadence = %q, want pause", got)
 	}
 }
 
