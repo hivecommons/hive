@@ -744,10 +744,15 @@
           body: JSON.stringify({ action: 'release' })
         });
         if (!resp.ok) throw new Error(await resp.text());
+        window._drainState = await resp.json();
         showToast('Drain mode released — producers resumed', 'success');
         if (typeof refreshStatus === 'function') refreshStatus();
       } catch (err) {
         showToast('Could not release Drain mode: ' + (err && err.message ? err.message : err), 'error');
+        if (typeof ocRefreshDrainState === 'function') await ocRefreshDrainState(true);
+      } finally {
+        if (typeof ocDrainRender === 'function') ocDrainRender();
+        if (window._lastAgents && typeof ocUpdateSidebarAgents === 'function') ocUpdateSidebarAgents();
       }
     }
 

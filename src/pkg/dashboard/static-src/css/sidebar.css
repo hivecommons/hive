@@ -231,6 +231,10 @@
       font-size: var(--fs-2xs);
       white-space: nowrap;
     }
+    .oc-drain.oc-drain-settings {
+      margin: 0 0 var(--sp-4);
+      max-width: 28rem;
+    }
     .oc-drain-controls {
       display: flex;
       gap: var(--sp-2);
