@@ -147,18 +147,23 @@ assert_resolves() {
   if [ "$rc" -eq 124 ]; then
     fail "${label}: the attach returns" "it hung until the timeout"
   fi
-  if printf '%s' "$out" | grep -q "waiting for agent"; then
+  if grep -q "waiting for agent" <<<"$out"; then
     fail "${label}: the lookup resolves without polling" "got: ${out}"
   else
     pass "${label}: the lookup resolves without polling"
   fi
-  if printf '%s' "$out" | grep -q "no tmux socket found"; then
+  if grep -q "no tmux socket found" <<<"$out"; then
     fail "${label}: no 'no tmux socket found'" "got: ${out}"
   else
     pass "${label}: no 'no tmux socket found'"
   fi
-  if tmux -S "$sock" list-commands copy-mode 2>/dev/null | grep -qE '\[-[a-zA-Z]*H'; then
-    if tmux -S "$sock" list-keys -T root 2>/dev/null | grep WheelUpPane | grep -q 'copy-mode -eH'; then
+  # Capture before matching: under pipefail, `producer | grep -q` fails when
+  # grep exits on the first match and the producer takes SIGPIPE.
+  local copy_cmds root_keys
+  copy_cmds="$(tmux -S "$sock" list-commands copy-mode 2>/dev/null)"
+  if grep -qE '\[-[a-zA-Z]*H' <<<"$copy_cmds"; then
+    root_keys="$(tmux -S "$sock" list-keys -T root 2>/dev/null)"
+    if grep -q 'WheelUpPane.*copy-mode -eH' <<<"$root_keys"; then
       pass "${label}: the helper demonstrably attached to THAT server (wheel rebind present)"
     else
       fail "${label}: the helper attached to that server" \
@@ -230,22 +235,22 @@ OUT="$(run_attach "$MISSING")"
 RC=$?
 if [ "$RC" -eq 124 ]; then
   fail "missing session -> gives up after the configured wait" "it hung until the timeout"
-elif [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "after waiting 2s"; then
+elif [ "$RC" -ne 0 ] && grep -q "after waiting 2s" <<<"$OUT"; then
   pass "missing session -> gives up after the configured wait"
 else
   fail "missing session -> gives up after the configured wait" "rc=${RC}; got: ${OUT}"
 fi
-if printf '%s' "$OUT" | grep -q "available sessions:.*${S1}"; then
+if grep -q "available sessions:.*${S1}" <<<"$OUT"; then
   pass "and the available-sessions hint lists the sessions on the arbitrary-uid default server"
 else
   fail "the hint lists sessions on the arbitrary-uid default server" "got: ${OUT}"
 fi
-if printf '%s' "$OUT" | grep -q "available sessions:.*${S3}"; then
+if grep -q "available sessions:.*${S3}" <<<"$OUT"; then
   pass "and the sessions on the glob-found default server"
 else
   fail "the hint lists sessions on the glob-found default server" "got: ${OUT}"
 fi
-if printf '%s' "$OUT" | grep -q "available sessions:.* default\b"; then
+if grep -q "available sessions:.* default\b" <<<"$OUT"; then
   fail "the hint does not list the socket name 'default' as if it were a session" "got: ${OUT}"
 else
   pass "and does not list the socket name 'default' as if it were a session"
@@ -258,7 +263,7 @@ mkdir -p "$EMPTY"
 OUT="$(PATH="${STUB_BIN}:${PATH}" TMUX_TMPDIR="$EMPTY" HIVE_TTYD_WAIT_SEC=1 HIVE_TTYD_POLL_SEC=1 \
        run_with_timeout 10 bash "$ATTACH" "$MISSING" </dev/null 2>&1)"
 RC=$?
-if [ "$RC" -ne 0 ] && [ "$RC" -ne 124 ] && printf '%s' "$OUT" | grep -q "available sessions: none"; then
+if [ "$RC" -ne 0 ] && [ "$RC" -ne 124 ] && grep -q "available sessions: none" <<<"$OUT"; then
   pass "no sockets at all -> clean 'available sessions: none' (no unbound variable, no literal glob)"
 else
   fail "no sockets at all -> clean failure" "rc=${RC}; got: ${OUT}"

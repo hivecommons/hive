@@ -37,6 +37,12 @@ type RepoPolicy struct {
 	// the default branch before the red-main circuit breaker trips. A Go
 	// duration such as "6h".
 	RedMainThreshold string `yaml:"red_main_threshold,omitempty" json:"red_main_threshold,omitempty"`
+	// RedMainCancelledIsRed overrides project.red_main_cancelled_is_red for
+	// this repo (hivecommons/hive#22658).
+	RedMainCancelledIsRed *bool `yaml:"red_main_cancelled_is_red,omitempty" json:"red_main_cancelled_is_red,omitempty"`
+	// RedMainSettledLookback overrides project.red_main_settled_lookback for
+	// this repo (hivecommons/hive#22658): 1 to 100 commits.
+	RedMainSettledLookback *int `yaml:"red_main_settled_lookback,omitempty" json:"red_main_settled_lookback,omitempty"`
 	// MaxOpenHeldPRs caps the PRs the hive App opened in this repo that still
 	// carry a hold (hivecommons/hive#13645). At the cap hive-open-pr refuses
 	// new PRs in the repo and PR-opening agents are told so in their kick.
@@ -449,7 +455,7 @@ func (c *Config) SetSelfAuthorizationHoldForRepoAndSave(repo string, enabled *bo
 }
 
 func repoPolicyHasNoOverrides(rp RepoPolicy) bool {
-	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && strings.TrimSpace(rp.OpenPRs) == "" && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && !rp.ReleaseOnApprove && rp.ReleaseVersionSource == "" && rp.MergeStrategy == "" && rp.MergeFrontTimeout == "" && rp.RedMainThreshold == "" && rp.MaxOpenHeldPRs == nil && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 && rp.SentinelSensitivePaths == nil && len(rp.IgnorePaths) == 0 && rp.SparseCheckoutIgnorePaths == nil && strings.TrimSpace(rp.WorkflowFenceScope) == "" &&
+	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && strings.TrimSpace(rp.OpenPRs) == "" && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && !rp.ReleaseOnApprove && rp.ReleaseVersionSource == "" && rp.MergeStrategy == "" && rp.MergeFrontTimeout == "" && rp.RedMainThreshold == "" && rp.RedMainCancelledIsRed == nil && rp.RedMainSettledLookback == nil && rp.MaxOpenHeldPRs == nil && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 && rp.SentinelSensitivePaths == nil && len(rp.IgnorePaths) == 0 && rp.SparseCheckoutIgnorePaths == nil && strings.TrimSpace(rp.WorkflowFenceScope) == "" &&
 		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == "" && strings.TrimSpace(rp.ReviewEvent) == ""
 }
 
@@ -545,6 +551,52 @@ func (c *Config) RepoRedMainThreshold(repo string) time.Duration {
 		return d
 	}
 	return redmain.DefaultThreshold
+}
+
+// ValidateRedMainSettledLookback accepts nil (unset) or 1 to
+// redmain.MaxSettledLookback commits.
+func ValidateRedMainSettledLookback(field string, value *int) error {
+	if value != nil && (*value < 1 || *value > redmain.MaxSettledLookback) {
+		return fmt.Errorf("%s: invalid red_main_settled_lookback %d (must be 1 to %d commits)", field, *value, redmain.MaxSettledLookback)
+	}
+	return nil
+}
+
+// RepoRedMainCancelledIsRed reports whether a cancelled check run on repo's
+// base branches counts as red for base-red and the red-main breaker
+// (hivecommons/hive#22658): the repo_policies override, else
+// project.red_main_cancelled_is_red, else false (a cancelled base run is
+// unknown). PR heads are not affected.
+func (c *Config) RepoRedMainCancelledIsRed(repo string) bool {
+	if c == nil {
+		return false
+	}
+	if rp, ok := c.RepoPolicyFor(repo); ok && rp.RedMainCancelledIsRed != nil {
+		return *rp.RedMainCancelledIsRed
+	}
+	if c.Project.RedMainCancelledIsRed != nil {
+		return *c.Project.RedMainCancelledIsRed
+	}
+	return false
+}
+
+// RepoRedMainSettledLookback returns how many commits of repo's base branch,
+// the tip included, a base read walks for a check's newest settled result
+// (hivecommons/hive#22658): the repo_policies override, else
+// project.red_main_settled_lookback, else redmain.DefaultSettledLookback
+// (20). An out-of-range value counts as unset.
+func (c *Config) RepoRedMainSettledLookback(repo string) int {
+	if c == nil {
+		return redmain.DefaultSettledLookback
+	}
+	valid := func(v *int) bool { return v != nil && *v >= 1 && *v <= redmain.MaxSettledLookback }
+	if rp, ok := c.RepoPolicyFor(repo); ok && valid(rp.RedMainSettledLookback) {
+		return *rp.RedMainSettledLookback
+	}
+	if valid(c.Project.RedMainSettledLookback) {
+		return *c.Project.RedMainSettledLookback
+	}
+	return redmain.DefaultSettledLookback
 }
 
 // DefaultMaxOpenHeldPRs is the cap repo_policies[].max_open_held_prs: 0

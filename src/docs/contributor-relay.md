@@ -1219,6 +1219,10 @@ Each level includes everything below it. Set it per hive with `hivectl hives set
 
 The first `hivectl hives` command on a machine that still has a positional `contributor.env` migrates it in place — entries named after their hub host, the first hub still active — and leaves `contributor.env` untouched until a later command actually changes your hives. A legacy file whose three lists disagree in length is refused rather than guessed at.
 
+### Sharing console diagnostics with a hive (`HIVE_CONSOLE_DIAGNOSTICS`)
+
+The launcher's and relay's console messages can be sent, sanitized, to a hive you choose, so its operators can read them through the admin MCP and the dashboard. It is off by default, set per hive with `HIVE_CONSOLE_DIAGNOSTICS` in `contributor.env`, and separate from the audit levels above. See [Contributor console diagnostics](contributor-console-diagnostics.md) for what is captured, the redaction limits, which hive sees what, retention and the offline limitation.
+
 ### Watching a running contributor
 
 Run `just contribute-watch` from this checkout (or `hivectl tui --watch`) in

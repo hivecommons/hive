@@ -64,6 +64,9 @@ type PushBranchRequest struct {
 	// branch can replace its own previous head. Never a plain --force: the
 	// lease fails the push if the remote moved under someone else's commit.
 	ForceWithLease bool `json:"force_with_lease,omitempty"`
+	// Answers, when "review", marks a push that answers a review ask: push
+	// coalescing (#22652) never parks it behind the PR's in-flight run.
+	Answers string `json:"answers,omitempty"`
 }
 
 // PushBranchResponse is written back next to a consumed request (as
@@ -76,6 +79,11 @@ type PushBranchResponse struct {
 	Attempts int    `json:"attempts,omitempty"`
 	Error    string `json:"error,omitempty"`
 	At       string `json:"at"`
+	// Parked marks a request held back by push coalescing (#22652): it stays
+	// queued and is pushed once the PR's required run completes. ParkedSince
+	// is when it was first parked.
+	Parked      bool   `json:"parked,omitempty"`
+	ParkedSince string `json:"parked_since,omitempty"`
 }
 
 // PushBranchRequestAuthorizer decides whether a push-branch request may
@@ -426,6 +434,12 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		return
 	}
 
+	// A request parked behind an in-flight run (#22652) is re-checked on its
+	// own slower cadence, without spending API calls on every tick.
+	if pushBranchParkedRecently(path, nowFn()) {
+		return
+	}
+
 	attempts := priorPushBranchAttempts(path) + 1
 
 	// The default branch is refused whatever the allowlist says: agents
@@ -456,6 +470,13 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		return
 	} else if reason != "" {
 		c.denyPushBranchRequest(path, req, reason, nowFn)
+		return
+	}
+
+	// Push coalescing (#22652): a push to a PR whose required run is still
+	// queued or running waits for that run, unless it answers a failure on
+	// the run or a review ask.
+	if c.parkPushBranchIfRunInFlight(ctx, path, req, owner, repoName, branch, attempts, nowFn) {
 		return
 	}
 

@@ -66,6 +66,12 @@ func buildTaskPromptForRef(ref worksource.Ref, title string) string {
 // the contributor's, which is the right shape: a relay subscribed to two hives
 // gets each hive's guide on that hive's tasks, because the repo owner is who
 // decides how PRs in their repo read. Empty renders nothing.
+// taskPromptOnePushPerTurn asks the agent for one push per turn (push
+// coalescing, hivecommons/hive#22652).
+const taskPromptOnePushPerTurn = "Push once per turn: commit everything the turn changes, then push a single time. " +
+	"Once the PR is open, do not push again while its required CI run for your last push is queued or running, " +
+	"unless the push answers a failure on that run or a review ask. "
+
 func buildTaskPromptForContributor(ref worksource.Ref, title string, canPush bool, guide string) string {
 	return buildTaskPromptForContributorWithHints(ref, title, canPush, guide, taskPromptRepoHints{})
 }
@@ -582,6 +588,9 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 				"'gh pr create --repo %s', together with any --base named above. ",
 			repoFull)
 	}
+	// #22652: every push to an open PR restarts (or queues behind) its CI run,
+	// and on a saturated runner pool each extra head costs the PR its place.
+	pushHint += taskPromptOnePushPerTurn
 	// #7790: the reused checkout's WORKING TREE, not just its branch. The
 	// reuse-the-clone clause above says "fetch"; the base-branch clause below
 	// says "do not use the branch you find". Neither said anything about

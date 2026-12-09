@@ -165,9 +165,9 @@ func (s *Server) flowBalanceInput(status *StatusPayload) autobalance.Input {
 		NeedsHuman:     needsHuman,
 		ActionablePRs:  actionablePRs,
 		BlockedPRs:     status.OpenItems.Buckets.Blocked.PRs,
-		SurgeThreshold: modeThreshold(gov, "surge", status.Governor.Thresholds.Surge),
-		BusyThreshold:  modeThreshold(gov, "busy", status.Governor.Thresholds.Busy),
-		QuietThreshold: modeThreshold(gov, "quiet", status.Governor.Thresholds.Quiet),
+		SurgeThreshold: effectiveModeThreshold(s.deps.Config, "surge", status.Governor.Thresholds.Surge),
+		BusyThreshold:  effectiveModeThreshold(s.deps.Config, "busy", status.Governor.Thresholds.Busy),
+		QuietThreshold: effectiveModeThreshold(s.deps.Config, "quiet", status.Governor.Thresholds.Quiet),
 		SurgeMode:      "surge",
 		BusyMode:       "busy",
 		Cadences:       cadences,
@@ -177,11 +177,17 @@ func (s *Server) flowBalanceInput(status *StatusPayload) autobalance.Input {
 	}
 }
 
-// modeThreshold returns the configured threshold for a governor mode, falling
-// back to the effective (repo-scaled) value the status payload carries.
-func modeThreshold(gov config.GovernorConfig, mode string, fallback int) int {
-	if m, ok := gov.Modes[mode]; ok && m.Threshold > 0 {
-		return m.Threshold
+// effectiveModeThreshold returns the threshold the governor ladders on for a
+// mode: the repo-count-scaled effective value, computed the same way
+// /api/governor reports it (hivecommons/hive#22673). The status payload value
+// is only a fallback for a mode the config cannot resolve.
+func effectiveModeThreshold(cfg *config.Config, mode string, fallback int) int {
+	repoCount := cfg.Project.RepoCount()
+	if cfg.Governor.CadenceScopeMode() == config.CadenceScopePerRepo {
+		repoCount = 1
+	}
+	if n := cfg.Governor.EffectiveThreshold(mode, repoCount); n > 0 {
+		return n
 	}
 	return fallback
 }
