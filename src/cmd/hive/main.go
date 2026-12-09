@@ -6541,6 +6541,12 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// (#15788): show the upgrade animation before the kill.
 				b.dashSrv.AnnounceUpgrade(*a, time.Now())
 			}),
+			spoke.PermissionsSignalCallback(func(version int, recheck *spoke.PermissionRecheck) {
+				// The hub's permissions manifest version and, when its
+				// recorded grant is short, a recheck (#22484): re-run the
+				// App permission preflight now instead of at the next poll.
+				b.dashSrv.HandleHubPermissionSignal(version, recheck)
+			}),
 			spoke.VisibilityCallback(func(isPublic bool) {
 				if b.cfg.Hub.IsPublic != isPublic {
 					b.logger.Info("hub overrode visibility via heartbeat",
