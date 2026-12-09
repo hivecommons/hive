@@ -1,0 +1,1 @@
+- A person's decision on a pull request's current head (`/hive decision approve`, a GitHub Approve or the dashboard's Approve) now releases the linked-issue park for that PR, so a PR that closes an issue parked at `stage/045-needs-decision` merges instead of waiting at `stage/085-needs-decision` until someone removes the issue's label by hand (#22569).

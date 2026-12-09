@@ -123,7 +123,7 @@ var cardBandDefs = map[string]cardBandDef{
 		rule: "Add the admission label to let agents work on it, or close it."},
 	cardBandTurnOther: {label: "Other reason", group: cardGroupYourTurn, hideZero: true,
 		rule:   "Needs a person for a known reason that has no band of its own; the export's card_reason names it.",
-		prRule: "Needs a person for a known reason that has no band of its own, such as a red base branch, nobody to fix it, a dependency-bot PR still red after the hand-off time, a bot's red or conflicting PR labelled needs-human, a required check GitHub still shows unfinished though its job finished, or a PR ready for a person's merge whose merge state was not read yet; the export's card_reason names it."},
+		prRule: "Needs a person for a known reason that has no band of its own, such as a red base branch, nobody to fix it, a dependency-bot PR still red after the hand-off time, a bot's red or conflicting PR labelled needs-human, a required check GitHub still shows unfinished though its job finished, or a PR ready for a person's merge whose merge state was not read yet, or one whose only blocker is CI still pending; the export's card_reason names it."},
 	cardBandCheckFinished: {label: "Check if finished", group: cardGroupYourTurn, hideZero: true,
 		rule: "Several PRs merged or were closed on it and it is still open. Close it if it is done, or add " + churnTriagedMarker + " so agents keep going."},
 	cardBandToClose: {label: "Yours to close", group: cardGroupYourTurn,
@@ -1316,6 +1316,18 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		if stage == trackerNumberReadyForHuman && cardPRMergeStateUnread(row) {
 			return cardBand(cardBandTurnOther, cardStageCode(stage, "merge_state_unread"), cardMergeStateUnreadReason)
 		}
+		// A 090 PR whose merge state was read and whose only blocker is CI
+		// still pending (blocked — CI pending): a restart's cold cache
+		// leaves exactly this verdict, with no conflict and no red required
+		// check for the #21753 rule above to catch. It is not the author's
+		// to fix and not unread; it resolves when the checks report, so it
+		// is named as pending rather than No rule matched
+		// (hivecommons/hive#22582). In a repo whose auto-merge is off the
+		// classifier marks this verdict a hand merge, so it is already
+		// Merge by hand by this point.
+		if stage == trackerNumberReadyForHuman && row.verdict != nil && row.verdict.BlockedOnPendingCI() {
+			return cardBand(cardBandTurnOther, cardStageCode(stage, "ci_pending"), cardMergeCIPendingReason)
+		}
 		held := cardHeldBackStage(row, stage, facts, hasFacts)
 		// A PR the hive parked at 085 whose label the write-back gate kept
 		// off GitHub waits on a person's decision, as the Activity monitor
@@ -1346,6 +1358,11 @@ func cardPRMergeStateUnread(row cardPRRow) bool {
 	}
 	return row.pr.Mergeable == github.MergeableUnknown
 }
+
+// cardMergeCIPendingReason is the card reason of a 090 PR whose merge state
+// was read and whose only blocker is CI still pending
+// (MergeVerdict.BlockedOnPendingCI).
+const cardMergeCIPendingReason = "GitHub has not allowed the merge yet because CI is still pending on this head (checks running or not yet reported); it moves on once they report."
 
 // cardAuthorStageBand is 071/072: the author must push, unless this
 // repository's person takeover is on and the hive posted its notice.

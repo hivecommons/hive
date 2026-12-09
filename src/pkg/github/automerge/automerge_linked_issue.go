@@ -7,6 +7,14 @@ package automerge
 // reads every open same-repo issue the PR closes, once the head is
 // otherwise ready to merge, and refuses while one is held or parked on a
 // person. No state is kept: removing the label lets the next sweep merge.
+//
+// A park asks a person to decide, and that person often answers on the PR
+// that closes the issue rather than on the issue (`/hive decision approve`,
+// a GitHub Approve, the dashboard's Approve). That answer, bound to the PR's
+// current head, releases the park for this PR; otherwise the PR-side
+// decision and the issue-side park deadlock until someone removes the
+// issue's label by hand (hivecommons/hive#22569). A hold is never released
+// this way: it is not a question awaiting an answer.
 
 import (
 	"context"
@@ -70,6 +78,7 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 	fullRepo := owner + "/" + repo
 	caller := hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue")
 	readThisTick := map[int]bool{}
+	decided, decidedBy, decisionRead := false, "", false
 	for _, n := range contributorLaneLinkedIssues(pr.GetBody(), fullRepo) {
 		issue, _, err := c.gh.Issues.Get(caller, owner, repo, n)
 		if err != nil {
@@ -88,6 +97,16 @@ func (c *Engine) linkedIssueGate(ctx context.Context, owner, repo string, pr *gh
 			continue
 		}
 		if kind, label := c.linkedIssueBlock(labelNames(issue.Labels)); kind != "" {
+			if kind == linkedIssueReasonNeedsDecisionPrefix {
+				if !decisionRead {
+					decidedBy, decided = c.humanDecisionForHead(ctx, owner, repo, pr.GetNumber(), pr.GetHead().GetSHA())
+					decisionRead = true
+				}
+				if decided {
+					c.info("automerge: a person's decision on this PR's head releases the linked issue's park", "repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "label", label, "head", pr.GetHead().GetSHA(), "decided_by", decidedBy)
+					continue
+				}
+			}
 			reason := prstage.LinkedIssueReason(kind, n, label)
 			c.info("automerge: linked issue blocks merge", "repo", fullRepo, "pr", pr.GetNumber(), "issue", n, "label", label, "reason", reason)
 			return reason, nil
