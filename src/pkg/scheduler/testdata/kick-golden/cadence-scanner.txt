@@ -173,6 +173,7 @@ Your workdir is, at most, a checkout of the primary repo — never of the others
 🚨 RED MAIN — NEW PRs PAUSED (existing PRs and issue filing are not affected):
   golden-org/console: main red since 2026-11-01 08:00 UTC on unit; fix: no fix PR yet
     new PRs on golden-org/console are paused: required check "unit" has been red on main since 2026-11-01 08:00 UTC. No fix PR is open yet. A PR that fixes main is still accepted: reference the tracking issue with `Fixes #70` (hive-open-pr --issues 70). Existing PRs keep going, and the pause lifts automatically once the check is green on main.
+    FIX-MAIN TASK (one per repo): no fix PR is open — one agent opens it with `Fixes #70`; others wait. Do not repair PRs whose only failures are the red base checks.
 
 ## 🔴 FIX-BEFORE-NEW — your open PRs with failing CI or merge conflicts (1)
 
