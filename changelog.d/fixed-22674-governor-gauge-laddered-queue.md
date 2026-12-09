@@ -1,0 +1,1 @@
+- The Governor gauge needle and Pressure label now plot the open issues plus PRs the governor laddered on instead of the Overview actionable-now total, so the needle agrees with the mode; the actionable-now number is shown separately when it differs (#22674).
