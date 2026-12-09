@@ -285,6 +285,34 @@ project:
       red_main_threshold: 2h          # this repository only
 ```
 
+### Base reads: cancelled runs and lookback depth
+
+When the tip's run of a check is still running or was cancelled, base-red and
+the breaker resolve the check to its newest settled result: another completed
+run of it on the tip (such as its `merge_group` run), else the newest of the
+branch's last commits that settled it (`src/pkg/github/base_settled.go`). Two
+keys tune that reading ([#22658](https://github.com/hivecommons/hive/issues/22658)),
+hive-wide under `project` and per repository:
+
+- `red_main_cancelled_is_red` (default `false`): with `true`, a cancelled run
+  on the base branch counts as settled and red, so it can start or extend a
+  red-main window. Unset or `false` keeps a cancelled base run unknown (it
+  was superseded by the next merge). PR heads count a cancelled run as red
+  either way.
+- `red_main_settled_lookback` (default `20`): how many commits of the base
+  branch, the tip included, the lookback reads. It must be 1 to 100; a
+  larger value costs more check-run reads on a branch that has been unsettled
+  for long.
+
+```yaml
+project:
+  red_main_settled_lookback: 30       # hive-wide; unset means 20
+  repo_policies:
+    - repo: dakota-iso
+      red_main_cancelled_is_red: true # this repository only
+      red_main_settled_lookback: 10
+```
+
 ## Open held PR cap (`max_open_held_prs`)
 
 Agents can open PRs faster than people review them. With a cap set, a repo

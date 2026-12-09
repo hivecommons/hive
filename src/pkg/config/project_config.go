@@ -112,6 +112,19 @@ type ProjectConfig struct {
 	// Empty means 6h; repo_policies[].red_main_threshold overrides it per
 	// repo. See RepoRedMainThreshold in repo_policy.go.
 	RedMainThreshold string `yaml:"red_main_threshold,omitempty" json:"red_main_threshold,omitempty"`
+	// RedMainCancelledIsRed makes a cancelled check run on a base branch
+	// count as red for base-red and the red-main breaker
+	// (hivecommons/hive#22658). Unset or false keeps a cancelled base run
+	// unknown (superseded). PR heads count cancelled as red regardless.
+	// repo_policies[].red_main_cancelled_is_red overrides it per repo. See
+	// RepoRedMainCancelledIsRed in repo_policy.go.
+	RedMainCancelledIsRed *bool `yaml:"red_main_cancelled_is_red,omitempty" json:"red_main_cancelled_is_red,omitempty"`
+	// RedMainSettledLookback is how many commits of a base branch, the tip
+	// included, a base read walks for a check's newest settled result
+	// (hivecommons/hive#22658): 1 to 100. Unset means 20;
+	// repo_policies[].red_main_settled_lookback overrides it per repo. See
+	// RepoRedMainSettledLookback in repo_policy.go.
+	RedMainSettledLookback *int `yaml:"red_main_settled_lookback,omitempty" json:"red_main_settled_lookback,omitempty"`
 	// WritingGuide is the hive owner's instruction for how the issues, PRs and
 	// reviews its agents write should READ — length, structure, register — as
 	// free text (hivecommons/hive#7667). It is rendered into every default
