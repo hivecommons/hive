@@ -90,7 +90,28 @@ var (
 	verificationMarkerRe = regexp.MustCompile(`<!--\s*hive:verification\s+([^>]*?)\s*-->`)
 	verificationAttrRe   = regexp.MustCompile(`([a-z]+)=([^\s]+)`)
 	verificationPRRe     = regexp.MustCompile(`^(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?(\d+)$`)
+
+	// verifyCloseAwaitsRe matches a verification note saying the outcome
+	// still waits on a release that has not shipped or on the reporter
+	// retesting. "Nothing more to change in this repository" is not
+	// "resolved" while the fix is out of users' hands, so such an issue is
+	// parked for a person instead of closed (hivecommons/hive#22568).
+	verifyCloseAwaitsRe = regexp.MustCompile(`(?i)\b(?:` +
+		`unreleased|` +
+		`not\s+(?:yet\s+)?(?:been\s+)?(?:released|shipped)(?:\s+yet)?|` +
+		`(?:has|have|is|was)n['’]?t\s+(?:yet\s+)?(?:been\s+)?(?:released|shipped)|` +
+		`(?:needs?|requires?|depends\s+on|awaiting|pending|waiting\s+(?:on|for))\s+(?:a\s+|the\s+)?re-?test|` +
+		`(?:pending|awaiting|awaits|depends\s+on|waiting\s+(?:on|for)|once|until)\b[^.\n]{0,60}\brelease[sd]?|` +
+		`reporters?(?:['’]s)?\s+(?:should|must|can|could|has\s+to|have\s+to|needs?\s+to|to)\s+(?:re-?test|confirm|verify)` +
+		`)\b`)
 )
+
+// verifyCloseAwaitsReporter returns the phrase in body that says the outcome
+// still depends on an unreleased change or a reporter retest, or "".
+func verifyCloseAwaitsReporter(body string) string {
+	body = verificationMarkerRe.ReplaceAllString(body, "")
+	return strings.TrimSpace(verifyCloseAwaitsRe.FindString(body))
+}
 
 // VerificationMarker renders the marker an agent ends its verification note
 // with. verdict is VerificationVerdictComplete or VerificationVerdictPartial.
@@ -199,6 +220,10 @@ type verifyCloseFacts struct {
 	// ReporterGate is the reporter-confirmation close gate's reason ("" =
 	// not gated): a person confirms such a close.
 	ReporterGate string
+	// AwaitsReporter is the phrase in the latest verification note saying
+	// the fix waits on a release or a reporter retest ("" = none). Such an issue is parked, never
+	// closed (hivecommons/hive#22568).
+	AwaitsReporter string
 	// CrossRepo is set when the issue lives in a published copy of a
 	// source-of-truth tree (its default branch carries .hive-sync). The
 	// close then needs the change confirmed on that default branch, with the
@@ -266,6 +291,9 @@ func decideVerifyClose(f verifyCloseFacts) (verifyCloseAction, string) {
 	if f.ReporterGate != "" {
 		return verifyClosePark, "the reporter confirms this close"
 	}
+	if f.AwaitsReporter != "" {
+		return verifyClosePark, "the verification says the fix still waits on a release or a reporter retest (" + strconv.Quote(f.AwaitsReporter) + ")"
+	}
 	return verifyCloseClose, "verified complete; every cited PR merged, no open linked PR"
 }
 
@@ -320,10 +348,16 @@ func (c *Client) verifyCloseTimelineFacts(events []IssueEvent, repoFull string, 
 			// back to work, so earlier verdicts no longer stand
 			// (hivecommons/hive#21752). A later note counts again. A person's
 			// comment alone never does this: only the sweep checks permission.
-			verdicts, f.PRs, f.VerdictsDisagree = nil, nil, false
+			verdicts, f.PRs, f.VerdictsDisagree, f.AwaitsReporter = nil, nil, false, ""
 			seen = map[ChildRef]bool{}
 		case ev.Event == "commented" && ev.Body != "" && c.IsHiveAuthorLogin(ev.Actor):
 			noteVerdicts := parseVerificationMarkers(ev.Body)
+			if len(noteVerdicts) > 0 {
+				// The latest verdict note decides: one that says the fix waits
+				// on a release or a reporter retest parks the close, and a later
+				// note that does not say so lifts that.
+				f.AwaitsReporter = verifyCloseAwaitsReporter(ev.Body)
+			}
 			for _, v := range noteVerdicts {
 				// One note carrying both verdicts is ambiguous: fail closed.
 				if v.Verdict != noteVerdicts[0].Verdict {
