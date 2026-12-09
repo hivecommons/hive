@@ -86,7 +86,7 @@ func TestClassifyStackedPRs_HeadContainment(t *testing.T) {
 
 func TestClassifyStackedPRs_DraftStackCarriesNothing(t *testing.T) {
 	cands := []stackCandidate{
-		{Number: 10, HeadSHA: "S", BaseRef: "main", Draft: true, Body: "Carries #1"},
+		{Number: 10, HeadSHA: "S", BaseRef: "main", Draft: true, BodyTrusted: true, Body: "Carries #1"},
 		{Number: 1, HeadSHA: "A", BaseRef: "main"},
 	}
 	contains, _ := containsFrom(map[string][]string{"S": {"A"}})
@@ -108,7 +108,7 @@ func TestClassifyStackedPRs_IdenticalHeadsAreNotAStack(t *testing.T) {
 
 func TestClassifyStackedPRs_BodyConventionSkipsContainsCall(t *testing.T) {
 	cands := []stackCandidate{
-		{Number: 20, HeadSHA: "S", BaseRef: "main", Body: "Stack PR\n\nCarries #5"},
+		{Number: 20, HeadSHA: "S", BaseRef: "main", BodyTrusted: true, Body: "Stack PR\n\nCarries #5"},
 		{Number: 5, HeadSHA: "E", BaseRef: "main"},
 	}
 	contains, calls := containsFrom(nil)
@@ -146,8 +146,8 @@ func TestClassifyStackedPRs_NestedStackReportsOutermost(t *testing.T) {
 
 func TestClassifyStackedPRs_BodyCycleLeavesOneUncarried(t *testing.T) {
 	cands := []stackCandidate{
-		{Number: 7, HeadSHA: "A", BaseRef: "main", Body: "Carries #8"},
-		{Number: 8, HeadSHA: "B", BaseRef: "main", Body: "Carries #7"},
+		{Number: 7, HeadSHA: "A", BaseRef: "main", BodyTrusted: true, Body: "Carries #8"},
+		{Number: 8, HeadSHA: "B", BaseRef: "main", BodyTrusted: true, Body: "Carries #7"},
 	}
 	got := classifyStackedPRs(cands, defaultStackPolicy(), nil)
 	if len(got) != 1 {
@@ -163,7 +163,7 @@ func TestClassifyStackedPRs_NativeLayersNeverCarryEachOther(t *testing.T) {
 	l1, l2 := native, native
 	l1.Position, l2.Position = 1, 2
 	cands := []stackCandidate{
-		{Number: 40, HeadSHA: "L2", BaseRef: "main", Native: l2, Body: "Stack: #41"},
+		{Number: 40, HeadSHA: "L2", BaseRef: "main", Native: l2, BodyTrusted: true, Body: "Stack: #41"},
 		{Number: 41, HeadSHA: "L1", BaseRef: "main", Native: l1},
 	}
 	contains, _ := containsFrom(map[string][]string{"L2": {"L1"}})
@@ -174,7 +174,7 @@ func TestClassifyStackedPRs_NativeLayersNeverCarryEachOther(t *testing.T) {
 
 func TestClassifyStackedPRs_Disabled(t *testing.T) {
 	cands := []stackCandidate{
-		{Number: 10, HeadSHA: "S", BaseRef: "main", Body: "Carries #1"},
+		{Number: 10, HeadSHA: "S", BaseRef: "main", BodyTrusted: true, Body: "Carries #1"},
 		{Number: 1, HeadSHA: "A", BaseRef: "main"},
 	}
 	contains, _ := containsFrom(map[string][]string{"S": {"A"}})
@@ -801,5 +801,21 @@ func TestUpdateBranch_RefusesNativeStackLayer(t *testing.T) {
 	}
 	if updates.Load() != 0 {
 		t.Fatal("update-branch called on a native stack layer")
+	}
+}
+
+func TestClassifyStackedPRs_UntrustedBodyClaimsOnlyOwnPRs(t *testing.T) {
+	cands := []stackCandidate{
+		{Number: 20, HeadSHA: "S", BaseRef: "main", Author: "mallory", Body: "Carries #5, #6"},
+		{Number: 5, HeadSHA: "E", BaseRef: "main", Author: "alice"},
+		{Number: 6, HeadSHA: "F", BaseRef: "main", Author: "Mallory"},
+	}
+	contains, _ := containsFrom(nil)
+	got := classifyStackedPRs(cands, defaultStackPolicy(), contains)
+	if _, ok := got[5]; ok {
+		t.Fatalf("untrusted stack carried another author's PR: %+v", got)
+	}
+	if got[6].Stack != 20 {
+		t.Fatalf("same-author PR not carried: %+v", got)
 	}
 }
