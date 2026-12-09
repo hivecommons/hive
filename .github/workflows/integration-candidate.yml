@@ -648,6 +648,11 @@ jobs:
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_contributor_runtime_selection.sh
+    - name: Launcher failure diagnostics reach the console-diagnostics spool (#22606)
+      working-directory: .
+      env:
+        HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+      run: bash src/deploy/test_contributor_console_launcher_capture.sh
     - name: Contributor containers stage only the Claude credential and settings (#7836)
       working-directory: .
       env:
