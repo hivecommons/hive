@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.122.0)
+
+### Added
+
+- New `openviking` knowledge connector: point it at an OpenViking server (self-hosted or in-cluster, with an opt-in per-connector `scope.allow_private`) and a user or admin API key referenced through `auth.env`/`auth.file`, list the `viking://` roots to sync, and the files under them become hive knowledge facts carrying their `viking://` source URI. The connector runs in the hive, so agent workers find the runbooks through hive knowledge without the credential, an MCP server or any egress change, and memories or roots you did not select stay out (#22539).
+
+### Fixed
+
+- The task-list sweep's `blocked` label and blocked-on comment for a partially addressed issue whose remainder waits on open work now go through the write-back gate, so a paused or write-restricted repo is left untouched (#22571).
+- Contributor dispatch now honors GitHub native "blocked by" issue dependencies even when the issue has no bead record, so an issue with an open blocker is withheld from the contributor ready queue and refused by live WebSocket assignment, and a blocker edge with no readable issue identity withholds the issue as dependency_unknown instead of being treated as satisfied (#22618).
+- writeback: record the remainder-blocked sweep in the direct-write baseline (#22625)
+
 ## 2026-12-09 (v6.121.1)
 
 ### Fixed
