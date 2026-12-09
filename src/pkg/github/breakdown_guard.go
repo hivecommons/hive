@@ -230,10 +230,3 @@ func concurrentBreakdownRefusal(parentRepo string, parent int, b breakdownBlock)
 	return fmt.Sprintf("not filed: %s is already breaking %s#%d down and its sub-issues %s are open; do not split it again. Work or comment on those sub-issues, or comment on the parent if that breakdown missed something",
 		b.Holder, parentRepo, parent, strings.Join(names, ", "))
 }
-
-// breakdownClaimedRefusal is the result text for a child of a parent another
-// principal has claimed: that principal owns the parent's breakdown.
-func breakdownClaimedRefusal(parentRepo string, parent int, holder string) string {
-	return fmt.Sprintf("not filed: %s#%d is already claimed by %s, who owns its breakdown; do not split it. Work its sub-issues once they are filed, or pick other work",
-		parentRepo, parent, holder)
-}
