@@ -218,7 +218,7 @@ func (c *Client) SweepRedMain(ctx context.Context, now time.Time) (RedMainSweepR
 			if !rules.Required[check] {
 				continue
 			}
-			run := redmain.RedRun{URL: cr.GetHTMLURL(), Paths: c.redMainAnnotatedPaths(ctx, owner, name, cr.GetID())}
+			run := redmain.RedRun{URL: cr.GetHTMLURL(), SHA: cr.GetHeadSHA(), Paths: c.redMainAnnotatedPaths(ctx, owner, name, cr.GetID())}
 			if cr.CompletedAt != nil {
 				run.CompletedAt = cr.GetCompletedAt().Time
 			}
