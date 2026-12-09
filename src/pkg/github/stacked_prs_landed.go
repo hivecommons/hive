@@ -73,14 +73,14 @@ func (c *Client) markLandedViaStack(ctx context.Context, owner, name string, num
 		c.logger.Warn("stacked PRs: could not ensure label", slog.String("repo", repo), slog.String("error", err.Error()))
 	}
 	if !c.hasLandedViaStackComment(ctx, owner, name, number, stack) {
-		if _, _, err := c.client.Issues.CreateComment(ctx, owner, name, number, &gh.IssueComment{Body: &body}); err != nil { // writeback:gated — WritebackAllowed(KindSupersessionNotice) consulted above
+		if _, _, err := c.client.Issues.CreateComment(ctx, owner, name, number, &gh.IssueComment{Body: &body}); err != nil { // writeback:gated: WritebackAllowed(KindSupersessionNotice) consulted above
 			if c.logger != nil {
 				c.logger.Warn("stacked PRs: landed note failed", slog.String("repo", repo), slog.Int("pr", number), slog.String("error", err.Error()))
 			}
 			return
 		}
 	}
-	if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, name, number, []string{StackLandedLabel}); err != nil && c.logger != nil { // writeback:gated — WritebackAllowed(KindSupersessionNotice) consulted above
+	if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, name, number, []string{StackLandedLabel}); err != nil && c.logger != nil { // writeback:gated: WritebackAllowed(KindSupersessionNotice) consulted above
 		c.logger.Warn("stacked PRs: landed label failed", slog.String("repo", repo), slog.Int("pr", number), slog.String("error", err.Error()))
 	}
 	if action != config.StackMergedClose {
@@ -90,7 +90,7 @@ func (c *Client) markLandedViaStack(ctx context.Context, owner, name string, num
 		return
 	}
 	closed := "closed"
-	if _, _, err := c.client.Issues.Edit(ctx, owner, name, number, &gh.IssueRequest{State: &closed}); err != nil && c.logger != nil { // writeback:gated — WritebackAllowed(KindSupersessionClose) consulted above
+	if _, _, err := c.client.Issues.Edit(ctx, owner, name, number, &gh.IssueRequest{State: &closed}); err != nil && c.logger != nil { // writeback:gated: WritebackAllowed(KindSupersessionClose) consulted above
 		c.logger.Warn("stacked PRs: close failed", slog.String("repo", repo), slog.Int("pr", number), slog.String("error", err.Error()))
 	}
 }
