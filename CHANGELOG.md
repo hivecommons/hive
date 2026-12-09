@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.116.0)
+
+### Added
+
+- The `-- hive:` attribution trailer on hive-opened PRs, issues and agent comments now ends with `hive_version=<version>`, the build version `hive --version` reports, so a reporter can tell which hive build wrote it ([#22516](https://github.com/hivecommons/hive/issues/22516)).
+- Sandbox Job kicks: the agent CLI's output now streams while it runs (claude as stream-json) and is teed to the container log and to a capped `.hive/agent-<kick>.log` in the workspace, so a kick killed at its deadline still shows what it was doing; the Job log is read back from its tail, so a transcript past 16 MiB keeps its final result record ([#22527](https://github.com/hivecommons/hive/issues/22527), part of [#22520](https://github.com/hivecommons/hive/issues/22520)).
+
 ## 2026-12-09 (v6.115.0)
 
 ### Added
