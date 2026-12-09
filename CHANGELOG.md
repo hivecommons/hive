@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-09 (v6.114.0)
+
+### Added
+
+- Relay and hub: per-role token usage (executor, prewalk, advisor) reported on task_complete/task_failed, stored on run records, and shown as tokens-per-run, tokens-per-merged-PR and cost columns on effective models, run configurations and the governor's PRs-by-model view.
+
+### Fixed
+
+- fleet-report: only `proxy_plain_forward_refused` refusals of a private (`class=private`) destination stay local; refusals of link-local (cloud metadata), carrier-grade NAT, multicast and unspecified destinations are filed upstream again, matching the CONNECT and transparent tunnel rule from #21308 (#22499)
+- A Job-runtime kick pod that is still pulling its images (Pulling/Pulled events, an image-pull back-off) is no longer failed at the start grace: the grace extends to 4× `start_grace_s` and fails at that cap as the new `job_start_stalled` (self-reported as `sandbox_job_start_stalled`), while a silent pod still fails at the base as `job_never_started`. A `job_never_started` kick is now retried once on another node, and a node with 3 of them in an hour is avoided for 30 minutes. The sandbox Role gains read access to events (#22507).
+- The PR duplicate guard now refuses an agent PR when an open PR by a person references the same issue (in any repository, with or without a closing keyword) and already edits every file the agent's PR would, so the hive no longer opens a second PR beside a contributor's fix for a cross-repo tracker ([#22514](https://github.com/hivecommons/hive/issues/22514)).
+
 ## 2026-12-09 (v6.113.0)
 
 ### Added

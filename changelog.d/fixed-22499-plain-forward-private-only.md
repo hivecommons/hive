@@ -1,1 +1,0 @@
-- fleet-report: only `proxy_plain_forward_refused` refusals of a private (`class=private`) destination stay local; refusals of link-local (cloud metadata), carrier-grade NAT, multicast and unspecified destinations are filed upstream again, matching the CONNECT and transparent tunnel rule from #21308 (#22499)
