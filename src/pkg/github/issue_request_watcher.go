@@ -763,20 +763,37 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			if fi != nil {
 				requestedAt = fi.ModTime()
 			}
-			open, gErr := c.priorBreakdownChildren(ctx, req, requestedAt)
+			block, gErr := c.priorBreakdownChildren(ctx, req, requestedAt)
 			if gErr != nil {
 				c.logger.Warn("issue-request watcher: could not read the parent's sub-issues; repeat-breakdown guard skipped",
 					slog.String("repo", req.Repo), slog.Int("parent", req.Parent), slog.String("error", gErr.Error()))
-			} else if len(open) > 0 {
+			} else if block.Blocked() {
 				parentRepo := c.crossRepoParent(req)
 				if parentRepo == "" {
 					parentRepo = req.Repo
 				}
-				refusal := repeatBreakdownRefusal(parentRepo, req.Parent, open)
+				// A second agent breaking the parent down at the same time,
+				// or one whose parent another principal has claimed
+				// (hivecommons/hive#22614), is refused with the same audit
+				// action, naming both agents.
+				refusal := repeatBreakdownRefusal(parentRepo, req.Parent, block.Open)
+				reason := "earlier_breakdown"
+				if block.Holder != "" {
+					refusal = concurrentBreakdownRefusal(parentRepo, req.Parent, block)
+					reason = "concurrent_breakdown"
+					if block.ClaimHeld {
+						reason = "parent_claimed"
+					}
+				}
+				extra := []string{"open_children", strconv.Itoa(len(block.Open)), "reason", reason, "requesting_agent", req.Agent}
+				if block.Holder != "" {
+					extra = append(extra, "holder", block.Holder)
+				}
 				c.recordWriteAudit(AuditActionAgentIssueRepeatBreakdownRefused, meta,
-					WriteTarget{Repo: parentRepo, Number: req.Parent}, "open_children", strconv.Itoa(len(open)))
-				c.logger.Info("issue-request watcher: refused a repeat breakdown of a parent with open children",
-					slog.String("repo", req.Repo), slog.Int("parent", req.Parent), slog.Int("open_children", len(open)), slog.String("agent", req.Agent))
+					WriteTarget{Repo: parentRepo, Number: req.Parent}, extra...)
+				c.logger.Info("issue-request watcher: refused a repeat breakdown of a parent",
+					slog.String("repo", req.Repo), slog.Int("parent", req.Parent), slog.Int("open_children", len(block.Open)),
+					slog.String("agent", req.Agent), slog.String("holder", block.Holder), slog.String("reason", reason))
 				c.writeIssueResult(path, IssueResponse{OK: false, Error: refusal, At: nowFn().UTC().Format(time.RFC3339)})
 				_ = os.Remove(path)
 				c.issueClearRetry(path)
