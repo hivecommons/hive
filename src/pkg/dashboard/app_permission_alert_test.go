@@ -247,7 +247,10 @@ func TestAppPermissionPreflightComparesAppToSourceManifest(t *testing.T) {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(apphealth.PermissionManifest{AppSlug: "hive-source", Version: 3, Permissions: []apphealth.PermissionManifestEntry{
+		// The manifest's app_slug names the source App; it must match the
+		// installed App for the manifest to be applied (an App's manifest is
+		// never merged over a different App).
+		_ = json.NewEncoder(w).Encode(apphealth.PermissionManifest{AppSlug: "hivecommons-hive", Version: 3, Permissions: []apphealth.PermissionManifestEntry{
 			{Name: apphealth.PermissionOrganizationHooks, Level: "write", Feature: "creating the GitHub webhook automatically"},
 			{Name: "actions", Level: "read", Feature: "reading workflow runs"},
 			// Already granted below: must NOT be reported.
@@ -261,7 +264,14 @@ func TestAppPermissionPreflightComparesAppToSourceManifest(t *testing.T) {
 		"issues": "write", "pull_requests": "write", "contents": "read",
 		"checks": "read", "workflows": "write",
 	}
-	stubPreflightProbe(t, &appGrants, nil)
+	oldProbe := installationPermissionProbe
+	t.Cleanup(func() { installationPermissionProbe = oldProbe })
+	installationPermissionProbe = func(context.Context, *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
+		return &ghpkg.InstallationInfo{
+			InstallationID: 1, Account: "hivecommons", AccountType: "Organization",
+			AppSlug: "hivecommons-hive", Permissions: appGrants,
+		}, nil
+	}
 	oldIdentity := appIdentityProbe
 	t.Cleanup(func() { appIdentityProbe = oldIdentity })
 	appIdentityProbe = func(context.Context, *ghpkg.AppAuth) (ghpkg.AppIdentity, error) {
@@ -285,7 +295,7 @@ func TestAppPermissionPreflightComparesAppToSourceManifest(t *testing.T) {
 	}
 	for _, want := range []string{
 		"this hive's GitHub App `hivecommons-hive`",
-		"2 permissions the source App `hive-source` declares",
+		"2 permissions the source App `hivecommons-hive` declares",
 		"`organization_hooks: write`",
 		"`actions: read`",
 		"https://github.com/organizations/kubestellar/settings/apps/hivecommons-hive/permissions",
