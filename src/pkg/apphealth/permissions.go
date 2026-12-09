@@ -315,8 +315,9 @@ type PermissionGapContext struct {
 // source App it was compared against, and links the App's Permissions & events
 // page at the App OWNER when that is known.
 //
-// It returns "" when missing is empty, so callers can clear the banner on that
-// signal alone.
+// It returns "" only when there is nothing to report at either level (no
+// App-level gap and no unaccepted installation grant), so callers can clear
+// the banner on that signal alone.
 func PermissionGapMessage(missing []PermissionRequirement, ctx PermissionGapContext) string {
 	if len(missing) == 0 && len(ctx.InstallationPending) == 0 {
 		return ""
