@@ -1710,7 +1710,7 @@ full week back under every threshold).
 | --- | --- | --- |
 | App base refreshes per merged PR | `refreshes_per_merged_pr` | mean above 1.5 |
 | pull_request runs cancelled on a head a refresh replaced | `refresh_cancelled_run_share` | above 20% of the week's pull_request runs |
-| Releases published per day | `release_merges_per_day` | above 6 |
+| Releases published per day | `release_merges_per_day` | above 6; informational only (never over threshold) on a line that releases automatically per merge, where the two refresh measures carry the cost |
 | Latest approving review to merge | `approval_to_merge_median` / `approval_to_merge_p90` | median above 4h or p90 above 24h |
 
 ### CI reporting reconciliation
