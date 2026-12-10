@@ -11,6 +11,29 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.135.1)
+
+### Fixed
+
+- On phones the Activity monitor's step pill now stacks above the Decide row's padded tap area, so tapping the pill opens the read-only pipeline sheet instead of starting a human decision.
+- Let hive decide no longer leaves an issue parked when the stage writer fails to take `stage/045-needs-decision` off: the un-park resubmits its idempotent fact, so the issue lands on `stage/010-actionable` instead of the sweep stripping that label and re-parking it, and a repeat click now lifts the stuck park instead of reporting that nothing changed ([#22827](https://github.com/hivecommons/hive/issues/22827)).
+- The contributor relay now credits a fix-pr task with its own target PR once the PR's head has moved off the SHA the hub dispatched to a commit made after the task started, instead of refusing it as "not this task's work" because it predates the task, so a fix pushed without a verdict no longer fails as `idle_timeout` (hivecommons/hive#22731).
+- A label add or remove that GitHub applies but answers with a 5xx is now read back and counted as applied, so a claim whose stage-label write hit such a 500 no longer fails as "effect outcome uncertain" and gets stuck in the issue-request queue.
+
+## 2026-12-10 (v6.135.0)
+
+### Added
+
+- **Crux adds four reusable, domain-neutral building blocks: an idempotent effect ledger with a write-back gate, a tamper-evident audit chain, declarative sandbox isolation profiles, and an ordered decision pipeline.** Each package is standard-library only, ships with table tests, and keeps its vocabulary opaque to the caller; `src/crux/examples/effectdemo` runs an ambiguous external write, reconciles it once, and records the result in the audit chain.
+- **Settings → Skills** now lets an operator add, edit, and delete a hive's own skills from the dashboard, and assign them to `skills.default` or an individual agent, without filesystem access to `/data` ([#22797](https://github.com/hivecommons/hive/issues/22797)). A hosted user previously had no path to this at all: skills could only be written into `/data/skills/` and wired up by hand-editing yaml-only `skills.default[]` / `agents.<key>.skills[]`. The tab writes files atomically, refuses names outside `^[a-z0-9][a-z0-9-]{0,63}$` and bodies over the 8 KiB injection cap, refuses deletion while a declaration still names the skill (listing the agents), shows every file including ones the loader skips and why, and takes effect on the next kick with no restart. Every write is audited with the acting user.
+
+### Fixed
+
+- **A relay task that completes without a PR no longer appears in the issue's claim ledger as a revoked lease.** A `no_work_needed`, `blocked`, `wrong_base` or idle `task_complete` released the contributor's claim with the reason `lease revoked`, the same words used for the TTL backstop, a refused resume or an operator requeue, so a normal completion read like an abandoned claim. Such a release now reads `released (task completed: <verdict>)`, or `released (task completed without a PR)` for an idle completion. Real revocations still say `lease revoked`, and the reclaim cooldown is unchanged. (hivecommons/hive#22741)
+- **Activity monitor header controls are reachable on phones again** (hivecommons/hive#22815). Below 480px the activity monitor header puts its title on its own line and wraps the ⚙ / ⧉ / ⛶ / 📺 controls under it at full tap size, so pop out, full screen and display mode no longer sit off screen. The floating usage gauges hide at that width (the Overview "Usage left" dials still show them), so they no longer cover the settings and pop-out buttons.
+- A `fix-pr` task pushed to an idle contributor relay is now a boundary dispatch whose prompt no longer asks the agent to park and resume work that does not exist, and a requeued `fix-pr` task now carries the PR's title, URL and current head with its reason in words (such as `fork-workflow-update`) instead of the bare reason code.
+- A local contributor no longer holds forever on a `stale` quota reading left in the default pool dir by a dead publisher (for example an earlier container run); with no fresh publisher marker the guard treats it as unprovisioned and warns once (#22729).
+
 ## 2026-12-10 (v6.134.6)
 
 ### Fixed

@@ -2924,8 +2924,15 @@
          slop reaches --sp-1 above the pill and the rest of the tap target
          below it, into the strip line beside the step pill, so it never
          covers the title link above; z-index lifts it over the strip line,
-         which paints later. The … sits --sp-4 (8px) clear of the verb
-         before it, so a near miss on … never lands on Approve. */
+         which paints later. The step pill itself is lifted one layer higher
+         (hivecommons/hive#22816): the slop reaches ~28px down and used to
+         cover the pill below a Decide row, so a tap on the visible pill
+         started a decision. The strip row clips the pill and its own hit
+         pad, so lifting it claims only the strip row's box: the gap between
+         the gate and the strip row stays the gate's. The … sits --sp-4
+         (8px) clear of the verb before it, so a near miss on … never lands
+         on Approve. */
+      #activity-monitor-section .ham-row > .ham-strip-row > .ham-pill, #activity-monitor-section .ham-sub > .ham-strip-row > .ham-pill { z-index: 2; }
       #activity-monitor-section .ham-human-gate { display: inline-flex; overflow: visible; line-height: inherit; vertical-align: baseline; }
       #activity-monitor-section .ham-human-gate > .ham-gate-act, #activity-monitor-section .ham-human-gate .ham-gate-more, #activity-monitor-section .ham-human-gate > button.ham-gate-status { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap-target); min-height: 0; height: auto; padding-block: 0; line-height: inherit; }
       #activity-monitor-section .ham-human-gate > .ham-gate-act::before, #activity-monitor-section .ham-human-gate .ham-gate-more::before, #activity-monitor-section .ham-human-gate > button.ham-gate-status::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--sp-1)); bottom: calc(100% + var(--sp-1) - var(--tap-target)); }
@@ -37289,7 +37296,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const interval = Array.isArray(r.score_interval) && r.score_interval.length === 2 ? ` · score interval ${(Number(r.score_interval[0]) || 0).toFixed(3)}–${(Number(r.score_interval[1]) || 0).toFixed(3)}` : '';
           const tip = `${model} · ${r.setup || 'unknown'}\n${r.configuration || ''}\n${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name">${escapeHtml(model)}<span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.reason || '')}</div></div>
+            <div><div class="gov-pr-model-name">${escapeHtml(model)}<span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.reason || '')}</div></div>
             <div class="gov-pr-verdict-nums">${cols.map(c => `<div data-label="${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}">${escapeHtml(governorPRModelSummaryValue(r, c))}</div>`).join('')}</div>
           </button>`;
         }).join('');
