@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // claudeSessionFileVar names the pane-shell variable holding the file that
@@ -97,8 +96,13 @@ var errClaudeHeadlessNotLaunched = errors.New("headless claude command not built
 
 // deliverClaudeHeadlessKickLocked runs one headless Claude turn for a kick.
 // skipClear is the resume-kick flag: a resumed kick continues the recorded
-// session even when ClearOnKick is on. Caller holds m.mu.
+// session even when ClearOnKick is on. Caller holds m.mu, which is released
+// across the setup pause and the text-to-Enter pause (#22757) and held again
+// on every return.
 func (m *Manager) deliverClaudeHeadlessKickLocked(agent *AgentProcess, message, trigger string, skipClear bool) error {
+	// No unlock has happened since deliverKickLocked pinned the session, so
+	// the current epoch is the pinned one.
+	pinEpoch := agent.kickEpoch
 	claudeCmd := agent.claudeHeadlessTurnCmd
 	if strings.TrimSpace(claudeCmd) == "" {
 		return m.kickDeliveryFailedLocked(agent, "build headless claude turn", errClaudeHeadlessNotLaunched)
@@ -106,7 +110,9 @@ func (m *Manager) deliverClaudeHeadlessKickLocked(agent *AgentProcess, message, 
 	if err := m.tmuxSendKeysForAgent(agent, "C-u"); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "clear input", err)
 	}
-	time.Sleep(staleCheckDelay)
+	if !m.kickChunkPauseUnlocked(agent, pinEpoch, staleCheckDelay) {
+		return m.kickAbandonedErr(agent, trigger, false)
+	}
 
 	// The CLI still talks to an inference route, so the action-forcing
 	// suffix weak OSS models need applies here as on the interactive path.
@@ -123,7 +129,9 @@ func (m *Manager) deliverClaudeHeadlessKickLocked(agent *AgentProcess, message, 
 	if err := m.tmuxSendLiteralForAgent(agent, cmd); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "send text", err)
 	}
-	time.Sleep(textToEnterDelay)
+	if !m.kickChunkPauseUnlocked(agent, pinEpoch, textToEnterDelay) {
+		return m.kickAbandonedErr(agent, trigger, true)
+	}
 	if err := m.tmuxSendEntersForAgent(agent); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "submit prompt", err)
 	}
