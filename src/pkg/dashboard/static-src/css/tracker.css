@@ -58,12 +58,6 @@
        hamFilter actions), one control per line at tap height. Desktop
        never shows either. */
     .ham-compact { display: none; }
-    /* The compact chips scroll sideways once they outrun the bar (#22814).
-       tracker-filter-state.js flags the edges that hide chips; each one
-       fades, so a chip cut by the edge reads as "more this way". */
-    .ham-compact-scroll[data-overflow-end="true"] { -webkit-mask-image: linear-gradient(to left, transparent 0, black var(--sp-7)); mask-image: linear-gradient(to left, transparent 0, black var(--sp-7)); }
-    .ham-compact-scroll[data-overflow-start="true"] { -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--sp-7)); mask-image: linear-gradient(to right, transparent 0, black var(--sp-7)); }
-    .ham-compact-scroll[data-overflow-start="true"][data-overflow-end="true"] { -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--sp-7), black calc(100% - var(--sp-7)), transparent 100%); mask-image: linear-gradient(to right, transparent 0, black var(--sp-7), black calc(100% - var(--sp-7)), transparent 100%); }
     .ham-filter-sheet-body { white-space: normal; }
     .ham-filter-sheet .ham-toolbar { flex-direction: column; align-items: stretch; gap: var(--sp-3); margin: 0; }
     .ham-filter-sheet .ham-toolbar .ham-chips { display: flex; }

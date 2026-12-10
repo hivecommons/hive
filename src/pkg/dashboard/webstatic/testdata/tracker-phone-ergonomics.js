@@ -18,31 +18,6 @@
   const tapTarget = parseFloat(getComputedStyle(section).getPropertyValue('--tap-target')) || 0;
   assert(tapTarget >= 44 - tolerance, `--tap-target on the section is ${tapTarget}px, want ≥ 44px`);
   const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
-  // #22814: every header control sits inside the card and the viewport
-  // (the card body clips sideways, so a control past its edge is
-  // unreachable), and the title row never outgrows its box.
-  const header = section.querySelector('.dash-card-header');
-  const title = header && header.querySelector('.dash-card-title');
-  assert(!!title, 'activity monitor header has a .dash-card-title');
-  if (title) {
-    assert(title.scrollWidth <= title.clientWidth + tolerance, `header title row overflows: scrollWidth ${title.scrollWidth} > clientWidth ${title.clientWidth}`);
-    const card = section.getBoundingClientRect();
-    for (const el of header.querySelectorAll('button')) {
-      if (!visible(el)) continue;
-      const b = el.getBoundingClientRect();
-      const inside = b.left >= Math.max(0, card.left) - tolerance && b.right <= Math.min(innerWidth, card.right) + tolerance;
-      assert(inside, `header control ${el.id || el.className} at ${Math.round(b.left)}–${Math.round(b.right)} lies outside the card / viewport (${Math.round(Math.max(0, card.left))}–${Math.round(Math.min(innerWidth, card.right))})`);
-    }
-  }
-  // #22814: the compact filter chips get most of the sticky bar, not a
-  // strip squeezed beside the counters; a strip that still scrolls flags
-  // its hidden edge for the fade.
-  const bar = section.querySelector('.ham-sticky');
-  const strip = section.querySelector('.ham-compact-scroll');
-  if (bar && strip && visible(strip)) {
-    assert(strip.clientWidth >= bar.clientWidth / 2, `compact filter strip is ${strip.clientWidth}px of a ${bar.clientWidth}px bar, want at least half`);
-    if (strip.scrollWidth > strip.clientWidth + tolerance && strip.scrollLeft === 0) assert(strip.dataset.overflowEnd === 'true', 'a compact strip with chips past its right edge flags data-overflow-end');
-  } else assert(false, 'compact filter strip is shown on a phone');
   // #22814: an unchecked select button draws a checkbox, never a blank box.
   const sel = section.querySelector('.ham-row > .ham-row-tools > .ham-sel[aria-checked="false"]');
   if (sel) {

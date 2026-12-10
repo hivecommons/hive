@@ -49,9 +49,6 @@
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
       .ham-sticky .ham-merged-sub { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
-      /* The bee and ⛓ name the two counters; their words stay for screen
-         readers only, so the filter chips get the bar's width (#22814). */
-      .ham-sticky .ham-merged-label, .ham-sticky .ham-queue-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
       .ham-compact-scroll::-webkit-scrollbar { display: none; }
@@ -187,21 +184,9 @@
         flex-wrap: wrap;
         row-gap: var(--sp-2);
       }
-      /* The title row wraps its own controls under the name rather than
-         pushing them past the card edge, and a name too long for the line
-         ellipsises (#22814: the activity monitor's ⧉ ⛶ 📺 sat outside a
-         clipped card). */
       .dash-card-header .dash-card-title {
         min-width: 0;
         overflow-wrap: anywhere;
-        flex-wrap: wrap;
-        row-gap: var(--sp-2);
-      }
-      .dash-card-header .dash-card-title-text {
-        flex: 0 1 auto;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
       }
       /* iOS Safari zooms the page when a focused control is under 16px. */
       input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
