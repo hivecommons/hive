@@ -242,6 +242,11 @@ func withForkWorkflowUpdateAsk(asks []string) []string {
 // author-update-owed head.
 func ReasonDiagnosis(reason string) (checks, asks []string) {
 	checks, asks, _ = nudgeDiagnosis(reason, stageDetail{})
+	if len(asks) == 0 {
+		// withForkWorkflowUpdateAsk returns an empty, non-nil slice; keep
+		// "no asks" nil so callers can tell it from a rendered list.
+		return checks, nil
+	}
 	return checks, withForkWorkflowUpdateAsk(asks)
 }
 
