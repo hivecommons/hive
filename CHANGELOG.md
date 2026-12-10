@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.136.4)
+
+### Fixed
+
+- Runs on backends whose relay does not report prewalk/advisor (Claude, Codex, Copilot, Agy, Pi) now read `roles: not reported` with mode `unreported` instead of `prewalk: unknown | advisor: unknown`, so they are told apart from legacy records Hive has no metadata for and are never counted as solo; Operations verdicts show them as "roles not reported", and an observed prewalk handoff records prewalk as used (#22873).
+
+## 2026-12-10 (v6.136.3)
+
+### Fixed
+
+- **A claude contributor no longer stalls silently on Claude Code's "Try the new fullscreen renderer?" dialog.** The relay did not recognise the upsell, so the readiness check read the pane as still starting: `relay-status.json` said `waiting-on-cli` with `cli_reason: null`, the log went quiet, and the contributor took no task until someone attached to the tmux session or `CLI_READY_TIMEOUT_MS` ran out. The relay now answers the upsell with "Not now", leaving the renderer unchanged for the agent and for a local contributor's shared Claude config. When the CLI shows any other menu the relay does not recognise for three polls in a row, the wait sets `cli_reason` to a message with the attach command and logs it, and a readiness timeout now includes that reason. (hivecommons/hive#22725)
+
 ## 2026-12-10 (v6.136.2)
 
 ### Fixed
