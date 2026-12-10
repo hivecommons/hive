@@ -89,6 +89,10 @@ func TestPublishFleetReports_PostsReportAndRecordsState(t *testing.T) {
 		// Every join enriches the issue (#13470): label + Affected block.
 		case strings.Contains(r.URL.Path, "/labels"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"name": fleetreport.LabelSelfReport})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/hivecommons/hive/issues/7":
+			// An ambiguous label write is settled by reading the labels back
+			// (hivecommons/hive#22817).
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "labels": []map[string]any{{"name": fleetreport.LabelSelfReport}}})
 		case r.Method == http.MethodPatch && r.URL.Path == "/repos/hivecommons/hive/issues/7":
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7})
 		default:

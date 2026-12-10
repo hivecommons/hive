@@ -171,6 +171,12 @@ func TestClearExecutedDecisionNeedsHumanNotContentDeduped(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "check_suites": []map[string]any{{"id": 1, "created_at": "2026-12-07T14:58:10Z"}}})
 			return
 		}
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/11" {
+			// The 502 removal is settled by reading the labels back
+			// (hivecommons/hive#22817): needs-human is still on the PR.
+			json.NewEncoder(w).Encode(map[string]any{"number": 11, "labels": []map[string]string{{"name": "needs-human"}}})
+			return
+		}
 		t.Errorf("unexpected request: %s", r.URL)
 		w.WriteHeader(http.StatusNotFound)
 	}))
