@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.134.1)
+
+### Fixed
+
+- A relay contributor is no longer handed an issue whose claim the hive could not record. During a GitHub rate-limit window the claim's admission check failed, the assignment went ahead on the relay lease alone, and since a hive agent's claim gate reads only the claim ledger, the scanner claimed the same issue minutes later and both opened PRs in ten repositories. The assignment is now rolled back when its contributor claim is refused or cannot be checked, as already happened for Forgejo, so an issue a relay holds always refuses a later agent claim (#22749).
+
 ## 2026-12-10 (v6.134.0)
 
 ### Added
