@@ -695,7 +695,11 @@
     .nav-chip--attention, .oc-waiting-on-you { --nav-chip-color: var(--status-attention); }
     .oc-waiting-on-you { flex: 0 0 auto; cursor: pointer; font-weight: 600; }
     .oc-waiting-on-you[hidden] { display: none; }
-    #oc-settings-btn { flex: 0 0 auto; }
+    #oc-settings-btn { flex: 0 0 auto; position: relative; }
+    /* Warning count for skill files the loader will skip. It is informational,
+       never an error, and hidden at zero. */
+    .settings-skills-warn { min-width: 16px; height: 16px; padding: var(--sp-0) var(--sp-1); border-radius: var(--r-pill); background: var(--status-warn); color: var(--text); font-size: var(--fs-2xs); font-weight: 800; line-height: 16px; text-align: center; }
+    .settings-skills-warn[hidden] { display: none; }
     .oc-topbar .git-version { color: var(--muted); }
     .oc-health-badge, #welcome-topbar-btn, #oc-help-menu-wrap, #oc-gh-avatar-wrap { flex: 0 0 auto; }
     #oc-gh-avatar-wrap, #oc-help-menu-wrap { position: relative; }
@@ -10550,7 +10554,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
       <button class="nav-chip nav-chip--icon nav-chip--action layout-toggle" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode">☾</button>
       <a class="nav-chip nav-chip--action" id="oc-matrix-tab" href="?kiosk=1&amp;view=reader" target="_blank" rel="noopener" title="Code activity — published pushed changes as readable paragraphs (opens in a new tab)" aria-label="Code activity" hidden><span class="nav-chip__label">Code activity</span></a>
-      <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span></button>
+      <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
       <span id="dashboard-custom-style-note" class="nav-chip nav-chip--status nav-chip--neutral dashboard-custom-style-note" style="display:none" role="status"></span>
       <!-- Agent Logs hidden (redundant with per-agent output) -->
       <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden></button>
@@ -64930,6 +64934,7 @@ function burnAreaChart() {
       // Update Light health badge with hover detail
       renderNavbarHealthBadge(document.getElementById('oc-health'), data);
       renderProviderStrip(document.getElementById('oc-providers'), data.providers);
+      renderSettingsSkillsWarning(document.getElementById('oc-settings-skills-warn'), (data.platform || {}).skills);
       if (typeof subscriptionGaugeRefresh === 'function') subscriptionGaugeRefresh();
       if (typeof accountIdentityRefresh === 'function') accountIdentityRefresh();
       renderGhRateLimits(data.ghRateLimits || {});
@@ -65219,6 +65224,28 @@ function burnAreaChart() {
         (p.next_action ? ' — ' + p.next_action : '')).join('\n');
       el.setAttribute('aria-label', 'AI providers needing attention: ' + bad.map(p => p.provider).join(', '));
       el.hidden = false;
+    }
+
+    // Skills skipped count (Settings → Skills): a file in the registry that the
+    // loader refuses is invisible until the tab is opened, so the Settings chip
+    // carries a warning count. Informational only — never an error, and a
+    // skipped file blocks nothing. Read from the /api/status poll the top bar
+    // already consumes; there is no separate fetch.
+    function renderSettingsSkillsWarning(el, skills) {
+      if (!el) return;
+      const skipped = Number(skills && skills.skipped) || 0;
+      if (skipped > 0) {
+        const noun = skipped === 1 ? 'skill file' : 'skill files';
+        el.textContent = String(skipped);
+        el.title = skipped + ' ' + noun + ' will not load — open Settings → Skills for the reason';
+        el.setAttribute('aria-label', el.title);
+        el.hidden = false;
+        return;
+      }
+      el.hidden = true;
+      el.textContent = '';
+      el.removeAttribute('title');
+      el.removeAttribute('aria-label');
     }
 
     function qualityDiagnosticsAgent(agents) {
@@ -75245,7 +75272,9 @@ function burnAreaChart() {
         '<div class="config-subgroup">Create or edit a skill</div>' +
         '<div class="config-field-row">' +
           '<div class="config-field"><label>Name</label><input id="skills-name" placeholder="go-testing" value="' + esc(_skillsState.editing || '') + '"></div>' +
-          '<div class="config-field"><label>Version</label><input id="skills-version" placeholder="1.0.0"></div>' +
+          '<div class="config-field"><label>Version</label><input id="skills-version" placeholder="1.0.0" aria-describedby="skills-version-help">' +
+            '<div class="config-help" id="skills-version-help">Optional; dotted numeric (1, 1.2 or 1.2.3). Defaults to 0.0.0.</div>' +
+            '<div class="field-error" id="skills-version-error" hidden></div></div>' +
         '</div>' +
         '<div class="config-field"><label>Description</label><input id="skills-description" placeholder="One-line summary"></div>' +
         '<div class="config-field"><label>Tags (comma separated)</label><input id="skills-tags" placeholder="go, testing"></div>' +
@@ -75280,11 +75309,18 @@ function burnAreaChart() {
         const el = document.getElementById(id);
         if (el) el.value = '';
       });
+      skillsClearVersionError();
       skillsCountBytes(document.getElementById('skills-body') || { value: '' });
+    }
+
+    function skillsClearVersionError() {
+      const el = document.getElementById('skills-version-error');
+      if (el) { el.hidden = true; el.textContent = ''; }
     }
 
     async function skillsEditSkill(name) {
       _skillsState.editing = name;
+      skillsClearVersionError();
       try {
         const res = await fetch('/api/config/skills/' + encodeURIComponent(name), { headers: _inceptionAuthHeaders() });
         const d = await res.json().catch(() => ({}));
@@ -75321,12 +75357,23 @@ function burnAreaChart() {
         showToast('Skill body is larger than the ' + cap + '-byte cap and would be dropped from every kick.', 'error');
         return;
       }
+      skillsClearVersionError();
       try {
         const res = await fetch('/api/config/skills/' + encodeURIComponent(name), {
           method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify(body),
         });
         const d = await res.json().catch(() => ({}));
-        if (!res.ok) { showToast(d.error || 'Save failed', 'error'); return; }
+        if (!res.ok) {
+          // A bad version is a field error, so it is shown beside the field
+          // rather than only as a transient toast.
+          if (res.status === 422) {
+            const verErr = document.getElementById('skills-version-error');
+            if (verErr) { verErr.textContent = d.error || 'Invalid version.'; verErr.hidden = false; }
+            return;
+          }
+          showToast(d.error || 'Save failed', 'error');
+          return;
+        }
         showToast('Skill "' + name + '" saved — applies on the next kick, no restart.', 'success');
         _skillsState.editing = name;
         await loadSkillsPanel();

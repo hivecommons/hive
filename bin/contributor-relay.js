@@ -40,7 +40,7 @@
 'use strict';
 
 const WebSocket = require('ws');
-const { execSync, execFileSync, spawn } = require('child_process');
+const { execSync, execFile, execFileSync, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
@@ -138,6 +138,18 @@ const STANDBY_LANES = (process.env.HIVE_STANDBY_LANES || '')
   .filter(Boolean);
 const STANDBY_MAX_CONCURRENT = Math.max(0, Number(process.env.HIVE_STANDBY_MAX_CONCURRENT || 1) || 0);
 const STANDBY_DAILY_CAP = Math.max(0, Number(process.env.HIVE_STANDBY_DAILY_CAP || 0) || 0);
+// Bounded batch (hivecommons/hive#22785): HIVE_MAX_NEW_TASKS caps the new
+// tasks one run accepts; HIVE_FIX_ONLY starts with no new work at all. In the
+// fix-only state the relay asks only for fix-pr rework (or, toward a hub
+// without fix_only_ready_v1, not at all) and stays connected for the rework
+// the hub pushes, then exits once its PRs no longer wait on it.
+const contributorBatch = require('./lib/contributor-batch.js');
+const BATCH_CONFIG = contributorBatch.parseBatchConfig(process.env);
+const batch = contributorBatch.createBatch(BATCH_CONFIG);
+// hivecommons/hive#22785: the hub answers a `ready` that sets fix_only with
+// queued fix-pr rework or task_unavailable, never a new issue.
+const FIX_ONLY_READY_CAP = 'fix_only_ready_v1';
+const FIX_ONLY_NO_FIX_REASON = 'fix_only_no_fix';
 const TEAM_METADATA_ENABLED = /^(1|true|yes|on)$/i.test((process.env.HIVE_CONTRIBUTOR_TEAM_METADATA || process.env.HIVE_TEAM_METADATA || '').trim());
 // HIVE_SESSION — optional session label (multi-session-per-account). One GitHub
 // account has one contributor identity per hub, and the hub keys task
@@ -3194,6 +3206,17 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
   // served before asking for new work — "clean up your mess before taking on
   // new stuff" holds on the client as well as on the hub.
   if (startDeferredFix(hub, trigger)) return false;
+  // hivecommons/hive#22785: after the deferred fix above, so fix-pr rework
+  // still runs; only the ask for NEW work stops. A hub that honours
+  // fix_only is still asked (sendTo marks the ready), so rework queued
+  // while this relay was offline reaches it; an older hub is not asked.
+  if (batch.fixOnly()) {
+    scheduleBatchCheck();
+    if (!hubSupportsFixOnlyReady(hub)) {
+      logSkippedWorkRequest(hub, trigger, `fix-only mode (${batchFixOnlyReason()}); ${hiveShortName(hub)} does not advertise ${FIX_ONLY_READY_CAP}`);
+      return false;
+    }
+  }
   if (hub.readyOutstanding) {
     logSkippedWorkRequest(hub, trigger, 'ready already outstanding');
     return false;
@@ -3329,6 +3352,17 @@ function sendTo(hub, msg) {
   if (msg && msg.type === 'ready' && quotaHoldActive()) return;
   // A relay on its way out must not ask for work it will never run.
   if (msg && msg.type === 'ready' && shuttingDown) return;
+  // hivecommons/hive#22785: a fix-only relay never asks for new work, whichever
+  // call site built the `ready`: it asks for rework only, and only of a hub
+  // that honours that.
+  if (msg && msg.type === 'ready' && batch.fixOnly()) {
+    if (!hubSupportsFixOnlyReady(hub)) return;
+    msg = { ...msg, fix_only: true };
+  }
+  // A PR this run opened is one the batch waits on before it exits.
+  if (msg && msg.type === 'task_complete' && typeof msg.pr_url === 'string' && batch.trackPR(msg.pr_url)) {
+    console.log(`Batch: tracking ${msg.pr_url} until it no longer waits on this contributor`);
+  }
   // #7996: same choke point for an expired CLI login — see enterLoginHold.
   if (msg && msg.type === 'ready' && loginHoldActive()) return;
   if (msg && msg.type === 'ready') {
@@ -3542,6 +3576,10 @@ function refreshHubStatus(hub, opts = {}) {
   });
   req.on('timeout', () => req.destroy());
   req.on('error', () => {});
+}
+
+function hubSupportsFixOnlyReady(hub) {
+  return !!(hub && Array.isArray(hub.serverCapabilities) && hub.serverCapabilities.includes(FIX_ONLY_READY_CAP));
 }
 
 function hubSupportsQuotaPreflight(hub) {
@@ -6952,6 +6990,147 @@ function startDeferredFix(hub, trigger) {
   // Re-enter the ordinary assignment path: the hub still owns the task.
   handleMessage(JSON.stringify(next.task), target);
   return true;
+}
+
+// ── Bounded batch (hivecommons/hive#22785) ──────────────────────────────────
+
+function batchFixOnlyReason() {
+  if (BATCH_CONFIG.fixOnlyAtStart) return 'HIVE_FIX_ONLY is set';
+  return `HIVE_MAX_NEW_TASKS=${BATCH_CONFIG.maxNewTasks} reached`;
+}
+
+function fixTaskPRURLs(task) {
+  const prs = Array.isArray(task && task.fix_prs) && task.fix_prs.length
+    ? task.fix_prs : [{ repo: task && task.repo, number: task && task.number }];
+  return prs
+    .map(p => (p && p.url) || (p && p.repo && p.number ? `https://github.com/${p.repo}/pull/${p.number}` : ''))
+    .filter(Boolean);
+}
+
+function trackBatchFixPRs(task) {
+  for (const url of fixTaskPRURLs(task)) {
+    const u = contributorBatch.normalizePRURL(url);
+    if (u && batch.trackPR(u)) console.log(`Batch: tracking ${u} (fix-pr rework) until it no longer waits on this contributor`);
+  }
+}
+
+// noteBatchAssignment counts a new task that the relay has just taken as its
+// primary task. fix-pr rework is never counted against the cap.
+function noteBatchAssignment(task) {
+  if (!batch.enabled() || !task || task.kind === FIX_PR_KIND) return;
+  const max = BATCH_CONFIG.maxNewTasks;
+  if (batch.noteNewTask()) {
+    console.log(`Batch: new task ${batch.newTaskCount()}/${max} assigned — fix-only from now on: no new work is requested; ` +
+      'fix-pr rework for this run\'s PRs is still taken, and the relay exits once those PRs no longer wait on you');
+    scheduleBatchCheck();
+  } else if (max > 0) {
+    console.log(`Batch: new task ${batch.newTaskCount()}/${max} assigned`);
+  }
+}
+
+// logBatchConfig says at startup what bounds this run (nothing when unset).
+function logBatchConfig() {
+  for (const w of BATCH_CONFIG.warnings) console.warn(`Batch: ${w}`);
+  if (!batch.enabled()) return;
+  const idle = BATCH_CONFIG.idleTimeoutMs > 0 ? `; exits after ${Math.round(BATCH_CONFIG.idleTimeoutMs / 60000)}m idle` : '';
+  if (BATCH_CONFIG.fixOnlyAtStart) {
+    console.log(`Batch: fix-only mode (HIVE_FIX_ONLY) — no new work is requested; fix-pr rework is taken${idle}`);
+  } else {
+    console.log(`Batch: at most ${BATCH_CONFIG.maxNewTasks} new task(s) this run (HIVE_MAX_NEW_TASKS), then fix-only until this run's PRs no longer wait on you${idle}`);
+  }
+  scheduleBatchCheck();
+}
+
+function batchRelayIdle() {
+  return !currentTask && parallelFixes.size === 0 && deferredFixes.length === 0 && heldFixes.length === 0 && !preemptingFix;
+}
+
+// defaultBatchPRReader reads a PR's state and labels with the contributor's
+// own gh login. Resolves null when the PR cannot be read.
+function defaultBatchPRReader(url) {
+  return new Promise(resolve => {
+    try {
+      execFile('gh', ['pr', 'view', url, '--json', 'state,labels'], { encoding: 'utf8', timeout: 20000 }, (err, stdout) => {
+        if (err) { console.warn(`Batch: could not read ${url}: ${String(err.message || err).split('\n')[0]}`); resolve(null); return; }
+        try { resolve(JSON.parse(stdout)); } catch (_) { console.warn(`Batch: could not parse gh output for ${url}`); resolve(null); }
+      });
+    } catch (e) {
+      console.warn(`Batch: could not read ${url}: ${e.message}`);
+      resolve(null);
+    }
+  });
+}
+
+let batchPRReader = defaultBatchPRReader;
+let batchCheckTimer = null;
+let batchCheckInFlight = null;
+let batchExited = false;
+
+function exitBatch(reason) {
+  if (batchExited || shuttingDown) return;
+  batchExited = true;
+  if (batchCheckTimer) { clearInterval(batchCheckTimer); batchCheckTimer = null; }
+  console.log(`Batch complete: ${reason} — exiting`);
+  handleShutdownSignal('batch complete');
+}
+
+// batchCheck runs while fix-only: once the relay is idle it exits when the
+// idle timeout has run out, or when none of the PRs this run touched still
+// waits on the contributor. Returns a promise (tests await it).
+function batchCheck(now = Date.now()) {
+  if (!batch.fixOnly() || shuttingDown || batchExited) return Promise.resolve();
+  if (batchCheckInFlight) return batchCheckInFlight;
+  const idle = batchRelayIdle();
+  if (batch.idleTick(idle, now)) {
+    exitBatch(`idle for ${Math.round(BATCH_CONFIG.idleTimeoutMs / 60000)}m in fix-only mode`);
+    return Promise.resolve();
+  }
+  if (!idle) return Promise.resolve();
+  const prs = batch.trackedPRs();
+  if (!prs.length) {
+    // A capped run whose tasks opened no PR has nothing to wait for. A
+    // HIVE_FIX_ONLY run waits for rework to arrive (or its idle timeout).
+    if (!BATCH_CONFIG.fixOnlyAtStart) exitBatch('no PR from this run waits on this contributor');
+    return Promise.resolve();
+  }
+  batchCheckInFlight = Promise.all(prs.map(url => Promise.resolve()
+    .then(() => batchPRReader(url))
+    .catch(() => null)
+    .then(view => ({ url, view }))))
+    .then(results => {
+      for (const { url, view } of results) {
+        if (!view) {
+          const n = batch.notePRRead(url, false);
+          if (n >= contributorBatch.MAX_UNREADABLE_POLLS) {
+            batch.untrackPR(url);
+            console.warn(`Batch: ${url} could not be read with your gh login ${n} polls in a row; no longer waiting on it`);
+          } else {
+            console.warn(`Batch: ${url} could not be read with your gh login (${n}/${contributorBatch.MAX_UNREADABLE_POLLS}); still waiting on it`);
+          }
+          continue;
+        }
+        batch.notePRRead(url, true);
+        if (contributorBatch.prCleared(view)) {
+          batch.untrackPR(url);
+          const st = String(view.state || '').toUpperCase();
+          const why = st === 'MERGED' || st === 'CLOSED' ? st.toLowerCase() : 'stage label';
+          console.log(`Batch: ${url} no longer waits on this contributor (${why})`);
+        }
+      }
+      const left = batch.trackedPRs();
+      if (!left.length) exitBatch('every PR from this run is merged, closed, or with a human or the merge queue');
+      else debugLog(`Batch: still waiting on ${left.join(', ')}`);
+    })
+    .finally(() => { batchCheckInFlight = null; });
+  return batchCheckInFlight;
+}
+
+// scheduleBatchCheck starts the periodic check the first time the relay is
+// fix-only. Tests drive batchCheck directly instead of a timer.
+function scheduleBatchCheck() {
+  if (!batch.fixOnly() || batchCheckTimer || process.env.HIVE_RELAY_TEST_MODE === '1') return;
+  batchCheckTimer = setInterval(() => { batchCheck().catch(() => {}); }, BATCH_CONFIG.pollMs);
+  if (typeof batchCheckTimer.unref === 'function') batchCheckTimer.unref();
 }
 
 function fixPRState() {
@@ -12882,6 +13061,14 @@ function handleMessage(data, hub) {
       // relay does with it below.
       hub.readyOutstanding = false;
       if (refuseOutOfScopeAssignment(hub, msg)) break;
+      // hivecommons/hive#22785: a bounded batch (HIVE_MAX_NEW_TASKS or
+      // HIVE_FIX_ONLY) bounds the quota a run spends, so it runs no evals at
+      // all, before or after the cap.
+      if (batch.enabled()) {
+        console.log(`Declining eval task ${taskKey(msg)} - bounded batch run (${BATCH_CONFIG.fixOnlyAtStart ? 'HIVE_FIX_ONLY' : 'HIVE_MAX_NEW_TASKS'}) takes no eval work`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_batch_bounded' });
+        break;
+      }
       if (!EVAL_OPT_IN) {
         console.log(`Declining eval task ${taskKey(msg)} - HIVE_EVAL_OPT_IN is not set`);
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_not_opted_in' });
@@ -12944,6 +13131,9 @@ function handleMessage(data, hub) {
         sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Hive disabled by contributor', failure_kind: 'environment' });
         break;
       }
+      // hivecommons/hive#22785: rework on a PR is a PR the batch waits on,
+      // whether it runs as the primary task, beside it, or deferred.
+      if (msg.kind === FIX_PR_KIND) trackBatchFixPRs(msg);
       // An assignment that answers the `ready` a just-finished task sent, and
       // lands while the relay waits for that task's frame to leave: hand it
       // straight back rather than start work the exit would abandon.
@@ -12995,6 +13185,21 @@ function handleMessage(data, hub) {
         console.log(`Rejecting ${taskKey(msg)} — previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`);
         sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: `previously given up on after ${MAX_TASK_CLI_RESTARTS} CLI crashes`, permanent: true, failure_kind: 'environment', failure_reason: 'cli_exit_before_first_turn' });
         requestWork(hub, 'given_up_reject');
+        break;
+      }
+      // hivecommons/hive#22785: fix-only declines new work the hub pushes anyway
+      // (a `ready` already in flight when the cap was reached, a standby push);
+      // fix-pr rework on this contributor's PRs is still taken.
+      if (batch.fixOnly() && msg.kind !== FIX_PR_KIND) {
+        console.log(`Declining ${taskKey(msg)} — fix-only mode: ${batchFixOnlyReason()}`);
+        sendTo(hub, {
+          type: 'task_failed',
+          seq: nextSeq(),
+          task_id: msg.task_id,
+          task_gen: msg.task_gen,
+          reason: `contributor relay is in fix-only mode (${batchFixOnlyReason()}) and accepts fix-pr rework only`,
+          failure_kind: 'environment',
+        });
         break;
       }
       // #6541: quota-blocked. Withholding `ready` stops us ASKING, but a hub can
@@ -13092,6 +13297,7 @@ function handleMessage(data, hub) {
       activeHubIndex = hubs.indexOf(hub);
       console.log(`Task assigned: ${sanitizeHubText(msg.kind)} ${sanitizeHubText(taskDisplay(msg))} — ${sanitizeHubText(msg.title)} (from ${hub.url})`);
       if (msg.kind === FIX_PR_KIND) console.log(`fix-pr ${fixPRLabel(msg)}: running as the primary task (no task was running)`);
+      noteBatchAssignment(msg);
       if (msg.github_token) {
         if (msg.forge === 'forgejo') {
           if (!injectForgejoToken(msg.github_token)) {
@@ -13276,6 +13482,16 @@ function handleMessage(data, hub) {
       hub.readyOutstanding = false;
       if (hub !== hubs[activeHubIndex]) {
         console.log(`Ignoring task_unavailable from inactive hub ${hub.url}`);
+        break;
+      }
+      // hivecommons/hive#22785: a fix-only ask with no rework waiting. Ask
+      // again at the batch poll interval, and say so once, not every retry.
+      if (msg.reason === FIX_ONLY_NO_FIX_REASON) {
+        if (hub.noWorkReason !== msg.reason) {
+          console.log(`No fix-pr rework waiting on ${hiveShortName(hub)} (fix-only mode); asking again every ${Math.round(BATCH_CONFIG.pollMs / 1000)}s`);
+        }
+        hub.noWorkReason = msg.reason;
+        scheduleReadyRetry(hub, 'fix_only', BATCH_CONFIG.pollMs);
         break;
       }
       // #2436 finding 1/2/3 (and #2546): the hub explicitly declined to assign
@@ -13494,6 +13710,7 @@ function connect() {
 
 function cleanup() {
   if (quotaHoldTimer) { clearTimeout(quotaHoldTimer); quotaHoldTimer = null; }
+  if (batchCheckTimer) { clearInterval(batchCheckTimer); batchCheckTimer = null; }
   if (hubsSeenWriteTimer) { clearTimeout(hubsSeenWriteTimer); hubsSeenWriteTimer = null; }
   writeHubsSeenNow();
   removeRelayPidFile();
@@ -13578,6 +13795,11 @@ process.on('exit', () => {
 // restart/queueing/give-up logic directly. Production runs never set this.
 if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   module.exports = {
+    __batch: () => batch,
+    __batchConfig: () => BATCH_CONFIG,
+    __batchCheck: batchCheck,
+    __setBatchPRReader: fn => { batchPRReader = fn; },
+    __batchExited: () => batchExited,
     buildLaunchCommand,
     detectCapabilities,
     optInTeamMetadata,
@@ -14180,6 +14402,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
   // already absorbed field-by-field, so this cannot stop the relay starting.
   detectCapabilities();
   warnOnBroadPersonalToken();
+  logBatchConfig();
   writeRelayPidFile();
   writeRelayStatus();
   connect();

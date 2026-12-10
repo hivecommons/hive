@@ -2686,6 +2686,10 @@ contribute-hive backend="" mode="docker": check-version
         ${CONTRIBUTOR_MODE:+-e CONTRIBUTOR_MODE="${CONTRIBUTOR_MODE}"} \
         ${HIVE_CODEX_AUTO_USE_BANKED_RESET:+-e HIVE_CODEX_AUTO_USE_BANKED_RESET="${HIVE_CODEX_AUTO_USE_BANKED_RESET}"} \
         ${HIVE_SESSION+-e HIVE_SESSION="${HIVE_SESSION}"} \
+        ${HIVE_MAX_NEW_TASKS:+-e HIVE_MAX_NEW_TASKS="${HIVE_MAX_NEW_TASKS}"} \
+        ${HIVE_FIX_ONLY:+-e HIVE_FIX_ONLY="${HIVE_FIX_ONLY}"} \
+        ${HIVE_BATCH_IDLE_TIMEOUT:+-e HIVE_BATCH_IDLE_TIMEOUT="${HIVE_BATCH_IDLE_TIMEOUT}"} \
+        ${HIVE_BATCH_POLL_INTERVAL:+-e HIVE_BATCH_POLL_INTERVAL="${HIVE_BATCH_POLL_INTERVAL}"} \
         {{hive_image}} > /dev/null
       # ^ HIVE_SESSION uses ${VAR+...} (no colon) on purpose: an explicit
       #   empty string is the relay's opt-out of session labeling and must be
@@ -2697,6 +2701,9 @@ contribute-hive backend="" mode="docker": check-version
       #   would otherwise reach the relay. The hub still checks the role.
       # ^ HIVE_CONTRIBUTOR_QUOTA_GUARD is forwarded for the same reason: the
       #   guard banner tells the operator to set it at launch to opt out.
+      # ^ HIVE_MAX_NEW_TASKS / HIVE_FIX_ONLY / HIVE_BATCH_* bound one run to a
+      #   batch of new tasks plus their fix-pr rework (hivecommons/hive#22785);
+      #   they are launch-time options, forwarded for the same reason.
 
       {
       echo "Container: ${CONTAINER_NAME}"
