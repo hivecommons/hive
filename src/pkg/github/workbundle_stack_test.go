@@ -318,6 +318,74 @@ func TestExtendStackCarriedIndexStackedOnProseDoesNotOverrideDeclaredCarry(t *te
 	})
 }
 
+func TestExtendStackCarriedIndexLandsAfterIsTransitive(t *testing.T) {
+	const member, contributor = config.AuthorAssociationMember, config.AuthorAssociationContributor
+
+	t.Run("stacked-on chain vetoes a containment carry of the bottom PR", func(t *testing.T) {
+		resetStackContainmentCacheForTest()
+		// #516 is stacked on #487, which is stacked on #483. #516's head
+		// contains #483's head, but the whole chain lands after #483, so the
+		// containment extension must not make #516 the carrier of #483
+		// (hivecommons/hive#22841).
+		c, _ := stackContainmentTestServer(t, map[string][]string{
+			"head516": {"head516", "head487", "head483"},
+			"head487": {"head487", "head483"},
+		})
+		prs := []*gh.PullRequest{
+			carriedExtPR(516, "lead", member, "Stacked on #487.", "head516"),
+			carriedExtPR(487, "lead", member, "Stacked on #483.", "head487"),
+			carriedExtPR(483, "alice", contributor, "", "head483"),
+		}
+		carried := c.extendStackCarriedIndex(context.Background(), "acme", "app", "acme/app", prs, map[int]int{})
+		if len(carried) != 0 {
+			t.Fatalf("carried = %v, want none: #516 and #487 both land after #483", carried)
+		}
+		if got, ok := c.StackCarriedIn("acme/app", 483); ok {
+			t.Fatalf("StackCarriedIn(#483) = %+v, want not carried", got)
+		}
+	})
+
+	t.Run("depends-on chain vetoes a containment carry of the bottom PR", func(t *testing.T) {
+		resetStackContainmentCacheForTest()
+		// Depends-on has the same direct-only gap: #516 must land after #487,
+		// which must land after #483, so containment must not sideline #483
+		// behind #516 either.
+		c, _ := stackContainmentTestServer(t, map[string][]string{
+			"head516": {"head516", "head487", "head483"},
+			"head487": {"head487", "head483"},
+		})
+		prs := []*gh.PullRequest{
+			carriedExtPR(516, "lead", member, "Depends-on: #487\n", "head516"),
+			carriedExtPR(487, "lead", member, "Depends-on: #483\n", "head487"),
+			carriedExtPR(483, "alice", contributor, "", "head483"),
+		}
+		carried := c.extendStackCarriedIndex(context.Background(), "acme", "app", "acme/app", prs, map[int]int{})
+		if len(carried) != 0 {
+			t.Fatalf("carried = %v, want none: the Depends-on chain lands after #483", carried)
+		}
+	})
+
+	t.Run("a transitive chain does not veto an unrelated contained PR", func(t *testing.T) {
+		resetStackContainmentCacheForTest()
+		c, _ := stackContainmentTestServer(t, map[string][]string{
+			"head516": {"head516", "head487", "head483", "head999"},
+		})
+		prs := []*gh.PullRequest{
+			carriedExtPR(516, "lead", member, "Stacked on #487.", "head516"),
+			carriedExtPR(487, "lead", member, "Stacked on #483.", "head487"),
+			carriedExtPR(483, "alice", contributor, "", "head483"),
+			carriedExtPR(999, "bob", contributor, "", "head999"),
+		}
+		carried := c.extendStackCarriedIndex(context.Background(), "acme", "app", "acme/app", prs, map[int]int{})
+		if carried[999] != 516 {
+			t.Fatalf("carried = %v, want #999 still carried by the trusted stack #516", carried)
+		}
+		if _, ok := carried[483]; ok {
+			t.Fatalf("carried = %v, #483 must stay actionable", carried)
+		}
+	})
+}
+
 func TestStackCarriedInNilSafe(t *testing.T) {
 	var c *Client
 	if _, ok := c.StackCarriedIn("acme/app", 1); ok {
