@@ -544,7 +544,9 @@ The sections:
   `cadence_scope`, `threshold_scaling`, `backup`, `bob`, `inference_auth`,
   `gateways`, `backends`, `variables`, `write_surface`, `stat_sources`,
   `reference_repos`, `prompt_sources`, `review_feedback_rules`,
-  `review_feedback_retry`, `parent_autoclose`.
+  `review_feedback_retry`, `parent_autoclose`, `skills` (the Settings → Skills
+  registry: each `/data/skills` file with its parsed metadata and whether the
+  loader accepts it, plus `skills.default` and each agent's skills).
 - **Knowledge:** `knowledge_pipeline`, `knowledge_connectors`,
   `knowledge_connectors_status`, `knowledge_agent_scopes`, `knowledge_public`.
 - **Panels the tabs load:** `upstream_watch`, `linear_agent`,

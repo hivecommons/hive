@@ -29,6 +29,7 @@ var settingsReadExcludedRoutes = map[string]string{
 	"/api/config/sidebar":                 "purely presentational (the exclusion of presentational endpoints)",
 	"/api/config/chat/config-assist":      "the owner-only chat config assist toggle and its model (v5 #20049), set from Settings, not an agent-readable section",
 	"/api/config/github/webhooks":         "an owner setup card that probes the GitHub App's hook permissions live on every read; webhook verification and health are in /api/status.webhooks",
+	"/api/config/skills/{name}":           "one skill file addressed by name; settings_read takes a section name, not a path argument (the skills section lists the whole registry)",
 }
 
 // settingsPageOtherRoutes are the GET routes outside /api/config that Settings

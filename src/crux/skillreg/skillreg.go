@@ -199,9 +199,13 @@ func (r *Registry) Load(dir string, lg *slog.Logger) (int, error) {
 			lg.Warn("skillreg: cannot read skill file, skipping", "file", e.Name(), "error", rErr)
 			continue
 		}
-		skill := parseSkillFile(e.Name(), string(raw), lg)
-		if skill.Name == "" {
-			// Unrecoverable (should not happen: name defaults to file base).
+		skill, pErr := Parse(e.Name(), string(raw))
+		if pErr != nil {
+			// A malformed front-matter block or an unusable name is skipped
+			// rather than loaded with silent defaults: the package contract,
+			// the operator docs, and the dashboard's skipped-file warning all
+			// say one bad file is reported and left out, never half-honored.
+			lg.Warn("skillreg: skipping skill file", "file", e.Name(), "error", pErr)
 			continue
 		}
 		if aErr := r.Add(skill); aErr != nil {
@@ -213,10 +217,11 @@ func (r *Registry) Load(dir string, lg *slog.Logger) (int, error) {
 	return loaded, nil
 }
 
-// parseSkillFile turns a single skill file's contents into a Skill. It never
-// fails: malformed front-matter is logged and skipped, and name/version default
-// sensibly. fileName is used to default the skill name.
-func parseSkillFile(fileName, content string, lg *slog.Logger) Skill {
+// Parse turns a single skill file's contents into a Skill. A malformed
+// front-matter block, or a name that is not a plain skill name, is an error so
+// the caller can skip the file and report why; name and version otherwise
+// default sensibly. fileName is used to default the skill name.
+func Parse(fileName, content string) (Skill, error) {
 	base := strings.TrimSuffix(fileName, SkillFileExt)
 	s := Skill{
 		Name:    base,
@@ -229,20 +234,22 @@ func parseSkillFile(fileName, content string, lg *slog.Logger) Skill {
 	if fm != "" {
 		var meta skillFrontMatter
 		if yErr := yaml.Unmarshal([]byte(fm), &meta); yErr != nil {
-			lg.Warn("skillreg: malformed skill front-matter, using defaults", "file", fileName, "error", yErr)
-		} else {
-			if n := strings.TrimSpace(meta.Name); n != "" {
-				s.Name = n
-			}
-			if v := strings.TrimSpace(meta.Version); v != "" {
-				s.Version = v
-			}
-			s.Description = strings.TrimSpace(meta.Description)
-			s.Tags = normalizeTags(meta.Tags)
+			return Skill{}, fmt.Errorf("malformed front matter: %w", yErr)
 		}
+		if n := strings.TrimSpace(meta.Name); n != "" {
+			s.Name = n
+		}
+		if v := strings.TrimSpace(meta.Version); v != "" {
+			s.Version = v
+		}
+		s.Description = strings.TrimSpace(meta.Description)
+		s.Tags = normalizeTags(meta.Tags)
 		s.Body = strings.TrimSpace(rest)
 	}
-	return s
+	if err := ValidateSkillName(s.Name); err != nil {
+		return Skill{}, err
+	}
+	return s, nil
 }
 
 // normalizeTags trims and drops empty tags.
