@@ -7687,10 +7687,16 @@ function blockingPromptKey(text) {
 // The last disabled-credential cause the omp gate below logged, so a poll
 // that finds the same one every CLI_READY_POLL_MS says it once.
 let ompBlockedCauseLogged = '';
+// The pane text getCLIState() last classified ('' when the capture failed),
+// so waitForCLI() can ask a second question of the same frame without
+// capturing it again.
+let lastCLIStateText = '';
 
 function getCLIState() {
+  lastCLIStateText = '';
   try {
     const text = capturePaneText();
+    lastCLIStateText = text;
     const state = classifyReadiness(text, BACKEND);
     if (state === 'quota-exhausted') enterQuotaHold(paneQuotaExhaustion(text));
     // omp could not use its configured default and said what it runs
@@ -7924,6 +7930,18 @@ function setCLINotReadyReason(reason) {
   writeRelayStatus();
 }
 
+// A pane that stays at 'starting' while paneLooksBlockedOnHuman() sees a menu
+// or question is a CLI dialog the readiness classifier does not know
+// (hivecommons/hive#22725: Claude's fullscreen-renderer upsell sat there
+// silently, cli_reason null, until a human happened to attach). After this
+// many consecutive such polls the wait gets a reason naming the attach
+// command, so the status file and log say why. No keys are sent: answering an
+// unknown dialog blind could pick anything.
+const UNRECOGNISED_DIALOG_CONFIRM_TICKS = 3;
+function unrecognisedDialogReason() {
+  return `${BACKEND} is showing a dialog the relay does not recognise; attach and answer it: ${ATTACH_COMMAND}`;
+}
+
 // answerClaudeBypassConsent answers the consent dialog if it is on screen.
 // Returns true when the dialog was present (whatever came of the answer), so
 // the caller skips the rest of this poll.
@@ -7989,6 +8007,7 @@ function waitForCLI() {
   let dismissAttempts = 0;
   let relaunchedAfterExit = false;
   let needsLoginTicks = 0;
+  let unrecognisedDialogTicks = 0;
   return new Promise((resolve, reject) => {
     const start = Date.now();
     const check = () => {
@@ -8082,9 +8101,17 @@ function waitForCLI() {
         }
         setTimeout(check, CLI_READY_POLL_MS);
       } else if (Date.now() - start > CLI_READY_TIMEOUT_MS) {
-        reject(new Error('CLI did not become ready within timeout'));
+        reject(new Error(`CLI did not become ready within timeout${cliNotReadySuffix()}`));
       } else {
         needsLoginTicks = 0;
+        const blockedOnHuman = paneLooksBlockedOnHuman(lastCLIStateText);
+        unrecognisedDialogTicks = blockedOnHuman ? unrecognisedDialogTicks + 1 : 0;
+        if (unrecognisedDialogTicks === UNRECOGNISED_DIALOG_CONFIRM_TICKS) {
+          setCLINotReadyReason(unrecognisedDialogReason());
+          console.log(`CLI not ready yet${cliNotReadySuffix()}`);
+        } else if (!blockedOnHuman && cliNotReadyReason === unrecognisedDialogReason()) {
+          setCLINotReadyReason(null);
+        }
         setTimeout(check, CLI_READY_POLL_MS);
       }
     };
