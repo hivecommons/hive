@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.136.3)
+
+### Fixed
+
+- **A claude contributor no longer stalls silently on Claude Code's "Try the new fullscreen renderer?" dialog.** The relay did not recognise the upsell, so the readiness check read the pane as still starting: `relay-status.json` said `waiting-on-cli` with `cli_reason: null`, the log went quiet, and the contributor took no task until someone attached to the tmux session or `CLI_READY_TIMEOUT_MS` ran out. The relay now answers the upsell with "Not now", leaving the renderer unchanged for the agent and for a local contributor's shared Claude config. When the CLI shows any other menu the relay does not recognise for three polls in a row, the wait sets `cli_reason` to a message with the attach command and logs it, and a readiness timeout now includes that reason. (hivecommons/hive#22725)
+
+## 2026-12-10 (v6.136.2)
+
+### Fixed
+
+- Fold the reasoning-effort tier that `agy` bakes into model ids (`gemini-4-neon-medium`) into the canonical model id, so `canonical_model` on Operations run stats and PRs-by-model reads `gemini-4-neon`.
+- Claim scans that cannot reach GitHub at all (DNS lookup failure, connection refused, transport timeout) now log once per repo at Info as transient instead of repeating a Warn every tick, so a hive with a flaky network no longer files `merged-pr-claim scan failed for repo` as an `unclassified_error_repeated` self-report (#22832).
+- **A PR that says "Stacked on #N" is no longer treated as the carrier of #N.** Head containment made a stacked-diff PR (same base as its prerequisite, "Stacked on #487; retarget when it lands") the carrier of its own prerequisite, so the prerequisite was held out of every merge lane as `carried-in-#M`. "Stacked on (top of) #N", "Based on #N", "Builds on #N" and "On top of #N" now veto the carry the way `Depends-on` does, transitively along the declared chain. (hivecommons/hive#22840)
+
 ## 2026-12-10 (v6.136.1)
 
 ### Fixed
