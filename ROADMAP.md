@@ -15,8 +15,8 @@ plan (Now / Next / Later, item by item), see the
 | Line | Branch | Status | Publishes channels |
 | --- | --- | --- | --- |
 | v4 | `v4` | Maintenance line (feature-frozen; security/critical fixes only) | none — builds publish `v4-latest` and short-SHA tags only ([#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
-| v5 | `v5` (default) | Supported stable line since the 2026-09-21 cut-over | `stable`, `candidate`, `latest` |
-| v6 | `v6` | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); tracks v5 by forward-merge, and the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `edge` (plus `v6-latest`); `stable`/`candidate`/`latest` stay on v5 |
+| v5 | `v5` | Supported stable line since the 2026-09-21 cut-over | `stable`, `candidate`, `latest` |
+| v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); tracks v5 by forward-merge, and the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `edge` (plus `v6-latest`); `stable`/`candidate`/`latest` stay on v5 |
 
 Operators select a line by pointing a hive at a
 [release channel](src/docs/release-channels.md) rather than a branch tag.
@@ -70,7 +70,7 @@ tags only.
 
 ## v5 — Current Stable Line
 
-v5 is the default branch and the supported stable line: since the
+v5 is the supported stable line (GitHub's default branch is now `v6`): since the
 2026-09-21 cut-over ([#7721](https://github.com/hivecommons/hive/issues/7721)
 Phases 1–3, releases v5.0.0–v5.2.0), every green merge to `v5` retags
 `candidate` and `latest`, and `stable` advances by digest through the
