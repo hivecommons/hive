@@ -427,17 +427,26 @@ func (p *GitHubProxy) logTimeout(msg string, err error, attrs ...any) {
 		return
 	}
 	level := slog.LevelDebug
-	now := time.Now()
-	p.timeoutWarnMu.Lock()
-	if last, ok := p.timeoutWarnAt[msg]; !ok || now.Sub(last) >= timeoutWarnWindow {
-		if p.timeoutWarnAt == nil {
-			p.timeoutWarnAt = make(map[string]time.Time)
-		}
-		p.timeoutWarnAt[msg] = now
+	if p.allowTimeoutWarn(msg) {
 		level = slog.LevelWarn
 	}
-	p.timeoutWarnMu.Unlock()
 	p.logUpstreamEvent(level, msg, err, attrs...)
+}
+
+// allowTimeoutWarn reports whether key may log at WARN now, and if so starts
+// its timeoutWarnWindow.
+func (p *GitHubProxy) allowTimeoutWarn(key string) bool {
+	now := time.Now()
+	p.timeoutWarnMu.Lock()
+	defer p.timeoutWarnMu.Unlock()
+	if last, ok := p.timeoutWarnAt[key]; ok && now.Sub(last) < timeoutWarnWindow {
+		return false
+	}
+	if p.timeoutWarnAt == nil {
+		p.timeoutWarnAt = make(map[string]time.Time)
+	}
+	p.timeoutWarnAt[key] = now
+	return true
 }
 
 // isClientHangup reports a client that went away (EOF, reset, broken pipe) or
@@ -523,6 +532,10 @@ func (p *GitHubProxy) logConnectDialFailed(host string, err error) {
 	level := slog.LevelWarn
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		level = slog.LevelDebug
+	} else if classifyDialError(err) == dialErrTimeout && !p.allowTimeoutWarn("proxy: CONNECT dial failed "+host) {
+		// A burst of dial timeouts to one host is an unreachable upstream,
+		// not a proxy defect: one WARN per window, the rest at Debug (#22772).
 		level = slog.LevelDebug
 	}
 	p.logger.Log(context.Background(), level, "proxy: CONNECT dial failed", "host", host, "error_class", classifyDialError(err), "error", err)

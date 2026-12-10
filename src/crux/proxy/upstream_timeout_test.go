@@ -284,3 +284,17 @@ func TestLogConnectDialFailedLevels(t *testing.T) {
 		})
 	}
 }
+
+// TestLogConnectDialFailedTimeoutThrottled pins #22772: repeated dial timeouts
+// to one host log one WARN per window.
+func TestLogConnectDialFailedTimeoutThrottled(t *testing.T) {
+	var buf bytes.Buffer
+	p := &GitHubProxy{logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	err := &net.OpError{Op: "dial", Err: errors.New("i/o timeout")}
+	for i := 0; i < 5; i++ {
+		p.logConnectDialFailed("api.anthropic.com:443", err)
+	}
+	if n := strings.Count(buf.String(), "level=WARN"); n != 1 {
+		t.Errorf("want 1 WARN, got %d: %q", n, buf.String())
+	}
+}
