@@ -1,1 +1,0 @@
-- `GET /api/ci-cost` now reports `by_origin` (runs and wall-minutes triggered by the hive App, relay contributors, people and other bots) and counts empty retriggers from a capped, cached parent-tree read, reported in `retrigger_check` (#22733).

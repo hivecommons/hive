@@ -1,1 +1,0 @@
-- A review whose reviewer could not read the head (a rate limit or the agent's GitHub cap) is no longer posted as HUMAN DECISION NEEDED: the relay already recorded no verdict for it, and now the watcher posts nothing, @-mentions nobody, and leaves the head's review slot free for the re-asked review (#22721).
