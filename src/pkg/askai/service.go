@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux/logscrub"
 )
 
 // Outcome is the result class of one request. Audit lines and counters use

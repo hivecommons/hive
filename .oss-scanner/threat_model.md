@@ -25,9 +25,14 @@ The scanned branch is `v5`. The authoritative long-form documents are
 `src/docs/security-threat-model.md`, `src/docs/acmm-policy-matrix.md`,
 `src/docs/github-write-surface.md`, `src/docs/hosted-hub.md`,
 `src/docs/review-swarm.md` and `src/docs/agent-configuration.md`; the package
-layout under `src/pkg/` (Hive) and `src/crux/` (the agent runtime) is the
-ground truth when they disagree. Package paths below are relative to `src/`
-unless they explicitly start with `src/`.
+layout under `src/pkg/` (Hive) and the agent runtime module
+`github.com/hivecommons/crux` is the ground truth when they disagree. Package
+paths below are relative to `src/` unless they explicitly start with `src/`;
+`crux/<pkg>` paths are packages of `github.com/hivecommons/crux`, a Go
+dependency developed in https://github.com/hivecommons/crux (version pinned in
+`src/go.mod`, source in the module cache under
+`$(go env GOMODCACHE)/github.com/hivecommons/crux@<version>`). Findings in
+those packages belong to that repository.
 
 Treat everything below as attacker-controlled:
 
@@ -196,22 +201,23 @@ The image has only loopback networking. `GOPROXY=off`, `GOSUMDB=off` and
 `GOTOOLCHAIN=local` are set, every module is in the module cache, every
 package and test binary has been compiled, and the deployable binaries are
 in `/usr/local/bin` (`hive`, `hivectl`, `bd`, `hive-backup`, `apiproxy`).
-The Go workspace is `/src/src`; run `go` commands from there. It contains
-the Hive module and the nested Crux module in `crux/`; `./...` alone covers
-only Hive, so use `./... ./crux/...` when targeting both modules.
+The Go module is `/src/src`; run `go` commands from there. It is the single
+Hive module; `./...` covers all of it. Crux is the dependency
+`github.com/hivecommons/crux` and its source is read-only in the module
+cache.
 
-- **Tests.** `go test -short ./pkg/<name>/...` for a Hive package or
-  `go test -short ./crux/<name>/...` for a Crux package. The image
+- **Tests.** `go test -short ./pkg/<name>/...` for a Hive package. Crux's
+  own tests live in the hivecommons/crux repository. The image
   runs as root, so the few tests in `pkg/appkey` and `pkg/config` that chmod
   a directory read-only and expect a write to fail report FAIL here; they
   pass in CI and are not findings. `pkg/hub`
-  and `crux/agent` are large and are sharded across many runners in CI; use
-  `-run` to scope them. `crux/agent` and parts of `pkg/dashboard` spawn real
+  is large and is sharded across many runners in CI; use
+  `-run` to scope it. `crux/agent` and parts of `pkg/dashboard` spawn real
   tmux servers and send signals by UID — this is fine inside the container
   but do not run them on a host that is also running a hive. Table-driven
   tests next to the code under test are the normal place for a regression
   test; `src/internal/testutil` has Hive helpers,
-  `src/crux/internal/testutil` has Crux helpers, and `crux/proxy/*_test.go`
+  [`crux/internal/testutil/`](https://github.com/hivecommons/crux/tree/v0.5.0/internal/testutil) has Crux helpers, and `crux/proxy/*_test.go`
   shows how to stand up the GitHub policy proxy against an `httptest`
   upstream.
 - **The policy proxy.** `crux/proxy/rules.go` is a readable table of

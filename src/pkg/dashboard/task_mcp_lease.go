@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux/taskmcp"
+	"github.com/hivecommons/crux/taskmcp"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

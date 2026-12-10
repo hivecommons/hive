@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/crux/toolapprove"
 )
 
 // LLMResponse is the output returned from an LLM model invocation.

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // kickHistoryServer wires apiServer's manager at a temp archive dir and

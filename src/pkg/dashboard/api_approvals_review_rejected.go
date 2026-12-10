@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/crux/toolapprove"
 	"github.com/hivecommons/hive/pkg/hooks"
 )
 

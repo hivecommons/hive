@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/forgejwt"
+	"github.com/hivecommons/crux/forgejwt"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

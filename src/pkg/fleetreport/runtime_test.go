@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux/logscrub"
 )
 
 func fakeClock(start time.Time) (func() time.Time, func(time.Duration)) {

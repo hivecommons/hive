@@ -6,9 +6,9 @@
 // this package is a thin host in the root module whose one job is the
 // Hive-backed definition loader (definitions.go: hive.yaml through pkg/config,
 // the portable AgentDefinition through pkg/defsrc) the CLI programs against
-// through cli.DefinitionLoader. The same binary built from the nested module
-// alone is crux/cmd/crux, which wires crux/defs (plain definition files)
-// instead; verbs and flags are identical.
+// through cli.DefinitionLoader. The same binary built from the Crux module
+// alone (github.com/hivecommons/crux/cmd/crux) wires crux/defs (plain
+// definition files) instead; verbs and flags are identical.
 package main
 
 import (
@@ -17,8 +17,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/hivecommons/hive/crux/cli"
-	"github.com/hivecommons/hive/crux/telemetry"
+	"github.com/hivecommons/crux/cli"
+	"github.com/hivecommons/crux/telemetry"
 )
 
 // version is what --version reports; set with -ldflags "-X main.version=…".

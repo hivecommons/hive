@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux/gitidentity"
+	"github.com/hivecommons/crux/gitidentity"
 	"github.com/hivecommons/hive/pkg/cipressure"
 )
 

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/api/callback"
+	"github.com/hivecommons/crux/api/callback"
 )
 
 func TestInferenceActivityCallback(t *testing.T) {

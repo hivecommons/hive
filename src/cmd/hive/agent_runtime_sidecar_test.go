@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/agentmode"
-	"github.com/hivecommons/hive/crux/api"
-	"github.com/hivecommons/hive/crux/api/callback"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
-	"github.com/hivecommons/hive/crux/cruxtest"
-	"github.com/hivecommons/hive/crux/effects"
-	cruxruntime "github.com/hivecommons/hive/crux/runtime"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/agentmode"
+	"github.com/hivecommons/crux/api"
+	"github.com/hivecommons/crux/api/callback"
+	cruxconfig "github.com/hivecommons/crux/config"
+	"github.com/hivecommons/crux/cruxtest"
+	"github.com/hivecommons/crux/effects"
+	cruxruntime "github.com/hivecommons/crux/runtime"
 	"github.com/hivecommons/hive/pkg/tokens"
 )
 

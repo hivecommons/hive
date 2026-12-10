@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/watsonx"
+	"github.com/hivecommons/crux/watsonx"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

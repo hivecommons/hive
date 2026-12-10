@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/keystore"
+	"github.com/hivecommons/crux/keystore"
 	"gopkg.in/yaml.v3"
 )
 

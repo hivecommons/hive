@@ -7,7 +7,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // The PR snapshot a sandboxed reviewer reads instead of `gh pr view` and

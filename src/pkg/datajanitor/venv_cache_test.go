@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/crux/sandbox"
 )
 
 func newVenvSelector(t *testing.T, s Settings) *selector {

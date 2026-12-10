@@ -13,9 +13,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/claude"
-	"github.com/hivecommons/hive/crux/paneclass"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/claude"
+	"github.com/hivecommons/crux/paneclass"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/notify"
 )

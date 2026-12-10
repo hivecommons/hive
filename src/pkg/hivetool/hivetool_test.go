@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/agentmode"
-	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/crux/agentmode"
+	"github.com/hivecommons/crux/toolapprove"
 	"github.com/hivecommons/hive/pkg/codeindex"
 	"github.com/hivecommons/hive/pkg/turn"
 )

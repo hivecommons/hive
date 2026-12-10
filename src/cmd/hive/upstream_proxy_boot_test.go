@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/upstreamproxy"
+	"github.com/hivecommons/crux/upstreamproxy"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

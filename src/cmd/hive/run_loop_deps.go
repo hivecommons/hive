@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // cliStartupDelay is how long runLoop waits after boot for the agent CLIs to

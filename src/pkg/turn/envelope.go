@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/hivecommons/hive/crux/logscrub"
-	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/crux/logscrub"
+	"github.com/hivecommons/crux/toolapprove"
 )
 
 // ToJSON serializes the SessionEnvelope into JSON bytes.

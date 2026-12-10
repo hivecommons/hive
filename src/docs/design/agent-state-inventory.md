@@ -33,7 +33,7 @@ backend CLI that hive cannot externalize without headless turns.
 A hosted agent is not a process hive controls turn-by-turn. It is a backend
 CLI (`claude`, `codex`, `copilot`, `agy`, `goose`, `bob`, …) launched into a
 detached tmux session that the spoke's agent manager owns
-(`src/crux/agent/manager.go`, `Manager` / `AgentProcess`; sessions are named
+([`crux/agent/manager.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go), `Manager` / `AgentProcess`; sessions are named
 `hive-<agent>` — `manager.go:846`). The manager's contract with the agent is
 deliberately thin:
 

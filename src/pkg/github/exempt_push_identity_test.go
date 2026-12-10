@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/gitidentity"
+	"github.com/hivecommons/crux/gitidentity"
 )
 
 func TestExemptPushIdentityCheck(t *testing.T) {

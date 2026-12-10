@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/claude"
-	"github.com/hivecommons/hive/crux/logread"
+	"github.com/hivecommons/crux/claude"
+	"github.com/hivecommons/crux/logread"
 	"github.com/hivecommons/hive/pkg/adminmcp"
 	"github.com/hivecommons/hive/pkg/config"
 )

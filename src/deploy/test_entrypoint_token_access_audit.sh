@@ -92,7 +92,21 @@ fi
 # 7. The Go permissions watcher never has /var/run/hive-metrics in its roots,
 #    so nothing running as dev after boot can re-open the hole (#6238 / #6277
 #    moved umask handling around; the watcher's roots are the only mode-fixer).
-if grep -q '"/var/run/hive-metrics' "${REPO_ROOT}/src/crux/agent/permissions_watcher.go"; then
+CRUX_GOMOD="${REPO_ROOT}/src/go.mod"
+# crux_source <path> prints one file of the Crux agent runtime at the version
+# src/go.mod requires. The runtime is the dependency github.com/hivecommons/crux
+# since #17004, not a directory in this tree, and this job has no Go toolchain,
+# so the file is read from the tagged release on GitHub.
+crux_source() {
+  local version
+  version="$(awk '$1 == "github.com/hivecommons/crux" && $2 ~ /^v/ { print $2; exit }
+                 $1 == "require" && $2 == "github.com/hivecommons/crux" { print $3; exit }' "${CRUX_GOMOD}")"
+  [ -n "$version" ] || return 1
+  curl -fsSL --retry 3 --max-time 30 "https://raw.githubusercontent.com/hivecommons/crux/${version}/$1"
+}
+if ! watcher_src="$(crux_source agent/permissions_watcher.go)"; then
+  bad "could not read crux agent/permissions_watcher.go at the version src/go.mod requires"
+elif grep -q '"/var/run/hive-metrics' <<<"$watcher_src"; then
   bad "the permissions watcher walks /var/run/hive-metrics and could loosen the audit log"
 else
   ok "the permissions watcher does not walk /var/run/hive-metrics"

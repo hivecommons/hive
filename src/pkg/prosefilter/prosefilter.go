@@ -1,12 +1,12 @@
 // Package prosefilter is the root-module entry point to hive's one outbound
 // dash filter. The implementation lives in the crux module
-// (github.com/hivecommons/hive/crux/prosefilter) so the GitHub egress proxy,
+// (github.com/hivecommons/crux/prosefilter) so the GitHub egress proxy,
 // which cannot import pkg/, applies the very same rule to agent writes
 // (hivecommons/hive#19103). Every function here delegates; do not add a
 // second implementation.
 package prosefilter
 
-import cruxprose "github.com/hivecommons/hive/crux/prosefilter"
+import cruxprose "github.com/hivecommons/crux/prosefilter"
 
 const (
 	emDash = cruxprose.EmDash

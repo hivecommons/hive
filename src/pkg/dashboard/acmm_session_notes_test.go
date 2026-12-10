@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/issueshape"
+	"github.com/hivecommons/crux/issueshape"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 

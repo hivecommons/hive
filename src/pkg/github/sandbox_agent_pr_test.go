@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // The runtime emits this action itself when its PR client cannot credit a

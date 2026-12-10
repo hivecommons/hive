@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/crux/config"
 	"github.com/hivecommons/hive/pkg/jsonextract"
 	"github.com/hivecommons/hive/pkg/outputschema"
 )

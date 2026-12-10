@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/claude/claudetest"
+	"github.com/hivecommons/crux/claude/claudetest"
 )
 
 // On the operator's long-lived token the usage read degrades to unknown:

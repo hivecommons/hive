@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/time/rate"
 
-	"github.com/hivecommons/hive/crux/forgejwt"
+	"github.com/hivecommons/crux/forgejwt"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

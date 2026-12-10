@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/claude"
+	"github.com/hivecommons/crux/claude"
 )
 
 // planSignIn runs one dashboard sign-in through handleClaudeAuthExchange with

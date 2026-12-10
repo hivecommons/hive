@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/gitidentity"
+	"github.com/hivecommons/crux/gitidentity"
 )
 
 // ErrExemptPushIdentity indicates that a commit's author or committer is not a hive lane.

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/taskmcp"
+	"github.com/hivecommons/crux/taskmcp"
 )
 
 func TestTaskMCPSnapshotMatchingFallsThroughToActiveLaunches(t *testing.T) {

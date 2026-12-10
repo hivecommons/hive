@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/taskmcp"
+	"github.com/hivecommons/crux/taskmcp"
 )
 
 // #8348: the task MCP URL and the project context the boot hands to the agent

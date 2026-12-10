@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 	"gopkg.in/yaml.v3"
 )
 

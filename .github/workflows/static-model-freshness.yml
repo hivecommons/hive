@@ -2,7 +2,9 @@ name: Static model list freshness
 
 # Weekly drift check for hive's STATIC model lists: the fallbacks every probed
 # CLI serves when live discovery fails (claude, copilot, codex, gemini) and the
-# curated OpenRouter suggestions/default in crux/openrouter.
+# curated OpenRouter suggestions/default in the openrouter package of the
+# external github.com/hivecommons/crux module (#17004), read from the Go
+# module cache at the version src/go.mod requires.
 #
 # .github/scripts/check-static-model-freshness.py compares them against
 # public, keyless sources only:
@@ -53,6 +55,13 @@ jobs:
         with:
           ref: v5
           persist-credentials: false
+
+      # The checker resolves the crux module's directory with the go tool
+      # (go mod download + go list -m), so it needs src/go.mod's toolchain.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
 
       - name: Build the drift report
         id: report

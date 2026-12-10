@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/sandbox/substratebroker"
+	"github.com/hivecommons/crux/sandbox/substratebroker"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

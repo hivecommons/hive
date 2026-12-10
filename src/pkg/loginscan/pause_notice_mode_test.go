@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/claude/claudetest"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/claude/claudetest"
 )
 
 // The pause notice takes the Claude auth mode from the manager that also
