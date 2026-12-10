@@ -1,2 +1,3 @@
 - Kick delivery no longer holds the manager lock across its ~5.7 s of setup pauses (Ctrl-C/Ctrl-U, `/clear`, text-to-Enter), so the hub heartbeat and `AllStatuses` stay fresh during kick bursts (#22757).
 - A kick whose agent is paused or stopped while its setup pauses are unlocked is now abandoned instead of typed, and abandoned kicks report restart vs. pause/stop and setup vs. after-typing accurately (#22757).
+- A kick abandoned mid-send logs how many runes reached the pane (`sent_runes`/`total_runes`), and the `cancelled` kick outcome now covers operator pause/stop as well as restart (#22757).

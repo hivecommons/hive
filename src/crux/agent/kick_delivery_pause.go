@@ -5,14 +5,18 @@ import (
 	"time"
 )
 
-// kickChunkPauseUnlocked waits out one inter-chunk delay with m.mu released,
+// kickChunkPauseUnlocked waits out one delivery pause with m.mu released,
 // then re-acquires it and re-validates that the kick still belongs to the
-// session it was pinned to.
+// session it was pinned to. Despite the name it backs every unlocked pause
+// in delivery, not only the inter-chunk one: the setup pauses (Ctrl-C/Ctrl-U,
+// /clear, text-to-Enter) and the pre-Enter pause use it too (#22757).
 //
-// Returns false if the agent disappeared, was replaced, or restarted while
-// unlocked, meaning the remaining chunks must not be typed — the pane they
-// would land in is a different run's. This mirrors the epoch revalidation
-// SendKick already does around waitForInputPromptForAgent (#7363).
+// Returns false if the agent disappeared, was replaced, restarted, or was
+// paused/stopped by an operator while unlocked, meaning the remaining chunks
+// must not be typed — the pane they would land in is a different run's, or
+// the operator took the agent out of service. This mirrors the epoch
+// revalidation SendKick already does around waitForInputPromptForAgent
+// (#7363).
 //
 // The identity check is deliberately pointer-based as well as epoch-based: a
 // replacement AgentProcess for the same name starts its kickEpoch at zero, so
@@ -48,9 +52,12 @@ func kickOperatorHaltedLocked(agent *AgentProcess) bool {
 
 // kickAbandonedErr is the error for a kick abandoned after an unlocked pause
 // reported the session gone. typed says whether any kick text had already
-// reached the pane (the final pre-Enter pause) or not (setup pauses). Caller
-// holds m.mu, so the state read here is the one that ended the pause.
-func (m *Manager) kickAbandonedErr(agent *AgentProcess, trigger string, typed bool) error {
+// reached the pane (the final pre-Enter pause) or not (setup pauses). attrs
+// are extra log attributes for the call site's context; the mid-send path
+// passes sent_runes/total_runes so a partially typed kick is visible in the
+// log. Caller holds m.mu, so the state read here is the one that ended the
+// pause.
+func (m *Manager) kickAbandonedErr(agent *AgentProcess, trigger string, typed bool, attrs ...any) error {
 	if kickOperatorHaltedLocked(agent) && m.agents[agent.Name] == agent {
 		m.logger.Info("kick delivery abandoned: agent paused or stopped during delivery",
 			"agent", agent.Name, "trigger", trigger, "typed", typed)
@@ -61,6 +68,6 @@ func (m *Manager) kickAbandonedErr(agent *AgentProcess, trigger string, typed bo
 		stage = "send, before submit"
 	}
 	m.logger.Warn("kick delivery abandoned: agent restarted during "+stage,
-		"agent", agent.Name, "trigger", trigger)
+		append([]any{"agent", agent.Name, "trigger", trigger}, attrs...)...)
 	return fmt.Errorf("%w: agent %s restarted during kick %s", errKickCancelledByRestart, agent.Name, stage)
 }

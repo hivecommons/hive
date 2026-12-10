@@ -435,7 +435,8 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 				// remaining chunks rather than type them into a pane that now
 				// belongs to a different run, and leave LastKick unset so the
 				// governor does not record a kick that was never delivered.
-				return m.kickAbandonedErr(agent, trigger, true)
+				// The counts show how much of the prompt reached the pane.
+				return m.kickAbandonedErr(agent, trigger, true, "sent_runes", end, "total_runes", len(runes))
 			}
 		}
 	}

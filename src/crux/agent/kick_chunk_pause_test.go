@@ -207,6 +207,23 @@ func deliverKickHeld(m *Manager, agent *AgentProcess, message, trigger string) e
 // The abandon error must say what actually happened: a restart or an operator
 // halt, and whether text had already been typed. A pause after typing used to
 // be reported as "restarted during setup".
+func TestKickAbandonedErr_LogAttrs(t *testing.T) {
+	var logBuf bytes.Buffer
+	m := NewManager(nil, slog.New(slog.NewTextHandler(&logBuf, nil)), ProjectContext{})
+	agent := &AgentProcess{Name: "scanner"}
+	m.agents["scanner"] = agent
+
+	err := m.kickAbandonedErr(agent, "test", true, "sent_runes", 1200, "total_runes", 4200)
+	if !errors.Is(err, errKickCancelledByRestart) {
+		t.Fatalf("err = %v, want errKickCancelledByRestart", err)
+	}
+	for _, want := range []string{"sent_runes=1200", "total_runes=4200", "agent=scanner"} {
+		if !strings.Contains(logBuf.String(), want) {
+			t.Errorf("log = %q, want %q", logBuf.String(), want)
+		}
+	}
+}
+
 func TestKickAbandonedErr_Classification(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

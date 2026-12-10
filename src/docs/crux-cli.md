@@ -155,9 +155,10 @@ records two kick instruments through the OTel API
 | `crux.agent.kick.outcomes` | counter | `agent.role`, `outcome` |
 
 `agent.role` is the configured agent name (`unknown` when the kicked name is
-not a configured agent); `outcome` is `ok`, `cancelled` (the agent restarted
-mid-kick) or `error`. No issue or PR numbers, run ids or free text are ever
-attributes.
+not a configured agent); `outcome` is `ok`, `cancelled` (the kick was
+abandoned because the agent restarted, or because an operator paused or
+stopped it, mid-kick) or `error`. No issue or PR numbers, run ids or free
+text are ever attributes.
 
 Export is off by default. Both `crux` builds install an OTLP/HTTP trace and
 metric pipeline at startup only when the standard OpenTelemetry environment
