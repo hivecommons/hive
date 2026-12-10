@@ -98,15 +98,48 @@ func (s *stageLabeler) Suppressed() bool {
 	return s.suppressed
 }
 
+// dcoVerdictLabel reports whether label is one of the hive-owned DCO pair.
+// The pair publishes a verdict computed from the PR's commits, not an
+// ownership or stage claim. It is therefore exempt from the stage-label
+// write-back gate: a person's PR the gate holds back still gets its DCO
+// verdict, because that verdict is the signal the merge workflow reads and
+// the hive already states it in its public status comment
+// (hivecommons/hive#22842).
+func dcoVerdictLabel(label string) bool {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case stagelabels.DCOYes.Label(), stagelabels.DCONo.Label():
+		return true
+	}
+	return false
+}
+
+// dcoVerdictLabels returns the DCO pair members in labels, preserving the
+// spelling the caller passed.
+func dcoVerdictLabels(labels []string) []string {
+	var out []string
+	for _, label := range labels {
+		if dcoVerdictLabel(label) {
+			out = append(out, label)
+		}
+	}
+	return out
+}
+
 func (s *stageLabeler) AddLabels(ctx context.Context, owner, repo string, number int, labels []string) error {
 	if !s.writeAllowed(ctx, owner, repo, number, "add "+strings.Join(labels, ", ")) {
+		// The gate held the stage and role labels back. Publish the DCO
+		// verdict anyway (see dcoVerdictLabel); nothing else on the plan
+		// reaches GitHub, and the stage stays tracked internally.
+		if dco := dcoVerdictLabels(labels); len(dco) > 0 {
+			return s.c.addLabelsObserved(ctx, owner+"/"+repo, number, dco, s.observedAt(number)) // writeback:gated
+		}
 		return nil
 	}
 	return s.c.addLabelsObserved(ctx, owner+"/"+repo, number, labels, s.observedAt(number)) // writeback:gated
 }
 
 func (s *stageLabeler) RemoveLabel(ctx context.Context, owner, repo string, number int, label string) error {
-	if !s.writeAllowed(ctx, owner, repo, number, "remove "+label) {
+	if !s.writeAllowed(ctx, owner, repo, number, "remove "+label) && !dcoVerdictLabel(label) {
 		return nil
 	}
 	return s.c.removeLabelObserved(ctx, owner+"/"+repo, number, label, s.observedAt(number)) // writeback:gated

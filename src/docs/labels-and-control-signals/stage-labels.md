@@ -592,7 +592,10 @@ agents that push outside the sandbox push broker, which only sees sandboxed
 kicks.
 
 The labels are written on every managed repo; the **072 routing is per
-repo**. It applies only where the repo actually enforces DCO — detected when
+repo**. On a person's PR the write-back gate holds the stage and role labels
+until the author opts in, but the DCO pair is exempt: it is a factual
+commit-check verdict, so `dco` / `no-dco` is published even when the rest of
+the plan is held back ([#22842](https://github.com/hivecommons/hive/issues/22842)). It applies only where the repo actually enforces DCO — detected when
 a `dco` / `DCO` context is in the branch's required checks or reported on
 the PR head (the DCO GitHub App, Prow's plugin) during the lane's CI walk,
 no extra API call — or where `governor.labels.stage.dco.required` says so:
