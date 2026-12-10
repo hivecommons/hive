@@ -701,6 +701,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// CI cost per repo (#22642, api_ci_cost.go). Registered last for the
 	// same reason.
 	s.mux.HandleFunc("GET /api/ci-cost", s.handleCICost)
+	// Settings → Skills: list, write and delete /data/skills files (#22801,
+	// api_skills.go). Registered last for the same reason.
+	s.registerSkillsRoutes()
 }
 
 var (

@@ -123,7 +123,7 @@ candidate in rank order. This path is local primer only; the remote wiki
 |---|---|---|
 | `# Relevant Knowledge` | 25 facts, 8192 bytes (floor 512) | `knowledge.primer.max_facts`, `knowledge.primer.max_bytes`, `knowledge.primer.mmr_lambda` (diversity weight, default 0.7) |
 | Repo `AGENTS.md` | 32768 bytes (floor 2048, ceiling 262144), whole sections | `repos.<repo>.agents_md_max_bytes`, `project.agents_md_max_bytes`, env `HIVE_AGENTS_MD_MAX_BYTES` (`agentsmd.DefaultMaxInjectionBytes`) |
-| Declared skills | 8192 bytes, whole skills | `maxSkillsInjectionBytes` in `kick_priming.go` (fixed) |
+| Declared skills | 8192 bytes, whole skills | `MaxSkillsInjectionBytes` in `kick_priming.go` (fixed) |
 
 **Switches.** `knowledge.enabled` gates the primer only — the bead synthesizer
 still writes facts when it is off, they just reach no kick. The dashboard

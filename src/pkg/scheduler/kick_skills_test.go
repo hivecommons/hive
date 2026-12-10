@@ -16,9 +16,9 @@ import (
 func useSkillsDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	orig := skillsRegistryDir
-	t.Cleanup(func() { skillsRegistryDir = orig })
-	skillsRegistryDir = dir
+	orig := SkillsRegistryDir
+	t.Cleanup(func() { SkillsRegistryDir = orig })
+	SkillsRegistryDir = dir
 	return dir
 }
 
@@ -46,27 +46,27 @@ func TestPrimeSkills_NoDeclaredSkillsIsNoOp(t *testing.T) {
 	writeSkill(t, dir, "go-testing.md", "Prefer t.TempDir.")
 
 	s := schedulerWithSkills("scanner", nil)
-	if got := s.primeSkills("scanner", ""); got != "" {
-		t.Errorf("primeSkills with no declared skills = %q, want empty", got)
+	if got := s.PrimeSkills("scanner", ""); got != "" {
+		t.Errorf("PrimeSkills with no declared skills = %q, want empty", got)
 	}
 }
 
 func TestPrimeSkills_UnknownAgentIsNoOp(t *testing.T) {
 	useSkillsDir(t)
 	s := schedulerWithSkills("scanner", []string{"go-testing"})
-	if got := s.primeSkills("nobody", ""); got != "" {
-		t.Errorf("primeSkills for an unconfigured agent = %q, want empty", got)
+	if got := s.PrimeSkills("nobody", ""); got != "" {
+		t.Errorf("PrimeSkills for an unconfigured agent = %q, want empty", got)
 	}
 }
 
 func TestPrimeSkills_MissingRegistryDirIsNoOp(t *testing.T) {
-	orig := skillsRegistryDir
-	t.Cleanup(func() { skillsRegistryDir = orig })
-	skillsRegistryDir = filepath.Join(t.TempDir(), "does-not-exist")
+	orig := SkillsRegistryDir
+	t.Cleanup(func() { SkillsRegistryDir = orig })
+	SkillsRegistryDir = filepath.Join(t.TempDir(), "does-not-exist")
 
 	s := schedulerWithSkills("scanner", []string{"go-testing"})
-	if got := s.primeSkills("scanner", ""); got != "" {
-		t.Errorf("primeSkills with no registry dir = %q, want empty", got)
+	if got := s.PrimeSkills("scanner", ""); got != "" {
+		t.Errorf("PrimeSkills with no registry dir = %q, want empty", got)
 	}
 }
 
@@ -78,9 +78,9 @@ func TestPrimeSkills_InjectsDeclaredSkillBody(t *testing.T) {
 	writeSkill(t, dir, "go-testing.md", "---\nname: go-testing\nversion: 1.2.0\n---\n"+body+"\n")
 
 	s := schedulerWithSkills("scanner", []string{"go-testing"})
-	got := s.primeSkills("scanner", "")
+	got := s.PrimeSkills("scanner", "")
 	if got == "" {
-		t.Fatal("primeSkills returned empty for a declared, present skill")
+		t.Fatal("PrimeSkills returned empty for a declared, present skill")
 	}
 	if !strings.Contains(got, body) {
 		t.Errorf("injection %q does not contain the skill body %q", got, body)
@@ -109,9 +109,9 @@ func TestPrimeSkills_UsesAgentSpecDefaultSkills(t *testing.T) {
 		},
 	}, slog.Default())
 
-	got := s.primeSkills("reviewer", "")
+	got := s.PrimeSkills("reviewer", "")
 	if !strings.Contains(got, body) {
-		t.Fatalf("primeSkills from agent_spec = %q, want body %q", got, body)
+		t.Fatalf("PrimeSkills from agent_spec = %q, want body %q", got, body)
 	}
 }
 
@@ -130,8 +130,8 @@ func TestPrimeSkills_AgentSpecWithoutSkillsRevokesConfiguredSkills(t *testing.T)
 		},
 	}, slog.Default())
 
-	if got := s.primeSkills("reviewer", ""); got != "" {
-		t.Fatalf("primeSkills with spec omitting skills = %q, want empty", got)
+	if got := s.PrimeSkills("reviewer", ""); got != "" {
+		t.Fatalf("PrimeSkills with spec omitting skills = %q, want empty", got)
 	}
 }
 
@@ -149,8 +149,8 @@ func TestPrimeSkills_MissingAgentSpecDoesNotFallbackToConfiguredSkills(t *testin
 		},
 	}, slog.Default())
 
-	if got := s.primeSkills("reviewer", ""); got != "" {
-		t.Fatalf("primeSkills with missing agent_spec = %q, want empty", got)
+	if got := s.PrimeSkills("reviewer", ""); got != "" {
+		t.Fatalf("PrimeSkills with missing agent_spec = %q, want empty", got)
 	}
 }
 
@@ -161,7 +161,7 @@ func TestPrimeSkills_OnlyDeclaredSkillsAreInjected(t *testing.T) {
 	writeSkill(t, dir, "unwanted.md", "UNWANTED BODY")
 
 	s := schedulerWithSkills("scanner", []string{"wanted"})
-	got := s.primeSkills("scanner", "")
+	got := s.PrimeSkills("scanner", "")
 	if !strings.Contains(got, "WANTED BODY") {
 		t.Errorf("injection %q missing the declared skill", got)
 	}
@@ -175,8 +175,8 @@ func TestPrimeSkills_UnresolvableNameIsNoOp(t *testing.T) {
 	writeSkill(t, dir, "present.md", "PRESENT BODY")
 
 	s := schedulerWithSkills("scanner", []string{"typo-not-a-skill"})
-	if got := s.primeSkills("scanner", ""); got != "" {
-		t.Errorf("primeSkills with only an unknown name = %q, want empty", got)
+	if got := s.PrimeSkills("scanner", ""); got != "" {
+		t.Errorf("PrimeSkills with only an unknown name = %q, want empty", got)
 	}
 }
 
@@ -186,7 +186,7 @@ func TestPrimeSkills_UnknownNameDoesNotSuppressKnownOne(t *testing.T) {
 	writeSkill(t, dir, "present.md", "PRESENT BODY")
 
 	s := schedulerWithSkills("scanner", []string{"typo", "present"})
-	got := s.primeSkills("scanner", "")
+	got := s.PrimeSkills("scanner", "")
 	if !strings.Contains(got, "PRESENT BODY") {
 		t.Errorf("injection %q dropped the resolvable skill because a sibling name was unknown", got)
 	}
@@ -195,9 +195,9 @@ func TestPrimeSkills_UnknownNameDoesNotSuppressKnownOne(t *testing.T) {
 // A repo-local skill is the fallback half of ResolveRequested: it must work
 // even when the hive-wide registry directory does not exist.
 func TestPrimeSkills_RepoInlineSkillFallbackWithoutRegistry(t *testing.T) {
-	orig := skillsRegistryDir
-	t.Cleanup(func() { skillsRegistryDir = orig })
-	skillsRegistryDir = filepath.Join(t.TempDir(), "does-not-exist")
+	orig := SkillsRegistryDir
+	t.Cleanup(func() { SkillsRegistryDir = orig })
+	SkillsRegistryDir = filepath.Join(t.TempDir(), "does-not-exist")
 
 	repoRoot := t.TempDir()
 	const body = "Use table-driven tests for validation branches."
@@ -206,7 +206,7 @@ func TestPrimeSkills_RepoInlineSkillFallbackWithoutRegistry(t *testing.T) {
 	}
 
 	s := schedulerWithSkills("scanner", []string{"go-testing"})
-	got := s.primeSkills("scanner", repoRoot)
+	got := s.PrimeSkills("scanner", repoRoot)
 	if !strings.Contains(got, body) {
 		t.Errorf("injection %q missing repo-local fallback body %q", got, body)
 	}
@@ -224,7 +224,7 @@ func TestPrimeSkills_RegistryOverridesRepoInlineSkill(t *testing.T) {
 	}
 
 	s := schedulerWithSkills("scanner", []string{"go-testing"})
-	got := s.primeSkills("scanner", repoRoot)
+	got := s.PrimeSkills("scanner", repoRoot)
 	if !strings.Contains(got, "REGISTRY BODY") {
 		t.Errorf("injection %q missing registry definition", got)
 	}
@@ -249,9 +249,9 @@ func TestSubstituteTemplate_KnowledgeCarriesSkills(t *testing.T) {
 // End-to-end through checkout-root resolution and kick assembly: an agent's
 // skills list can name a definition that exists only in the primary repo.
 func TestSubstituteTemplate_KnowledgeCarriesRepoSkillFallback(t *testing.T) {
-	orig := skillsRegistryDir
-	t.Cleanup(func() { skillsRegistryDir = orig })
-	skillsRegistryDir = filepath.Join(t.TempDir(), "does-not-exist")
+	orig := SkillsRegistryDir
+	t.Cleanup(func() { SkillsRegistryDir = orig })
+	SkillsRegistryDir = filepath.Join(t.TempDir(), "does-not-exist")
 
 	checkouts := t.TempDir()
 	repoRoot := filepath.Join(checkouts, "hive")
@@ -324,10 +324,10 @@ func TestCapSkills_SmallSkillAfterOversizedStillKept(t *testing.T) {
 
 func TestPrimeSkills_OversizedSkillIsNotInjected(t *testing.T) {
 	dir := useSkillsDir(t)
-	writeSkill(t, dir, "huge.md", strings.Repeat("x", maxSkillsInjectionBytes+1))
+	writeSkill(t, dir, "huge.md", strings.Repeat("x", MaxSkillsInjectionBytes+1))
 
 	s := schedulerWithSkills("scanner", []string{"huge"})
-	if got := s.primeSkills("scanner", ""); got != "" {
-		t.Errorf("primeSkills injected %d chars for an over-cap skill, want empty", len(got))
+	if got := s.PrimeSkills("scanner", ""); got != "" {
+		t.Errorf("PrimeSkills injected %d chars for an over-cap skill, want empty", len(got))
 	}
 }

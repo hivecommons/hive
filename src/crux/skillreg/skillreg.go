@@ -199,7 +199,10 @@ func (r *Registry) Load(dir string, lg *slog.Logger) (int, error) {
 			lg.Warn("skillreg: cannot read skill file, skipping", "file", e.Name(), "error", rErr)
 			continue
 		}
-		skill := parseSkillFile(e.Name(), string(raw), lg)
+		skill, pErr := ParseFile(e.Name(), string(raw))
+		if pErr != nil {
+			lg.Warn("skillreg: malformed skill front-matter, using defaults", "file", e.Name(), "error", pErr)
+		}
 		if skill.Name == "" {
 			// Unrecoverable (should not happen: name defaults to file base).
 			continue
@@ -213,10 +216,13 @@ func (r *Registry) Load(dir string, lg *slog.Logger) (int, error) {
 	return loaded, nil
 }
 
-// parseSkillFile turns a single skill file's contents into a Skill. It never
-// fails: malformed front-matter is logged and skipped, and name/version default
-// sensibly. fileName is used to default the skill name.
-func parseSkillFile(fileName, content string, lg *slog.Logger) Skill {
+// ParseFile turns a single skill file's contents into a Skill exactly as Load
+// does. The Skill is always usable: name defaults to the file base and version
+// to DefaultVersion. err is non-nil only for malformed front-matter, in which
+// case the defaults are kept and the body is the text after the front-matter;
+// Load logs that error and still adds the skill. fileName is used to default
+// the skill name.
+func ParseFile(fileName, content string) (Skill, error) {
 	base := strings.TrimSuffix(fileName, SkillFileExt)
 	s := Skill{
 		Name:    base,
@@ -226,23 +232,23 @@ func parseSkillFile(fileName, content string, lg *slog.Logger) Skill {
 	}
 
 	fm, rest := frontmatter.Split(content)
-	if fm != "" {
-		var meta skillFrontMatter
-		if yErr := yaml.Unmarshal([]byte(fm), &meta); yErr != nil {
-			lg.Warn("skillreg: malformed skill front-matter, using defaults", "file", fileName, "error", yErr)
-		} else {
-			if n := strings.TrimSpace(meta.Name); n != "" {
-				s.Name = n
-			}
-			if v := strings.TrimSpace(meta.Version); v != "" {
-				s.Version = v
-			}
-			s.Description = strings.TrimSpace(meta.Description)
-			s.Tags = normalizeTags(meta.Tags)
-		}
-		s.Body = strings.TrimSpace(rest)
+	if fm == "" {
+		return s, nil
 	}
-	return s
+	s.Body = strings.TrimSpace(rest)
+	var meta skillFrontMatter
+	if err := yaml.Unmarshal([]byte(fm), &meta); err != nil {
+		return s, err
+	}
+	if n := strings.TrimSpace(meta.Name); n != "" {
+		s.Name = n
+	}
+	if v := strings.TrimSpace(meta.Version); v != "" {
+		s.Version = v
+	}
+	s.Description = strings.TrimSpace(meta.Description)
+	s.Tags = normalizeTags(meta.Tags)
+	return s, nil
 }
 
 // normalizeTags trims and drops empty tags.
@@ -411,7 +417,7 @@ func (r *Registry) ResolveRequested(cfg *agentsmd.AgentsConfig, requested []stri
 // contributes nothing. This is the guarded wire-in point for the kick-assembly
 // path.
 //
-// The kick-assembly pipeline calls this via the scheduler's primeSkills, which
+// The kick-assembly pipeline calls this via the scheduler's PrimeSkills, which
 // resolves the skills an agent declares in config against a registry loaded from
 // the hive-host-local skills directory and prepends the result to ${KNOWLEDGE}.
 // It remains a standalone helper so other callers can render the same block.

@@ -94,7 +94,7 @@ func TestPrimeSkillsForRepo_RegistrySkillIsNotFetched(t *testing.T) {
 	f := newPathFetcher()
 	f.files["skills/go-testing.md"] = "REPO VERSION"
 	s := remoteSkillsScheduler(t, f, "go-testing")
-	writeSkill(t, skillsRegistryDir, "go-testing.md", "REGISTRY VERSION")
+	writeSkill(t, SkillsRegistryDir, "go-testing.md", "REGISTRY VERSION")
 
 	got := primeRemote(s)
 	if !strings.Contains(got, "REGISTRY VERSION") || strings.Contains(got, "REPO VERSION") {
@@ -154,7 +154,7 @@ func TestPrimeSkillsForRepo_RefreshFailureKeepsCopyAnd404RemovesIt(t *testing.T)
 // A file that could never fit the injection cap is not cached or injected.
 func TestPrimeSkillsForRepo_OversizedRepoSkillIsNotCached(t *testing.T) {
 	f := newPathFetcher()
-	f.files["skills/huge.md"] = strings.Repeat("x", maxSkillsInjectionBytes+1)
+	f.files["skills/huge.md"] = strings.Repeat("x", MaxSkillsInjectionBytes+1)
 	s := remoteSkillsScheduler(t, f, "huge")
 	if got := primeRemote(s); got != "" {
 		t.Errorf("oversized repo skill injected (%d chars)", len(got))

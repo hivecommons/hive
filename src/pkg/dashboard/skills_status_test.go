@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
 // TestBuildSkills_MissingDirReportsUnavailable proves the "not configured"
@@ -13,9 +15,9 @@ import (
 // this path — buildSkills returns FrontendSkills{Available: false, Loaded: 0}
 // with no Dir set when os.Stat fails.
 func TestBuildSkills_MissingDirReportsUnavailable(t *testing.T) {
-	orig := skillsConventionalDir
-	t.Cleanup(func() { skillsConventionalDir = orig })
-	skillsConventionalDir = filepath.Join(t.TempDir(), "does-not-exist")
+	orig := scheduler.SkillsRegistryDir
+	t.Cleanup(func() { scheduler.SkillsRegistryDir = orig })
+	scheduler.SkillsRegistryDir = filepath.Join(t.TempDir(), "does-not-exist")
 
 	got := buildSkills()
 	if got.Available {
@@ -36,9 +38,9 @@ func TestBuildSkills_MissingDirReportsUnavailable(t *testing.T) {
 // directory should see "configured, empty", not "not configured".
 func TestBuildSkills_EmptyDirIsAvailableWithZeroLoaded(t *testing.T) {
 	dir := t.TempDir()
-	orig := skillsConventionalDir
-	t.Cleanup(func() { skillsConventionalDir = orig })
-	skillsConventionalDir = dir
+	orig := scheduler.SkillsRegistryDir
+	t.Cleanup(func() { scheduler.SkillsRegistryDir = orig })
+	scheduler.SkillsRegistryDir = dir
 
 	got := buildSkills()
 	if !got.Available {
@@ -59,9 +61,9 @@ func TestBuildSkills_EmptyDirIsAvailableWithZeroLoaded(t *testing.T) {
 // contract.
 func TestBuildSkills_PopulatedDirCountsSkillFiles(t *testing.T) {
 	dir := t.TempDir()
-	orig := skillsConventionalDir
-	t.Cleanup(func() { skillsConventionalDir = orig })
-	skillsConventionalDir = dir
+	orig := scheduler.SkillsRegistryDir
+	t.Cleanup(func() { scheduler.SkillsRegistryDir = orig })
+	scheduler.SkillsRegistryDir = dir
 
 	write := func(name, body string) {
 		t.Helper()
@@ -116,9 +118,9 @@ func TestBuildSkills_UnreadableDirReportsUnavailable(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
 
-	orig := skillsConventionalDir
-	t.Cleanup(func() { skillsConventionalDir = orig })
-	skillsConventionalDir = dir
+	orig := scheduler.SkillsRegistryDir
+	t.Cleanup(func() { scheduler.SkillsRegistryDir = orig })
+	scheduler.SkillsRegistryDir = dir
 
 	got := buildSkills()
 	if got.Available {

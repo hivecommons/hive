@@ -32,7 +32,7 @@ const (
 )
 
 // remoteAgentsMdDir is where fetched AGENTS.md files are materialised, as
-// "<dir>/<owner>/<repo>/AGENTS.md", so agentsmd.Parse and primeSkills read it
+// "<dir>/<owner>/<repo>/AGENTS.md", so agentsmd.Parse and PrimeSkills read it
 // exactly as they would a checkout. A var only so tests can point it at a
 // temp dir.
 var remoteAgentsMdDir = "/data/agentsmd-cache"
@@ -68,7 +68,7 @@ func (s *Scheduler) agentsMdFetcherOrNil() AgentsMdFetcher {
 // the API — so without this the two local roots agentsRepoRoot knows are
 // always empty and the repo's instructions never reach a kick. The file is
 // written under remoteAgentsMdDir so the rest of the priming path (Parse,
-// Render, the injection cap, primeSkills' repo-local fallback) is unchanged
+// Render, the injection cap, PrimeSkills' repo-local fallback) is unchanged
 // and the log line's root= says where the text came from.
 func (s *Scheduler) remoteAgentsRepoRoot(repo string) string {
 	fetcher := s.agentsMdFetcherOrNil()
@@ -97,7 +97,7 @@ func (s *Scheduler) remoteAgentsRepoRoot(repo string) string {
 	if err != nil {
 		if github.IsNotFound(err) {
 			// The file was removed upstream: drop the cached copy so a deleted
-			// AGENTS.md stops reaching kicks, and so primeSkills, which may
+			// AGENTS.md stops reaching kicks, and so PrimeSkills, which may
 			// still parse this root for skills/ files, does not read stale
 			// inline skills from it (#20009).
 			//
@@ -157,7 +157,7 @@ func (s *Scheduler) remoteRepoDir(repo string) (owner, name, key, root string, o
 
 // isRemoteRepoRoot reports whether root is the GitHub-fetched cache root for
 // repo, or empty, meaning no local checkout supplied it. Only then may
-// primeSkills fetch the repo's skills/ files from the forge: a local checkout
+// PrimeSkills fetch the repo's skills/ files from the forge: a local checkout
 // is authoritative for its own skills/ directory.
 func (s *Scheduler) isRemoteRepoRoot(repo, root string) bool {
 	if root == "" {
@@ -178,7 +178,7 @@ func (s *Scheduler) isRemoteRepoRoot(repo, root string) bool {
 // upstream must leave the prompt), and any other failure keeps serving the
 // last-known-good copy until the next TTL (so a GitHub outage costs one
 // request per skill per TTL, not one per kick). A file larger than
-// maxSkillsInjectionBytes is never
+// MaxSkillsInjectionBytes is never
 // written, because it could never be injected. Skill text comes from the same
 // branch as AGENTS.md and is trusted the same way.
 func (s *Scheduler) syncRemoteRepoSkills(repo string, names []string) string {
@@ -236,10 +236,10 @@ func (s *Scheduler) syncRemoteRepoSkills(repo string, names []string) string {
 			// file (a symlink out of the repo has no content): nothing to inject.
 			removeCachedFile(path)
 			s.remoteSkills[cacheKey] = now
-		case len(body) > maxSkillsInjectionBytes:
+		case len(body) > MaxSkillsInjectionBytes:
 			removeCachedFile(path)
 			s.logger.Warn("skillreg: repo skill exceeds the injection cap, not caching it",
-				"repo", key, "skill", skill, "bytes", len(body), "cap_bytes", maxSkillsInjectionBytes)
+				"repo", key, "skill", skill, "bytes", len(body), "cap_bytes", MaxSkillsInjectionBytes)
 			s.remoteSkills[cacheKey] = now
 		default:
 			if wErr := writeFileAtomic(path, []byte(body)); wErr != nil {

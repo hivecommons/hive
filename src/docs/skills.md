@@ -6,7 +6,7 @@ having them pasted into every prompt. See
 [ADR-0012](adr/0012-skill-registry.md) for why it exists.
 
 Skills **are delivered to agents today** — the scheduler resolves and injects
-them on every kick (`primeSkills`). Delivery is opt-in: skills reach an agent
+them on every kick (`PrimeSkills`). Delivery is opt-in: skills reach an agent
 **only when that agent declares them or the hive lists them in
 `skills.default`**. Dropping files in `/data/skills/` makes them *available*;
 it does not change any agent's behaviour until config names them (see
@@ -23,8 +23,8 @@ land in the same `${KNOWLEDGE}` block of the kick.
 ## Where files go
 
 `/data/skills/`, inside the container — that is, in the mounted `/data`
-volume. The path is `dataVolumePath + "/skills"`
-(`src/pkg/dashboard/status_builder.go:46`).
+volume. The path is `scheduler.SkillsRegistryDir`
+(`src/pkg/scheduler/kick_priming.go:227`), which the dashboard reads and writes too.
 
 The directory is **optional**. An absent directory reports "not configured"
 rather than erroring, so nothing breaks if you never create it.
@@ -61,14 +61,18 @@ name and the whole file becomes the body.
 
 ## Malformed files are tolerated, not rejected
 
-`Registry.Load` skips a file it cannot read or parse and continues
+`Registry.Load` skips a file it cannot read and continues
 (`src/crux/skillreg/skillreg.go:191`). It returns the count it *did* load.
+A file whose front matter does not parse is **not** skipped: it loads under
+its file name with version `0.0.0`, its body is the text after the front
+matter, and the parse error is logged. A later file with the same name and
+version replaces an earlier one (files load in name order).
 
 This matters for an operator: **a typo in one skill's front matter does not
-fail startup and does not produce a loud error** — that skill is simply absent,
-and the dashboard count is one lower than you expected. If the count does not
-match your file count, look for a malformed file rather than assuming the
-feature is broken.
+fail startup and does not produce a loud error** — the skill silently loses
+its name, version, description and tags. `GET /api/skills` (below) reports each
+file's `loaded` flag, a `skipReason` for a file the loader drops, and
+`warnings` for malformed front matter or a body over the injection cap.
 
 ## Declaring skills on an agent
 
@@ -88,7 +92,7 @@ configured for the primary repo, parses that repo's `AGENTS.md` and adjacent
 `skills/` directory. It resolves each declared name against the hive-wide
 registry first and falls back to the repo-local definition when the registry
 has no match, then prepends the rendered block to the agent's `${KNOWLEDGE}`
-section (`src/pkg/scheduler/kick_priming.go`, `primeSkills`). Loading happens **per
+section (`src/pkg/scheduler/kick_priming.go`, `PrimeSkills`). Loading happens **per
 kick, not once at startup**, so editing either source takes effect on the next
 kick — no hive restart required.
 
@@ -154,7 +158,7 @@ Every failure mode degrades the kick rather than blocking the agent:
 | repo checkout absent | registry matches still inject; repo-local fallback is unavailable |
 | declared name matches neither source | that name skipped; the others still inject |
 | *every* declared name unknown | nothing injected, logged at `warn` |
-| malformed front matter in a file | that file skipped by `Load`, logged |
+| malformed front matter in a file | loaded under its file name with defaults, logged |
 
 Each injection logs at `info` with the agent, registry directory, repo root, and
 how many skills were injected, so "did this agent actually get its skills" is
@@ -163,7 +167,7 @@ answerable from the hive log.
 ## Size cap
 
 A single kick may carry at most **8 KiB** of skill bodies
-(`maxSkillsInjectionBytes`). The kick prompt shares a context budget with the
+(`MaxSkillsInjectionBytes`). The kick prompt shares a context budget with the
 knowledge primer and the issue/PR lists, so an unbounded skill file could
 otherwise crowd out the actual work queue.
 
@@ -192,6 +196,28 @@ Both commands read `/data/skills/` from the local filesystem and return the
 skill name, version, description, source, and tags. Use `--dir` to inspect a
 different local registry, and use `--output json` or `--output yaml` for
 scripts.
+
+## Managing skills from the dashboard
+
+The dashboard serves the registry directory over three routes (#22801), the
+server side of Settings → Skills:
+
+- `GET /api/skills` lists every `*.md` file with its parsed name, version,
+  description, tags, body and size, plus `loaded`, `skipReason` and
+  `warnings`, exactly as `Registry.Load` treats it.
+- `PUT /api/skills/{name}` creates or replaces `<name>.md` with
+  `{version, description, tags, body}`. The name must match
+  `^[a-z0-9][a-z0-9-]{0,63}$` and becomes the front-matter `name`. A body over
+  the 8 KiB injection cap is refused (413), since it could never be injected.
+  The file is written through a temp file and a rename, mode `0644`. A target
+  that is a symlink or not a regular file is refused (409).
+- `DELETE /api/skills/{name}` removes `<name>.md`. A skill that
+  `skills.default` or any `agents.<name>.skills` still names is refused with
+  409 and a `references` list naming each entry; remove those first.
+
+Writes are owner only and audited as `skill_write` / `skill_delete` with the
+acting user. A saved skill applies on the next kick with no restart, because
+each kick reloads the registry.
 
 ## BYO-agent specs
 

@@ -220,21 +220,21 @@ func (s *Scheduler) agentsMdMaxBytes(repo string) int {
 	return s.cfg.AgentsMdMaxBytesFor(repo)
 }
 
-// skillsRegistryDir is the host-local directory the skill registry is loaded
-// from at kick time. It matches the directory the dashboard reports on, so the
-// count shown in the UI and the skills actually injected come from one place.
+// SkillsRegistryDir is the host-local directory the skill registry is loaded
+// from at kick time. The dashboard's skills count and Settings → Skills API use
+// this same variable, so what the UI shows and edits is what kicks inject.
 // It is a var, not a const, only so tests can point it at a temp dir.
-var skillsRegistryDir = "/data/skills"
+var SkillsRegistryDir = "/data/skills"
 
-// maxSkillsInjectionBytes caps how much registry skill text may be prepended to
+// MaxSkillsInjectionBytes caps how much registry skill text may be prepended to
 // a single kick. Skill bodies are operator-authored files of unbounded size, and
 // the kick prompt shares a context budget with the knowledge primer and the
 // issue/PR lists; without a cap one long skill file could crowd out the actual
 // work queue. Skills are dropped whole (never truncated mid-body) so an agent
 // never receives half an instruction.
-const maxSkillsInjectionBytes = 8192
+const MaxSkillsInjectionBytes = 8192
 
-// primeSkills resolves the hive-wide default skills (skills.default) plus the
+// PrimeSkills resolves the hive-wide default skills (skills.default) plus the
 // skills agentName declares in config against the host-local skill registry,
 // falling back to repo-local AGENTS.md skills, and renders them for injection
 // into the kick. A registry skill wins when both sources define the same name.
@@ -244,11 +244,11 @@ const maxSkillsInjectionBytes = 8192
 // a misconfigured skill degrades the kick instead of blocking the agent.
 // Loading happens per kick (not once at startup) so an operator editing either
 // source sees it take effect on the next kick without a restart.
-func (s *Scheduler) primeSkills(agentName, repoRoot string) string {
+func (s *Scheduler) PrimeSkills(agentName, repoRoot string) string {
 	return s.primeSkillsForRepo(agentName, "", repoRoot)
 }
 
-// primeSkillsForRepo is primeSkills for the kick's primary repo. When repo has
+// primeSkillsForRepo is PrimeSkills for the kick's primary repo. When repo has
 // no local checkout (repoRoot is empty or the GitHub-fetched cache root), each
 // declared skill the registry lacks is fetched from the repo's skills/
 // directory first, so a hosted or API-only spoke gets repo skills too
@@ -278,12 +278,12 @@ func (s *Scheduler) primeSkillsForRepo(agentName, repo, repoRoot string) string 
 	}
 
 	reg := skillreg.NewRegistry()
-	loaded, err := reg.Load(skillsRegistryDir, s.logger)
+	loaded, err := reg.Load(SkillsRegistryDir, s.logger)
 	if err != nil {
 		// An unexpected registry failure must not suppress a valid repo-local
 		// fallback.
 		s.logger.Warn("skillreg: cannot load skills registry, continuing with repo skills",
-			"dir", skillsRegistryDir, "error", err)
+			"dir", SkillsRegistryDir, "error", err)
 	}
 
 	if repo != "" && s.isRemoteRepoRoot(repo, repoRoot) {
@@ -319,7 +319,7 @@ func (s *Scheduler) primeSkillsForRepo(agentName, repo, repoRoot string) string 
 	if len(resolved) == 0 {
 		if loaded == 0 && (repoCfg == nil || len(repoCfg.Skills) == 0) {
 			s.logger.Debug("skillreg: no skills available, skipping injection",
-				"dir", skillsRegistryDir, "repo_root", repoRoot,
+				"dir", SkillsRegistryDir, "repo_root", repoRoot,
 				"requested", len(requested))
 			return ""
 		}
@@ -329,16 +329,16 @@ func (s *Scheduler) primeSkillsForRepo(agentName, repo, repoRoot string) string 
 		return ""
 	}
 
-	kept, dropped := capSkills(resolved, maxSkillsInjectionBytes)
+	kept, dropped := capSkills(resolved, MaxSkillsInjectionBytes)
 	if len(kept) == 0 {
 		s.logger.Warn("skillreg: all resolved skills exceed the injection cap, skipping",
-			"agent", agentName, "cap_bytes", maxSkillsInjectionBytes)
+			"agent", agentName, "cap_bytes", MaxSkillsInjectionBytes)
 		return ""
 	}
 	section := skillreg.InjectionText(kept)
 	s.logger.Info("skillreg: injecting skills into kick",
 		"agent", agentName,
-		"dir", skillsRegistryDir,
+		"dir", SkillsRegistryDir,
 		"repo_root", repoRoot,
 		"injected", len(kept),
 		"dropped", len(dropped),
@@ -346,7 +346,7 @@ func (s *Scheduler) primeSkillsForRepo(agentName, repo, repoRoot string) string 
 	)
 	if len(dropped) > 0 {
 		s.logger.Warn("skillreg: dropped skills over the injection cap",
-			"agent", agentName, "dropped", dropped, "cap_bytes", maxSkillsInjectionBytes)
+			"agent", agentName, "dropped", dropped, "cap_bytes", MaxSkillsInjectionBytes)
 	}
 	return section
 }

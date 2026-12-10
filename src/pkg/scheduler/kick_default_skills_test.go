@@ -31,8 +31,8 @@ func TestPrimeSkills_DefaultSkillsReachAgentWithoutSkills(t *testing.T) {
 	s := schedulerWithDefaultSkills([]string{"company-context"}, map[string]config.AgentConfig{
 		"sec-check": {Enabled: true},
 	})
-	if got := s.primeSkills("sec-check", ""); !strings.Contains(got, body) {
-		t.Fatalf("primeSkills for an agent without skills = %q, want the default skill body %q", got, body)
+	if got := s.PrimeSkills("sec-check", ""); !strings.Contains(got, body) {
+		t.Fatalf("PrimeSkills for an agent without skills = %q, want the default skill body %q", got, body)
 	}
 }
 
@@ -45,7 +45,7 @@ func TestPrimeSkills_DefaultAndAgentSkillsMergeWithoutDuplicates(t *testing.T) {
 	s := schedulerWithDefaultSkills([]string{"company-context"}, map[string]config.AgentConfig{
 		"scanner": {Skills: []string{"go-testing", "company-context"}},
 	})
-	got := s.primeSkills("scanner", "")
+	got := s.PrimeSkills("scanner", "")
 	if n := strings.Count(got, "COMPANY-BODY"); n != 1 {
 		t.Errorf("default skill injected %d times, want once:\n%s", n, got)
 	}
@@ -62,13 +62,13 @@ func TestPrimeSkills_DefaultAndAgentSkillsMergeWithoutDuplicates(t *testing.T) {
 // agent's own skill, not the hive-wide one.
 func TestPrimeSkills_CapDropsAgentSkillBeforeDefault(t *testing.T) {
 	dir := useSkillsDir(t)
-	writeSkill(t, dir, "company-context.md", "---\nname: company-context\n---\nCOMPANY-BODY "+strings.Repeat("c", maxSkillsInjectionBytes/2)+"\n")
-	writeSkill(t, dir, "big.md", "---\nname: big\n---\nBIG-BODY "+strings.Repeat("b", maxSkillsInjectionBytes/2)+"\n")
+	writeSkill(t, dir, "company-context.md", "---\nname: company-context\n---\nCOMPANY-BODY "+strings.Repeat("c", MaxSkillsInjectionBytes/2)+"\n")
+	writeSkill(t, dir, "big.md", "---\nname: big\n---\nBIG-BODY "+strings.Repeat("b", MaxSkillsInjectionBytes/2)+"\n")
 
 	s := schedulerWithDefaultSkills([]string{"company-context"}, map[string]config.AgentConfig{
 		"scanner": {Skills: []string{"big"}},
 	})
-	got := s.primeSkills("scanner", "")
+	got := s.PrimeSkills("scanner", "")
 	if !strings.Contains(got, "COMPANY-BODY") {
 		t.Errorf("the default skill was dropped by the cap:\n%.200s", got)
 	}
@@ -90,10 +90,10 @@ func TestPrimeSkills_DefaultSkillsApplyToAgentSpec(t *testing.T) {
 	s := schedulerWithDefaultSkills([]string{"company-context"}, map[string]config.AgentConfig{
 		"reviewer": {AgentSpec: specPath},
 	})
-	got := s.primeSkills("reviewer", "")
+	got := s.PrimeSkills("reviewer", "")
 	for _, want := range []string{"COMPANY-BODY", "BYO-BODY"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("primeSkills for a spec agent is missing %s:\n%s", want, got)
+			t.Errorf("PrimeSkills for a spec agent is missing %s:\n%s", want, got)
 		}
 	}
 }
@@ -106,7 +106,7 @@ func TestPrimeSkills_DefaultSkillsSkipUnknownAgent(t *testing.T) {
 	s := schedulerWithDefaultSkills([]string{"company-context"}, map[string]config.AgentConfig{
 		"scanner": {},
 	})
-	if got := s.primeSkills("nobody", ""); got != "" {
-		t.Errorf("primeSkills for an unconfigured agent = %q, want empty", got)
+	if got := s.PrimeSkills("nobody", ""); got != "" {
+		t.Errorf("PrimeSkills for an unconfigured agent = %q, want empty", got)
 	}
 }

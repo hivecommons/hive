@@ -31,20 +31,11 @@ import (
 	"github.com/hivecommons/hive/pkg/planning"
 	"github.com/hivecommons/hive/pkg/resolve"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/tokens"
 	"github.com/hivecommons/hive/pkg/upstreamwatch"
 )
-
-// skillsConventionalDir is the conventional on-disk location the dashboard
-// probes for a skills registry. It is the same directory the scheduler loads at
-// kick time (scheduler.skillsRegistryDir), so the count reported here and the
-// skills actually injected into an agent's context come from one place. The
-// load stays best-effort and optional: an absent directory reports "not
-// configured" rather than an error.
-//
-// It is a var, not a const, purely so tests can point it at a temp dir.
-var skillsConventionalDir = dataVolumePath + "/skills"
 
 const defaultLookbackHours = 24
 
@@ -864,14 +855,15 @@ func buildPlatform(cfg *config.Config) *FrontendPlatform {
 	return p
 }
 
-// buildSkills probes the conventional skills directory and reports the registry
-// state. The registry is not wired into the runtime yet, so this is best-effort
-// and honest-empty: when the directory does not exist it reports available=false
-// / loaded=0 ("not configured") rather than fabricating a count. When the dir is
-// present, skillreg.Load tolerates unreadable/malformed files and returns the
-// number of skills successfully loaded.
+// buildSkills probes the skills registry directory the scheduler loads at kick
+// time (scheduler.SkillsRegistryDir), so the count reported here and the skills
+// actually injected come from one place. It is best-effort and honest-empty:
+// when the directory does not exist it reports available=false / loaded=0
+// ("not configured") rather than fabricating a count. When the dir is present,
+// skillreg.Load tolerates unreadable/malformed files and returns the number of
+// skills successfully loaded.
 func buildSkills() FrontendSkills {
-	dir := skillsConventionalDir
+	dir := scheduler.SkillsRegistryDir
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
 		return FrontendSkills{Available: false, Loaded: 0}
