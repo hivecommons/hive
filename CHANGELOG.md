@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.136.2)
+
+### Fixed
+
+- Fold the reasoning-effort tier that `agy` bakes into model ids (`gemini-4-neon-medium`) into the canonical model id, so `canonical_model` on Operations run stats and PRs-by-model reads `gemini-4-neon`.
+- Claim scans that cannot reach GitHub at all (DNS lookup failure, connection refused, transport timeout) now log once per repo at Info as transient instead of repeating a Warn every tick, so a hive with a flaky network no longer files `merged-pr-claim scan failed for repo` as an `unclassified_error_repeated` self-report (#22832).
+- **A PR that says "Stacked on #N" is no longer treated as the carrier of #N.** Head containment made a stacked-diff PR (same base as its prerequisite, "Stacked on #487; retarget when it lands") the carrier of its own prerequisite, so the prerequisite was held out of every merge lane as `carried-in-#M`. "Stacked on (top of) #N", "Based on #N", "Builds on #N" and "On top of #N" now veto the carry the way `Depends-on` does, transitively along the declared chain. (hivecommons/hive#22840)
+
 ## 2026-12-10 (v6.136.1)
 
 ### Fixed

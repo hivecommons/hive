@@ -1,1 +1,0 @@
-- Fold the reasoning-effort tier that `agy` bakes into model ids (`gemini-4-neon-medium`) into the canonical model id, so `canonical_model` on Operations run stats and PRs-by-model reads `gemini-4-neon`.
