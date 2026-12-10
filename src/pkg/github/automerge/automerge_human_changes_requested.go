@@ -495,6 +495,7 @@ func (c *Engine) reconcileReviewBackedApproval(ctx context.Context, owner, repo 
 		}
 	}
 	var live *gh.PullRequestReview
+	ownReaches := false
 	for _, rv := range reviews {
 		if !own || !strings.EqualFold(rv.GetState(), "APPROVED") {
 			continue
@@ -504,11 +505,18 @@ func (c *Engine) reconcileReviewBackedApproval(ctx context.Context, owner, repo 
 			definite = false
 			continue
 		}
+		if reach.ok && rv.GetID() == standing.SourceID {
+			ownReaches = true
+		}
 		if reach.ok && (live == nil || rv.GetSubmittedAt().After(live.GetSubmittedAt().Time)) {
 			live = rv
 		}
 	}
-	if live != nil && live.GetID() == standing.SourceID {
+	// An approval recorded over a direction stands on its own review: a
+	// newer approval by another merger does not revoke it, or every stage
+	// pass would forget it and supersedeDirection record it again
+	// (hivecommons/hive#22855).
+	if live != nil && (live.GetID() == standing.SourceID || (standing.SupersedesDirection && ownReaches)) {
 		return standing, true
 	}
 	if !definite {

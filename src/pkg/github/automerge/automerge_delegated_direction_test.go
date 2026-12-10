@@ -234,6 +234,17 @@ func TestFoldRecordedDecisionDelegatedDirectionYieldsToLaterApproval(t *testing.
 			if a == nil || a.Source != review.HumanChangeRequestSourceReview || a.SourceID != 2 || a.Actor != tc.approver || !a.SupersedesDirection {
 				t.Fatalf("approval not recorded over the direction: %+v", a)
 			}
+			// The next pass keeps the record as it is: another merger's
+			// newer approval does not make the stage pass forget it and
+			// record it again.
+			if got, ok := c.reconcileReviewBackedApproval(context.Background(), "acme", "widget", 7, "sha7"); !ok || !got.IsApproval() || got.SourceID != 2 {
+				t.Fatalf("reconcile dropped the approval recorded over the direction: %+v %v", got, ok)
+			}
+			again := delegatedDirectionObservations("acme", "widget", 7, "sha7", answered, tc.laneRequester, "")
+			c.foldRecordedDecision(context.Background(), again)
+			if b := review.HumanApprovalFor(store, "acme/widget", 7, "sha7"); b == nil || *b != *a {
+				t.Fatalf("pass 2 changed the approval record: %+v, was %+v", b, a)
+			}
 		})
 	}
 }
