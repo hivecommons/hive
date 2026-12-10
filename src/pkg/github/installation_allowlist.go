@@ -248,7 +248,7 @@ func (a *AppAuth) RejectInstallation(ctx context.Context, installationID, accoun
 	}
 	switch {
 	case installAllowlist.isProtected(installationID):
-		r.Detail = "this is the hive's own configured installation; not removed — add its account to github.allowed_installation_accounts or fix installation_id"
+		r.Detail = "this is the hive's own configured installation; not removed. Add its account to github.allowed_installation_accounts or fix installation_id"
 		logger.Error("github app installation is not on the allowlist but is this hive's configured installation; refusing tokens, not removing it",
 			"installation_id", installationID, "account", login, "account_id", accountID)
 	case a == nil || !a.HasKey():

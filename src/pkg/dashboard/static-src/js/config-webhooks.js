@@ -109,7 +109,27 @@
         ${row('Optional', Object.entries(d.optional_events || {}).map(([k, v]) => code(k) + ' <span class="wh-muted">— ' + esc(v) + '</span>').join('<br>'))}
         ${renderWebhookCreateBlock(d)}
       </div>`;
+      html += renderInstallationAllowlistCard(d.installation_allowlist);
       host.innerHTML = html;
+    }
+
+    /* App installation allowlist (hivecommons/hive#22836): which accounts may
+       install this hive's App, and the installations it refused. Read-only;
+       edited as github.allowed_installation_accounts in hive.yaml. */
+    function renderInstallationAllowlistCard(al) {
+      const a = al || {};
+      const code = (t) => `<code class="wh-code">${esc(t)}</code>`;
+      const row = (label, valueHtml) => forgeAppRow(label, valueHtml);
+      const accounts = (a.accounts || []).map(x => code((x.login || '?') + ' · ' + x.id)).join(' ');
+      const rejected = (a.rejected || []).slice(0, 10).map(r =>
+        `<div class="wh-small">${esc(formatDashboardDateTime(r.at))} · ${code((r.account_login || '?') + ' · ' + r.account_id)} installation ${esc(String(r.installation_id))} · ${esc(r.source)} · ${r.removed ? 'removed' : '<span class="wh-warn">not removed</span>'}${r.detail ? ' <span class="wh-muted">— ' + esc(r.detail) + '</span>' : ''}</div>`).join('');
+      return `<div class="wh-card">
+        <div class="wh-card-title wh-card-head">App installation allowlist</div>
+        ${a.enabled
+          ? row('Allowed accounts', accounts)
+          : '<div class="wh-muted wh-intro">Off: any account that installs this hive\u2019s App is accepted. For a public App, list the accounts allowed to install it under <code>github.allowed_installation_accounts</code> in hive.yaml (numeric account IDs); every other installation is refused, its webhooks dropped, and it is removed.</div>'}
+        ${a.enabled ? row('Rejected installs', rejected || '<span class="wh-muted">none</span>') : ''}
+      </div>`;
     }
 
     function renderWebhookSecretBlock(d) {
