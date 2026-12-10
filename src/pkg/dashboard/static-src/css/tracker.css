@@ -1373,3 +1373,17 @@
       .ham-menu-sheet .ham-menu-sep { margin: var(--sp-2) 0; }
       .ham-sheet .ham-sheet-body { padding-bottom: var(--safe-area-bottom); }
     }
+    /* Phone header (hivecommons/hive#22815): at 390px the title row held
+       the title, ?, gear and the ⧉ ⛶ 📺 tools (all --tap-target squares) in
+       one nowrap line 452px wide inside a 340px header, so ⛶ and 📺 sat off
+       screen behind the body's overflow clip. Below 480px the title text takes
+       its own line (ellipsized if it is still too long) and the controls wrap
+       onto the line under it at their full tap size, so every one of them
+       stays inside the card; the empty badge / action spans drop out so their
+       flex gaps do not push 📺 to a third line at 360px. The floating usage gauges hide at the same width
+       (usage-mini.css), so they no longer paint over the controls. */
+    @media (max-width: 480px) {
+      #activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: wrap; row-gap: var(--sp-1); }
+      #activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }
+      #activity-monitor-section .dash-card-title-text { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--lh-control); }
+    }
