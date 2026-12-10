@@ -131,6 +131,7 @@ Open **⚙ Settings** in the top bar. The tabs, in the order the dialog shows th
 | **Logging** | [Settings: Logging](settings.md#logging) |
 | **Features** | [Settings: Features](settings.md#features) |
 | **Extensions** | [Dashboard settings explained](settings.md) |
+| **Skills** | [Dashboard settings explained](settings.md) |
 | **Knowledge** | [Settings: Knowledge](settings.md#knowledge) |
 | **Inbox** | [Settings: Inbox](settings.md#inbox) |
 | **Project Observability** | [Settings: Project Observability](settings.md#project-observability) |
