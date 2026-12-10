@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.136.4)
+
+### Fixed
+
+- Runs on backends whose relay does not report prewalk/advisor (Claude, Codex, Copilot, Agy, Pi) now read `roles: not reported` with mode `unreported` instead of `prewalk: unknown | advisor: unknown`, so they are told apart from legacy records Hive has no metadata for and are never counted as solo; Operations verdicts show them as "roles not reported", and an observed prewalk handoff records prewalk as used (#22873).
+
 ## 2026-12-10 (v6.136.3)
 
 ### Fixed
