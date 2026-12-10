@@ -16989,6 +16989,82 @@ test('#6987 a present reading wins over the marker (marker only covers the missi
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+test('#22729 a dead publisher\'s stale default reading admits as unprovisioned, never holds forever', () => {
+  // The leftover of an earlier (container-mode) run: a reading past the TTL and
+  // a marker nothing refreshes. No publisher on this host will ever update it,
+  // so holding on `stale` would strand the relay forever (#6951).
+  const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg22729-'));
+  try {
+    publishDefaultMarker6987(base, 'claude', Date.now() - 5000);
+    publishDefaultReading6987(base, 'claude', JSON.stringify({ state: 'available', captured_at: new Date(Date.now() - 5000).toISOString(), limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 39 }] }));
+    const relay = loadRelay({ backend: 'claude', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '', HIVE_CONTRIBUTOR_QUOTA_READING_TTL_MS: '1000' } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned',
+        'a stale default reading with no fresh publisher marker is no reading route, not a hold');
+      const d = relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+      assert.strictEqual(d.admit, true);
+      assert.strictEqual(d.reason, 'unprovisioned');
+    } finally {
+      teardown(relay);
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('#22729 a stale default reading with NO marker at all also admits as unprovisioned', () => {
+  const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg22729-'));
+  try {
+    publishDefaultReading6987(base, 'claude', JSON.stringify({ state: 'available', captured_at: new Date(Date.now() - 5000).toISOString(), limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 90 }] }));
+    const relay = loadRelay({ backend: 'claude', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '', HIVE_CONTRIBUTOR_QUOTA_READING_TTL_MS: '1000' } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned');
+      assert.strictEqual(relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true);
+    } finally {
+      teardown(relay);
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('#22729 a stale default reading beside a FRESH marker still holds (live publisher, #7002)', () => {
+  const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg22729-'));
+  try {
+    publishDefaultMarker6987(base, 'claude');
+    publishDefaultReading6987(base, 'claude', JSON.stringify({ state: 'available', captured_at: new Date(Date.now() - 5000).toISOString(), limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 90 }] }));
+    const relay = loadRelay({ backend: 'claude', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '', HIVE_CONTRIBUTOR_QUOTA_READING_TTL_MS: '1000' } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'stale',
+        'a live publisher that stopped landing readings is the #7002 case and must keep holding');
+      const d = relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+      assert.strictEqual(d.admit, false);
+      assert.strictEqual(d.reason, 'stale');
+    } finally {
+      teardown(relay);
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('#22729 a stale reading in an EXPLICIT pool dir still holds', () => {
+  const explicit = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'explicit22729-'));
+  try {
+    const key = poolStore.derivePoolKey({ backend: 'claude', account: '' });
+    fs.writeFileSync(path.join(explicit, `${key}.reading.json`), JSON.stringify({ state: 'available', captured_at: new Date(Date.now() - 5000).toISOString(), limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 90 }] }));
+    const relay = loadRelay({ backend: 'claude', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: explicit, HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '', HIVE_CONTRIBUTOR_QUOTA_READING_TTL_MS: '1000' } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'stale',
+        'an explicit pool dir declares a publisher, so its stale reading keeps the #7002 hold');
+    } finally {
+      teardown(relay);
+    }
+  } finally {
+    fs.rmSync(explicit, { recursive: true, force: true });
+  }
+});
+
 test('#6987 the marker never affects an unsupported backend', () => {
   // copilot has no adapter, so no publisher will ever feed its pool; even a
   // fresh marker (e.g. leftover from a mis-keyed write) must not hold it

@@ -1,0 +1,1 @@
+- A local contributor no longer holds forever on a `stale` quota reading left in the default pool dir by a dead publisher (for example an earlier container run); with no fresh publisher marker the guard treats it as unprovisioned and warns once (#22729).
