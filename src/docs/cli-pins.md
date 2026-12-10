@@ -16,8 +16,8 @@ Every agent CLI hive drives is baked into the images at a fixed version:
 | Muse Code | `MUSE_VERSION`, `MUSE_SHA256_*` | `api.meta.ai/muse-code/channels/muse-stable` and its release manifest | SHA-256 per arch, cross-checked with the manifest |
 | bobshell (bob) | `BOBSHELL_VERSION`, `BOBSHELL_SHA256_*` | `bobshell2-version.txt` on IBM COS | SHA-256, cross-checked with the vendor `.tgz.sha256` |
 | gh | `GH_VERSION`, `GH_SHA256_*` (hub only); also `GITHUB_CLI_VERSION` and `GITHUB_CLI_SHA256_{AMD64,ARM64}` in `src/deploy/ci-runners/Dockerfile` | GitHub releases `cli/cli` | SHA-256 per arch, cross-checked with `gh_<v>_checksums.txt` |
-| openspec (optional planning engine, not baked into the images) | `openspec.PinnedVersion` = `2.3.0` | GitHub releases `Fission-AI/OpenSpec` | SHA-256 per arch from the release `SHA256SUMS`; the `openspec-darwin-arm64.tar.gz` digest verified at bump time is `21084a5aa4b82ebc2a828bbebdb9d31272505cdebd96781bdce7c1d3b753ebc9`. Operators install it themselves; see [the optional planning-engine pins](#the-optional-planning-engine-pins) |
-| specify (Spec Kit, optional planning engine, not baked into the images) | `speckit.PinnedVersion` = `1.4.9` | GitHub releases `github/spec-kit`, CLI published as `specify-cli` on PyPI | PyPI wheel digest; the `specify_cli-1.4.9-py3-none-any.whl` SHA-256 verified at bump time is `7c55e5672dd696f28517c506c893c096ea95642452bc3008b042c1021c37451b`. Operators install it themselves (`uv tool install specify-cli==1.4.9`); see [the optional planning-engine pins](#the-optional-planning-engine-pins) |
+| openspec (optional planning engine) | `OPENSPEC_VERSION` = `2.3.0`, `OPENSPEC_SHA256_{AMD64,ARM64}`; must equal `openspec.PinnedVersion` | GitHub releases `Fission-AI/OpenSpec` | SHA-256 per arch from the release `SHA256SUMS`, checked with `sha256sum -c` before extraction; linux-x64 `2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59`, linux-arm64 `350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551` (the darwin-arm64 digest verified at bump time is `21084a5aa4b82ebc2a828bbebdb9d31272505cdebd96781bdce7c1d3b753ebc9`). Manual bump for now (not yet in `cli-pin-bump.sh`). See [the planning-engine pins](#the-planning-engine-pins) |
+| specify (Spec Kit, optional planning engine) | `SPECIFY_CLI_VERSION` = `1.4.9`, `SPECIFY_CLI_SHA256`, `SPECIFY_CLI_WHEEL_DIR`; must equal `speckit.PinnedVersion` | GitHub releases `github/spec-kit`, CLI published as the `specify-cli` wheel on PyPI | PyPI wheel digest, checked with `sha256sum -c` before install; the `specify_cli-1.4.9-py3-none-any.whl` SHA-256 is `7c55e5672dd696f28517c506c893c096ea95642452bc3008b042c1021c37451b`. Manual bump for now (not yet in `cli-pin-bump.sh`). See [the planning-engine pins](#the-planning-engine-pins) |
 
 The pins live in `src/Dockerfile` (hub and spoke image) and
 `src/Dockerfile.contributor` (containerized contributors), and the two must
@@ -55,31 +55,43 @@ and read the release notes for changes to the commands listed here.
 more than once, downloads the release more than once, or disagrees with
 `PinnedVersion` or this page.
 
-## The optional planning-engine pins
+## The planning-engine pins
 
 `spektacular` is the default planning engine, so the images bake it in. The
-two optional engines selected with `runs.engine` are pinned too, but they are
-**not installed into the images**: a deployment that never selects them never
-downloads them, and an operator who does selects the release Hive verified.
+planning-engine selector lets a run pick `runs.engine: openspec` or
+`runs.engine: speckit` instead, and both images ship those two CLIs at the
+versions the engines are verified against, so a selection does not probe
+"binary not available". Each image installs each engine CLI exactly once, at
+one hash-verified version, on PATH under the engine's default binary name.
 
 - **OpenSpec** (`src/pkg/openspec`, `runs.engine: openspec`) is pinned to
-  Fission-AI/OpenSpec `2.3.0`. The digests come from the release
-  `SHA256SUMS`; the darwin-arm64 one this page records was recomputed against
-  the downloaded tarball at bump time. Install it from
-  [the release](https://github.com/Fission-AI/OpenSpec/releases/tag/v2.3.0)
-  and point `runs.openspec.binary` at it when it is not on PATH.
+  Fission-AI/OpenSpec `2.3.0`. `src/Dockerfile` and
+  `src/Dockerfile.contributor` download the glibc `openspec-linux-{x64,arm64}.tar.gz`
+  release asset, check it against `OPENSPEC_SHA256_{AMD64,ARM64}` (from the
+  release `SHA256SUMS`) before extracting the bare `openspec` executable to
+  `/usr/local/bin`, and run `openspec --version`, which must print `2.3.0`.
+  The darwin-arm64 digest this page records was recomputed against the
+  downloaded tarball at bump time. An operator with a different install can
+  still point `runs.openspec.binary` at it.
 - **Spec Kit** (`src/pkg/speckit`, `runs.engine: speckit`) is pinned to
-  github/spec-kit `1.4.9`, whose `specify` CLI ships as `specify-cli` on
-  PyPI. The wheel digest this page records was recomputed from PyPI at bump
-  time. Install it with `uv tool install specify-cli==1.4.9` (Python 3.11+)
-  and point `runs.speckit.binary` at the `specify` executable when it is not
-  on PATH.
+  github/spec-kit `1.4.9`, whose `specify` CLI ships as the `specify-cli`
+  wheel on PyPI. Both images download that exact wheel
+  (`specify_cli-1.4.9-py3-none-any.whl`, py3-none-any, so one digest covers
+  both arches), check it against `SPECIFY_CLI_SHA256` before install, and run
+  `specify version --json`, which must report `"cli_version": "1.4.9"`. The
+  wheel's `Requires-Dist` dependencies are resolved by pip from the wheel
+  metadata, like the pyyaml pin; the CLI artifact itself is the pinned,
+  hash-checked one. `SPECIFY_CLI_WHEEL_DIR` is the content-addressed PyPI path
+  for that file. An operator with a different install can still point
+  `runs.speckit.binary` at it.
 
-To bump either, change `PinnedVersion` in the engine package, the table row
+To bump either, change `PinnedVersion` in the engine package, the `ARG`s (or,
+for specify, `SPECIFY_CLI_WHEEL_DIR` too) in both Dockerfiles, the table row
 above and this section's digest in one PR, re-record the package's testdata
 when the status shape changed, and read the release notes for changes to the
 commands each package's runner comment lists. The engines' `pin_test.go`
-files fail when this page and a `PinnedVersion` disagree.
+files fail when this page, a `PinnedVersion` and a Dockerfile `ARG` disagree,
+or when a Dockerfile installs the CLI more than once.
 
 ## Why a bump workflow
 
