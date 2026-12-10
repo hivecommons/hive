@@ -126,6 +126,10 @@ func prModelSummarySetup(mode string, legacy bool) string {
 		return "advisor"
 	case "prewalk+advisor":
 		return "prewalk + advisor"
+	case runModeUnreported:
+		// The relay did not report prewalk/advisor (#22873): not solo, and
+		// not a setting Hive checked and could not determine.
+		return "roles not reported"
 	}
 	if legacy {
 		return "legacy / unknown"

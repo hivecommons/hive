@@ -18,7 +18,9 @@ one server-side builder, so the three show the same verdicts, reasons and
 numbers for a window.
 
 Each row is one model in one setup (solo, prewalk, advisor, prewalk +
-advisor, or legacy / unknown for records without configuration metadata),
+advisor, roles not reported for runs whose relay does not report
+prewalk/advisor, or legacy / unknown for records without configuration
+metadata; neither is ever counted as solo),
 the same split as the detailed table's configurations. The verdict depends
 on the window only: the summary ignores `sort`, `failures`, `rank_by`,
 `half_life` and the sample overrides, and uses the hive's saved minimum
