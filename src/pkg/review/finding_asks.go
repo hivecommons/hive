@@ -18,7 +18,7 @@ const findingAskMaxRunes = 200
 func (a Aggregate) FindingAsks(limit int) []string {
 	var lines []string
 	for _, f := range a.Findings {
-		if !InScopeFinding(f.Finding) {
+		if !InScopeFinding(f.Finding) || (a.HiveAuthored && AICreditTrailerAsk(f.Finding)) {
 			continue
 		}
 		title := findingAskOneLine(f.Finding.Title)
