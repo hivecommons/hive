@@ -712,6 +712,29 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 		now := delegatedDecisionNow()
 		timeout := s.delegatedEffectTimeout()
 		why := s.delegatedStuckWhy(in, d, req, prior)
+		// A recorded decision whose park label never came off is the one state
+		// the operator cannot leave from the row: every label-derived
+		// derivation reads stage/045 as the reason the issue is parked, so the
+		// item re-parks and the sweep strips the stage the decision added
+		// (hivecommons/hive#22827, seen on hivecommons/crux#180). The un-park
+		// is idempotent, so the repeat click runs it again through the audited
+		// path instead of reporting that nothing changed.
+		if why == delegatedecision.GlossaryParkLabelStuck {
+			if _, err := s.deps.GHClient.RecordOperatorIssueDecision(ctx, repoFull, number, user, d.Text); err == nil {
+				at := prior.At.UTC().Truncate(time.Second)
+				res := RowActionResult{
+					Action:  rowActionReleased,
+					Target:  rowActionTarget(repoFull, rowActionTargetIssue, number),
+					Rule:    delegatedecision.GlossaryParkLabelStuck,
+					Outcome: "Lifted the `" + stagelabels.IssueNeedsDecision.Label() + "` park that outlived the decision recorded at " + at.Format(time.RFC3339) + "; an agent may now claim the issue.",
+					Next:    "Nothing further to do: `" + ghpkg.HumanAckLabel + "` is applied and the recorded decision stands.",
+				}
+				res.AppliedAt = &at
+				s.audit.LogRecord(user, auditRepoItemDecisionDelegated, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "type", itemType,
+					"verdict", string(d.Verdict), "rule", d.Rule, "actions", "unpark", "noop", "park-lifted", "policy", delegatedecision.PolicyName, "decision", d.Text), "", repoFull, number)
+				return delegatedOutcome{Decision: &d, Notes: append(deciderNotes, "lifted the park label that outlived the recorded decision"), Result: &res}
+			}
+		}
 		var authorLabels config.AuthorLabelsConfig
 		if s.deps.Config != nil {
 			authorLabels = s.deps.Config.Governor.Labels.Author
