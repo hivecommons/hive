@@ -33245,6 +33245,64 @@
                     },
                     "docs_url": {
                       "type": "string"
+                    },
+                    "installation_allowlist": {
+                      "type": "object",
+                      "description": "github.allowed_installation_accounts and the installations it refused, newest first (hivecommons/hive#22836).",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "accounts": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer"
+                              },
+                              "login": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "rejected": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "installation_id": {
+                                "type": "integer"
+                              },
+                              "account_id": {
+                                "type": "integer"
+                              },
+                              "account_login": {
+                                "type": "string"
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "webhook",
+                                  "startup",
+                                  "token"
+                                ]
+                              },
+                              "removed": {
+                                "type": "boolean"
+                              },
+                              "detail": {
+                                "type": "string"
+                              },
+                              "at": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }

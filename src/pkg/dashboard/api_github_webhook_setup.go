@@ -70,6 +70,10 @@ type webhookSetupResponse struct {
 	CreateAvailable bool   `json:"create_available"`
 
 	DocsURL string `json:"docs_url"`
+
+	// InstallationAllowlist is github.allowed_installation_accounts and the
+	// installations it refused (hivecommons/hive#22836).
+	InstallationAllowlist ghpkg.InstallationAllowlistSnapshot `json:"installation_allowlist"`
 }
 
 const (
@@ -187,6 +191,8 @@ func (s *Server) handleConfigGitHubWebhooks(w http.ResponseWriter, r *http.Reque
 		Org:               org,
 		Repos:             repos,
 		DocsURL:           webhookDocsURL,
+
+		InstallationAllowlist: ghpkg.InstallationAllowlistState(),
 	}
 	if secretSource == ghpkg.WebhookSecretSourceFile {
 		resp.SecretPath = ghpkg.WebhookSecretPath()

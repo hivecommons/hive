@@ -71,6 +71,15 @@ type GitHubAppIdentity struct {
 	AllowApprove interface{} `yaml:"allow_approve,omitempty" json:"-"`
 }
 
+// AllowedInstallationAccount names one GitHub account a hive accepts App
+// installations from. ID is the account's numeric ID and is the only field
+// matched: logins can be renamed and then re-registered by someone else.
+// Login is a readable label for the dashboard and logs.
+type AllowedInstallationAccount struct {
+	ID    int64  `yaml:"id" json:"id"`
+	Login string `yaml:"login,omitempty" json:"login,omitempty"`
+}
+
 type GitHubConfig struct {
 	SharedUIDReadToken bool   `yaml:"shared_uid_read_token,omitempty" json:"shared_uid_read_token,omitempty"`
 	AppID              int64  `yaml:"app_id"`
@@ -97,6 +106,15 @@ type GitHubConfig struct {
 	// "<slug>[bot]") whose issues count as hive-filed for twin, fold and
 	// rejected-twin dedupe. Also the only identity source for PAT-auth hives.
 	AdditionalBotLogins []string `yaml:"additional_bot_logins,omitempty" json:"additional_bot_logins,omitempty"`
+	// AllowedInstallationAccounts lists the GitHub accounts (orgs or users)
+	// this hive accepts GitHub App installations from, by numeric account ID
+	// (hivecommons/hive#22836). A public App can be installed by anyone; when
+	// this list is non-empty an installation on any other account is never
+	// used to mint a token, its webhooks are dropped before any handler runs,
+	// and it is deleted (DELETE /app/installations/{id}) on installation
+	// webhooks and at startup. Empty keeps today's behavior. See
+	// docs/github-app-setup.md#restricting-which-accounts-may-install-the-app.
+	AllowedInstallationAccounts []AllowedInstallationAccount `yaml:"allowed_installation_accounts,omitempty" json:"allowed_installation_accounts,omitempty"`
 	// AgentReserveFloor reserves hourly GitHub REST calls for the hive itself
 	// before per-agent proxy budgets spend the remainder.
 	AgentReserveFloor int `yaml:"agent_reserve_floor,omitempty" json:"agent_reserve_floor,omitempty"`

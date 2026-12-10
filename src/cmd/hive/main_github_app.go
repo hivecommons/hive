@@ -232,6 +232,7 @@ type githubAuth struct {
 // config.PlaceholderAppID.
 func initGitHubAuth(ctx context.Context, cfg *config.Config, logger *slog.Logger) githubAuth {
 	var out githubAuth
+	applyInstallationAllowlist(cfg, logger)
 	appKeyFile := appKeys.Resolve(cfg.GitHub.KeyFile, os.Getenv("GH_APP_KEY_FILE"), cfg.GitHub.AppID)
 
 	// HasApp() rejects config.PlaceholderAppID. Build AppAuth as soon as a real
@@ -265,6 +266,9 @@ func initGitHubAuth(ctx context.Context, cfg *config.Config, logger *slog.Logger
 
 	if out.AppAuth != nil {
 		logger.Info("using GitHub App authentication", "app_id", cfg.GitHub.AppID)
+		// hivecommons/hive#22836: remove installations from accounts off
+		// github.allowed_installation_accounts that predate this boot.
+		github.StartInstallationAllowlistSweep(ctx, out.AppAuth, logger)
 		if cfg.GitHub.InstallationID == 0 {
 			out.Failure = "The GitHub App is configured but has no installation. Install the app on your org; this hive will discover the installation automatically."
 			out.State = github.AppStateNotInstalled
@@ -716,4 +720,19 @@ func (b *boot) adoptDiscoveryAppAuth(newAppAuth *github.AppAuth) {
 	}
 	b.logger.Info("github app identity adopted for installation discovery",
 		"app_id", newAppAuth.AppID(), "api_url", newAppAuth.APIURL())
+}
+
+// applyInstallationAllowlist installs github.allowed_installation_accounts
+// (hivecommons/hive#22836) before any token is minted. The hive's own
+// configured installations are protected from removal: an allowlist typo
+// refuses their tokens but never uninstalls the App from the operator's org.
+func applyInstallationAllowlist(cfg *config.Config, logger *slog.Logger) {
+	protected := []int64{cfg.GitHub.InstallationID, cfg.GitHub.DocsInstallationID}
+	if cfg.GitHub.Identities != nil && cfg.GitHub.Identities.Reviewer != nil {
+		protected = append(protected, cfg.GitHub.Identities.Reviewer.InstallationID)
+	}
+	github.SetInstallationAllowlist(cfg.GitHub.AllowedInstallationAccounts, protected...)
+	if n := len(cfg.GitHub.AllowedInstallationAccounts); n > 0 {
+		logger.Info("github app installation allowlist active", "accounts", n)
+	}
 }
