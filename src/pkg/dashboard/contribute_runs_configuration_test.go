@@ -48,7 +48,9 @@ func TestContributorRunHistoryConfiguration(t *testing.T) {
 		{"advisor", config(false, true), "", prefix + "off | advisor: " + rcPlanner + " (max), configured, not observed"},
 		{"solo", config(false, false), "", rcExecutor + " (high &middot; unknown)"},
 		{"planning", h.runConfigLocked(planning, "planning", false), "", prefix + rcPlanner + " (max), used | advisor: off"},
-		{"unknown", unknown, "", prefix + "unknown | advisor: unknown"},
+		// A record stored before #22873 with both roles unknown is read
+		// as unreported: its relay never said.
+		{"unknown", unknown, "", "omp | executor: " + rcExecutor + " (high) | roles: not reported"},
 		{"legacy", nil, "", "recorded model: " + rcPlanner + ":max | legacy / configuration unknown"},
 		{"legacy-advisor", nil, rcPlanner, "recorded model: " + rcPlanner + ":max + advisor " + rcPlanner + " (max) | legacy / configuration unknown"},
 		{"escaped", escaped, "", "omp | executor: &lt;qwen&gt; (high) | prewalk: &lt;planner&gt; (max), used | advisor: &lt;advisor&gt; (max), configured, not observed"},

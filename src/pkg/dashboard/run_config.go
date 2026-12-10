@@ -14,16 +14,24 @@ import (
 const runConfigVersion = 1
 
 // Role states as recorded on a RunConfig. Enabled and disabled reuse the
-// relay vocabulary (roleStateEnabled / roleStateDisabled); unknown is spelled
-// out so an explicit off never reads the same as an omitted report.
-const runRoleStateUnknown = "unknown"
+// relay vocabulary (roleStateEnabled / roleStateDisabled). Unreported means
+// the relay never said (role-state reporting is OMP-only, so a Claude, Codex,
+// Copilot, Agy or Pi run reports neither role); unknown means Hive has no
+// usable record of the state: a legacy record, an attribution trailer, or a
+// state the hub does not understand (hivecommons/hive#22873). Neither is
+// ever read as off.
+const (
+	runRoleStateUnknown    = "unknown"
+	runRoleStateUnreported = "unreported"
+)
 
 // Observed role usage for one run, distinct from the configured state.
 const (
 	runRoleUsed        = "used"         // seen doing work on this task
 	runRoleNotObserved = "not_observed" // configured, never seen running for this task
 	runRoleOff         = "off"          // explicitly disabled
-	runRoleUnknown     = "unknown"      // no evidence either way (older relay, legacy record)
+	runRoleUnknown     = "unknown"      // no evidence either way (legacy record)
+	runRoleUnreported  = "unreported"   // the relay does not report this role
 )
 
 // Configuration modes, the human-facing split of runs by assistance.
@@ -32,7 +40,10 @@ const (
 	runModePrewalk        = "prewalk"
 	runModeAdvisor        = "advisor"
 	runModePrewalkAdvisor = "prewalk+advisor"
-	runModeUnknown        = "unknown"
+	// runModeUnreported: the relay did not report a role, so the mode
+	// cannot be told (never solo); distinct from unknown (#22873).
+	runModeUnreported = "unreported"
+	runModeUnknown    = "unknown"
 )
 
 // RunConfigRole is one assisting role (prewalk planner or advisor): its
@@ -81,18 +92,21 @@ type RunConfig struct {
 }
 
 // normalizeRunRoleState maps a connection role state onto the recorded
-// vocabulary: "" (never reported) becomes unknown.
+// vocabulary: "" (never reported) becomes unreported, and any other state
+// the hub does not understand becomes unknown.
 func normalizeRunRoleState(state string) string {
 	switch state {
 	case roleStateEnabled, roleStateDisabled:
 		return state
+	case "":
+		return runRoleStateUnreported
 	}
 	return runRoleStateUnknown
 }
 
 // runConfigMode classifies a configuration. Only two known states make a
-// definite mode; any unknown role leaves the mode unknown rather than
-// guessing that missing metadata meant "off".
+// definite mode; any other role leaves the mode unreported (the relay never
+// said) or unknown, rather than guessing that missing metadata meant "off".
 func runConfigMode(prewalk, advisor string) string {
 	pw, adv := prewalk == roleStateEnabled, advisor == roleStateEnabled
 	pwOff, advOff := prewalk == roleStateDisabled, advisor == roleStateDisabled
@@ -105,6 +119,12 @@ func runConfigMode(prewalk, advisor string) string {
 		return runModeAdvisor
 	case pwOff && advOff:
 		return runModeSolo
+	}
+	if prewalk == runRoleStateUnknown || advisor == runRoleStateUnknown {
+		return runModeUnknown
+	}
+	if prewalk == runRoleStateUnreported || advisor == runRoleStateUnreported {
+		return runModeUnreported
 	}
 	return runModeUnknown
 }
@@ -133,6 +153,36 @@ func runConfigID(rc RunConfig) string {
 		prefix = "legacy-"
 	}
 	return prefix + hex.EncodeToString(sum[:8])
+}
+
+// current is rc in the present vocabulary. Records written before
+// hivecommons/hive#22873 stored a role the relay never reported as unknown:
+// at that version the hub only ever recorded enabled, disabled or "" (an
+// advisor used earlier carries its model and records as enabled), so a
+// non-legacy unknown role was always unreported. Reading it as unreported,
+// with the identity re-derived, keeps old and new runs of one configuration
+// in one row. Legacy views are returned unchanged.
+func (rc RunConfig) current() RunConfig {
+	if rc.Legacy || rc.Version != 1 {
+		return rc
+	}
+	changed := false
+	if rc.Prewalk.State == runRoleStateUnknown {
+		rc.Prewalk.State, changed = runRoleStateUnreported, true
+		if rc.Usage.Planner == runRoleUnknown {
+			rc.Usage.Planner = runRoleUnreported
+		}
+	}
+	if rc.Advisor.State == runRoleStateUnknown {
+		rc.Advisor.State, changed = runRoleStateUnreported, true
+		if rc.Usage.Advisor == runRoleUnknown {
+			rc.Usage.Advisor = runRoleUnreported
+		}
+	}
+	if !changed {
+		return rc
+	}
+	return rc.finalize()
 }
 
 // finalize fills the derived fields (Mode, ID).
@@ -168,7 +218,7 @@ func (h *ContributeWSHub) runConfigLocked(c *ContributorConnection, taskID strin
 	// relay is recorded as enabled already). An advisor used earlier in the
 	// run but off now (#21979) normalizes to unknown here too, and it did
 	// take part in the run.
-	if rc.Advisor.State == runRoleStateUnknown && c.advisorModel != "" {
+	if rc.Advisor.State != roleStateEnabled && rc.Advisor.State != roleStateDisabled && c.advisorModel != "" {
 		rc.Advisor.State = roleStateEnabled
 	}
 	if rc.Advisor.State == roleStateEnabled {
@@ -176,6 +226,11 @@ func (h *ContributeWSHub) runConfigLocked(c *ContributorConnection, taskID strin
 	}
 	sawProgress := taskID != "" && c.tmuxOutputTask == taskID
 	handoff := h.prewalkHandoffSeen(taskID)
+	// An observed handoff is explicit evidence that prewalk ran, even when
+	// the pair is no longer on the connection.
+	if handoff && rc.Prewalk.State != roleStateDisabled {
+		rc.Prewalk.State = roleStateEnabled
+	}
 	if c.prewalk.paired() {
 		rc.Prewalk.State = roleStateEnabled
 		rc.Prewalk.Model, rc.Prewalk.Effort = c.prewalk.PlannerModel, c.prewalk.PlannerEffort
@@ -190,10 +245,18 @@ func (h *ContributeWSHub) runConfigLocked(c *ContributorConnection, taskID strin
 		}
 	} else {
 		// Enabled with no reported pair names no planner, so nothing tells
-		// its work apart from the executor's: unknown, like no report.
-		rc.Usage.Planner = runRoleUnknown
-		if rc.Prewalk.State == roleStateDisabled {
+		// its work apart from the executor's: unknown, unless a handoff
+		// showed the planner ran. A relay that never reported prewalk
+		// leaves it unreported.
+		switch {
+		case rc.Prewalk.State == roleStateDisabled:
 			rc.Usage.Planner = runRoleOff
+		case rc.Prewalk.State == runRoleStateUnreported:
+			rc.Usage.Planner = runRoleUnreported
+		case handoff:
+			rc.Usage.Planner = runRoleUsed
+		default:
+			rc.Usage.Planner = runRoleUnknown
 		}
 		if completed || sawProgress {
 			rc.Usage.Executor = runRoleUsed
@@ -208,6 +271,8 @@ func (h *ContributeWSHub) runConfigLocked(c *ContributorConnection, taskID strin
 		// The relay does not report advisor invocations, so an enabled
 		// advisor is configured, not observed.
 		rc.Usage.Advisor = runRoleNotObserved
+	case runRoleStateUnreported:
+		rc.Usage.Advisor = runRoleUnreported
 	default:
 		rc.Usage.Advisor = runRoleUnknown
 	}
@@ -235,11 +300,12 @@ func legacyRunConfig(rec TaskRunRecord) RunConfig {
 	return rc.finalize()
 }
 
-// EffectiveRunConfig is the record's run configuration: the stored one, or
-// the legacy/unknown view for a record that predates it.
+// EffectiveRunConfig is the record's run configuration: the stored one (in
+// the current vocabulary), or the legacy/unknown view for a record that
+// predates it.
 func (rec TaskRunRecord) EffectiveRunConfig() RunConfig {
 	if rec.RunConfig != nil {
-		return *rec.RunConfig
+		return rec.RunConfig.current()
 	}
 	return legacyRunConfig(rec)
 }
@@ -248,6 +314,13 @@ func (rec TaskRunRecord) EffectiveRunConfig() RunConfig {
 // effort, e.g.
 //
 //	omp | executor: ollama/qwen (high) | prewalk: openai-codex/luna (max), used | advisor: off
+//
+// A role the relay did not report reads "not reported", and when neither was
+// reported the two collapse into one "roles: not reported" field, so a
+// backend whose relay has no prewalk/advisor detector does not look as
+// though Hive checked and failed (#22873):
+//
+//	claude | executor: claude-opus-5-5 (high) | roles: not reported
 func (rc RunConfig) Label() string {
 	withEffort := func(model, effort string) string {
 		if model == "" {
@@ -280,6 +353,8 @@ func (rc RunConfig) Label() string {
 				return s + ", configured, not observed"
 			}
 			return s
+		case runRoleStateUnreported:
+			return "not reported"
 		}
 		return "unknown"
 	}
@@ -294,8 +369,14 @@ func (rc RunConfig) Label() string {
 	parts = append(parts,
 		backend,
 		"executor: "+withEffort(rc.ExecutorModel, rc.ExecutorEffort),
-		"prewalk: "+role(rc.Prewalk, rc.Usage.Planner),
-		"advisor: "+role(rc.Advisor, rc.Usage.Advisor),
 	)
+	if rc.Prewalk.State == runRoleStateUnreported && rc.Advisor.State == runRoleStateUnreported {
+		parts = append(parts, "roles: not reported")
+	} else {
+		parts = append(parts,
+			"prewalk: "+role(rc.Prewalk, rc.Usage.Planner),
+			"advisor: "+role(rc.Advisor, rc.Usage.Advisor),
+		)
+	}
 	return strings.Join(parts, " | ")
 }
