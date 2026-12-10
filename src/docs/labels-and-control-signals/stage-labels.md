@@ -1412,7 +1412,13 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
      stays in place only when the fixer that rebases and fixes adopted heads
      (`scanner`) can push workflow files itself: its token tier (trusted or
      merger) asks for the Workflows permission and the App installation
-     grants `workflows: write`. A fork head never does (see above). The same
+     grants `workflows: write`. A fork head stays in place across such a
+     change only when its fix needs no base sync: the repository does not
+     require a current base, GitHub reads the PR as mergeable (known, not
+     `dirty` or `behind`), no conflict or red check is reported on the head,
+     and the PR's own diff leaves `.github/workflows/` alone; the fixer then
+     pushes on top of the existing head without syncing the base
+     (hivecommons/hive#22751). Otherwise it is not adopted (see above). The same
      check decides whether a DCO-red adopted head is repaired in place or
      re-homed. The hive posts ONE
      `<!-- hive:adopted by=<hive-id> reason=<r> mode=in-place head=<sha> -->`
