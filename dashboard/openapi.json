@@ -36864,7 +36864,7 @@
           "History"
         ],
         "summary": "Get CI cost per repo",
-        "description": "Reports, for one repository managed by this hive (others return 403), workflow run wall-minutes per merged PR, runs and wall-minutes by head kind (change, base_sync, retrigger, rerun, merge_group, schedule, other) and by origin (hive_app, relay_contributor, person, bot), and the share of runs cancelled by a newer head. Reads one bounded runs listing (at most 3 pages of 100), cached for 10 minutes; truncated is true when the cap is hit. Runner-minutes and job queue wait p50/p90 come from a capped job sample: the jobs of at most 20 completed runs spread over the window, one page of 100 each, cached with the runs. Empty retriggers (head tree equal to its first parent's) come from a capped parent-tree read: at most 15 distinct heads, two git commit lookups each, cached with the runs. Merge-queue ejections by reason come from the merge_group runs already in the runs listing, at no extra API cost.",
+        "description": "Reports, for one repository managed by this hive (others return 403), workflow run wall-minutes per merged PR, runs and wall-minutes by head kind (change, base_sync, retrigger, rerun, merge_group, schedule, other) and by origin (hive_app, relay_contributor, person, bot), and the share of runs cancelled by a newer head. Reads one bounded runs listing (at most 3 pages of 100), cached for 10 minutes; truncated is true when the cap is hit. Runner-minutes and job queue wait p50/p90 come from a capped job sample: the jobs of at most 20 completed runs spread over the window, one page of 100 each, cached with the runs. Empty retriggers (head tree equal to its first parent's) come from a capped parent-tree read: at most 15 distinct heads, two git commit lookups each, cached with the runs. PR latency (open-to-merge and last-green-to-merge p50/p90) reads one more closed-PR listing (at most 2 pages of 100, cached with the runs); main-branch red share and PR runs started while red come from the runs listing alone. Merge-queue ejections by reason come from the merge_group runs already in the runs listing, at no extra API cost. One cache fill costs at most 55 API calls.",
         "parameters": [
           {
             "name": "repo",
@@ -37078,6 +37078,64 @@
                               }
                             }
                           }
+                        }
+                      }
+                    },
+                    "latency": {
+                      "type": "object",
+                      "description": "PR latency for the PRs merged in the window, from one closed-PR listing (at most 2 pages of 100, cached with the runs); omitted when that listing fails.",
+                      "properties": {
+                        "merged_prs": {
+                          "type": "integer",
+                          "description": "PRs GitHub reports merged in the window."
+                        },
+                        "open_to_merge_p50_hours": {
+                          "type": "number",
+                          "description": "Median PR created-to-merged time."
+                        },
+                        "open_to_merge_p90_hours": {
+                          "type": "number"
+                        },
+                        "last_green_prs": {
+                          "type": "integer",
+                          "description": "Merged PRs whose last green was found in the runs listing; the last-green percentiles cover these only."
+                        },
+                        "last_green_to_merge_p50_minutes": {
+                          "type": "number",
+                          "description": "Median time from last green (the latest finish of the newest run of each workflow on the final head before the merge, all passing) to merge."
+                        },
+                        "last_green_to_merge_p90_minutes": {
+                          "type": "number"
+                        },
+                        "truncated": {
+                          "type": "boolean",
+                          "description": "True when the PR listing hit its page cap."
+                        }
+                      }
+                    },
+                    "main_health": {
+                      "type": "object",
+                      "description": "Default-branch health from the runs listing; omitted when no push run on the default branch is in the window.",
+                      "properties": {
+                        "branch": {
+                          "type": "string",
+                          "description": "The repository's default branch."
+                        },
+                        "runs": {
+                          "type": "integer",
+                          "description": "Completed push runs on the branch in the window."
+                        },
+                        "red_minutes": {
+                          "type": "number",
+                          "description": "Time at least one workflow's newest finished push run on the branch had failed; state before the window is taken as green."
+                        },
+                        "red_share": {
+                          "type": "number",
+                          "description": "red_minutes over the window."
+                        },
+                        "pr_runs_during_red": {
+                          "type": "integer",
+                          "description": "pull_request runs created while the branch was red."
                         }
                       }
                     }
