@@ -121,24 +121,24 @@ func TestRunConfig_IdentityTracksRoleModelAndEffortOnly(t *testing.T) {
 	}
 }
 
-func TestRunConfig_ExplicitOffDiffersFromUnknown(t *testing.T) {
+func TestRunConfig_ExplicitOffDiffersFromUnreported(t *testing.T) {
 	var h *ContributeWSHub
 	off := h.runConfigLocked(rcConn(false, false), "t", true)
-	unknown := rcConn(false, false)
-	unknown.prewalk, unknown.advisorState = prewalkInfo{}, ""
-	unk := h.runConfigLocked(unknown, "t", true)
-	if off.Mode != runModeSolo || unk.Mode != runModeUnknown {
-		t.Errorf("modes = %q / %q", off.Mode, unk.Mode)
+	unreported := rcConn(false, false)
+	unreported.prewalk, unreported.advisorState = prewalkInfo{}, ""
+	unr := h.runConfigLocked(unreported, "t", true)
+	if off.Mode != runModeSolo || unr.Mode != runModeUnreported {
+		t.Errorf("modes = %q / %q", off.Mode, unr.Mode)
 	}
-	if off.Prewalk.State != roleStateDisabled || unk.Prewalk.State != runRoleStateUnknown ||
-		off.Advisor.State != roleStateDisabled || unk.Advisor.State != runRoleStateUnknown {
-		t.Errorf("states off=%+v unknown=%+v", off, unk)
+	if off.Prewalk.State != roleStateDisabled || unr.Prewalk.State != runRoleStateUnreported ||
+		off.Advisor.State != roleStateDisabled || unr.Advisor.State != runRoleStateUnreported {
+		t.Errorf("states off=%+v unreported=%+v", off, unr)
 	}
-	if off.Usage.Advisor != runRoleOff || unk.Usage.Advisor != runRoleUnknown {
-		t.Errorf("advisor usage off=%q unknown=%q", off.Usage.Advisor, unk.Usage.Advisor)
+	if off.Usage.Advisor != runRoleOff || unr.Usage.Advisor != runRoleUnreported || unr.Usage.Planner != runRoleUnreported {
+		t.Errorf("usage off=%+v unreported=%+v", off.Usage, unr.Usage)
 	}
-	if off.ID == unk.ID {
-		t.Errorf("explicit off and unknown share identity %s", off.ID)
+	if off.ID == unr.ID {
+		t.Errorf("explicit off and unreported share identity %s", off.ID)
 	}
 }
 
@@ -363,5 +363,67 @@ func TestRunConfig_LabelDeduplicatesModelEffortSuffix(t *testing.T) {
 				t.Errorf("Label() = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// A relay without a prewalk/advisor detector (every backend but OMP) reports
+// neither role: the run is unreported, never solo and never the genuinely
+// unknown state of a legacy record (hivecommons/hive#22873).
+func TestRunConfig_UnreportedRolesAreDistinct(t *testing.T) {
+	var h *ContributeWSHub
+	c := &ContributorConnection{
+		profile:    &ContributorProfile{GitHubUsername: "rc-user"},
+		cliBackend: "claude", model: "claude-opus-5-5", reasoningEffort: "high",
+	}
+	rc := h.runConfigLocked(c, "t", true)
+	if rc.Mode != runModeUnreported || rc.Legacy {
+		t.Errorf("mode/legacy = %q/%v, want unreported, not legacy", rc.Mode, rc.Legacy)
+	}
+	if got, want := rc.Label(), "claude | executor: claude-opus-5-5 (high) | roles: not reported"; got != want {
+		t.Errorf("label = %q, want %q", got, want)
+	}
+	legacy := legacyRunConfig(TaskRunRecord{Backend: "claude", Model: "claude-opus-5-5", Effort: "high"})
+	if legacy.Mode != runModeUnknown || legacy.ID == rc.ID {
+		t.Errorf("legacy mode %q id %s vs unreported %s", legacy.Mode, legacy.ID, rc.ID)
+	}
+
+	// One role reported, the other not: neither solo nor collapsed.
+	c.advisorState = roleStateDisabled
+	half := h.runConfigLocked(c, "t", true)
+	if half.Mode != runModeUnreported {
+		t.Errorf("half-reported mode = %q", half.Mode)
+	}
+	if got, want := half.Label(), "claude | executor: claude-opus-5-5 (high) | prewalk: not reported | advisor: off"; got != want {
+		t.Errorf("label = %q, want %q", got, want)
+	}
+
+	// A record stored before #22873 wrote the unreported roles as unknown:
+	// it is read as unreported, in the same configuration as a new run.
+	old := *rc
+	old.Prewalk.State, old.Advisor.State = runRoleStateUnknown, runRoleStateUnknown
+	old.Usage.Planner, old.Usage.Advisor = runRoleUnknown, runRoleUnknown
+	old = old.finalize()
+	got := TaskRunRecord{RunConfig: &old}.EffectiveRunConfig()
+	if got.ID != rc.ID || got.Mode != runModeUnreported || got.Usage.Advisor != runRoleUnreported {
+		t.Errorf("stored v1 unknown read as %+v, want %+v", got, *rc)
+	}
+	if prModelSummarySetup(got.Mode, got.Legacy) != "roles not reported" {
+		t.Errorf("summary setup = %q", prModelSummarySetup(got.Mode, got.Legacy))
+	}
+}
+
+// An observed handoff is evidence that prewalk ran, even when the relay
+// never reported the pair's state.
+func TestRunConfig_HandoffWithoutPairIsPrewalk(t *testing.T) {
+	h := &ContributeWSHub{}
+	h.markPrewalkHandoff("t-h")
+	c := &ContributorConnection{
+		profile:    &ContributorProfile{GitHubUsername: "rc-user"},
+		cliBackend: "omp", model: rcExecutor, reasoningEffort: "high",
+		advisorState: roleStateDisabled,
+	}
+	rc := h.runConfigLocked(c, "t-h", true)
+	if rc.Prewalk.State != roleStateEnabled || rc.Usage.Planner != runRoleUsed || rc.Mode != runModePrewalk {
+		t.Errorf("handoff run config = %+v", rc)
 	}
 }
