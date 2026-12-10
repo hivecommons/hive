@@ -1,0 +1,1 @@
+- Local-mode contributors now give the agent the authenticated GitHub account's noreply commit identity through `GIT_AUTHOR_*`/`GIT_COMMITTER_*` when the host has none configured, so a task's first commit no longer fails and the agent no longer picks its own author and sign-off.

@@ -1636,6 +1636,28 @@ contribute-hive backend="" mode="docker": check-version
       BUILD_CACHE_ENV="$BUILD_CACHE_ENV GOTMPDIR=$(printf %q "$HIVE_AGENT_CACHE_DIR/tmp")"
       BUILD_CACHE_ENV="$BUILD_CACHE_ENV TMPDIR=$(printf %q "$HIVE_AGENT_CACHE_DIR/tmp")"
       BUILD_CACHE_ENV="$BUILD_CACHE_ENV CCACHE_DIR=$(printf %q "$HIVE_AGENT_CACHE_DIR/ccache")"
+      # Commit identity (hivecommons/hive#22728). Container mode sets one in the
+      # container's own global git config; local mode must not touch the host's,
+      # and used to set none, so on a host without user.name/user.email every
+      # task's first commit failed and the agent improvised an author and DCO
+      # sign-off. Give it the authenticated account's GitHub noreply identity
+      # through GIT_AUTHOR_*/GIT_COMMITTER_*, on the launch line for the pane
+      # (same reason as above) and exported for the relay's headless children.
+      # Fields the host already configures are left alone.
+      source "${SCRIPT_DIR}/lib/git-identity.sh"
+      read -r _GH_ID _GH_LOGIN < <(gh api user --jq '"\(.id) \(.login)"' 2>/dev/null || true) || true
+      GIT_IDENTITY_SET=""
+      while IFS= read -r _kv; do
+        [[ -n "$_kv" ]] || continue
+        export "$_kv"
+        BUILD_CACHE_ENV="$BUILD_CACHE_ENV ${_kv%%=*}=$(printf %q "${_kv#*=}")"
+        GIT_IDENTITY_SET=1
+      done < <(local_git_identity_vars "$HIVE_WORKSPACE_DIR" "${_GH_ID:-}" "${_GH_LOGIN:-}")
+      if [[ -n "$GIT_IDENTITY_SET" ]]; then
+        echo "Git identity: ${GIT_AUTHOR_NAME:-$(git -C "$HIVE_WORKSPACE_DIR" config --get user.name 2>/dev/null)} <${GIT_AUTHOR_EMAIL:-$(git -C "$HIVE_WORKSPACE_DIR" config --get user.email 2>/dev/null)}>"
+      elif [[ -z "$(git -C "$HIVE_WORKSPACE_DIR" config --get user.email 2>/dev/null)" && -z "${GIT_AUTHOR_EMAIL:-}" ]]; then
+        echo "WARNING: no git identity configured and the GitHub account could not be read (gh api user); the agent's commits will fail until user.name/user.email are set." >&2
+      fi
       export AGENT_LAUNCH_CMD="${LITELLM_ENV:+$LITELLM_ENV }${BUILD_CACHE_ENV}${PERM_ENV:+ $PERM_ENV} $CMD${PERM_FLAG:+ $PERM_FLAG}${SELECTION_FLAGS:+ $SELECTION_FLAGS}"
 
       # Registered before anything long-lived is forked below (knowledge
