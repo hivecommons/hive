@@ -558,3 +558,22 @@ func TestForkWorkflowUpdatePersonPRStaysAt085(t *testing.T) {
 		t.Fatalf("085 entry comment = %q", api.comments)
 	}
 }
+
+// hivecommons/hive#22742: the hub's requeue of lost rework holds only the
+// stored lane reason. ReasonDiagnosis renders it as the nudge does, and
+// fork-workflow-update reads as the ask, never the bare code.
+func TestReasonDiagnosisRendersStoredReason(t *testing.T) {
+	checks, asks := ReasonDiagnosis(autoMergeReasonForkWorkflowUpdate)
+	if checks != nil || !reflect.DeepEqual(asks, []string{forkWorkflowUpdateAsk}) {
+		t.Fatalf("fork-workflow-update: checks=%v asks=%v, want the ask in words", checks, asks)
+	}
+	if checks, asks := ReasonDiagnosis("check-failing:build"); !reflect.DeepEqual(checks, []string{"build"}) || asks != nil {
+		t.Fatalf("check-failing: checks=%v asks=%v", checks, asks)
+	}
+	if _, asks := ReasonDiagnosis("label:needs-rebase"); !reflect.DeepEqual(asks, []string{"the branch conflicts with the base and needs a rebase"}) {
+		t.Fatalf("needs-rebase: asks=%v", asks)
+	}
+	if checks, asks := ReasonDiagnosis(""); checks != nil || asks != nil {
+		t.Fatalf("empty reason: checks=%v asks=%v", checks, asks)
+	}
+}

@@ -115,7 +115,10 @@ func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
 		fmt.Fprintf(&b, "%d of your PRs are off the happy path for the same cause and the hive has returned them to you.\n\n", len(prs))
 	}
 	for _, pr := range prs {
-		fmt.Fprintf(&b, "- %s#%d (head %s)", pr.Repo, pr.Number, shortSHA(pr.HeadSHA))
+		fmt.Fprintf(&b, "- %s#%d", pr.Repo, pr.Number)
+		if head := shortSHA(pr.HeadSHA); head != "" {
+			fmt.Fprintf(&b, " (head %s)", head)
+		}
 		if pr.URL != "" {
 			fmt.Fprintf(&b, " %s", pr.URL)
 		}
@@ -486,7 +489,15 @@ func (h *ContributeWSHub) dispatchFixesHeld(user string, conns []*ContributorCon
 	var first *WSMessage
 	held := false
 	for {
-		next := sched.Next(user, cap, boundary)
+		// hivecommons/hive#22732: a push to a relay that runs nothing has
+		// nothing to park or run beside, so it is a boundary dispatch too:
+		// no preempt/spawn sentence in the prompt, no preemption booked.
+		// Unlike a `ready`, it still waits out a refused fix's backoff.
+		atBoundary := boundary || fixTargetIdle(target)
+		if atBoundary && !boundary && sched.BackingOff(user) {
+			break
+		}
+		next := sched.Next(user, cap, atBoundary)
 		if len(next) == 0 {
 			break
 		}
@@ -500,7 +511,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(user string, conns []*ContributorCon
 			continue
 		}
 		var d *fixqueue.Dispatch
-		if boundary {
+		if atBoundary {
 			d = sched.DispatchAtBoundary(user, cap)
 		} else {
 			d = sched.Dispatch(user, cap)
@@ -522,6 +533,17 @@ func (h *ContributeWSHub) dispatchFixesHeld(user string, conns []*ContributorCon
 		}
 	}
 	return first, held
+}
+
+// fixTargetIdle reports whether c runs no task: no primary task from this
+// hub, no fix-pr it has not reported on, no refilled primary fix still
+// unseen, and no other hive's task (busy_elsewhere). A fix pushed to it
+// becomes its primary task (bin/contributor-relay.js, "running as the
+// primary task"), so it interrupts nothing.
+func fixTargetIdle(c *ContributorConnection) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.currentTask == nil && len(c.fixTasks) == 0 && c.unseenPrimaryFix == "" && !c.busyElsewhere
 }
 
 // dropClosedFixes checks the PRs about to be dispatched to user. A PR that
@@ -649,6 +671,13 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, user string, d *
 		}
 		if it.Summary != "" && it.Cause.Check == "" {
 			pr.ReviewAsks = []string{it.Summary}
+		}
+		if pr.Title == "" || pr.URL == "" || pr.HeadSHA == "" {
+			// hivecommons/hive#22742: a requeued item (requeueLostRework)
+			// carries no title or URL, and no head before the stage engine
+			// has nudged one. Fill what is missing from the PR as it reads now.
+			title, url, head := h.fixPRMeta(context.Background(), it.Repo, it.Number)
+			pr.Title, pr.URL, pr.HeadSHA = nonEmpty(pr.Title, title), nonEmpty(pr.URL, url), nonEmpty(pr.HeadSHA, head)
 		}
 		if github.QueueGatedBaseCheckInstalled() {
 			// Read the base only when an answer could change the prompt.
