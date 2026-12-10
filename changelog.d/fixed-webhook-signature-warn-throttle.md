@@ -1,1 +1,0 @@
-- A hive with a mismatched GitHub webhook secret now logs one WARN per 10 minutes for bad signatures instead of one per delivery, so it no longer files repeated self-reports; every failure is still counted in `/api/status.webhooks` (#22759).
