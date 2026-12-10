@@ -1,0 +1,1 @@
+- docs: point the hive.yaml.example github block at the scope tables (#22767)
