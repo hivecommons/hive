@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.134.3)
+
+### Fixed
+
+- Adopted pull requests that conflict with their base are routed to the fixer for a rebase even while a sentinel alert is open; the alert still blocks the merge (#22779).
+- Deduplicate matching trailing `-<effort>` / `:<effort>` suffixes when formatting run-configuration labels on the Operations dashboard (for example `gemini-4-neon-medium (medium)` now displays as `gemini-4-neon (medium)`).
+
 ## 2026-12-10 (v6.134.2)
 
 ### Fixed
