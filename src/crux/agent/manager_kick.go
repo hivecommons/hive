@@ -316,6 +316,8 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 		return fmt.Errorf("%w: agent %s kick delivery already in progress", crux.ErrAgentBusy, agent.Name)
 	}
 	defer agent.kickDelivering.Store(false)
+	// m.mu is released across the setup pauses below, so pin the session now.
+	pinEpoch := agent.kickEpoch
 	agent.lastKickInput = message
 
 	visible := m.captureVisiblePaneForAgent(agent)
@@ -352,12 +354,16 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 			if err := m.tmuxSendKeysForAgent(agent, "C-c"); err != nil {
 				return m.kickDeliveryFailedLocked(agent, "clear input", err)
 			}
-			time.Sleep(staleCheckDelay)
+			if !m.kickChunkPauseUnlocked(agent, pinEpoch, staleCheckDelay) {
+				return m.kickRestartedMidSetupErr(agent, trigger)
+			}
 		}
 		if err := m.tmuxSendKeysForAgent(agent, "C-u"); err != nil {
 			return m.kickDeliveryFailedLocked(agent, "clear input", err)
 		}
-		time.Sleep(staleCheckDelay)
+		if !m.kickChunkPauseUnlocked(agent, pinEpoch, staleCheckDelay) {
+			return m.kickRestartedMidSetupErr(agent, trigger)
+		}
 	}
 
 	// Persistent CLI memory is drained into draft knowledge entries
@@ -373,11 +379,15 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 		if err := m.tmuxSendLiteralForAgent(agent, "/clear"); err != nil {
 			return m.kickDeliveryFailedLocked(agent, "send text", err)
 		}
-		time.Sleep(textToEnterDelay)
+		if !m.kickChunkPauseUnlocked(agent, pinEpoch, textToEnterDelay) {
+			return m.kickRestartedMidSetupErr(agent, trigger)
+		}
 		if err := m.tmuxSendEntersForAgent(agent); err != nil {
 			return m.kickDeliveryFailedLocked(agent, "submit prompt", err)
 		}
-		time.Sleep(clearBeforeKickDelay)
+		if !m.kickChunkPauseUnlocked(agent, pinEpoch, clearBeforeKickDelay) {
+			return m.kickRestartedMidSetupErr(agent, trigger)
+		}
 	}
 
 	// Weak OSS models served over inference backends often answer a kick
@@ -433,7 +443,9 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 	}
 
 	// Text and Enter must always be separate calls with a delay between
-	time.Sleep(textToEnterDelay)
+	if !m.kickChunkPauseUnlocked(agent, pinEpoch, textToEnterDelay) {
+		return m.kickRestartedMidSetupErr(agent, trigger)
+	}
 	if err := m.tmuxSendEntersForAgent(agent); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "submit prompt", err)
 	}

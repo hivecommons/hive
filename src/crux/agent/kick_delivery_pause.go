@@ -1,6 +1,9 @@
 package agent
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // kickChunkPauseUnlocked waits out one inter-chunk delay with m.mu released,
 // then re-acquires it and re-validates that the kick still belongs to the
@@ -27,4 +30,12 @@ func (m *Manager) kickChunkPauseUnlocked(agent *AgentProcess, epoch int, d time.
 		return false
 	}
 	return agent.kickEpoch == epoch
+}
+
+// kickRestartedMidSetupErr is the error for a kick whose session was replaced
+// or restarted during an unlocked pause before any text was typed.
+func (m *Manager) kickRestartedMidSetupErr(agent *AgentProcess, trigger string) error {
+	m.logger.Warn("kick delivery abandoned: agent restarted during setup",
+		"agent", agent.Name, "trigger", trigger)
+	return fmt.Errorf("%w: agent %s restarted during kick setup", errKickCancelledByRestart, agent.Name)
 }
