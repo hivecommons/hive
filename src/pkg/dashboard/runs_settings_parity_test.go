@@ -278,6 +278,8 @@ func TestGovernorFeaturesOptionalPlanningEnginesRoundTrip(t *testing.T) {
 		{"openspecPollIntervalS": 0},
 		{"openspecPollIntervalS": -5},
 		{"speckitPollIntervalS": 0},
+		{"openspecBinary": "openspec\n--flag"},
+		{"speckitBinary": "specify\r\n--flag"},
 	} {
 		if rec := doPut(s, opsFeaturesPath, bad); rec.Code != http.StatusBadRequest {
 			t.Fatalf("%v: expected 400, got %d", bad, rec.Code)
@@ -357,6 +359,23 @@ func TestGovernorFeaturesOptionalPlanningEnginesRoundTrip(t *testing.T) {
 	}
 	if r.EngineOrDefault() != config.RunsEngineSpecKit || !r.PlanningEngineEnabled() {
 		t.Fatalf("engine after selector-only PUT = %q enabled=%v", r.EngineOrDefault(), r.PlanningEngineEnabled())
+	}
+
+	// Each block can be turned back off, and turning it off does not disturb
+	// the other block or the selector.
+	if rec := doPut(s, opsFeaturesPath, map[string]any{"openspecEnabled": false, "speckitEnabled": false}); rec.Code != http.StatusOK {
+		t.Fatalf("disable PUT: %d - %s", rec.Code, rec.Body.String())
+	}
+	r = s.deps.Config.Runs
+	if r.OpenSpec.Enabled || r.SpecKit.Enabled {
+		t.Fatalf("engine blocks not disabled: %+v %+v", r.OpenSpec, r.SpecKit)
+	}
+	if r.OpenSpec.Binary != "/opt/openspec/bin/openspec" || r.OpenSpec.PollIntervalS != 45 ||
+		r.SpecKit.Binary != "specify" || r.SpecKit.PollIntervalS != 15 {
+		t.Fatalf("disabling an engine changed its own settings: %+v %+v", r.OpenSpec, r.SpecKit)
+	}
+	if r.EngineOrDefault() != config.RunsEngineSpecKit || r.PlanningEngineEnabled() {
+		t.Fatalf("engine after disable = %q enabled=%v", r.EngineOrDefault(), r.PlanningEngineEnabled())
 	}
 }
 
