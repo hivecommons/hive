@@ -79,8 +79,11 @@ type GitHubProxy struct {
 	// localInferencePaths records CLI telemetry paths already logged once by
 	// localInferenceResponse, so per-path DEBUG lines do not repeat.
 	localInferencePaths sync.Map
-	// timeoutWarnAt holds the last WARN time per timeout message, so bursts of
-	// identical upstream timeouts emit one WARN per window (see logTimeout).
+	// timeoutWarnAt holds the last WARN time per throttle key: a fixed timeout
+	// message, or "proxy: CONNECT dial failed " plus the CONNECT host. Bursts
+	// emit one WARN per window (see allowTimeoutWarn); expired entries are
+	// pruned on insert and the map is capped so the client-chosen host cannot
+	// grow it without bound.
 	timeoutWarnMu sync.Mutex
 	timeoutWarnAt map[string]time.Time
 	listenAddr    string
