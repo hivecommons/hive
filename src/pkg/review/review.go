@@ -684,7 +684,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		}
 		for _, f := range r.Findings {
 			agg.Findings = append(agg.Findings, PerspectiveFinding{Perspective: r.Perspective, Finding: f})
-			if blockingFinding(r.HiveAuthored, f) && severityAtLeast(f.Severity, threshold) {
+			if blockingFinding(r.HiveAuthored, r.Perspective, f) && severityAtLeast(f.Severity, threshold) {
 				agg.Reasons = append(agg.Reasons, fmt.Sprintf("%s finding %q is %s (threshold %s)", r.Perspective, f.Title, f.Severity, threshold))
 			}
 		}
@@ -1506,7 +1506,7 @@ func incompleteCoverageReason(agg Aggregate, opts AggregateOptions) string {
 // ScopeEffectiveReports returns copies of reports with non-blocking findings
 // removed from verdict/confidence inputs: out-of-scope findings, and on a
 // Hive-authored PR the AI-credit trailer asks the hive is forbidden to
-// answer (AICreditTrailerAsk). If a report only contains non-blocking
+// answer (aiCreditExempt). If a report only contains non-blocking
 // findings, its effective verdict is approve: the findings still travel in
 // the original report for backlog filing, but do not block the PR.
 func ScopeEffectiveReports(reports []PerspectiveReport) []PerspectiveReport {
@@ -1519,7 +1519,7 @@ func ScopeEffectiveReports(reports []PerspectiveReport) []PerspectiveReport {
 		inScope := make([]outputschema.Finding, 0, len(r.Findings))
 		outOfScope := 0
 		for _, f := range r.Findings {
-			if blockingFinding(r.HiveAuthored, f) {
+			if blockingFinding(r.HiveAuthored, r.Perspective, f) {
 				inScope = append(inScope, f)
 			} else {
 				outOfScope++

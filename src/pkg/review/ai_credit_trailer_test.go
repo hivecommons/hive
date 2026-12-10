@@ -60,6 +60,30 @@ func TestAICreditTrailerFindingStillBlocksNonHivePR(t *testing.T) {
 	}
 }
 
+// A defect report about the hive's own trailer handling names a trailer but
+// is no ask; from correctness it blocks even when worded like one.
+func TestAICreditTrailerDefectFindingStillBlocksHiveAuthoredPR(t *testing.T) {
+	for _, f := range []outputschema.Finding{
+		{Title: "stripTrailers no longer removes Assisted-by: lines", Severity: outputschema.SeverityHigh, Summary: "crux/prosefilter/attribution.go drops the Assisted-by pattern, so AI-credit trailers reach GitHub."},
+		{Title: "Pushed commits must not include Co-authored-by: Copilot", Severity: outputschema.SeverityHigh, Summary: "The pushbroker filter is bypassed for amended commits."},
+	} {
+		reports := allApprove()
+		for i := range reports {
+			if reports[i].Perspective == PerspectiveCorrectness {
+				reports[i] = baseReport(PerspectiveCorrectness, VerdictChangesRequested, f)
+			}
+			reports[i].HiveAuthored = true
+		}
+		got := AggregateReports(reports, AggregateOptions{})
+		if got.Verdict == VerdictApprove {
+			t.Fatalf("finding %q: defect in trailer handling dropped, verdict=approve", f.Title)
+		}
+		if asks := got.FindingAsks(0); len(asks) != 1 {
+			t.Fatalf("finding %q: asks=%v, want the defect", f.Title, asks)
+		}
+	}
+}
+
 func TestDCOSignOffFindingStillBlocksHiveAuthoredPR(t *testing.T) {
 	for _, f := range []outputschema.Finding{
 		{Title: "Missing DCO sign-off", Severity: outputschema.SeverityMedium, Summary: "Commit c10db8f has no Signed-off-by trailer; the DCO check will fail."},
@@ -88,6 +112,8 @@ func TestAICreditTrailerAsk(t *testing.T) {
 		{"Co-authored-by: Jane Doe <jane@example.com> for the issue author is missing", false},
 		{"Missing Signed-off-by", false},
 		{"nil dereference in handler", false},
+		{"stripTrailers no longer removes Assisted-by: lines", false},
+		{"Co-authored-by: Copilot trailer survives the prose filter on push", false},
 	} {
 		if got := AICreditTrailerAsk(outputschema.Finding{Title: tc.text}); got != tc.want {
 			t.Errorf("AICreditTrailerAsk(%q) = %v, want %v", tc.text, got, tc.want)
