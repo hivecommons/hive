@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
+	cstore "github.com/hivecommons/colony/store"
+
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/customers"
 	"github.com/hivecommons/hive/pkg/customers/gql"
@@ -105,11 +107,11 @@ func openCustomersAtMode(dataDir, graphDir string, mode customers.StoreMode, res
 		// In colony-only there may be no people.json: running on json now
 		// would start an empty one, which the next colony-only boot would
 		// then take as the truth. The section stays off instead.
-		if logger != nil {
-			logger.Error("[customers] colony-only store unavailable; the Customers section is off until it opens",
-				"error", err)
-		}
+		logColonyOnlyOpenFailure(logger, err)
 		return nil, nil, err
+	}
+	if mode == customers.StoreColonyOnly {
+		customersColonyLockLogged.Store(false)
 	}
 	if err != nil {
 		colony = nil
@@ -148,6 +150,29 @@ func openCustomersAtMode(dataDir, graphDir string, mode customers.StoreMode, res
 		}
 	}
 	return &customersDashboard{svc: svc, graph: graph, logger: logger}, stop, nil
+}
+
+// customersColonyLockLogged is set once a locked colony.db has been logged
+// and cleared when a colony-only open succeeds (#22858).
+var customersColonyLockLogged atomic.Bool
+
+// logColonyOnlyOpenFailure logs a colony-only open that failed. A colony.db
+// another process still holds (store.ErrLocked, as the old pod during a
+// rollout) is transient and retried, so it is logged at Info once until an
+// open succeeds (#22858); any other failure stays an Error.
+func logColonyOnlyOpenFailure(logger *slog.Logger, err error) {
+	if logger == nil {
+		return
+	}
+	if errors.Is(err, cstore.ErrLocked) {
+		if !customersColonyLockLogged.Swap(true) {
+			logger.Info("[customers] colony.db locked by another process (transient); the Customers section is off until it opens",
+				"error", err)
+		}
+		return
+	}
+	logger.Error("[customers] colony-only store unavailable; the Customers section is off until it opens",
+		"error", err)
 }
 
 // logCustomersColonyParity logs the colony parity check: counts only, never
