@@ -621,7 +621,7 @@ func TestClaimScanNetworkFailureLoggedOncePerRepo(t *testing.T) {
 }
 
 // TestClaimScanNonNetworkFailureStaysWarn pins that an API-level failure (a
-// 500 from GitHub, not a network failure) is still a reportable Warn.
+// 422 from GitHub, not a network failure) is still a reportable Warn.
 func TestClaimScanNonNetworkFailureStaysWarn(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"message":"boom"}`, http.StatusUnprocessableEntity)
