@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/beads"
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
+	"github.com/hivecommons/hive/pkg/cipressure"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -185,6 +186,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	client.SetRedMainSettledLookbackFunc(b.cfg.RepoRedMainSettledLookback)
 	// Open-held-PR cap (#13645), live per repo.
 	client.SetMaxOpenHeldPRsFunc(b.cfg.RepoMaxOpenHeldPRs)
+	// Saturated-CI push admission (#22651): the watcher orders a saturated
+	// repo's push requests by how close each branch's PR is to merging, from
+	// the facts the eval cycle publishes. Process-wide, so a rebuilt client
+	// ranks the same way.
+	client.SetPushCloseness(cipressure.DefaultBook.ForBranch)
 	// Changed-digest rewrite floor (#17435); the eval cycle re-applies it
 	// from live config so a dashboard edit takes effect without a rebuild.
 	client.SetAdvisoryDigestMinInterval(b.cfg.Governor.Advisory.EffectiveDigestMinInterval())

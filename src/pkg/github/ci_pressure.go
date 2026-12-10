@@ -7,6 +7,8 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/cipressure"
 )
 
 // CIPressureProbe is one repo's workflow-run queue as read from GitHub
@@ -54,11 +56,13 @@ func (c *Client) ProbeCIPressure(ctx context.Context, repo string, now time.Time
 	return out, nil
 }
 
-// The level values CIPressureStatus.Level carries.
+// The level values CIPressureStatus.Level carries. pkg/cipressure owns the
+// strings so the admission gate's saturated match cannot drift from the
+// level this package publishes.
 const (
-	CIPressureLevelNormal    = "normal"
-	CIPressureLevelBusy      = "busy"
-	CIPressureLevelSaturated = "saturated"
+	CIPressureLevelNormal    = cipressure.LevelNormal
+	CIPressureLevelBusy      = cipressure.LevelBusy
+	CIPressureLevelSaturated = cipressure.LevelSaturated
 )
 
 // CIPressureStatus is the per-repo signal /api/status and the repo card show.
