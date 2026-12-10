@@ -291,7 +291,9 @@ func (m *Manager) SendKickWithSource(name string, message string, source string)
 
 // deliverKickLocked types a message into the agent's CLI and records the
 // kick bookkeeping (LastKick, history, stall watchdog, audit log). Callers
-// must hold m.mu and must already have verified the CLI is ready for input
+// must hold m.mu, which is temporarily released across the delivery pauses
+// (see kickChunkPauseUnlocked) and held again on every return. Callers must
+// also already have verified the CLI is ready for input
 // (crash detect + waitForCLIReadyForAgent + waitForInputPromptForAgent) —
 // this function does no readiness checking of its own.
 func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string) error {
@@ -304,7 +306,7 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 	// from under the typist. See AgentProcess.kickDelivering.
 	//
 	// The claim is exclusive, not just advisory. m.mu is released across the
-	// inter-chunk pauses below (#7417), so a second delivery for this agent
+	// setup pauses and inter-chunk pauses below (#7417, #22757), so a second delivery for this agent
 	// can now reach this point while the first is still typing; before that
 	// change the lock alone made it impossible. Two typists sharing one pane
 	// would interleave their chunks into a single corrupt prompt.
@@ -316,6 +318,8 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 		return fmt.Errorf("%w: agent %s kick delivery already in progress", crux.ErrAgentBusy, agent.Name)
 	}
 	defer agent.kickDelivering.Store(false)
+	// m.mu is released across the setup pauses below, so pin the session now.
+	pinEpoch := agent.kickEpoch
 	agent.lastKickInput = message
 
 	visible := m.captureVisiblePaneForAgent(agent)
@@ -352,12 +356,16 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 			if err := m.tmuxSendKeysForAgent(agent, "C-c"); err != nil {
 				return m.kickDeliveryFailedLocked(agent, "clear input", err)
 			}
-			time.Sleep(staleCheckDelay)
+			if !m.kickChunkPauseUnlocked(agent, pinEpoch, staleCheckDelay) {
+				return m.kickAbandonedErr(agent, trigger, false)
+			}
 		}
 		if err := m.tmuxSendKeysForAgent(agent, "C-u"); err != nil {
 			return m.kickDeliveryFailedLocked(agent, "clear input", err)
 		}
-		time.Sleep(staleCheckDelay)
+		if !m.kickChunkPauseUnlocked(agent, pinEpoch, staleCheckDelay) {
+			return m.kickAbandonedErr(agent, trigger, false)
+		}
 	}
 
 	// Persistent CLI memory is drained into draft knowledge entries
@@ -373,11 +381,15 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 		if err := m.tmuxSendLiteralForAgent(agent, "/clear"); err != nil {
 			return m.kickDeliveryFailedLocked(agent, "send text", err)
 		}
-		time.Sleep(textToEnterDelay)
+		if !m.kickChunkPauseUnlocked(agent, pinEpoch, textToEnterDelay) {
+			return m.kickAbandonedErr(agent, trigger, false)
+		}
 		if err := m.tmuxSendEntersForAgent(agent); err != nil {
 			return m.kickDeliveryFailedLocked(agent, "submit prompt", err)
 		}
-		time.Sleep(clearBeforeKickDelay)
+		if !m.kickChunkPauseUnlocked(agent, pinEpoch, clearBeforeKickDelay) {
+			return m.kickAbandonedErr(agent, trigger, false)
+		}
 	}
 
 	// Weak OSS models served over inference backends often answer a kick
@@ -407,7 +419,6 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 			return m.kickDeliveryFailedLocked(agent, "send text", err)
 		}
 	} else {
-		epoch := agent.kickEpoch
 		for offset := 0; offset < len(runes); offset += chunkSize {
 			end := offset + chunkSize
 			if end > len(runes) {
@@ -419,21 +430,21 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 			if end >= len(runes) {
 				break // no pause after the final chunk
 			}
-			if !m.kickChunkPauseUnlocked(agent, epoch, chunkDelay) {
+			if !m.kickChunkPauseUnlocked(agent, pinEpoch, chunkDelay) {
 				// The session this kick was pinned to is gone. Abandon the
 				// remaining chunks rather than type them into a pane that now
 				// belongs to a different run, and leave LastKick unset so the
 				// governor does not record a kick that was never delivered.
-				m.logger.Warn("kick delivery abandoned: agent restarted mid-send",
-					"agent", agent.Name, "trigger", trigger,
-					"sent_runes", end, "total_runes", len(runes))
-				return fmt.Errorf("%w: agent %s restarted mid-send", errKickCancelledByRestart, agent.Name)
+				// The counts show how much of the prompt reached the pane.
+				return m.kickAbandonedErr(agent, trigger, true, "sent_runes", end, "total_runes", len(runes))
 			}
 		}
 	}
 
 	// Text and Enter must always be separate calls with a delay between
-	time.Sleep(textToEnterDelay)
+	if !m.kickChunkPauseUnlocked(agent, pinEpoch, textToEnterDelay) {
+		return m.kickAbandonedErr(agent, trigger, true)
+	}
 	if err := m.tmuxSendEntersForAgent(agent); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "submit prompt", err)
 	}
@@ -446,10 +457,14 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 // not be written or the pane write failed and the kick was therefore never
 // sent.
 func (m *Manager) deliverAgyHeadlessKickLocked(agent *AgentProcess, message, trigger string) error {
+	// No unlock has happened since deliverKickLocked pinned the session.
+	pinEpoch := agent.kickEpoch
 	if err := m.tmuxSendKeysForAgent(agent, "C-u"); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "clear input", err)
 	}
-	time.Sleep(staleCheckDelay)
+	if !m.kickChunkPauseUnlocked(agent, pinEpoch, staleCheckDelay) {
+		return m.kickAbandonedErr(agent, trigger, false)
+	}
 
 	message = kickMessageWithSuffixes(message, false, resolveExplainMode(agent.Config, m.explainModeDefault()))
 	promptFile := filepath.Join(agentStateDir, fmt.Sprintf(".hive-agy-prompt-%s.txt", agent.Name))
@@ -470,7 +485,9 @@ func (m *Manager) deliverAgyHeadlessKickLocked(agent *AgentProcess, message, tri
 	if err := m.tmuxSendLiteralForAgent(agent, cmd); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "send text", err)
 	}
-	time.Sleep(textToEnterDelay)
+	if !m.kickChunkPauseUnlocked(agent, pinEpoch, textToEnterDelay) {
+		return m.kickAbandonedErr(agent, trigger, true)
+	}
 	if err := m.tmuxSendEntersForAgent(agent); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "submit prompt", err)
 	}
@@ -491,7 +508,8 @@ func (m *Manager) kickDeliveryFailedLocked(agent *AgentProcess, stage string, er
 // Caller holds m.mu.
 func recordKickFailureLocked(agent *AgentProcess, err error) {
 	if err == nil || errors.Is(err, errKickHeldAfterRestart) ||
-		errors.Is(err, errKickCancelledByRestart) || errors.Is(err, crux.ErrAgentBusy) {
+		errors.Is(err, errKickCancelledByRestart) || errors.Is(err, errKickCancelledByOperator) ||
+		errors.Is(err, crux.ErrAgentBusy) {
 		return
 	}
 	agent.ConsecutiveKickFailures++

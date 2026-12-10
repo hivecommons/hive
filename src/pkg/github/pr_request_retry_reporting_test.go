@@ -3,6 +3,7 @@ package github
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -32,6 +33,30 @@ func TestFailPRRequestReportsMissingHeadOnce(t *testing.T) {
 				t.Fatalf("unexpected logs: %s", got)
 			}
 		})
+	}
+}
+
+// #22746: the title-artifact gate wraps a missing base as "validating PR title
+// artifacts: ...". It must be rejected as permanent, not retried with backoff.
+func TestFailPRRequestRejectsWrappedMissingBase(t *testing.T) {
+	var logs bytes.Buffer
+	c := NewClientForTest("http://127.0.0.1:0", "o", nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	path := filepath.Join(t.TempDir(), "request.json")
+	if err := os.WriteFile(path, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := fmt.Errorf("validating PR title artifacts: %w", &errMissingBase{repo: "o/r", base: "main", cause: errors.New("404")})
+	c.failPRRequest(path, PRRequest{Repo: "o/r", Head: "branch"}, err, time.Now)
+
+	got := logs.String()
+	if strings.Contains(got, "will retry with backoff") || !strings.Contains(got, "REJECTED (policy)") || !strings.Contains(got, "gate=base") {
+		t.Fatalf("missing base not rejected at the base gate:\n%s", got)
+	}
+	if _, statErr := os.Stat(path + ".rejected"); statErr != nil {
+		t.Fatalf("request not quarantined as .rejected: %v", statErr)
+	}
+	if n := c.prRetries.attempts(path); n != 0 {
+		t.Fatalf("retry attempts = %d, want 0", n)
 	}
 }
 

@@ -441,6 +441,30 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		return
 	}
 
+	// A review the relay will treat as no verdict is not posted either
+	// (hivecommons/hive#22721). When the reviewer could not read the head (a
+	// rate limit, the agent's own GitHub cap refusing its reads), its
+	// requires_human is not a judgement: the relay records nothing and the
+	// perspective is asked again after review.pending_ttl. Posted, the same
+	// report reached the PR as HUMAN DECISION NEEDED with @-mentions, took
+	// the head's one review slot (perHeadReviewRefusal below), folded the
+	// real verdicts that followed into the status comment, and stayed on the
+	// PR after they landed. Nothing is posted, nothing is folded into the
+	// status comment, and the head's review count is unchanged, so the
+	// re-asked review posts as on a head with no earlier review.
+	if !recordOnly {
+		if reasons, unread := c.unreadableReviewRequest(req, nowFn().UTC()); unread {
+			c.writeReviewResult(path, ReviewResponse{OK: true, Number: req.Number, State: ReviewEventRecordVerdict,
+				Note: unreadableReviewNotPostedNote, At: nowFn().UTC().Format(time.RFC3339)})
+			_ = os.Remove(path)
+			c.reviewRetries.clear(path)
+			c.logger.Warn("review-request watcher: review not posted: the reviewer could not read this head, so it is no verdict; the perspective is re-asked after the pending TTL",
+				slog.String("agent", req.Agent), slog.String("repo", req.Repo),
+				slog.Int("number", req.Number), slog.String("reason", strings.Join(reasons, "; ")))
+			return
+		}
+	}
+
 	sentinelBlockNote := ""
 	if apiEvent == "APPROVE" {
 		if blocked, err := c.sentinelReviewBlockReason(ctx, req.Repo, req.Number); err != nil {
@@ -1242,6 +1266,11 @@ func (c *Client) maxReviewsPerHead() int {
 	}
 	return c.perspectives.Len()
 }
+
+// unreadableReviewNotPostedNote is the result note for a review the watcher
+// did not post because the reviewer could not read the head
+// (hivecommons/hive#22721).
+const unreadableReviewNotPostedNote = "review not posted: the reviewer could not read this head (rate limit or the agent's GitHub cap), so it is no verdict; the perspective is asked again after review.pending_ttl"
 
 // sameHeadStricterVerdictNote is the result note for a review the watcher
 // did not post because a stricter verdict on the head stands.

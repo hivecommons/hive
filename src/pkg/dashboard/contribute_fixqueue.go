@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/agentaudit"
+	"github.com/hivecommons/hive/pkg/cipressure"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
@@ -197,7 +198,13 @@ func (h *ContributeWSHub) fixQueue() *fixqueue.Scheduler {
 	h.fixQueueMu.Lock()
 	defer h.fixQueueMu.Unlock()
 	if h.fixSched == nil {
-		h.fixSched = fixqueue.New(fixqueue.Options{MinFocusWindow: h.minFocusWindow()})
+		h.fixSched = fixqueue.New(fixqueue.Options{
+			MinFocusWindow: h.minFocusWindow(),
+			// Saturated-mode admission (#22651) ranks queued fixes by how
+			// close their PR is to merging, from the facts the eval cycle
+			// publishes.
+			Closeness: cipressure.DefaultBook.Get,
+		})
 		h.fixSched.SetLogger(func(event, user string, d fixqueue.Dispatch, queued int) {
 			prs := make([]string, 0, len(d.Items))
 			for _, it := range d.Items {

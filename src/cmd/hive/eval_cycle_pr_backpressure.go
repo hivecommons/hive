@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/hivecommons/hive/pkg/cipressure"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
@@ -58,3 +59,28 @@ func openPRBackpressureExempt(cfg *config.Config) func(agent string) bool {
 		return review.ReviewCapable(reviewAgentCapability(cfg, agent), set)
 	}
 }
+
+// gateKickMessagesForCIPressure withholds new-PR kicks for repos whose CI is
+// saturated in enforce mode (hivecommons/hive#22651): each kick for such a
+// repo goes through gateKickMessagesForOpenPRBackpressure as if the open-PR
+// limit were reached, so the same reviewer-lane exemption applies. A kick
+// with no repo is gated while any enforced repo is saturated. Withheld kicks
+// stay due and go out once the level drops.
+func gateKickMessagesForCIPressure(messages []scheduler.KickMessage, saturated func(repo string) bool, exempt func(agent string) bool) (kept []scheduler.KickMessage, withheld []string) {
+	if saturated == nil {
+		return messages, nil
+	}
+	for _, msg := range messages {
+		if !saturated(msg.Repo) {
+			kept = append(kept, msg)
+			continue
+		}
+		k, w := gateKickMessagesForOpenPRBackpressure([]scheduler.KickMessage{msg}, 1, 1, exempt)
+		kept = append(kept, k...)
+		withheld = append(withheld, w...)
+	}
+	return kept, withheld
+}
+
+// ciPressureSaturatedGate is the gate the eval cycle reads; a seam for tests.
+var ciPressureSaturatedGate = cipressure.Default.Saturated

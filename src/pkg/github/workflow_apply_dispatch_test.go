@@ -14,12 +14,16 @@ import (
 	gh "github.com/google/go-github/v72/github"
 )
 
-// workflowApplyFront fronts an unparkServer with the two endpoints the
-// workflow-applier lane adds: the applier file lookup and the dispatch.
+// workflowApplyFront fronts an unparkServer with the endpoints the
+// workflow-applier lane adds: the applier file lookup in the target and in
+// the canonical repo, and the dispatch.
 type workflowApplyFront struct {
 	mu         sync.Mutex
 	dispatches []map[string]any
 	noApplier  bool
+	// installedSHA and canonicalSHA are the blob SHAs of the target's and the
+	// canonical applier; empty means they match.
+	installedSHA, canonicalSHA string
 }
 
 func newWorkflowApplyServer(t *testing.T, issues []unparkWireIssue, permissions map[string]string) (*httptest.Server, *unparkServer, *workflowApplyFront) {
@@ -46,7 +50,17 @@ func newWorkflowApplyServer(t *testing.T, issues []unparkWireIssue, permissions 
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"type": "file", "name": "hive-workflow-applier.yml", "path": workflowApplierPath})
+			sha := front.installedSHA
+			if sha == "" {
+				sha = "canonical-blob"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"type": "file", "name": "hive-workflow-applier.yml", "path": workflowApplierPath, "sha": sha})
+		case r.URL.Path == "/repos/"+workflowApplierCanonicalOwner+"/"+workflowApplierCanonicalRepo+"/contents/"+workflowApplierPath && r.Method == http.MethodGet:
+			sha := front.canonicalSHA
+			if sha == "" {
+				sha = "canonical-blob"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"type": "file", "name": "hive-workflow-applier.yml", "path": workflowApplierPath, "sha": sha})
 		default:
 			proxy.ServeHTTP(w, r)
 		}
@@ -219,6 +233,40 @@ func TestWorkflowApplyWithoutDiffOrApplierDoesNotDispatch(t *testing.T) {
 	}
 	if replies := workflowApplyReplies(rec.posted[11]); len(replies) != 1 || !strings.Contains(replies[0], "not installed") {
 		t.Fatalf("expected one not-installed reply, got %v", replies)
+	}
+}
+
+func TestWorkflowApplyDriftedApplierIsNotDispatched(t *testing.T) {
+	issues := []unparkWireIssue{parkedIssue(13,
+		workflowDiffComment(40, "maintainer", inScopeWorkflowDiff),
+		humanComment(41, "maintainer", "/hive approve"))}
+	server, rec, front := newWorkflowApplyServer(t, issues, map[string]string{"maintainer": "write"})
+	front.installedSHA, front.canonicalSHA = "20dd9b6", "4f1a2c3"
+	c := newTestClient(t, server, "org", []string{"repo"})
+
+	result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(result.Unparked) != 1 {
+		t.Fatalf("the approval still un-parks issue 13, got %+v", result.Unparked)
+	}
+	if len(front.dispatches) != 0 {
+		t.Fatalf("a drifted applier must not be dispatched to, got %d", len(front.dispatches))
+	}
+	replies := workflowApplyReplies(rec.posted[13])
+	if len(replies) != 1 || !strings.Contains(replies[0], "the applier in `org/repo` is blob `20dd9b6`, canonical is `4f1a2c3`") ||
+		!strings.Contains(replies[0], "update it first") {
+		t.Fatalf("expected one drift reply naming both blobs, got %v", replies)
+	}
+
+	// The drift reply is the record: a repeat sweep neither dispatches nor
+	// replies again.
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+		t.Fatalf("second sweep: %v", err)
+	}
+	if len(front.dispatches) != 0 || len(workflowApplyReplies(rec.posted[13])) != 1 {
+		t.Fatalf("repeat sweep must stay quiet, got %d dispatches, replies %v", len(front.dispatches), workflowApplyReplies(rec.posted[13]))
 	}
 }
 

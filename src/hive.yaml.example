@@ -1266,6 +1266,7 @@ governor:
 #     resolve_after_fix: true      # false: reply but leave the thread open
 
 # GitHub authentication — use ONE of these methods
+# PAT scopes and GitHub App permissions per ACMM level: docs/github-app-setup.md
 github:
   # Option 1: Personal access token (simplest)
   token: ${HIVE_GITHUB_TOKEN}

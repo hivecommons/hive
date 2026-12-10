@@ -86,7 +86,7 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	if secret == "" || !verifyGitHubWebhookSignature(body, r.Header.Get("X-Hub-Signature-256"), secret) {
 		if relayKey == "" || r.Header.Get(webhookRelaySignatureHeader) == "" {
-			s.webhookLogger().Warn("github webhook signature verification failed", "event", event)
+			s.warnWebhookSignatureFailed(event, time.Now())
 			github.RecordWebhookDeliveryFailure(github.WebhookReasonSignatureFailed)
 			jsonError(w, "invalid signature", http.StatusUnauthorized)
 			return
@@ -278,4 +278,26 @@ func verifyGitHubWebhookSignature(payload []byte, signature, secret string) bool
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(payload)
 	return hmac.Equal(sig, mac.Sum(nil))
+}
+
+// githubWebhookSigWarnWindow bounds how often a bad-signature delivery logs
+// at WARN. A mismatched secret fails every delivery, and the fleet self-report
+// files each repeated WARN as unclassified_error_repeated (hivecommons/hive#22759).
+const githubWebhookSigWarnWindow = 10 * time.Minute
+
+// warnWebhookSignatureFailed logs the first signature failure in each window
+// at WARN and the rest at DEBUG. The failure is still counted by
+// RecordWebhookDeliveryFailure, so /api/status.webhooks reports every one.
+func (s *Server) warnWebhookSignatureFailed(event string, now time.Time) {
+	s.webhookSigWarnMu.Lock()
+	warn := s.webhookSigWarnAt.IsZero() || now.Sub(s.webhookSigWarnAt) >= githubWebhookSigWarnWindow
+	if warn {
+		s.webhookSigWarnAt = now
+	}
+	s.webhookSigWarnMu.Unlock()
+	if warn {
+		s.webhookLogger().Warn("github webhook signature verification failed", "event", event)
+		return
+	}
+	s.webhookLogger().Debug("github webhook signature verification failed", "event", event)
 }

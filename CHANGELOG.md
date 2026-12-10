@@ -11,6 +11,71 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.133.5)
+
+### Fixed
+
+- A hive with a mismatched GitHub webhook secret now logs one WARN per 10 minutes for bad signatures instead of one per delivery, so it no longer files repeated self-reports; every failure is still counted in `/api/status.webhooks` (#22759).
+
+## 2026-12-10 (v6.133.4)
+
+### Changed
+
+- docs: point the hive.yaml.example github block at the scope tables (#22767)
+
+## 2026-12-10 (v6.133.3)
+
+### Fixed
+
+- The crux callback API now counts a request whose handler panicked as a 5xx with code `panic` and ends its server span as an error, instead of leaving no request count and an unended span (#22761).
+
+## 2026-12-10 (v6.133.2)
+
+### Fixed
+
+- Kick delivery no longer holds the manager lock across its ~5.7 s of setup pauses (Ctrl-C/Ctrl-U, `/clear`, text-to-Enter), so the hub heartbeat and `AllStatuses` stay fresh during kick bursts (#22757).
+- A kick whose agent is paused or stopped while its setup pauses are unlocked is now abandoned instead of typed, and abandoned kicks report restart vs. pause/stop and setup vs. after-typing accurately (#22757).
+- A kick abandoned mid-send logs how many runes reached the pane (`sent_runes`/`total_runes`), and the `cancelled` kick outcome now covers operator pause/stop as well as restart (#22757).
+
+## 2026-12-10 (v6.133.1)
+
+### Fixed
+
+- A PR request whose base branch does not exist on the target repository is now rejected once at every gate, including the title-artifact check, instead of being retried with backoff and logging `pr-request watcher: request failed, will retry with backoff` on every tick ([#22746](https://github.com/hivecommons/hive/issues/22746)).
+
+## 2026-12-10 (v6.133.0)
+
+### Added
+
+- A stalled fork PR whose base changed a workflow file since it was cut is now adopted in place when its fix needs no base sync ([#22751](https://github.com/hivecommons/hive/issues/22751)): with maintainer edits allowed, the PR mergeable, no conflict or red check on the head, no `auto_merge.require_current_base` for the repository and a diff that leaves `.github/workflows/` alone, the fixer pushes its fix on top of the existing head instead of the PR parking at `085` as `adoption-stalled:fork-rehome-refused`. When it still parks for that reason, the maintainer ask also offers pushing the requested change to the fork's branch, not only **Update branch**.
+
+## 2026-12-10 (v6.132.0)
+
+### Added
+
+- CI pressure, saturated mode: while a repo's CI pressure level is `saturated` and `governor.ci_pressure.mode` is `enforce`, fix-pr dispatch and agent push-branch requests are admitted by closeness to merge (approved with one red check, then the merge-queue front, then fix-main, then the rest; carried PRs never count as close). The rest are parked, not dropped, and an age boost promotes them one tier per 30 minutes of waiting so nothing starves. New-PR kicks for that repo are withheld through the open-PR backpressure gate, which exempts reviewer-lane agents. Parked work and withheld kicks go out once the level drops. Parked fixes are listed under `parked` in the contributor fix-queue status (#22651).
+- `GET /api/ci-cost` now reports `by_origin` (runs and wall-minutes triggered by the hive App, relay contributors, people and other bots) and counts empty retriggers from a capped, cached parent-tree read, reported in `retrigger_check` (#22733).
+
+### Fixed
+
+- The runner-shutdown CI re-run no longer re-runs a head's cancelled runs while the repository's runner queue is saturated; it skips as `queue-saturated` without spending the head's re-run budget, holds the contributor nudge, and re-runs once the queue drains (#22708).
+- A review whose reviewer could not read the head (a rate limit or the agent's GitHub cap) is no longer posted as HUMAN DECISION NEEDED: the relay already recorded no verdict for it, and now the watcher posts nothing, @-mentions nobody, and leaves the head's review slot free for the re-asked review (#22721).
+
+### Security
+
+- An approved workflow diff is no longer dispatched to a target repository whose `.github/workflows/hive-workflow-applier.yml` differs from the canonical copy on hivecommons/hive's default branch. The hive compares the two git blob SHAs before dispatching and, on a mismatch, replies once on the issue naming both blobs ("the applier in `<repo>` is blob `<x>`, canonical is `<y>`; update it first"), so an install that missed an approval-check fix is refused visibly instead of running unnoticed (#22744).
+
+## 2026-12-10 (v6.131.0)
+
+### Added
+
+- The governor recognises stacked PRs ([#22615](https://github.com/hivecommons/hive/issues/22615)). A PR an open stack PR carries (its head is one of the stack's commits, or the stack's body says `Carries #N`, believed only from a trusted, non-draft, same-repository stack PR unless the stack and the PR share an author) gets no fix-pr, CI repair or re-run, automerge, or stale-draft and empty-diff handling while the stack is open, and the work view lists it as "Carried in #N"; GitHub native stacks are read when GitHub offers them, with a red upper layer deferred to the lowest red layer, no merge above the lowest open layer and no single-layer update-branch. The hive's own CI re-runs back off while the runner queue holds `governor.ci.rerun_queue_limit` (default 20) queued runs, and the contributor fix-pr instruction forbids empty retrigger commits. Configure with `governor.stacked_prs` (on by default; `on_stack_merged: label|close` labels or closes constituents a merged stack landed).
+- The Overview card's **Agents are working it** row now carries `waits` sub-rows by what each item waits on (not staged yet, waiting for a hive review, waiting on checks, the hive is fixing it, an agent holds it), each with its count and oldest wait, and the review sub-row carries the reviewer autoscaler's capacity (`current`/`max`, at max, backlog, oldest wait), so a reviewer shortage can be told from a fresh dependency-bot wave (#22710).
+
+### Fixed
+
+- Keep a relay contributor's issue claim alive while its lease renews even when GitHub is rate-limited or unreachable, re-record a live lease's missing claim on its next renewal (also after the relay has opened its own PR), and name the released claims in the `expired claims released` log (#22701).
+
 ## 2026-12-09 (v6.130.0)
 
 ### Added
