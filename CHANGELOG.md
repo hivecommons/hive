@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.133.4)
+
+### Changed
+
+- docs: point the hive.yaml.example github block at the scope tables (#22767)
+
 ## 2026-12-10 (v6.133.3)
 
 ### Fixed
