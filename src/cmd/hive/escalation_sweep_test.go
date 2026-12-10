@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -72,11 +73,28 @@ func (s *escalationSweepServer) handler(t *testing.T) http.Handler {
 			s.labels = append(s.labels, names...)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodGet && issueReadbackPath.MatchString(r.URL.Path):
+			// A 5xx label write is settled by reading the issue's labels back
+			// (hivecommons/hive#22817): answer with the labels that landed.
+			readback, _ := json.Marshal(map[string]any{"number": 1, "labels": labelObjects(s.labels)})
+			_, _ = w.Write(readback)
 		default:
 			t.Errorf("unexpected GitHub API call: %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
 		}
 	})
+}
+
+// issueReadbackPath matches GET /repos/{o}/{r}/issues/{n} and nothing under it.
+var issueReadbackPath = regexp.MustCompile(`/issues/\d+$`)
+
+// labelObjects renders label names as GitHub's label objects.
+func labelObjects(names []string) []map[string]string {
+	out := make([]map[string]string, 0, len(names))
+	for _, n := range names {
+		out = append(out, map[string]string{"name": n})
+	}
+	return out
 }
 
 func newEscalationSweepClient(t *testing.T) (*github.Client, *escalationSweepServer) {
