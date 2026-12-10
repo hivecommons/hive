@@ -724,6 +724,15 @@ func runEvalCycle(
 		ghClient.EnrichLinkedIssueTitles(ctx, actionable.WorkDetailsByRepo, ghPRs.PRs.Items, ghPRs.PRs.Held, ghPRs.PRs.StaleDrafts)
 	}
 
+	// Publish the closeness facts the saturated-CI admission gate ranks work
+	// by (#22651). Reads the enrichment immediately above; no API call.
+	if cfg.Governor.CIPressure().Mode != config.CIPressureModeOff {
+		publishCIPressureCloseness(actionable, cfg.Project.Org, func(repo string, number int) bool {
+			_, carried := ghClient.StackCarriedIn(repo, number)
+			return carried
+		})
+	}
+
 	// Publish the human-facing "what should I merge next?" digest. This reads
 	// the PR set enumerated and CI-enriched immediately above, so it must stay
 	// after those two calls: Mergeable and the failing-check names it sorts on
@@ -1226,6 +1235,10 @@ func runEvalCycle(
 			logger.Warn("open hive PR backpressure: withholding agent kicks",
 				"open_prs", countOpenHivePRs(actionable), "limit", limit, "withheld", withheld)
 		}
+		messages = kept
+	}
+	if kept, withheld := gateKickMessagesForCIPressure(messages, ciPressureSaturatedGate, openPRBackpressureExempt(cfg)); len(withheld) > 0 {
+		logger.Warn("ci pressure saturated: withholding agent kicks", "withheld", withheld)
 		messages = kept
 	}
 	// Report only assembled targets as due. An idle reviewer lane or
