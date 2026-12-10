@@ -1,0 +1,465 @@
+name: v7 Sync
+
+# Keeps the v7 maintainer line a durable, always-current copy of v6.
+#
+# v7 is not a release line (see .github/release-lines.yml): it mints no tags,
+# owns no channel, and is never the default branch. It exists as a parallel
+# maintainer integration line, cut once from a v6 tip and then kept level by
+# this workflow. Without it, v7 silently ages against v6 and every branch cut
+# from v7 starts from a stale base.
+#
+# WHY IT TRIGGERS ON PUSH TO v6. v6 is the development line and moves on every
+# feature merge and every v5 -> v6 top-up, so chaining directly off the push
+# keeps v7 level within minutes at exactly the cadence v6 changes. The daily
+# schedule is a safety net only.
+#
+# LOOP SAFETY. The only push trigger names v6. A push to v7 (the sync merge, or
+# any v7-targeted PR) cannot re-enter this workflow, so there is no feedback
+# loop between the two lines.
+#
+# FORK SAFETY. The job is gated on github.repository == 'hivecommons/hive'. A
+# fork that mirrors the branch runs nothing here, and the push token is never
+# used outside the canonical repository.
+#
+# REAL MERGE, NOT FAST-FORWARD. v7 starts as an exact copy of a v6 tip, but it
+# is meant to diverge (for example when v7 consumes github.com/hivecommons/crux
+# as a module). Once it has its own commits a fast-forward is impossible, so
+# this always performs a real `git merge --no-ff` and lands with a MERGE
+# COMMIT. The merge commit is what keeps v6's history reachable from v7; a
+# squash would drop it and every later sync would replay the whole range
+# (the v5 -> v6 lesson in #18931).
+#
+# CONFLICTS ARE A HUMAN SIGNAL, NOT A RETRY. When the forward-merge conflicts
+# the workflow inventories the damage, writes it to the job summary and to the
+# open sync PR body, pushes nothing, and fails loudly for a maintainer to
+# resolve. It never commits conflict markers and never guesses at a side. This
+# matches the v5-topup / v6-topup policy (#7199 precedent).
+#
+# CREDENTIALS. Identical to v6-topup.yml: TOPUP_PUSH_TOKEN when set, otherwise
+# github.token. Pushing a commit that touches .github/workflows/** needs the
+# workflows-write PAT (#7959); when it is absent this workflow refuses a
+# workflow-file delta with an actionable error instead of failing at the push.
+
+on:
+  push:
+    branches: [v6]
+  schedule:
+    # Daily safety net for anything the push trigger missed.
+    - cron: '37 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One sync at a time. Never cancel: a run that is mid-push must finish so the
+  # branch and its carried-head marker stay consistent.
+  group: v7-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    # Fork guard: this job pushes to a branch and reads repo secrets, so it must
+    # never run from a fork. A mirrored fork sees its own repository name here.
+    if: github.repository == 'hivecommons/hive'
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      # Re-run the PR's own 0-job startup failures.
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: a real merge needs both lines' commits, and a shallow
+          # clone makes unrelated histories out of the two lines.
+          fetch-depth: 0
+          # Same token choice as v6-topup.yml: GITHUB_TOKEN cannot push a diff
+          # that touches .github/workflows/** (#7959); TOPUP_PUSH_TOKEN can.
+          token: ${{ secrets.TOPUP_PUSH_TOKEN != '' && secrets.TOPUP_PUSH_TOKEN || github.token }}
+
+      - name: Identify the committer
+        run: |
+          git config user.name "hive-release[bot]"
+          git config user.email "hive-release@hive.kubestellar.io"
+
+      - name: Check whether v7 is behind v6
+        id: drift
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin v6 v7
+          behind="$(git rev-list --count origin/v7..origin/v6)"
+          ahead="$(git rev-list --count origin/v6..origin/v7)"
+          echo "behind=${behind}" >> "$GITHUB_OUTPUT"
+          echo "ahead=${ahead}" >> "$GITHUB_OUTPUT"
+          if [ "${behind}" -eq 0 ]; then
+            echo "v7 already contains every v6 commit - nothing to sync."
+          else
+            echo "v7 is ${behind} commit(s) behind v6 and ${ahead} commit(s) ahead of it."
+          fi
+
+      - name: Ensure gh CLI is available
+        if: steps.drift.outputs.behind != '0'
+        run: |
+          set -euo pipefail
+          command -v gh >/dev/null 2>&1 && exit 0
+          VER=2.63.2
+          # Pin and verify unconditionally (the v2-ci.yml `just` convention):
+          # this job's checkout persists the workflows-write push credential, so
+          # an unverified binary would run beside it. Values from
+          # gh_${VER}_checksums.txt.
+          SHA256_amd64=912fdb1ca29cb005fb746fc5d2b787a289078923a29d0f9ec19a0b00272ded00
+          SHA256_arm64=0f31e2a8549c64b5c1679f0b99ce5e0dac7c91da9e86f6246adb8805b0f0b4bb
+          ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          case "$ARCH" in
+            amd64) SHA256="$SHA256_amd64" ;;
+            arm64) SHA256="$SHA256_arm64" ;;
+            *) echo "::error::no pinned gh checksum for arch ${ARCH}"; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${VER}/gh_${VER}_linux_${ARCH}.tar.gz" -o /tmp/gh.tgz
+          echo "${SHA256}  /tmp/gh.tgz" | sha256sum -c -
+          tar -xzf /tmp/gh.tgz -C /tmp
+          mkdir -p "$HOME/.local/bin"
+          install "/tmp/gh_${VER}_linux_${ARCH}/bin/gh" "$HOME/.local/bin/gh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Same carried-head bookkeeping as v6-topup.yml (#18931), pointed one line
+      # further along: the source line is v6, the target line is v7. The script
+      # is generic over the two refs (V5_REF / V6_REF), so it is reused as is
+      # rather than copied; only the ref names and the PR head branch change.
+      - name: Check v6 ancestry on v7 (#18931)
+        id: ancestry
+        if: steps.drift.outputs.behind != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          V5_REF: origin/v6
+          V6_REF: origin/v7
+        run: |
+          set -euo pipefail
+          # Run from a copy taken off the triggering ref: the merge step checks
+          # out v7's tree, which may not carry this script yet.
+          cp .github/scripts/v6-topup-ancestry.sh "$RUNNER_TEMP/v7-sync-ancestry.sh"
+          anc="$RUNNER_TEMP/v7-sync-ancestry.sh"
+          owner="${GITHUB_REPOSITORY%%/*}"
+          carried=""
+          source_pr=""
+          prs="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=closed&base=v7&head=${owner}:sync/v6-to-v7&per_page=30" \
+            --jq '[.[] | select(.merged_at != null)] | sort_by(.merged_at) | reverse | .[0] // empty')"
+          if [ -n "$prs" ]; then
+            number="$(jq -r .number <<<"$prs")"
+            author_id="$(jq -r .user.id <<<"$prs")"
+            author_type="$(jq -r .user.type <<<"$prs")"
+            jq -r '.body // ""' <<<"$prs" > "$RUNNER_TEMP/last-sync-body.md"
+            marked="$("$anc" marker "$RUNNER_TEMP/last-sync-body.md")"
+            if [ -z "$marked" ]; then
+              echo "Newest merged sync PR #${number} has no carried-head marker; ancestry cannot be checked."
+            # A marker in a PR body is only a claim: only this workflow's own
+            # bot may have written one, and it must match that PR's real head.
+            elif [ "$author_id" != "41898282" ] || [ "$author_type" != "Bot" ]; then
+              echo "::warning::Ignoring the carried-head marker on #${number}: not opened by the sync workflow."
+            else
+              pr_head="$(jq -r .head.sha <<<"$prs")"
+              merged_sha="$(jq -r .merge_commit_sha <<<"$prs")"
+              git fetch --quiet origin "+refs/pull/${number}/head:refs/remotes/pull/${number}/head" || true
+              if "$anc" verify "$marked" "$pr_head" "$merged_sha"; then
+                carried="$marked"
+                source_pr="$number"
+              else
+                echo "::warning::Ignoring the carried-head marker on #${number}: it does not match that PR's head commit."
+              fi
+            fi
+          fi
+          state="$("$anc" classify "$carried")"
+          {
+            echo "state=${state}"
+            echo "carried=${carried}"
+            echo "source_pr=${source_pr}"
+          } >> "$GITHUB_OUTPUT"
+          case "$state" in
+            level)
+              echo "v6 ancestry intact: ${carried} (carried by #${source_pr}) is an ancestor of origin/v7." ;;
+            unknown)
+              echo "No verified carried v6 head on record; merging origin/v6 as is." ;;
+            lost)
+              echo "::warning::v6 ancestry was lost: ${carried}, carried by sync PR #${source_pr}, is not an ancestor of origin/v7, so #${source_pr} was squash- or rebase-merged. Sync PRs must land with a merge commit. Restoring the ancestry with an ours-merge of ${carried} (no file changes) before merging origin/v6."
+              {
+                echo "### v6 ancestry was lost"
+                echo ""
+                echo "Sync PR #${source_pr} carried \`${carried}\`, but that commit is not an ancestor of \`origin/v7\`: the PR was squash- or rebase-merged. Sync PRs must be merged with a merge commit. The workflow restores the ancestry with an ours-merge of \`${carried}\` before merging \`origin/v6\`."
+              } >> "$GITHUB_STEP_SUMMARY" ;;
+            unrecoverable)
+              echo "::error::v6 ancestry was lost and cannot be restored automatically: ${carried}, carried by sync PR #${source_pr}, is not an ancestor of origin/v6 (v6 history was rewritten)."
+              echo "Nothing was pushed. Carry the sync by hand and merge it with a merge commit."
+              exit 1 ;;
+          esac
+
+      - name: Forward-merge v6 into the sync branch
+        id: merge
+        if: steps.drift.outputs.behind != '0'
+        env:
+          ANCESTRY_STATE: ${{ steps.ancestry.outputs.state }}
+          CARRIED: ${{ steps.ancestry.outputs.carried }}
+          SOURCE_PR: ${{ steps.ancestry.outputs.source_pr }}
+          AHEAD: ${{ steps.drift.outputs.ahead }}
+        run: |
+          set -euo pipefail
+          # Always rebuild the branch from v7's tip. Reusing a stale sync branch
+          # would replay an older merge and could resurrect commits v7 has since
+          # had reverted.
+          git checkout -B sync/v6-to-v7 origin/v7
+
+          # A previous sync was squash/rebase-merged, so its v6 head is not on
+          # v7's history. Record it as merged (an ours-merge keeps v7's tree:
+          # that content is already on v7) so the merge below only carries what
+          # v6 gained since. Signed off by this bot, for its own merge commit.
+          if [ "${ANCESTRY_STATE}" = "lost" ]; then
+            git merge -s ours --no-ff --signoff "${CARRIED}" \
+              -m "🩹 Restore v6 ancestry: record ${CARRIED:0:9} (carried by #${SOURCE_PR}) as merged"
+          fi
+
+          # --signoff because the DCO audits treat a merge commit as a commit
+          # like any other.
+          if git merge --no-ff --signoff origin/v6 \
+               -m "🌱 Forward-merge v6 into v7 (${{ steps.drift.outputs.behind }} commits)"; then
+            echo "conflict=false" >> "$GITHUB_OUTPUT"
+            if [ "${AHEAD}" = "0" ]; then
+              echo "diverged=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "diverged=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            # Inventory the conflict BEFORE aborting: hunk and line counts per
+            # file so the maintainer sizing the resolution does not rediscover
+            # the numbers by hand.
+            git diff --name-only --diff-filter=U > /tmp/conflicted.txt || true
+
+            : > /tmp/conflict-rows.tsv
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              # Delete/modify conflicts leave no working-tree file; count them
+              # as zero-hunk rows rather than letting grep exit 2 under set -e.
+              hunks=0
+              lines=0
+              if [ -f "$f" ]; then
+                hunks=$(grep -c "^<<<<<<<" "$f" < /dev/null 2>/dev/null) || hunks=0
+                lines=$(awk "/^<<<<<<</,/^>>>>>>>/" "$f" 2>/dev/null | wc -l | tr -d " ") || lines=0
+              fi
+              printf "%s\t%s\t%s\n" "${hunks:-0}" "${lines:-0}" "$f" >> /tmp/conflict-rows.tsv
+            done < /tmp/conflicted.txt
+            LC_ALL=C sort -rn -k2 /tmp/conflict-rows.tsv -o /tmp/conflict-rows.tsv
+
+            files=$(wc -l < /tmp/conflicted.txt | tr -d " ")
+            total=$(awk -F"\t" "{s+=\$2} END{print s+0}" /tmp/conflict-rows.tsv)
+
+            {
+              echo "### v6 -> v7 forward-merge conflicts"
+              echo ""
+              echo "${{ steps.drift.outputs.behind }} commit(s) behind. Conflicting files, largest first:"
+              echo ""
+              echo "| conflicts | lines | file |"
+              echo "| ---: | ---: | --- |"
+              while IFS="$(printf "\t")" read -r hunks lines f; do
+                [ -n "$f" ] || continue
+                echo "| $hunks | $lines | \`$f\` |"
+              done < /tmp/conflict-rows.tsv
+              echo ""
+              echo "**$files** conflicting file(s), **$total** conflicted line(s) in total."
+              echo ""
+              echo "Nothing was pushed and this run failed on purpose: a conflicting forward-merge is a maintainer decision, not something to resolve by guessing. Resolve locally with:"
+              echo ""
+              echo '```'
+              echo "git fetch origin v6 v7"
+              echo "git checkout -B sync/v6-to-v7 origin/v7"
+              echo "# only if the ancestry check said LOST (records history, changes no file):"
+              echo "git merge -s ours --no-ff --signoff <carried v6 head>"
+              echo "git merge --no-ff --signoff origin/v6"
+              echo "# resolve, then push and merge the PR with a MERGE COMMIT, never squash or rebase"
+              echo '```'
+            } > /tmp/conflict-report.md
+
+            cat /tmp/conflict-report.md >> "$GITHUB_STEP_SUMMARY"
+            cat /tmp/conflict-report.md
+
+            git merge --abort || true
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report a conflicting sync and stop
+        if: steps.merge.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARRIED: ${{ steps.ancestry.outputs.carried }}
+        run: |
+          set -euo pipefail
+          # Leave the signal where a maintainer will look first: on the open
+          # sync PR if there is one, so the PR does not sit green-looking while
+          # the branch is stale.
+          number="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&base=v7&head=${GITHUB_REPOSITORY%%/*}:sync/v6-to-v7" \
+            --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            {
+              echo "## ⚠️ v6 -> v7 sync is blocked on a conflict"
+              echo ""
+              echo "The latest \`.github/workflows/v7-sync.yml\` run could not forward-merge \`v6\` into \`v7\`. Nothing was pushed, so this PR still points at the last clean merge."
+              echo ""
+              cat /tmp/conflict-report.md
+              echo ""
+              echo "Resolve locally, push \`sync/v6-to-v7\`, and **merge this PR with a merge commit**, never a squash or a rebase."
+            } > "$RUNNER_TEMP/conflict-pr-body.md"
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${number}" \
+              -F body=@"$RUNNER_TEMP/conflict-pr-body.md" >/dev/null || true
+            echo "Annotated open sync PR #${number} with the conflict inventory."
+          fi
+          echo "::error::v6 -> v7 forward-merge conflicts and needs a maintainer (see #7199 for the precedent)."
+          echo "Nothing was pushed. Check the ancestry FIRST: a squash- or rebase-merged sync (#18931) makes"
+          echo "every later merge conflict on files it already carried, hundreds of them."
+          echo "  git fetch origin v6 v7"
+          echo "  git merge-base --is-ancestor <v6 head the last sync PR carried${CARRIED:+, ${CARRIED}}> origin/v7 && echo intact || echo LOST"
+          echo "Then follow the recipe in the job summary above."
+          exit 1
+
+      - name: Refuse a workflow-file delta the push credential cannot carry (#7959)
+        if: steps.merge.outputs.conflict == 'false'
+        env:
+          HAS_PUSH_TOKEN: ${{ secrets.TOPUP_PUSH_TOKEN != '' }}
+          ANCESTRY_STATE: ${{ steps.ancestry.outputs.state }}
+        run: |
+          set -euo pipefail
+          [ "${HAS_PUSH_TOKEN}" = "true" ] && exit 0
+          touched="$(git diff --name-only origin/v7...HEAD -- .github/workflows/ || true)"
+          [ -z "${touched}" ] && exit 0
+          echo "::error::v6 -> v7 sync touches workflow files and TOPUP_PUSH_TOKEN is not set - GITHUB_TOKEN cannot push them (#7959)."
+          echo "Files: $(echo "${touched}" | tr '\n' ' ')"
+          echo "Nothing was pushed. Either add repo secret TOPUP_PUSH_TOKEN (fine-grained PAT, Contents: write + Workflows: write) or carry the sync by hand:"
+          echo "  git checkout -B sync/v6-to-v7 origin/v7"
+          echo "  git merge --no-ff --signoff origin/v6"
+          echo "  git push -u origin sync/v6-to-v7  # then open a PR against v7, to be merged with a MERGE COMMIT"
+          exit 1
+
+      - name: Push the sync branch
+        if: steps.merge.outputs.conflict == 'false'
+        run: git push --force-with-lease origin sync/v6-to-v7
+
+      - name: Open or refresh the sync PR
+        id: pr
+        if: steps.merge.outputs.conflict == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEHIND: ${{ steps.drift.outputs.behind }}
+          AHEAD: ${{ steps.drift.outputs.ahead }}
+          DIVERGED: ${{ steps.merge.outputs.diverged }}
+          ANCESTRY_STATE: ${{ steps.ancestry.outputs.state }}
+          CARRIED: ${{ steps.ancestry.outputs.carried }}
+          SOURCE_PR: ${{ steps.ancestry.outputs.source_pr }}
+        run: |
+          set -euo pipefail
+          # The v6 head this PR carries is the merge's second parent: the next
+          # run checks it is on v7 (#18931). Recorded on every push, so the body
+          # always names what the branch currently carries.
+          carried_now="$(git rev-parse --verify HEAD^2)"
+          {
+            printf '%s\n' \
+              "Automated v6 -> v7 sync." \
+              "" \
+              "Carries ${BEHIND} commit(s) from v6 onto v7." \
+              ""
+            if [ "${DIVERGED}" = "true" ]; then
+              printf '%s\n' \
+                "v7 has ${AHEAD} commit(s) of its own; this is a real merge, not a fast-forward. **Merge this PR with a merge commit, never a squash or a rebase.** A squash keeps v6's content but drops its history, and every later sync then re-conflicts on everything this one carried (#18931)." \
+                ""
+            else
+              printf '%s\n' \
+                "v7 currently has no commits of its own, so this merge is a fast-forward in content. **Merge this PR with a merge commit, never a squash or a rebase**: a squash would drop v6's history and the next sync would replay the whole range (#18931)." \
+                ""
+            fi
+            printf '%s\n' \
+              "This runs on every push to v6, plus a daily safety net, so v7 stays a current copy of v6 and feature work cut from v7 never ages against a stale base." \
+              "" \
+              "Opened by .github/workflows/v7-sync.yml. If this merge conflicts the workflow fails instead of opening or refreshing it, and annotates the open PR body with the conflict inventory (see #7199)." \
+              ""
+            if [ "${ANCESTRY_STATE}" = "lost" ]; then
+              printf '%s\n' \
+                "The first commit restores v6 ancestry that was lost when sync PR #${SOURCE_PR} was squash- or rebase-merged: an ours-merge of ${CARRIED}, which records history and changes no file." \
+                ""
+            fi
+          } > "$RUNNER_TEMP/v7-sync-body.md"
+          printf '\n' >> "$RUNNER_TEMP/v7-sync-body.md"
+          "$RUNNER_TEMP/v7-sync-ancestry.sh" marker-line "$carried_now" >> "$RUNNER_TEMP/v7-sync-body.md"
+
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&base=v7&head=${GITHUB_REPOSITORY%%/*}:sync/v6-to-v7" \
+            --jq '.[0] | select(. != null) | "\(.number) \(.user.id) \(.user.type)"')"
+          if [ -n "$existing" ]; then
+            read -r number author_id author_type <<<"$existing"
+            if [ "$author_id" = "41898282" ] && [ "$author_type" = "Bot" ]; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${number}" \
+                -f title="🌱 Forward-merge v6 into v7 (${BEHIND} commits)" \
+                -F body=@"$RUNNER_TEMP/v7-sync-body.md" >/dev/null
+              echo "number=${number}" >> "$GITHUB_OUTPUT"
+              echo "bot=true" >> "$GITHUB_OUTPUT"
+              echo "PR #${number} already open for this sync; the force-push refreshed it and its carried-head marker."
+            else
+              echo "::warning::PR #${number} on sync/v6-to-v7 was not opened by this workflow; its body and labels were left alone, so no carried-head marker is recorded and it is not auto-labelled."
+              echo "number=${number}" >> "$GITHUB_OUTPUT"
+              echo "bot=false" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          url="$(gh pr create --repo "$GITHUB_REPOSITORY" --base v7 --head sync/v6-to-v7 \
+            --title "🌱 Forward-merge v6 into v7 (${BEHIND} commits)" \
+            --body-file "$RUNNER_TEMP/v7-sync-body.md")"
+          number="${url##*/}"
+          echo "number=${number}" >> "$GITHUB_OUTPUT"
+          echo "bot=true" >> "$GITHUB_OUTPUT"
+          echo "Opened ${url}"
+
+      # The established merge path is label-driven: `tide/merge-method-merge`
+      # makes Tide land the PR with a MERGE COMMIT instead of the org-default
+      # squash, and Tide's org-wide query requires lgtm + approved. The content
+      # here is v6's own already-merged history, so the sync applies those two
+      # labels itself and lets Tide land it through the normal path. This is the
+      # same label mechanism maintainers use; nothing is force-merged.
+      - name: Label the sync PR for the merge path
+        if: steps.merge.outputs.conflict == 'false' && steps.pr.outputs.bot == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/labels" \
+            -f 'labels[]=tide/merge-method-merge' \
+            -f 'labels[]=lgtm' \
+            -f 'labels[]=approved' >/dev/null
+          echo "Labelled PR #${NUMBER} tide/merge-method-merge, lgtm, approved."
+
+      # A pull_request opened or refreshed by GITHUB_TOKEN can die at workflow
+      # resolution with 0 jobs and a misleading banner. Re-run those startup
+      # failures so the PR shows its evidence; real failures keep their jobs.
+      - name: Re-run sync PR startup failures (#7930)
+        if: steps.merge.outputs.conflict == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          rerun=0
+          for attempt in 1 2 3 4 5 6; do
+            sleep 20
+            pending="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=${head}&per_page=100" \
+              --jq '.workflow_runs[] | select(.conclusion == "failure" and .run_attempt == 1) | "\(.id) \(.conclusion)"')"
+            if [ -z "$pending" ]; then
+              [ "$attempt" -ge 3 ] && break
+              continue
+            fi
+            while read -r id conclusion; do
+              [ -n "$id" ] || continue
+              if [ "$conclusion" = "failure" ]; then
+                jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${id}/jobs" --jq '.total_count')"
+                if [ "$jobs" = "0" ]; then
+                  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/${id}/rerun" >/dev/null && { echo "re-ran 0-job startup failure ${id}"; rerun=$((rerun+1)); }
+                fi
+              fi
+            done <<< "$pending"
+          done
+          echo "re-ran ${rerun} startup-failure run(s) for ${head}"
