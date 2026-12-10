@@ -149,6 +149,8 @@ type Server struct {
 	ask                 askRuntime         // Ask AI help asker, built on first use (#19183)
 	consoleDiag         consoleDiagRuntime // contributor console diagnostics store, opened on first use (#22612)
 	integration         integrationRuntime
+	webhookSigWarnMu    sync.Mutex     // guards webhookSigWarnAt
+	webhookSigWarnAt    time.Time      // last WARN for a bad webhook signature (#22759)
 	webhookNoSecretOnce sync.Once      // warn once per process about a missing webhook secret (#13666)
 	prGateOnce          sync.Once      // builds the PR gate on first use (#19038)
 	prGate              *github.PRGate // nil until built, and when no GitHub client is configured
