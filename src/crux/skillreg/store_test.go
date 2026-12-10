@@ -110,6 +110,56 @@ func TestWriteRejectsOversizeBody(t *testing.T) {
 	}
 }
 
+// TestWriteValidatesVersion proves the version is checked at write, not left as
+// free text: only one to three dotted numeric parts, with empty meaning the
+// default.
+func TestWriteValidatesVersion(t *testing.T) {
+	dir := t.TempDir()
+	for _, bad := range []string{"1.x", "v1", "1.2.3.4"} {
+		_, err := Write(dir, WriteRequest{Name: "demo", Version: bad, Body: "x"})
+		if !errors.Is(err, ErrInvalidSkillVersion) {
+			t.Errorf("version %q: err = %v, want ErrInvalidSkillVersion", bad, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), bad) {
+			t.Errorf("version %q: error %q must name the offending value", bad, err)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "demo.md")); !os.IsNotExist(statErr) {
+			t.Fatalf("a rejected version must not create a file")
+		}
+	}
+	for _, good := range []string{"", "1", "1.2", "1.2.3"} {
+		req := WriteRequest{Name: "demo", Version: good, Body: "x"}
+		if _, err := Write(dir, req); err != nil {
+			t.Errorf("version %q: Write err = %v, want accepted", good, err)
+		}
+		if err := os.Remove(filepath.Join(dir, "demo.md")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestListFilesReportsInvalidVersionAsSkipped proves a hand-placed file with a
+// bad front-matter version is reported, not silently defaulted.
+func TestListFilesReportsInvalidVersionAsSkipped(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "typo.md", "---\nname: typo\nversion: 1.x\n---\nbody")
+
+	entries, err := ListFiles(dir)
+	if err != nil {
+		t.Fatalf("ListFiles: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("entries = %+v, want one", entries)
+	}
+	if entries[0].Loaded {
+		t.Fatalf("entry = %+v, want not loaded", entries[0])
+	}
+	if want := `invalid version "1.x": expected 1, 1.2 or 1.2.3`; entries[0].SkipReason != want {
+		t.Errorf("skipReason = %q, want %q", entries[0].SkipReason, want)
+	}
+}
+
 func TestWriteRejectsTraversal(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"../evil", "a/b", ".hidden", "UPPER", ""} {

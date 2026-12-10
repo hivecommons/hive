@@ -29,9 +29,11 @@
 //
 // The text after the front-matter is the skill body. When "name" is omitted it
 // defaults to the file's base name (without ".md"). When "version" is omitted it
-// defaults to DefaultVersion ("0.0.0"). Files are tolerated: a file that cannot
-// be read or whose front-matter is malformed is skipped (with a log line), never
-// fatal, so one bad file cannot break a load.
+// defaults to DefaultVersion ("0.0.0"); when present it must be one to three
+// dotted numeric components (see SkillVersionPattern). Files are tolerated: a
+// file that cannot be read, whose front-matter is malformed, or whose version is
+// invalid is skipped (with a log line), never fatal, so one bad file cannot
+// break a load.
 //
 // # Precedence (ResolveRequested)
 //
@@ -240,6 +242,9 @@ func Parse(fileName, content string) (Skill, error) {
 			s.Name = n
 		}
 		if v := strings.TrimSpace(meta.Version); v != "" {
+			if err := ValidateSkillVersion(v); err != nil {
+				return Skill{}, err
+			}
 			s.Version = v
 		}
 		s.Description = strings.TrimSpace(meta.Description)

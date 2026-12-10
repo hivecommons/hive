@@ -17972,6 +17972,174 @@ test('Forgejo API calls stay on the task repository', () => {
   } finally { teardown(relay); }
 });
 
+// ── hivecommons/hive#22785: bounded batch (HIVE_MAX_NEW_TASKS / HIVE_FIX_ONLY) ──
+const contributorBatch = require('./lib/contributor-batch.js');
+
+test('#22785 batch config: unset leaves the relay unbounded; bad values are ignored with a warning', () => {
+  const off = contributorBatch.parseBatchConfig({});
+  assert.deepStrictEqual([off.maxNewTasks, off.fixOnlyAtStart, off.idleTimeoutMs, off.warnings.length], [0, false, 0, 0]);
+  assert.strictEqual(contributorBatch.createBatch(off).enabled(), false);
+  const bad = contributorBatch.parseBatchConfig({ HIVE_MAX_NEW_TASKS: 'two', HIVE_BATCH_IDLE_TIMEOUT: 'soon' });
+  assert.strictEqual(bad.maxNewTasks, 0);
+  assert.strictEqual(bad.warnings.length, 2);
+  const capped = contributorBatch.parseBatchConfig({ HIVE_MAX_NEW_TASKS: '2', HIVE_BATCH_IDLE_TIMEOUT: '6h' });
+  assert.deepStrictEqual([capped.maxNewTasks, capped.fixOnlyAtStart, capped.idleTimeoutMs], [2, false, 6 * 3600000]);
+  const fixOnly = contributorBatch.parseBatchConfig({ HIVE_FIX_ONLY: '1' });
+  assert.strictEqual(fixOnly.idleTimeoutMs, contributorBatch.DEFAULT_FIX_ONLY_IDLE_MS, 'a fix-only run exits once idle by default');
+  assert.strictEqual(contributorBatch.parseBatchConfig({ HIVE_FIX_ONLY: '1', HIVE_BATCH_IDLE_TIMEOUT: '0' }).idleTimeoutMs, 0, '0 disables the idle exit');
+  assert.strictEqual(contributorBatch.parseDuration('90'), 90 * 60000, 'a bare number is minutes');
+});
+
+test('#22785 batch: task N switches to fix-only exactly once; PRs clear on merge, close or a hand-off stage', () => {
+  const b = contributorBatch.createBatch(contributorBatch.parseBatchConfig({ HIVE_MAX_NEW_TASKS: '2' }));
+  assert.strictEqual(b.noteNewTask(), false);
+  assert.strictEqual(b.fixOnly(), false);
+  assert.strictEqual(b.noteNewTask(), true, 'task #2 reaches the cap');
+  assert.strictEqual(b.fixOnly(), true);
+  assert.strictEqual(b.noteNewTask(), false, 'the switch is reported once');
+  assert.strictEqual(b.trackPR('https://github.com/o/r/pull/7#issuecomment-1'), true);
+  assert.strictEqual(b.trackPR('https://github.com/o/r/pull/7'), false, 'the same PR is tracked once');
+  assert.deepStrictEqual(b.trackedPRs(), ['https://github.com/o/r/pull/7']);
+  const { prCleared } = contributorBatch;
+  assert.strictEqual(prCleared({ state: 'MERGED', labels: [] }), true);
+  assert.strictEqual(prCleared({ state: 'CLOSED', labels: [] }), true);
+  for (const l of ['stage/090-ready-for-human-merge', 'stage/100-merge-queue', 'stage/085-needs-decision']) {
+    assert.strictEqual(prCleared({ state: 'OPEN', labels: [{ name: l }] }), true, l);
+  }
+  assert.strictEqual(prCleared({ state: 'OPEN', labels: [{ name: 'stage/072-returned-to-contributor' }] }), false);
+  assert.strictEqual(prCleared(null), false, 'an unreadable PR still waits');
+});
+
+test('#22785 relay: once the cap is reached no ready is sent, new work is declined, fix-pr rework is taken', () => {
+  const relay = loadRelay({ env: { HIVE_MAX_NEW_TASKS: '1', HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'new-1', kind: 'issue', repo: 'foo/bar', number: 1, title: 'first' }), hub);
+    assert.ok(relay.__sent.some(m => m.type === 'task_accepted' && m.task_id === 'new-1'), 'task #1 is taken');
+    assert.strictEqual(relay.__batch().fixOnly(), true, 'task #1 of 1 reaches the cap');
+    relay.setCurrentTask(null);
+    hub.readyOutstanding = false;
+    const readiesBefore = relay.__sent.filter(m => m.type === 'ready').length;
+    relay.requestWork(hub, 'test');
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'ready').length, readiesBefore, 'no new work is requested');
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'new-2', kind: 'issue', repo: 'foo/bar', number: 2, title: 'second' }), hub);
+    const declined = relay.__sent.find(m => m.type === 'task_failed' && m.task_id === 'new-2');
+    assert.ok(declined && /fix-only/.test(declined.reason), 'a pushed new task is declined');
+    assert.ok(!relay.__sent.some(m => m.type === 'task_accepted' && m.task_id === 'new-2'));
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-1')), hub);
+    assert.ok(relay.__sent.some(m => m.type === 'task_accepted' && m.task_id === 'fix-1'), 'fix-pr rework is still taken');
+    assert.ok(relay.__batch().trackedPRs().includes('https://github.com/foo/bar/pull/99'), 'and its PR is one the batch waits on');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22785 relay: a fix-only relay asks a fix_only_ready_v1 hub for rework only, and backs off quietly', () => {
+  const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const lines = [];
+  const log = console.log; console.log = l => lines.push(String(l));
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCliReady(true);
+    hub.readyOutstanding = false;
+    relay.requestWork(hub, 'test');
+    assert.ok(!relay.__sent.some(m => m.type === 'ready'), 'an older hub is never asked: it would answer with an issue');
+    hub.serverCapabilities = ['fix_only_ready_v1'];
+    relay.requestWork(hub, 'test');
+    const ready = relay.__sent.filter(m => m.type === 'ready');
+    assert.strictEqual(ready.length, 1);
+    assert.strictEqual(ready[0].fix_only, true, 'the ready asks for rework only');
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'fix_only_no_fix' }), hub);
+    relay.handleMessage(JSON.stringify({ type: 'task_unavailable', reason: 'fix_only_no_fix' }), hub);
+    assert.strictEqual(lines.filter(l => /No fix-pr rework waiting/.test(l)).length, 1, 'said once, not every retry');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22785 relay: an idle fix-only relay exits when its PRs clear, not before', async () => {
+  const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_BATCH_IDLE_TIMEOUT: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  const exits = [];
+  try {
+    relay.__setExitProcess(code => { exits.push(code); });
+    relay.setCurrentTask(null);
+    relay.__batch().trackPR('https://github.com/foo/bar/pull/5');
+    relay.__batch().trackPR('https://github.com/foo/bar/pull/6');
+    const views = { 5: { state: 'OPEN', labels: [{ name: 'stage/072-returned-to-contributor' }] }, 6: { state: 'MERGED', labels: [] } };
+    relay.__setBatchPRReader(url => views[url.split('/').pop()]);
+    await relay.__batchCheck(1000);
+    assert.deepStrictEqual(exits, [], '#5 still waits on the contributor');
+    assert.deepStrictEqual(relay.__batch().trackedPRs(), ['https://github.com/foo/bar/pull/5'], 'the merged PR is dropped');
+    views[5] = { state: 'OPEN', labels: [{ name: 'stage/090-ready-for-human-merge' }] };
+    await relay.__batchCheck(2000);
+    assert.deepStrictEqual(exits, [0], 'every PR is with a human: the relay exits cleanly');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22785 relay: the idle timeout exits a fix-only relay; a running task holds it', async () => {
+  const relay = loadRelay({ env: { HIVE_FIX_ONLY: '1', HIVE_BATCH_IDLE_TIMEOUT: '10m', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  const exits = [];
+  try {
+    relay.__setExitProcess(code => { exits.push(code); });
+    relay.setCurrentTask({ task_id: 'fix-x', kind: 'fix-pr', repo: 'foo/bar', number: 9 });
+    await relay.__batchCheck(0);
+    await relay.__batchCheck(11 * 60000);
+    assert.deepStrictEqual(exits, [], 'busy is never idle');
+    relay.setCurrentTask(null);
+    await relay.__batchCheck(12 * 60000);
+    assert.deepStrictEqual(exits, [], 'the idle clock starts when the relay goes idle');
+    await relay.__batchCheck(22 * 60000);
+    assert.deepStrictEqual(exits, [0]);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22785 relay: an unreadable PR is warned about each poll and dropped after MAX_UNREADABLE_POLLS', async () => {
+  const relay = loadRelay({ env: { HIVE_MAX_NEW_TASKS: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const lines = [];
+  const log = console.log, warn = console.warn;
+  console.log = l => lines.push(String(l)); console.warn = l => lines.push(String(l));
+  const exits = [];
+  try {
+    relay.__setExitProcess(code => { exits.push(code); });
+    relay.__batch().noteNewTask();
+    relay.setCurrentTask(null);
+    relay.__batch().trackPR('https://github.com/foo/bar/pull/7');
+    relay.__batch().trackPR('https://github.com/foo/bar/pull/8');
+    relay.__setBatchPRReader(url => (url.endsWith('/7') ? null : { state: 'OPEN', labels: [{ name: 'stage/090-ready-for-human-merge' }] }));
+    const max = contributorBatch.MAX_UNREADABLE_POLLS;
+    for (let i = 1; i < max; i++) {
+      await relay.__batchCheck(i * 1000);
+      assert.deepStrictEqual(exits, [], `poll ${i}: still waiting on the unreadable PR`);
+    }
+    assert.ok(lines.some(l => /pull\/8 no longer waits on this contributor \(stage label\)/.test(l)), 'a stage-label clear names the stage label');
+    assert.ok(lines.some(l => /pull\/7 could not be read/.test(l)), 'the unreadable PR is not silent');
+    await relay.__batchCheck(max * 1000);
+    assert.deepStrictEqual(relay.__batch().trackedPRs(), [], 'the unreadable PR is dropped');
+    assert.deepStrictEqual(exits, [0], 'and the capped run exits');
+  } finally { console.log = log; console.warn = warn; teardown(relay); }
+});
+
+test('#22785 relay: a bounded run declines eval tasks, before and after the cap', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_NEW_TASKS: '3', HIVE_EVAL_OPT_IN: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    evalAssign(relay, hub);
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined && declined.reason === 'eval_batch_bounded', 'eval is declined in a bounded run');
+    assert.strictEqual(relay.__batch().newTaskCount(), 0, 'and is not counted against the cap');
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22785 relay: unset, the batch never withholds ready', () => {
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  try {
+    assert.strictEqual(relay.__batch().enabled(), false);
+    assert.strictEqual(relay.__batch().fixOnly(), false);
+  } finally { teardown(relay); }
+});
+
 (async () => {
   for (const [name, fn] of only ? tests.filter(([n]) => n.includes(only)) : tests) {
     try {
@@ -22218,4 +22386,68 @@ test('#22607 capture hands each sanitized line to the transport with its emit-ti
     ]);
     assert.ok(got.every(r => r.ts));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------------------
+// hivecommons/hive#22725 — Claude Code's fullscreen-renderer upsell, and any
+// other dialog the readiness classifier does not know.
+// ---------------------------------------------------------------------------
+
+// The pane as captured from a stalled contributor (trimmed banner).
+const CLAUDE_FULLSCREEN_UPSELL_PANE = ` ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/.local/state/hive/agent-cwd
+
+────────────────────────────────────────────────────────────────
+  Try the new fullscreen renderer?
+
+  · Flicker-free output
+  · Mouse support: click to move your cursor or expand results
+  · Selected text auto-copies to your clipboard
+
+  ❯ 1. Yes, try it
+    2. Not now
+
+  Enter to confirm · Esc to cancel
+`;
+const CLAUDE_IDLE_FOOTER_PANE = '> \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n';
+
+test('#22725 the fullscreen upsell is a claude onboarding dialog answered with "Not now"', () => {
+  assert.strictEqual(paneClassifier.classifyReadiness(CLAUDE_FULLSCREEN_UPSELL_PANE, 'claude'), 'onboarding');
+  assert.strictEqual(paneClassifier.blockingPromptKey(CLAUDE_FULLSCREEN_UPSELL_PANE, 'claude'), '2',
+    'option 2 is "Not now"; the relay must not opt the agent into another renderer');
+  assert.notStrictEqual(paneClassifier.classifyReadiness(CLAUDE_FULLSCREEN_UPSELL_PANE, 'copilot'), 'onboarding');
+  assert.strictEqual(paneClassifier.blockingPromptKey(CLAUDE_FULLSCREEN_UPSELL_PANE, 'copilot'), null);
+  const quoted = 'we talked about "Try the new fullscreen renderer?" earlier\n' + CLAUDE_IDLE_FOOTER_PANE;
+  assert.strictEqual(paneClassifier.classifyReadiness(quoted, 'claude'), 'ready',
+    'a transcript quoting the title is not the dialog');
+});
+
+test('#22725 waitForCLI dismisses the fullscreen upsell with 2 Enter and then reaches ready', () => {
+  let captures = 0;
+  const { relay, output } = captureStartupWithImmediateTimers({
+    backend: 'claude',
+    paneText: () => (captures++ < 4 ? CLAUDE_FULLSCREEN_UPSELL_PANE : CLAUDE_IDLE_FOOTER_PANE),
+  });
+  try {
+    const sent = sendsAfter(relay, 0);
+    assert.ok(sent.some(c => /^2 Enter$/.test(c)), `"2 Enter" was not sent: ${JSON.stringify(sent)}`);
+    assert.ok(!sent.some(c => /^1 Enter$/.test(c)), `"Yes, try it" was chosen: ${JSON.stringify(sent)}`);
+    assert.ok(/CLI ready/.test(output), `the CLI should become ready after the dismissal:\n${output}`);
+  } finally { teardown(relay); }
+});
+
+test('#22725 a dialog the classifier does not know sets cli_reason naming the attach command', () => {
+  const unknown = 'Claude Code v9\n\n  Something new is here?\n\n  ❯ 1. Show me\n    2. Later\n\n  Enter to confirm · Esc to cancel\n';
+  assert.strictEqual(paneClassifier.classifyReadiness(unknown, 'claude'), 'starting');
+  assert.strictEqual(paneClassifier.paneLooksBlockedOnHuman(unknown), true);
+  const { relay, output } = captureStartupWithImmediateTimers({ backend: 'claude', paneText: unknown }, 5);
+  try {
+    const reason = relay.getCLINotReadyReason();
+    assert.match(reason || '', /claude is showing a dialog the relay does not recognise; attach and answer it: /);
+    assert.ok(reason.endsWith(relay.ATTACH_COMMAND), reason);
+    assert.ok(output.includes(reason), `the reason must be logged:\n${output}`);
+    const sent = sendsAfter(relay, 0);
+    assert.ok(!sent.some(c => /^[12] Enter$/.test(c)), `an unknown menu must not be answered: ${JSON.stringify(sent)}`);
+  } finally { teardown(relay); }
 });

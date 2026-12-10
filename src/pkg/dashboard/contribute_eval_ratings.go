@@ -217,7 +217,7 @@ func computeEvalHeadToHead(recs []EvalRunRecord, pairs []evalPairOutcome, judgeP
 				Label:       evalConfigLabel(rec),
 			}
 			if rec.RunConfig != nil {
-				row.RunConfigID = rec.RunConfig.ID
+				row.RunConfigID = rec.RunConfig.current().ID
 			}
 			rows[key] = row
 		}

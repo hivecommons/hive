@@ -39,7 +39,14 @@ func TestCanonicalFoldsSpellings(t *testing.T) {
 		"":                              Unknown,
 		"auto":                          Unknown,
 		"-":                             Unknown,
-		"gemini-3.8-flash-low":          "gemini-3.8-flash-low",
+		"gemini-3.8-flash-low":          "gemini-3.8-flash",
+		"gemini-4-neon-medium":          "gemini-4-neon",
+		"agy/Gemini-4-Neon-XHIGH":       "gemini-4-neon",
+		"gemini-pro-high":               "gemini-pro",
+		"gpt-oss-120b-medium":           "gpt-oss-120b",
+		"mistral-medium":                "mistral-medium",
+		"qwen4-max":                     "qwen4-max",
+		"gpt-5.1-codex-max":             "gpt-5.1-codex-max",
 	}
 	for in, want := range cases {
 		if got := Canonical(in); got != want {

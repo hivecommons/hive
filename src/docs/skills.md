@@ -84,7 +84,10 @@ caller to compare by identity.
 | `tags` | no | none — free-form metadata |
 
 `version` is dotted numeric (`major.minor.patch`); **missing parts read as
-zero**, so `1.2` is `1.2.0`.
+zero**, so `1.2` is `1.2.0`. A non-empty version must match `^[0-9]+(\.[0-9]+){0,2}$`
+(one to three numeric parts). A write through Settings is refused with a 422 and
+the offending value; a hand-placed file with an invalid version is skipped and
+listed with `invalid version "1.x": expected 1, 1.2 or 1.2.3`.
 
 A file with no front matter is still a valid skill: the filename becomes the
 name and the whole file becomes the body.
@@ -97,7 +100,9 @@ load, so one bad file never fails a kick or startup.
 
 The skipped file is not silent in the dashboard: **Settings → Skills** lists
 every `*.md` and marks a skipped one with the reason (unreadable, symlink,
-malformed front matter, invalid name). A file the loader would skip is
+malformed front matter, invalid name, invalid version). The Settings control in
+the top bar also carries a warning count of skipped files, sourced from the same
+`/api/status` poll, so a bad file is visible without opening the tab. A file the loader would skip is
 deliberately not loaded with guessed defaults — a half-parsed file cannot
 honor its own metadata, and pretending it loaded made a typo look like a
 working skill that simply never injected.
