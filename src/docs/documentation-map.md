@@ -24,6 +24,8 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Kubernetes deployment](kubernetes-deployment.md) — standalone cluster installation, storage, authentication, and dashboard access. Related: [health checks](health-checks.md).
 - [Opening a hive that is down or upgrading](hosted-hive-upgrade-gate.md) - the hub's waiting page on `/open` and the nginx-ingress error fallback for hosted hives, with the cluster apply steps.
 - [Manual provisioning](manual-provisioning.md) — **Operator:** choose standalone Kubernetes, hub-reachable provisioning, or heartbeat-only provisioning.
+- [Try Hive on kind](try-hive-on-kind.md) - run a single-replica Hive on a local kind cluster with the `src/deploy/kustomize/overlays/kind/` overlay.
+- [Register a self-hosted hive on a hub](register-self-hosted-hive.md) - optionally list a hive you run yourself on a hub such as hive.hivecommons.dev; the hub keeps directory metadata only.
 
 ### Configuration and day-to-day control
 
@@ -46,6 +48,8 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Quality report and README badges](quality-report.md) — how the generated report behind the README badges is built, where each badge value comes from, how often it refreshes, and when it reads `unknown` or `stale`.
 - [v5 GA readiness bar](v5-ga.md) — measurable release-train, migration, safety, and governance criteria that must be evidenced before v5 can be promoted beyond the active-development `edge` channel.
 - [v5 GA candidate week sequencing](v5-candidate-week.md) — dependency-ordered plan for the remaining human-gated GA-bar steps: candidate-SHA designation, candidate-pinned measurements, the two bound exercises, and the v4 freeze evaluation.
+- [v6 readiness bar](v6-readiness.md) - what the `v6` line must demonstrate before any build from it reaches operators through a release channel.
+- [v6 readiness live-exercise runbook](v6-readiness-runbook.md) - **Maintainer:** the live exercises that finish the v6 readiness bar on a real hive.
 - [Stable soak and promotion policy (v5 line)](stable-soak-policy.md) — **Release maintainer:** normal promotion gates, emergency checklist, closure evidence, and per-image rollback ledger.
 - [HiveCommons migration tracker](hivecommons-migration.md) — phased org/package migration status, operator promises, and sequenced closeout checklist.
 - [v4 → v5 forward-port sync policy](v5-sync-policy.md) — proposed cadence, ownership, merge-commit top-up procedure, and the PR/review contract for keeping `v5` topped up with `v4`; protects the v5 GA bar from unbounded drift.
@@ -76,6 +80,12 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Dashboard glossary and sidebar IA](dashboard-glossary.md) — the operator-facing names used by the dashboard and the ADR-0018 sidebar information architecture.
 - [The `auto-update` Compose profile](auto-update-profile.md) — what unattended Watchtower updates cost you, what the Docker socket proxy does and does **not** fix, and why Kubernetes should not use this profile at all.
 - [Environment variable reference](env-vars.md) — centralized list of runtime, deployment, hub, backup, and contributor environment variables.
+- [Dashboard UI map](dashboard-ui-map.md) - where each dashboard section and Setting is, by the words the screen shows.
+- [Dashboard chat](dashboard-chat.md) - the browser chat panel (`POST /api/chat`) on the same chat service as Slack, Discord, Teams, Matrix and Telegram.
+- [Dashboard history reads](dashboard-history-api.md) - **Developer:** how `/api/history`, `/api/cost/history` and `/api/knowledge/fact-history` cap their arrays at 512 points by default.
+- [Activity monitor copy inventory](dashboard-copy-inventory.md) - **Developer reference:** the operator-visible activity monitor strings and their wording before and after [#15394](https://github.com/hivecommons/hive/issues/15394).
+- [Hive on your iPhone Home Screen](ios-widget.md) - a Home Screen widget for a hive, beyond the Add to Home Screen bookmark.
+- [Monitoring with Prometheus and Grafana](monitoring.md) - **Operator:** turn on `/metrics` (off by default), scrape it, chart it and alert on it.
 ### Recovery, moves, and fleet health
 
 - [Data janitor](data-janitor.md): the automatic `/data` cleanup, its size guard, the knobs, and the hub's stale-slot reset.
@@ -113,6 +123,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Fork PR automation](fork-pr-automation.md): how the merge sweep applies `ok-to-test` once per head after a soak and re-homes a fork PR whose only failing check is `native-queue-policy`'s fork-head refusal; the `auto_merge.fork_prs.*` keys, the `HIVE_FORK_PR_AUTOMATION=0` kill switch, and the skip reasons.
 - [`hive-open-issue`](hive-open-issue.md) — **Agent/developer reference:** request issue creation, comments, or claims through the App bot, with deduplication and retries.
 - [Review-bot threads on hive-mediated PRs](review-bot-threads.md) — route bot feedback back to the authoring agent while protecting human review threads.
+- [Workflow applier](workflow-applier.md) - **Operator and maintainer:** land an approved `.github/workflows/` change when the App token cannot push workflow files.
 - [Reviewer-stated rules from review feedback](review-feedback-rules.md): how the review-feedback sweep captures rules and sources of truth a person states on a hive PR into the knowledge store, gates them on reviewer trust, loads them into the matching agent's next runs, and proposes the text when its home is another project's repo.
 - [Network and port requirements](network-requirements.md) — inbound ports, proxy paths, egress, and firewall guidance.
 - [TLS, HTTPS, and certificates](tls-setup.md) — termination patterns and certificate ownership.
@@ -171,6 +182,9 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Credly badges](credly-badges.md) — planned integration design; currently a placeholder mapping only.
 - [Battle Log and Hive of the Week](hive-of-the-week.md) — the public showpiece feed for leaderboard pages: scrubbed activity feed, the featured project with embed snippets, and the Gource log.
 - [Contributor social cards](social-cards.md) — public cacheable 1200×630 SVG cards and share landing pages for players, achievements, and leaderboards.
+- [Contributor registration token expiry and rotation](contributor-token-policy.md) - the issued, expiry and last-used fields on registration tokens and how rotation works.
+- [Hub login token](hub-login-token.md) - audit of the token the hub's GitHub OAuth sign-in yields: what it is used for, how long it lives, and what the empty-scope request guarantees.
+- [Model rankings](model-rankings.md) - how Most effective models (`/contribute`) and PRs by model rank models from one shared aggregation.
 
 ## Workflows
 
@@ -218,6 +232,9 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [AGENTS.md repo instructions](agents-md.md) — add repository instructions and skills to kicks; requires a configured local checkout.
 - [Agent peer-awareness logging (pluk)](agent-logging.md) — pluk log format, `hive-panes`, availability, and retention.
 - [Experiment Lab (Nous)](experiment-lab.md) — experiment lifecycle, dashboard/API configuration, fast-fail bounds, and the gate-decision flow. No `nous:` block in `hive.yaml`.
+- [hive-status](hive-status.md) - the supported way for the supervisor agent to read agent health, instead of reading `/data/hive-state.json`.
+- [Jev smart classifier](jev-smart-classifier.md) - **Optional:** TypeSafe AI's Jev as an advisory measurement backend for lane, tier and triage decisions.
+- [Repository knowledge entries](knowledge-entries.md) - **Developer:** scoped facts about this repository under `src/docs/knowledge/`, kept out of `AGENTS.md`.
 - [Hive-self background experiments (Nous)](nous-hive-self-experiments.md) — background-only self-improvement experiment mode, outcome questions (including user satisfaction), cohorts, guardrails, and auto-revert. Hidden from spoke dashboards and Experiment Lab.
 - [GitHub write surface](github-write-surface.md) — inventory agent and system writes, their audit coverage, and opt-in per-lane restrictions.
 - [Outbound text: no em-dashes](outbound-prose.md) - the shared dash filter, every outbound path it covers (proxy agent writes, notifications, meetings, hub posts, commit messages), the `HIVE_AGENT_PROSE_FILTER` switch and the CI inventory guard.
@@ -267,6 +284,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 
 - [What Hive is](what-is-hive.md) — product fit, hosting choices, concepts, permission levels, related projects, and community entry points.
 - [Architecture](architecture.md) — process model, governor loop, guardrails, hub/spoke, and walkthrough.
+- [Integration orchestration](integration-orchestration.md) - **Developer/design:** authoring admission above coordinated preparation and GitHub's native queue; not a merge engine, and every existing guard stays authoritative.
 - [Automatic repo ACMM onboarding reconciler](design/repo-acmm-onboarding.md) — proposed design for per-repo ACMM targets, gap-to-work reconciliation, human hand-off, waivers, and anti-gaming controls (RFC #6235).
 - [Hive federation design](../../docs/federation-design.md) — the multi-hive registry: live `/api/hives` endpoints, project onboarding, contributor flow across hubs, and what remains future design work.
 - [Public roadmap](roadmap.md) — available foundations, current/future direction, release-line status, completed work, and dated decision evidence. Not a delivery promise.
