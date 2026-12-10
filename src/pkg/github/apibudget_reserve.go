@@ -115,7 +115,7 @@ func coldStartPaceUntil(ev RateLimitEntry, reserve int, now time.Time, span time
 // observeColdStartLocked applies the cold-start rule once per process, at the
 // first core reading after the floors are armed. st.mu is held.
 func (st *slowStartState) observeColdStartLocked(now time.Time, req *http.Request) {
-	if !st.coldStartPacing || st.coldStartChecked {
+	if !st.ownBucket || st.coldStartChecked {
 		return
 	}
 	reserve := int(apiBudgetFloors.reserve.Load())
