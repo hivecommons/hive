@@ -16,7 +16,8 @@ func stageTrackerHumanGateJS(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_SETTLING"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_VISIBLE"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_FOLD_QUERY"),
-		jsConstBlock(t, html, "STAGE_TRACKER_GATE_VERBS"),
+		jsConstLine(t, html, "STAGE_TRACKER_GATE_PHONE_QUERY"),
+		jsConstLine(t, html, "STAGE_TRACKER_GATE_DELEGATE_ONLY_REASONS"), jsConstBlock(t, html, "STAGE_TRACKER_GATE_VERBS"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_ORDER"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_PR_ONLY"),
 		jsConstBlock(t, html, "STAGE_TRACKER_GATE_LABELS"),
@@ -30,6 +31,7 @@ func stageTrackerHumanGateJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerHumanGateVerbState"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbHtml"),
 		jsFunc(t, html, "stageTrackerHumanGateVisible"),
+		jsFunc(t, html, "stageTrackerHumanGateSplit"),
 		jsFunc(t, html, "stageTrackerHumanGateHtml"),
 	}, "\n")
 }
@@ -294,6 +296,17 @@ assert.ok(!row.includes('data-ham-gate-more') && !row.includes('<template'), 'no
 row = stageTrackerRowHtml(four, stages, ctx);
 assert.deepStrictEqual(inlineVerbs(row), ['Approve', 'Request changes…', 'Let hive decide']);
 assert.deepStrictEqual(menuVerbs(row), ['Confirm safe']);
+
+// Phone tier (#22815): the fold query and the phone query both match, so a
+// review/decision gate leads with "Let hive decide" in one tap and the other
+// verbs fold; a sentinel gate keeps its own first verb.
+stacked = true;
+window.matchMedia = (q) => ({ matches: q === STAGE_TRACKER_GATE_FOLD_QUERY || q === STAGE_TRACKER_GATE_PHONE_QUERY, addEventListener() {} });
+row = stageTrackerRowHtml(three, stages, ctx);
+assert.deepStrictEqual(inlineVerbs(row), ['Let hive decide'], 'phone decision gate: the delegate verb is inline: ' + row);
+assert.deepStrictEqual(menuVerbs(row), ['Decide…', 'Approve as-is'], 'the phone gate folds the rest behind …');
+row = stageTrackerRowHtml(two, stages, ctx);
+assert.deepStrictEqual(inlineVerbs(row), ['Confirm safe'], 'a phone sentinel gate keeps its own first verb');
 
 // No matchMedia at all (the harness default, and any non-browser caller):
 // the strip tier count, never a throw.

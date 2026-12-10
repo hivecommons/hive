@@ -26,6 +26,14 @@
     const STAGE_TRACKER_GATE_SETTLING = 'settling…';
     const STAGE_TRACKER_GATE_VISIBLE = 3;
     const STAGE_TRACKER_GATE_FOLD_QUERY = '(max-width: 1100px)';
+    // The phone tier the owner acts from (#22815): below this width a
+    // review/decision gate leads with the delegate verb ("Let hive decide")
+    // in its one inline slot, so the owner's phone intent is one tap.
+    const STAGE_TRACKER_GATE_PHONE_QUERY = '(max-width: 640px)';
+    // The reasons whose phone gate leads with "Let hive decide" (#22815).
+    // A sentinel or hold gate keeps its own first verb inline: confirming a
+    // blocking alert or releasing a hold is not a delegation.
+    const STAGE_TRACKER_GATE_DELEGATE_ONLY_REASONS = ['review', 'decision'];
     // The phone sheet's title for the folded verbs, before the row's ref.
     const STAGE_TRACKER_GATE_SHEET_TITLE = 'More ways to settle';
     // Reason → verbs, in the order they stand on the pill. The same reason
@@ -175,6 +183,21 @@
       if (more) return `<button type="button" role="menuitem" class="ham-menu-item ham-lead-act ham-gate-act" ${attrs} tabindex="-1">${esc(v.label)}</button>`;
       return `<button type="button" class="ham-lead-act ham-gate-act" ${attrs}>${esc(v.label)}</button>`;
     }
+    // Pure: which verbs ride inline and which fold behind the …. Above the
+    // fold tier the first `visibleCount` stay in order. On the phone tier
+    // for a review or decision gate, delegateOnly keeps just
+    // decide:delegate inline: the owner's phone intent is to let the hive
+    // decide on PRs in one tap, and the status segment already opens the
+    // question popover, so the other verbs (Decide…, Approve, Request
+    // changes…) fold behind the … instead of the delegate verb (#22815).
+    // One segment keeps the gate on one line at 320-414px.
+    function stageTrackerHumanGateSplit(offered, visibleCount, delegateOnly) {
+      const list = Array.isArray(offered) ? offered : [];
+      if (visibleCount > 1) return { shown: list.slice(0, visibleCount), more: list.slice(visibleCount) };
+      const delegate = list.find(v => v && v.id === 'decide:delegate');
+      if (delegateOnly && delegate) return { shown: [delegate], more: list.filter(v => v !== delegate) };
+      return { shown: list.slice(0, 1), more: list.slice(1) };
+    }
     // How many verbs ride inline: three on the strip tier; one on the
     // stacked head (≤ 1100px, which includes the phone card) so the pill
     // stays one line and leaves the title its room — the rest fold behind
@@ -230,8 +253,15 @@
         ? stageTrackerDecisionTriggerHtml(decision, inner, tip, 'ham-gate-status ham-mod-ask')
         : `<span class="ham-gate-status ham-mod-ask" title="${esc(tip)}" aria-label="${esc(text + ' — ' + tip)}">${inner}</span>`;
       const visibleCount = stageTrackerHumanGateVisible();
-      const shownVerbs = offered.slice(0, visibleCount);
-      const moreVerbs = offered.slice(visibleCount);
+      const delegateVerb = offered.find(v => v && v.id === 'decide:delegate');
+      // A mid-flight gate disables the delegate verb and shows a "waiting on
+      // CI" segment instead; leading with a disabled delegate would put the
+      // dead action in the one inline slot and crowd the wait text.
+      const delegateReady = !!delegateVerb && stageTrackerHumanGateVerbState('decide:delegate', shown, ctx, leads).enabled;
+      const delegateOnly = delegateReady && typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(STAGE_TRACKER_GATE_PHONE_QUERY).matches && reasons.some(r => STAGE_TRACKER_GATE_DELEGATE_ONLY_REASONS.indexOf(r.key) >= 0);
+      const split = stageTrackerHumanGateSplit(offered, visibleCount, delegateOnly);
+      const shownVerbs = split.shown;
+      const moreVerbs = split.more;
       const acts = shownVerbs.map(v => stageTrackerHumanGateVerbHtml(item, v, stageTrackerHumanGateVerbState(v.id, shown, ctx, leads), false)).join('');
       // The menu's items wait in a <template> (no hidden buttons in the row;
       // the header-geometry harness hit-tests every button it finds) and are

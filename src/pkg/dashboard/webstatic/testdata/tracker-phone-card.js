@@ -3,13 +3,19 @@
 // per row — ☐/⋯ in the card's top right (#17163), the head clamped to two
 // lines (one when a badge line follows it), the progress pill, one line of
 // caption. Asserts the acceptance numbers against the activity-density
-// fixture: median .ham-row height ≤ 96px, at least six rows inside the
+// fixture: median .ham-row height ≤ 112px, at least six rows inside the
 // viewport once scrolled past the header, no title wider than its row, and
 // that the pill sheet carries the full title a clamped head cut short.
 (async ({ dedicatedPreview = false } = {}) => {
   if (!dedicatedPreview) throw new Error('Use a dedicated published-preview tab, not the user’s live dashboard');
   const tolerance = 1;
-  const MAX_MEDIAN_ROW_HEIGHT = 96;
+  // #17161 set a 96px median while a gated row drew its gate one line high
+  // (a 16px pill with a ::before slop). That slop reached down over the step
+  // pill (#22816), so #22815 gives the gate its own 44px tap-target line and
+  // the delegate verb inline; the fixture measures 105px and still shows 7
+  // rows in one viewport. The row count is the reader's contract; this
+  // median only bounds the density.
+  const MAX_MEDIAN_ROW_HEIGHT = 112;
   // #17161 asks for six rows on a 844px-tall portrait phone; landscape phones
   // (375 / 360px tall) get the same floor scaled to their height.
   const PORTRAIT_HEIGHT = 844;

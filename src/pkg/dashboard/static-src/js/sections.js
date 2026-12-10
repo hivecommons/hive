@@ -91,9 +91,21 @@
     // Pop out / full screen / return (hivecommons/hive#15829), rendered next to
     // the activity monitor's gear; handlers live in js/tracker-popout.js and
     // css/popout.css decides which of the three show in which mode.
-    const STAGE_TRACKER_HEADER_TOOLS_HTML = '<button type="button" class="config-info section-settings-gear ham-header-tool ham-popout-btn" id="activity-monitor-popout" data-action="openStageTrackerPopout" data-stop="1" title="Pop out — open the activity monitor in its own window, for another monitor" aria-label="Pop out the Hive activity monitor into its own window">⧉</button>'
-      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-fullscreen-btn" id="activity-monitor-fullscreen" data-action="toggleStageTrackerFullscreen" data-stop="1" aria-pressed="false" title="Full screen — fill the screen with the activity monitor (f, Esc exits)" aria-label="Full screen — fill the screen with the activity monitor (f, Esc exits)">⛶</button>'
-      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-display-btn" id="activity-monitor-display" data-action="toggleStageTrackerDisplay" data-stop="1" aria-pressed="false" title="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)" aria-label="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)">📺</button>'
+    //
+    // On a phone (#22815) the three buttons fold into one "... more tools"
+    // disclosure so the title keeps its room and no control sits off screen
+    // or under the usage gauges. The wrapper is display:contents above the
+    // phone tier, so the buttons stay direct flex items of the card title and
+    // the desktop header is unchanged. Each button carries a visible label
+    // for the phone menu; it is display:none everywhere else.
+    const STAGE_TRACKER_HEADER_TOOLS_HTML = '<span class="ham-header-tools" data-ham-tools-open="false">'
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-tools-toggle" id="activity-monitor-tools" data-action="toggleStageTrackerTools" data-stop="1" aria-expanded="false" aria-controls="activity-monitor-tools-menu" title="More tools: pop out, full screen, display" aria-label="More activity monitor tools">⋯</button>'
+      + '<span class="ham-tools-menu" id="activity-monitor-tools-menu" role="group" aria-label="Activity monitor tools">'
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-popout-btn" id="activity-monitor-popout" data-action="openStageTrackerPopout" data-stop="1" title="Pop out — open the activity monitor in its own window, for another monitor" aria-label="Pop out the Hive activity monitor into its own window"><span class="ham-tool-glyph">⧉</span><span class="ham-tool-label">Pop out</span></button>'
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-fullscreen-btn" id="activity-monitor-fullscreen" data-action="toggleStageTrackerFullscreen" data-stop="1" aria-pressed="false" title="Full screen — fill the screen with the activity monitor (f, Esc exits)" aria-label="Full screen — fill the screen with the activity monitor (f, Esc exits)"><span class="ham-tool-glyph">⛶</span><span class="ham-tool-label">Full screen</span></button>'
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-display-btn" id="activity-monitor-display" data-action="toggleStageTrackerDisplay" data-stop="1" aria-pressed="false" title="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)" aria-label="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)"><span class="ham-tool-glyph">📺</span><span class="ham-tool-label">Display</span></button>'
+      + '</span>'
+      + '</span>'
       + '<button type="button" class="ham-popout-return" id="activity-monitor-return" data-action="stageTrackerReturnToDashboard" data-stop="1" title="Focus the main dashboard window and close this pop-out">⤶ Return to dashboard</button>';
     // The monitor's own item count (hivecommons/hive#16243): the sidebar
     // badge's twin, written by the same navCountBind call in
@@ -162,7 +174,7 @@
       'logs-section': { title: '📋 Agent Logs', summary: 'logs' },
       'agents-section': { title: '🎛 Control panel', summary: '0 running / 0 total' },
       'agent-activity-section': { title: '📡 Activity', summary: '0 working / 0 total' },
-      'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML },
+      'activity-monitor-section': { title: '📍 Hive activity monitor', titleHtml: '<span class="dash-card-title-label">📍 Hive activity monitor</span>', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML },
       'faq-section': { title: '❓ FAQ', summary: 'questions' },
     });
     // Section help marks (#10915). Each entry's help sentence is word for word
@@ -322,7 +334,7 @@
       if (!body) return;
       const bodyId = sectionId + '-body';
       const template = document.createElement('template');
-      template.innerHTML = sectionCardShell({ id: sectionId, title: cfg.title, summaryHtml: cfg.summary, bodyId: bodyId, badgeHtml: cfg.badgeHtml, subtitleHtml: cfg.subtitleHtml, settingsHtml: cfg.settingsHtml, countHtml: cfg.countHtml }, '');
+      template.innerHTML = sectionCardShell({ id: sectionId, title: cfg.title, titleHtml: cfg.titleHtml, summaryHtml: cfg.summary, bodyId: bodyId, badgeHtml: cfg.badgeHtml, subtitleHtml: cfg.subtitleHtml, settingsHtml: cfg.settingsHtml, countHtml: cfg.countHtml }, '');
       const card = template.content.firstElementChild;
       const newHeader = card.querySelector('.dash-card-header');
       const badges = newHeader.querySelector('.dash-card-badges');

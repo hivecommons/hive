@@ -57,10 +57,11 @@
     @media (max-width: 600px) {
       .usage-mini { right: calc(var(--sp-4) + env(safe-area-inset-right, 0px)); }
     }
-    /* On a phone the corner block sat over the page's own header controls
-       (the activity monitor's ⚙ ⧉ ⛶ 📺, hivecommons/hive#22815): it is
-       position: fixed and takes taps. The same readings stay on the Overview
-       "Usage left" dials, so below 480px the mini block is not shown. */
+    /* A phone (#22815): the gauges are fixed chrome over the card header.
+       At 390px they cover the pop out / full screen / display tools and the
+       settings gear, and the header scrolls under them. Hide them below
+       480px instead of letting them eat taps; the same readings stay on the
+       Overview "Usage left" dials and the top bar's plan-usage chip. */
     @media (max-width: 480px) {
       .usage-mini { display: none; }
     }

@@ -287,7 +287,11 @@ async function main() {
   const PHONE_MEDIA = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px))';
   const STRIP_PROBES = new Set(['tracker-decision-interaction']);
   const PILL_REQUIRED_VIEWPORT = '390x844@3';
-  const CARD_MAX_MEDIAN_ROW_PX = 96;
+  // #17161 asked for a 96px median while the gate was a one-line pill with a
+  // ::before slop that reached over the step pill (#22816). #22815 gives the
+  // gate its own 44px tap-target line; the fixture measures 105px and still
+  // shows 7 rows, so the reader's floor (CARD_MIN_ROWS_IN_VIEW) is unchanged.
+  const CARD_MAX_MEDIAN_ROW_PX = 112;
   const CARD_MIN_ROWS_IN_VIEW = 6;
   const event = process.env.GITHUB_EVENT_PATH ? JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')) : {};
   const provenance = { head: event.pull_request?.head?.sha || process.env.GITHUB_SHA || 'unpublished-local',

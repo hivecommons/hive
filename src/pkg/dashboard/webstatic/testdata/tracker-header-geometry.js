@@ -100,6 +100,48 @@
     assert(pills > 0, 'phone: preview must render progress pills');
     assert(fills.human.size > 0, 'phone: preview must include a needs-human pill');
     for (const fill of fills.human) assert(!fills.other.has(fill), 'phone: needs-human pills are visually distinct from the other pills: ' + fill);
+    // #22816: the Decide hit area used to reach down over the pill. Assert the
+    // real geometry: the center of every visible pill resolves to that pill,
+    // never to a gate action.
+    const savedScroll = { x: scrollX, y: scrollY };
+    try {
+      for (const pill of document.querySelectorAll('#activity-monitor-section .ham-strip-row > .ham-pill')) {
+        if (!visible(pill)) continue;
+        pill.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        await new Promise(requestAnimationFrame);
+        const box = rect(pill);
+        const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+        assert(hit === pill || pill.contains(hit), 'phone: step pill center hits the pill, not a gate action: ' + JSON.stringify({ pill: box.toJSON(), hit: hit?.className || hit?.tagName || null }));
+      }
+    } finally {
+      scrollTo({ left: savedScroll.x, top: savedScroll.y, behavior: 'instant' });
+      await new Promise(requestAnimationFrame);
+    }
+    // #22815: every header control fits the viewport and its center hits the
+    // control, not the fixed usage gauges or another overlay.
+    const sectionHeader = document.querySelector('#activity-monitor-section .dash-card-header');
+    assert(visible(sectionHeader), 'phone: the activity monitor card header is visible');
+    if (visible(sectionHeader)) {
+      try {
+        sectionHeader.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        await new Promise(requestAnimationFrame);
+        const headerBox = rect(sectionHeader);
+        assert(headerBox.left >= -tolerance && headerBox.right <= innerWidth + tolerance, 'phone: the card header fits the viewport: ' + JSON.stringify({ header: headerBox.toJSON(), viewport: innerWidth }));
+        for (const item of sectionHeader.querySelectorAll('button, a[href]')) {
+          // The disclosure menu's own buttons are display:none while closed;
+          // only the controls the header actually paints are hit-tested.
+          const shown = item.getClientRects().length && getComputedStyle(item).display !== 'none';
+          if (!shown) continue;
+          const box = rect(item);
+          assert(box.left >= -tolerance && box.right <= innerWidth + tolerance, 'phone: header control stays inside the viewport: ' + (item.id || item.className));
+          const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+          assert(hit === item || item.contains(hit), 'phone: header control center hits the control: ' + JSON.stringify({ control: item.id || item.className, hit: hit?.className || hit?.tagName || null }));
+        }
+      } finally {
+        scrollTo({ left: savedScroll.x, top: savedScroll.y, behavior: 'instant' });
+        await new Promise(requestAnimationFrame);
+      }
+    }
     if (failures.length) throw new Error(JSON.stringify({ viewport: innerWidth, phone: true, pills, failures }));
     return { viewport: innerWidth, phone: true, pills, failures };
   }

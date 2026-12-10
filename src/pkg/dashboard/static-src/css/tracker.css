@@ -1331,26 +1331,25 @@
          one-line box so a card row stays under the #17161 height budget; the
          hit area is padded out to the tap target like .ham-pill (#17453). */
       #activity-monitor-section .ham-badge-mod.ham-decision-trigger { position: relative; }
-      /* Gate segments keep the one-line pill (the #17161 card budget) and
-         pad their hit area out to the tap target with a ::before. The pill
-         used to clip that slop with overflow: hidden (it rounds the segment
-         fills), so the … took taps on its 16px painted line only. The pill
-         no longer clips; its end segments carry the pill radius instead. The
-         slop reaches --sp-1 above the pill and the rest of the tap target
-         below it, into the strip line beside the step pill, so it never
-         covers the title link above; z-index lifts it over the strip line,
-         which paints later. The step pill itself is lifted one layer higher
-         (hivecommons/hive#22816): the slop reaches ~28px down and used to
-         cover the pill below a Decide row, so a tap on the visible pill
-         started a decision. The strip row clips the pill and its own hit
-         pad, so lifting it claims only the strip row's box: the gap between
-         the gate and the strip row stays the gate's. The … sits --sp-4
-         (8px) clear of the verb before it, so a near miss on … never lands
-         on Approve. */
+      /* Gate segments are a full tap target tall, so the control itself is
+         the hit area and its ::before no longer reaches down into the strip
+         line where the step pill sits (#22816). The pill used to keep the
+         segments one line high and grow their slop downward by
+         100% + --sp-1 - --tap-target, which put the Decide hit box over the
+         top half of "Step N/M": tapping the pill opened the decision flow.
+         The slop now reaches --sp-1 above the segment only. The phone gate
+         keeps one line (the delegate verb replaces the folded verbs inline,
+         see StageTrackerHumanGateSplit), so it fits 320-414px without
+         wrapping the amber pill. The … sits --sp-4 (8px) clear of the verb
+         before it, so a near miss on … never lands on the verb. */
+      /* The strip row's own pill paints above the line it sits in. */
       #activity-monitor-section .ham-row > .ham-strip-row > .ham-pill, #activity-monitor-section .ham-sub > .ham-strip-row > .ham-pill { z-index: 2; }
-      #activity-monitor-section .ham-human-gate { display: inline-flex; overflow: visible; line-height: inherit; vertical-align: baseline; }
-      #activity-monitor-section .ham-human-gate > .ham-gate-act, #activity-monitor-section .ham-human-gate .ham-gate-more, #activity-monitor-section .ham-human-gate > button.ham-gate-status { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap-target); min-height: 0; height: auto; padding-block: 0; line-height: inherit; }
-      #activity-monitor-section .ham-human-gate > .ham-gate-act::before, #activity-monitor-section .ham-human-gate .ham-gate-more::before, #activity-monitor-section .ham-human-gate > button.ham-gate-status::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--sp-1)); bottom: calc(100% + var(--sp-1) - var(--tap-target)); }
+      #activity-monitor-section .ham-human-gate { display: inline-flex; align-items: stretch; overflow: visible; line-height: inherit; vertical-align: baseline; }
+      /* The mid-flight "waiting on CI …" segment gives way to the verbs: it
+         ellipsizes instead of drawing under a semi-transparent segment. */
+      #activity-monitor-section .ham-human-gate > .ham-gate-wait { flex: 1 1 0; min-width: 0; }
+      #activity-monitor-section .ham-human-gate > .ham-gate-act, #activity-monitor-section .ham-human-gate .ham-gate-more, #activity-monitor-section .ham-human-gate > button.ham-gate-status { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap-target); min-height: var(--tap-target); height: auto; padding-block: 0; line-height: inherit; }
+      #activity-monitor-section .ham-human-gate > .ham-gate-act::before, #activity-monitor-section .ham-human-gate .ham-gate-more::before, #activity-monitor-section .ham-human-gate > button.ham-gate-status::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--sp-1)); bottom: 0; }
       #activity-monitor-section .ham-human-gate > :first-child { border-radius: var(--r-pill) 0 0 var(--r-pill); }
       #activity-monitor-section .ham-human-gate > .ham-gate-act:last-child, #activity-monitor-section .ham-human-gate .ham-gate-more { --ham-gate-seg-radius: 0 var(--r-pill) var(--r-pill) 0; }
       #activity-monitor-section .ham-human-gate .ham-gate-more-wrap { display: inline-flex; align-items: stretch; margin-left: var(--sp-4); }
@@ -1365,6 +1364,16 @@
       #activity-monitor-section .ham-select, #activity-monitor-section .ham-input { height: var(--tap-target); padding-top: 0; padding-bottom: 0; }
       #activity-monitor-section .ham-repo-filter { min-height: var(--tap-target); align-items: center; }
       #activity-monitor-section .ham-header-tool { width: var(--tap-target); min-width: var(--tap-target); height: var(--tap-target); min-height: var(--tap-target); padding: 0; font-size: var(--tap-glyph); }
+      /* #22815: the card title gives way instead of pushing the header tools
+         off screen. The label ellipsizes; the count pill keeps its box. */
+      #activity-monitor-section .dash-card-title { flex: 0 1 auto; min-width: 0; }
+      #activity-monitor-section .dash-card-title-text { display: inline-flex; align-items: center; gap: var(--sp-2); flex: 0 1 auto; min-width: 0; overflow: hidden; }
+      #activity-monitor-section .dash-card-title-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #activity-monitor-section .dash-card-title .ham-header-count { flex: 0 0 auto; }
+      /* The gate's status segment already says a person is owed the row, so
+         the separate "needs a person" chip repeats it and costs a line. Drop
+         it beside a gate so the taller gate keeps the #17161 row budget. */
+      #activity-monitor-section .ham-badges:has(.ham-human-gate) .ham-finisher-person { display: none; }
       #activity-monitor-panel { padding-left: 0; }
       #activity-monitor-section .ham-row > .ham-row-tools, #activity-monitor-section .ham-sub > .ham-row-tools { left: auto; right: 0; top: 0; width: auto; flex-direction: row; align-items: flex-start; gap: var(--sp-4); z-index: 1; }
       #activity-monitor-section .ham-row > .ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head { padding-right: calc(2 * var(--tap-target) + var(--sp-4) + var(--sp-4)); min-height: var(--tap-target); }
@@ -1380,17 +1389,47 @@
       .ham-menu-sheet .ham-menu-sep { margin: var(--sp-2) 0; }
       .ham-sheet .ham-sheet-body { padding-bottom: var(--safe-area-bottom); }
     }
-    /* Phone header (hivecommons/hive#22815): at 390px the title row held
-       the title, ?, gear and the ⧉ ⛶ 📺 tools (all --tap-target squares) in
-       one nowrap line 452px wide inside a 340px header, so ⛶ and 📺 sat off
-       screen behind the body's overflow clip. Below 480px the title text takes
-       its own line (ellipsized if it is still too long) and the controls wrap
-       onto the line under it at their full tap size, so every one of them
-       stays inside the card; the empty badge / action spans drop out so their
-       flex gaps do not push 📺 to a third line at 360px. The floating usage gauges hide at the same width
-       (usage-mini.css), so they no longer paint over the controls. */
+
+    /* Header tools on a narrow phone (#22815). Below 480px the pop out, full
+       screen and display buttons fold into one "…" disclosure so the whole
+       header fits the viewport at 320-414px and nothing sits under the
+       top-right usage gauges (which are hidden at this width, css/usage-mini.css).
+       The wrapper and menu are display:contents above this width (css/popout.css),
+       so the desktop header keeps its three glyph buttons inline. */
     @media (max-width: 480px) {
-      #activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: wrap; row-gap: var(--sp-1); }
+      /* The empty badge / action spans would otherwise add flex gaps that
+         push the controls past the card at 360px. */
       #activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }
-      #activity-monitor-section .dash-card-title-text { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--lh-control); }
+      #activity-monitor-section .ham-header-tools { display: inline-flex; align-items: center; position: relative; }
+      #activity-monitor-section .ham-tools-toggle { display: inline-flex; }
+      /* The menu is moved to the body while open (js/tracker-popout.js): the
+         card header sits in a paint context the sticky filter bar (z-index
+         calc(--z-sticky + 1)) wins against, so a fixed menu inside the header
+         still painted under the bar. On the body it is in the root context,
+         above the bar, with a fixed anchor under the toggle. The selectors
+         are class-only for that reason. */
+      body .ham-tools-menu {
+        display: none; flex-direction: column; gap: var(--sp-1);
+        position: fixed; z-index: calc(var(--z-sticky) + 30);
+        min-width: 12rem; max-width: calc(100vw - var(--sp-7)); padding: var(--sp-2);
+        border: var(--line-width) solid var(--border); border-radius: var(--r-lg);
+        background: var(--surface-2); box-shadow: var(--shadow-raised);
+      }
+      body .ham-tools-menu[data-ham-tools-open="true"] { display: flex; }
+      .ham-tools-menu .ham-header-tool {
+        display: inline-flex; align-items: center; justify-content: flex-start;
+        gap: var(--sp-3); width: 100%; min-width: 0; padding: 0 var(--sp-3);
+        font-size: var(--fs-sm); white-space: nowrap;
+      }
+      .ham-tools-menu .ham-tool-glyph { display: none; }
+      .ham-tools-menu .ham-tool-label { display: inline; }
+      /* Reclaim the odometer's word on a narrow phone (#22817, folded into
+         #22814) so the filter chips keep usable width; the bee and the digits
+         still read, and the chip's title names the number. */
+      #activity-monitor-section .ham-merged-count .ham-merged-word { display: none; }
+      /* And make it obvious the chip strip continues: fade its right edge. */
+      #activity-monitor-section .ham-compact-scroll {
+        -webkit-mask-image: linear-gradient(to right, currentColor 0, currentColor calc(100% - var(--sp-6)), transparent 100%);
+        mask-image: linear-gradient(to right, currentColor 0, currentColor calc(100% - var(--sp-6)), transparent 100%);
+      }
     }

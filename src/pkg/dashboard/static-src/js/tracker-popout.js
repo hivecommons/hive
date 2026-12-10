@@ -81,6 +81,99 @@
       }
     }
 
+    // Phone header tools (#22815): below 480px the pop out, full screen and
+    // display buttons fold into one "…" disclosure so the card title can
+    // shrink and every tool stays inside the viewport. Above the breakpoint
+    // the wrapper is display:contents and the toggle is display:none, so the
+    // desktop header is unchanged. The open state lives on the wrapper for
+    // the toggle and on the menu itself for the portal CSS.
+    const STAGE_TRACKER_TOOLS_MENU_QUERY = '(max-width: 480px)';
+    // The gap between the toggle and its menu, matching --sp-1 (css tokens).
+    const STAGE_TRACKER_TOOLS_MENU_GAP_PX = 4;
+    function stageTrackerToolsHost() {
+      const btn = document.getElementById('activity-monitor-tools');
+      return btn && btn.closest ? btn.closest('.ham-header-tools') : null;
+    }
+    function stageTrackerToolsMenu() {
+      return document.getElementById('activity-monitor-tools-menu');
+    }
+    function stageTrackerToolsOpen() {
+      const host = stageTrackerToolsHost();
+      return !!host && host.getAttribute('data-ham-tools-open') === 'true';
+    }
+    // Place the fixed menu under the toggle.
+    function stageTrackerToolsPlace() {
+      const btn = document.getElementById('activity-monitor-tools');
+      const menu = stageTrackerToolsMenu();
+      if (!btn || !menu || !menu.style) return;
+      const r = btn.getBoundingClientRect();
+      menu.style.top = Math.round(r.bottom + STAGE_TRACKER_TOOLS_MENU_GAP_PX) + 'px';
+      menu.style.right = Math.max(0, Math.round(window.innerWidth - r.right)) + 'px';
+    }
+    // The menu moves to the body while open. The card header sits in a paint
+    // context the sticky filter bar (z-index 2) wins against: a fixed menu
+    // still inside that subtree painted under the bar, whatever its own
+    // z-index. On the body it is in the root context, above the bar.
+    var _stageTrackerToolsHome = null;
+    function stageTrackerToolsSet(open) {
+      const host = stageTrackerToolsHost();
+      if (!host) return;
+      const menu = stageTrackerToolsMenu();
+      if (open) {
+        if (menu && menu.parentNode && menu.parentNode !== document.body) {
+          _stageTrackerToolsHome = menu.parentNode;
+          document.body.appendChild(menu);
+        }
+        if (menu) menu.setAttribute('data-ham-tools-open', 'true');
+        stageTrackerToolsPlace();
+      } else if (menu) {
+        menu.removeAttribute('data-ham-tools-open');
+        menu.style.top = '';
+        menu.style.right = '';
+        const home = _stageTrackerToolsHome;
+        _stageTrackerToolsHome = null;
+        if (home && home.isConnected) {
+          const toggle = host.querySelector ? host.querySelector('.ham-tools-toggle') : null;
+          if (toggle && toggle.nextSibling) home.insertBefore(menu, toggle.nextSibling); else home.appendChild(menu);
+        } else if (menu.parentNode === document.body) menu.remove();
+      }
+      host.setAttribute('data-ham-tools-open', open ? 'true' : 'false');
+      const btn = host.querySelector ? host.querySelector('.ham-tools-toggle') : null;
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    function toggleStageTrackerTools() {
+      stageTrackerToolsSet(!stageTrackerToolsOpen());
+    }
+    function stageTrackerToolsClose() {
+      stageTrackerToolsSet(false);
+    }
+    document.addEventListener('click', function(e) {
+      if (!stageTrackerToolsOpen()) return;
+      const host = stageTrackerToolsHost();
+      const t = e.target;
+      // A tool ran: close behind it, after the action dispatcher sees the click.
+      if (t && t.closest && t.closest('.ham-tools-menu .ham-header-tool')) { setTimeout(stageTrackerToolsClose, 0); return; }
+      const menu = stageTrackerToolsMenu();
+      if (menu && menu.contains && menu.contains(t)) return;
+      if (host && t && host.contains && host.contains(t)) return;
+      stageTrackerToolsClose();
+    });
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && stageTrackerToolsOpen()) { e.stopPropagation(); stageTrackerToolsClose(); }
+    });
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia(STAGE_TRACKER_TOOLS_MENU_QUERY);
+      if (mq && typeof mq.addEventListener === 'function') mq.addEventListener('change', stageTrackerToolsClose);
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', stageTrackerToolsClose);
+      // A fixed menu detaches from its toggle when the page moves under it.
+      // Close on the owner's own scrolling gestures only: focus or sticky
+      // settling fires scroll events too, and those must not close the menu
+      // the tap just opened.
+      window.addEventListener('wheel', stageTrackerToolsClose, { passive: true });
+      window.addEventListener('touchmove', stageTrackerToolsClose, { passive: true });
+    }
     // The whole document goes full screen (not the section) so the
     // body-level toasts — waiting on you, merge celebrations — stay
     // visible; body.ham-fullscreen then applies the pop-out layout.
@@ -105,6 +198,18 @@
     function stageTrackerFullscreenLabel(isFull) {
       return isFull ? STAGE_TRACKER_FULLSCREEN_LABELS.exit : STAGE_TRACKER_FULLSCREEN_LABELS.enter;
     }
+    // Write a header tool's current words without dropping its children: the
+    // phone tool menu shows the .ham-tool-label words (#22815), the desktop
+    // button shows the .ham-tool-glyph text. Falls back to textContent for a
+    // bare button.
+    function stageTrackerSetToolText(btn, glyphText, labelText) {
+      if (!btn) return;
+      const glyph = btn.querySelector ? btn.querySelector('.ham-tool-glyph') : null;
+      const label = btn.querySelector ? btn.querySelector('.ham-tool-label') : null;
+      if (!glyph && !label) { btn.textContent = glyphText; return; }
+      if (glyph) glyph.textContent = glyphText;
+      if (label && labelText) label.textContent = labelText;
+    }
     function stageTrackerRenderFullscreenButton() {
       // Esc (or the browser) leaving full screen must drop the layout too.
       if (!document.fullscreenElement) stageTrackerSetFullscreenLayout(false);
@@ -112,7 +217,7 @@
       const btn = stageTrackerFullscreenButton();
       if (!btn) return;
       const label = stageTrackerFullscreenLabel(full);
-      btn.textContent = label.text;
+      stageTrackerSetToolText(btn, label.text, full ? 'Exit full screen' : 'Full screen');
       btn.title = label.title;
       btn.setAttribute('aria-label', label.title);
       btn.setAttribute('aria-pressed', full ? 'true' : 'false');
@@ -231,7 +336,7 @@
       if (!btn) return;
       const on = stageTrackerDisplayMode();
       const label = on ? STAGE_TRACKER_DISPLAY_LABELS.exit : STAGE_TRACKER_DISPLAY_LABELS.enter;
-      btn.textContent = label.text;
+      stageTrackerSetToolText(btn, label.text, on ? 'Exit display' : 'Display');
       btn.title = label.title;
       btn.setAttribute('aria-label', label.title);
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');

@@ -2916,26 +2916,25 @@
          one-line box so a card row stays under the #17161 height budget; the
          hit area is padded out to the tap target like .ham-pill (#17453). */
       #activity-monitor-section .ham-badge-mod.ham-decision-trigger { position: relative; }
-      /* Gate segments keep the one-line pill (the #17161 card budget) and
-         pad their hit area out to the tap target with a ::before. The pill
-         used to clip that slop with overflow: hidden (it rounds the segment
-         fills), so the … took taps on its 16px painted line only. The pill
-         no longer clips; its end segments carry the pill radius instead. The
-         slop reaches --sp-1 above the pill and the rest of the tap target
-         below it, into the strip line beside the step pill, so it never
-         covers the title link above; z-index lifts it over the strip line,
-         which paints later. The step pill itself is lifted one layer higher
-         (hivecommons/hive#22816): the slop reaches ~28px down and used to
-         cover the pill below a Decide row, so a tap on the visible pill
-         started a decision. The strip row clips the pill and its own hit
-         pad, so lifting it claims only the strip row's box: the gap between
-         the gate and the strip row stays the gate's. The … sits --sp-4
-         (8px) clear of the verb before it, so a near miss on … never lands
-         on Approve. */
+      /* Gate segments are a full tap target tall, so the control itself is
+         the hit area and its ::before no longer reaches down into the strip
+         line where the step pill sits (#22816). The pill used to keep the
+         segments one line high and grow their slop downward by
+         100% + --sp-1 - --tap-target, which put the Decide hit box over the
+         top half of "Step N/M": tapping the pill opened the decision flow.
+         The slop now reaches --sp-1 above the segment only. The phone gate
+         keeps one line (the delegate verb replaces the folded verbs inline,
+         see StageTrackerHumanGateSplit), so it fits 320-414px without
+         wrapping the amber pill. The … sits --sp-4 (8px) clear of the verb
+         before it, so a near miss on … never lands on the verb. */
+      /* The strip row's own pill paints above the line it sits in. */
       #activity-monitor-section .ham-row > .ham-strip-row > .ham-pill, #activity-monitor-section .ham-sub > .ham-strip-row > .ham-pill { z-index: 2; }
-      #activity-monitor-section .ham-human-gate { display: inline-flex; overflow: visible; line-height: inherit; vertical-align: baseline; }
-      #activity-monitor-section .ham-human-gate > .ham-gate-act, #activity-monitor-section .ham-human-gate .ham-gate-more, #activity-monitor-section .ham-human-gate > button.ham-gate-status { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap-target); min-height: 0; height: auto; padding-block: 0; line-height: inherit; }
-      #activity-monitor-section .ham-human-gate > .ham-gate-act::before, #activity-monitor-section .ham-human-gate .ham-gate-more::before, #activity-monitor-section .ham-human-gate > button.ham-gate-status::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--sp-1)); bottom: calc(100% + var(--sp-1) - var(--tap-target)); }
+      #activity-monitor-section .ham-human-gate { display: inline-flex; align-items: stretch; overflow: visible; line-height: inherit; vertical-align: baseline; }
+      /* The mid-flight "waiting on CI …" segment gives way to the verbs: it
+         ellipsizes instead of drawing under a semi-transparent segment. */
+      #activity-monitor-section .ham-human-gate > .ham-gate-wait { flex: 1 1 0; min-width: 0; }
+      #activity-monitor-section .ham-human-gate > .ham-gate-act, #activity-monitor-section .ham-human-gate .ham-gate-more, #activity-monitor-section .ham-human-gate > button.ham-gate-status { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap-target); min-height: var(--tap-target); height: auto; padding-block: 0; line-height: inherit; }
+      #activity-monitor-section .ham-human-gate > .ham-gate-act::before, #activity-monitor-section .ham-human-gate .ham-gate-more::before, #activity-monitor-section .ham-human-gate > button.ham-gate-status::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--sp-1)); bottom: 0; }
       #activity-monitor-section .ham-human-gate > :first-child { border-radius: var(--r-pill) 0 0 var(--r-pill); }
       #activity-monitor-section .ham-human-gate > .ham-gate-act:last-child, #activity-monitor-section .ham-human-gate .ham-gate-more { --ham-gate-seg-radius: 0 var(--r-pill) var(--r-pill) 0; }
       #activity-monitor-section .ham-human-gate .ham-gate-more-wrap { display: inline-flex; align-items: stretch; margin-left: var(--sp-4); }
@@ -2950,6 +2949,16 @@
       #activity-monitor-section .ham-select, #activity-monitor-section .ham-input { height: var(--tap-target); padding-top: 0; padding-bottom: 0; }
       #activity-monitor-section .ham-repo-filter { min-height: var(--tap-target); align-items: center; }
       #activity-monitor-section .ham-header-tool { width: var(--tap-target); min-width: var(--tap-target); height: var(--tap-target); min-height: var(--tap-target); padding: 0; font-size: var(--tap-glyph); }
+      /* #22815: the card title gives way instead of pushing the header tools
+         off screen. The label ellipsizes; the count pill keeps its box. */
+      #activity-monitor-section .dash-card-title { flex: 0 1 auto; min-width: 0; }
+      #activity-monitor-section .dash-card-title-text { display: inline-flex; align-items: center; gap: var(--sp-2); flex: 0 1 auto; min-width: 0; overflow: hidden; }
+      #activity-monitor-section .dash-card-title-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #activity-monitor-section .dash-card-title .ham-header-count { flex: 0 0 auto; }
+      /* The gate's status segment already says a person is owed the row, so
+         the separate "needs a person" chip repeats it and costs a line. Drop
+         it beside a gate so the taller gate keeps the #17161 row budget. */
+      #activity-monitor-section .ham-badges:has(.ham-human-gate) .ham-finisher-person { display: none; }
       #activity-monitor-panel { padding-left: 0; }
       #activity-monitor-section .ham-row > .ham-row-tools, #activity-monitor-section .ham-sub > .ham-row-tools { left: auto; right: 0; top: 0; width: auto; flex-direction: row; align-items: flex-start; gap: var(--sp-4); z-index: 1; }
       #activity-monitor-section .ham-row > .ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head { padding-right: calc(2 * var(--tap-target) + var(--sp-4) + var(--sp-4)); min-height: var(--tap-target); }
@@ -2965,19 +2974,49 @@
       .ham-menu-sheet .ham-menu-sep { margin: var(--sp-2) 0; }
       .ham-sheet .ham-sheet-body { padding-bottom: var(--safe-area-bottom); }
     }
-    /* Phone header (hivecommons/hive#22815): at 390px the title row held
-       the title, ?, gear and the ⧉ ⛶ 📺 tools (all --tap-target squares) in
-       one nowrap line 452px wide inside a 340px header, so ⛶ and 📺 sat off
-       screen behind the body's overflow clip. Below 480px the title text takes
-       its own line (ellipsized if it is still too long) and the controls wrap
-       onto the line under it at their full tap size, so every one of them
-       stays inside the card; the empty badge / action spans drop out so their
-       flex gaps do not push 📺 to a third line at 360px. The floating usage gauges hide at the same width
-       (usage-mini.css), so they no longer paint over the controls. */
+
+    /* Header tools on a narrow phone (#22815). Below 480px the pop out, full
+       screen and display buttons fold into one "…" disclosure so the whole
+       header fits the viewport at 320-414px and nothing sits under the
+       top-right usage gauges (which are hidden at this width, css/usage-mini.css).
+       The wrapper and menu are display:contents above this width (css/popout.css),
+       so the desktop header keeps its three glyph buttons inline. */
     @media (max-width: 480px) {
-      #activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: wrap; row-gap: var(--sp-1); }
+      /* The empty badge / action spans would otherwise add flex gaps that
+         push the controls past the card at 360px. */
       #activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }
-      #activity-monitor-section .dash-card-title-text { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--lh-control); }
+      #activity-monitor-section .ham-header-tools { display: inline-flex; align-items: center; position: relative; }
+      #activity-monitor-section .ham-tools-toggle { display: inline-flex; }
+      /* The menu is moved to the body while open (js/tracker-popout.js): the
+         card header sits in a paint context the sticky filter bar (z-index
+         calc(--z-sticky + 1)) wins against, so a fixed menu inside the header
+         still painted under the bar. On the body it is in the root context,
+         above the bar, with a fixed anchor under the toggle. The selectors
+         are class-only for that reason. */
+      body .ham-tools-menu {
+        display: none; flex-direction: column; gap: var(--sp-1);
+        position: fixed; z-index: calc(var(--z-sticky) + 30);
+        min-width: 12rem; max-width: calc(100vw - var(--sp-7)); padding: var(--sp-2);
+        border: var(--line-width) solid var(--border); border-radius: var(--r-lg);
+        background: var(--surface-2); box-shadow: var(--shadow-raised);
+      }
+      body .ham-tools-menu[data-ham-tools-open="true"] { display: flex; }
+      .ham-tools-menu .ham-header-tool {
+        display: inline-flex; align-items: center; justify-content: flex-start;
+        gap: var(--sp-3); width: 100%; min-width: 0; padding: 0 var(--sp-3);
+        font-size: var(--fs-sm); white-space: nowrap;
+      }
+      .ham-tools-menu .ham-tool-glyph { display: none; }
+      .ham-tools-menu .ham-tool-label { display: inline; }
+      /* Reclaim the odometer's word on a narrow phone (#22817, folded into
+         #22814) so the filter chips keep usable width; the bee and the digits
+         still read, and the chip's title names the number. */
+      #activity-monitor-section .ham-merged-count .ham-merged-word { display: none; }
+      /* And make it obvious the chip strip continues: fade its right edge. */
+      #activity-monitor-section .ham-compact-scroll {
+        -webkit-mask-image: linear-gradient(to right, currentColor 0, currentColor calc(100% - var(--sp-6)), transparent 100%);
+        mask-image: linear-gradient(to right, currentColor 0, currentColor calc(100% - var(--sp-6)), transparent 100%);
+      }
     }
     /* ---- Forge-owned merge queues rail (hivecommons/hive#18702) ------------
        Built from the tracker's own parts: the preparation rail's head line
@@ -4478,10 +4517,11 @@
     @media (max-width: 600px) {
       .usage-mini { right: calc(var(--sp-4) + env(safe-area-inset-right, 0px)); }
     }
-    /* On a phone the corner block sat over the page's own header controls
-       (the activity monitor's ⚙ ⧉ ⛶ 📺, hivecommons/hive#22815): it is
-       position: fixed and takes taps. The same readings stay on the Overview
-       "Usage left" dials, so below 480px the mini block is not shown. */
+    /* A phone (#22815): the gauges are fixed chrome over the card header.
+       At 390px they cover the pop out / full screen / display tools and the
+       settings gear, and the header scrolls under them. Hide them below
+       480px instead of letting them eat taps; the same readings stay on the
+       Overview "Usage left" dials and the top bar's plan-usage chip. */
     @media (max-width: 480px) {
       .usage-mini { display: none; }
     }
@@ -9499,6 +9539,12 @@
     /* Header tools: ⧉ pop out, ⛶ full screen and 📺 display sit beside the gear and
        share its chip styling; the return link is a pop-out-only text pill. */
     .ham-header-tool { width: auto; min-width: 15px; padding: 0 var(--sp-1); font-size: var(--fs-2xs); line-height: 1; color: var(--muted); white-space: nowrap; }
+    /* Phone tool menu (#22815): the wrapper and its menu are display:contents
+       above the 480px breakpoint, so the three buttons stay direct flex items
+       of the card title and the toggle is not drawn. The phone rules in
+       tracker.css switch the wrapper to an inline-flex disclosure. */
+    .ham-header-tools, .ham-tools-menu { display: contents; }
+    .ham-tools-toggle, .ham-tool-label { display: none; }
     .ham-header-tool[aria-pressed="true"] { color: var(--blue); border-color: var(--blue); }
     .ham-popout-return { display: none; margin-left: var(--sp-2); padding: 0 var(--sp-2); height: 15px; border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--blue) 60%, transparent); background: color-mix(in srgb, var(--blue) 18%, var(--panel)); color: var(--blue); font: inherit; font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0; line-height: 1; white-space: nowrap; cursor: pointer; }
     .ham-popout-return:hover, .ham-popout-return:focus-visible { background: var(--blue); color: var(--bg); outline: none; }
@@ -11085,7 +11131,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
           <button type="button" class="ham-chip ham-compact-more" id="activity-monitor-filters" data-action="openStageTrackerFilterSheet" aria-haspopup="dialog" aria-expanded="false" title="Repo, search, since, author, decisions, sort, group, per page and labels">⋯ Filters<span class="ham-chip-n" hidden>0</span></button>
         </div>
         <span class="ham-sticky-live" id="activity-monitor-merged-live" role="status" aria-live="polite"></span>
-        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg>Merged <span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span></button>
+        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged</span> <span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span></button>
         <div class="ham-merged-pop" id="activity-monitor-merged-pop" role="dialog" aria-label="Recent merges" hidden></div>
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>
@@ -12496,9 +12542,21 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     // Pop out / full screen / return (hivecommons/hive#15829), rendered next to
     // the activity monitor's gear; handlers live in js/tracker-popout.js and
     // css/popout.css decides which of the three show in which mode.
-    const STAGE_TRACKER_HEADER_TOOLS_HTML = '<button type="button" class="config-info section-settings-gear ham-header-tool ham-popout-btn" id="activity-monitor-popout" data-action="openStageTrackerPopout" data-stop="1" title="Pop out — open the activity monitor in its own window, for another monitor" aria-label="Pop out the Hive activity monitor into its own window">⧉</button>'
-      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-fullscreen-btn" id="activity-monitor-fullscreen" data-action="toggleStageTrackerFullscreen" data-stop="1" aria-pressed="false" title="Full screen — fill the screen with the activity monitor (f, Esc exits)" aria-label="Full screen — fill the screen with the activity monitor (f, Esc exits)">⛶</button>'
-      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-display-btn" id="activity-monitor-display" data-action="toggleStageTrackerDisplay" data-stop="1" aria-pressed="false" title="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)" aria-label="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)">📺</button>'
+    //
+    // On a phone (#22815) the three buttons fold into one "... more tools"
+    // disclosure so the title keeps its room and no control sits off screen
+    // or under the usage gauges. The wrapper is display:contents above the
+    // phone tier, so the buttons stay direct flex items of the card title and
+    // the desktop header is unchanged. Each button carries a visible label
+    // for the phone menu; it is display:none everywhere else.
+    const STAGE_TRACKER_HEADER_TOOLS_HTML = '<span class="ham-header-tools" data-ham-tools-open="false">'
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-tools-toggle" id="activity-monitor-tools" data-action="toggleStageTrackerTools" data-stop="1" aria-expanded="false" aria-controls="activity-monitor-tools-menu" title="More tools: pop out, full screen, display" aria-label="More activity monitor tools">⋯</button>'
+      + '<span class="ham-tools-menu" id="activity-monitor-tools-menu" role="group" aria-label="Activity monitor tools">'
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-popout-btn" id="activity-monitor-popout" data-action="openStageTrackerPopout" data-stop="1" title="Pop out — open the activity monitor in its own window, for another monitor" aria-label="Pop out the Hive activity monitor into its own window"><span class="ham-tool-glyph">⧉</span><span class="ham-tool-label">Pop out</span></button>'
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-fullscreen-btn" id="activity-monitor-fullscreen" data-action="toggleStageTrackerFullscreen" data-stop="1" aria-pressed="false" title="Full screen — fill the screen with the activity monitor (f, Esc exits)" aria-label="Full screen — fill the screen with the activity monitor (f, Esc exits)"><span class="ham-tool-glyph">⛶</span><span class="ham-tool-label">Full screen</span></button>'
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-display-btn" id="activity-monitor-display" data-action="toggleStageTrackerDisplay" data-stop="1" aria-pressed="false" title="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)" aria-label="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)"><span class="ham-tool-glyph">📺</span><span class="ham-tool-label">Display</span></button>'
+      + '</span>'
+      + '</span>'
       + '<button type="button" class="ham-popout-return" id="activity-monitor-return" data-action="stageTrackerReturnToDashboard" data-stop="1" title="Focus the main dashboard window and close this pop-out">⤶ Return to dashboard</button>';
     // The monitor's own item count (hivecommons/hive#16243): the sidebar
     // badge's twin, written by the same navCountBind call in
@@ -12567,7 +12625,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       'logs-section': { title: '📋 Agent Logs', summary: 'logs' },
       'agents-section': { title: '🎛 Control panel', summary: '0 running / 0 total' },
       'agent-activity-section': { title: '📡 Activity', summary: '0 working / 0 total' },
-      'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML },
+      'activity-monitor-section': { title: '📍 Hive activity monitor', titleHtml: '<span class="dash-card-title-label">📍 Hive activity monitor</span>', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML },
       'faq-section': { title: '❓ FAQ', summary: 'questions' },
     });
     // Section help marks (#10915). Each entry's help sentence is word for word
@@ -12727,7 +12785,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       if (!body) return;
       const bodyId = sectionId + '-body';
       const template = document.createElement('template');
-      template.innerHTML = sectionCardShell({ id: sectionId, title: cfg.title, summaryHtml: cfg.summary, bodyId: bodyId, badgeHtml: cfg.badgeHtml, subtitleHtml: cfg.subtitleHtml, settingsHtml: cfg.settingsHtml, countHtml: cfg.countHtml }, '');
+      template.innerHTML = sectionCardShell({ id: sectionId, title: cfg.title, titleHtml: cfg.titleHtml, summaryHtml: cfg.summary, bodyId: bodyId, badgeHtml: cfg.badgeHtml, subtitleHtml: cfg.subtitleHtml, settingsHtml: cfg.settingsHtml, countHtml: cfg.countHtml }, '');
       const card = template.content.firstElementChild;
       const newHeader = card.querySelector('.dash-card-header');
       const badges = newHeader.querySelector('.dash-card-badges');
@@ -30597,6 +30655,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_GATE_SETTLING = 'settling…';
     const STAGE_TRACKER_GATE_VISIBLE = 3;
     const STAGE_TRACKER_GATE_FOLD_QUERY = '(max-width: 1100px)';
+    // The phone tier the owner acts from (#22815): below this width a
+    // review/decision gate leads with the delegate verb ("Let hive decide")
+    // in its one inline slot, so the owner's phone intent is one tap.
+    const STAGE_TRACKER_GATE_PHONE_QUERY = '(max-width: 640px)';
+    // The reasons whose phone gate leads with "Let hive decide" (#22815).
+    // A sentinel or hold gate keeps its own first verb inline: confirming a
+    // blocking alert or releasing a hold is not a delegation.
+    const STAGE_TRACKER_GATE_DELEGATE_ONLY_REASONS = ['review', 'decision'];
     // The phone sheet's title for the folded verbs, before the row's ref.
     const STAGE_TRACKER_GATE_SHEET_TITLE = 'More ways to settle';
     // Reason → verbs, in the order they stand on the pill. The same reason
@@ -30746,6 +30812,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (more) return `<button type="button" role="menuitem" class="ham-menu-item ham-lead-act ham-gate-act" ${attrs} tabindex="-1">${esc(v.label)}</button>`;
       return `<button type="button" class="ham-lead-act ham-gate-act" ${attrs}>${esc(v.label)}</button>`;
     }
+    // Pure: which verbs ride inline and which fold behind the …. Above the
+    // fold tier the first `visibleCount` stay in order. On the phone tier
+    // for a review or decision gate, delegateOnly keeps just
+    // decide:delegate inline: the owner's phone intent is to let the hive
+    // decide on PRs in one tap, and the status segment already opens the
+    // question popover, so the other verbs (Decide…, Approve, Request
+    // changes…) fold behind the … instead of the delegate verb (#22815).
+    // One segment keeps the gate on one line at 320-414px.
+    function stageTrackerHumanGateSplit(offered, visibleCount, delegateOnly) {
+      const list = Array.isArray(offered) ? offered : [];
+      if (visibleCount > 1) return { shown: list.slice(0, visibleCount), more: list.slice(visibleCount) };
+      const delegate = list.find(v => v && v.id === 'decide:delegate');
+      if (delegateOnly && delegate) return { shown: [delegate], more: list.filter(v => v !== delegate) };
+      return { shown: list.slice(0, 1), more: list.slice(1) };
+    }
     // How many verbs ride inline: three on the strip tier; one on the
     // stacked head (≤ 1100px, which includes the phone card) so the pill
     // stays one line and leaves the title its room — the rest fold behind
@@ -30801,8 +30882,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         ? stageTrackerDecisionTriggerHtml(decision, inner, tip, 'ham-gate-status ham-mod-ask')
         : `<span class="ham-gate-status ham-mod-ask" title="${esc(tip)}" aria-label="${esc(text + ' — ' + tip)}">${inner}</span>`;
       const visibleCount = stageTrackerHumanGateVisible();
-      const shownVerbs = offered.slice(0, visibleCount);
-      const moreVerbs = offered.slice(visibleCount);
+      const delegateVerb = offered.find(v => v && v.id === 'decide:delegate');
+      // A mid-flight gate disables the delegate verb and shows a "waiting on
+      // CI" segment instead; leading with a disabled delegate would put the
+      // dead action in the one inline slot and crowd the wait text.
+      const delegateReady = !!delegateVerb && stageTrackerHumanGateVerbState('decide:delegate', shown, ctx, leads).enabled;
+      const delegateOnly = delegateReady && typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(STAGE_TRACKER_GATE_PHONE_QUERY).matches && reasons.some(r => STAGE_TRACKER_GATE_DELEGATE_ONLY_REASONS.indexOf(r.key) >= 0);
+      const split = stageTrackerHumanGateSplit(offered, visibleCount, delegateOnly);
+      const shownVerbs = split.shown;
+      const moreVerbs = split.more;
       const acts = shownVerbs.map(v => stageTrackerHumanGateVerbHtml(item, v, stageTrackerHumanGateVerbState(v.id, shown, ctx, leads), false)).join('');
       // The menu's items wait in a <template> (no hidden buttons in the row;
       // the header-geometry harness hit-tests every button it finds) and are
@@ -33689,6 +33777,99 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
     }
 
+    // Phone header tools (#22815): below 480px the pop out, full screen and
+    // display buttons fold into one "…" disclosure so the card title can
+    // shrink and every tool stays inside the viewport. Above the breakpoint
+    // the wrapper is display:contents and the toggle is display:none, so the
+    // desktop header is unchanged. The open state lives on the wrapper for
+    // the toggle and on the menu itself for the portal CSS.
+    const STAGE_TRACKER_TOOLS_MENU_QUERY = '(max-width: 480px)';
+    // The gap between the toggle and its menu, matching --sp-1 (css tokens).
+    const STAGE_TRACKER_TOOLS_MENU_GAP_PX = 4;
+    function stageTrackerToolsHost() {
+      const btn = document.getElementById('activity-monitor-tools');
+      return btn && btn.closest ? btn.closest('.ham-header-tools') : null;
+    }
+    function stageTrackerToolsMenu() {
+      return document.getElementById('activity-monitor-tools-menu');
+    }
+    function stageTrackerToolsOpen() {
+      const host = stageTrackerToolsHost();
+      return !!host && host.getAttribute('data-ham-tools-open') === 'true';
+    }
+    // Place the fixed menu under the toggle.
+    function stageTrackerToolsPlace() {
+      const btn = document.getElementById('activity-monitor-tools');
+      const menu = stageTrackerToolsMenu();
+      if (!btn || !menu || !menu.style) return;
+      const r = btn.getBoundingClientRect();
+      menu.style.top = Math.round(r.bottom + STAGE_TRACKER_TOOLS_MENU_GAP_PX) + 'px';
+      menu.style.right = Math.max(0, Math.round(window.innerWidth - r.right)) + 'px';
+    }
+    // The menu moves to the body while open. The card header sits in a paint
+    // context the sticky filter bar (z-index 2) wins against: a fixed menu
+    // still inside that subtree painted under the bar, whatever its own
+    // z-index. On the body it is in the root context, above the bar.
+    var _stageTrackerToolsHome = null;
+    function stageTrackerToolsSet(open) {
+      const host = stageTrackerToolsHost();
+      if (!host) return;
+      const menu = stageTrackerToolsMenu();
+      if (open) {
+        if (menu && menu.parentNode && menu.parentNode !== document.body) {
+          _stageTrackerToolsHome = menu.parentNode;
+          document.body.appendChild(menu);
+        }
+        if (menu) menu.setAttribute('data-ham-tools-open', 'true');
+        stageTrackerToolsPlace();
+      } else if (menu) {
+        menu.removeAttribute('data-ham-tools-open');
+        menu.style.top = '';
+        menu.style.right = '';
+        const home = _stageTrackerToolsHome;
+        _stageTrackerToolsHome = null;
+        if (home && home.isConnected) {
+          const toggle = host.querySelector ? host.querySelector('.ham-tools-toggle') : null;
+          if (toggle && toggle.nextSibling) home.insertBefore(menu, toggle.nextSibling); else home.appendChild(menu);
+        } else if (menu.parentNode === document.body) menu.remove();
+      }
+      host.setAttribute('data-ham-tools-open', open ? 'true' : 'false');
+      const btn = host.querySelector ? host.querySelector('.ham-tools-toggle') : null;
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    function toggleStageTrackerTools() {
+      stageTrackerToolsSet(!stageTrackerToolsOpen());
+    }
+    function stageTrackerToolsClose() {
+      stageTrackerToolsSet(false);
+    }
+    document.addEventListener('click', function(e) {
+      if (!stageTrackerToolsOpen()) return;
+      const host = stageTrackerToolsHost();
+      const t = e.target;
+      // A tool ran: close behind it, after the action dispatcher sees the click.
+      if (t && t.closest && t.closest('.ham-tools-menu .ham-header-tool')) { setTimeout(stageTrackerToolsClose, 0); return; }
+      const menu = stageTrackerToolsMenu();
+      if (menu && menu.contains && menu.contains(t)) return;
+      if (host && t && host.contains && host.contains(t)) return;
+      stageTrackerToolsClose();
+    });
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape' && stageTrackerToolsOpen()) { e.stopPropagation(); stageTrackerToolsClose(); }
+    });
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia(STAGE_TRACKER_TOOLS_MENU_QUERY);
+      if (mq && typeof mq.addEventListener === 'function') mq.addEventListener('change', stageTrackerToolsClose);
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', stageTrackerToolsClose);
+      // A fixed menu detaches from its toggle when the page moves under it.
+      // Close on the owner's own scrolling gestures only: focus or sticky
+      // settling fires scroll events too, and those must not close the menu
+      // the tap just opened.
+      window.addEventListener('wheel', stageTrackerToolsClose, { passive: true });
+      window.addEventListener('touchmove', stageTrackerToolsClose, { passive: true });
+    }
     // The whole document goes full screen (not the section) so the
     // body-level toasts — waiting on you, merge celebrations — stay
     // visible; body.ham-fullscreen then applies the pop-out layout.
@@ -33713,6 +33894,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerFullscreenLabel(isFull) {
       return isFull ? STAGE_TRACKER_FULLSCREEN_LABELS.exit : STAGE_TRACKER_FULLSCREEN_LABELS.enter;
     }
+    // Write a header tool's current words without dropping its children: the
+    // phone tool menu shows the .ham-tool-label words (#22815), the desktop
+    // button shows the .ham-tool-glyph text. Falls back to textContent for a
+    // bare button.
+    function stageTrackerSetToolText(btn, glyphText, labelText) {
+      if (!btn) return;
+      const glyph = btn.querySelector ? btn.querySelector('.ham-tool-glyph') : null;
+      const label = btn.querySelector ? btn.querySelector('.ham-tool-label') : null;
+      if (!glyph && !label) { btn.textContent = glyphText; return; }
+      if (glyph) glyph.textContent = glyphText;
+      if (label && labelText) label.textContent = labelText;
+    }
     function stageTrackerRenderFullscreenButton() {
       // Esc (or the browser) leaving full screen must drop the layout too.
       if (!document.fullscreenElement) stageTrackerSetFullscreenLayout(false);
@@ -33720,7 +33913,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const btn = stageTrackerFullscreenButton();
       if (!btn) return;
       const label = stageTrackerFullscreenLabel(full);
-      btn.textContent = label.text;
+      stageTrackerSetToolText(btn, label.text, full ? 'Exit full screen' : 'Full screen');
       btn.title = label.title;
       btn.setAttribute('aria-label', label.title);
       btn.setAttribute('aria-pressed', full ? 'true' : 'false');
@@ -33839,7 +34032,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!btn) return;
       const on = stageTrackerDisplayMode();
       const label = on ? STAGE_TRACKER_DISPLAY_LABELS.exit : STAGE_TRACKER_DISPLAY_LABELS.enter;
-      btn.textContent = label.text;
+      stageTrackerSetToolText(btn, label.text, on ? 'Exit display' : 'Display');
       btn.title = label.title;
       btn.setAttribute('aria-label', label.title);
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
