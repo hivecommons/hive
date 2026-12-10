@@ -1126,9 +1126,12 @@ type FrontendMint struct {
 // when no skills directory is configured/derivable, so the UI can honestly show
 // "not configured" rather than a fabricated count.
 type FrontendSkills struct {
-	Available bool   `json:"available"`
-	Loaded    int    `json:"loaded"`
-	Dir       string `json:"dir,omitempty"`
+	Available bool `json:"available"`
+	Loaded    int  `json:"loaded"`
+	// Skipped is how many files in the directory the loader will not load.
+	// The dashboard renders a warning count on the Settings control from it.
+	Skipped int    `json:"skipped"`
+	Dir     string `json:"dir,omitempty"`
 }
 
 // HubBannerState is a banner message from the hub admin displayed on spoke dashboards.

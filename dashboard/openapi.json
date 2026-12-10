@@ -56480,7 +56480,7 @@
           "Skills"
         ],
         "summary": "List the hive's skills registry",
-        "description": "Every *.md file in /data/skills with its parsed name, version, description, tags, size, and a loaded flag plus skipReason when the loader would skip it, together with skills.default and each agent's skills. Requires owner role.",
+        "description": "Every *.md file in /data/skills with its parsed name, version, description, tags, size, and a loaded flag plus skipReason when the loader would skip it, a skippedCount of files the loader refuses, together with skills.default and each agent's skills. Requires owner role.",
         "responses": {
           "200": {
             "description": "Skills registry and declarations",
@@ -56493,6 +56493,9 @@
                       "type": "string"
                     },
                     "capBytes": {
+                      "type": "integer"
+                    },
+                    "skippedCount": {
                       "type": "integer"
                     },
                     "skills": {
@@ -56611,6 +56614,9 @@
                       "type": "string"
                     },
                     "capBytes": {
+                      "type": "integer"
+                    },
+                    "skippedCount": {
                       "type": "integer"
                     },
                     "skills": {
@@ -56871,6 +56877,9 @@
           },
           "413": {
             "description": "Body exceeds the 8 KiB injection cap"
+          },
+          "422": {
+            "description": "Invalid version: must be dotted numeric with 1 to 3 parts (for example 1, 1.2 or 1.2.3); the body names the offending value"
           }
         }
       },

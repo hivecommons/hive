@@ -608,6 +608,7 @@
       // Update Light health badge with hover detail
       renderNavbarHealthBadge(document.getElementById('oc-health'), data);
       renderProviderStrip(document.getElementById('oc-providers'), data.providers);
+      renderSettingsSkillsWarning(document.getElementById('oc-settings-skills-warn'), (data.platform || {}).skills);
       if (typeof subscriptionGaugeRefresh === 'function') subscriptionGaugeRefresh();
       if (typeof accountIdentityRefresh === 'function') accountIdentityRefresh();
       renderGhRateLimits(data.ghRateLimits || {});
