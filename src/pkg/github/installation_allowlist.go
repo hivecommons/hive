@@ -238,8 +238,9 @@ func (a *AppAuth) checkInstallationAllowed(ctx context.Context, jwtClient *gh.Cl
 }
 
 // RejectInstallation records installationID as refused and, unless it is the
-// hive's own configured installation, deletes it with the App JWT. It is
-// safe to call for an installation that is already gone.
+// hive's own configured installation or the one this auth is using right now
+// (which can differ after AdoptInstallationID), deletes it with the App JWT.
+// It is safe to call for an installation that is already gone.
 func (a *AppAuth) RejectInstallation(ctx context.Context, installationID, accountID int64, login, source string) RejectedInstallation {
 	r := RejectedInstallation{InstallationID: installationID, AccountID: accountID, AccountLogin: login, Source: source}
 	logger := slog.Default()
@@ -247,7 +248,7 @@ func (a *AppAuth) RejectInstallation(ctx context.Context, installationID, accoun
 		logger = a.logger
 	}
 	switch {
-	case installAllowlist.isProtected(installationID):
+	case installAllowlist.isProtected(installationID) || (a != nil && installationID == a.InstallationID()):
 		r.Detail = "this is the hive's own configured installation; not removed. Add its account to github.allowed_installation_accounts or fix installation_id"
 		logger.Error("github app installation is not on the allowlist but is this hive's configured installation; refusing tokens, not removing it",
 			"installation_id", installationID, "account", login, "account_id", accountID)

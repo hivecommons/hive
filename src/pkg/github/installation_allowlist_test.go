@@ -182,6 +182,25 @@ func TestRejectInstallationLeavesSharedAppInstallsAlone(t *testing.T) {
 	}
 }
 
+func TestRejectInstallationProtectsAdoptedInstallation(t *testing.T) {
+	// The hive booted on installation 10 but self-healed onto 20 via
+	// AdoptInstallationID. Installation 20 is not in the boot-time protected
+	// set, yet it is the one the hive is running on: an allowlist typo must
+	// not delete it.
+	f := &allowlistServer{ownerID: 1, installs: map[int64]int64{10: 1, 20: 2}}
+	srv := f.start(t)
+	setTestAllowlist(t, []int64{10}, 1)
+	auth := allowlistTestAuth(t, srv, 10)
+	auth.AdoptInstallationID(20)
+	r := auth.RejectInstallation(context.Background(), 20, 2, "typo-org", "webhook")
+	if r.Removed || len(f.deleted) != 0 {
+		t.Fatalf("removed the installation the hive is using: %+v, deleted=%v", r, f.deleted)
+	}
+	if !strings.Contains(r.Detail, "own configured installation") {
+		t.Fatalf("detail = %q, want the own-installation reason", r.Detail)
+	}
+}
+
 func TestCheckWebhookInstallation(t *testing.T) {
 	t.Cleanup(resetInstallationAllowlistForTest)
 	created := `{"action":"created","installation":{"id":20,"account":{"id":2,"login":"stranger"}}}`
