@@ -1,0 +1,1 @@
+- A label add or remove that GitHub applies but answers with a 5xx is now read back and counted as applied, so a claim whose stage-label write hit such a 500 no longer fails as "effect outcome uncertain" and gets stuck in the issue-request queue.

@@ -4394,6 +4394,9 @@ func (c *Client) addLabelsObserved(ctx context.Context, repo string, number int,
 		Inputs: labelMutationInputs(map[string]string{"labels": strings.Join(labels, ",")}, observed),
 	}, func(ctx context.Context) (effects.Result, error) {
 		_, _, apiErr := c.client.Issues.AddLabelsToIssue(ctx, owner, repoName, number, labels)
+		apiErr = c.settleAmbiguousLabelWrite(ctx, apiErr, func(ctx context.Context) (effects.ExternalState, error) {
+			return c.observeIssueLabels(ctx, owner, repoName, number, labels, "")
+		})
 		return effects.Result{Provenance: owner + "/" + repoName + "#" + strconv.Itoa(number)}, issueWriteAPIErrorNotApplied(apiErr)
 	}, func(ctx context.Context) (effects.ExternalState, error) {
 		return c.observeIssueLabels(ctx, owner, repoName, number, labels, "")
@@ -4430,6 +4433,9 @@ func (c *Client) removeLabelObserved(ctx context.Context, repo string, number in
 		if githubStatusError(apiErr, http.StatusNotFound) {
 			apiErr = nil
 		}
+		apiErr = c.settleAmbiguousLabelWrite(ctx, apiErr, func(ctx context.Context) (effects.ExternalState, error) {
+			return c.observeIssueLabels(ctx, owner, repoName, number, nil, label)
+		})
 		return effects.Result{Provenance: owner + "/" + repoName + "#" + strconv.Itoa(number)}, issueWriteAPIErrorNotApplied(apiErr)
 	}, func(ctx context.Context) (effects.ExternalState, error) {
 		return c.observeIssueLabels(ctx, owner, repoName, number, nil, label)
