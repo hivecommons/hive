@@ -99,6 +99,8 @@ governor:
     head_containment: true
     body_convention: true
     on_stack_merged: off   # off | label | close
+    mode: off              # off | dependent | family (not used yet)
+    max_layers: 4          # at least 1 (not used yet)
     per_repo:
       owner/repo: { on_stack_merged: label }
   ci:
@@ -108,6 +110,10 @@ governor:
 `per_repo` keys are full `owner/name` (or a bare name), matched
 case-insensitively; a field a repository leaves unset inherits the hive-wide
 value.
+
+`mode` and `max_layers` are the configuration for active stacking
+([#22840](https://github.com/hivecommons/hive/issues/22840)); nothing acts on
+them yet. An unknown `mode` or a `max_layers` below 1 is a load error.
 
 ## Trust
 

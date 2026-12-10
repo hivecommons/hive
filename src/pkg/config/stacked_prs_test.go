@@ -10,7 +10,7 @@ import (
 func TestStackedPRsPolicyDefaultsOn(t *testing.T) {
 	var g GovernorConfig
 	got := g.StackedPRsPolicyFor("tuna-os/tuna-desktop")
-	want := StackedPRsPolicy{Enabled: true, HeadContainment: true, BodyConvention: true, OnStackMerged: StackMergedOff}
+	want := StackedPRsPolicy{Enabled: true, HeadContainment: true, BodyConvention: true, OnStackMerged: StackMergedOff, Mode: StackModeOff, MaxLayers: DefaultStackMaxLayers}
 	if got != want {
 		t.Fatalf("default policy = %+v, want %+v", got, want)
 	}
@@ -53,6 +53,60 @@ func TestStackedPRsValidateRejectsUnknownAction(t *testing.T) {
 	c := StackedPRsConfig{PerRepo: map[string]StackedPRsRepo{"a/b": {OnStackMerged: "delete"}}}
 	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "per_repo[a/b].on_stack_merged") {
 		t.Fatalf("Validate = %v, want an on_stack_merged error", err)
+	}
+}
+
+func TestStackedPRsModeAndMaxLayers(t *testing.T) {
+	var none GovernorConfig
+	if d := none.StackedPRsPolicyFor("acme/x"); d.Mode != StackModeOff || d.MaxLayers != 4 {
+		t.Fatalf("defaults = %+v, want off, 4", d)
+	}
+	src := `
+stacked_prs:
+  mode: dependent
+  max_layers: 6
+  per_repo:
+    acme/fam:
+      mode: Family
+      max_layers: 2
+    acme/layers:
+      max_layers: 3
+    acme/mode:
+      mode: off
+`
+	var g GovernorConfig
+	if err := yaml.Unmarshal([]byte(src), &g); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.StackedPRs.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		repo   string
+		mode   string
+		layers int
+	}{
+		{"acme/x", StackModeDependent, 6},
+		{"acme/fam", StackModeFamily, 2},
+		{"acme/layers", StackModeDependent, 3},
+		{"acme/mode", StackModeOff, 6},
+	} {
+		p := g.StackedPRsPolicyFor(tc.repo)
+		if p.Mode != tc.mode || p.MaxLayers != tc.layers {
+			t.Fatalf("%s = %+v, want mode %s, max_layers %d", tc.repo, p, tc.mode, tc.layers)
+		}
+	}
+}
+
+func TestStackedPRsValidateRejectsBadModeAndMaxLayers(t *testing.T) {
+	c := StackedPRsConfig{StackedPRsRepo: StackedPRsRepo{Mode: "chain"}}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "mode") || !strings.Contains(err.Error(), `"chain"`) {
+		t.Fatalf("Validate = %v, want a mode error naming chain", err)
+	}
+	zero := 0
+	c = StackedPRsConfig{PerRepo: map[string]StackedPRsRepo{"a/b": {MaxLayers: &zero}}}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "per_repo[a/b].max_layers") {
+		t.Fatalf("Validate = %v, want a max_layers error", err)
 	}
 }
 

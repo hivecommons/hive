@@ -1,0 +1,1 @@
+- **`governor.stacked_prs` accepts `mode` (`off`, `dependent` or `family`; default `off`) and `max_layers` (default 4), hive-wide and per repository.** They are the configuration for active stacking (#22840) and change no behaviour yet; an unknown `mode` or a `max_layers` below 1 is a load error.

@@ -46,6 +46,14 @@ type StackedPRsRepo struct {
 	// closed without merging always hands its constituents back to the
 	// ordinary lanes.
 	OnStackMerged string `yaml:"on_stack_merged,omitempty" json:"on_stack_merged,omitempty"`
+	// Mode is how the hive builds stacks itself (hivecommons/hive#22840):
+	// "off" (the default), "dependent" or "family". Config only for now;
+	// nothing reads it yet.
+	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
+	// MaxLayers (default DefaultStackMaxLayers) caps how many layers an
+	// active stack may have. Values below 1 are a load error. Config only
+	// for now; nothing reads it yet.
+	MaxLayers *int `yaml:"max_layers,omitempty" json:"max_layers,omitempty"`
 }
 
 // Values of StackedPRsRepo.OnStackMerged.
@@ -55,12 +63,25 @@ const (
 	StackMergedClose = "close"
 )
 
+// Values of StackedPRsRepo.Mode.
+const (
+	StackModeOff       = "off"
+	StackModeDependent = "dependent"
+	StackModeFamily    = "family"
+)
+
+// DefaultStackMaxLayers is StackedPRsPolicy.MaxLayers when no scope sets
+// max_layers.
+const DefaultStackMaxLayers = 4
+
 // StackedPRsPolicy is the resolved governor.stacked_prs for one repository.
 type StackedPRsPolicy struct {
 	Enabled         bool
 	HeadContainment bool
 	BodyConvention  bool
 	OnStackMerged   string
+	Mode            string
+	MaxLayers       int
 }
 
 // Detects reports whether any carried signal is on.
@@ -77,7 +98,7 @@ func (g GovernorConfig) StackedPRsPolicyFor(repo string) StackedPRsPolicy {
 
 // PolicyFor is StackedPRsPolicyFor on the block itself.
 func (s StackedPRsConfig) PolicyFor(repo string) StackedPRsPolicy {
-	pol := StackedPRsPolicy{Enabled: true, HeadContainment: true, BodyConvention: true, OnStackMerged: StackMergedOff}
+	pol := StackedPRsPolicy{Enabled: true, HeadContainment: true, BodyConvention: true, OnStackMerged: StackMergedOff, Mode: StackModeOff, MaxLayers: DefaultStackMaxLayers}
 	pol = s.StackedPRsRepo.apply(pol)
 	if over, ok := s.repoOverride(repo); ok {
 		pol = over.apply(pol)
@@ -98,7 +119,27 @@ func (r StackedPRsRepo) apply(p StackedPRsPolicy) StackedPRsPolicy {
 	if v := NormalizeStackMergedAction(r.OnStackMerged); v != "" {
 		p.OnStackMerged = v
 	}
+	if v := NormalizeStackMode(r.Mode); v != "" {
+		p.Mode = v
+	}
+	if r.MaxLayers != nil && *r.MaxLayers >= 1 {
+		p.MaxLayers = *r.MaxLayers
+	}
 	return p
+}
+
+// NormalizeStackMode maps a mode value to one of the StackMode* constants;
+// "" for an unset or unknown value (which inherits).
+func NormalizeStackMode(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case StackModeOff:
+		return StackModeOff
+	case StackModeDependent:
+		return StackModeDependent
+	case StackModeFamily:
+		return StackModeFamily
+	}
+	return ""
 }
 
 // NormalizeStackMergedAction maps an on_stack_merged value to one of the
@@ -132,20 +173,27 @@ func (s StackedPRsConfig) repoOverride(repo string) (StackedPRsRepo, bool) {
 	return StackedPRsRepo{}, false
 }
 
-// Validate refuses an on_stack_merged value the hive does not know, so a
-// typo is a load error instead of a silent "off".
+// Validate refuses an on_stack_merged or mode value the hive does not know,
+// and a max_layers below 1, so a typo is a load error instead of a silent
+// default.
 func (s StackedPRsConfig) Validate() error {
-	check := func(scope, v string) error {
-		if strings.TrimSpace(v) != "" && NormalizeStackMergedAction(v) == "" {
+	check := func(scope string, r StackedPRsRepo) error {
+		if v := r.OnStackMerged; strings.TrimSpace(v) != "" && NormalizeStackMergedAction(v) == "" {
 			return fmt.Errorf("governor.stacked_prs%s.on_stack_merged: unknown value %q (want off, label or close)", scope, v)
+		}
+		if v := r.Mode; strings.TrimSpace(v) != "" && NormalizeStackMode(v) == "" {
+			return fmt.Errorf("governor.stacked_prs%s.mode: unknown value %q (want off, dependent or family)", scope, v)
+		}
+		if r.MaxLayers != nil && *r.MaxLayers < 1 {
+			return fmt.Errorf("governor.stacked_prs%s.max_layers: %d is below 1", scope, *r.MaxLayers)
 		}
 		return nil
 	}
-	if err := check("", s.OnStackMerged); err != nil {
+	if err := check("", s.StackedPRsRepo); err != nil {
 		return err
 	}
 	for repo, r := range s.PerRepo {
-		if err := check(".per_repo["+repo+"]", r.OnStackMerged); err != nil {
+		if err := check(".per_repo["+repo+"]", r); err != nil {
 			return err
 		}
 	}
