@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.134.2)
+
+### Fixed
+
+- **A review finding that only asks for AI-credit trailers no longer holds a hive-authored PR.** When a repository's AGENTS.md or CONTRIBUTING asks for `Assisted-by:` / `Co-authored-by: Copilot` trailers, the style review raised the missing trailers as `changes_requested` on the hive's own PRs, but the owner forbids the hive to write those trailers and the prose filter strips them (#20620), so the fixer never cleared it and the merge gate held the PR at `stage/070-fixing` until a maintainer posted `/hive decision approve`. On a hive-authored PR such a finding now counts as non-blocking (like an out-of-scope finding: still recorded, never handed to the fixer), and the reviewer prompts tell the swarm not to raise it. A finding about a missing DCO `Signed-off-by`, and the same trailer ask on a person's PR, still block, and so does any correctness or security finding about trailer handling: only a style or intent-alignment finding that asks for the trailer is exempt. (hivecommons/hive#22782)
+
 ## 2026-12-10 (v6.134.1)
 
 ### Fixed
