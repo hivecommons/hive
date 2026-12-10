@@ -1,1 +1,0 @@
-- The issue-stage PR-link repair no longer rewrites `Refs #N` to `Fixes #N` when that line says the issue stays open, or when `#N` is the `hive:parent` of an issue the PR already closes, so a child PR can no longer arm auto-close of its open parent epic (#22850).
