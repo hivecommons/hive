@@ -1150,7 +1150,12 @@ func (c *Client) FetchClaims(ctx context.Context, identity HiveIdentity) ([]Issu
 // merged-PR ("merged-pr-claim") claim scan. A deadline or cancellation is a
 // transient API/rate condition that recurs every tick until the API recovers,
 // so it is logged at Info once per scan and repo until that scan succeeds
-// again (hivecommons/hive#16244, #20976); any other error stays a Warn.
+// again (hivecommons/hive#16244, #20976). A network-level failure to reach
+// GitHub at all (DNS lookup, connection refused, transport timeout) is the
+// same kind of condition: the hive's network, not the repo, is failing, and it
+// recurs for every repo on every tick until the network recovers, so it is
+// handled the same way instead of crossing the self-report repeat threshold
+// (hivecommons/hive#22832). Any other error stays a Warn.
 func (c *Client) logClaimScanFailure(scan, repo string, err error) {
 	if c.logger == nil {
 		return
@@ -1158,6 +1163,14 @@ func (c *Client) logClaimScanFailure(scan, repo string, err error) {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		if _, seen := c.claimScanTransient.LoadOrStore(scan+"/"+repo, true); !seen {
 			c.logger.Info(scan+" scan timed out (transient); retrying next tick", "repo", repo, "error", err)
+		}
+		return
+	}
+	switch class := ClassifyReachability(err); class {
+	case ReachClassDNS, ReachClassConnectionRefused, ReachClassTimeout:
+		if _, seen := c.claimScanTransient.LoadOrStore(scan+"/"+repo, true); !seen {
+			c.logger.Info(scan+" scan could not reach GitHub (transient); retrying next tick",
+				"repo", repo, "class", string(class), "error", err)
 		}
 		return
 	}
