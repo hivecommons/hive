@@ -83,11 +83,13 @@ type repoItemDecisionMock struct {
 	issueTitle, issueBody string
 	// issueState shapes GET /issues/7 (empty means open).
 	issueState string
-	// commentError / editError refuse POST /comments or PATCH /issues/N.
-	commentError, editError int
-	statusError             int
-	commentBlockText        string
-	commentStarted          chan struct{}
+	// commentError / editError refuse POST /comments or PATCH /issues/N;
+	// removeError refuses every label DELETE, so a park lift can be made to
+	// fail as it does when the stage writer cannot take the label off.
+	commentError, editError, removeError int
+	statusError                          int
+	commentBlockText                     string
+	commentStarted                       chan struct{}
 	// editPaths records each PATCH path alongside edits.
 	editPaths []string
 	// checkRunsFailures is how many GET /check-runs answer 500 before the
@@ -292,6 +294,10 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 		case r.Method == http.MethodPost && strings.HasSuffix(path, "/labels"):
 			_, _ = io.WriteString(w, `{}`)
 		case r.Method == http.MethodDelete && strings.Contains(path, "/labels/"):
+			if m.removeError != 0 {
+				http.Error(w, `{"message":"label denied"}`, m.removeError)
+				return
+			}
 			m.removed = append(m.removed, path[strings.LastIndex(path, "/")+1:])
 			_, _ = io.WriteString(w, `{}`)
 		case r.Method == http.MethodPatch && strings.Contains(path, "/issues/"):

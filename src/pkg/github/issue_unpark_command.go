@@ -1198,9 +1198,6 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 			WriteTarget{Repo: owner + "/" + repo, Number: number}, "label", HumanAckLabel)
 	}
 	actor := safeGetLogin(candidate.GetUser())
-	if err := c.StageFacts().Unparked(ctx, c.IssueStageRef(owner+"/"+repo, number), actor); err != nil {
-		return false, err
-	}
 	// Only a stage label the issue no longer carries once the engine has
 	// run is reported as removed (projectbluefin/website#926).
 	var lifting []string
@@ -1209,7 +1206,10 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 			lifting = append(lifting, label)
 		}
 	}
-	gone, lingering := c.unparkStageLabelsLifted(ctx, owner, repo, number, lifting)
+	gone, lingering, err := c.submitUnparkAndVerify(ctx, c.IssueStageRef(owner+"/"+repo, number), actor, lifting)
+	if err != nil {
+		return false, err
+	}
 	removed = append(removed, gone...)
 	decision := unparkCommandDecisionText(command)
 	reply := renderUnparkLabelDrivenAcceptedReply(actor, decision, removed, kept, stayingStage, lingering, acknowledge)
@@ -1285,6 +1285,39 @@ func renderUnparkLabelDrivenAcceptedReply(actor, decision string, removed, kept 
 	}
 	b.WriteString(" Any `hold` label is left exactly as it was.")
 	return b.String()
+}
+
+// unparkStageSubmitAttempts bounds how many times an un-park submits its
+// Unparked fact while a stage park label is still on the issue. The fact is
+// idempotent and every attempt re-reads the item, so a retry plans against the
+// labels GitHub has now. One attempt is not enough: a failed DeleteLabel does
+// not stop the stage add (stagelabels.applyPlan), so a single transient
+// failure leaves stage/045 beside the stage the engine just derived, every
+// later label-derived sweep reads 045 as the park and removes the other
+// stage, and the decision surface reports a park it cannot lift
+// (hivecommons/hive#22827, seen on hivecommons/crux#180).
+const unparkStageSubmitAttempts = 3
+
+// submitUnparkAndVerify submits the Unparked fact and reports which of
+// stageLabels came off the issue. A submission that failed while one of them
+// lingers is retried (bounded by unparkStageSubmitAttempts): that is the torn
+// write the retry exists for. A submission that succeeded and still left the
+// label is the derived stage the issue legitimately keeps (a held park), so
+// resubmitting it would only repeat the same no-op write. The last attempt's
+// error is returned, so a retry that converged clears an earlier failure.
+func (c *Client) submitUnparkAndVerify(ctx context.Context, ref stageengine.Ref, actor string, stageLabels []string) (gone, still []string, err error) {
+	pending := stageLabels
+	for attempt := 0; attempt < unparkStageSubmitAttempts; attempt++ {
+		err = c.StageFacts().Unparked(ctx, ref, actor)
+		var goneNow []string
+		goneNow, still = c.unparkStageLabelsLifted(ctx, ref.Owner, ref.Repo, ref.Number, pending)
+		gone = append(gone, goneNow...)
+		if len(still) == 0 || err == nil {
+			return gone, still, err
+		}
+		pending = still
+	}
+	return gone, still, err
 }
 
 // unparkStageLabelsLifted re-reads the issue once the stage engine has run
@@ -1460,10 +1493,10 @@ func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string
 	}
 	c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
 		WriteTarget{Repo: owner + "/" + repo, Number: number}, "label", HumanAckLabel)
-	if err := c.StageFacts().Unparked(ctx, c.IssueStageRef(owner+"/"+repo, number), actor); err != nil {
+	gone, _, err := c.submitUnparkAndVerify(ctx, c.IssueStageRef(owner+"/"+repo, number), actor, stageLabels)
+	if err != nil {
 		return removed, err
 	}
-	gone, _ := c.unparkStageLabelsLifted(ctx, owner, repo, number, stageLabels)
 	notifyItemRefresh(owner+"/"+repo, number, false)
 	return append(removed, gone...), nil
 }
