@@ -181,3 +181,12 @@ func TestDeliverKickLocked_BusyPaneIsNotWarning(t *testing.T) {
 		t.Errorf("busy-pane skip logged at warn: %s", logBuf.String())
 	}
 }
+
+// deliverKickHeld calls deliverKickLocked with m.mu held, honouring the
+// `Locked` contract: deliverKickLocked releases m.mu across its setup pauses
+// and must be entered with it held.
+func deliverKickHeld(m *Manager, agent *AgentProcess, message, trigger string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.deliverKickLocked(agent, message, trigger)
+}

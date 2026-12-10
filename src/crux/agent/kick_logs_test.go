@@ -272,7 +272,7 @@ func TestDeliverKickLocked_ArchivesAndClearsBeforeInput(t *testing.T) {
 	termSeams(m).captureVisiblePane = func(*AgentProcess) string { return "❯" }
 	agent.kickLogPending = true
 
-	m.deliverKickLocked(agent, "next task", "send-kick")
+	deliverKickHeld(m, agent, "next task", "send-kick")
 
 	if len(events) < 3 || events[0] != "capture" || events[1] != "clear" {
 		t.Fatalf("events = %v, want capture then clear before any pane input", events)
@@ -300,7 +300,7 @@ func TestDeliverKickLocked_NoRotationWithoutPendingOutput(t *testing.T) {
 	termSeams(m).sendKeys = func(*AgentProcess, ...string) {}
 	termSeams(m).captureVisiblePane = func(*AgentProcess) string { return "❯" }
 
-	m.deliverKickLocked(agent, "first task", "startup")
+	deliverKickHeld(m, agent, "first task", "startup")
 
 	if captured {
 		t.Error("capture ran with no pending kick output")
