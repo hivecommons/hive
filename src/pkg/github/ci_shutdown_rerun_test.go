@@ -160,6 +160,40 @@ func TestRerunShutDownCIHead(t *testing.T) {
 		}
 	})
 
+	t.Run("a saturated runner queue skips the re-run without spending the budget", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		SetCIPressure(map[string]CIPressureStatus{"repo": {Level: CIPressureLevelSaturated, Queued: 71}})
+		t.Cleanup(func() { SetCIPressure(nil) })
+		srv, fake := newSharedCIRerunFake(t, nil, cancelledRuns())
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		got, err := c.RerunShutDownCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if got.Rerun || got.Waiting || got.Skipped != "queue-saturated" {
+			t.Fatalf("outcome = %+v, want skipped queue-saturated", got)
+		}
+		fake.mu.Lock()
+		full, jobs := len(fake.fullReruns), len(fake.reruns)
+		fake.mu.Unlock()
+		if full != 0 || jobs != 0 {
+			t.Fatalf("workflow re-runs = %d, failed-jobs re-runs = %d, want none on a saturated queue", full, jobs)
+		}
+		// A busy (not saturated) queue does not stop the re-run, and the
+		// saturated pass left the head's budget whole.
+		SetCIPressure(map[string]CIPressureStatus{"repo": {Level: CIPressureLevelBusy}})
+		for i := 1; i <= ciShutdownRerunMaxPerHead; i++ {
+			got, err = c.RerunShutDownCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+			if err != nil {
+				t.Fatalf("rerun %d after drain: %v", i, err)
+			}
+			if !got.Rerun {
+				t.Fatalf("rerun %d after drain outcome = %+v, want a re-run", i, got)
+			}
+		}
+	})
+
 	t.Run("the per-head budget is spent after two re-runs", func(t *testing.T) {
 		resetCIShutdownRerunLedgerForTest()
 		prs := cancelledRuns()

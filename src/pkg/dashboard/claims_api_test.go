@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -401,5 +402,147 @@ func TestClaims_CompletionPRHoldsClaimBeforeScanSeesIt(t *testing.T) {
 		if c, ok := l.Lookup("myorg/repo1", n); ok {
 			t.Fatalf("issue %d: claim kept for an unverified/merged completion PR: %+v", n, c)
 		}
+	}
+}
+
+// errRateLimited stands in for the GitHub label read failing under a rate
+// limit, as the admission check reports it (hivecommons/hive#22701).
+var errRateLimited = errors.New("checking issue claim labels: 403 API rate limit of 7200 still exceeded")
+
+// A label read that fails for longer than the contributor TTL while the lease
+// keeps renewing must not let the claim lapse, and the claim renews through
+// the full check again once GitHub answers (hivecommons/hive#22701).
+func TestClaims_RenewLeaseKeepsClaimThroughGitHubErrors(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	const identity = "c-worker#a"
+	now := time.Date(2026, 12, 9, 19, 30, 0, 0, time.UTC)
+	l.SetNow(func() time.Time { return now })
+	if err := hub.recordLease(identity, "t-1", "myorg/repo1", 1, "contributor", 3, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 1, Holder: "worker", HolderID: identity, Kind: claims.KindContributor, Session: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	failing := true
+	checks := 0
+	l.SetAdmissionCheck(func(claims.Request) (string, error) {
+		checks++
+		if failing {
+			return "", errRateLimited
+		}
+		return "", nil
+	})
+	// Renew every 2 minutes for 40 minutes, past the 30m contributor TTL.
+	for i := 0; i < 20; i++ {
+		now = now.Add(2 * time.Minute)
+		if err := hub.renewLease(identity, "t-1", now); err != nil {
+			t.Fatal(err)
+		}
+		if n := l.Expire(); n != 0 {
+			t.Fatalf("step %d: release tick dropped %d claims while the lease renews", i, n)
+		}
+	}
+	c, ok := l.Lookup("myorg/repo1", 1)
+	if !ok || c.HolderID != identity || c.Kind != claims.KindContributor {
+		t.Fatalf("claim lapsed during the GitHub outage: %+v (live %v)", c, ok)
+	}
+	if checks == 0 {
+		t.Fatal("renewal stopped trying the admission check during the outage")
+	}
+
+	failing = false
+	before := checks
+	now = now.Add(2 * time.Minute)
+	if err := hub.renewLease(identity, "t-1", now); err != nil {
+		t.Fatal(err)
+	}
+	after, ok := l.Lookup("myorg/repo1", 1)
+	if !ok || after.ExpiresAt != now.Add(claims.DefaultContributorTTL) || checks != before+1 {
+		t.Fatalf("claim not renewed through the admission check after recovery: %+v (live %v), checks %d->%d", after, ok, before, checks)
+	}
+}
+
+// A live lease whose claim is missing (it lapsed while GitHub was
+// unreachable) is re-recorded on its next renewal (hivecommons/hive#22701).
+func TestClaims_RenewLeaseReRecordsMissingClaim(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	conn := &ContributorConnection{
+		profile:     &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:     "a",
+		currentTask: &WSTaskAssign{TaskID: "t-1", Repo: "myorg/repo1", Number: 1},
+		lastPong:    time.Now(), lastLeaseRenew: time.Now(),
+	}
+	hub.mu.Lock()
+	hub.connections["conn-a"] = conn
+	hub.mu.Unlock()
+	identity := identityOf(conn)
+	if err := hub.recordLease(identity, "t-1", "myorg/repo1", 1, "contributor", 3, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 1); ok {
+		t.Fatal("precondition: claim already present")
+	}
+	if err := hub.renewLease(identity, "t-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c, ok := l.Lookup("myorg/repo1", 1)
+	if !ok || c.HolderID != identity || c.Kind != claims.KindContributor || c.Holder != "worker" {
+		t.Fatalf("missing claim not re-recorded for the live lease: %+v (live %v)", c, ok)
+	}
+}
+
+// A person releasing the contributor's claim through DELETE /api/claims is a
+// decision, not a lapse: the next progress renewal must not re-record it,
+// while a claim that lapsed by TTL still is (hivecommons/hive#22701).
+func TestClaims_RenewLeaseKeepsManualReleaseReleased(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	conn := &ContributorConnection{
+		profile:     &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:     "a",
+		currentTask: &WSTaskAssign{TaskID: "t-1", Repo: "myorg/repo1", Number: 1},
+		lastPong:    time.Now(), lastLeaseRenew: time.Now(),
+	}
+	hub.mu.Lock()
+	hub.connections["conn-a"] = conn
+	hub.mu.Unlock()
+	identity := identityOf(conn)
+	if err := hub.recordLease(identity, "t-1", "myorg/repo1", 1, "contributor", 3, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.claimIssueForContributor(conn, "myorg/repo1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := l.Release("myorg/repo1", 1, "maintainer", claims.KindHuman, "released by maintainer"); !ok || err != nil {
+		t.Fatalf("release: ok=%v err=%v", ok, err)
+	}
+	if err := hub.renewLease(identity, "t-1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := l.Lookup("myorg/repo1", 1); ok {
+		t.Fatalf("renewal re-recorded a claim a person released: %+v", c)
+	}
+
+	// A fresh grant clears the mark, so a later lapse is re-recorded again.
+	if _, err := hub.claimIssueForContributor(conn, "myorg/repo1", 1); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(claims.DefaultContributorTTL + time.Minute)
+	l.SetNow(func() time.Time { return later })
+	if n := l.Expire(); n != 1 {
+		t.Fatalf("expected the claim to lapse, expired %d", n)
+	}
+	if err := hub.renewLease(identity, "t-1", later); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := l.Lookup("myorg/repo1", 1); !ok || c.HolderID != identity {
+		t.Fatalf("lapsed claim not re-recorded: %+v (live %v)", c, ok)
+	}
+}
+
+// expiredClaimNames names each released claim for the release tick's log.
+func TestClaims_ExpiredClaimNames(t *testing.T) {
+	got := expiredClaimNames([]claims.Claim{{Repo: "projectbluefin/media-writer", Issue: 367, Holder: "Danathar", Kind: claims.KindContributor}})
+	if len(got) != 1 || got[0] != "projectbluefin/media-writer#367 (Danathar, contributor)" {
+		t.Fatalf("expiredClaimNames = %v", got)
 	}
 }

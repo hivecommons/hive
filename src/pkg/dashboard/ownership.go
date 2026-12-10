@@ -176,6 +176,10 @@ const (
 	// overview breakdown but are not pipeline work.
 	repoWorkBucketHiveAdvisory        = "hive_advisory"
 	repoWorkBucketDependencyDashboard = "dependency_dashboard"
+	// repoWorkBucketCarried is a PR-only bucket: a PR an open stack PR
+	// carries, or a native-stack layer waiting on a lower red layer
+	// (hivecommons/hive#22615).
+	repoWorkBucketCarried = "carried"
 )
 
 // Ownership is the server's your-turn decision for one issue or pull

@@ -76,6 +76,7 @@ const (
 	hiveEmptyDiffReasonTooFresh   = "head-too-fresh"
 	hiveEmptyDiffReasonGated      = "writeback-gated"
 	hiveEmptyDiffReasonDraft      = "draft"
+	hiveEmptyDiffReasonCarried    = "carried"
 	hiveEmptyDiffReasonNotHive    = hiveSupersededReasonNotHive
 	hiveEmptyDiffReasonHeld       = hiveSupersededReasonHeld
 	hiveEmptyDiffReasonKeepOpen   = hiveSupersededReasonKeepOpen
@@ -333,6 +334,12 @@ func (c *Client) closeHiveRedundantPR(ctx context.Context, repo string, pr *gh.P
 	}
 	owner, name := c.splitRepo(repo)
 	repo = owner + "/" + name
+	if _, carried := c.CarriedIn(repo, pr.GetNumber(), prHeadSHA(pr)); carried {
+		// A carried PR's code lands with its stack PR; closing it here
+		// would race the stack (hivecommons/hive#22615).
+		out.Verdict, out.Reason = hiveEmptyDiffVerdictKeep, hiveEmptyDiffReasonCarried
+		return out, nil
+	}
 	enabled, level := c.supersededAutoClosePolicyFor(repo)
 	identity := c.getHiveIdentity()
 	if identity.AppLogin == "" {

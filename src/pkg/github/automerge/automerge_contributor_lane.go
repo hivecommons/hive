@@ -570,6 +570,9 @@ func (c *Engine) prefilterContributorLanePRIn(ctx context.Context, owner, repo s
 	if pr.GetDraft() {
 		return "draft"
 	}
+	if reason := c.stackedSkipReason(owner, repo, pr); reason != "" {
+		return reason
+	}
 	author := hgithub.SafeGetLogin(pr.GetUser())
 	if strings.TrimSpace(author) == "" {
 		return contributorLaneReasonNoAuthor

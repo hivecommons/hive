@@ -36,7 +36,8 @@ type ciShutdownRerunTransport interface {
 // suppressNudgeWithCIRerun decides whether the stage-072 nudge for one
 // observation should be replaced by a failed-jobs re-run through the
 // Actions API. Suppression holds while a re-run reached GitHub or one is
-// still in flight; once the per-head budget is spent, a real failure is
+// still in flight, or while the re-run is deferred by a saturated runner
+// queue; once the per-head budget is spent, a real failure is
 // among the red runs, or the write-back gate refused, the normal nudge
 // proceeds - the fix task's prompt carries the matching instruction to
 // never answer infrastructure noise with an empty commit.
@@ -64,6 +65,15 @@ func (c *Engine) suppressNudgeWithCIRerun(ctx context.Context, obs stageObservat
 	}
 	if outcome.Waiting {
 		c.info("stage labels: contributor nudge waits on the in-flight failed-jobs re-run",
+			"repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA)
+		return true
+	}
+	if outcome.Skipped == hgithub.CIShutdownRerunSkippedQueueSaturated {
+		// The re-run is deferred, not refused: the head keeps its budget and
+		// is re-run once the queue drains. A fix task here would invite the
+		// retrigger commit #22622 removed, and a new head's full CI run adds
+		// more load to the saturated queue than a failed-jobs re-run.
+		c.info("stage labels: contributor nudge held while the runner queue is saturated",
 			"repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA)
 		return true
 	}

@@ -697,6 +697,13 @@ func IsUpdateBranchStaleHead(err error) bool {
 }
 
 func (c *Client) updateBranch(ctx context.Context, repo string, number int, expectedHeadSHA string, observedBaseSHA string) error {
+	if entry, ok := c.NativeStackEntry(repo, number); ok {
+		// A layer of a GitHub native stack is rebased by GitHub (after a
+		// lower layer merges) or by `gh stack rebase`, never one layer at a
+		// time by the hive (hivecommons/hive#22615). Reported as a
+		// deliberate deferral so no caller escalates it as a failure.
+		return fmt.Errorf("%w: %s#%d is layer %d of native stack %d", ErrBaseRefreshAwaitingAdmission, repo, number, entry.Position, entry.Stack)
+	}
 	if c == nil || c.client == nil {
 		return ErrNoGitHubClient
 	}

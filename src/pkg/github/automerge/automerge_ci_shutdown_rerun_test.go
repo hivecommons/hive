@@ -54,6 +54,12 @@ func TestSuppressNudgeWithCIRerun(t *testing.T) {
 			t.Fatal("an in-flight re-run must suppress the contributor nudge")
 		}
 	})
+	t.Run("a re-run deferred by a saturated queue holds the nudge", func(t *testing.T) {
+		c := &Engine{transport: &ciShutdownRerunStubTransport{outcome: hgithub.CIShutdownRerunOutcome{Skipped: hgithub.CIShutdownRerunSkippedQueueSaturated}}}
+		if !c.suppressNudgeWithCIRerun(context.Background(), ciShutdownObservation()) {
+			t.Fatal("a queue-saturated skip must hold the contributor nudge until the queue drains")
+		}
+	})
 	t.Run("a skipped re-run lets the nudge proceed", func(t *testing.T) {
 		for _, skipped := range []string{"not-shutdown", "already-rerun", "carried", "rerun-forbidden", "no-failed-runs"} {
 			c := &Engine{transport: &ciShutdownRerunStubTransport{outcome: hgithub.CIShutdownRerunOutcome{Skipped: skipped}}}

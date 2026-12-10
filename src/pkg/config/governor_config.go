@@ -62,6 +62,11 @@ type GovernorConfig struct {
 	// it suggests cadence changes between modes by agent class; a person
 	// applies them from the dashboard. See flow_balance.go.
 	FlowBalance FlowBalanceConfig `yaml:"flow_balance,omitempty" json:"flow_balance,omitzero"`
+	// StackedPRs is governor.stacked_prs (hivecommons/hive#22615): how the
+	// governor recognises a PR another open PR carries (a stack PR) and
+	// stops treating it as red work of its own. On by default; see
+	// StackedPRsConfig.
+	StackedPRs StackedPRsConfig `yaml:"stacked_prs,omitempty" json:"stacked_prs,omitzero"`
 	// ProducerHold records the state of Drain mode (hivecommons/hive#22459):
 	// while engaged, every producing agent is paused in every governor mode and
 	// the previous cadences are saved here so release restores them exactly.

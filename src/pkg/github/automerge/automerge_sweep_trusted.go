@@ -46,6 +46,9 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 	if pr.GetDraft() {
 		return reject("draft")
 	}
+	if reason := c.stackedSkipReason(owner, repo, pr); reason != "" {
+		return reject(reason)
+	}
 	author := hgithub.SafeGetLogin(pr.GetUser())
 	lane, laneOK := c.sweepLaneForAuthor(author)
 	if !laneOK {
@@ -621,6 +624,9 @@ func (c *Engine) prefilterSelfAuthoredPRIn(owner, repo string, pr *gh.PullReques
 	if pr.GetDraft() {
 		return "draft"
 	}
+	if reason := c.stackedSkipReason(owner, repo, pr); reason != "" {
+		return reason
+	}
 	// trusted waives the sentinel label for the App's own and trusted-bot
 	// pull requests only. A promotion pull request's author is not trusted,
 	// so a sentinel label on it (a finding the promotion check did not set
@@ -679,6 +685,9 @@ func (c *Engine) prefilterTrustedAuthorPR(owner, repo string, pr *gh.PullRequest
 	}
 	if pr.GetDraft() {
 		return "draft"
+	}
+	if reason := c.stackedSkipReason(owner, repo, pr); reason != "" {
+		return reason
 	}
 	labels := labelNames(pr.Labels)
 	if reason := c.humanMergeRequiredReason(pr.GetTitle(), labels); reason != "" {

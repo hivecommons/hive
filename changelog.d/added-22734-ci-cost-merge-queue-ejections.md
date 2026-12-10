@@ -1,1 +1,0 @@
-- `GET /api/ci-cost` now reports `merge_queue`: merge-queue ejections by reason (failure, timed out, startup failure, action required, cancelled) with the workflows behind them, plus requeued groups and the ejection share, from the window's `merge_group` runs at no extra API cost (#22734).
