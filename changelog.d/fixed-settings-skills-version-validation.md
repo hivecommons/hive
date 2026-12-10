@@ -1,0 +1,1 @@
+- Settings → Skills now validates skill versions (dotted numeric, 1 to 3 parts) on write and on load, and shows a warning count on the Settings control when any registry file will not load.

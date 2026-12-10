@@ -39,8 +39,11 @@ type skillsView struct {
 	Dir      string               `json:"dir"`
 	CapBytes int                  `json:"capBytes"`
 	Skills   []skillreg.FileEntry `json:"skills"`
-	Default  []string             `json:"default"`
-	Agents   []agentSkillView     `json:"agents"`
+	// SkippedCount is how many listed files the loader will not load. It is
+	// the same signal the top-bar Settings badge reads from /api/status.
+	SkippedCount int              `json:"skippedCount"`
+	Default      []string         `json:"default"`
+	Agents       []agentSkillView `json:"agents"`
 }
 
 // buildSkillsView assembles the list and the current declarations. It never
@@ -53,12 +56,19 @@ func (s *Server) buildSkillsView() (skillsView, error) {
 	if entries == nil {
 		entries = []skillreg.FileEntry{}
 	}
+	skipped := 0
+	for _, e := range entries {
+		if !e.Loaded {
+			skipped++
+		}
+	}
 	view := skillsView{
-		Dir:      skillsConventionalDir,
-		CapBytes: skillreg.MaxInjectionBytes,
-		Skills:   entries,
-		Default:  []string{},
-		Agents:   []agentSkillView{},
+		Dir:          skillsConventionalDir,
+		CapBytes:     skillreg.MaxInjectionBytes,
+		Skills:       entries,
+		SkippedCount: skipped,
+		Default:      []string{},
+		Agents:       []agentSkillView{},
 	}
 	if s.deps == nil || s.deps.Config == nil {
 		return view, nil
@@ -150,6 +160,8 @@ func (s *Server) handleSkillFilePut(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, skillreg.ErrSkillTooLarge):
 			code = http.StatusRequestEntityTooLarge
+		case errors.Is(err, skillreg.ErrInvalidSkillVersion):
+			code = http.StatusUnprocessableEntity
 		case errors.Is(err, skillreg.ErrSymlink), errors.Is(err, skillreg.ErrNotRegular):
 			code = http.StatusConflict
 		}
