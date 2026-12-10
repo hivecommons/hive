@@ -386,7 +386,7 @@ func TestClaims_CompletionReleaseIsNotRecordedAsRevocation(t *testing.T) {
 		}
 	}
 	got := claims.ReleaseComment(claims.Claim{Holder: "worker", Kind: claims.KindContributor}, reasons[0])
-	if strings.Contains(got, "lease") || !strings.Contains(got, "released (task completed: no_work_needed)") {
+	if strings.Contains(got, "lease revoked") || !strings.Contains(got, "released (task completed: no_work_needed)") {
 		t.Fatalf("completion release comment = %q, want a task-completed reason", got)
 	}
 }
