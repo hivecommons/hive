@@ -1,0 +1,209 @@
+package scheduler
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
+)
+
+// Active stacking, dependent mode (hivecommons/hive#22846, part of #22840).
+//
+// An issue with an open "blocked by" dependency is held out of the kick
+// list until its blocker closes (#9839). When the blocker already has an
+// open hive PR, that hold costs the whole open-to-merge time of the PR.
+// With governor.stacked_prs.mode set to dependent (or family) the hive
+// dispatches such an issue at once instead, as the next layer of a GitHub
+// native stack: the agent branches off the prerequisite PR's head and opens
+// its PR with that head branch as the base. From then on the existing
+// native-stack rules (#22715) apply unchanged: only the lowest red layer
+// gets fixes, no layer is updated alone, and the stack merges bottom-up.
+//
+// Every guard falls back to today's hold:
+//   - mode off (the default) never stacks;
+//   - the GitHub serving the hive must expose PullRequest.stackEntry;
+//   - exactly one open blocker, in the issue's own repository (a layer has
+//     one parent, and native stacks cannot cross repositories);
+//   - exactly one open, same-repo (never a fork) PR closes that blocker;
+//   - that PR is the hive's own (never a person's PR head, the #20634 /
+//     #20635 rules);
+//   - if it is already a native-stack layer it must be the top one, and the
+//     stack with the new layer must stay within max_layers.
+
+// Reasons planDependentLayer holds an issue (log values).
+const (
+	stackHoldModeOff        = "mode off"
+	stackHoldNoNativeStacks = "native stacks unavailable"
+	stackHoldBlockers       = "not exactly one open blocker"
+	stackHoldCrossRepo      = "blocker in another repository"
+	stackHoldNoPrereqPR     = "no open PR closes the blocker"
+	stackHoldAmbiguous      = "several open PRs close the blocker"
+	stackHoldFork           = "prerequisite PR is from a fork"
+	stackHoldPersonHead     = "prerequisite PR is not the hive's"
+	stackHoldNotTop         = "prerequisite PR is not the top layer of its stack"
+	stackHoldMaxLayers      = "stack would exceed max_layers"
+)
+
+// stackLayerPlan is how a dependency-blocked issue is dispatched as the
+// next layer of a native stack.
+type stackLayerPlan struct {
+	// Prereq is the open hive PR the new layer stacks on.
+	Prereq int
+	// BaseRef is the prerequisite's head branch: the new layer's base.
+	BaseRef string
+	// Blocker is the issue key the prerequisite PR closes.
+	Blocker string
+	// Layer is the new layer's position in the stack (2 for a first stack).
+	Layer int
+}
+
+// kickLine is the instruction rendered under the issue's offer line.
+func (p stackLayerPlan) kickLine() string {
+	return fmt.Sprintf("    ↳ stacked dispatch: its blocker %s is in open PR #%d. Branch off `%s` (not the default branch) and open your PR with base `%s`, as layer %d of #%d's GitHub native stack (`gh stack` when available); write `Stacked on #%d` in the body. Do not push to #%d's branch.\n",
+		p.Blocker, p.Prereq, p.BaseRef, p.BaseRef, p.Layer, p.Prereq, p.Prereq, p.Prereq)
+}
+
+// SetNativeStacksAvailable installs the probe for GitHub native stacks
+// (github.Client.NativeStacksSupported). nil, the default, means
+// unavailable: dependent work is held exactly as before.
+func (s *Scheduler) SetNativeStacksAvailable(fn func() bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nativeStacks = fn
+}
+
+func (s *Scheduler) nativeStacksAvailable() bool {
+	s.mu.RLock()
+	fn := s.nativeStacks
+	s.mu.RUnlock()
+	return fn != nil && fn()
+}
+
+// stackActive reports whether mode asks the hive to build stacks.
+func stackActive(mode string) bool {
+	return mode == config.StackModeDependent || mode == config.StackModeFamily
+}
+
+// planDependentLayer decides whether blocked issue may be dispatched now as
+// the next layer of a native stack, from the kick's PR view. It returns the
+// plan, or the reason the issue stays held.
+func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool) (stackLayerPlan, string) {
+	if !stackActive(pol.Mode) {
+		return stackLayerPlan{}, stackHoldModeOff
+	}
+	if !native {
+		return stackLayerPlan{}, stackHoldNoNativeStacks
+	}
+	open := issue.OpenBlockers()
+	if len(open) != 1 {
+		return stackLayerPlan{}, stackHoldBlockers
+	}
+	blocker := open[0]
+	hash := strings.LastIndex(blocker, "#")
+	if hash <= 0 {
+		return stackHoldPlan(stackHoldCrossRepo)
+	}
+	blockerRepo := blocker[:hash]
+	blockerNum, err := strconv.Atoi(blocker[hash+1:])
+	if err != nil || blockerNum <= 0 || !sameRepoSpelling(blockerRepo, issue.Repo) {
+		return stackHoldPlan(stackHoldCrossRepo)
+	}
+	var prereq *github.PullRequest
+	seen := map[int]bool{}
+	for i := range prs {
+		pr := &prs[i]
+		if seen[pr.Number] || !sameRepoSpelling(pr.Repo, issue.Repo) || !pr.MergedAt.IsZero() || !pr.ClosedAt.IsZero() ||
+			(pr.State != "" && !strings.EqualFold(pr.State, github.PRStateOpen)) {
+			continue
+		}
+		closes := false
+		for _, li := range closingIssueLinks(*pr) {
+			if li.Number == blockerNum && (li.Repo == "" || sameRepoSpelling(li.Repo, issue.Repo)) {
+				closes = true
+				break
+			}
+		}
+		if !closes {
+			continue
+		}
+		seen[pr.Number] = true
+		if prereq != nil {
+			return stackHoldPlan(stackHoldAmbiguous)
+		}
+		prereq = pr
+	}
+	if prereq == nil {
+		return stackHoldPlan(stackHoldNoPrereqPR)
+	}
+	if prereq.FromFork || strings.TrimSpace(prereq.HeadRef) == "" {
+		return stackHoldPlan(stackHoldFork)
+	}
+	if !prereq.HiveAttributed && !prereq.AppAuthored {
+		return stackHoldPlan(stackHoldPersonHead)
+	}
+	layers := 1
+	if ns := prereq.NativeStack; ns != nil && ns.OpenSize > 0 {
+		if ns.OpenPosition != ns.OpenSize {
+			return stackHoldPlan(stackHoldNotTop)
+		}
+		layers = ns.OpenSize
+	}
+	maxLayers := pol.MaxLayers
+	if maxLayers < 1 {
+		maxLayers = config.DefaultStackMaxLayers
+	}
+	if layers+1 > maxLayers {
+		return stackHoldPlan(stackHoldMaxLayers)
+	}
+	return stackLayerPlan{Prereq: prereq.Number, BaseRef: strings.TrimSpace(prereq.HeadRef), Blocker: blocker, Layer: layers + 1}, ""
+}
+
+func stackHoldPlan(reason string) (stackLayerPlan, string) {
+	return stackLayerPlan{}, reason
+}
+
+// promoteStackableBlocked moves each blocked issue planDependentLayer can
+// stack from blocked to ready, and returns the plans by issueKey. With
+// mode off for every repository it returns its input unchanged and never
+// asks the native-stack probe.
+func (s *Scheduler) promoteStackableBlocked(ready, blocked []github.Issue, prs []github.PullRequest) ([]github.Issue, []github.Issue, map[string]stackLayerPlan) {
+	if s == nil || s.cfg == nil || len(blocked) == 0 {
+		return ready, blocked, nil
+	}
+	var plans map[string]stackLayerPlan
+	var held []github.Issue
+	native, probed := false, false
+	for _, issue := range blocked {
+		pol := s.cfg.Governor.StackedPRsPolicyFor(issue.Repo)
+		if !stackActive(pol.Mode) {
+			held = append(held, issue)
+			continue
+		}
+		if !probed {
+			native, probed = s.nativeStacksAvailable(), true
+		}
+		plan, reason := planDependentLayer(issue, pol, prs, native)
+		if reason != "" {
+			if s.logger != nil {
+				s.logger.Debug("active stacking: dependent issue held", "issue", issueDisplayRef(issue), "reason", reason)
+			}
+			held = append(held, issue)
+			continue
+		}
+		if plans == nil {
+			plans = map[string]stackLayerPlan{}
+		}
+		plans[issueKey(issue)] = plan
+		ready = append(ready, issue)
+		if s.logger != nil {
+			s.logger.Info("active stacking: dependent issue dispatched as the next stack layer",
+				"issue", issueDisplayRef(issue), "prereq", plan.Prereq, "base", plan.BaseRef, "layer", plan.Layer)
+		}
+	}
+	return ready, held, plans
+}
