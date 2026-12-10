@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.131.0)
+
+### Added
+
+- The governor recognises stacked PRs ([#22615](https://github.com/hivecommons/hive/issues/22615)). A PR an open stack PR carries (its head is one of the stack's commits, or the stack's body says `Carries #N`, believed only from a trusted, non-draft, same-repository stack PR unless the stack and the PR share an author) gets no fix-pr, CI repair or re-run, automerge, or stale-draft and empty-diff handling while the stack is open, and the work view lists it as "Carried in #N"; GitHub native stacks are read when GitHub offers them, with a red upper layer deferred to the lowest red layer, no merge above the lowest open layer and no single-layer update-branch. The hive's own CI re-runs back off while the runner queue holds `governor.ci.rerun_queue_limit` (default 20) queued runs, and the contributor fix-pr instruction forbids empty retrigger commits. Configure with `governor.stacked_prs` (on by default; `on_stack_merged: label|close` labels or closes constituents a merged stack landed).
+- The Overview card's **Agents are working it** row now carries `waits` sub-rows by what each item waits on (not staged yet, waiting for a hive review, waiting on checks, the hive is fixing it, an agent holds it), each with its count and oldest wait, and the review sub-row carries the reviewer autoscaler's capacity (`current`/`max`, at max, backlog, oldest wait), so a reviewer shortage can be told from a fresh dependency-bot wave (#22710).
+
+### Fixed
+
+- Keep a relay contributor's issue claim alive while its lease renews even when GitHub is rate-limited or unreachable, re-record a live lease's missing claim on its next renewal (also after the relay has opened its own PR), and name the released claims in the `expired claims released` log (#22701).
+
 ## 2026-12-09 (v6.130.0)
 
 ### Added
