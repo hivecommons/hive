@@ -54,19 +54,13 @@
   // be 44px tall without breaking the line (tracker-decision-interaction
   // hit-tests the triggers on their own terms); the
   // chevron-strip info cells fill their strip cell, whose height is the
-  // row-strip layout (#17162), not a control size. The decision gate rides
-  // a text line between the title link and the step pill: its hit area
-  // takes the gaps around that line and stops short of the pill (#22814),
-  // so it cannot reach 44px without covering one of them;
-  // tracker-phone-pill hit-tests it against the pill and holds it to the
-  // 24px WCAG 2.5.8 floor. Everything else is a block-ish control and must
-  // meet the floor.
+  // row-strip layout (#17162), not a control size. Everything else is a
+  // block-ish control and must meet the floor.
   const inlineText = el => (getComputedStyle(el).display === 'inline' && el.matches('a, button.ham-decision-trigger'))
     || el.matches('a.ham-ref, a.ham-pr-ref');
   const stripCell = el => el.matches('.ham-chevron-info, .ham-chevron-decision, .ham-chevron-copy .ham-decision-trigger');
-  const gateSegment = el => el.matches('.ham-row-head .ham-human-gate :is(.ham-gate-act, .ham-gate-more, button.ham-gate-status)');
   const controls = [...section.querySelectorAll('button, a[href], input, select, summary, [role="button"], [role="menuitem"], [tabindex]:not([tabindex="-1"]):not(.ham-row):not(.ham-sub)')]
-    .filter(el => visible(el) && !inlineText(el) && !stripCell(el) && !gateSegment(el));
+    .filter(el => visible(el) && !inlineText(el) && !stripCell(el));
   // A compact control may extend its hit area with an absolutely positioned
   // empty ::before or ::after (the progress pill, #17183; the inline repo
   // chip and lead action on phone card rows, #17161): negative insets grow
