@@ -161,6 +161,8 @@ func TestStageTrackerMobileGateHitArea(t *testing.T) {
 		`document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2)`,
 		`'phone: step pill center hits the pill, not a gate action: '`,
 		`'phone: header control center hits the control: '`,
+		`'phone: the header tools disclosure opens its menu'`,
+		`'phone: menu control center hits the control: '`,
 	} {
 		if !strings.Contains(string(probe), want) {
 			t.Errorf("tracker-header-geometry probe lost %q", want)

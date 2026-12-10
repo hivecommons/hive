@@ -137,6 +137,30 @@
           const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
           assert(hit === item || item.contains(hit), 'phone: header control center hits the control: ' + JSON.stringify({ control: item.id || item.className, hit: hit?.className || hit?.tagName || null }));
         }
+        // #22815: pop out, full screen and display live behind the "..." disclosure
+        // at this width. Open it through its public entry point and prove the
+        // three controls are on screen and hit their own centers, then close.
+        const tools = document.getElementById('activity-monitor-tools');
+        if (tools && visible(tools)) {
+          try {
+            toggleStageTrackerTools();
+            await new Promise(requestAnimationFrame);
+            const toolsMenu = document.getElementById('activity-monitor-tools-menu');
+            assert(visible(toolsMenu), 'phone: the header tools disclosure opens its menu');
+            for (const id of ['activity-monitor-popout', 'activity-monitor-fullscreen', 'activity-monitor-display']) {
+              const tool = document.getElementById(id);
+              assert(visible(tool), 'phone: ' + id + ' is reachable in the open menu');
+              if (!tool.getClientRects().length) continue;
+              const box = rect(tool);
+              assert(box.left >= -tolerance && box.right <= innerWidth + tolerance && box.top >= -tolerance && box.bottom <= innerHeight + tolerance, 'phone: menu control stays in the viewport: ' + id);
+              const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+              assert(hit === tool || tool.contains(hit), 'phone: menu control center hits the control: ' + id);
+            }
+          } finally {
+            toggleStageTrackerTools();
+            await new Promise(requestAnimationFrame);
+          }
+        }
       } finally {
         scrollTo({ left: savedScroll.x, top: savedScroll.y, behavior: 'instant' });
         await new Promise(requestAnimationFrame);

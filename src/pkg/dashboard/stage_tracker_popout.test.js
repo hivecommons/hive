@@ -53,6 +53,7 @@ function load(env) {
     pick(/function stageTrackerIsFullscreen\(\) \{[\s\S]*?\n    \}\n/, 'stageTrackerIsFullscreen'),
     pick(/function stageTrackerSetFullscreenLayout\(on\) \{[\s\S]*?\n    \}\n/, 'stageTrackerSetFullscreenLayout'),
     pick(/function stageTrackerFullscreenLabel\(isFull\) \{[\s\S]*?\n    \}\n/, 'stageTrackerFullscreenLabel'),
+    pick(/function stageTrackerSetToolText\(btn, glyphText, labelText\) \{[\s\S]*?\n    \}\n/, 'stageTrackerSetToolText'),
     pick(/function stageTrackerRenderFullscreenButton\(\) \{[\s\S]*?\n    \}\n/, 'stageTrackerRenderFullscreenButton'),
     pick(/function toggleStageTrackerFullscreen\(\) \{[\s\S]*?\n    \}\n/, 'toggleStageTrackerFullscreen'),
     pick(/function stageTrackerFullscreenHotkey\(ev, inTracker, typing, popout\) \{[\s\S]*?\n    \}\n/, 'stageTrackerFullscreenHotkey'),

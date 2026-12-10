@@ -26,6 +26,7 @@ function load(env) {
     pick(/function stageTrackerDisplayUrl\(href, on\) \{[\s\S]*?\n    \}\n/, 'stageTrackerDisplayUrl'),
     pick(/function stageTrackerDisplayHotkey\(ev, inTracker, typing, display, fullscreen\) \{[\s\S]*?\n    \}\n/, 'stageTrackerDisplayHotkey'),
     pick(/function toggleStageTrackerDisplay\(\) \{[\s\S]*?\n    \}\n/, 'toggleStageTrackerDisplay'),
+    pick(/function stageTrackerSetToolText\(btn, glyphText, labelText\) \{[\s\S]*?\n    \}\n/, 'stageTrackerSetToolText'),
     pick(/function stageTrackerRenderDisplayButton\(\) \{[\s\S]*?\n    \}\n/, 'stageTrackerRenderDisplayButton'),
     pick(/function stageTrackerDisplayBlocksRowAction\(ev, display\) \{[\s\S]*?\n    \}\n/, 'stageTrackerDisplayBlocksRowAction'),
     pick(/const STAGE_TRACKER_DISPLAY_OVERLAY_SELECTOR = [^\n]*\n/, 'DISPLAY_OVERLAY_SELECTOR'),
