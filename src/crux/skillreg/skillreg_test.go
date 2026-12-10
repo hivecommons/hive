@@ -150,10 +150,11 @@ func TestMissingDirIsSafe(t *testing.T) {
 	}
 }
 
-func TestLoad_MalformedFileTolerated(t *testing.T) {
+func TestLoad_MalformedFileSkipped(t *testing.T) {
 	dir := t.TempDir()
-	// Malformed front-matter (tab in YAML flow) — must fall back to defaults,
-	// not crash the whole load.
+	// Malformed front-matter (tab in YAML flow) — must be skipped and reported,
+	// not loaded with silent defaults: a half-parsed file cannot honor its own
+	// metadata, and the dashboard now warns about it instead of hiding it.
 	writeSkill(t, dir, "broken.md", "---\nname: [oops\n\tbad yaml\n---\nbody here")
 	writeSkill(t, dir, "good.md", goTestingSkill)
 
@@ -162,20 +163,14 @@ func TestLoad_MalformedFileTolerated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	// good.md always loads; broken.md loads with defaults (name from filename).
-	if n != 2 {
-		t.Fatalf("loaded = %d, want 2", n)
+	if n != 1 {
+		t.Fatalf("loaded = %d, want 1 (broken.md skipped)", n)
 	}
 	if _, ok := r.Get("go-testing"); !ok {
 		t.Error("good skill should still load past a malformed neighbor")
 	}
-	// broken.md keeps its filename as name and full content as body.
-	broken, ok := r.Get("broken")
-	if !ok {
-		t.Fatal("broken skill should load with default name")
-	}
-	if broken.Version != DefaultVersion {
-		t.Errorf("broken version = %q, want default", broken.Version)
+	if _, ok := r.Get("broken"); ok {
+		t.Error("a malformed file must not load under its default name")
 	}
 }
 

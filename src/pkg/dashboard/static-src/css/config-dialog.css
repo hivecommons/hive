@@ -450,6 +450,10 @@
        features instead of one feature with parts, so the rule stays reserved
        for the section boundary and keeps meaning what it means. */
     .config-subgroup { font-size: 0.66rem; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; opacity: 0.75; margin: var(--sp-7) var(--sp-0) var(--sp-4); }
+    /* Settings → Skills: a loaded/skipped badge beside each registry file. */
+    .skills-badge { display: inline-block; padding: 1px 6px; border-radius: var(--radius-sm, 4px); font-size: 0.66rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    .skills-badge.ok { background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green); }
+    .skills-badge.warn { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
     /* Question auto-close section and its live schedule table (#9584). */
     .qa-section { margin: var(--sp-7) var(--sp-0); padding-top: var(--sp-6); border-top: 1px solid var(--border); }
     .qa-section-title { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: var(--sp-3); }
