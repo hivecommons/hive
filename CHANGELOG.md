@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.133.0)
+
+### Added
+
+- A stalled fork PR whose base changed a workflow file since it was cut is now adopted in place when its fix needs no base sync ([#22751](https://github.com/hivecommons/hive/issues/22751)): with maintainer edits allowed, the PR mergeable, no conflict or red check on the head, no `auto_merge.require_current_base` for the repository and a diff that leaves `.github/workflows/` alone, the fixer pushes its fix on top of the existing head instead of the PR parking at `085` as `adoption-stalled:fork-rehome-refused`. When it still parks for that reason, the maintainer ask also offers pushing the requested change to the fork's branch, not only **Update branch**.
+
 ## 2026-12-10 (v6.132.0)
 
 ### Added
