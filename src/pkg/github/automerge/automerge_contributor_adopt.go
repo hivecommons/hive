@@ -902,6 +902,10 @@ func forkRehomeBlockerTextFor(obs stageObservation, block forkUpdateBlock) strin
 			fmt.Fprintf(&b, "**Ask (maintainer):** the fork does not allow edits by maintainers, so ask %s to bring the branch up to date with `%s` (%s), or to turn on \"Allow edits by maintainers\" so you can.", author, base, update)
 		} else {
 			fmt.Fprintf(&b, "**Ask (maintainer):** bring the branch up to date with `%s` yourself (%s), or ask %s to.", base, update, author)
+			// The smallest action (hivecommons/hive#22751): on
+			// projectbluefin/media-writer#83 Update branch alone fixed
+			// nothing, the review finding stayed open.
+			b.WriteString(" If the PR waits only on a requested change, the smaller step is to push that change to the fork's branch yourself (maintainer edits are allowed), on top of the current head and without updating the branch; **Update branch** alone leaves the review finding open.")
 		}
 		b.WriteString(conflict)
 		b.WriteString(" The update is a merge, so the contributor's commits and sign-off stay, and the new head goes through CI, `/test` and review as usual.")
@@ -1193,7 +1197,10 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 	appLogin := strings.TrimSpace(c.transport.AppBotLogin())
 	canPushInPlace := false
 	if policy.AdoptInPlace && !requested && !forced {
-		canPushInPlace = c.canPushToPRBranch(ctx, obs)
+		// A fork head whose own diff leaves .github/workflows/ alone may be
+		// adopted in place without syncing the base (hivecommons/hive#22751).
+		headEditsWorkflows := err != nil || fence == contributorLaneReasonWorkflowPath
+		canPushInPlace = c.canAdoptInPlace(ctx, obs, headEditsWorkflows)
 	}
 	dcoRehome := adoptionNeedsDCORehome(obs, canPushInPlace, hiveAuthoredPR(obs, policy, appLogin))
 	if !requested && adoptionFromFork(obs) && !(policy.AdoptInPlace && canPushInPlace && !dcoRehome) {
@@ -2341,11 +2348,29 @@ func adoptionFromFork(obs stageObservation) bool {
 // head in the base repo always; a fork head only with "allow edits by
 // maintainers", which the list payload omits, so one GET resolves it.
 func (c *Engine) canPushToPRBranch(ctx context.Context, obs stageObservation) bool {
+	return c.canPushToPRBranchFor(ctx, obs, false, false)
+}
+
+// canAdoptInPlace is canPushToPRBranch for the adoption decision: a fork
+// head that canPushToPRBranch refuses only because the base changed a
+// workflow file since the merge-base is still adoptable in place when its
+// fix needs no base sync (forkBaseSyncNeeded). The fixer then pushes its
+// commit on top of the existing head and leaves the base alone; no workflow
+// change from the base reaches the fork, so GitHub accepts the App's push
+// (projectbluefin/media-writer#83, hivecommons/hive#22751). headEditsWorkflows
+// (the PR's own diff touches .github/workflows/, or it is unreadable) keeps
+// the refusal: the fix would likely touch them too.
+func (c *Engine) canAdoptInPlace(ctx context.Context, obs stageObservation, headEditsWorkflows bool) bool {
+	return c.canPushToPRBranchFor(ctx, obs, true, headEditsWorkflows)
+}
+
+func (c *Engine) canPushToPRBranchFor(ctx context.Context, obs stageObservation, staleForkOK, headEditsWorkflows bool) bool {
 	if obs.HeadRepo == "" {
 		return false
 	}
 	sameRepo := strings.EqualFold(obs.HeadRepo, obs.Owner+"/"+obs.Repo)
-	if c.baseSyncTouchesWorkflows(ctx, obs, sameRepo) {
+	baseSyncBlocked := c.baseSyncTouchesWorkflows(ctx, obs, sameRepo)
+	if baseSyncBlocked && (sameRepo || !staleForkOK || headEditsWorkflows) {
 		return false
 	}
 	if sameRepo {
@@ -2356,7 +2381,44 @@ func (c *Engine) canPushToPRBranch(ctx context.Context, obs stageObservation) bo
 		c.warn("stage labels: adoption could not read maintainer_can_modify; superseding", "repo", obs.Display, "pr", obs.Number, "error", err)
 		return false
 	}
-	return pr.GetMaintainerCanModify()
+	if !pr.GetMaintainerCanModify() {
+		return false
+	}
+	if baseSyncBlocked {
+		if why := c.forkBaseSyncNeeded(obs, pr); why != "" {
+			c.info("stage labels: fork PR needs a base sync the App cannot push; not adopting in place", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "needs", why)
+			return false
+		}
+		c.info("stage labels: adopting fork PR in place without syncing the base; the fix goes on the existing head", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "head_repo", obs.HeadRepo)
+	}
+	return true
+}
+
+// forkBaseSyncNeeded names why a fork PR's fix would need its branch
+// brought up to date with the base first, or "" when a fix pushed on top of
+// the existing head is enough: the repository does not require a current
+// base (the merge queue, if any, tests the merged result), GitHub reads the
+// PR as mergeable, nothing reports a conflict, and no check is red on the
+// head (a red check may be one the base has since fixed, which only a base
+// sync brings in). An unknown mergeability counts as needing one.
+func (c *Engine) forkBaseSyncNeeded(obs stageObservation, pr *gh.PullRequest) string {
+	switch {
+	case c.requireCurrentBaseFor(obs.Owner + "/" + obs.Repo):
+		return "require-current-base"
+	case pr.Mergeable == nil:
+		return "mergeable-unknown"
+	case !pr.GetMergeable():
+		return "conflicting"
+	case strings.EqualFold(pr.GetMergeableState(), "dirty"), strings.EqualFold(pr.GetMergeableState(), "behind"):
+		return "mergeable-state-" + strings.ToLower(pr.GetMergeableState())
+	case supersedeHeadConflicts(obs):
+		return "conflicting"
+	case obs.Detail.RedCheck(obs.HeadSHA) != "",
+		strings.HasPrefix(obs.Reason, "required-check-failing:"), strings.HasPrefix(obs.Reason, "check-failing:"),
+		strings.HasPrefix(obs.LaneReason, "required-check-failing:"), strings.HasPrefix(obs.LaneReason, "check-failing:"):
+		return "red-check"
+	}
+	return ""
 }
 
 // pushAccessLost reports only a confirmed denial on a fork. Unlike the
