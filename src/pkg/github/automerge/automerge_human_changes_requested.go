@@ -189,7 +189,7 @@ func (c *Engine) humanChangesRequestedForHeadRead(ctx context.Context, owner, re
 			// A later trusted approval on this same head can acknowledge a body-
 			// only fix. Persist it so the planner also stops scheduling a fix.
 			if approval, approved := c.laterTrustedApproval(ctx, owner, repo, number, head, standing.RecordedAt); approved {
-				if _, recorded := c.recordTrustedApproval(owner, repo, number, head, approval, false); recorded {
+				if _, recorded := c.recordTrustedApproval(owner, repo, number, head, approval, nil); recorded {
 					return false, readOK
 				}
 			}
@@ -560,9 +560,14 @@ func (c *Engine) laterTrustedApprovalBy(ctx context.Context, owner, repo string,
 // the record again wherever reconcileReviewBackedApproval runs: the self
 // lane's change-request read, the requires_human release
 // (trustedHumanApprovalForRequiresHuman) and, for a record made over a
-// delegated direction (supersedesDelegated), every stage pass that reads
-// it (foldRecordedDecision). False when the record could not be written.
-func (c *Engine) recordTrustedApproval(owner, repo string, number int, head string, approval *gh.PullRequestReview, supersedesDelegated bool) (review.HumanChangeRequest, bool) {
+// direction (over, SupersedesDirection), every stage pass that reads it
+// (foldRecordedDecision). False when the record could not be written.
+//
+// A record made over a direction is stamped after it: the store answers
+// with the newest RecordedAt, and a person's own approval may precede the
+// sweep's record of their typed direction (submitted after CommentedAt,
+// before RecordedAt).
+func (c *Engine) recordTrustedApproval(owner, repo string, number int, head string, approval *gh.PullRequestReview, over *review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
 	if c == nil || c.humanChangeRequests == nil || approval == nil || strings.TrimSpace(head) == "" {
 		return review.HumanChangeRequest{}, false
 	}
@@ -571,7 +576,10 @@ func (c *Engine) recordTrustedApproval(owner, repo string, number int, head stri
 		Source: review.HumanChangeRequestSourceReview, SourceID: approval.GetID(),
 		Actor: hgithub.SafeGetLogin(approval.GetUser()), Body: approval.GetBody(), URL: approval.GetHTMLURL(),
 		Kind: review.HumanChangeRequestKindApprove, RecordedAt: approval.GetSubmittedAt().Time,
-		SupersedesDelegated: supersedesDelegated,
+		SupersedesDirection: over != nil,
+	}
+	if over != nil && !req.RecordedAt.After(over.RecordedAt) {
+		req.RecordedAt = over.RecordedAt.Add(time.Nanosecond)
 	}
 	if err := c.humanChangeRequests.Record(req); err != nil {
 		c.warn("could not record approval clearing human change request", "pr", number, "error", err)

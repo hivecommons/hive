@@ -788,7 +788,7 @@ func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservati
 	if c == nil || c.humanChangeRequests == nil {
 		return nil
 	}
-	// The delegated-direction reads run once per head per pass, on the first
+	// The direction reads run once per head per pass, on the first
 	// observation that reaches it (tried). superseded is the direction an
 	// approval replaced on a head this pass, and revoked the approval a
 	// dismissal took back: the lanes read the store before either change,
@@ -805,7 +805,7 @@ func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservati
 		req, ok := c.recordedDecisionFor(ctx, o.Owner, o.Repo, o.Number, o.BaseRef, o.HeadSHA)
 		if ok && !tried[o.HeadSHA] {
 			tried[o.HeadSHA] = true
-			req, ok = c.revalidateDelegatedDecision(ctx, *o, req, superseded, revoked)
+			req, ok = c.revalidateRecordedDecision(ctx, *o, req, superseded, revoked)
 		}
 		if approval, dropped := revoked[o.HeadSHA]; dropped && (!ok || !req.IsApproval()) {
 			dropRevokedApproval(o, approval)
@@ -888,18 +888,18 @@ func (c *Engine) foldHeadApproval(ctx context.Context, tracker *StageTracker, li
 	}
 }
 
-// revalidateDelegatedDecision is the decision standing on o's head once the
+// revalidateRecordedDecision is the decision standing on o's head once the
 // superseding-approval rule has run on req, the recorded one. An approval
-// this pass recorded over a direction (SupersedesDelegated) is checked
+// this pass recorded over a direction (SupersedesDirection) is checked
 // against the live review first (reconcileReviewBackedApproval, which drops
 // it only on a definite read): a dismissed one is dropped and noted in
 // revoked, and the direction under it stands again. A direction is then
 // superseded by a later trusted approval (supersedeDirection, noted in
 // superseded). Any other decision is returned as it is, with no read. False
 // when nothing stands on the head any more.
-func (c *Engine) revalidateDelegatedDecision(ctx context.Context, o stageObservation, req review.HumanChangeRequest, superseded, revoked map[string]review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
+func (c *Engine) revalidateRecordedDecision(ctx context.Context, o stageObservation, req review.HumanChangeRequest, superseded, revoked map[string]review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
 	var dropped review.HumanChangeRequest
-	if req.IsApproval() && req.SupersedesDelegated && req.Source == review.HumanChangeRequestSourceReview {
+	if req.IsApproval() && req.SupersedesDirection && req.Source == review.HumanChangeRequestSourceReview {
 		standing, found := c.reconcileReviewBackedApproval(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA)
 		if !found {
 			// A failed Forget still took the record out of memory: read
@@ -910,7 +910,7 @@ func (c *Engine) revalidateDelegatedDecision(ctx context.Context, o stageObserva
 			dropped = req
 			if !found {
 				revoked[o.HeadSHA] = dropped
-				c.info("stage labels: approval over a delegated direction was taken back; no decision stands on the head", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID)
+				c.info("stage labels: approval over a direction was taken back; no decision stands on the head", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID)
 				return review.HumanChangeRequest{}, false
 			}
 			req = standing
@@ -923,7 +923,7 @@ func (c *Engine) revalidateDelegatedDecision(ctx context.Context, o stageObserva
 	}
 	if dropped.SourceID != 0 && !req.IsApproval() {
 		revoked[o.HeadSHA] = dropped
-		c.info("stage labels: approval over a delegated direction was taken back; the direction stands again", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID, "direction_by", req.Actor)
+		c.info("stage labels: approval over a direction was taken back; the direction stands again", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID, "direction_by", req.Actor)
 	}
 	return req, true
 }
@@ -983,7 +983,7 @@ func (c *Engine) supersedeDirection(ctx context.Context, o stageObservation, dir
 	if _, _, carried, definite := c.carriedTrustedHumanChangesRequested(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA, reviews); carried || !definite {
 		return review.HumanChangeRequest{}, false
 	}
-	req, ok := c.recordTrustedApproval(o.Owner, o.Repo, o.Number, o.HeadSHA, approval, true)
+	req, ok := c.recordTrustedApproval(o.Owner, o.Repo, o.Number, o.HeadSHA, approval, &direction)
 	if ok {
 		c.info("stage labels: direction superseded by a later trusted approval", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "delegated", direction.Delegated, "direction_by", direction.Actor, "recorded_at", direction.RecordedAt, "approved_by", req.Actor, "approved_at", req.RecordedAt)
 	}

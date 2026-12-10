@@ -114,6 +114,9 @@ func TestFoldRecordedDecisionDelegatedDirectionYieldsToLaterApproval(t *testing.
 		// direction stands, and wantRequester names who blocks.
 		approver      string
 		wantRequester string
+		// commentedAt is when the typed decision was posted (CommentedAt);
+		// zero when unknown, so the direction is timed from RecordedAt.
+		commentedAt time.Time
 	}{
 		{
 			name:      "delegated direction, the operator approves later: superseded",
@@ -167,6 +170,21 @@ func TestFoldRecordedDecisionDelegatedDirectionYieldsToLaterApproval(t *testing.
 			sourceID: 4242, reviews: []map[string]any{delegatedReview(2, "bob", "APPROVED", "sha7", "2026-10-28T00:30:00Z")},
 			laneRequester: "bob", wantRequester: "bob",
 		},
+		{
+			// The sweep recorded the typed direction at 01:00, after the
+			// person approved at 00:45 the head they had answered at 00:30:
+			// the approval must still become the head's newest decision.
+			name:     "typed direction, that person approves before the sweep records it: superseded",
+			sourceID: 4242, commentedAt: time.Date(2026, 10, 28, 0, 30, 0, 0, time.UTC),
+			reviews:       []map[string]any{delegatedReview(2, "bob", "APPROVED", "sha7", "2026-10-28T00:45:00Z")},
+			laneRequester: "bob", approver: "bob",
+		},
+		{
+			name:     "typed direction, that person's approval before they typed it: the direction stands",
+			sourceID: 4242, commentedAt: time.Date(2026, 10, 28, 0, 30, 0, 0, time.UTC),
+			reviews:       []map[string]any{delegatedReview(2, "bob", "APPROVED", "sha7", "2026-10-28T00:15:00Z")},
+			laneRequester: "bob", wantRequester: "bob",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := newSelfSweepGuardAPI(t, selfSweepFixture{reviews: tc.reviews})
@@ -174,7 +192,14 @@ func TestFoldRecordedDecisionDelegatedDirectionYieldsToLaterApproval(t *testing.
 			c := newAutoMergeSweepClient(api.URL)
 			store := review.NewHumanChangeRequests("")
 			c.humanChangeRequests = store
-			recordDirection(t, store, "acme/widget", 7, "sha7", "bob", tc.sourceID, tc.delegated, recorded)
+			if err := store.Record(review.HumanChangeRequest{
+				Repo: "acme/widget", Number: 7, HeadSHA: "sha7",
+				Source: review.HumanChangeRequestSourceDecision, SourceID: tc.sourceID,
+				Actor: "bob", Body: "Change `Closes #12` to `Refs #12` in the PR body.",
+				RecordedAt: recorded, CommentedAt: tc.commentedAt, Delegated: tc.delegated,
+			}); err != nil {
+				t.Fatal(err)
+			}
 			answered := delegatedAsked.WithDecisionAnswer("bob", "sha7", review.DecisionDirectiveChanges)
 			list := delegatedDirectionObservations("acme", "widget", 7, "sha7", answered, tc.laneRequester, "")
 			c.foldRecordedDecision(context.Background(), list)
@@ -206,7 +231,7 @@ func TestFoldRecordedDecisionDelegatedDirectionYieldsToLaterApproval(t *testing.
 				t.Fatalf("the planner still reads the direction: %+v", req)
 			}
 			a := review.HumanApprovalFor(store, "acme/widget", 7, "sha7")
-			if a == nil || a.Source != review.HumanChangeRequestSourceReview || a.SourceID != 2 || a.Actor != tc.approver || !a.SupersedesDelegated {
+			if a == nil || a.Source != review.HumanChangeRequestSourceReview || a.SourceID != 2 || a.Actor != tc.approver || !a.SupersedesDirection {
 				t.Fatalf("approval not recorded over the direction: %+v", a)
 			}
 		})
@@ -237,7 +262,7 @@ func supersededDelegatedDirection(t *testing.T) (c *Engine, store *review.HumanC
 	recordDirection(t, store, "acme/widget", 7, "sha7", "bob", 0, true, time.Date(2026, 10, 28, 1, 0, 0, 0, time.UTC))
 	first := delegatedDirectionObservations("acme", "widget", 7, "sha7", delegatedAsked.WithDecisionAnswer("bob", "sha7", review.DecisionDirectiveChanges), "bob", "")
 	c.foldRecordedDecision(context.Background(), first)
-	if a := review.HumanApprovalFor(store, "acme/widget", 7, "sha7"); a == nil || !a.SupersedesDelegated || a.SourceID != 2 {
+	if a := review.HumanApprovalFor(store, "acme/widget", 7, "sha7"); a == nil || !a.SupersedesDirection || a.SourceID != 2 {
 		t.Fatalf("pass 1: approval not recorded over the direction: %+v", a)
 	}
 	return c, store, approval, failReviews
@@ -304,7 +329,7 @@ func TestFoldRecordedDecisionReviewReadFailureKeepsSupersedingApproval(t *testin
 			t.Fatalf("lane %s names %q as requesting changes after a failed read", o.Lane, o.Detail.HumanChangeRequester)
 		}
 	}
-	if a := review.HumanApprovalFor(store, "acme/widget", 7, "sha7"); a == nil || a.SourceID != 2 || !a.SupersedesDelegated {
+	if a := review.HumanApprovalFor(store, "acme/widget", 7, "sha7"); a == nil || a.SourceID != 2 || !a.SupersedesDirection {
 		t.Fatalf("approval record = %+v, want it kept", a)
 	}
 	if req := review.HumanChangeRequestFor(store, "acme/widget", 7, "sha7"); req != nil {
@@ -341,7 +366,7 @@ func TestFoldRecordedDecisionDismissedApprovalDroppedDespiteOtherUnreadReach(t *
 	recordDirection(t, store, "acme/widget", 7, "sha7", "bob", 0, true, time.Date(2026, 10, 28, 1, 0, 0, 0, time.UTC))
 	first := delegatedDirectionObservations("acme", "widget", 7, "sha7", delegatedAsked.WithDecisionAnswer("bob", "sha7", review.DecisionDirectiveChanges), "bob", "")
 	c.foldRecordedDecision(context.Background(), first)
-	if a := review.HumanApprovalFor(store, "acme/widget", 7, "sha7"); a == nil || !a.SupersedesDelegated || a.SourceID != 2 {
+	if a := review.HumanApprovalFor(store, "acme/widget", 7, "sha7"); a == nil || !a.SupersedesDirection || a.SourceID != 2 {
 		t.Fatalf("pass 1: approval not recorded over the direction: %+v", a)
 	}
 
