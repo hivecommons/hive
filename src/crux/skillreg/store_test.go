@@ -139,3 +139,179 @@ func TestDeleteRefusesSymlink(t *testing.T) {
 		t.Errorf("the symlink itself must survive: %v", err)
 	}
 }
+
+func TestListFilesMissingDirIsEmpty(t *testing.T) {
+	entries, err := ListFiles(filepath.Join(t.TempDir(), "does-not-exist"))
+	if err != nil {
+		t.Fatalf("ListFiles missing dir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("entries = %v, want none", entries)
+	}
+}
+
+func TestListFilesRefusesSymlinkDir(t *testing.T) {
+	realDir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "skills-link")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := ListFiles(link); !errors.Is(err, ErrSymlink) {
+		t.Fatalf("ListFiles symlinked dir err = %v, want ErrSymlink", err)
+	}
+}
+
+func TestListFilesReportsUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "locked.md")
+	if err := os.WriteFile(path, []byte("body"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+	entries, err := ListFiles(dir)
+	if err != nil {
+		t.Fatalf("ListFiles: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("entries = %v, want one", entries)
+	}
+	if entries[0].Loaded {
+		t.Skip("running as root bypasses file permissions")
+	}
+	if !strings.Contains(entries[0].SkipReason, "unreadable") {
+		t.Errorf("skipReason = %q, want unreadable", entries[0].SkipReason)
+	}
+}
+
+// TestWriteCreatesDirectory covers the absent-directory path (and ensures the
+// operator does not have to pre-create /data/skills).
+func TestWriteCreatesDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "skills")
+	if _, err := Write(dir, WriteRequest{Name: "demo", Body: "body"}); err != nil {
+		t.Fatalf("Write into absent dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "demo.md")); err != nil {
+		t.Errorf("skill not created: %v", err)
+	}
+}
+
+func TestWriteRefusesSymlinkDir(t *testing.T) {
+	realDir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "skills-link")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := Write(link, WriteRequest{Name: "demo", Body: "x"}); !errors.Is(err, ErrSymlink) {
+		t.Fatalf("err = %v, want ErrSymlink", err)
+	}
+}
+
+func TestWriteRefusesSymlinkTarget(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(t.TempDir(), "real.md")
+	if err := os.WriteFile(real, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(dir, "demo.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := Write(dir, WriteRequest{Name: "demo", Body: "new"}); !errors.Is(err, ErrSymlink) {
+		t.Fatalf("err = %v, want ErrSymlink", err)
+	}
+}
+
+func TestWriteRefusesDirectoryTarget(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "demo.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Write(dir, WriteRequest{Name: "demo", Body: "x"}); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("err = %v, want ErrNotRegular", err)
+	}
+}
+
+func TestWriteRefusesNonDirectoryPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Write(path, WriteRequest{Name: "demo", Body: "x"}); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("err = %v, want ErrNotRegular", err)
+	}
+}
+
+func TestReadFileRoundTripAndErrors(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Write(dir, WriteRequest{Name: "demo", Version: "2.0.0", Description: "d", Tags: []string{"t"}, Body: "the body"}); err != nil {
+		t.Fatal(err)
+	}
+	entry, body, err := ReadFile(dir, "demo")
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if !entry.Loaded || entry.Name != "demo" || entry.Version != "2.0.0" || body != "the body" {
+		t.Errorf("entry=%+v body=%q", entry, body)
+	}
+	if _, _, err := ReadFile(dir, "Bad_Name"); !errors.Is(err, ErrInvalidSkillName) {
+		t.Errorf("invalid name err = %v", err)
+	}
+	if _, _, err := ReadFile(dir, "missing"); !os.IsNotExist(err) {
+		t.Errorf("missing file err = %v, want not-exist", err)
+	}
+	real := filepath.Join(t.TempDir(), "real.md")
+	if err := os.WriteFile(real, []byte("body"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(dir, "linked.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, _, err := ReadFile(dir, "linked"); !errors.Is(err, ErrSymlink) {
+		t.Errorf("symlink err = %v, want ErrSymlink", err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "adir.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadFile(dir, "adir"); !errors.Is(err, ErrNotRegular) {
+		t.Errorf("directory err = %v, want ErrNotRegular", err)
+	}
+}
+
+func TestDeleteRoundTripAndErrors(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Write(dir, WriteRequest{Name: "demo", Body: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Delete(dir, "demo"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "demo.md")); !os.IsNotExist(err) {
+		t.Error("file should be gone")
+	}
+	if err := Delete(dir, "demo"); !os.IsNotExist(err) {
+		t.Errorf("delete missing err = %v, want not-exist", err)
+	}
+	if err := Delete(dir, "Bad_Name"); !errors.Is(err, ErrInvalidSkillName) {
+		t.Errorf("invalid name err = %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "adir.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Delete(dir, "adir"); !errors.Is(err, ErrNotRegular) {
+		t.Errorf("directory err = %v, want ErrNotRegular", err)
+	}
+}
+
+func TestRenderFileEmitsFrontMatter(t *testing.T) {
+	content, err := RenderFile(WriteRequest{Name: "demo", Version: "1.0.0", Description: "desc", Tags: []string{" a ", "", "b"}, Body: "body\n\n"})
+	if err != nil {
+		t.Fatalf("RenderFile: %v", err)
+	}
+	for _, want := range []string{"---\n", "name: demo", "version: 1.0.0", "description: desc", "- a", "- b", "body"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("rendered file missing %q:\n%s", want, content)
+		}
+	}
+	if strings.HasSuffix(content, "\n\n") {
+		t.Error("RenderFile should not leave a blank trailing line")
+	}
+}
