@@ -58,6 +58,12 @@
        hamFilter actions), one control per line at tap height. Desktop
        never shows either. */
     .ham-compact { display: none; }
+    /* The compact chips scroll sideways once they outrun the bar (#22814).
+       tracker-filter-state.js flags the edges that hide chips; each one
+       fades, so a chip cut by the edge reads as "more this way". */
+    .ham-compact-scroll[data-overflow-end="true"] { -webkit-mask-image: linear-gradient(to left, transparent 0, black var(--sp-7)); mask-image: linear-gradient(to left, transparent 0, black var(--sp-7)); }
+    .ham-compact-scroll[data-overflow-start="true"] { -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--sp-7)); mask-image: linear-gradient(to right, transparent 0, black var(--sp-7)); }
+    .ham-compact-scroll[data-overflow-start="true"][data-overflow-end="true"] { -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--sp-7), black calc(100% - var(--sp-7)), transparent 100%); mask-image: linear-gradient(to right, transparent 0, black var(--sp-7), black calc(100% - var(--sp-7)), transparent 100%); }
     .ham-filter-sheet-body { white-space: normal; }
     .ham-filter-sheet .ham-toolbar { flex-direction: column; align-items: stretch; gap: var(--sp-3); margin: 0; }
     .ham-filter-sheet .ham-toolbar .ham-chips { display: flex; }
@@ -1373,6 +1379,14 @@
       .ham-decision-acts { gap: var(--sp-4); }
       .ham-decision-act { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-touch); white-space: normal; overflow-wrap: anywhere; }
       #activity-monitor-section .ham-sel, #activity-monitor-section .ham-kebab { width: var(--tap-target); height: var(--tap-target); min-width: var(--tap-target); min-height: var(--tap-target); font-size: var(--tap-glyph); opacity: 1; }
+      /* The select button keeps its tap-sized box but draws a checkbox in
+         it (#22814): a bare 44px square with no glyph read as an empty
+         button next to the ⋯. */
+      #activity-monitor-section .ham-sel { display: inline-flex; align-items: center; justify-content: center; border-color: transparent; background: transparent; }
+      #activity-monitor-section .ham-sel::before { content: ""; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: calc(var(--tap-glyph) + var(--sp-2)); height: calc(var(--tap-glyph) + var(--sp-2)); border: calc(var(--line-width) * 2) solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--surface-0); font-size: var(--tap-glyph); line-height: 1; }
+      #activity-monitor-section .ham-sel[aria-checked="true"] { background: transparent; border-color: transparent; }
+      #activity-monitor-section .ham-sel[aria-checked="true"]::before { content: "✓"; border-color: var(--accent); background: var(--accent); }
+      #activity-monitor-section .ham-sel:hover::before { border-color: var(--accent); }
       .ham-menu.ham-menu-sheet { position: static; min-width: 0; max-width: none; padding: 0; border: 0; box-shadow: none; background: transparent; font-size: var(--fs-touch); }
       .ham-menu-sheet .ham-menu-head { display: none; }
       .ham-menu-sheet .ham-menu-item { min-height: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); white-space: normal; overflow-wrap: anywhere; }

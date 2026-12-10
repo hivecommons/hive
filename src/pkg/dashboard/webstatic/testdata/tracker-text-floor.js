@@ -1,5 +1,7 @@
 // Dedicated preview only: evaluate (<file contents>)({ dedicatedPreview: true }).
-// On phones every rendered text node in the Activity monitor must be >= 12px (#17164).
+// On phones every rendered text node in the Activity monitor must be >= 12px (#17164),
+// and so must the fixed chrome drawn over it: the background-activity label
+// and the usage gauges (#22814).
 (async ({ dedicatedPreview = false } = {}) => {
   if (!dedicatedPreview) throw new Error('Use a dedicated published-preview tab, not the user’s live dashboard');
   const root = document.getElementById('activity-monitor-section');
@@ -8,14 +10,17 @@
   const failures = [];
   const small = [];
   let checked = 0;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.nodeValue.trim()) continue;
-    const el = node.parentElement;
-    const style = getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden' || !el.getClientRects().length) continue;
-    checked++;
-    if (parseFloat(style.fontSize) < 12) small.push(el.className + ' ' + style.fontSize);
+  const roots = [root, document.getElementById('background-activity'), document.getElementById('usage-mini')].filter(Boolean);
+  for (const scope of roots) {
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.nodeValue.trim()) continue;
+      const el = node.parentElement;
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || !el.getClientRects().length) continue;
+      checked++;
+      if (parseFloat(style.fontSize) < 12) small.push((el.id || el.getAttribute('class') || el.tagName) + ' ' + style.fontSize);
+    }
   }
   if (phone) {
     if (!checked) failures.push('no visible text nodes in the Activity monitor');

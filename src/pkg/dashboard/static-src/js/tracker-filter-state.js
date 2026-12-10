@@ -320,11 +320,47 @@
         }
       }
     }
+    // The compact chips scroll sideways once they outrun the bar (#22814):
+    // flag the edges that hide chips (data-overflow-start / -end) so
+    // tracker.css fades them and a chip cut by the edge reads as "more this
+    // way". Re-measured on scroll, on any size change of the strip or its
+    // chips (a count appearing, the viewport turning) and on every sync.
+    const STAGE_TRACKER_COMPACT_EDGE_EPS = 2;
+    function stageTrackerCompactEdges(strip) {
+      const left = strip.scrollLeft || 0;
+      return {
+        start: left > STAGE_TRACKER_COMPACT_EDGE_EPS,
+        end: left + (strip.clientWidth || 0) < (strip.scrollWidth || 0) - STAGE_TRACKER_COMPACT_EDGE_EPS,
+      };
+    }
+    function stageTrackerMarkCompactEdges(strip) {
+      const edges = stageTrackerCompactEdges(strip);
+      strip.dataset.overflowStart = String(edges.start);
+      strip.dataset.overflowEnd = String(edges.end);
+    }
+    function stageTrackerWireCompactEdges(strip) {
+      if (!strip) return;
+      if (!strip.dataset.edgeWired) {
+        strip.dataset.edgeWired = '1';
+        const mark = () => stageTrackerMarkCompactEdges(strip);
+        strip.addEventListener('scroll', mark, { passive: true });
+        if (typeof ResizeObserver === 'function') {
+          const watch = new ResizeObserver(mark);
+          watch.observe(strip);
+          for (const chip of strip.children) watch.observe(chip);
+        }
+      }
+      stageTrackerMarkCompactEdges(strip);
+    }
+    // Wired at load too: the bar is static markup and shows on a phone
+    // before the first tracker payload renders.
+    stageTrackerWireCompactEdges(document.querySelector('#activity-monitor-compact .ham-compact-scroll'));
     // The phone compact bar (#17159) mirrors the kind / attention /
     // waiting chips and counts the filters the sheet holds on ⋯ Filters.
     function stageTrackerSyncCompact(f) {
       const bar = document.getElementById('activity-monitor-compact');
       if (!bar) return;
+      stageTrackerWireCompactEdges(bar.querySelector('.ham-compact-scroll'));
       bar.querySelectorAll('.ham-chip[data-arg0="kind"]').forEach(b => b.setAttribute('aria-pressed', b.dataset.arg1 === f.kind ? 'true' : 'false'));
       const att = document.getElementById('activity-monitor-compact-attention');
       if (att) att.setAttribute('aria-pressed', f.attention ? 'true' : 'false');

@@ -18,18 +18,55 @@
   const tapTarget = parseFloat(getComputedStyle(section).getPropertyValue('--tap-target')) || 0;
   assert(tapTarget >= 44 - tolerance, `--tap-target on the section is ${tapTarget}px, want ≥ 44px`);
   const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+  // #22814: every header control sits inside the card and the viewport
+  // (the card body clips sideways, so a control past its edge is
+  // unreachable), and the title row never outgrows its box.
+  const header = section.querySelector('.dash-card-header');
+  const title = header && header.querySelector('.dash-card-title');
+  assert(!!title, 'activity monitor header has a .dash-card-title');
+  if (title) {
+    assert(title.scrollWidth <= title.clientWidth + tolerance, `header title row overflows: scrollWidth ${title.scrollWidth} > clientWidth ${title.clientWidth}`);
+    const card = section.getBoundingClientRect();
+    for (const el of header.querySelectorAll('button')) {
+      if (!visible(el)) continue;
+      const b = el.getBoundingClientRect();
+      const inside = b.left >= Math.max(0, card.left) - tolerance && b.right <= Math.min(innerWidth, card.right) + tolerance;
+      assert(inside, `header control ${el.id || el.className} at ${Math.round(b.left)}–${Math.round(b.right)} lies outside the card / viewport (${Math.round(Math.max(0, card.left))}–${Math.round(Math.min(innerWidth, card.right))})`);
+    }
+  }
+  // #22814: the compact filter chips get most of the sticky bar, not a
+  // strip squeezed beside the counters; a strip that still scrolls flags
+  // its hidden edge for the fade.
+  const bar = section.querySelector('.ham-sticky');
+  const strip = section.querySelector('.ham-compact-scroll');
+  if (bar && strip && visible(strip)) {
+    assert(strip.clientWidth >= bar.clientWidth / 2, `compact filter strip is ${strip.clientWidth}px of a ${bar.clientWidth}px bar, want at least half`);
+    if (strip.scrollWidth > strip.clientWidth + tolerance && strip.scrollLeft === 0) assert(strip.dataset.overflowEnd === 'true', 'a compact strip with chips past its right edge flags data-overflow-end');
+  } else assert(false, 'compact filter strip is shown on a phone');
+  // #22814: an unchecked select button draws a checkbox, never a blank box.
+  const sel = section.querySelector('.ham-row > .ham-row-tools > .ham-sel[aria-checked="false"]');
+  if (sel) {
+    const box = getComputedStyle(sel, '::before');
+    assert(box.content !== 'none' && parseFloat(box.width) > 0 && parseFloat(box.borderTopWidth) > 0, 'unchecked .ham-sel draws a checkbox outline');
+  } else assert(false, 'an unchecked row select button is present');
   // Exclusions: inline text links (issue / PR refs, prose anchors) and the
   // inline chevron-word decision triggers flow with their text and cannot
   // be 44px tall without breaking the line (tracker-decision-interaction
   // hit-tests the triggers on their own terms); the
   // chevron-strip info cells fill their strip cell, whose height is the
-  // row-strip layout (#17162), not a control size. Everything else is a
-  // block-ish control and must meet the floor.
+  // row-strip layout (#17162), not a control size. The decision gate rides
+  // a text line between the title link and the step pill: its hit area
+  // takes the gaps around that line and stops short of the pill (#22814),
+  // so it cannot reach 44px without covering one of them;
+  // tracker-phone-pill hit-tests it against the pill and holds it to the
+  // 24px WCAG 2.5.8 floor. Everything else is a block-ish control and must
+  // meet the floor.
   const inlineText = el => (getComputedStyle(el).display === 'inline' && el.matches('a, button.ham-decision-trigger'))
     || el.matches('a.ham-ref, a.ham-pr-ref');
   const stripCell = el => el.matches('.ham-chevron-info, .ham-chevron-decision, .ham-chevron-copy .ham-decision-trigger');
+  const gateSegment = el => el.matches('.ham-row-head .ham-human-gate :is(.ham-gate-act, .ham-gate-more, button.ham-gate-status)');
   const controls = [...section.querySelectorAll('button, a[href], input, select, summary, [role="button"], [role="menuitem"], [tabindex]:not([tabindex="-1"]):not(.ham-row):not(.ham-sub)')]
-    .filter(el => visible(el) && !inlineText(el) && !stripCell(el));
+    .filter(el => visible(el) && !inlineText(el) && !stripCell(el) && !gateSegment(el));
   // A compact control may extend its hit area with an absolutely positioned
   // empty ::before or ::after (the progress pill, #17183; the inline repo
   // chip and lead action on phone card rows, #17161): negative insets grow
