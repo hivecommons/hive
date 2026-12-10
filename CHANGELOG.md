@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.134.6)
+
+### Fixed
+
+- Local-mode contributors now give the agent the authenticated GitHub account's noreply commit identity through `GIT_AUTHOR_*`/`GIT_COMMITTER_*` when the host has none configured, so a task's first commit no longer fails and the agent no longer picks its own author and sign-off.
+
 ## 2026-12-10 (v6.134.5)
 
 ### Changed
