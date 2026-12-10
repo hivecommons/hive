@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -58,7 +59,7 @@ func TestCICostRunFromGitHubBase(t *testing.T) {
 		t.Fatalf("PR run = %+v, want base v6 classified base_sync", withPR)
 	}
 	noPR := ciCostRunFromGitHub(&gh.WorkflowRun{Repository: &gh.Repository{DefaultBranch: gh.Ptr("main")}})
-	if noPR.Base != "main" {
+	if noPR.Base != "main" || noPR.DefaultBranch != "main" {
 		t.Fatalf("base without PR = %q, want default branch main", noPR.Base)
 	}
 }
@@ -394,6 +395,182 @@ func TestCICostRunsPartialSampleNotCached(t *testing.T) {
 	}
 }
 
+// #22735: open→merge and last-green→merge percentiles over the PRs merged
+// in the window; last green is the latest finish of the newest run of each
+// workflow on the final head before the merge, all of them passing.
+func TestBuildCICostLatency(t *testing.T) {
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	end := since.Add(24 * time.Hour)
+	at := func(m int) time.Time { return since.Add(time.Duration(m) * time.Minute) }
+	run := func(wf int64, head, conclusion string, created, updated int) ciCostRun {
+		return ciCostRun{WorkflowID: wf, Event: "pull_request", HeadSHA: head, Status: "completed", Conclusion: conclusion, CreatedAt: at(created), UpdatedAt: at(updated)}
+	}
+	runs := []ciCostRun{
+		// h1: wf1 failed, then a newer run passed; wf2 passed; wf3 skipped
+		// last. A wf1 failure after the merge is ignored. Last green: m40.
+		run(1, "h1", "failure", 0, 10),
+		run(1, "h1", "success", 20, 30),
+		run(2, "h1", "success", 0, 25),
+		run(3, "h1", "skipped", 39, 40),
+		run(1, "h1", "failure", 100, 200),
+		// h2: its only run failed: no green.
+		run(1, "h2", "failure", 70, 80),
+		// h6: green at m300.
+		run(1, "h6", "success", 260, 300),
+		// Still running on h6: not a finish.
+		{WorkflowID: 2, Event: "pull_request", HeadSHA: "h6", Status: "in_progress", CreatedAt: at(290)},
+	}
+	prs := []ciCostPR{
+		{Number: 1, HeadSHA: "h1", CreatedAt: at(-120), MergedAt: at(60)},
+		{Number: 2, HeadSHA: "h2", CreatedAt: at(60), MergedAt: at(120)},
+		{Number: 3, HeadSHA: "h3", CreatedAt: at(-120), MergedAt: at(180)},
+		{Number: 4, HeadSHA: "h4", CreatedAt: at(-300), MergedAt: at(-1)},
+		{Number: 5, HeadSHA: "h5", CreatedAt: at(0), MergedAt: end},
+		{Number: 6, HeadSHA: "h6", CreatedAt: at(250), MergedAt: at(310)},
+	}
+	got := buildCICostLatency(prs, runs, since, end)
+	if got.MergedPRs != 4 || got.LastGreenPRs != 2 {
+		t.Fatalf("merged = %d last green = %d, want 4 and 2", got.MergedPRs, got.LastGreenPRs)
+	}
+	near := func(name string, v *float64, want float64) {
+		t.Helper()
+		if v == nil || math.Abs(*v-want) > 1e-9 {
+			t.Fatalf("%s = %v, want %v", name, v, want)
+		}
+	}
+	// Open→merge hours: 3, 1, 5, 1.
+	near("open→merge p50", got.OpenToMergeP50Hours, 2)
+	near("open→merge p90", got.OpenToMergeP90Hours, 4.4)
+	// Last green→merge minutes: 20 (h1), 10 (h6).
+	near("last green→merge p50", got.LastGreenToMergeP50Minutes, 15)
+	near("last green→merge p90", got.LastGreenToMergeP90Minutes, 19)
+
+	none := buildCICostLatency(nil, runs, since, end)
+	if none.MergedPRs != 0 || none.OpenToMergeP50Hours != nil || none.LastGreenToMergeP50Minutes != nil {
+		t.Fatalf("no merges = %+v, want zero counts and no percentiles", none)
+	}
+}
+
+// #22735: the default branch is red while any workflow's newest finished
+// push run failed; a stale run finishing late does not flip it.
+func TestBuildCICostMainHealth(t *testing.T) {
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	end := since.Add(10 * time.Hour)
+	at := func(m int) time.Time { return since.Add(time.Duration(m) * time.Minute) }
+	push := func(wf int64, branch, conclusion string, created, updated int) ciCostRun {
+		return ciCostRun{WorkflowID: wf, Event: "push", HeadBranch: branch, DefaultBranch: "main", Status: "completed", Conclusion: conclusion, CreatedAt: at(created), UpdatedAt: at(updated)}
+	}
+	prRun := func(created int) ciCostRun {
+		return ciCostRun{WorkflowID: 1, Event: "pull_request", HeadBranch: "x", DefaultBranch: "main", Status: "completed", Conclusion: "success", CreatedAt: at(created), UpdatedAt: at(created + 5)}
+	}
+	runs := []ciCostRun{
+		push(1, "main", "success", 0, 10),
+		push(1, "main", "failure", 50, 60),     // red from m60
+		push(2, "main", "failure", 70, 80),     // two workflows red
+		push(1, "main", "success", 90, 100),    // wf1 green, wf2 still red
+		push(1, "main", "failure", 40, 110),    // stale: older than the m90 run
+		push(2, "main", "cancelled", 110, 115), // inconclusive: no change
+		push(2, "main", "success", 120, 130),   // green at m130: 70 red minutes
+		push(2, "main", "failure", 500, 560),   // red to the window end: 40 minutes
+		push(1, "x", "failure", 290, 300),      // not the default branch
+		prRun(20), prRun(65), prRun(130), prRun(570),
+		{WorkflowID: 1, Event: "push", HeadBranch: "x", DefaultBranch: "main", Status: "completed", Conclusion: "success", CreatedAt: at(70), UpdatedAt: at(75)},
+	}
+	got := buildCICostMainHealth(runs, since, end)
+	if got == nil || got.Branch != "main" || got.Runs != 8 {
+		t.Fatalf("main health = %+v, want branch main with 8 runs", got)
+	}
+	if math.Abs(got.RedMinutes-110) > 1e-9 || math.Abs(got.RedShare-110.0/600) > 1e-9 {
+		t.Fatalf("red = %v min share %v, want 110 min share 110/600", got.RedMinutes, got.RedShare)
+	}
+	// m65 and m570 fall in red; m130 is the instant main went green.
+	if got.PRRunsDuringRed != 2 {
+		t.Fatalf("PR runs during red = %d, want 2", got.PRRunsDuringRed)
+	}
+	if h := buildCICostMainHealth([]ciCostRun{prRun(65)}, since, end); h != nil {
+		t.Fatalf("no push run on the default branch = %+v, want nil", h)
+	}
+}
+
+// #22735: the merged-PR listing is cached with the runs; a failed listing
+// omits latency and is retried on the next read.
+func TestHandleCICostLatency(t *testing.T) {
+	prevRuns, prevJobs, prevPRs, prevTree := ciCostListRuns, ciCostListJobs, ciCostListMergedPRs, ciCostParentTree
+	resetCache := func() {
+		ciCostCacheMu.Lock()
+		ciCostCache = map[string]ciCostCacheEntry{}
+		ciCostCacheMu.Unlock()
+	}
+	t.Cleanup(func() {
+		ciCostListRuns, ciCostListJobs, ciCostListMergedPRs, ciCostParentTree = prevRuns, prevJobs, prevPRs, prevTree
+		resetCache()
+	})
+	resetCache()
+	var since time.Time
+	runCalls := 0
+	ciCostListRuns = func(_ context.Context, _ *Server, _, _ string, s time.Time) ([]ciCostRun, bool, error) {
+		runCalls++
+		since = s
+		start := s.Add(time.Minute)
+		return []ciCostRun{
+			{RunID: 1, WorkflowID: 1, Event: "pull_request", HeadBranch: "a", HeadSHA: "h", Base: "main", DefaultBranch: "main", Attempt: 1,
+				Status: "completed", Conclusion: "success", CreatedAt: start, StartedAt: start, UpdatedAt: start.Add(10 * time.Minute)},
+			{RunID: 2, WorkflowID: 1, Event: "push", HeadBranch: "main", HeadSHA: "m", Base: "main", DefaultBranch: "main", Attempt: 1,
+				Status: "completed", Conclusion: "failure", CreatedAt: start, StartedAt: start, UpdatedAt: start.Add(10 * time.Minute)},
+		}, false, nil
+	}
+	ciCostListJobs = func(context.Context, *Server, string, string, int64) ([]ciCostJob, error) { return nil, nil }
+	ciCostParentTree = func(context.Context, *Server, string, string, string) (string, error) { return "", nil }
+	prCalls := 0
+	ciCostListMergedPRs = func(_ context.Context, _ *Server, owner, repo string, s time.Time) ([]ciCostPR, bool, error) {
+		prCalls++
+		if owner != "o" || repo != "r" || !s.Equal(since) {
+			t.Fatalf("listed PRs of %s/%s since %v, want o/r since %v", owner, repo, s, since)
+		}
+		if prCalls == 1 {
+			return nil, false, context.DeadlineExceeded
+		}
+		return []ciCostPR{{Number: 7, HeadSHA: "h", CreatedAt: s.Add(-time.Hour), MergedAt: s.Add(41 * time.Minute)}}, true, nil
+	}
+	prevAudit := prThroughputAuditPath
+	prThroughputAuditPath = filepath.Join(t.TempDir(), "missing-audit.jsonl")
+	t.Cleanup(func() { prThroughputAuditPath = prevAudit })
+	s := &Server{audit: &AuditLog{}, deps: &Dependencies{Config: &config.Config{Project: config.ProjectConfig{Repos: []string{"o/r"}}}}}
+	get := func() CICost {
+		req := httptest.NewRequest(http.MethodGet, "/api/ci-cost?repo=o/r", nil)
+		rec := httptest.NewRecorder()
+		s.handleCICost(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET = %d, want 200; body=%q", rec.Code, rec.Body.String())
+		}
+		var body CICost
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("response is not JSON: %v", err)
+		}
+		return body
+	}
+	if first := get(); first.Latency != nil || first.MainHealth == nil || first.MainHealth.Branch != "main" {
+		t.Fatalf("failed PR listing: latency = %+v main health = %+v, want no latency and main health", first.Latency, first.MainHealth)
+	}
+	body := get()
+	if runCalls != 1 || prCalls != 2 {
+		t.Fatalf("listings: runs %d PRs %d, want 1 and 2 (PRs retried)", runCalls, prCalls)
+	}
+	l := body.Latency
+	if l == nil || l.MergedPRs != 1 || l.LastGreenPRs != 1 || !l.Truncated {
+		t.Fatalf("latency = %+v, want 1 merged PR with last green, truncated", l)
+	}
+	if l.LastGreenToMergeP50Minutes == nil || math.Abs(*l.LastGreenToMergeP50Minutes-30) > 1e-6 {
+		t.Fatalf("last green→merge p50 = %v, want 30", l.LastGreenToMergeP50Minutes)
+	}
+	if body.MainHealth == nil || body.MainHealth.RedMinutes <= 0 {
+		t.Fatalf("main health = %+v, want red time from the failed push", body.MainHealth)
+	}
+	if again := get(); again.Latency == nil || prCalls != 2 {
+		t.Fatalf("third read made %d PR listings, want 2 (cached)", prCalls)
+	}
+}
+
 // #22733: origin classification of a workflow run.
 func TestClassifyCIOrigin(t *testing.T) {
 	origins := ciCostOrigins{
@@ -541,14 +718,14 @@ func TestCICostWithParentTrees(t *testing.T) {
 }
 
 func TestHandleCICostOriginAndRetrigger(t *testing.T) {
-	prevRuns, prevJobs, prevTree, prevRelay := ciCostListRuns, ciCostListJobs, ciCostParentTree, ciCostRelayKnown
+	prevRuns, prevJobs, prevTree, prevRelay, prevPRs := ciCostListRuns, ciCostListJobs, ciCostParentTree, ciCostRelayKnown, ciCostListMergedPRs
 	resetCache := func() {
 		ciCostCacheMu.Lock()
 		ciCostCache = map[string]ciCostCacheEntry{}
 		ciCostCacheMu.Unlock()
 	}
 	t.Cleanup(func() {
-		ciCostListRuns, ciCostListJobs, ciCostParentTree, ciCostRelayKnown = prevRuns, prevJobs, prevTree, prevRelay
+		ciCostListRuns, ciCostListJobs, ciCostParentTree, ciCostRelayKnown, ciCostListMergedPRs = prevRuns, prevJobs, prevTree, prevRelay, prevPRs
 		resetCache()
 	})
 	resetCache()
@@ -575,6 +752,9 @@ func TestHandleCICostOriginAndRetrigger(t *testing.T) {
 		return "same", nil
 	}
 	ciCostRelayKnown = func(login string) bool { return login == "relayer" }
+	ciCostListMergedPRs = func(context.Context, *Server, string, string, time.Time) ([]ciCostPR, bool, error) {
+		return nil, false, nil
+	}
 	prevAudit := prThroughputAuditPath
 	prThroughputAuditPath = filepath.Join(t.TempDir(), "missing-audit.jsonl")
 	t.Cleanup(func() { prThroughputAuditPath = prevAudit })
