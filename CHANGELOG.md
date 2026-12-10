@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.136.0)
+
+### Added
+
+- The contributor relay can run a bounded batch: `HIVE_MAX_NEW_TASKS=N` takes at most N new tasks, then asks only for fix-pr rework on those PRs (a `ready` with `fix_only`, honoured by hubs that advertise `fix_only_ready_v1`), and exits once each PR is merged, closed, or handed to a human or the merge queue (or after `HIVE_BATCH_IDLE_TIMEOUT`). `HIVE_FIX_ONLY=1` starts in that fix-only state to clear returned PRs.
+- **`governor.stacked_prs` accepts `mode` (`off`, `dependent` or `family`; default `off`) and `max_layers` (default 4), hive-wide and per repository.** They are the configuration for active stacking (#22840) and change no behaviour yet; an unknown `mode` or a `max_layers` below 1 is a load error.
+
+### Fixed
+
+- The issue-stage PR-link repair no longer rewrites `Refs #N` to `Fixes #N` when that line says the issue stays open, or when `#N` is the `hive:parent` of an issue the PR already closes, so a child PR can no longer arm auto-close of its open parent epic (#22850).
+- Settings → Skills now validates skill versions (dotted numeric, 1 to 3 parts) on write and on load, and shows a warning count on the Settings control when any registry file will not load.
+
 ## 2026-12-10 (v6.135.2)
 
 ### Fixed
