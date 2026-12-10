@@ -8,7 +8,7 @@ import (
 
 // aiCreditTrailerGuidance tells the reviewer not to ask the hive for the
 // AI-credit trailers it is forbidden to write (hivecommons/hive#22782).
-const aiCreditTrailerGuidance = "Hive-authored commits never carry AI-credit trailers (Assisted-by:, Generated-by:, or an AI Co-authored-by: such as Copilot or Claude): the owner forbids them and the hive strips them on every outward path, while its `-- hive:` attribution line already discloses the agent and model. Do not raise a missing AI-credit trailer as a finding on a Hive-authored PR, even when the repository's AGENTS.md or CONTRIBUTING asks for one. A missing DCO Signed-off-by is a different trailer and still counts.\n"
+const aiCreditTrailerGuidance = "Hive-authored commits never carry AI-credit trailers (Assisted-by:, Generated-by:, or an AI Co-authored-by: such as Copilot or Claude): the owner forbids them and the hive strips them on every outward path, while its `-- hive:` attribution line already discloses the agent and model. Do not raise a missing AI-credit trailer as a finding on a Hive-authored PR, even when the repository's AGENTS.md or CONTRIBUTING asks for one. A missing DCO Signed-off-by is a different trailer and still counts.\n" // #nosec G101 -- "Credit" in the name is AI attribution, the value is reviewer prompt text, not a credential
 
 var (
 	// aiCreditAskRE matches a reviewer asking for an AI-credit trailer: an
