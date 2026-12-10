@@ -1,1 +1,0 @@
-- A burst of CONNECT dial timeouts to one host now logs one WARN per 5 minutes instead of one per attempt, so an unreachable upstream no longer files repeated `proxy_connect_dial_failed` self-reports (#22772).

@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.134.4)
+
+### Changed
+
+- `check-api-reference-citations.sh` now fails when `src/docs/api-reference.md` or an `api-reference/*.md` page lists the same Method and Path twice in one `## ` section, reporting each repeat as `DUPLICATE <page>:<line>`, so a forward-merge that keeps both sides of a docs conflict can no longer leave two drifting copies of a route row behind; the same route on two pages or under two sections (a dashboard route and its hub counterpart) stays allowed. The 75 duplicated rows already on v6 (`configuration.md`, `hub-saas.md`, `health-status-events.md`, `dashboard-misc.md` and the index's Knowledge section) are removed, keeping the newer text of each pair ([#22720](https://github.com/hivecommons/hive/issues/22720)).
+
+### Fixed
+
+- A burst of CONNECT dial timeouts to one host now logs one WARN per 5 minutes instead of one per attempt, so an unreachable upstream no longer files repeated `proxy_connect_dial_failed` self-reports (#22772).
+
 ## 2026-12-10 (v6.134.3)
 
 ### Fixed
