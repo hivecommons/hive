@@ -140,10 +140,31 @@ func TestFoldRecordedDecisionDelegatedDirectionYieldsToLaterApproval(t *testing.
 			laneRequester: "carol", wantRequester: "carol",
 		},
 		{
-			// Pins the narrow scope on this path: the owner has not ruled
-			// that a person's approval supersedes their own typed direction.
-			name:     "typed /hive decision <text>, then that person approves: unchanged",
+			// hivecommons/hive#22855: the person's latest answer on the head
+			// wins over their own earlier typed direction.
+			name:     "typed /hive decision <text>, then that person approves: superseded",
 			sourceID: 4242, reviews: []map[string]any{delegatedReview(2, "bob", "APPROVED", "sha7", "2026-10-28T02:00:00Z")},
+			laneRequester: "bob", approver: "bob",
+		},
+		{
+			// A newer approval by someone else must not hide the person's own.
+			name:     "typed direction, that person and then another merger approve: superseded by the person's approval",
+			sourceID: 4242,
+			reviews: []map[string]any{
+				delegatedReview(2, "bob", "APPROVED", "sha7", "2026-10-28T02:00:00Z"),
+				delegatedReview(3, "carol", "APPROVED", "sha7", "2026-10-28T03:00:00Z"),
+			},
+			laneRequester: "bob", approver: "bob",
+		},
+		{
+			// Another merger does not overrule the person who gave it.
+			name:     "typed direction, another trusted merger approves later: the direction stands",
+			sourceID: 4242, reviews: []map[string]any{delegatedReview(2, "carol", "APPROVED", "sha7", "2026-10-28T02:00:00Z")},
+			laneRequester: "bob", wantRequester: "bob",
+		},
+		{
+			name:     "typed direction, that person's approval before it: the direction stands",
+			sourceID: 4242, reviews: []map[string]any{delegatedReview(2, "bob", "APPROVED", "sha7", "2026-10-28T00:30:00Z")},
 			laneRequester: "bob", wantRequester: "bob",
 		},
 	} {

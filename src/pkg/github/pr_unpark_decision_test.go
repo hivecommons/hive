@@ -715,6 +715,66 @@ func TestDecisionApprovalReleasesFixingWithoutNewHead(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#22855: a maintainer's free-text `/hive decision` on a
+// hive-authored PR is recorded as changes requested for the head and moves
+// it to fixing; the same maintainer's `/hive decision approve` on that same
+// head a minute later is their latest answer. It must be read (the earlier,
+// answered decision is no one-per-head lock), recorded as the head's newest
+// decision, and leave no fix kick for the head.
+func TestSweepIssueUnparkCommandsLaterApproveReplacesFreeTextDecisionOnSameHead(t *testing.T) {
+	const freeText = "/hive decision Accept as is: keep the caller while it stays preview-only."
+	first := humanComment(4242, "clubanderson", freeText)
+	issues := []unparkWireIssue{hiveParkedPR(first)}
+	c, rec := newUnparkPRClient(t, issues, map[string]string{"clubanderson": "admin"})
+	store := review.NewHumanChangeRequests("")
+	opts := IssueUnparkSweepOptions{HumanChangeRequests: store, TrustedMerger: trustedMergerSet("clubanderson")}
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), opts); err != nil {
+		t.Fatalf("first sweep: %v", err)
+	}
+	if req := review.HumanChangeRequestFor(store, "org/repo", liveDecisionPR, liveDecisionHead); req == nil || req.SourceID != 4242 {
+		t.Fatalf("free-text decision not recorded as changes requested: %+v", req)
+	}
+	if len(rec.posted[liveDecisionPR]) != 1 {
+		t.Fatalf("posted = %v, want one reply", rec.posted[liveDecisionPR])
+	}
+	reply := unparkWireComment{ID: 9001, Body: rec.posted[liveDecisionPR][0], User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkNow(), UpdatedAt: unparkNow()}
+
+	// The decision moved the PR to fixing; the same maintainer approves the
+	// same head.
+	fixing := parkedPR(liveDecisionPR, "hive[bot]", []string{"stage/070-fixing", "author/hive"}, first, reply,
+		humanComment(4243, "clubanderson", "/hive decision approve\n\nCorrection: approval of this head as it stands. No new commit is needed."))
+	c2, rec2 := newUnparkPRClient(t, []unparkWireIssue{fixing}, map[string]string{"clubanderson": "admin"})
+	result, err := c2.SweepIssueUnparkCommands(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("second sweep: %v", err)
+	}
+	if len(result.PRDecisions) != 1 || result.PRDecisions[0].Mode != string(prDecisionApprove) || result.PRDecisions[0].HeadSHA != liveDecisionHead {
+		t.Fatalf("decisions = %+v, want the approval recorded for the same head", result.PRDecisions)
+	}
+	if len(rec2.posted[liveDecisionPR]) != 1 || !strings.Contains(rec2.posted[liveDecisionPR][0], prDecisionHeadMarkerLine(liveDecisionHead, prDecisionApprove)) {
+		t.Fatalf("posted = %v, want one approval reply for the head", rec2.posted[liveDecisionPR])
+	}
+	if review.HumanChangeRequestFor(store, "org/repo", liveDecisionPR, liveDecisionHead) != nil {
+		t.Fatal("the earlier free-text decision still stands as a change request for the head")
+	}
+	if a := review.HumanApprovalFor(store, "org/repo", liveDecisionPR, liveDecisionHead); a == nil || a.SourceID != 4243 || a.Actor != "clubanderson" {
+		t.Fatalf("approval not the head's newest decision: %+v", a)
+	}
+	facts := prDecisionFacts(t, c2)
+	if len(facts) != 1 || facts[0].Instruction || facts[0].Head != liveDecisionHead {
+		t.Fatalf("stage facts = %+v, want one approval fact for the head", facts)
+	}
+	pr := review.PullRequest{Repo: "org/repo", Number: liveDecisionPR, Author: "hive[bot]", HeadSHA: liveDecisionHead, Labels: []string{"stage/070-fixing", "author/hive"}}
+	pr.HumanChangeRequest = review.HumanChangeRequestFor(store, pr.Repo, pr.Number, pr.HeadSHA)
+	plan := review.PlanDispatch([]review.PullRequest{pr}, review.Artifact{}, review.DispatchState{}, review.DispatchOptions{
+		RequireApproval: true, FanOut: true, ProjectOrg: "org",
+		Agents: []review.AgentCapability{{Name: review.DefaultFixerAgent, Enabled: true, UsesKick: true, Role: "reviewer"}},
+	})
+	if len(plan.FixKicks) != 0 {
+		t.Fatalf("fix kicks = %+v, want none after the approval", plan.FixKicks)
+	}
+}
+
 func TestDecisionApprovalFirstWord(t *testing.T) {
 	for _, tc := range []struct {
 		text    string

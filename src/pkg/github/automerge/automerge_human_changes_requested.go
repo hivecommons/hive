@@ -533,6 +533,26 @@ func (c *Engine) laterTrustedApproval(ctx context.Context, owner, repo string, n
 	return approval, true
 }
 
+// laterTrustedApprovalBy is laterTrustedApproval restricted to login's own
+// standing review: their APPROVED review that reaches head, submitted after
+// after. Another merger's newer approval never hides it, and never stands in
+// for it.
+func (c *Engine) laterTrustedApprovalBy(ctx context.Context, owner, repo string, number int, head string, after time.Time, login string) (*gh.PullRequestReview, bool) {
+	login = strings.TrimPrefix(strings.TrimSpace(login), "@")
+	if c == nil || c.gh == nil || login == "" || strings.TrimSpace(head) == "" {
+		return nil, false
+	}
+	for _, rv := range c.standingTrustedHumanReviews(ctx, owner, repo, number) {
+		if !strings.EqualFold(hgithub.SafeGetLogin(rv.GetUser()), login) || !strings.EqualFold(rv.GetState(), "APPROVED") || !rv.GetSubmittedAt().After(after) {
+			continue
+		}
+		if c.reviewReachesHead(ctx, owner, repo, number, head, rv).ok {
+			return rv, true
+		}
+	}
+	return nil, false
+}
+
 // recordTrustedApproval records approval as an approval-kind decision on
 // head and returns the record. It is then the newest decision on head for
 // every reader: the stage reads the head as approved, and the planner kicks
