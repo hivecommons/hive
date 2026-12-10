@@ -1,0 +1,1 @@
+- Deduplicate matching trailing `-<effort>` / `:<effort>` suffixes when formatting run-configuration labels on the Operations dashboard (for example `gemini-4-neon-medium (medium)` now displays as `gemini-4-neon (medium)`).

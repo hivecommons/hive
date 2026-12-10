@@ -256,6 +256,15 @@ func (rc RunConfig) Label() string {
 		if effort == "" {
 			return model
 		}
+		lowerModel := strings.ToLower(model)
+		lowerEffort := strings.ToLower(effort)
+		for _, sep := range []string{"-", ":"} {
+			suffix := sep + lowerEffort
+			if len(model) > len(suffix) && strings.HasSuffix(lowerModel, suffix) {
+				model = model[:len(model)-len(suffix)]
+				break
+			}
+		}
 		return model + " (" + effort + ")"
 	}
 	role := func(r RunConfigRole, usage string) string {
