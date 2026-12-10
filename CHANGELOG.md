@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.135.2)
+
+### Fixed
+
+- **Operations > Most effective models and Governor > PRs by model verdict rows now show each row's run configuration** (backend, executor effort, prewalk and advisor, with missing metadata left as unknown), so two configurations of the same model and setup no longer share an identical visible label. Rows, counts, verdicts and attribution are unchanged. (hivecommons/hive#22804)
+
 ## 2026-12-10 (v6.135.1)
 
 ### Fixed
