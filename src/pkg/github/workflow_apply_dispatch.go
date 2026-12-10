@@ -40,6 +40,12 @@ const (
 	// workflowApplierPath is where #22017 installs the applier. A repo
 	// without it gets no dispatch.
 	workflowApplierPath = ".github/workflows/hive-workflow-applier.yml"
+	// workflowApplierCanonicalOwner/Repo hold the canonical applier at
+	// workflowApplierPath on their default branch. An installed copy whose
+	// blob differs gets no dispatch (#22744): its approval checks may predate
+	// a fix, so drift is refused visibly rather than left running.
+	workflowApplierCanonicalOwner = "hivecommons"
+	workflowApplierCanonicalRepo  = "hive"
 	// workflowApplyScope is the only tree a dispatched diff may touch.
 	workflowApplyScope = ".github/workflows/"
 	// workflowApplyMarkerPrefix marks the hive's one reply per approval, so a
@@ -311,7 +317,8 @@ func (c *Client) isManagedRepo(full string) bool {
 // issue is accepted and before the park labels come off. An issue without a
 // fenced diff is untouched. Otherwise the hive answers the approval exactly
 // once, marked by key: a refusal listing why, a note that no applier is
-// installed, or the dispatch itself with its audit line and reply. approval
+// installed or that the installed one is not the canonical blob, or the
+// dispatch itself with its audit line and reply. approval
 // is the approving comment, nil for a dashboard approval. An error means
 // nothing was answered and the caller should retry on a later pass.
 func (c *Client) dispatchApprovedWorkflowDiff(ctx context.Context, owner, repo string, issue *gh.Issue, comments []*gh.IssueComment, approval *gh.IssueComment, approver string) error {
@@ -366,7 +373,8 @@ func (c *Client) dispatchApprovedWorkflowDiff(ctx context.Context, owner, repo s
 	}
 
 	tOwner, tName := c.splitRepo(target)
-	if _, _, resp, err := c.client.Repositories.GetContents(ctx, tOwner, tName, workflowApplierPath, nil); err != nil {
+	installed, _, resp, err := c.client.Repositories.GetContents(ctx, tOwner, tName, workflowApplierPath, nil)
+	if err != nil {
 		if resp == nil || resp.StatusCode != http.StatusNotFound {
 			return fmt.Errorf("checking for the workflow applier in %s: %w", target, err)
 		}
@@ -378,8 +386,29 @@ func (c *Client) dispatchApprovedWorkflowDiff(ctx context.Context, owner, repo s
 			"Workflow diff not dispatched: `%s` is not installed in `%s` (hivecommons/hive#22017). Approved by @%s; diff sha256 `%s`.",
 			workflowApplierPath, target, approver, sum))
 	}
+	// The canonical repo's own default-branch copy is the canonical file, so
+	// only other targets need the second lookup.
+	if !strings.EqualFold(target, workflowApplierCanonicalOwner+"/"+workflowApplierCanonicalRepo) {
+		canonical, _, _, err := c.client.Repositories.GetContents(ctx, workflowApplierCanonicalOwner, workflowApplierCanonicalRepo, workflowApplierPath, nil)
+		if err != nil {
+			return fmt.Errorf("reading the canonical workflow applier: %w", err)
+		}
+		if canonical.GetSHA() == "" {
+			return fmt.Errorf("canonical workflow applier %s/%s:%s has no blob sha", workflowApplierCanonicalOwner, workflowApplierCanonicalRepo, workflowApplierPath)
+		}
+		if got, want := installed.GetSHA(), canonical.GetSHA(); got != want {
+			if c.logger != nil {
+				c.logger.Warn("workflow diff approved but installed applier differs from canonical; not dispatched",
+					"repo", issueRepo, "issue", number, "approver", approver, "target", target, "diff_sha256", sum,
+					"installed_blob", got, "canonical_blob", want)
+			}
+			return c.postWorkflowApplyReply(ctx, owner, repo, number, key, fmt.Sprintf(
+				"Workflow diff not dispatched: the applier in `%s` is blob `%s`, canonical is `%s` (`%s` on %s/%s's default branch); update it first (hivecommons/hive#22744). Approved by @%s; diff sha256 `%s`.",
+				target, got, want, workflowApplierPath, workflowApplierCanonicalOwner, workflowApplierCanonicalRepo, approver, sum))
+		}
+	}
 
-	_, err := c.DispatchWorkflowApply(ctx, WorkflowApplyRequest{
+	_, err = c.DispatchWorkflowApply(ctx, WorkflowApplyRequest{
 		Repo: target, Issue: number, IssueRepo: issueRepo, CommentURL: src.url,
 		Approver: approver, Diff: src.diff, DiffSHA256: sum, Key: key,
 	})

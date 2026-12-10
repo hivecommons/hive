@@ -112,7 +112,8 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 			report.RedundantOf = redundantOf
 		}
 		report.PermissionsTighteningOnly = tightening
-		if reason, unread := review.UnreadableReviewReason(report); unread {
+		reason, capStopped, setAside := c.reviewSetAsideReason(req, report, time.Now().UTC())
+		if setAside && !capStopped {
 			// A rate limit, or a gh refused for want of the agent's token,
 			// kept the reviewer from reading the PR: that is no verdict,
 			// not a requires_human. Nothing is recorded, so no person is
@@ -125,7 +126,7 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 				slog.String("agent", req.Agent), slog.String("reason", reason))
 			continue
 		}
-		if reason, stopped := c.capStoppedReview(req, report, time.Now().UTC()); stopped {
+		if setAside {
 			// The proxy refused this agent's GitHub reads after the
 			// perspective was asked (its hourly cap or the reserve floor),
 			// so the requires_human is what a cut-short session says, in
@@ -151,6 +152,65 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 		c.notifyReviewVerdict(req.Repo, req.Number)
 	}
 	return recorded
+}
+
+// reviewSetAsideReason reports whether the relay sets report aside as no
+// verdict: the reviewer could not read the PR (review.UnreadableReviewReason)
+// or the hive proxy cut its session short (capStoppedReview). capStopped
+// says which. recordReviewVerdict and the review-request watcher both ask
+// it, so a review the relay will not record is not posted either
+// (hivecommons/hive#22721).
+func (c *Client) reviewSetAsideReason(req ReviewRequest, report review.PerspectiveReport, now time.Time) (reason string, capStopped, ok bool) {
+	if reason, unread := review.UnreadableReviewReason(report); unread {
+		return reason, false, true
+	}
+	if reason, stopped := c.capStoppedReview(req, report, now); stopped {
+		return reason, true, true
+	}
+	return "", false, false
+}
+
+// unreadableReviewRequest reports whether every perspective req's verdict
+// report carries is one the relay sets aside as no verdict
+// (reviewSetAsideReason), with the body's markers applied the way
+// recordReviewVerdict applies them. Such a review must not reach the PR: it
+// says HUMAN DECISION NEEDED and @-mentions people about a head nobody read,
+// fills the head's per-head review slot, and stands after the re-asked
+// perspectives answer (hivecommons/hive#22721). A request with no report, or
+// with one perspective the relay would record, is not one.
+func (c *Client) unreadableReviewRequest(req ReviewRequest, now time.Time) ([]string, bool) {
+	raw := strings.TrimSpace(req.Report)
+	if raw == "" {
+		return nil, false
+	}
+	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
+	if err != nil || len(reports) == 0 {
+		return nil, false
+	}
+	decisionRequested, decisionQuestion := reviewDecisionRequestFromBody(req.Body)
+	decisionRiskHigh := reviewDecisionRiskHighFromBody(req.Body)
+	redundantOf := reviewRedundantOfNumber(req.Body)
+	if redundantOf == 0 && decisionRequested {
+		redundantOf = review.AlreadyLandedPR(0, decisionQuestion)
+	}
+	reasons := make([]string, 0, len(reports))
+	for _, report := range reports {
+		if decisionRequested {
+			report.DecisionRequested = true
+			report.DecisionQuestion = decisionQuestion
+			report.DecisionRiskHigh = decisionRiskHigh
+			report.Verdict = review.VerdictRequiresHuman
+		}
+		if redundantOf > 0 {
+			report.RedundantOf = redundantOf
+		}
+		reason, _, ok := c.reviewSetAsideReason(req, report, now)
+		if !ok {
+			return nil, false
+		}
+		reasons = append(reasons, string(report.Perspective)+": "+reason)
+	}
+	return reasons, true
 }
 
 // sameHeadStanding is one perspective of a review request whose verdict the
@@ -196,10 +256,7 @@ func (c *Client) sameHeadStricterVerdicts(ctx context.Context, req ReviewRequest
 		if !stored[report.Perspective] {
 			continue
 		}
-		if _, unread := review.UnreadableReviewReason(report); unread {
-			continue
-		}
-		if _, stopped := c.capStoppedReview(req, report, time.Now().UTC()); stopped {
+		if _, _, setAside := c.reviewSetAsideReason(req, report, time.Now().UTC()); setAside {
 			continue
 		}
 		if prSnapshot == nil {

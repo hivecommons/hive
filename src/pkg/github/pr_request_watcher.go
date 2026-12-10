@@ -546,11 +546,6 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 			c.rejectPRRequest(path, req, "base-drift", reason, nowFn)
 			return
 		}
-		// A base branch that does not exist can never be fixed by retrying.
-		if reason, policy := missingBaseReason(err); policy {
-			c.rejectPRRequest(path, req, "base", reason, nowFn)
-			return
-		}
 		c.failPRRequest(path, req, err, nowFn)
 		return
 	}
@@ -886,7 +881,16 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 // failPRRequest records a transient validation or PR-creation failure. The
 // request remains queued and is retried with the same bounded backoff used for
 // all other forge failures.
+//
+// A missing base branch is not transient: no retry or push can create it, so
+// it is rejected here whichever gate hit it. The title-artifact gate compares
+// against the base before the content gate does, and a request with a wrong
+// base reached the retry loop through it (hivecommons/hive#22746).
 func (c *Client) failPRRequest(path string, req PRRequest, err error, nowFn func() time.Time) {
+	if reason, missingBase := missingBaseReason(err); missingBase {
+		c.rejectPRRequest(path, req, "base", reason, nowFn)
+		return
+	}
 	resp := PRResponse{OK: false, Error: err.Error(), At: nowFn().UTC().Format(time.RFC3339)}
 	c.writePRResult(path, resp)
 

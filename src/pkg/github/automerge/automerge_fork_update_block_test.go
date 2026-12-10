@@ -44,6 +44,8 @@ func TestForkRehomeBlockerTextNamesTheUpdate(t *testing.T) {
 				"**Ask (maintainer):** bring the branch up to date with `main` yourself (**Update branch** on this PR, or `gh pr update-branch 7 -R acme/widget`), or ask @mallory to.",
 				"If GitHub reports a conflict, merge `main` into the branch locally",
 				"contributor's commits and sign-off stay",
+				"push that change to the fork's branch yourself (maintainer edits are allowed)",
+				"**Update branch** alone leaves the review finding open",
 			},
 			notWant: []string{"follow the repository's process", "otherwise close it", "Workflows: write", "lacks"},
 		},

@@ -378,6 +378,19 @@ as a pill on the repo card and as `repos[].ciPressure` in `/api/status`.
   `scope: org` every repository carries the org-wide level, so they park
   together. `off` skips
   the probe and its API calls entirely.
+- **Saturated admission:** in `enforce`, a repository at `saturated` also
+  has its fix-pr dispatch and agent push-branch requests admitted by
+  closeness to merge: approved with exactly one red check, then the front of
+  the merge queue, then a fix for a red default branch, then the rest. A
+  carried PR never counts as close. Work in the rest tier is parked, not
+  dropped, and waiting promotes it one tier per 30 minutes, so nothing parked
+  starves. New-PR kicks for the repository are withheld through the open-PR
+  backpressure gate; reviewer-lane agents are exempt. Parked work and
+  withheld kicks go out once the level drops. Parked fixes are listed under
+  `parked` in the fix-queue status. A parked push request gets no result
+  and no `parked` flag: its request file stays queued and is reconsidered
+  every tick, and the watcher logs it only at debug level
+  ([#22651](https://github.com/hivecommons/hive/issues/22651)).
 - **Scope:** `repo` (the default) judges each repository on its own queue;
   `org` sums the queues and gives every repository the org-wide level.
 
@@ -393,4 +406,5 @@ governor:
 ```
 
 Implementation: `src/pkg/config/ci_pressure.go`,
-`src/cmd/hive/ci_pressure_decision.go`, `src/pkg/github/ci_pressure.go`.
+`src/cmd/hive/ci_pressure_decision.go`, `src/pkg/github/ci_pressure.go`,
+`src/pkg/cipressure/admission.go`.

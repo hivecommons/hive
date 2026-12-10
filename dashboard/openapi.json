@@ -36864,7 +36864,7 @@
           "History"
         ],
         "summary": "Get CI cost per repo",
-        "description": "Reports, for one repository managed by this hive (others return 403), workflow run wall-minutes per merged PR, runs and wall-minutes by head kind (change, base_sync, rerun, merge_group, schedule, other), and the share of runs cancelled by a newer head. Reads one bounded runs listing (at most 3 pages of 100), cached for 10 minutes; truncated is true when the cap is hit. Runner-minutes and job queue wait p50/p90 come from a capped job sample: the jobs of at most 20 completed runs spread over the window, one page of 100 each, cached with the runs. PR latency (open-to-merge and last-green-to-merge p50/p90) reads one more closed-PR listing (at most 2 pages of 100, cached with the runs); main-branch red share and PR runs started while red come from the runs listing alone. Merge-queue ejections by reason come from the merge_group runs already in the runs listing, at no extra API cost. One cache fill costs at most 25 API calls.",
+        "description": "Reports, for one repository managed by this hive (others return 403), workflow run wall-minutes per merged PR, runs and wall-minutes by head kind (change, base_sync, retrigger, rerun, merge_group, schedule, other) and by origin (hive_app, relay_contributor, person, bot), and the share of runs cancelled by a newer head. Reads one bounded runs listing (at most 3 pages of 100), cached for 10 minutes; truncated is true when the cap is hit. Runner-minutes and job queue wait p50/p90 come from a capped job sample: the jobs of at most 20 completed runs spread over the window, one page of 100 each, cached with the runs. Empty retriggers (head tree equal to its first parent's) come from a capped parent-tree read: at most 15 distinct heads, two git commit lookups each, cached with the runs. PR latency (open-to-merge and last-green-to-merge p50/p90) reads one more closed-PR listing (at most 2 pages of 100, cached with the runs); main-branch red share and PR runs started while red come from the runs listing alone. Merge-queue ejections by reason come from the merge_group runs already in the runs listing, at no extra API cost. One cache fill costs at most 55 API calls.",
         "parameters": [
           {
             "name": "repo",
@@ -36940,6 +36940,39 @@
                         }
                       },
                       "description": "Runs and wall-minutes by head kind."
+                    },
+                    "by_origin": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "runs": {
+                            "type": "integer"
+                          },
+                          "wall_minutes": {
+                            "type": "number"
+                          }
+                        }
+                      },
+                      "description": "Runs and wall-minutes by who triggered the run (triggering actor, else actor): hive_app (this hive's App bot), relay_contributor (a login with a contributor profile on this hive), bot (other [bot] or Bot accounts), person, or unknown when GitHub named no actor."
+                    },
+                    "retrigger_check": {
+                      "type": "object",
+                      "description": "The capped parent-tree read behind the retrigger head kind; omitted when no head needed one.",
+                      "properties": {
+                        "heads": {
+                          "type": "integer",
+                          "description": "Distinct heads that would otherwise count as a change."
+                        },
+                        "checked": {
+                          "type": "integer",
+                          "description": "Heads whose first parent's tree was read; the rest stay a change."
+                        },
+                        "empty": {
+                          "type": "integer",
+                          "description": "Checked heads whose tree equals their first parent's tree."
+                        }
+                      }
                     },
                     "cancelled": {
                       "type": "integer"

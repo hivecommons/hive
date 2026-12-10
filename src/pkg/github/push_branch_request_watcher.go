@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/gitidentity"
+	"github.com/hivecommons/hive/pkg/cipressure"
 )
 
 // PushBranchRequestDir is where agents drop push-branch requests. An agent that
@@ -343,14 +344,104 @@ func (c *Client) processPushBranchRequests(ctx context.Context, nowFn func() tim
 	if err != nil {
 		return
 	}
+	var paths []string
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".result.json") {
 			continue
 		}
-		path := filepath.Join(pushBranchRequestDir(), name)
+		paths = append(paths, filepath.Join(pushBranchRequestDir(), name))
+	}
+	admitted, parked := c.admitPushBranchRequests(paths, nowFn())
+	for _, p := range parked {
+		c.logger.Debug("push-branch-request watcher: parked under CI pressure", slog.String("path", p))
+	}
+	for _, path := range admitted {
 		c.handleOnePushBranchRequest(ctx, path, nowFn)
 	}
+}
+
+// PushClosenessFunc reports how close the PR of repo's branch is to merging.
+type PushClosenessFunc func(repo, branch string) cipressure.Closeness
+
+// SetPushCloseness installs the closeness lookup that orders push-branch
+// requests while a repo's CI is saturated (#22651); nil clears it.
+func (c *Client) SetPushCloseness(fn PushClosenessFunc) {
+	if c == nil {
+		return
+	}
+	if fn == nil {
+		c.pushCloseness.Store(nil)
+		return
+	}
+	c.pushCloseness.Store(&fn)
+}
+
+// pushPressureGate is the CI pressure gate the push watcher reads; a
+// package seam for tests.
+var pushPressureGate = cipressure.Default
+
+// admitPushBranchRequests splits this tick's request files under CI pressure
+// (#22651). Requests for repos that are not saturated in enforce mode, and
+// files that cannot be read or parsed (handleOnePushBranchRequest owns their
+// quarantine), keep directory order and go first. Requests for saturated
+// repos follow in closeness-to-merge order, age-boosted from when the
+// watcher first listed the file (never its mtime: the requesting agent
+// controls that and could backdate it past the throttle); those not
+// admitted are parked: the file stays where it
+// is and is reconsidered on every tick, so it goes out once the level drops
+// or the age boost admits it.
+func (c *Client) admitPushBranchRequests(paths []string, now time.Time) (admitted, parked []string) {
+	gate := pushPressureGate
+	var closeness PushClosenessFunc
+	if fn := c.pushCloseness.Load(); fn != nil {
+		closeness = *fn
+	}
+	seen := c.pushFirstSeenAt(paths, now)
+	var cands []cipressure.Candidate
+	for _, path := range paths {
+		data, _, err := readUntrustedFile(path, requestMaxBytes)
+		var req PushBranchRequest
+		if err != nil || json.Unmarshal(data, &req) != nil || !gate.Saturated(req.Repo) {
+			admitted = append(admitted, path)
+			continue
+		}
+		cand := cipressure.Candidate{Key: path, Since: seen[path]}
+		if closeness != nil {
+			cand.Closeness = closeness(req.Repo, strings.TrimPrefix(strings.TrimSpace(req.Branch), "refs/heads/"))
+		}
+		cands = append(cands, cand)
+	}
+	in, out := cipressure.Order(cands, now, gate.AgeBoost())
+	for _, cand := range in {
+		admitted = append(admitted, cand.Key)
+	}
+	for _, cand := range out {
+		parked = append(parked, cand.Key)
+	}
+	return admitted, parked
+}
+
+// pushFirstSeenAt returns when the watcher first listed each of paths,
+// recording now for paths new this tick. paths is the whole directory
+// listing, so entries for files that are gone are dropped.
+func (c *Client) pushFirstSeenAt(paths []string, now time.Time) map[string]time.Time {
+	c.pushFirstSeenMu.Lock()
+	defer c.pushFirstSeenMu.Unlock()
+	seen := make(map[string]time.Time, len(paths))
+	for _, p := range paths {
+		t, ok := c.pushFirstSeen[p]
+		if !ok {
+			t = now
+		}
+		seen[p] = t
+	}
+	c.pushFirstSeen = seen
+	out := make(map[string]time.Time, len(seen))
+	for p, t := range seen {
+		out[p] = t
+	}
+	return out
 }
 
 // ProcessPushBranchRequestsOnce runs a single scan+process pass. Test/CLI entry point.

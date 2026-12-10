@@ -11,6 +11,10 @@ import (
 // tell a cancelled kick from a CLI that genuinely never showed its prompt.
 var errKickCancelledByRestart = errors.New("kick cancelled by restart")
 
+// errKickCancelledByOperator is the sentinel for a kick abandoned because an
+// operator paused or stopped the agent while delivery was in flight.
+var errKickCancelledByOperator = errors.New("kick cancelled by operator pause or stop")
+
 // errKickHeldAfterRestart is the sentinel for the breaker refusal.
 var errKickHeldAfterRestart = errors.New("kick held after restart")
 

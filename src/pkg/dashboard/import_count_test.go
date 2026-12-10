@@ -117,8 +117,10 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// (hivecommons/hive#22459), plus pkg/consolediag, the contributor console
 	// diagnostics store whose one read serves the dashboard view, the
 	// dashboard download and the admin MCP log_read, so the three cannot
-	// drift (hivecommons/hive#22612).
-	const maxDashboardInternalImports = 86
+	// drift (hivecommons/hive#22612), plus pkg/cipressure, whose published
+	// closeness facts rank the contribute hub's fix queue while a repo's CI
+	// is saturated (hivecommons/hive#22651).
+	const maxDashboardInternalImports = 87
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
