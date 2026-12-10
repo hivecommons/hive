@@ -330,7 +330,7 @@ func TestAllowTimeoutWarnPrunesExpiredKeys(t *testing.T) {
 // agent-chosen, so a flood of distinct hosts must not grow the map past
 // timeoutWarnMaxKeys; the oldest entry is evicted.
 func TestAllowTimeoutWarnCapsClientSuppliedKeys(t *testing.T) {
-	p := &GitHubProxy{}
+	p := &GitHubProxy{timeoutWarnAt: make(map[string]time.Time)}
 	base := time.Now().Add(-time.Minute)
 	for i := 0; i < timeoutWarnMaxKeys; i++ {
 		p.timeoutWarnAt[fmt.Sprintf("host-%d.example:443", i)] = base.Add(time.Duration(i) * time.Second)
