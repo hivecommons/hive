@@ -8853,6 +8853,15 @@ const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 // Anything else is `confirmed`. UNKNOWN is reserved for "we could not look",
 // and the caller treats it as weaker than the agent's explicit sentinel rather
 // than as a refutation — a lookup failure must not start discarding real PRs.
+//
+// A fix-pr task's own target PR (hivecommons/hive#22731) is the exception to
+// rule 2: it was created before the task by definition, so its creation time
+// says nothing. What does say the task worked on it is its head: the hub
+// dispatches the head SHA it queued (fix_prs[].head_sha), and a head that has
+// moved since is the fix. A head still at the queued SHA is refuted, and a
+// lookup that cannot compare the two is UNKNOWN. Rules 1 and 3 still apply,
+// except that an operator reroute (rerouted_from) grants another
+// contributor's PR to this one, so its author is not compared.
 function prAttributionEvidence(meta, opts) {
   const o = opts || {};
   if (!meta || typeof meta !== 'object') {
@@ -8867,6 +8876,32 @@ function prAttributionEvidence(meta, opts) {
     const t = Date.parse(v || '');
     return Number.isFinite(t) ? t : null;
   };
+
+  const fixTarget = fixPRTargetFor(o.task, meta.url);
+  if (fixTarget) {
+    const mergedAt = parseTs(meta.mergedAt);
+    if (startedAt > 0 && mergedAt !== null && mergedAt < startedAt - PR_ATTRIBUTION_CLOCK_SKEW_MS) {
+      return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
+        reason: `this fix-pr task's target PR, but it merged ${meta.mergedAt}, before this task started` };
+    }
+    const author = meta.author && typeof meta.author === 'object' ? (meta.author.login || '') : '';
+    if (!fixTarget.rerouted_from && knownLogin && author && author.toLowerCase() !== knownLogin.toLowerCase()) {
+      return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
+        reason: `this fix-pr task's target PR, but authored by ${author}, not ${knownLogin}` };
+    }
+    const queued = String(fixTarget.head_sha || '').trim().toLowerCase();
+    const head = String(meta.headRefOid || '').trim().toLowerCase();
+    if (!queued || !head) {
+      return { status: PR_ATTRIBUTION_UNKNOWN, fixTarget: true,
+        reason: "this fix-pr task's target PR; could not tell whether its head moved since dispatch" };
+    }
+    if (head === queued) {
+      return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
+        reason: `this fix-pr task's target PR, but its head is still ${queued.slice(0, 12)} as dispatched; no fix was pushed` };
+    }
+    return { status: PR_ATTRIBUTION_CONFIRMED, fixTarget: true,
+      reason: `this fix-pr task's target PR; its head moved from ${queued.slice(0, 12)} to ${head.slice(0, 12)} during this task` };
+  }
 
   if (startedAt > 0) {
     const mergedAt = parseTs(meta.mergedAt);
@@ -8894,6 +8929,21 @@ function prAttributionEvidence(meta, opts) {
   }
 
   return { status: PR_ATTRIBUTION_CONFIRMED, reason: 'authored by this contributor during this task' };
+}
+
+// fixPRTargetFor returns the fix_prs entry (repo, number, head_sha, and
+// rerouted_from when rerouted) of a fix-pr task that url names, or null when
+// the task is not a fix-pr task or url is not one of its target PRs. A task
+// without fix_prs names its single PR as repo#number, as fixPRKeys() reads it.
+function fixPRTargetFor(task, url) {
+  if (!task || task.kind !== FIX_PR_KIND) return null;
+  const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(String(url || ''));
+  if (!m) return null;
+  const key = `${m[1].toLowerCase()}#${m[2]}`;
+  const prs = Array.isArray(task.fix_prs) && task.fix_prs.length
+    ? task.fix_prs
+    : [{ repo: task.repo, number: task.number, head_sha: task.head_sha }];
+  return prs.find(p => p && p.repo && p.number && `${String(p.repo).toLowerCase()}#${p.number}` === key) || null;
 }
 
 // ── "No such pull request" is an answer, not a failed lookup ─────────────────
@@ -9015,7 +9065,7 @@ function verifyTaskPR(url, opts) {
     // two kinds of failure are told apart, and the only place it goes is the
     // catch below.
     const raw = execSync(
-      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state`,
+      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state,headRefOid`,
       { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }
     );
     meta = JSON.parse(raw);
@@ -9080,6 +9130,10 @@ function resolveTaskPR(lines, opts) {
       if (evidence.notFound) {
         console.log(`Ignoring PR ${candidate} for ${o.taskId || 'task'}: ${evidence.reason}; ` +
           `the pane cited it, most likely a pull request or issue number from another repository`);
+        continue;
+      }
+      if (evidence.fixTarget) {
+        console.log(`Not crediting PR ${candidate} to ${o.taskId || 'task'}: ${evidence.reason} (hivecommons/hive#22731)`);
         continue;
       }
       console.log(`Ignoring PR ${candidate} for ${o.taskId || 'task'} — not this task's work (${evidence.reason}); ` +
@@ -11592,7 +11646,7 @@ function onTaskProgressLeaseExpired() {
   if (completionVerdict || prConfirmed) {
     const evidence = completionVerdict
       ? `HIVE_VERDICT: ${completionVerdict.verdict} is on the pane`
-      : `PR ${prFinding.url} was opened by this task`;
+      : `PR ${prFinding.url} was ${prFinding.evidence.fixTarget ? 'fixed' : 'opened'} by this task`;
     console.warn(`Task ${currentTask.task_id}: no pane change for ${MAX_TASK_DURATION_MS / 60000}min, but ${evidence} — the agent finished and the tick loop never credited it. Completing it instead of handing it back as an environment failure (#7662).`);
     resetChromeIdleGrace();
     cliRestartCounts.delete(taskKey(currentTask));
@@ -11603,7 +11657,7 @@ function onTaskProgressLeaseExpired() {
       completionSignal: completionVerdict ? 'verdict' : 'chrome_idle',
       summary: completionVerdict
         ? 'Agent reported the task complete (HIVE_VERDICT; credited at progress-lease expiry)'
-        : `Agent went quiet with its PR open (no verdict emitted; ${prFinding.url} opened by this task; credited at progress-lease expiry)`,
+        : `Agent went quiet with its PR open (no verdict emitted; ${prFinding.url} ${prFinding.evidence.fixTarget ? 'fixed' : 'opened'} by this task; credited at progress-lease expiry)`,
       tmuxLines,
       prURL: prFinding.url,
       noWork,

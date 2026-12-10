@@ -14177,6 +14177,54 @@ test('#6662 clock skew between this host and GitHub does not refute a real PR', 
   } finally { teardown(relay); }
 });
 
+test('#22731 a fix-pr task\'s own target PR is attributed once its head moves', () => {
+  // A fix-pr task's target PR always predates the task, so the created-before
+  // refutation threw out every fix, and one pushed without a verdict failed as
+  // idle_timeout at progress-lease expiry. The head moving off the SHA the hub
+  // queued is what says the task worked on it.
+  const relay = loadRelay({});
+  try {
+    const taskStartedAt = Date.parse('2026-12-09T22:36:26Z');
+    const task = {
+      kind: 'fix-pr', repo: 'hivecommons/hive', number: 22727,
+      fix_prs: [{ repo: 'hivecommons/hive', number: 22727, head_sha: 'aaaaaaaaaaaa1111' }],
+    };
+    const meta = (head, extra) => Object.assign({
+      url: 'https://github.com/hivecommons/hive/pull/22727', author: { login: 'me' },
+      createdAt: '2026-12-09T22:21:43Z', mergedAt: null, state: 'OPEN', headRefOid: head,
+    }, extra || {});
+    const opts = { task, taskStartedAt, contributorLogin: 'me' };
+
+    const fixed = relay.prAttributionEvidence(meta('6c4de6c0000000'), opts);
+    assert.strictEqual(fixed.status, relay.PR_ATTRIBUTION_CONFIRMED, fixed.reason);
+    assert.strictEqual(fixed.fixTarget, true);
+
+    const untouched = relay.prAttributionEvidence(meta('AAAAAAAAAAAA1111'), opts);
+    assert.strictEqual(untouched.status, relay.PR_ATTRIBUTION_REFUTED, 'no push since dispatch is not a fix');
+    assert.match(untouched.reason, /no fix was pushed/);
+
+    const noHead = relay.prAttributionEvidence(meta(undefined), opts);
+    assert.strictEqual(noHead.status, relay.PR_ATTRIBUTION_UNKNOWN);
+
+    const theirs = relay.prAttributionEvidence(meta('6c4de6c0000000', { author: { login: 'someone-else' } }), opts);
+    assert.strictEqual(theirs.status, relay.PR_ATTRIBUTION_REFUTED, 'the author check still applies');
+    const rerouted = relay.prAttributionEvidence(meta('6c4de6c0000000', { author: { login: 'someone-else' } }), {
+      ...opts,
+      task: { ...task, fix_prs: [{ ...task.fix_prs[0], rerouted_from: 'someone-else' }] },
+    });
+    assert.strictEqual(rerouted.status, relay.PR_ATTRIBUTION_CONFIRMED, 'a reroute grants another contributor\'s PR');
+
+    // Any other PR on a fix-pr task's pane is judged by the ordinary rules.
+    const other = relay.prAttributionEvidence(
+      meta('6c4de6c0000000', { url: 'https://github.com/hivecommons/hive/pull/22700' }), opts);
+    assert.strictEqual(other.status, relay.PR_ATTRIBUTION_REFUTED);
+    assert.match(other.reason, /before this task started/);
+    // ...and so is the same PR for a task that is not a fix-pr task.
+    const notFix = relay.prAttributionEvidence(meta('6c4de6c0000000'), { ...opts, task: { ...task, kind: 'issue' } });
+    assert.strictEqual(notFix.status, relay.PR_ATTRIBUTION_REFUTED);
+  } finally { teardown(relay); }
+});
+
 test('#6662 a researched PR is dropped and the no_work_needed verdict survives', () => {
   // The headline case, end to end — the `bluefin#879` shape: the agent
   // researched prior art, cited the merged PR that makes its verdict correct,
