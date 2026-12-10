@@ -4495,9 +4495,21 @@ func (c *Client) RemoveLabel(ctx context.Context, repo string, number int, label
 	return c.removeLabelObserved(ctx, repo, number, label, "")
 }
 
+// RemoveLabelRetrying is RemoveLabel with bounded retries on a transient
+// server error (500/502/503/504), honouring Retry-After when GitHub sends it.
+// Dashboard actions use it where one ephemeral 5xx must not surface as a
+// failed click (hivecommons/hive#22785).
+func (c *Client) RemoveLabelRetrying(ctx context.Context, repo string, number int, label string) error {
+	return c.removeLabelObservedWithAttempts(ctx, repo, number, label, "", labelRemoveRetryAttempts)
+}
+
 // removeLabelObserved is RemoveLabel keyed to observed item state; see
 // addLabelsObserved.
 func (c *Client) removeLabelObserved(ctx context.Context, repo string, number int, label string, observed string) error {
+	return c.removeLabelObservedWithAttempts(ctx, repo, number, label, observed, 1)
+}
+
+func (c *Client) removeLabelObservedWithAttempts(ctx context.Context, repo string, number int, label string, observed string, attempts int) error {
 	if c == nil {
 		return ErrNoGitHubClient
 	}
@@ -4511,10 +4523,7 @@ func (c *Client) removeLabelObserved(ctx context.Context, repo string, number in
 		Target: strconv.Itoa(number),
 		Inputs: labelMutationInputs(map[string]string{"remove_label": label}, observed),
 	}, func(ctx context.Context) (effects.Result, error) {
-		_, apiErr := c.client.Issues.RemoveLabelForIssue(ctx, owner, repoName, number, url.PathEscape(label))
-		if githubStatusError(apiErr, http.StatusNotFound) {
-			apiErr = nil
-		}
+		apiErr := c.removeLabelAttempts(ctx, owner, repoName, number, url.PathEscape(label), attempts)
 		apiErr = c.settleAmbiguousLabelWrite(ctx, apiErr, func(ctx context.Context) (effects.ExternalState, error) {
 			return c.observeIssueLabels(ctx, owner, repoName, number, nil, label)
 		})
@@ -4526,6 +4535,87 @@ func (c *Client) removeLabelObserved(ctx context.Context, repo string, number in
 		c.forgeWriteThrough(repo, number, forgestate.Mutation{Op: forgestate.OpLabelRemove, Labels: []string{label}})
 	}
 	return err
+}
+
+// Label-removal retry policy. Three attempts (the initial call plus two
+// retries) ride out a short GitHub 5xx burst without holding a dashboard
+// request open; the delay doubles from the base and is capped, and a
+// Retry-After header overrides both.
+const (
+	labelRemoveRetryAttempts = 3
+	labelRemoveRetryCap      = 5 * time.Second
+)
+
+// labelRemoveRetryBase is a variable so tests can shrink the backoff.
+var labelRemoveRetryBase = 250 * time.Millisecond
+
+// isTransientServerError reports a 5xx from the GitHub API: the effect may or
+// may not have landed, so the caller must reconcile from observed state.
+func isTransientServerError(err error) bool {
+	var ghErr *gh.ErrorResponse
+	if !errors.As(err, &ghErr) || ghErr.Response == nil {
+		return false
+	}
+	return ghErr.Response.StatusCode >= http.StatusInternalServerError
+}
+
+// removeLabelAttempts deletes one label, retrying a transient server error
+// after a bounded backoff. A 404 means the label is already gone and is
+// success. Any non-transient error (403, 404, 422) returns immediately. When
+// every attempt is 5xx the last error is returned so the mutation journal
+// records it Unknown and the next call reconciles from observed state.
+func (c *Client) removeLabelAttempts(ctx context.Context, owner, repo string, number int, escapedLabel string, attempts int) error {
+	if attempts < 1 {
+		attempts = 1
+	}
+	var err error
+	for attempt := 0; attempt < attempts; attempt++ {
+		_, err = c.client.Issues.RemoveLabelForIssue(ctx, owner, repo, number, escapedLabel)
+		if err == nil || githubStatusError(err, http.StatusNotFound) {
+			return nil
+		}
+		if !isTransientServerError(err) || attempt == attempts-1 {
+			return err
+		}
+		timer := time.NewTimer(labelRemoveRetryDelay(err, attempt))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return err
+}
+
+// labelRemoveRetryDelay is Retry-After when GitHub sent a whole number of
+// seconds, otherwise exponential backoff from labelRemoveRetryBase; both are
+// capped so a large Retry-After cannot hold the request open.
+func labelRemoveRetryDelay(err error, attempt int) time.Duration {
+	if d, ok := retryAfterDelay(err); ok {
+		return d
+	}
+	d := labelRemoveRetryBase << attempt
+	if d > labelRemoveRetryCap {
+		d = labelRemoveRetryCap
+	}
+	return d
+}
+
+func retryAfterDelay(err error) (time.Duration, bool) {
+	var ghErr *gh.ErrorResponse
+	if !errors.As(err, &ghErr) || ghErr.Response == nil {
+		return 0, false
+	}
+	seconds, convErr := strconv.Atoi(strings.TrimSpace(ghErr.Response.Header.Get("Retry-After")))
+	if convErr != nil || seconds < 0 {
+		return 0, false
+	}
+	d := time.Duration(seconds) * time.Second
+	if d > labelRemoveRetryCap {
+		d = labelRemoveRetryCap
+	}
+	return d, true
 }
 
 // reconcileLabelMutation resolves a label mutation the mutation journal holds
