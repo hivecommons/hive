@@ -8858,8 +8858,9 @@ const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 // rule 2: it was created before the task by definition, so its creation time
 // says nothing. What does say the task worked on it is its head: the hub
 // dispatches the head SHA it queued (fix_prs[].head_sha), and a head that has
-// moved since is the fix. A head still at the queued SHA is refuted, and a
-// lookup that cannot compare the two is UNKNOWN. Rules 1 and 3 still apply,
+// moved since, to a commit made after the task started, is the fix. A head
+// still at the queued SHA, or moved to a commit older than the task (a push
+// before dispatch), is refuted; a lookup that cannot compare them is UNKNOWN. Rules 1 and 3 still apply,
 // except that an operator reroute (rerouted_from) grants another
 // contributor's PR to this one, so its author is not compared.
 function prAttributionEvidence(meta, opts) {
@@ -8898,6 +8899,20 @@ function prAttributionEvidence(meta, opts) {
     if (head === queued) {
       return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
         reason: `this fix-pr task's target PR, but its head is still ${queued.slice(0, 12)} as dispatched; no fix was pushed` };
+    }
+    // head_sha is the head when the hub QUEUED the PR, not when this task
+    // started: a push between queueing and dispatch, or by someone else, also
+    // moves it. Only a head commit made during this task counts as its fix.
+    const commits = Array.isArray(meta.commits) ? meta.commits : [];
+    const headCommit = commits.find(c => c && String(c.oid || '').trim().toLowerCase() === head);
+    const committedAt = headCommit ? parseTs(headCommit.committedDate) : null;
+    if (!(startedAt > 0) || committedAt === null) {
+      return { status: PR_ATTRIBUTION_UNKNOWN, fixTarget: true,
+        reason: `this fix-pr task's target PR; its head moved to ${head.slice(0, 12)}, but could not tell whether that commit was made during this task` };
+    }
+    if (committedAt < startedAt - PR_ATTRIBUTION_CLOCK_SKEW_MS) {
+      return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
+        reason: `this fix-pr task's target PR, but its head ${head.slice(0, 12)} was committed ${headCommit.committedDate}, before this task started; no fix was pushed by this task` };
     }
     return { status: PR_ATTRIBUTION_CONFIRMED, fixTarget: true,
       reason: `this fix-pr task's target PR; its head moved from ${queued.slice(0, 12)} to ${head.slice(0, 12)} during this task` };
@@ -9065,7 +9080,7 @@ function verifyTaskPR(url, opts) {
     // two kinds of failure are told apart, and the only place it goes is the
     // catch below.
     const raw = execSync(
-      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state,headRefOid`,
+      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state,headRefOid,commits`,
       { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }
     );
     meta = JSON.parse(raw);

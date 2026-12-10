@@ -14192,6 +14192,10 @@ test('#22731 a fix-pr task\'s own target PR is attributed once its head moves', 
     const meta = (head, extra) => Object.assign({
       url: 'https://github.com/hivecommons/hive/pull/22727', author: { login: 'me' },
       createdAt: '2026-12-09T22:21:43Z', mergedAt: null, state: 'OPEN', headRefOid: head,
+      commits: [
+        { oid: 'aaaaaaaaaaaa1111', committedDate: '2026-12-09T22:21:00Z' },
+        { oid: head, committedDate: '2026-12-09T22:50:00Z' },
+      ],
     }, extra || {});
     const opts = { task, taskStartedAt, contributorLogin: 'me' };
 
@@ -14205,6 +14209,24 @@ test('#22731 a fix-pr task\'s own target PR is attributed once its head moves', 
 
     const noHead = relay.prAttributionEvidence(meta(undefined), opts);
     assert.strictEqual(noHead.status, relay.PR_ATTRIBUTION_UNKNOWN);
+
+    // head_sha is the head at queue time: a push after queueing but before
+    // this task started (or by someone else) moved it, and is not this task's fix.
+    const movedBefore = relay.prAttributionEvidence(meta('bbbbbbbbbbbb2222', {
+      commits: [{ oid: 'bbbbbbbbbbbb2222', committedDate: '2026-12-09T22:30:00Z' }],
+    }), opts);
+    assert.strictEqual(movedBefore.status, relay.PR_ATTRIBUTION_REFUTED, 'a head moved before the task started is not its fix');
+    assert.match(movedBefore.reason, /before this task started/);
+    // Within clock skew of the start still counts.
+    const skewed = relay.prAttributionEvidence(meta('cccccccccccc3333', {
+      commits: [{ oid: 'cccccccccccc3333', committedDate: new Date(taskStartedAt - 60 * 1000).toISOString() }],
+    }), opts);
+    assert.strictEqual(skewed.status, relay.PR_ATTRIBUTION_CONFIRMED, skewed.reason);
+    // Without the head commit's date, or without a task start, it cannot be told.
+    const noCommits = relay.prAttributionEvidence(meta('6c4de6c0000000', { commits: undefined }), opts);
+    assert.strictEqual(noCommits.status, relay.PR_ATTRIBUTION_UNKNOWN);
+    const noStart = relay.prAttributionEvidence(meta('6c4de6c0000000'), { ...opts, taskStartedAt: 0 });
+    assert.strictEqual(noStart.status, relay.PR_ATTRIBUTION_UNKNOWN);
 
     const theirs = relay.prAttributionEvidence(meta('6c4de6c0000000', { author: { login: 'someone-else' } }), opts);
     assert.strictEqual(theirs.status, relay.PR_ATTRIBUTION_REFUTED, 'the author check still applies');
