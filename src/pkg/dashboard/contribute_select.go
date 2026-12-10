@@ -1783,16 +1783,26 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// gate.
 	h.recordAssignment(identityOf(c), assignedAt)
 
-	// Forgejo's live claim admission protects against human claims and linked
-	// PRs, so a durable lease is not sufficient without an admitted ledger claim.
-	if chosen.forge == config.ForgeForgejo {
-		ledger := h.claimsLedger()
-		if ledger == nil || !ledger.AdmissionCheckInstalled() || chosen.number <= 0 {
-			h.rollbackAssignmentClaim(c, taskID, false)
-			msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
-			msg.Filtered = map[string]int{filterAdmission: 1}
-			return msg
-		}
+	// The ledger claim is the record every other taker reads: a hive agent's
+	// claim gate (issueClaimCommit) and its kick filter see the ledger, never
+	// this hub's relay leases. A lease without its claim therefore leaves the
+	// issue free for an agent to claim — on hivecommons/hive#22749 the
+	// claim's admission read failed during a GitHub rate-limit window, the
+	// assignment went ahead on the lease alone, the scanner claimed the same
+	// issue eight minutes later, and both opened PRs in ten repos. An
+	// assignment whose claim was not recorded (admission errored or refused,
+	// or another holder got there first) is rolled back: an unknown verdict
+	// is never permission to assign. Forgejo additionally needs a ledger with
+	// its live admission check, which protects against human claims and
+	// linked PRs, so a durable lease is not sufficient there without it.
+	ledger := h.claimsLedger()
+	if chosen.forge == config.ForgeForgejo && (ledger == nil || !ledger.AdmissionCheckInstalled() || chosen.number <= 0) {
+		h.rollbackAssignmentClaim(c, taskID, false)
+		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
+		msg.Filtered = map[string]int{filterAdmission: 1}
+		return msg
+	}
+	if ledger != nil && chosen.number > 0 {
 		result, err := h.claimIssueForContributor(c, chosen.repoFull, chosen.number)
 		if err != nil || !result.Outcome.Changed() {
 			h.rollbackAssignmentClaim(c, taskID, result.Outcome.Changed())
@@ -1810,8 +1820,6 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			ledger.ReleaseByHolderID(identityOf(c), "assignment released during claim admission", chosen.ref.Key())
 			return nil
 		}
-	} else if chosen.number > 0 {
-		h.claimIssueForContributor(c, chosen.repoFull, chosen.number)
 	}
 
 	// The claim is committed and visible to every other selection; nothing below

@@ -546,3 +546,94 @@ func TestClaims_ExpiredClaimNames(t *testing.T) {
 		t.Fatalf("expiredClaimNames = %v", got)
 	}
 }
+
+// relayClaimConn registers a live contributor connection for the
+// hivecommons/hive#22749 tests.
+func relayClaimConn(hub *ContributeWSHub) *ContributorConnection {
+	c := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		lastPong: time.Now(),
+	}
+	hub.mu.Lock()
+	hub.connections["conn-worker"] = c
+	hub.mu.Unlock()
+	return c
+}
+
+// A relay assignment and a hive agent's claim must exclude each other through
+// the ledger, also while the GitHub reads behind claim admission fail
+// (hivecommons/hive#22749). The agent's claim gate reads only the ledger, so
+// an assignment whose contributor claim was not recorded must not ship: that
+// is how the scanner and a relay both took projectbluefin/actions#831.
+func TestClaims_RelayAssignmentAndAgentClaimExcludeEachOther(t *testing.T) {
+	const repo, issue = "myorg/repo1", 1
+	failGitHubFor := func(l *claims.Ledger, kinds ...claims.Kind) {
+		l.SetAdmissionCheck(func(req claims.Request) (string, error) {
+			for _, k := range kinds {
+				if req.Kind == k {
+					return "", errRateLimited
+				}
+			}
+			return "", nil
+		})
+	}
+
+	t.Run("relay claim unrecorded: no assignment, the agent may claim", func(t *testing.T) {
+		hub, s, l := claimsHub(t)
+		setStatusIssues(s, intgIssue(issue, "only issue", "someone", nil))
+		failGitHubFor(l, claims.KindContributor)
+		c := relayClaimConn(hub)
+
+		if msg := hub.selectTask(c); msg != nil && msg.Type == "task_assign" {
+			t.Fatalf("relay assigned #%d with no ledger claim behind it: %+v", msg.Number, msg)
+		}
+		c.mu.Lock()
+		task := c.currentTask
+		c.mu.Unlock()
+		if task != nil {
+			t.Fatalf("rolled-back assignment left currentTask set: %+v", task)
+		}
+		if keys := hub.leasedIssueKeys("", time.Now()); len(keys) != 0 {
+			t.Fatalf("rolled-back assignment left a lease: %v", keys)
+		}
+		if _, ok := l.Lookup(repo, issue); ok {
+			t.Fatal("rolled-back assignment left a claim")
+		}
+		if _, started, err := l.ClaimOnStartOrList(repo, issue, "scanner", false); err != nil || !started {
+			t.Fatalf("agent refused an issue no relay holds: started=%v err=%v", started, err)
+		}
+	})
+
+	t.Run("relay assigned: a later agent claim is refused while GitHub fails", func(t *testing.T) {
+		hub, s, l := claimsHub(t)
+		setStatusIssues(s, intgIssue(issue, "only issue", "someone", nil))
+		c := relayClaimConn(hub)
+
+		msg := hub.selectTask(c)
+		if msg == nil || msg.Type != "task_assign" || msg.Number != issue {
+			t.Fatalf("expected #%d assigned, got %+v", issue, msg)
+		}
+		failGitHubFor(l, claims.KindAgent, claims.KindContributor)
+		res, started, err := l.ClaimOnStartOrList(repo, issue, "scanner", false)
+		if err != nil || started || res.Outcome.Changed() {
+			t.Fatalf("agent claim admitted on an issue a relay task holds: started=%v outcome=%s err=%v", started, res.Outcome, err)
+		}
+		if got, ok := l.Lookup(repo, issue); !ok || got.HolderID != "c-worker" || got.Kind != claims.KindContributor {
+			t.Fatalf("relay's claim disturbed by the refused agent claim: %+v ok=%v", got, ok)
+		}
+	})
+
+	t.Run("agent claim attempt while GitHub fails: relay is not assigned", func(t *testing.T) {
+		hub, s, l := claimsHub(t)
+		setStatusIssues(s, intgIssue(issue, "only issue", "someone", nil))
+		failGitHubFor(l, claims.KindAgent)
+		if _, started, err := l.ClaimOnStartOrList(repo, issue, "scanner", false); err == nil || started {
+			t.Fatalf("agent claim should fail on the GitHub error: started=%v err=%v", started, err)
+		}
+		c := relayClaimConn(hub)
+
+		if msg := hub.selectTask(c); msg != nil && msg.Type == "task_assign" {
+			t.Fatalf("relay assigned #%d the agent is still claiming: %+v", msg.Number, msg)
+		}
+	})
+}
