@@ -32,14 +32,6 @@ type closingLinkFixture struct {
 
 func (f *closingLinkFixture) handler(t *testing.T) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/hivecommons/hive/issues/") {
-			n, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/repos/hivecommons/hive/issues/"))
-			if err != nil {
-				t.Fatalf("unexpected issue path %s", r.URL.Path)
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "state": "open", "body": f.issueBodies[n]})
-			return
-		}
 		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/graphql") {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -662,7 +654,7 @@ func TestEnsureIssueStagePRLinkPreservesOwnerReference(t *testing.T) {
 		{name: "untrusted pasted decision marker", actor: "outsider", wantEdit: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &issueStagePRLinkFixture{body: "Refs #7 — further expectations remain open on the issue.", base: "v5", defaultBranch: "v5", author: "hive[bot]", lastEditedAt: tc.edited, decisionAuthor: tc.actor, decisionBody: prDecisionHeadMarkerLine("head", prDecisionChangesRequested)}
+			f := &issueStagePRLinkFixture{body: "Refs #7", base: "v5", defaultBranch: "v5", author: "hive[bot]", lastEditedAt: tc.edited, decisionAuthor: tc.actor, decisionBody: prDecisionHeadMarkerLine("head", prDecisionChangesRequested)}
 			c := newIssueStagePRLinkClient(t, f)
 			got, err := c.EnsureIssueStagePRLink(context.Background(), "hivecommons/hive", 7, &IssueClaimContext{PRNumber: 1, Reference: true})
 			if err != nil || got.EditedBody != tc.wantEdit || (f.patches.Load() > 0) != tc.wantEdit {
