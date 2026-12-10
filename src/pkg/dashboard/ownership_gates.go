@@ -108,6 +108,12 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 	if red, ok := botPROptionalRedOwnership(pr, env); ok {
 		return red
 	}
+	// A PR parked at 085 because GitHub holds its workflow runs for a
+	// maintainer's approval: the decision names Approve and run ahead of
+	// the generic parking label (ownership_workflow_runs_held.go).
+	if runs, ok := prWorkflowRunsHeldOwnership(pr, env); ok {
+		return runs
+	}
 	if gated, ok := prGateLabelOwnership(pr, cfg, env); ok {
 		return gated
 	}

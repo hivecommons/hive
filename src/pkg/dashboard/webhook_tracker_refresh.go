@@ -445,6 +445,9 @@ func (s *Server) applyWebhookItemSnapshots(snaps []github.WebhookItemSnapshot) i
 			// An accepted triage label reads as re-evaluating now, not at
 			// the next enumeration (hivecommons/hive#22591).
 			restageAcceptedTriageOwnership(repo, s.triageAcceptLabelsLive())
+			// A PR the stage pass parked at 085 after the decisions were
+			// made reads as your turn now (hivecommons/hive#22870).
+			restageParkedPROwnership(repo, s.prParkReasonLive())
 		}
 		changed += repoChanged
 	}
@@ -618,6 +621,9 @@ func (s *Server) replayWebhookPatchesLocked(status *StatusPayload, now time.Time
 			// An accepted triage label reads as re-evaluating now, not at
 			// the next enumeration (hivecommons/hive#22591).
 			restageAcceptedTriageOwnership(repo, s.triageAcceptLabelsLive())
+			// A PR the stage pass parked at 085 after the decisions were
+			// made reads as your turn now (hivecommons/hive#22870).
+			restageParkedPROwnership(repo, s.prParkReasonLive())
 		}
 		changed += repoChanged
 	}
