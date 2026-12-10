@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -282,5 +283,70 @@ func TestLogConnectDialFailedLevels(t *testing.T) {
 				t.Errorf("want %s, got %q", tc.want, buf.String())
 			}
 		})
+	}
+}
+
+// TestLogConnectDialFailedTimeoutThrottled pins #22772: repeated dial timeouts
+// to one host log one WARN per window.
+func TestLogConnectDialFailedTimeoutThrottled(t *testing.T) {
+	var buf bytes.Buffer
+	p := &GitHubProxy{logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	err := &net.OpError{Op: "dial", Err: errors.New("i/o timeout")}
+	for i := 0; i < 5; i++ {
+		p.logConnectDialFailed("api.anthropic.com:443", err)
+	}
+	if n := strings.Count(buf.String(), "level=WARN"); n != 1 {
+		t.Errorf("want 1 WARN, got %d: %q", n, buf.String())
+	}
+}
+
+// TestAllowTimeoutWarnPrunesExpiredKeys pins #22774: inserting a fresh key drops
+// entries whose window has elapsed, so the map keeps only live keys.
+func TestAllowTimeoutWarnPrunesExpiredKeys(t *testing.T) {
+	p := &GitHubProxy{}
+	if !p.allowTimeoutWarn("fresh") {
+		t.Fatal("first use of a key must WARN")
+	}
+	stale := "stale-key"
+	p.timeoutWarnAt[stale] = time.Now().Add(-timeoutWarnWindow - time.Second)
+	live := "live-key"
+	p.timeoutWarnAt[live] = time.Now().Add(-timeoutWarnWindow + time.Minute)
+
+	if !p.allowTimeoutWarn("another") {
+		t.Fatal("first use of a key must WARN")
+	}
+	if _, ok := p.timeoutWarnAt[stale]; ok {
+		t.Fatalf("expired key %q survived insertion: %v", stale, p.timeoutWarnAt)
+	}
+	if _, ok := p.timeoutWarnAt[live]; !ok {
+		t.Fatalf("key still inside its window was pruned: %v", p.timeoutWarnAt)
+	}
+	if len(p.timeoutWarnAt) != 3 {
+		t.Fatalf("map has %d entries, want 3 (fresh, live, another): %v", len(p.timeoutWarnAt), p.timeoutWarnAt)
+	}
+}
+
+// TestAllowTimeoutWarnCapsClientSuppliedKeys pins #22774: CONNECT hosts are
+// agent-chosen, so a flood of distinct hosts must not grow the map past
+// timeoutWarnMaxKeys; the oldest entry is evicted.
+func TestAllowTimeoutWarnCapsClientSuppliedKeys(t *testing.T) {
+	p := &GitHubProxy{timeoutWarnAt: make(map[string]time.Time)}
+	base := time.Now().Add(-time.Minute)
+	for i := 0; i < timeoutWarnMaxKeys; i++ {
+		p.timeoutWarnAt[fmt.Sprintf("host-%d.example:443", i)] = base.Add(time.Duration(i) * time.Second)
+	}
+	oldest := "host-0.example:443"
+
+	if !p.allowTimeoutWarn("new.example:443") {
+		t.Fatal("a fresh key at capacity must still WARN")
+	}
+	if len(p.timeoutWarnAt) != timeoutWarnMaxKeys {
+		t.Fatalf("map has %d entries, want %d", len(p.timeoutWarnAt), timeoutWarnMaxKeys)
+	}
+	if _, ok := p.timeoutWarnAt[oldest]; ok {
+		t.Fatalf("oldest entry %q was not evicted at capacity", oldest)
+	}
+	if _, ok := p.timeoutWarnAt["new.example:443"]; !ok {
+		t.Fatal("new key missing after eviction")
 	}
 }

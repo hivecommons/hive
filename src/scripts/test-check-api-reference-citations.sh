@@ -181,6 +181,57 @@ else
   bad "--fix touched a page without drift"
 fi
 
+# Case 5 (hivecommons/hive#22720): a page that lists the same Method and Path
+# twice in one section fails, with or without --fix, even when both citations
+# verify; the same route on two different pages (index and widgets.md) or
+# under two `## ` sections of one page stays allowed.
+widgets_clean="$(cat "${AREA_DIR}/widgets.md")"
+cat >> "${AREA_DIR}/widgets.md" <<'EOF'
+| `GET` | `/api/widgets` | Public | List widgets (stale forward-merge copy) | `pkg/widget/routes.go:5` |
+EOF
+
+set +e
+dup_output=$(cd "${FIXTURE_SRC}" && "$CHECKER" 2>&1)
+dup_rc=$?
+dup_fix_output=$(cd "${FIXTURE_SRC}" && "$CHECKER" --fix 2>&1)
+dup_fix_rc=$?
+set -e
+
+if [ "$dup_rc" -eq 1 ] && printf '%s\n' "$dup_output" | grep -qF 'DUPLICATE api-reference/widgets.md:6 GET /api/widgets (already listed at line 5'; then
+  pass "a route listed twice in one page is reported as DUPLICATE and fails"
+else
+  bad "expected exit 1 and a DUPLICATE line for api-reference/widgets.md:6 (rc=${dup_rc})"
+  echo "$dup_output" | sed 's/^/      | /'
+fi
+
+if [ "$dup_fix_rc" -ne 0 ] && printf '%s\n' "$dup_fix_output" | grep -qF 'DUPLICATE api-reference/widgets.md:6'; then
+  pass "--fix still exits non-zero while a duplicate row remains"
+else
+  bad "expected --fix to report the duplicate and exit non-zero (rc=${dup_fix_rc})"
+  echo "$dup_fix_output" | sed 's/^/      | /'
+fi
+
+printf '%s\n' "$widgets_clean" > "${AREA_DIR}/widgets.md"
+cat >> "${AREA_DIR}/widgets.md" <<'EOF'
+
+## Hub counterpart
+
+| Method | Path | Auth | Purpose | Source |
+|---|---|---|---|---|
+| `GET` | `/api/widgets` | Hub auth | List widgets through the hub | `pkg/widget/routes.go:5` |
+EOF
+set +e
+cross_output=$(cd "${FIXTURE_SRC}" && "$CHECKER" 2>&1)
+cross_rc=$?
+set -e
+
+if [ "$cross_rc" -eq 0 ] && ! printf '%s\n' "$cross_output" | grep -qF 'DUPLICATE'; then
+  pass "the same route on two pages or under two sections is not a duplicate"
+else
+  bad "expected exit 0 with GET /api/widgets on the index and in two widgets.md sections (rc=${cross_rc})"
+  echo "$cross_output" | sed 's/^/      | /'
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "api-reference-citations checker tests: FAIL"
   exit 1

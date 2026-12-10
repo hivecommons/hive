@@ -1,1 +1,0 @@
-- Adopted pull requests that conflict with their base are routed to the fixer for a rebase even while a sentinel alert is open; the alert still blocks the merge (#22779).
