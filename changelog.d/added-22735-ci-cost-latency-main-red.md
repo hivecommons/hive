@@ -1,1 +1,0 @@
-- `GET /api/ci-cost` now reports `latency` (open→merge and last-green→merge p50/p90 for PRs merged in the window, from one closed-PR listing capped at 2 pages) and `main_health` (the share of the window the default branch was red, and pull_request runs started while it was, from the cached runs listing) (#22735).
