@@ -1957,8 +1957,11 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 		// not stop the conflict classification, or an adopted dirty PR is
 		// never routed for its rebase while 074 says the hive is rebasing
 		// it (hivecommons/hive#22779). A real hold label, or a hold drift,
-		// still holds.
-		if held && adopted && !holdDriftPRs[key] && sentinelOnlyHold(pr.Labels, cfg) {
+		// still holds. Only a conflicting PR is released: the conflict
+		// bucket never merges, whereas a clean PR could fall through to
+		// merge-eligible when the alert block is skipped (trusted author,
+		// renamed sentinel label), so it stays held.
+		if held && adopted && conflictMergeState(pr) && !holdDriftPRs[key] && sentinelOnlyHold(pr.Labels, cfg) {
 			held = false
 		}
 		prGates.offGitHub = cfg != nil && !cfg.RepoOnGitHub(pr.Repo)
