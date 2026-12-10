@@ -41,3 +41,30 @@ func TestGateKickMessagesForOpenPRBackpressure(t *testing.T) {
 		}
 	}
 }
+
+func TestGateKickMessagesForCIPressure(t *testing.T) {
+	msgs := []scheduler.KickMessage{
+		{Agent: "scanner", Repo: "o/hot"},
+		{Agent: "reviewer", Repo: "o/hot"},
+		{Agent: "scanner", Repo: "o/cool"},
+		{Agent: "outreach"},
+	}
+	exempt := func(a string) bool { return a == "reviewer" }
+	saturated := func(repo string) bool { return repo == "o/hot" || repo == "" }
+
+	kept, withheld := gateKickMessagesForCIPressure(msgs, saturated, exempt)
+	if want := []scheduler.KickMessage{msgs[1], msgs[2]}; !reflect.DeepEqual(kept, want) {
+		t.Fatalf("kept = %v, want %v", kept, want)
+	}
+	if want := []string{"scanner", "outreach"}; !reflect.DeepEqual(withheld, want) {
+		t.Fatalf("withheld = %v, want %v", withheld, want)
+	}
+
+	// Level dropped (or no gate): every kick goes out again.
+	for name, sat := range map[string]func(string) bool{"normal": func(string) bool { return false }, "nil": nil} {
+		kept, withheld := gateKickMessagesForCIPressure(msgs, sat, exempt)
+		if !reflect.DeepEqual(kept, msgs) || len(withheld) != 0 {
+			t.Fatalf("%s: kept=%v withheld=%v, want all kept", name, kept, withheld)
+		}
+	}
+}

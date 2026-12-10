@@ -65,6 +65,11 @@ github.com/hivecommons/hive/pkg/beads
 github.com/hivecommons/hive/pkg/blocker
 github.com/hivecommons/hive/pkg/buildcontains
 github.com/hivecommons/hive/pkg/celtrigger
+# cipressure: the contribute hub's fix queue ranks a saturated repo's work by
+# the closeness facts the eval cycle publishes, through a leaf package that
+# reads no config and calls no API (hivecommons/hive#22651); same justification
+# as the count ratchet bump.
+github.com/hivecommons/hive/pkg/cipressure
 github.com/hivecommons/hive/pkg/claims
 github.com/hivecommons/hive/pkg/classify
 github.com/hivecommons/hive/pkg/codescanning

@@ -543,6 +543,16 @@ type Client struct {
 	// forge-resistance. nil fails closed. Set by
 	// StartPushBranchRequestWatcher.
 	pushBranchAuthz PushBranchRequestAuthorizer
+	// pushCloseness reports how close a pushed branch's PR is to merging;
+	// it orders push-branch requests while the repo's CI is saturated
+	// (#22651). nil reads every push as the rest tier. Set by
+	// SetPushCloseness.
+	pushCloseness atomic.Pointer[PushClosenessFunc]
+	// pushFirstSeen records when the push watcher first listed each
+	// request path. The CI-pressure age boost counts from it, never from
+	// the file's mtime, which the requesting agent can set (#22651).
+	pushFirstSeenMu sync.Mutex
+	pushFirstSeen   map[string]time.Time
 	// issueAuthz gates issue-create/comment/claim requests from the issue-request
 	// watcher against the per-agent mode policy (CanCreateIssues) +
 	// forge-resistance. nil fails closed. Set by StartIssueRequestWatcher.

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/cipressure"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -45,12 +46,21 @@ func decideCIPressure(cfg config.CIPressureConfig, queued int, oldest time.Durat
 // ciPressureProber is the one GitHub read the signal needs.
 type ciPressureProber func(ctx context.Context, repo string, now time.Time) (github.CIPressureProbe, error)
 
+// ciPressureAdmissionGate is the gate the saturation signal feeds; a seam for
+// tests.
+var ciPressureAdmissionGate = cipressure.Default
+
 // observeCIPressure probes each repo (at most github.CIPressureProbeCalls list
 // calls per repo), derives the level and publishes it for the repo card and
 // /api/status. With scope org the repos' queues are summed and every repo
 // carries the org-wide level. A repo whose probe fails keeps no entry.
+//
+// The same levels feed the saturated-mode admission gate (#22651) in enforce
+// mode and clear it in observe and off. A repo that dropped out of the
+// result stops gating at once.
 func observeCIPressure(ctx context.Context, cfg config.CIPressureConfig, repos []string, probe ciPressureProber, now time.Time, logger *slog.Logger) map[string]github.CIPressureStatus {
 	if cfg.Mode == config.CIPressureModeOff {
+		ciPressureAdmissionGate.SetLevels(nil, false)
 		return nil
 	}
 	probes := make(map[string]github.CIPressureProbe, len(repos))
@@ -74,6 +84,7 @@ func observeCIPressure(ctx context.Context, cfg config.CIPressureConfig, repos [
 		}
 	}
 	out := make(map[string]github.CIPressureStatus, len(probes))
+	levels := make(map[string]string, len(probes))
 	for repo, p := range probes {
 		d := decideCIPressure(cfg, p.Queued, p.OldestQueued)
 		out[repo] = github.CIPressureStatus{
@@ -81,10 +92,12 @@ func observeCIPressure(ctx context.Context, cfg config.CIPressureConfig, repos [
 			OldestQueuedAgeS: int64(p.OldestQueued / time.Second),
 			ObservedAt:       now.UTC().Format(time.RFC3339),
 		}
+		levels[repo] = d.Level
 		logger.Info("ci pressure", "repo", repo, "level", d.Level, "reason", d.Reason,
 			"queued", p.Queued, "in_progress", p.InProgress, "oldest_queued", p.OldestQueued.String(),
 			"mode", d.Mode, "deferred", false)
 	}
+	ciPressureAdmissionGate.SetLevels(levels, cfg.Mode == config.CIPressureModeEnforce)
 	return out
 }
 
