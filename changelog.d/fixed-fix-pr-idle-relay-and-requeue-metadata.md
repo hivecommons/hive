@@ -1,1 +1,0 @@
-- A `fix-pr` task pushed to an idle contributor relay is now a boundary dispatch whose prompt no longer asks the agent to park and resume work that does not exist, and a requeued `fix-pr` task now carries the PR's title, URL and current head with its reason in words (such as `fork-workflow-update`) instead of the bare reason code.

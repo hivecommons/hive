@@ -1,0 +1,1 @@
+- On phones the Activity monitor's step pill now stacks above the Decide row's padded tap area, so tapping the pill opens the read-only pipeline sheet instead of starting a human decision.

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 func TestRecordOperatorIssueDecisionApproveClearsParkAndReplies(t *testing.T) {
@@ -55,6 +57,47 @@ func TestRecordOperatorIssueDecisionRecordsDecisionText(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(rec.posted[8], "\n"), "Decision: keep 10 stable tags") {
 		t.Fatalf("expected the decision in the reply, got %v", rec.posted[8])
+	}
+}
+
+// TestRecordOperatorIssueDecisionRetriesALingeringStagePark is
+// hivecommons/hive#22827: the issue carries the stage park label itself, and
+// one failed DeleteLabel used to leave it beside the stage the engine just
+// derived. The add still landed, every later label-derived sweep read the park
+// label and removed the new stage, and the issue stayed parked with the
+// decision recorded. The un-park resubmits its idempotent fact, so one
+// transient failure converges to exactly stage/010-actionable.
+func TestRecordOperatorIssueDecisionRetriesALingeringStagePark(t *testing.T) {
+	issue := unparkWireIssue{
+		Number: 11,
+		Title:  "decide me",
+		Body:   "Recommendation: option A.\n\nOption A: tag it\nOption B: leave it\n",
+		User:   wireUser{Login: "hive[bot]"},
+		Labels: []wireLabel{{Name: NeedsDecisionStageLabel}, {Name: "release"}},
+	}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+	// The first stage-label DELETE fails; the stage ADD still lands.
+	rec.removeFailures = 1
+	c := newTestClient(t, server, "org", []string{"repo"})
+
+	if _, err := c.RecordOperatorIssueDecision(context.Background(), "org/repo", 11, "maintainer", "go with option A"); err != nil {
+		t.Fatalf("decision: %v", err)
+	}
+	got, _, err := c.client.Issues.Get(context.Background(), "org", "repo", 11)
+	if err != nil {
+		t.Fatalf("re-read: %v", err)
+	}
+	var stages []string
+	for _, l := range got.Labels {
+		if stagelabels.IsStageLabel(strings.ToLower(l.GetName())) {
+			stages = append(stages, l.GetName())
+		}
+	}
+	if len(stages) != 1 || !strings.EqualFold(stages[0], stagelabels.Actionable.Label()) {
+		t.Fatalf("stages after the decision = %v, want exactly %s", stages, stagelabels.Actionable.Label())
+	}
+	if joined := strings.Join(rec.posted[11], "\n"); strings.Contains(joined, "is still on the issue") {
+		t.Fatalf("the retry lifted the park, but the reply still reports it lingering: %v", rec.posted[11])
 	}
 }
 
