@@ -387,8 +387,9 @@ as a pill on the repo card and as `repos[].ciPressure` in `/api/status`.
   starves. New-PR kicks for the repository are withheld through the open-PR
   backpressure gate; reviewer-lane agents are exempt. Parked work and
   withheld kicks go out once the level drops. Parked fixes are listed under
-  `parked` in the fix-queue status, and a parked push request carries
-  `parked` and `parked_since`
+  `parked` in the fix-queue status. A parked push request gets no result
+  and no `parked` flag: its request file stays queued and is reconsidered
+  every tick, and the watcher logs it only at debug level
   ([#22651](https://github.com/hivecommons/hive/issues/22651)).
 - **Scope:** `repo` (the default) judges each repository on its own queue;
   `org` sums the queues and gives every repository the org-wide level.
