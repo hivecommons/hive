@@ -22387,3 +22387,67 @@ test('#22607 capture hands each sanitized line to the transport with its emit-ti
     assert.ok(got.every(r => r.ts));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---------------------------------------------------------------------------
+// hivecommons/hive#22725 — Claude Code's fullscreen-renderer upsell, and any
+// other dialog the readiness classifier does not know.
+// ---------------------------------------------------------------------------
+
+// The pane as captured from a stalled contributor (trimmed banner).
+const CLAUDE_FULLSCREEN_UPSELL_PANE = ` ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/.local/state/hive/agent-cwd
+
+────────────────────────────────────────────────────────────────
+  Try the new fullscreen renderer?
+
+  · Flicker-free output
+  · Mouse support: click to move your cursor or expand results
+  · Selected text auto-copies to your clipboard
+
+  ❯ 1. Yes, try it
+    2. Not now
+
+  Enter to confirm · Esc to cancel
+`;
+const CLAUDE_IDLE_FOOTER_PANE = '> \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n';
+
+test('#22725 the fullscreen upsell is a claude onboarding dialog answered with "Not now"', () => {
+  assert.strictEqual(paneClassifier.classifyReadiness(CLAUDE_FULLSCREEN_UPSELL_PANE, 'claude'), 'onboarding');
+  assert.strictEqual(paneClassifier.blockingPromptKey(CLAUDE_FULLSCREEN_UPSELL_PANE, 'claude'), '2',
+    'option 2 is "Not now"; the relay must not opt the agent into another renderer');
+  assert.notStrictEqual(paneClassifier.classifyReadiness(CLAUDE_FULLSCREEN_UPSELL_PANE, 'copilot'), 'onboarding');
+  assert.strictEqual(paneClassifier.blockingPromptKey(CLAUDE_FULLSCREEN_UPSELL_PANE, 'copilot'), null);
+  const quoted = 'we talked about "Try the new fullscreen renderer?" earlier\n' + CLAUDE_IDLE_FOOTER_PANE;
+  assert.strictEqual(paneClassifier.classifyReadiness(quoted, 'claude'), 'ready',
+    'a transcript quoting the title is not the dialog');
+});
+
+test('#22725 waitForCLI dismisses the fullscreen upsell with 2 Enter and then reaches ready', () => {
+  let captures = 0;
+  const { relay, output } = captureStartupWithImmediateTimers({
+    backend: 'claude',
+    paneText: () => (captures++ < 4 ? CLAUDE_FULLSCREEN_UPSELL_PANE : CLAUDE_IDLE_FOOTER_PANE),
+  });
+  try {
+    const sent = sendsAfter(relay, 0);
+    assert.ok(sent.some(c => /^2 Enter$/.test(c)), `"2 Enter" was not sent: ${JSON.stringify(sent)}`);
+    assert.ok(!sent.some(c => /^1 Enter$/.test(c)), `"Yes, try it" was chosen: ${JSON.stringify(sent)}`);
+    assert.ok(/CLI ready/.test(output), `the CLI should become ready after the dismissal:\n${output}`);
+  } finally { teardown(relay); }
+});
+
+test('#22725 a dialog the classifier does not know sets cli_reason naming the attach command', () => {
+  const unknown = 'Claude Code v9\n\n  Something new is here?\n\n  ❯ 1. Show me\n    2. Later\n\n  Enter to confirm · Esc to cancel\n';
+  assert.strictEqual(paneClassifier.classifyReadiness(unknown, 'claude'), 'starting');
+  assert.strictEqual(paneClassifier.paneLooksBlockedOnHuman(unknown), true);
+  const { relay, output } = captureStartupWithImmediateTimers({ backend: 'claude', paneText: unknown }, 5);
+  try {
+    const reason = relay.getCLINotReadyReason();
+    assert.match(reason || '', /claude is showing a dialog the relay does not recognise; attach and answer it: /);
+    assert.ok(reason.endsWith(relay.ATTACH_COMMAND), reason);
+    assert.ok(output.includes(reason), `the reason must be logged:\n${output}`);
+    const sent = sendsAfter(relay, 0);
+    assert.ok(!sent.some(c => /^[12] Enter$/.test(c)), `an unknown menu must not be answered: ${JSON.stringify(sent)}`);
+  } finally { teardown(relay); }
+});
