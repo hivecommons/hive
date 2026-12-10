@@ -24,13 +24,25 @@ const MaxInjectionBytes = 8192
 // excludes path separators and dots.
 const SkillNamePattern = `^[a-z0-9][a-z0-9-]{0,63}$`
 
-var skillNameRE = regexp.MustCompile(SkillNamePattern)
+// SkillVersionPattern is the accepted shape of a skill version: one to three
+// dotted numeric components. An empty version is also allowed and defaults to
+// DefaultVersion. Missing parts read as zero, so "1" and "1.2" are equivalent
+// to "1.0.0" and "1.2.0" for comparison.
+const SkillVersionPattern = `^[0-9]+(\.[0-9]+){0,2}$`
+
+var (
+	skillNameRE    = regexp.MustCompile(SkillNamePattern)
+	skillVersionRE = regexp.MustCompile(SkillVersionPattern)
+)
 
 // Errors returned by the file operations. Handlers map them to responses;
 // callers should test with errors.Is.
 var (
 	// ErrInvalidSkillName means the name does not match SkillNamePattern.
 	ErrInvalidSkillName = errors.New("invalid skill name")
+	// ErrInvalidSkillVersion means the version is non-empty and does not match
+	// SkillVersionPattern.
+	ErrInvalidSkillVersion = errors.New("invalid version")
 	// ErrSkillTooLarge means the body exceeds MaxInjectionBytes.
 	ErrSkillTooLarge = errors.New("skill body exceeds the injection cap")
 	// ErrUnsafePath means the resolved path would fall outside the skills dir.
@@ -47,6 +59,16 @@ func ValidateSkillName(name string) error {
 		return fmt.Errorf("%w: %q must match %s", ErrInvalidSkillName, name, SkillNamePattern)
 	}
 	return nil
+}
+
+// ValidateSkillVersion reports nil when version is empty (the caller defaults
+// it to DefaultVersion) or matches SkillVersionPattern.
+func ValidateSkillVersion(version string) error {
+	v := strings.TrimSpace(version)
+	if v == "" || skillVersionRE.MatchString(v) {
+		return nil
+	}
+	return fmt.Errorf("%w %q: expected 1, 1.2 or 1.2.3", ErrInvalidSkillVersion, v)
 }
 
 // FileEntry describes one file in a skills directory, whether or not the
@@ -156,6 +178,9 @@ type WriteRequest struct {
 // refused rather than followed.
 func Write(dir string, req WriteRequest) (FileEntry, error) {
 	if err := ValidateSkillName(req.Name); err != nil {
+		return FileEntry{}, err
+	}
+	if err := ValidateSkillVersion(req.Version); err != nil {
 		return FileEntry{}, err
 	}
 	if len(req.Body) > MaxInjectionBytes {

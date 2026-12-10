@@ -451,7 +451,9 @@
         '<div class="config-subgroup">Create or edit a skill</div>' +
         '<div class="config-field-row">' +
           '<div class="config-field"><label>Name</label><input id="skills-name" placeholder="go-testing" value="' + esc(_skillsState.editing || '') + '"></div>' +
-          '<div class="config-field"><label>Version</label><input id="skills-version" placeholder="1.0.0"></div>' +
+          '<div class="config-field"><label>Version</label><input id="skills-version" placeholder="1.0.0" aria-describedby="skills-version-help">' +
+            '<div class="config-help" id="skills-version-help">Optional; dotted numeric (1, 1.2 or 1.2.3). Defaults to 0.0.0.</div>' +
+            '<div class="field-error" id="skills-version-error" hidden></div></div>' +
         '</div>' +
         '<div class="config-field"><label>Description</label><input id="skills-description" placeholder="One-line summary"></div>' +
         '<div class="config-field"><label>Tags (comma separated)</label><input id="skills-tags" placeholder="go, testing"></div>' +
@@ -486,11 +488,18 @@
         const el = document.getElementById(id);
         if (el) el.value = '';
       });
+      skillsClearVersionError();
       skillsCountBytes(document.getElementById('skills-body') || { value: '' });
+    }
+
+    function skillsClearVersionError() {
+      const el = document.getElementById('skills-version-error');
+      if (el) { el.hidden = true; el.textContent = ''; }
     }
 
     async function skillsEditSkill(name) {
       _skillsState.editing = name;
+      skillsClearVersionError();
       try {
         const res = await fetch('/api/config/skills/' + encodeURIComponent(name), { headers: _inceptionAuthHeaders() });
         const d = await res.json().catch(() => ({}));
@@ -527,12 +536,23 @@
         showToast('Skill body is larger than the ' + cap + '-byte cap and would be dropped from every kick.', 'error');
         return;
       }
+      skillsClearVersionError();
       try {
         const res = await fetch('/api/config/skills/' + encodeURIComponent(name), {
           method: 'PUT', headers: _inceptionAuthHeaders(), body: JSON.stringify(body),
         });
         const d = await res.json().catch(() => ({}));
-        if (!res.ok) { showToast(d.error || 'Save failed', 'error'); return; }
+        if (!res.ok) {
+          // A bad version is a field error, so it is shown beside the field
+          // rather than only as a transient toast.
+          if (res.status === 422) {
+            const verErr = document.getElementById('skills-version-error');
+            if (verErr) { verErr.textContent = d.error || 'Invalid version.'; verErr.hidden = false; }
+            return;
+          }
+          showToast(d.error || 'Save failed', 'error');
+          return;
+        }
         showToast('Skill "' + name + '" saved — applies on the next kick, no restart.', 'success');
         _skillsState.editing = name;
         await loadSkillsPanel();
