@@ -17947,6 +17947,45 @@ test('#22785 relay: the idle timeout exits a fix-only relay; a running task hold
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#22785 relay: an unreadable PR is warned about each poll and dropped after MAX_UNREADABLE_POLLS', async () => {
+  const relay = loadRelay({ env: { HIVE_MAX_NEW_TASKS: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const lines = [];
+  const log = console.log, warn = console.warn;
+  console.log = l => lines.push(String(l)); console.warn = l => lines.push(String(l));
+  const exits = [];
+  try {
+    relay.__setExitProcess(code => { exits.push(code); });
+    relay.__batch().noteNewTask();
+    relay.setCurrentTask(null);
+    relay.__batch().trackPR('https://github.com/foo/bar/pull/7');
+    relay.__batch().trackPR('https://github.com/foo/bar/pull/8');
+    relay.__setBatchPRReader(url => (url.endsWith('/7') ? null : { state: 'OPEN', labels: [{ name: 'stage/090-ready-for-human-merge' }] }));
+    const max = contributorBatch.MAX_UNREADABLE_POLLS;
+    for (let i = 1; i < max; i++) {
+      await relay.__batchCheck(i * 1000);
+      assert.deepStrictEqual(exits, [], `poll ${i}: still waiting on the unreadable PR`);
+    }
+    assert.ok(lines.some(l => /pull\/8 no longer waits on this contributor \(stage label\)/.test(l)), 'a stage-label clear names the stage label');
+    assert.ok(lines.some(l => /pull\/7 could not be read/.test(l)), 'the unreadable PR is not silent');
+    await relay.__batchCheck(max * 1000);
+    assert.deepStrictEqual(relay.__batch().trackedPRs(), [], 'the unreadable PR is dropped');
+    assert.deepStrictEqual(exits, [0], 'and the capped run exits');
+  } finally { console.log = log; console.warn = warn; teardown(relay); }
+});
+
+test('#22785 relay: a bounded run declines eval tasks, before and after the cap', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_NEW_TASKS: '3', HIVE_EVAL_OPT_IN: '1', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    evalAssign(relay, hub);
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined && declined.reason === 'eval_batch_bounded', 'eval is declined in a bounded run');
+    assert.strictEqual(relay.__batch().newTaskCount(), 0, 'and is not counted against the cap');
+    assert.strictEqual(relay.getCurrentTask(), null);
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#22785 relay: unset, the batch never withholds ready', () => {
   const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   try {

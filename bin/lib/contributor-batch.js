@@ -24,6 +24,9 @@
 const CLEARED_STAGE_PREFIXES = ['stage/085', 'stage/090', 'stage/100'];
 const DEFAULT_POLL_MS = 5 * 60 * 1000;
 const DEFAULT_FIX_ONLY_IDLE_MS = 60 * 60 * 1000;
+// A tracked PR that gh cannot read this many polls in a row (deleted repo,
+// lost access, wrong login) is dropped, so a capped run cannot wait forever.
+const MAX_UNREADABLE_POLLS = 3;
 
 function truthy(v) {
   return ['1', 'true', 'yes', 'on'].includes(String(v || '').trim().toLowerCase());
@@ -94,6 +97,7 @@ function createBatch(config) {
   let newTasks = 0;
   let fixOnly = !!cfg.fixOnlyAtStart;
   const prs = new Set();
+  const unreadable = new Map();
   let idleSince = null;
 
   return {
@@ -120,7 +124,17 @@ function createBatch(config) {
       prs.add(u);
       return true;
     },
-    untrackPR(url) { const u = normalizePRURL(url); if (u) prs.delete(u); },
+    untrackPR(url) { const u = normalizePRURL(url); if (u) { prs.delete(u); unreadable.delete(u); } },
+    // notePRRead records one poll of a tracked PR (readable or not) and
+    // returns how many polls in a row it has been unreadable.
+    notePRRead(url, readable) {
+      const u = normalizePRURL(url);
+      if (!u) return 0;
+      if (readable) { unreadable.delete(u); return 0; }
+      const n = (unreadable.get(u) || 0) + 1;
+      unreadable.set(u, n);
+      return n;
+    },
     trackedPRs() { return Array.from(prs); },
     // idleTick records whether the relay is idle now and says whether the
     // idle timeout has run out.
@@ -141,4 +155,5 @@ module.exports = {
   CLEARED_STAGE_PREFIXES,
   DEFAULT_POLL_MS,
   DEFAULT_FIX_ONLY_IDLE_MS,
+  MAX_UNREADABLE_POLLS,
 };

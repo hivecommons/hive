@@ -159,7 +159,13 @@ HIVE_MAX_NEW_TASKS=2 just contribute-hive claude
   is merged, closed, or labelled `stage/085-needs-decision`,
   `stage/090-ready-for-human-merge` or `stage/100-merge-queue`, the relay
   exits cleanly and the container stops. A capped run whose tasks opened no
-  PR exits as soon as it is idle.
+  PR exits at the next poll once it is idle.
+- A tracked PR that your `gh` login cannot read is logged at every poll and
+  dropped after three unreadable polls in a row, so the run cannot wait on it
+  forever.
+- A bounded run (either variable set) declines every eval task, before and
+  after the cap: evals are not counted against `HIVE_MAX_NEW_TASKS`, they are
+  simply not taken.
 
 To come back later and clear returned PRs without taking new work:
 

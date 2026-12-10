@@ -40,7 +40,7 @@
 'use strict';
 
 const WebSocket = require('ws');
-const { execSync, execFileSync, spawn } = require('child_process');
+const { execSync, execFile, execFileSync, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
@@ -7026,12 +7026,12 @@ function batchRelayIdle() {
 function defaultBatchPRReader(url) {
   return new Promise(resolve => {
     try {
-      require('child_process').execFile('gh', ['pr', 'view', url, '--json', 'state,labels'], { encoding: 'utf8', timeout: 20000 }, (err, stdout) => {
-        if (err) { debugLog(`Batch: could not read ${url}: ${err.message}`); resolve(null); return; }
-        try { resolve(JSON.parse(stdout)); } catch (_) { resolve(null); }
+      execFile('gh', ['pr', 'view', url, '--json', 'state,labels'], { encoding: 'utf8', timeout: 20000 }, (err, stdout) => {
+        if (err) { console.warn(`Batch: could not read ${url}: ${String(err.message || err).split('\n')[0]}`); resolve(null); return; }
+        try { resolve(JSON.parse(stdout)); } catch (_) { console.warn(`Batch: could not parse gh output for ${url}`); resolve(null); }
       });
     } catch (e) {
-      debugLog(`Batch: could not read ${url}: ${e.message}`);
+      console.warn(`Batch: could not read ${url}: ${e.message}`);
       resolve(null);
     }
   });
@@ -7075,9 +7075,22 @@ function batchCheck(now = Date.now()) {
     .then(view => ({ url, view }))))
     .then(results => {
       for (const { url, view } of results) {
+        if (!view) {
+          const n = batch.notePRRead(url, false);
+          if (n >= contributorBatch.MAX_UNREADABLE_POLLS) {
+            batch.untrackPR(url);
+            console.warn(`Batch: ${url} could not be read with your gh login ${n} polls in a row; no longer waiting on it`);
+          } else {
+            console.warn(`Batch: ${url} could not be read with your gh login (${n}/${contributorBatch.MAX_UNREADABLE_POLLS}); still waiting on it`);
+          }
+          continue;
+        }
+        batch.notePRRead(url, true);
         if (contributorBatch.prCleared(view)) {
           batch.untrackPR(url);
-          console.log(`Batch: ${url} no longer waits on this contributor (${String(view.state || '').toLowerCase() || 'stage label'})`);
+          const st = String(view.state || '').toUpperCase();
+          const why = st === 'MERGED' || st === 'CLOSED' ? st.toLowerCase() : 'stage label';
+          console.log(`Batch: ${url} no longer waits on this contributor (${why})`);
         }
       }
       const left = batch.trackedPRs();
@@ -12955,6 +12968,14 @@ function handleMessage(data, hub) {
       // relay does with it below.
       hub.readyOutstanding = false;
       if (refuseOutOfScopeAssignment(hub, msg)) break;
+      // hivecommons/hive#22785: a bounded batch (HIVE_MAX_NEW_TASKS or
+      // HIVE_FIX_ONLY) bounds the quota a run spends, so it runs no evals at
+      // all, before or after the cap.
+      if (batch.enabled()) {
+        console.log(`Declining eval task ${taskKey(msg)} - bounded batch run (${BATCH_CONFIG.fixOnlyAtStart ? 'HIVE_FIX_ONLY' : 'HIVE_MAX_NEW_TASKS'}) takes no eval work`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_batch_bounded' });
+        break;
+      }
       if (!EVAL_OPT_IN) {
         console.log(`Declining eval task ${taskKey(msg)} - HIVE_EVAL_OPT_IN is not set`);
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_not_opted_in' });
