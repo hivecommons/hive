@@ -1,1 +1,0 @@
-- A Customers colony.db still locked by another process (such as the previous pod during a rollout) is now logged once at Info until it opens, instead of an Error on every retry that the selfreport classifier reported as an unclassified repeated error (#22858).
