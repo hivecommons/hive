@@ -51,7 +51,10 @@ type LaunchSpec struct {
 	MemoryLimit int64
 	MemorySwap  int64
 	// CPUs is podman --cpus; zero passes no CPU limit (#22206).
-	CPUs          float64
+	CPUs float64
+	// Mounts adds host paths beside the workspace mount. A profile's mounts
+	// arrive here unchanged.
+	Mounts        []Mount
 	ClineProvider *cline.ProviderFile
 	// OnStarted reports that the launcher accepted the run, not merely that
 	// the manager queued it. Called at most once.
@@ -249,6 +252,16 @@ func PodmanArgs(spec LaunchSpec) ([]string, error) {
 		args = append(args, "--env", posture.RequireHardenedEnv+"=1")
 	}
 	args = append(args, "-v", filepath.Clean(spec.Workspace)+":"+mount+":Z")
+	for _, m := range spec.Mounts {
+		if err := validateMount(m); err != nil {
+			return nil, err
+		}
+		option := filepath.Clean(m.Source) + ":" + filepath.Clean(m.Target) + ":Z"
+		if m.ReadOnly {
+			option = filepath.Clean(m.Source) + ":" + filepath.Clean(m.Target) + ":ro,Z"
+		}
+		args = append(args, "-v", option)
+	}
 	if strings.TrimSpace(spec.VenvCacheDir) != "" {
 		// Same path inside and out: the task's .venv symlink is absolute.
 		cache := filepath.Clean(spec.VenvCacheDir)

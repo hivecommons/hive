@@ -182,7 +182,6 @@ agents.<key>.session_recycle.enabled # TODO #11854
 agents.<key>.session_recycle.max_age # TODO #11854
 agents.<key>.session_recycle.max_rss_mb # TODO #11854
 agents.<key>.session_recycle.min_idle # TODO #11854
-agents.<key>.skills[] # TODO #11854
 agents.<key>.sort_order # TODO #11854
 agents.<key>.stale_timeout # TODO #11854
 agents.<key>.stats_display[].desc # TODO #11854
@@ -787,7 +786,6 @@ shared_ci_issues.min_prs # shared-CI tracking issue sweep; yaml-only
 session_taint.max_decisions # bound on the in-memory decision ring; yaml-only (#18987)
 session_taint.max_labels_per_session # bound on labels per session; yaml-only (#18987)
 session_taint.max_sessions # bound on tracked sessions; yaml-only (#18987)
-skills.default[] # hive-wide default skills; yaml-only for now, Settings control pending (TODO #11854)
 swarm.themes.<key>.call_to_arms # TODO #11854
 swarm.themes.<key>.event_name # TODO #11854
 swarm.themes.<key>.leaderboard_title # TODO #11854

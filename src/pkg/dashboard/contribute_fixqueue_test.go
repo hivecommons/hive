@@ -61,8 +61,10 @@ func TestFixQueueNudgeOnlinePreemptAndSpawn(t *testing.T) {
 	hub, srv := covK2Hub(t)
 	got := captureFixDispatch(hub)
 
-	// Relay understands fix-pr but has no parallel sessions → preempt.
+	// Relay understands fix-pr but has no parallel sessions, and is running
+	// a primary task → preempt.
 	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	c.currentTask = &WSTaskAssign{TaskID: "alice-primary", Kind: "issue", Repo: "org/r", Number: 100}
 	out := hub.Nudge(context.Background(), fixNudge("r", 1, "build"))
 	if !out.Online || out.Mode != string(fixqueue.ModePreempt) {
 		t.Fatalf("preempt expected: %+v", out)
@@ -89,7 +91,7 @@ func TestFixQueueNudgeOnlinePreemptAndSpawn(t *testing.T) {
 	if !tracked {
 		t.Fatal("fix task should be tracked on the connection")
 	}
-	if c.currentTask != nil {
+	if c.currentTask == nil || c.currentTask.TaskID != "alice-primary" {
 		t.Fatal("fix task must not replace currentTask")
 	}
 
@@ -103,7 +105,7 @@ func TestFixQueueNudgeOnlinePreemptAndSpawn(t *testing.T) {
 	// relay advertises 2 fix sub-sessions beside its primary (capacity 3).
 	srv.deps.Config.Contribute.MaxParallelFixes = 4
 	bob := fixConn(hub, "bob", &ContributorCapabilities{RelayCapabilities: []string{capFixPRInterrupt, capParallelSessions}, MaxParallelFixes: 2}, time.Now())
-	_ = bob
+	bob.currentTask = &WSTaskAssign{TaskID: "bob-primary", Kind: "issue", Repo: "org/r", Number: 101}
 	for i := 10; i < 15; i++ {
 		n := fixNudge("r", i, "lint")
 		n.Author = "bob"
@@ -122,6 +124,59 @@ func TestFixQueueNudgeOnlinePreemptAndSpawn(t *testing.T) {
 	}
 	if spawned != 2 {
 		t.Fatalf("spawned=%d", spawned)
+	}
+}
+
+// hivecommons/hive#22732: a fix pushed to a relay that runs nothing (no
+// `ready` involved: the nudge path) interrupts nothing. It goes out as a
+// boundary dispatch, its prompt says neither "park ... resume" nor
+// "parallel fix session", and no preemption is booked, so the next fix is
+// not held behind a focus window.
+func TestFixQueueNudgeIdleRelayDispatchesAtBoundary(t *testing.T) {
+	hub, srv := covK2Hub(t)
+	srv.deps.Config.Contribute.MaxParallelFixes = 4
+	got := captureFixDispatch(hub)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	fixConn(hub, "bob", &ContributorCapabilities{RelayCapabilities: []string{capFixPRInterrupt, capParallelSessions}, MaxParallelFixes: 2}, time.Now())
+
+	var first string
+	for _, user := range []string{"alice", "bob"} {
+		n := fixNudge("r", 1, "build")
+		n.Author = user
+		out := hub.Nudge(context.Background(), n)
+		if !out.Online || out.Mode != string(fixqueue.ModeBoundary) {
+			t.Fatalf("%s: idle relay nudge = %+v, want boundary", user, out)
+		}
+		m := (*got)[len(*got)-1]
+		if user == "alice" {
+			first = m.TaskID
+		}
+		if m.Mode != string(fixqueue.ModeBoundary) || m.Priority != taskPriorityQueued {
+			t.Fatalf("%s: task_assign mode=%q priority=%q, want boundary/queued", user, m.Mode, m.Priority)
+		}
+		for _, banned := range []string{"preempts your current work", "then resume", "parallel fix session"} {
+			if strings.Contains(m.Prompt, banned) {
+				t.Errorf("%s: idle relay prompt says %q:\n%s", user, banned, m.Prompt)
+			}
+		}
+		inFlight := hub.fixQueue().InFlight(user)
+		if len(inFlight) != 1 || inFlight[0].Mode != fixqueue.ModeBoundary {
+			t.Fatalf("%s: scheduler dispatch = %+v, want one boundary dispatch", user, inFlight)
+		}
+	}
+
+	// alice's fix completes with no primary task running: the next queued
+	// fix goes out at once, again at the boundary (no focus window).
+	n := fixNudge("r", 2, "lint")
+	n.Reason = "check-failing:lint"
+	if out := hub.Nudge(context.Background(), n); out.Mode != "queued" {
+		t.Fatalf("second nudge while the first fix runs = %+v, want queued", out)
+	}
+	if !hub.completeFixTask(alice, first) {
+		t.Fatal("completeFixTask should settle alice's fix")
+	}
+	if m := (*got)[len(*got)-1]; m.FixPRs[0].Number != 2 || m.Mode != string(fixqueue.ModeBoundary) {
+		t.Fatalf("refill = %+v, want #2 as a boundary dispatch", m)
 	}
 }
 
