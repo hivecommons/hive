@@ -3462,7 +3462,9 @@ function loadEffectiveModelsIfOpen(){
 }
 // Verdict summary (#22628): Good / Mixed / Poor / Not enough data per model
 // and setup, the window only, served by the same builder as Governor > PRs
-// by model, so the two pages and MCP pr_models_read always agree.
+// by model, so the two pages and MCP pr_models_read always agree. Each row
+// shows its run configuration (backend, executor effort, prewalk and advisor)
+// so two configurations of one model and setup never read the same (#22804).
 var effectiveVerdictLabels=[['good','Good'],['mixed','Mixed'],['poor','Poor'],['not_enough_data','Not enough data']];
 var effectiveVerdictColumns={merged_prs:'merged PRs',merge_rate:'merge rate',first_pass_rate:'first pass',time_to_merge:'time to merge',cost_per_merged_pr:'cost / merged PR'};
 function effectiveVerdictValue(r,c){
@@ -3484,7 +3486,7 @@ function renderEffectiveVerdicts(d){
     var group=rows.filter(function(r){return r.verdict===v[0];});
     if(!group.length)return;
     html+='<div class="effective-verdict-group verdict-'+v[0]+'"><div class="effective-verdict-head">'+esc(v[1])+' &middot; '+group.length+'</div>'+group.map(function(r){
-      return '<div class="effective-verdict-row"><div><b>'+esc(r.model||'unknown')+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span><div class="effective-sub">'+esc(r.reason||'')+'</div></div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
+      return '<div class="effective-verdict-row"><div><b>'+esc(r.model||'unknown')+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span><div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div><div class="effective-sub">'+esc(r.reason||'')+'</div></div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
     }).join('')+'</div>';
   });
   mount.innerHTML='<p class="ops-note effective-verdicts-note">Verdicts against this hive&rsquo;s baseline, the same as Governor &rsaquo; PRs by model: <b>Good</b> and <b>Poor</b> are clearly above or below it, <b>Mixed</b> is not clearly different, and a setup under '+Number(d.min_merged_prs||5)+' merged PRs is <b>Not enough data</b>. The table below keeps every column and control.</p>'+html;
