@@ -122,6 +122,11 @@ type stackCarriedPR struct {
 	headSHA   string
 	updatedAt time.Time
 	depends   []int
+	// stackedOn is the same-repo PRs this PR's prose says it lands after
+	// ("Stacked on #N", ...). Like depends it vetoes an inferred
+	// containment carry, but it never overrides a declared one (the
+	// `carried` map this layer receives already holds those).
+	stackedOn []int
 }
 
 // stackCarriedOpenPRs reads the open, non-draft PRs the extension may see
@@ -148,6 +153,7 @@ func stackCarriedOpenPRs(c *Client, prs []*gh.PullRequest, repo string) (bodies 
 				body.depends = append(body.depends, dep.Number)
 			}
 		}
+		body.stackedOn = ParseStackedOn(pr.GetBody())
 		bodies = append(bodies, body)
 		byNumber[body.number] = body
 	}
@@ -207,10 +213,10 @@ func (c *Client) stackContainmentCarriers(ctx context.Context, owner, repoName, 
 			if p.number == s.number || p.headSHA == "" || !shas[p.headSHA] {
 				continue
 			}
-			// A declared Depends-on vetoes the carry: the dependent is held
-			// blocked until p merges, so sidelining p behind s deadlocks both
-			// (hivecommons/hive#22615).
-			if slices.Contains(s.depends, p.number) {
+			// A declared Depends-on or stacked-on vetoes the carry: the
+			// dependent lands after p, so sidelining p behind s deadlocks
+			// both (hivecommons/hive#22615, #22841).
+			if slices.Contains(s.depends, p.number) || slices.Contains(s.stackedOn, p.number) {
 				continue
 			}
 			if !stackMayCarry(stackBody{Number: s.number, Author: s.author, Trusted: s.trusted},

@@ -283,6 +283,41 @@ func TestExtendStackCarriedIndexContainment(t *testing.T) {
 	})
 }
 
+func TestExtendStackCarriedIndexStackedOnProseDoesNotOverrideDeclaredCarry(t *testing.T) {
+	const member, contributor = config.AuthorAssociationMember, config.AuthorAssociationContributor
+	resetStackContainmentCacheForTest()
+	c, _ := stackContainmentTestServer(t, map[string][]string{
+		"head20": {"head20", "head5"},
+	})
+
+	t.Run("prose alone vetoes the containment carry", func(t *testing.T) {
+		prs := []*gh.PullRequest{
+			carriedExtPR(20, "lead", member, "Built on top of #5.", "head20"),
+			carriedExtPR(5, "alice", contributor, "", "head5"),
+		}
+		carried := c.extendStackCarriedIndex(context.Background(), "acme", "app", "acme/app", prs, map[int]int{})
+		if len(carried) != 0 {
+			t.Fatalf("carried = %v, want none: #20 lands after #5 and must not become its carrier", carried)
+		}
+	})
+
+	t.Run("an explicit Carries declaration survives the same prose", func(t *testing.T) {
+		prs := []*gh.PullRequest{
+			carriedExtPR(20, "lead", member, "Built on top of #5.\n\nCarries #5", "head20"),
+			carriedExtPR(5, "alice", contributor, "", "head5"),
+		}
+		// detectStackedPRs puts trusted declared carries in the index before
+		// the containment extension runs.
+		carried := c.extendStackCarriedIndex(context.Background(), "acme", "app", "acme/app", prs, map[int]int{5: 20})
+		if carried[5] != 20 {
+			t.Fatalf("carried = %v, want the explicit declaration of #20 to carry #5", carried)
+		}
+		if got, ok := c.StackCarriedIn("acme/app", 5); !ok || got.Stack != 20 || got.Via != "" {
+			t.Fatalf("StackCarriedIn(#5) = %+v %v, want declared carry by #20 with no containment Via", got, ok)
+		}
+	})
+}
+
 func TestStackCarriedInNilSafe(t *testing.T) {
 	var c *Client
 	if _, ok := c.StackCarriedIn("acme/app", 1); ok {

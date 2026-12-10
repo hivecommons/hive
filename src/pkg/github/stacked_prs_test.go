@@ -255,13 +255,43 @@ func TestFetchPRs_StackedOnLineKeepsPrerequisiteActionable(t *testing.T) {
 func TestClassifyStackedPRs_StackedOnIsTransitive(t *testing.T) {
 	// #516 stacked on #487, #487 stacked on #483: #516 carries neither.
 	cands := []stackCandidate{
-		{Number: 516, HeadSHA: "C", BaseRef: "dev", DependsOn: map[int]bool{487: true}},
-		{Number: 487, HeadSHA: "B", BaseRef: "dev", DependsOn: map[int]bool{483: true}},
+		{Number: 516, HeadSHA: "C", BaseRef: "dev", StackedOn: map[int]bool{487: true}},
+		{Number: 487, HeadSHA: "B", BaseRef: "dev", StackedOn: map[int]bool{483: true}},
 		{Number: 483, HeadSHA: "A", BaseRef: "dev"},
 	}
 	contains, _ := containsFrom(map[string][]string{"C": {"A", "B"}, "B": {"A"}})
 	if got := classifyStackedPRs(cands, defaultStackPolicy(), contains); len(got) != 0 {
 		t.Fatalf("carried = %+v, want none: every PR in the chain lands after the one below it", got)
+	}
+}
+
+func TestClassifyStackedPRs_ExplicitCarriesBeatsProseStackedOn(t *testing.T) {
+	// A stack PR says it carries #5, and elsewhere describes itself as built
+	// on top of #5. The prose only vetoes the inferred head-containment
+	// signal; it must not take away the explicit trusted declaration.
+	cands := []stackCandidate{
+		{Number: 20, HeadSHA: "S", BaseRef: "main", Author: "lead", BodyTrusted: true,
+			Body: "Built on top of #5.\n\nCarries #5", StackedOn: map[int]bool{5: true}},
+		{Number: 5, HeadSHA: "E", BaseRef: "main", Author: "alice"},
+	}
+	contains, _ := containsFrom(map[string][]string{"S": {"E"}})
+	got := classifyStackedPRs(cands, defaultStackPolicy(), contains)
+	if got[5].Stack != 20 || got[5].Signal != StackSignalBody {
+		t.Fatalf("carried[5] = %+v, want body-declared in #20", got[5])
+	}
+}
+
+func TestClassifyStackedPRs_ProseStackedOnVetoesOnlyInference(t *testing.T) {
+	// The same prose without the Carries line: the inference is vetoed, so
+	// the prerequisite stays actionable.
+	cands := []stackCandidate{
+		{Number: 20, HeadSHA: "S", BaseRef: "main", Author: "lead", BodyTrusted: true,
+			Body: "Built on top of #5.", StackedOn: map[int]bool{5: true}},
+		{Number: 5, HeadSHA: "E", BaseRef: "main", Author: "alice"},
+	}
+	contains, _ := containsFrom(map[string][]string{"S": {"E"}})
+	if got := classifyStackedPRs(cands, defaultStackPolicy(), contains); len(got) != 0 {
+		t.Fatalf("carried = %+v, want none: prose vetoes only the head-containment inference", got)
 	}
 }
 
