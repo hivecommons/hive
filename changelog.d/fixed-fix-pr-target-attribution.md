@@ -1,0 +1,1 @@
+- The contributor relay now credits a fix-pr task with its own target PR once the PR's head has moved off the SHA the hub dispatched to a commit made after the task started, instead of refusing it as "not this task's work" because it predates the task, so a fix pushed without a verdict no longer fails as `idle_timeout` (hivecommons/hive#22731).
