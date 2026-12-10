@@ -22,6 +22,7 @@ import (
 // keep their `Locked` contract.
 func (m *Manager) kickChunkPauseUnlocked(agent *AgentProcess, epoch int, d time.Duration) bool {
 	name := agent.Name
+	wasHalted := kickOperatorHaltedLocked(agent)
 	m.mu.Unlock()
 	time.Sleep(d)
 	m.mu.Lock()
@@ -29,13 +30,37 @@ func (m *Manager) kickChunkPauseUnlocked(agent *AgentProcess, epoch int, d time.
 	if !ok || current != agent {
 		return false
 	}
-	return agent.kickEpoch == epoch
+	if agent.kickEpoch != epoch {
+		return false
+	}
+	// Pause and Stop change State but do not bump kickEpoch, and both can land
+	// while m.mu is released. An operator halt must stop the typist too.
+	// Only a transition during the pause counts: callers have already checked
+	// the agent was deliverable when delivery began.
+	return wasHalted || !kickOperatorHaltedLocked(agent)
 }
 
-// kickRestartedMidSetupErr is the error for a kick whose session was replaced
-// or restarted during an unlocked pause before any text was typed.
-func (m *Manager) kickRestartedMidSetupErr(agent *AgentProcess, trigger string) error {
-	m.logger.Warn("kick delivery abandoned: agent restarted during setup",
+// kickOperatorHaltedLocked reports whether an operator Pause or Stop has
+// taken the agent out of service. Caller holds m.mu.
+func kickOperatorHaltedLocked(agent *AgentProcess) bool {
+	return agent.Paused || agent.State == StatePaused || agent.State == StateStopped
+}
+
+// kickAbandonedErr is the error for a kick abandoned after an unlocked pause
+// reported the session gone. typed says whether any kick text had already
+// reached the pane (the final pre-Enter pause) or not (setup pauses). Caller
+// holds m.mu, so the state read here is the one that ended the pause.
+func (m *Manager) kickAbandonedErr(agent *AgentProcess, trigger string, typed bool) error {
+	if kickOperatorHaltedLocked(agent) && m.agents[agent.Name] == agent {
+		m.logger.Info("kick delivery abandoned: agent paused or stopped during delivery",
+			"agent", agent.Name, "trigger", trigger, "typed", typed)
+		return fmt.Errorf("%w: agent %s cannot be kicked: %s", errKickCancelledByOperator, agent.Name, notRunningReason(agent))
+	}
+	stage := "setup"
+	if typed {
+		stage = "send, before submit"
+	}
+	m.logger.Warn("kick delivery abandoned: agent restarted during "+stage,
 		"agent", agent.Name, "trigger", trigger)
-	return fmt.Errorf("%w: agent %s restarted during kick setup", errKickCancelledByRestart, agent.Name)
+	return fmt.Errorf("%w: agent %s restarted during kick %s", errKickCancelledByRestart, agent.Name, stage)
 }

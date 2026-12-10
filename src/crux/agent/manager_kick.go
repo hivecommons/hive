@@ -355,14 +355,14 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 				return m.kickDeliveryFailedLocked(agent, "clear input", err)
 			}
 			if !m.kickChunkPauseUnlocked(agent, pinEpoch, staleCheckDelay) {
-				return m.kickRestartedMidSetupErr(agent, trigger)
+				return m.kickAbandonedErr(agent, trigger, false)
 			}
 		}
 		if err := m.tmuxSendKeysForAgent(agent, "C-u"); err != nil {
 			return m.kickDeliveryFailedLocked(agent, "clear input", err)
 		}
 		if !m.kickChunkPauseUnlocked(agent, pinEpoch, staleCheckDelay) {
-			return m.kickRestartedMidSetupErr(agent, trigger)
+			return m.kickAbandonedErr(agent, trigger, false)
 		}
 	}
 
@@ -380,13 +380,13 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 			return m.kickDeliveryFailedLocked(agent, "send text", err)
 		}
 		if !m.kickChunkPauseUnlocked(agent, pinEpoch, textToEnterDelay) {
-			return m.kickRestartedMidSetupErr(agent, trigger)
+			return m.kickAbandonedErr(agent, trigger, false)
 		}
 		if err := m.tmuxSendEntersForAgent(agent); err != nil {
 			return m.kickDeliveryFailedLocked(agent, "submit prompt", err)
 		}
 		if !m.kickChunkPauseUnlocked(agent, pinEpoch, clearBeforeKickDelay) {
-			return m.kickRestartedMidSetupErr(agent, trigger)
+			return m.kickAbandonedErr(agent, trigger, false)
 		}
 	}
 
@@ -434,17 +434,14 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 				// remaining chunks rather than type them into a pane that now
 				// belongs to a different run, and leave LastKick unset so the
 				// governor does not record a kick that was never delivered.
-				m.logger.Warn("kick delivery abandoned: agent restarted mid-send",
-					"agent", agent.Name, "trigger", trigger,
-					"sent_runes", end, "total_runes", len(runes))
-				return fmt.Errorf("%w: agent %s restarted mid-send", errKickCancelledByRestart, agent.Name)
+				return m.kickAbandonedErr(agent, trigger, true)
 			}
 		}
 	}
 
 	// Text and Enter must always be separate calls with a delay between
 	if !m.kickChunkPauseUnlocked(agent, pinEpoch, textToEnterDelay) {
-		return m.kickRestartedMidSetupErr(agent, trigger)
+		return m.kickAbandonedErr(agent, trigger, true)
 	}
 	if err := m.tmuxSendEntersForAgent(agent); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "submit prompt", err)
@@ -503,7 +500,8 @@ func (m *Manager) kickDeliveryFailedLocked(agent *AgentProcess, stage string, er
 // Caller holds m.mu.
 func recordKickFailureLocked(agent *AgentProcess, err error) {
 	if err == nil || errors.Is(err, errKickHeldAfterRestart) ||
-		errors.Is(err, errKickCancelledByRestart) || errors.Is(err, crux.ErrAgentBusy) {
+		errors.Is(err, errKickCancelledByRestart) || errors.Is(err, errKickCancelledByOperator) ||
+		errors.Is(err, crux.ErrAgentBusy) {
 		return
 	}
 	agent.ConsecutiveKickFailures++
