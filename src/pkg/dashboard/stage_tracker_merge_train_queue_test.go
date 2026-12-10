@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"bytes"
 	"encoding/json"
 	"log/slog"
 	"slices"
@@ -165,7 +164,7 @@ func TestStageTrackerMergeTrainEtaLate(t *testing.T) {
 // The stall line reaches the activity log once per hour per train, not
 // once per sweep nor once per member.
 func TestStageTrackerMergeTrainStallLogHourly(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
@@ -203,7 +202,7 @@ func TestStageTrackerMergeTrainStallLogHourly(t *testing.T) {
 // planner fronts (train IDs) across or within builds (hivecommons/hive#16107:
 // nine lines in ten minutes for one head).
 func TestStageTrackerMergeTrainStallLogHourlyPerHead(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
