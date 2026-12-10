@@ -5586,7 +5586,15 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			if completedTask != nil {
 				h.completeWavefrontTask(completedTask, completedLabels, taskAssignedAt)
 				if !prDetail.Verified || !h.completeImplementStage(identityOf(s.contributor), completedTask.TaskID, time.Now()) {
-					h.releaseImplementStageUnverified(identityOf(s.contributor), completedTask.TaskID)
+					// #22741: a PR-less completion (no_work_needed, blocked,
+					// wrong_base, idle) is a normal end of the task, not a
+					// revocation, so the claim ledger says so.
+					releasePR := ""
+					if prDetail.Verified {
+						releasePR = msg.PRURL
+					}
+					releaseVerdict := normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, releasePR)
+					h.releaseImplementStageUnverified(identityOf(s.contributor), completedTask.TaskID, completionReleaseReason(releaseVerdict))
 				}
 			}
 			if prDetail.Verified {
