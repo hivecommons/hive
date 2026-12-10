@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.132.0)
+
+### Added
+
+- CI pressure, saturated mode: while a repo's CI pressure level is `saturated` and `governor.ci_pressure.mode` is `enforce`, fix-pr dispatch and agent push-branch requests are admitted by closeness to merge (approved with one red check, then the merge-queue front, then fix-main, then the rest; carried PRs never count as close). The rest are parked, not dropped, and an age boost promotes them one tier per 30 minutes of waiting so nothing starves. New-PR kicks for that repo are withheld through the open-PR backpressure gate, which exempts reviewer-lane agents. Parked work and withheld kicks go out once the level drops. Parked fixes are listed under `parked` in the contributor fix-queue status (#22651).
+- `GET /api/ci-cost` now reports `by_origin` (runs and wall-minutes triggered by the hive App, relay contributors, people and other bots) and counts empty retriggers from a capped, cached parent-tree read, reported in `retrigger_check` (#22733).
+
+### Fixed
+
+- The runner-shutdown CI re-run no longer re-runs a head's cancelled runs while the repository's runner queue is saturated; it skips as `queue-saturated` without spending the head's re-run budget, holds the contributor nudge, and re-runs once the queue drains (#22708).
+- A review whose reviewer could not read the head (a rate limit or the agent's GitHub cap) is no longer posted as HUMAN DECISION NEEDED: the relay already recorded no verdict for it, and now the watcher posts nothing, @-mentions nobody, and leaves the head's review slot free for the re-asked review (#22721).
+
+### Security
+
+- An approved workflow diff is no longer dispatched to a target repository whose `.github/workflows/hive-workflow-applier.yml` differs from the canonical copy on hivecommons/hive's default branch. The hive compares the two git blob SHAs before dispatching and, on a mismatch, replies once on the issue naming both blobs ("the applier in `<repo>` is blob `<x>`, canonical is `<y>`; update it first"), so an install that missed an approval-check fix is refused visibly instead of running unnoticed (#22744).
+
 ## 2026-12-10 (v6.131.0)
 
 ### Added
