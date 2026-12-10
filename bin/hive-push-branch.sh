@@ -29,8 +29,14 @@
 #   # --answers-review marks a push that answers a review ask. Otherwise a
 #   #   push to a PR whose required CI run is queued or running is PARKED
 #   #   until that run completes (push coalescing, hivecommons/hive#22652);
-#   #   a push answering a failed required check is never parked. Push once
-#   #   per turn.
+#   #   a push answering a failed required check is not parked by coalescing.
+#   #   Separately, while the repo's CI is SATURATED every push is admitted
+#   #   by closeness to merge (hivecommons/hive#22651): approved PRs with one
+#   #   red check, the merge-queue front and fix-main pushes go first; any
+#   #   other push (a red PR that is not yet approved included) is parked
+#   #   until the saturation clears or it has waited one age boost (30 min by
+#   #   default). A parked request stays in place; do not re-request it, as
+#   #   that restarts its wait. Push once per turn.
 #
 # On success it prints the request path and returns 0. The push happens
 # asynchronously (within one watcher tick); poll the .result.json next to the
@@ -110,4 +116,4 @@ else
 fi
 
 echo "hive-push-branch: requested push of $BRANCH to $REPO as the App bot"
-echo "hive-push-branch: request $REQ_FILE (the hive pushes within ~10s; result at ${REQ_FILE%.json}.result.json)"
+echo "hive-push-branch: request $REQ_FILE (the hive pushes within ~10s, later if parked; result at ${REQ_FILE%.json}.result.json)"
