@@ -348,6 +348,63 @@ func TestClaims_LeaseRevokeWithoutHoldersPRReleasesClaim(t *testing.T) {
 	}
 }
 
+// A PR-less task_complete releases the claim with a completion reason, not
+// "lease revoked", while a real revocation keeps "lease revoked"
+// (hivecommons/hive#22741).
+func TestClaims_CompletionReleaseIsNotRecordedAsRevocation(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	s.deps.IssueClaimed = func(string, int) (ghpkg.IssueClaim, bool) { return ghpkg.IssueClaim{}, false }
+	var reasons []string
+	s.InstallClaimHooks(claims.Hooks{OnReleased: func(_ claims.Claim, reason string) {
+		reasons = append(reasons, reason)
+	}})
+	const identity = "c-worker#a"
+	claim := func(n int, task string) {
+		t.Helper()
+		if err := hub.recordLease(identity, task, "myorg/repo1", n, "contributor", 3, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: n, Holder: "worker", HolderID: identity, Kind: claims.KindContributor, Session: "a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	claim(1, "t-1")
+	hub.releaseImplementStageUnverified(identity, "t-1", completionReleaseReason(normalizeCompletionVerdict("no_work_needed", false, false, "")))
+	claim(2, "t-2")
+	hub.releaseImplementStageUnverified(identity, "t-2", completionReleaseReason(normalizeCompletionVerdict("", false, false, "")))
+	claim(3, "t-3")
+	hub.revokeLease(identity, "t-3")
+
+	want := []string{"task completed: no_work_needed", "task completed without a PR", "lease revoked"}
+	if strings.Join(reasons, "|") != strings.Join(want, "|") {
+		t.Fatalf("release reasons = %q, want %q", reasons, want)
+	}
+	for n := 1; n <= 3; n++ {
+		if c, ok := l.Lookup("myorg/repo1", n); ok {
+			t.Fatalf("issue %d: claim survived its release: %+v", n, c)
+		}
+	}
+	got := claims.ReleaseComment(claims.Claim{Holder: "worker", Kind: claims.KindContributor}, reasons[0])
+	if strings.Contains(got, "lease") || !strings.Contains(got, "released (task completed: no_work_needed)") {
+		t.Fatalf("completion release comment = %q, want a task-completed reason", got)
+	}
+}
+
+func TestCompletionReleaseReason(t *testing.T) {
+	for verdict, want := range map[string]string{
+		"":                            "task completed without a PR",
+		completionVerdictIdle:         "task completed without a PR",
+		completionVerdictNoWorkNeeded: "task completed: no_work_needed",
+		completionVerdictBlocked:      "task completed: blocked",
+		completionVerdictWrongBase:    "task completed: wrong_base",
+	} {
+		if got := completionReleaseReason(verdict); got != want {
+			t.Errorf("completionReleaseReason(%q) = %q, want %q", verdict, got, want)
+		}
+	}
+}
+
 // The primary #17300 path: the relay opened its PR with its own token and
 // reports task_complete before any scan saw it, so the duplicate-PR ledger is
 // empty at revoke time. The verified completion PR is recorded first and the
