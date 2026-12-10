@@ -20,6 +20,11 @@ Forgejo tasks (`forgejo_external_execution_unsupported`).
 Forgejo assignments also require the claims ledger and its live admission
 checks to be enabled. If admission cannot be verified, the task is not
 assigned and no task credential is delivered.
+On GitHub, with the claims ledger enabled, an assignment whose contributor
+claim is refused or cannot be checked (for example while GitHub is
+rate-limiting the hive) is rolled back the same way: the relay receives
+`task_unavailable` with `filtered: {claimed_by_pr: 1}`, and no lease or
+claim is left behind ([#22749](https://github.com/hivecommons/hive/issues/22749)).
 
 ## Pick your route
 

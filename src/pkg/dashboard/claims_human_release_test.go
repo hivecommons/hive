@@ -32,11 +32,12 @@ func TestClaims_HumanClaimReleaseYanksContributorAndRecordsPerson(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// The forge now shows a person's claim: the admission check says so for
-	// the live contributor claim, as the GitHub-backed check does.
+	// The forge now shows a person's claim on #1: the admission check says
+	// so for the live contributor claim there, as the GitHub-backed check
+	// does. The yank's own claim on #2 is admitted, as in production.
 	humanReason := claims.HumanClaimReason("assigned", "andy")
 	l.SetAdmissionCheck(func(req claims.Request) (string, error) {
-		if req.Kind == claims.KindContributor {
+		if req.Kind == claims.KindContributor && req.Repo == "myorg/repo1" && req.Issue == 1 {
 			return humanReason, nil
 		}
 		return "", nil
