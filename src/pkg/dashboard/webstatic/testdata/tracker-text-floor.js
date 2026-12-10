@@ -6,7 +6,7 @@
   if (!dedicatedPreview) throw new Error('Use a dedicated published-preview tab, not the user’s live dashboard');
   const root = document.getElementById('activity-monitor-section');
   if (!root) throw new Error(JSON.stringify({ viewport: innerWidth, failures: ['#activity-monitor-section missing'] }));
-  const phone = innerWidth <= 640;
+  const phone = matchMedia('(max-width: 640px), ((pointer: coarse) and (max-width: 820px))').matches;
   const failures = [];
   const small = [];
   let checked = 0;

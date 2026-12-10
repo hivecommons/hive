@@ -58,7 +58,7 @@
       .usage-mini { right: calc(var(--sp-4) + env(safe-area-inset-right, 0px)); }
     }
     /* Phones keep the 12px text floor on the gauges' numbers and tip (#22814). */
-    @media (max-width: 640px) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .usage-mini__pct, .usage-mini__tip { font-size: var(--fs-sm); }
     }
     /* On a phone the corner block sat over the page's own header controls
