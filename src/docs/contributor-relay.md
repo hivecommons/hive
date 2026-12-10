@@ -135,6 +135,53 @@ declaration and acknowledges it, but nothing dispatches. Closing the socket
 releases standby implicitly; `standby_release` can release lanes without closing
 the ordinary contributor connection.
 
+## Bounded batches
+
+A relay normally keeps asking for work for as long as it runs. To spend a
+fixed slice of a quota window, start it with a cap on new tasks:
+
+```bash
+HIVE_MAX_NEW_TASKS=2 just contribute-hive claude
+```
+
+- The relay takes at most `N` new tasks. Once task `N` is assigned it stops
+  asking for new work; the task already running is not interrupted.
+- It stays connected, so the hub can still push `fix-pr` rework for the PRs
+  it opened (and any other PR the hub returns to you). Rework is never
+  counted against the cap, and a new task the hub pushes anyway is declined.
+- A hub that advertises `fix_only_ready_v1` is still asked, with a `ready`
+  that sets `fix_only: true`: it answers with a queued fix, including rework
+  queued while the relay was offline, or `task_unavailable` with reason
+  `fix_only_no_fix`, never a new issue. The relay then asks again at the poll
+  interval. An older hub is not asked at all and only pushes rework.
+- While idle, it re-reads the PRs this run opened or reworked every five
+  minutes (`HIVE_BATCH_POLL_INTERVAL`) with your own `gh` login. Once each one
+  is merged, closed, or labelled `stage/085-needs-decision`,
+  `stage/090-ready-for-human-merge` or `stage/100-merge-queue`, the relay
+  exits cleanly and the container stops. A capped run whose tasks opened no
+  PR exits at the next poll once it is idle.
+- A tracked PR that your `gh` login cannot read is logged at every poll and
+  dropped after three unreadable polls in a row, so the run cannot wait on it
+  forever.
+- A bounded run (either variable set) declines every eval task, before and
+  after the cap: evals are not counted against `HIVE_MAX_NEW_TASKS`, they are
+  simply not taken.
+
+To come back later and clear returned PRs without taking new work:
+
+```bash
+HIVE_FIX_ONLY=1 just contribute-hive claude
+```
+
+A fix-only run tracks the PRs whose rework it receives and exits once they
+clear, or after it has sat idle for `HIVE_BATCH_IDLE_TIMEOUT` (default `60m`
+for a fix-only run; unset for a capped run). The timeout takes `90m`, `6h`,
+`3600s` or a bare number of minutes; `0` disables it.
+
+The relay only sees a PR's URL when the agent reports one, so a PR it cannot
+attribute to a task is not waited on. Unset, none of these options changes
+the relay's behaviour.
+
 ## Hardened mode: the contributor container in a krun microVM
 
 Container mode can optionally run the contributor container inside a
