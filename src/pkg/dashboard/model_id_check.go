@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // malformedModelIDError rejects an operator model id that the backend's CLI

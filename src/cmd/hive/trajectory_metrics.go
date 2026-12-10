@@ -3,7 +3,7 @@ package main
 import (
 	"time"
 
-	"github.com/hivecommons/hive/crux/trajectory"
+	"github.com/hivecommons/crux/trajectory"
 	"github.com/hivecommons/hive/pkg/dashboard"
 )
 

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // What a workflow hand-off needs the agent to be allowed to do

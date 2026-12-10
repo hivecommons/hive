@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // ClaudeLoginRevokedAlertID is the system-alert id for the "Claude login

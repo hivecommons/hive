@@ -21,9 +21,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/agentsmd"
-	"github.com/hivecommons/hive/crux/watchdog"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/agentsmd"
+	"github.com/hivecommons/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/acmmadvisor"
 	"github.com/hivecommons/hive/pkg/advisor"
 	"github.com/hivecommons/hive/pkg/compliance"

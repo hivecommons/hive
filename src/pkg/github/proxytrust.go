@@ -9,7 +9,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
-	"github.com/hivecommons/hive/crux/upstreamproxy"
+	"github.com/hivecommons/crux/upstreamproxy"
 )
 
 // mintClientTimeout bounds a single App-JWT / installation-token HTTP call.

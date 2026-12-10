@@ -6,11 +6,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/agentmode"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
-	"github.com/hivecommons/hive/crux/forgejwt"
-	"github.com/hivecommons/hive/crux/proxy"
-	"github.com/hivecommons/hive/crux/pushbroker"
+	"github.com/hivecommons/crux/agentmode"
+	cruxconfig "github.com/hivecommons/crux/config"
+	"github.com/hivecommons/crux/forgejwt"
+	"github.com/hivecommons/crux/proxy"
+	"github.com/hivecommons/crux/pushbroker"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

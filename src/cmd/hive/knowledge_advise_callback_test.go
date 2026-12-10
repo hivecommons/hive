@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/api"
-	"github.com/hivecommons/hive/crux/api/callback"
-	"github.com/hivecommons/hive/crux/cruxtest"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/api"
+	"github.com/hivecommons/crux/api/callback"
+	"github.com/hivecommons/crux/cruxtest"
 	"github.com/hivecommons/hive/pkg/config"
 )
 

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/crux/agentmode"
+	"github.com/hivecommons/crux/agentmode"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )

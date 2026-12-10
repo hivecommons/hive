@@ -14,11 +14,11 @@ import (
 
 const (
 	dashboardImportPrefix = "github.com/hivecommons/hive/pkg/"
-	// dashboardCruxImportPrefix is the nested Crux module (hivecommons/hive#13536
-	// Stage 2): github.com/hivecommons/hive/crux is the runtime surface and
-	// github.com/hivecommons/hive/crux/<x> its packages. Each counts as one
+	// dashboardCruxImportPrefix is the Crux agent runtime module (hivecommons/hive#13536,
+	// a dependency since #17004): github.com/hivecommons/crux is the runtime surface and
+	// github.com/hivecommons/crux/<x> its packages. Each counts as one
 	// top-level dependency the same way pkg/<x> does.
-	dashboardCruxImportPrefix = "github.com/hivecommons/hive/crux"
+	dashboardCruxImportPrefix = "github.com/hivecommons/crux"
 )
 
 var (

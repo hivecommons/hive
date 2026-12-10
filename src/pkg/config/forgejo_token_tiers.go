@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 )
 
 // UsesForgejo reports whether any repo of the hive resolves to Forgejo:

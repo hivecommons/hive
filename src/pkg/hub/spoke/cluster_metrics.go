@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/egressmark"
+	"github.com/hivecommons/crux/egressmark"
 )
 
 const (

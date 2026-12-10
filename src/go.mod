@@ -111,10 +111,14 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-// The Crux agent runtime is the nested module at ./crux (hivecommons/hive#13536,
-// Stage 2). The pseudo-version is a placeholder the replace below resolves, so
-// the root builds with or without src/go.work; the nested module never
-// requires or replaces the root.
-require github.com/hivecommons/hive/crux v0.0.0-00010101000000-000000000000
+// The Crux agent runtime (hivecommons/hive#17004): developed in
+// hivecommons/crux and consumed here as an ordinary dependency.
+//
+// Pinned to a main commit because the newest tag, v0.4.0, predates packages
+// hive uses (egressmark, prosefilter, claude/claudetest). Replace this with
+// the next tagged release once that tag carries them.
+require github.com/hivecommons/crux v0.4.1-0.20261210150546-edfacc0cc351
 
-replace github.com/hivecommons/hive/crux => ./crux
+// The crux CLI the contributor image ships (src/Dockerfile.contributor) is
+// built from the module; the tool directive keeps its packages in go.sum.
+tool github.com/hivecommons/crux/cmd/crux

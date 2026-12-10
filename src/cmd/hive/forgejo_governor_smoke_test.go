@@ -39,7 +39,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/gitidentity"
+	"github.com/hivecommons/crux/gitidentity"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forgesweep"

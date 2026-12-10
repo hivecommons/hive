@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	cruxprose "github.com/hivecommons/hive/crux/prosefilter"
+	cruxprose "github.com/hivecommons/crux/prosefilter"
 )
 
 // TestProxyEscapeNeutralizesForgedApproval: an agent that posts a comment laid

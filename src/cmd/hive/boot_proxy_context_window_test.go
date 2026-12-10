@@ -4,8 +4,8 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/proxy"
 )
 
 // windowLookupHost is a crux.Host that takes the proxy's context-window

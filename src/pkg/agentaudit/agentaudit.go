@@ -16,7 +16,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // Audit action names recorded for agent lifecycle events. Snake_case to match

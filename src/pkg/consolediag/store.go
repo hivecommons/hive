@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/hivecommons/hive/crux/logread"
+	"github.com/hivecommons/crux/logread"
 )
 
 const (

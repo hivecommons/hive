@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hivecommons/hive/crux/agentmode"
-	"github.com/hivecommons/hive/crux/forgejwt"
-	"github.com/hivecommons/hive/crux/pushbroker"
+	"github.com/hivecommons/crux/agentmode"
+	"github.com/hivecommons/crux/forgejwt"
+	"github.com/hivecommons/crux/pushbroker"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )

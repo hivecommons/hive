@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/crux/sandbox"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/escalation"

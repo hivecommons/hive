@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 func (e *sessionTestEnv) statusOf(t *testing.T, c sessionCaller, method, path string, body any) int {

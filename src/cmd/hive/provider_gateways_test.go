@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/openrouter"
-	"github.com/hivecommons/hive/crux/watsonx"
+	"github.com/hivecommons/crux/openrouter"
+	"github.com/hivecommons/crux/watsonx"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/linearagent"
 )

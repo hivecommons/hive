@@ -10,7 +10,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux/logscrub"
 )
 
 // Unanswered human feedback on a PR the hive's own agent opened

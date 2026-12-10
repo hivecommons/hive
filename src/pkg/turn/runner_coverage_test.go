@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/crux/toolapprove"
 )
 
 type recordingSink struct {

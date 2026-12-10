@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 )
 
 func sortedRuntimeNames() []string {

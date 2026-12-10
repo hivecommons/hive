@@ -8,13 +8,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/proxy"
-	cruxruntime "github.com/hivecommons/hive/crux/runtime"
-	"github.com/hivecommons/hive/crux/sessiontaint"
-	"github.com/hivecommons/hive/crux/toolapprove"
-	"github.com/hivecommons/hive/crux/trajectory"
-	"github.com/hivecommons/hive/crux/watchdog"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/proxy"
+	cruxruntime "github.com/hivecommons/crux/runtime"
+	"github.com/hivecommons/crux/sessiontaint"
+	"github.com/hivecommons/crux/toolapprove"
+	"github.com/hivecommons/crux/trajectory"
+	"github.com/hivecommons/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/claims"
@@ -195,7 +195,7 @@ type boot struct {
 	// agentActivityCh receives activity-driven agent-status broadcast requests
 	// (hivecommons/hive#22386). Buffered to avoid blocking the GitHub relay.
 	agentActivityCh chan struct{}
-	dataJanitor             *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
+	dataJanitor     *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
 	// taskEngine is nil unless workflow.tasks.enabled; it is published to the sandbox relay after the runner starts.
 	taskEngine                    atomic.Pointer[taskworkflow.Engine]
 	writeback                     *writeback.Gate

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/crux/sandbox"
 )
 
 // Rule names, used as keys in Report.Rules and in log lines.

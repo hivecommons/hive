@@ -26,8 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux"
-	"github.com/hivecommons/hive/crux/cruxtest"
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/cruxtest"
 )
 
 // installRestartFakeTmux puts a fake tmux first on PATH that exits 0 for every

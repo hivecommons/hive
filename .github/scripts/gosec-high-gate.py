@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Fail the gosec job when a report holds a NEW HIGH-severity finding (#19443).
 
-gosec runs once per Go module with `-no-fail -fmt json -out <file> -stdout
--verbose text`: the full text report (every severity) stays in the job log,
-and the JSON copy lands here. This script is the gate. MEDIUM and LOW
+gosec runs once over the src/ Go module with `-no-fail -fmt json -out <file>
+-stdout -verbose text`: the full text report (every severity) stays in the job
+log, and the JSON copy lands here. This script is the gate. MEDIUM and LOW
 findings stay visible in the log and do not block.
 
 RATCHET, NOT A FLAG DAY. When the gate was added the tree already held ~230
@@ -39,7 +39,7 @@ Usage:
   gosec-high-gate.py [--baseline FILE] REPORT.json [REPORT.json ...]
   gosec-high-gate.py [--baseline FILE] --write-baseline [--keep-existing] REPORT.json [...]
 
-To regenerate: scan both modules, --write-baseline; then rescan a few times
+To regenerate: scan src/, --write-baseline; then rescan a few times
 and add each run with --write-baseline --keep-existing.
 """
 import collections

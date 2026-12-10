@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hivecommons/hive/crux/egressmark"
+	"github.com/hivecommons/crux/egressmark"
 	"github.com/hivecommons/hive/pkg/imageref"
 )
 

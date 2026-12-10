@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux/logscrub"
 )
 
 const (

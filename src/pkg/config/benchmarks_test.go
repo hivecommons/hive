@@ -3,7 +3,7 @@ package config
 import (
 	"testing"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 )
 
 func TestBenchmarksConfigDefaultsOn(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/agentparse"
+	"github.com/hivecommons/crux/agentparse"
 )
 
 // The files under testdata/status-0.35.0 are real output of the pinned

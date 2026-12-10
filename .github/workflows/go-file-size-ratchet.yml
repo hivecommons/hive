@@ -1,9 +1,8 @@
 name: Go file-size ratchet
 
-# Blocks growth of oversized non-test Go files outside src/crux (which has its
-# own ratchet, crux-file-size-ratchet.yml). Grandfathered files listed in
-# src/.go-file-size-ratchet.txt may shrink but not grow; new files may not
-# exceed 800 lines (#20019).
+# Blocks growth of oversized non-test Go files under src/. Grandfathered
+# files listed in src/.go-file-size-ratchet.txt may shrink but not grow; new
+# files may not exceed 800 lines (#20019).
 #
 # Rollout: warning-only for one release, then enforced. Until then the check
 # step runs with continue-on-error, so a violation shows as an error

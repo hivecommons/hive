@@ -16,7 +16,7 @@ rules:
       cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
       obligation: >-
         Every sh -c in hive takes a constant script and positional arguments
-        (src/crux/agent/usersession*.go, src/pkg/hubbackup/collect.go).
+        (crux agent/usersession*.go, src/pkg/hubbackup/collect.go).
       references:
         - https://github.com/hivecommons/hive/issues/19443
     options:

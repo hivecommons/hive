@@ -3,7 +3,7 @@ package apiproxy
 import (
 	"testing"
 
-	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/crux"
 )
 
 // TestForgeRulesWrappers verifies the apiproxy façade delegates to the shared

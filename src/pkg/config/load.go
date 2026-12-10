@@ -3,7 +3,7 @@ package config
 import (
 	"fmt"
 
-	"github.com/hivecommons/hive/crux/skillreg"
+	"github.com/hivecommons/crux/skillreg"
 
 	"bufio"
 	"context"
@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
+	cruxconfig "github.com/hivecommons/crux/config"
 	"github.com/hivecommons/hive/pkg/resolve"
 	"gopkg.in/yaml.v3"
 )

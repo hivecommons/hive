@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux/sessiontaint"
+	"github.com/hivecommons/crux/sessiontaint"
 )
 
 // PRRequestDir is where agents drop PR-open requests. An agent pushes its branch

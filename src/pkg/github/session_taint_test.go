@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/sessiontaint"
+	"github.com/hivecommons/crux/sessiontaint"
 )
 
 func newTaintTestClient(t *testing.T, enabled bool) (*Client, *sessiontaint.Observer) {

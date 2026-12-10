@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/acmmadvisor"
 	"github.com/hivecommons/hive/pkg/hivestate"
 )
@@ -805,7 +805,7 @@ var benignSubstrings = []string{
 	// within the same boot — and a burst across unrelated templates is not
 	// a repeated runtime defect (hivecommons/hive#14005).
 	"seeded policy differs from the embedded default with no seed record",
-	// The agent poller (src/crux/agent/manager_poll.go) warns once per agent
+	// The agent poller (crux agent/manager_poll.go) warns once per agent
 	// per (requested, running) tuple when the Copilot CLI rejects --model and
 	// runs another model (#13659), and surfaces it on the agent's LastError.
 	// A hive whose copilot agents share one model the account cannot use has
@@ -831,14 +831,14 @@ var benignSubstrings = []string{
 	// "failed to apply normalized model" and "failed to persist normalized
 	// model to agent overlay" stay reportable.
 	"rewrote a claude model id to the backend's naming convention",
-	// The inference translator (src/crux/proxy/github_proxy_inference.go)
+	// The inference translator (crux/proxy/github_proxy_inference.go)
 	// refuses every request from an agent with neither an agent model nor a
 	// gateway default_model, and names the remedy on the agent's dashboard
 	// LastError. Each refused call warns, so an unconfigured agent bursts —
 	// an operator configuration condition, not an upstream inference defect
 	// (hivecommons/hive#16170).
 	"inference model not configured; request refused",
-	// The inference proxy (src/crux/proxy/github_proxy_inference_response.go)
+	// The inference proxy (crux/proxy/github_proxy_inference_response.go)
 	// warns when a load balancer, WAF or ingress in front of the configured
 	// gateway answers 403 with its own non-JSON page: the request never
 	// reached the gateway. The agent's LastError names the upstream and its
@@ -888,7 +888,7 @@ var benignSubstrings = []string{
 	// is a per-hive operational signal, not a runtime error
 	// (hivecommons/hive#15009).
 	"stage labels: pr waits on the hive past the stage dwell",
-	// The kick-undeliverable WARN (src/crux/agent/busy_visibility.go) says in
+	// The kick-undeliverable WARN (crux agent/busy_visibility.go) says in
 	// its own message that it is not self-reporting: until busyNoActivityStall
 	// has restarted the pane the condition is a dashboard warning and a log
 	// line only (decision B on hivecommons/hive#12787). The WARN repeats on

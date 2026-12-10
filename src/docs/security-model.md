@@ -61,18 +61,18 @@ are enabled on a given hive.
 
 | Control | Mitigates | Where it lives | How to check it is on |
 |---|---|---|---|
-| Fresh context per task (`clear_on_kick`) | injection persistence | `src/crux/agent/manager_kick.go` | `hive.yaml` agent block |
-| Watchdog and crash-loop pause | stuck agents | `src/crux/agent/watchdog_fleet.go` | `conditions[]` in `GET /api/agents` |
+| Fresh context per task (`clear_on_kick`) | injection persistence | [`crux/agent/manager_kick.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go) | `hive.yaml` agent block |
+| Watchdog and crash-loop pause | stuck agents | [`crux/agent/watchdog_fleet.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/watchdog_fleet.go) | `conditions[]` in `GET /api/agents` |
 | Per-agent Unix users, `su-exec` 4750 | cross-agent access, privilege escalation | `src/deploy/entrypoint.sh`, `src/Dockerfile` | `/var/run/hive/uid-map.json`; `suid-contract` CI job |
-| Per-agent tool denials; GitHub MCP writes denied | GitHub writes through tools | `src/crux/agent/manager_launch.go` | agent launch command |
-| Credential-free sandbox and push broker (opt-in) | credential theft | `src/crux/sandbox`, `src/crux/pushbroker` | `agentSandboxEnabled` in `GET /api/config/governor` |
+| Per-agent tool denials; GitHub MCP writes denied | GitHub writes through tools | [`crux/agent/manager_launch.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_launch.go) | agent launch command |
+| Credential-free sandbox and push broker (opt-in) | credential theft | [`crux/sandbox/`](https://github.com/hivecommons/crux/tree/v0.5.0/sandbox), [`crux/pushbroker/`](https://github.com/hivecommons/crux/tree/v0.5.0/pushbroker) | `agentSandboxEnabled` in `GET /api/config/governor` |
 | Work ledger and knowledge store instead of memory | injection persistence | `src/pkg/beads`, `src/pkg/knowledge` | `bd` CLI |
 | `ioscan` scanning and canaries (default on) | prompt injection, secret leakage | `src/pkg/ioscan` | `ioscanEnabled`, `ioscanFailMode` in `GET /api/config/governor` |
-| Trajectory review (default on) | goal drift | `src/crux/trajectory` | `governor.trajectory.enabled` |
-| Policy proxy and repo allowlist | credential theft, out-of-scope writes | `src/crux/proxy/rules.go` | `403` with `X-Hive-Proxy-Blocked` |
-| Authorization decision seam, shadow mode (opt-in, enforces nothing) | undetected drift between a gate and its declared policy | `src/crux/authz`, `HIVE_AUTHZ_SHADOW` | `authz shadow` log lines; no behaviour change either way |
+| Trajectory review (default on) | goal drift | [`crux/trajectory/`](https://github.com/hivecommons/crux/tree/v0.5.0/trajectory) | `governor.trajectory.enabled` |
+| Policy proxy and repo allowlist | credential theft, out-of-scope writes | [`crux/proxy/rules.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/rules.go) | `403` with `X-Hive-Proxy-Blocked` |
+| Authorization decision seam, shadow mode (opt-in, enforces nothing) | undetected drift between a gate and its declared policy | [`crux/authz/`](https://github.com/hivecommons/crux/tree/v0.5.0/authz), `HIVE_AUTHZ_SHADOW` | `authz shadow` log lines; no behaviour change either way |
 | Forced egress through the proxy (iptables) | proxy bypass | `src/deploy/entrypoint.sh` | boot log; no `HIVE_PROXY_ADVISORY_OK` |
-| Tiered GitHub tokens per agent mode | blast radius of a leaked token | `src/crux/agentmode`, `src/crux/agent/manager_tokens.go` | token tier on the agent card |
+| Tiered GitHub tokens per agent mode | blast radius of a leaked token | [`crux/agentmode/`](https://github.com/hivecommons/crux/tree/v0.5.0/agentmode), [`crux/agent/manager_tokens.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_tokens.go) | token tier on the agent card |
 | Proxy-side credential injection (opt-in) | token theft | `HIVE_PROXY_INJECT_GH_AUTH` | `security.credentialInjection` in governor config |
 | Sandbox Job GitHub read relay (opt-in) | anonymous 60/hr API cap; token in the Job | `agent_sandbox.job.github_read_proxy` | `sandbox GitHub read relay enabled` boot line |
 | Sandbox Job inference listener (opt-in) | gateway key in the Job | `agent_sandbox.job.inference_proxy` | `sandbox inference listener enabled` boot line |
@@ -92,7 +92,7 @@ are enabled on a given hive.
 | Webhook signature check | forged events | `src/pkg/dashboard/api_github_webhook.go` | unsigned request rejected |
 | Hub auth (Ed25519 sessions, per-hive bearers) | platform compromise | `src/pkg/hub/saas_auth.go` | `GET /api/saas/admin/auth-rollout` |
 | Content Security Policy and headers | dashboard XSS | `src/pkg/dashboard/server.go` | response headers |
-| Log scrubbing | secrets in logs | `src/crux/logscrub` | redacted patterns in logs |
+| Log scrubbing | secrets in logs | [`crux/logscrub/`](https://github.com/hivecommons/crux/tree/v0.5.0/logscrub) | redacted patterns in logs |
 | Supply-chain guards | supply chain | `.github/workflows/*.yml`, `src/Dockerfile` | PR checks |
 | DCO on every commit | unattributed code | `src/scripts/check-dco-trailers.sh` | DCO check on PR |
 

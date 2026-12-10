@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hivecommons/hive/crux/cline"
+	"github.com/hivecommons/crux/cline"
 )
 
 func TestClineSharedAndPerAgentUsage(t *testing.T) {

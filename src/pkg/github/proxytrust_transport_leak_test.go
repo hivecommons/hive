@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/crux/upstreamproxy"
+	"github.com/hivecommons/crux/upstreamproxy"
 )
 
 // Regressions for the client-side half of issue #3875: every JWT/token-mint

@@ -8,7 +8,7 @@ import (
 	"os"
 	"sort"
 
-	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/crux/proxy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"

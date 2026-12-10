@@ -12,7 +12,7 @@ import (
 	"syscall"
 
 	gh "github.com/google/go-github/v72/github"
-	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/crux/logscrub"
 )
 
 var (
