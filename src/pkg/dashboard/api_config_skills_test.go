@@ -93,6 +93,49 @@ func TestSkillsListReportsMalformedFileAsSkipped(t *testing.T) {
 	}
 }
 
+// TestSkillsListReportsSkippedCount proves the list carries the count the
+// Settings badge renders: one malformed file among good ones is 1, not 0.
+func TestSkillsListReportsSkippedCount(t *testing.T) {
+	s := newFullServer(t)
+	dir := t.TempDir()
+	useSkillsDir(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "good.md"), []byte("---\nname: good\nversion: 1.0.0\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad-version.md"), []byte("---\nname: bad\nversion: 1.x\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	view := decodeSkillsView(t, skillsRequest(t, s, http.MethodGet, "/api/config/skills", "", true))
+	if view.SkippedCount != 1 {
+		t.Errorf("skippedCount = %d, want 1; skills=%+v", view.SkippedCount, view.Skills)
+	}
+	if len(view.Skills) != 2 {
+		t.Fatalf("skills = %d, want 2", len(view.Skills))
+	}
+}
+
+// TestSkillFileWriteRejectsBadVersion proves a bad version is a 422 that names
+// the offending value, and nothing is written.
+func TestSkillFileWriteRejectsBadVersion(t *testing.T) {
+	s := newFullServer(t)
+	dir := t.TempDir()
+	useSkillsDir(t, dir)
+	for _, bad := range []string{"1.x", "v1", "1.2.3.4"} {
+		rec := skillsRequest(t, s, http.MethodPut, "/api/config/skills/demo", `{"version":"`+bad+`","body":"x"}`, true)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("version %q: status = %d, want 422; body=%s", bad, rec.Code, rec.Body.String())
+			continue
+		}
+		if !strings.Contains(rec.Body.String(), bad) {
+			t.Errorf("version %q: response must name the offending value: %s", bad, rec.Body.String())
+		}
+		if _, err := os.Stat(filepath.Join(dir, "demo.md")); !os.IsNotExist(err) {
+			t.Fatalf("version %q: a rejected write must not create a file", bad)
+		}
+	}
+}
+
 func TestSkillFileWriteRoundTrip(t *testing.T) {
 	s := newFullServer(t)
 	dir := t.TempDir()

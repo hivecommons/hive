@@ -135,6 +135,53 @@ declaration and acknowledges it, but nothing dispatches. Closing the socket
 releases standby implicitly; `standby_release` can release lanes without closing
 the ordinary contributor connection.
 
+## Bounded batches
+
+A relay normally keeps asking for work for as long as it runs. To spend a
+fixed slice of a quota window, start it with a cap on new tasks:
+
+```bash
+HIVE_MAX_NEW_TASKS=2 just contribute-hive claude
+```
+
+- The relay takes at most `N` new tasks. Once task `N` is assigned it stops
+  asking for new work; the task already running is not interrupted.
+- It stays connected, so the hub can still push `fix-pr` rework for the PRs
+  it opened (and any other PR the hub returns to you). Rework is never
+  counted against the cap, and a new task the hub pushes anyway is declined.
+- A hub that advertises `fix_only_ready_v1` is still asked, with a `ready`
+  that sets `fix_only: true`: it answers with a queued fix, including rework
+  queued while the relay was offline, or `task_unavailable` with reason
+  `fix_only_no_fix`, never a new issue. The relay then asks again at the poll
+  interval. An older hub is not asked at all and only pushes rework.
+- While idle, it re-reads the PRs this run opened or reworked every five
+  minutes (`HIVE_BATCH_POLL_INTERVAL`) with your own `gh` login. Once each one
+  is merged, closed, or labelled `stage/085-needs-decision`,
+  `stage/090-ready-for-human-merge` or `stage/100-merge-queue`, the relay
+  exits cleanly and the container stops. A capped run whose tasks opened no
+  PR exits at the next poll once it is idle.
+- A tracked PR that your `gh` login cannot read is logged at every poll and
+  dropped after three unreadable polls in a row, so the run cannot wait on it
+  forever.
+- A bounded run (either variable set) declines every eval task, before and
+  after the cap: evals are not counted against `HIVE_MAX_NEW_TASKS`, they are
+  simply not taken.
+
+To come back later and clear returned PRs without taking new work:
+
+```bash
+HIVE_FIX_ONLY=1 just contribute-hive claude
+```
+
+A fix-only run tracks the PRs whose rework it receives and exits once they
+clear, or after it has sat idle for `HIVE_BATCH_IDLE_TIMEOUT` (default `60m`
+for a fix-only run; unset for a capped run). The timeout takes `90m`, `6h`,
+`3600s` or a bare number of minutes; `0` disables it.
+
+The relay only sees a PR's URL when the agent reports one, so a PR it cannot
+attribute to a task is not waited on. Unset, none of these options changes
+the relay's behaviour.
+
 ## Hardened mode: the contributor container in a krun microVM
 
 Container mode can optionally run the contributor container inside a
@@ -1459,7 +1506,7 @@ one row per model, reasoning effort and run configuration (#22318), with
 records that carry no configuration metadata in an explicit
 "configuration unknown" bucket rather than solo.
 
-Run and PR statistics are also split by **run configuration** (#21933). Each run is counted once under the versioned `run_config` its task recorded (backend, executor model and effort, prewalk planner, advisor, each with its own state and effort), and each PR once under the configuration of the verified run that produced it, or, without one, what its attribution trailer names. Solo, prewalk, advisor and prewalk+advisor runs of one executor are separate rows, and records or trailers without that metadata are `legacy`/unknown rather than solo. `/api/contribute/run-stats` and `/api/contribute/run-stats/models` add `configurations`, `/api/contribute/effective-models` adds `configurations.ranked` and `configurations.insufficient` (same score and sample rule as the model rows), `/api/governor/pr-models` adds a `configurations` split to every bucket and `config_id`/`configuration`/`mode` to each PR of the `model=` drill-down, and each row carries a readable `configuration` line such as `omp | executor: ollama/qwen (high) | prewalk: openai-codex/luna (max) | advisor: off`. The existing per-model rows are kept and labelled `model_rollup: "model_only"`: they mix every configuration of a model and are not an unassisted-model comparison. The admin MCP reads `contributor_model_stats_read`, `effective_models_read` and `pr_models_read` return the same fields.
+Run and PR statistics are also split by **run configuration** (#21933). Each run is counted once under the versioned `run_config` its task recorded (backend, executor model and effort, prewalk planner, advisor, each with its own state and effort), and each PR once under the configuration of the verified run that produced it, or, without one, what its attribution trailer names. Solo, prewalk, advisor and prewalk+advisor runs of one executor are separate rows, and records or trailers without that metadata are `legacy`/unknown rather than solo. A role the relay did not report is `unreported`, not unknown: only the Oh My Pi relay reports prewalk/advisor states, so a Claude, Codex, Copilot, Agy or Pi run reads `roles: not reported` with mode `unreported`, never solo (#22873). `/api/contribute/run-stats` and `/api/contribute/run-stats/models` add `configurations`, `/api/contribute/effective-models` adds `configurations.ranked` and `configurations.insufficient` (same score and sample rule as the model rows), `/api/governor/pr-models` adds a `configurations` split to every bucket and `config_id`/`configuration`/`mode` to each PR of the `model=` drill-down, and each row carries a readable `configuration` line such as `omp | executor: ollama/qwen (high) | prewalk: openai-codex/luna (max) | advisor: off`. The existing per-model rows are kept and labelled `model_rollup: "model_only"`: they mix every configuration of a model and are not an unassisted-model comparison. The admin MCP reads `contributor_model_stats_read`, `effective_models_read` and `pr_models_read` return the same fields.
 
 The dashboard **Governor** card's **PRs by model** section uses that same model-effectiveness aggregation for the same `7d`, `30d`, and `all` windows. It keeps the merged/open/closed bar for PR volume, adds compact columns for merged count, first-pass merge rate, verified-PR run rate, failure rate, and “nothing to ship” rate, and badges ranked models that clear the merged-PR threshold. Operators can toggle the row order between effectiveness rank (default) and raw PR count. Clicking a column header sorts by that column instead (highest first, Model A to Z; click again to reverse).
 

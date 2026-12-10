@@ -106,6 +106,13 @@ const (
 	// not busy elsewhere, exactly as before, and a relay only sends it to a hub
 	// that advertises this token.
 	capBusyElsewhereV1 = "busy_elsewhere_v1"
+	// capFixOnlyReadyV1: the hub honours `fix_only` on a `ready`
+	// (hivecommons/hive#22785). Such a ready is answered with a queued fix-pr
+	// task or task_unavailable "fix_only_no_fix", never with an issue, so a
+	// relay that has used up its new-task batch can still collect rework that
+	// was queued while it was offline. Purely additive: a relay only sets the
+	// field toward a hub that advertises this token.
+	capFixOnlyReadyV1 = "fix_only_ready_v1"
 
 	// capEvalTaskV1: the hub can assign `eval` tasks (hivecommons/hive#22316,
 	// protocol child #22336): sandboxed same-issue runs used for head-to-head
@@ -170,6 +177,7 @@ func serverCapabilities() []string {
 		capRepoScope,
 		capQuotaHoldV1,
 		capBusyElsewhereV1,
+		capFixOnlyReadyV1,
 		capEvalTaskV1,
 		capConsoleDiagnosticsV1,
 	}

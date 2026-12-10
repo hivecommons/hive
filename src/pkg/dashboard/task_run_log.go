@@ -566,10 +566,8 @@ func readTaskRunsForUser(path, username string, window time.Duration, limit int)
 		if want != "" && strings.ToLower(rec.Username) != want {
 			continue
 		}
-		if rec.RunConfig == nil {
-			legacy := legacyRunConfig(rec)
-			rec.RunConfig = &legacy
-		}
+		rc := rec.EffectiveRunConfig()
+		rec.RunConfig = &rc
 		// #21933: the readable configuration line, so the run detail names
 		// every role and effort without decoding the identity.
 		rec.RunConfig.Summary = rec.RunConfig.Label()

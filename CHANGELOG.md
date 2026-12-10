@@ -11,6 +11,59 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.136.4)
+
+### Fixed
+
+- Runs on backends whose relay does not report prewalk/advisor (Claude, Codex, Copilot, Agy, Pi) now read `roles: not reported` with mode `unreported` instead of `prewalk: unknown | advisor: unknown`, so they are told apart from legacy records Hive has no metadata for and are never counted as solo; Operations verdicts show them as "roles not reported", and an observed prewalk handoff records prewalk as used (#22873).
+
+## 2026-12-10 (v6.136.3)
+
+### Fixed
+
+- **A claude contributor no longer stalls silently on Claude Code's "Try the new fullscreen renderer?" dialog.** The relay did not recognise the upsell, so the readiness check read the pane as still starting: `relay-status.json` said `waiting-on-cli` with `cli_reason: null`, the log went quiet, and the contributor took no task until someone attached to the tmux session or `CLI_READY_TIMEOUT_MS` ran out. The relay now answers the upsell with "Not now", leaving the renderer unchanged for the agent and for a local contributor's shared Claude config. When the CLI shows any other menu the relay does not recognise for three polls in a row, the wait sets `cli_reason` to a message with the attach command and logs it, and a readiness timeout now includes that reason. (hivecommons/hive#22725)
+
+## 2026-12-10 (v6.136.2)
+
+### Fixed
+
+- Fold the reasoning-effort tier that `agy` bakes into model ids (`gemini-4-neon-medium`) into the canonical model id, so `canonical_model` on Operations run stats and PRs-by-model reads `gemini-4-neon`.
+- Claim scans that cannot reach GitHub at all (DNS lookup failure, connection refused, transport timeout) now log once per repo at Info as transient instead of repeating a Warn every tick, so a hive with a flaky network no longer files `merged-pr-claim scan failed for repo` as an `unclassified_error_repeated` self-report (#22832).
+- **A PR that says "Stacked on #N" is no longer treated as the carrier of #N.** Head containment made a stacked-diff PR (same base as its prerequisite, "Stacked on #487; retarget when it lands") the carrier of its own prerequisite, so the prerequisite was held out of every merge lane as `carried-in-#M`. "Stacked on (top of) #N", "Based on #N", "Builds on #N" and "On top of #N" now veto the carry the way `Depends-on` does, transitively along the declared chain. (hivecommons/hive#22840)
+
+## 2026-12-10 (v6.136.1)
+
+### Fixed
+
+- A Customers colony.db still locked by another process (such as the previous pod during a rollout) is now logged once at Info until it opens, instead of an Error on every retry that the selfreport classifier reported as an unclassified repeated error (#22858).
+
+## 2026-12-10 (v6.136.0)
+
+### Added
+
+- The contributor relay can run a bounded batch: `HIVE_MAX_NEW_TASKS=N` takes at most N new tasks, then asks only for fix-pr rework on those PRs (a `ready` with `fix_only`, honoured by hubs that advertise `fix_only_ready_v1`), and exits once each PR is merged, closed, or handed to a human or the merge queue (or after `HIVE_BATCH_IDLE_TIMEOUT`). `HIVE_FIX_ONLY=1` starts in that fix-only state to clear returned PRs.
+- **`governor.stacked_prs` accepts `mode` (`off`, `dependent` or `family`; default `off`) and `max_layers` (default 4), hive-wide and per repository.** They are the configuration for active stacking (#22840) and change no behaviour yet; an unknown `mode` or a `max_layers` below 1 is a load error.
+
+### Fixed
+
+- The issue-stage PR-link repair no longer rewrites `Refs #N` to `Fixes #N` when that line says the issue stays open, or when `#N` is the `hive:parent` of an issue the PR already closes, so a child PR can no longer arm auto-close of its open parent epic (#22850).
+- Settings → Skills now validates skill versions (dotted numeric, 1 to 3 parts) on write and on load, and shows a warning count on the Settings control when any registry file will not load.
+
+## 2026-12-10 (v6.135.2)
+
+### Fixed
+
+- **Operations > Most effective models and Governor > PRs by model verdict rows now show each row's run configuration** (backend, executor effort, prewalk and advisor, with missing metadata left as unknown), so two configurations of the same model and setup no longer share an identical visible label. Rows, counts, verdicts and attribution are unchanged. (hivecommons/hive#22804)
+
+## 2026-12-10 (v6.135.1)
+
+### Fixed
+
+- On phones the Activity monitor's step pill now stacks above the Decide row's padded tap area, so tapping the pill opens the read-only pipeline sheet instead of starting a human decision.
+- Let hive decide no longer leaves an issue parked when the stage writer fails to take `stage/045-needs-decision` off: the un-park resubmits its idempotent fact, so the issue lands on `stage/010-actionable` instead of the sweep stripping that label and re-parking it, and a repeat click now lifts the stuck park instead of reporting that nothing changed ([#22827](https://github.com/hivecommons/hive/issues/22827)).
+- The contributor relay now credits a fix-pr task with its own target PR once the PR's head has moved off the SHA the hub dispatched to a commit made after the task started, instead of refusing it as "not this task's work" because it predates the task, so a fix pushed without a verdict no longer fails as `idle_timeout` (hivecommons/hive#22731).
+- A label add or remove that GitHub applies but answers with a 5xx is now read back and counted as applied, so a claim whose stage-label write hit such a 500 no longer fails as "effect outcome uncertain" and gets stuck in the issue-request queue.
+
 ## 2026-12-10 (v6.135.0)
 
 ### Added

@@ -865,24 +865,30 @@ func buildPlatform(cfg *config.Config) *FrontendPlatform {
 }
 
 // buildSkills probes the conventional skills directory and reports the registry
-// state. The registry is not wired into the runtime yet, so this is best-effort
-// and honest-empty: when the directory does not exist it reports available=false
-// / loaded=0 ("not configured") rather than fabricating a count. When the dir is
-// present, skillreg.Load tolerates unreadable/malformed files and returns the
-// number of skills successfully loaded.
+// state. This is best-effort and honest-empty: when the directory does not exist
+// it reports available=false / loaded=0 ("not configured") rather than
+// fabricating a count. When the dir is present, ListFiles describes every "*.md"
+// without failing on one bad file, so Loaded and Skipped come from one read and
+// the Settings badge can say how many files the loader will refuse.
 func buildSkills() FrontendSkills {
 	dir := skillsConventionalDir
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
 		return FrontendSkills{Available: false, Loaded: 0}
 	}
-	// Load tolerates a missing/unreadable dir and bad files; a returned error is
-	// only for a truly unexpected condition, so treat any error as "unavailable".
-	loaded, lErr := skillreg.NewRegistry().Load(dir, nil)
+	entries, lErr := skillreg.ListFiles(dir)
 	if lErr != nil {
 		return FrontendSkills{Available: false, Loaded: 0, Dir: dir}
 	}
-	return FrontendSkills{Available: true, Loaded: loaded, Dir: dir}
+	loaded, skipped := 0, 0
+	for _, e := range entries {
+		if e.Loaded {
+			loaded++
+		} else {
+			skipped++
+		}
+	}
+	return FrontendSkills{Available: true, Loaded: loaded, Skipped: skipped, Dir: dir}
 }
 
 // restartsLast24h counts the agent's restarts inside the rolling 24h window
