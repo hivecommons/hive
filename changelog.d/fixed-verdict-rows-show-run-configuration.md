@@ -1,1 +1,0 @@
-- **Operations > Most effective models and Governor > PRs by model verdict rows now show each row's run configuration** (backend, executor effort, prewalk and advisor, with missing metadata left as unknown), so two configurations of the same model and setup no longer share an identical visible label. Rows, counts, verdicts and attribution are unchanged. (hivecommons/hive#22804)
