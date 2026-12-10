@@ -654,6 +654,22 @@ func (s *Scheduler) DispatchAtBoundary(user string, cap Capacity) *Dispatch {
 	return s.pop(user, c, ModeBoundary)
 }
 
+// BackingOff reports whether user's dispatch head (see headLocked) is still
+// waiting out the backoff of a failed or returned dispatch (Item.NotBefore).
+// DispatchAtBoundary ignores the backoff, since a relay that asked for work
+// is free to take it; a caller that pushes a fix to an idle relay that did
+// not ask checks it first, as Dispatch does (hivecommons/hive#22732).
+func (s *Scheduler) BackingOff(user string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.by[norm(user)]
+	if !ok {
+		return false
+	}
+	h, ok := s.headLocked(c)
+	return ok && s.opts.Now().Before(c.queue[h].NotBefore)
+}
+
 // pop takes the dispatch head (see headLocked) plus every queued item
 // sharing its cause that is not parked.
 func (s *Scheduler) pop(user string, c *contributor, mode Mode) *Dispatch {

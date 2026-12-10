@@ -74,7 +74,7 @@ func TestSendFixTask_NoQueueGateCheckSkipsBaseRead(t *testing.T) {
 		return nil, nil
 	}
 	msg := hub.sendFixTask(&ContributorConnection{}, "gate-user", &fixqueue.Dispatch{ID: "none", Mode: fixqueue.ModeBoundary,
-		Items: []fixqueue.Item{{Repo: "queue-org/repo", Number: 1}}}, false)
+		Items: []fixqueue.Item{{Repo: "queue-org/repo", Number: 1, Title: "red", URL: "https://github.com/queue-org/repo/pull/1", HeadSHA: "abc123"}}}, false)
 	if msg.FixPRs[0].QueueGated || strings.Contains(msg.Prompt, "merge queue") {
 		t.Errorf("no check installed: fix_prs = %+v prompt:\n%s", msg.FixPRs, msg.Prompt)
 	}
