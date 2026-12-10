@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -122,6 +121,11 @@ type stackCarriedPR struct {
 	headSHA   string
 	updatedAt time.Time
 	depends   []int
+	// stackedOn is the same-repo PRs this PR's prose says it lands after
+	// ("Stacked on #N", ...). Like depends it vetoes an inferred
+	// containment carry, but it never overrides a declared one (the
+	// `carried` map this layer receives already holds those).
+	stackedOn []int
 }
 
 // stackCarriedOpenPRs reads the open, non-draft PRs the extension may see
@@ -148,6 +152,7 @@ func stackCarriedOpenPRs(c *Client, prs []*gh.PullRequest, repo string) (bodies 
 				body.depends = append(body.depends, dep.Number)
 			}
 		}
+		body.stackedOn = ParseStackedOn(pr.GetBody())
 		bodies = append(bodies, body)
 		byNumber[body.number] = body
 	}
@@ -164,7 +169,7 @@ func stackCarriedOpenPRs(c *Client, prs []*gh.PullRequest, repo string) (bodies 
 // recognition completes over a few passes without ever spiking the API
 // budget.
 func (c *Client) stackContainmentCarriers(ctx context.Context, owner, repoName, repo string, allPRs []*gh.PullRequest, carried map[int]int, via map[int]string) {
-	bodies, _ := stackCarriedOpenPRs(c, allPRs, repo)
+	bodies, byNumber := stackCarriedOpenPRs(c, allPRs, repo)
 	candidates := make([]stackCarriedPR, 0, len(bodies))
 	for _, body := range bodies {
 		if _, _, fromFork := prHeadOrigin(prByNumber(allPRs, body.number)); fromFork {
@@ -180,6 +185,14 @@ func (c *Client) stackContainmentCarriers(ctx context.Context, owner, repoName, 
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return candidates[i].updatedAt.After(candidates[j].updatedAt)
 	})
+	// landsAfter is every PR each candidate declares it must land after,
+	// transitively through both Depends-on and stacked-on. It is the same
+	// closure classifyStackedPRs builds, so the containment extension does
+	// not resurrect a carry the classifier's head-containment signal vetoed.
+	landsAfter := make(map[int]map[int]bool, len(candidates))
+	for _, s := range candidates {
+		landsAfter[s.number] = stackLandsAfter(byNumber, s)
+	}
 	// Carriers each containment-discovered constituent may name, gathered
 	// before choosing so a chain names the topmost stack.
 	found := map[int][]int{}
@@ -207,10 +220,13 @@ func (c *Client) stackContainmentCarriers(ctx context.Context, owner, repoName, 
 			if p.number == s.number || p.headSHA == "" || !shas[p.headSHA] {
 				continue
 			}
-			// A declared Depends-on vetoes the carry: the dependent is held
-			// blocked until p merges, so sidelining p behind s deadlocks both
-			// (hivecommons/hive#22615).
-			if slices.Contains(s.depends, p.number) {
+			// A declared Depends-on or stacked-on vetoes the carry,
+			// transitively: the dependent lands after p, so sidelining p
+			// behind s deadlocks both (hivecommons/hive#22615, #22841). The
+			// classifier builds the same landsAfter closure for the
+			// head-containment signal; this layer must agree with it, or
+			// #483 ends up carried in #516 through #487.
+			if landsAfter[s.number][p.number] {
 				continue
 			}
 			if !stackMayCarry(stackBody{Number: s.number, Author: s.author, Trusted: s.trusted},
@@ -239,6 +255,31 @@ func (c *Client) stackContainmentCarriers(ctx context.Context, owner, repoName, 
 		carried[constituent] = carriers[0]
 		via[constituent] = CarriedViaContainment
 	}
+}
+
+// stackLandsAfter returns every PR s declares it must land after, through
+// either a Depends-on hold or stacked-on prose, transitively along the
+// declared chain. The walk follows declarations only for PRs open in this
+// repository; an unknown target is still a veto for the direct relation but
+// has no chain of its own to follow.
+func stackLandsAfter(byNumber map[int]stackCarriedPR, s stackCarriedPR) map[int]bool {
+	all := map[int]bool{}
+	queue := make([]int, 0, len(s.depends)+len(s.stackedOn))
+	queue = append(queue, s.depends...)
+	queue = append(queue, s.stackedOn...)
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		if all[n] || n == s.number {
+			continue
+		}
+		all[n] = true
+		if c, ok := byNumber[n]; ok {
+			queue = append(queue, c.depends...)
+			queue = append(queue, c.stackedOn...)
+		}
+	}
+	return all
 }
 
 // prByNumber finds a PR in the enumeration's raw list; nil when absent.
