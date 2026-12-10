@@ -1315,7 +1315,9 @@ function readContributorQuotaReading() {
   // hold forever. A default file that DOES exist is read like any other: a torn
   // or state:"unknown" reading still HOLDS (fail-closed), so the publisher
   // writing a failed-probe `unknown` still guards, and only a genuinely absent
-  // route admits.
+  // route admits. The one exception is a `stale` default reading with no fresh
+  // marker: no live publisher will ever refresh it, so it is an absent route
+  // too (hivecommons/hive#22729).
   if (QUOTA_POOL_DIR) {
     const publishedFile = quotaPublishedReadingFile();
     if (publishedFile && quotaBackendSupported) {
@@ -1324,7 +1326,19 @@ function readContributorQuotaReading() {
   } else if (quotaBackendSupported) {
     const defaultFile = quotaDefaultPublishedReadingFile();
     if (defaultFile && fs.existsSync(defaultFile)) {
-      return parse('published quota reading', () => JSON.parse(fs.readFileSync(defaultFile, 'utf8')));
+      const reading = parse('published quota reading', () => JSON.parse(fs.readFileSync(defaultFile, 'utf8')));
+      // A reading that aged past the TTL with no fresh marker beside it is a
+      // dead publisher's leftover (hivecommons/hive#22729): an earlier
+      // container run, say, whose publisher is gone. Nothing on this host will
+      // ever refresh it, so holding on `stale` here would strand the relay
+      // forever, the #6951 fleet-stop again. Treat it as no reading route. A
+      // stale reading with a fresh marker still holds (#7002: the publisher is
+      // alive but not landing readings), and the explicit dir is unchanged.
+      if (reading.state === 'stale' && !quotaPublisherMarkerFresh(quotaDefaultPublisherMarkerFile())) {
+        warnQuotaGuardDeadPublisherReadingOnce(defaultFile);
+        return { state: 'unprovisioned', limits: [] };
+      }
+      return reading;
     }
     // Condition (b) distinguisher (kubestellar/hive#6987): a FRESH publisher
     // marker is a live publisher's positive declaration that it feeds this
@@ -1383,6 +1397,16 @@ function warnQuotaGuardAwaitingPublisherOnce() {
   warnedQuotaGuardAwaitingPublisher = true;
   console.warn('Contributor quota guard: a publisher presence marker is fresh but no reading has been ' +
     'published for this pool yet — holding until the reading lands or the marker goes stale (kubestellar/hive#6987).');
+}
+
+let warnedQuotaGuardDeadPublisherReading = false;
+
+function warnQuotaGuardDeadPublisherReadingOnce(readingFile) {
+  if (warnedQuotaGuardDeadPublisherReading) return;
+  warnedQuotaGuardDeadPublisherReading = true;
+  console.warn(`Contributor quota guard: ignoring ${readingFile}: it is stale and no live publisher ` +
+    'marker refreshes it (a dead or earlier publisher left it behind). Treating the guard as unprovisioned ' +
+    'instead of holding forever; delete the leftover reading and marker to silence this (hivecommons/hive#22729).');
 }
 
 // agy publishes Claude/GPT (`3p-*`) and Gemini (`gemini-*`) windows in one
