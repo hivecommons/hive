@@ -50,6 +50,9 @@ const (
 	// taskUnavailableFixInFlight is the task_unavailable reason when a
 	// contributor's queued fixes exist but every slot is busy: new work waits.
 	taskUnavailableFixInFlight = "fix_pr_in_flight"
+	// taskUnavailableFixOnlyNoFix answers a fix-only `ready` when no queued
+	// fix can be handed out now (hivecommons/hive#22785).
+	taskUnavailableFixOnlyNoFix = "fix_only_no_fix"
 
 	// fixTaskAckGrace is how long Nudge waits after an interrupt dispatch for
 	// the relay to refuse it before reporting the nudge as delivered; relays
@@ -770,6 +773,20 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	// Fixes are queued but every slot is busy: no new work until one
 	// finishes.
 	return h.taskUnavailable(taskUnavailableFixInFlight)
+}
+
+// selectFixOnlyTask answers a `ready` that set fix_only
+// (hivecommons/hive#22785): the relay has used up its batch of new tasks and
+// takes rework only. It gets the queued fix a task boundary would serve, or
+// task_unavailable; never an issue or an eval.
+func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage {
+	if reason := repoScopeGateReason(c); reason != "" {
+		return h.taskUnavailable(reason)
+	}
+	if msg := h.selectFixTask(c); msg != nil {
+		return msg
+	}
+	return h.taskUnavailable(taskUnavailableFixOnlyNoFix)
 }
 
 // completeFixTask settles a fix-pr task the relay reported done/failed. It
