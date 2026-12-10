@@ -44,3 +44,35 @@ func TestProbeCIPressure_CallBudgetAndFields(t *testing.T) {
 		t.Fatalf("probe = %+v, want queued 7, in_progress 3, oldest 15m", got)
 	}
 }
+
+// #22708: the per-repo level readers, by bare and owner/name key.
+func TestCIPressureLevelReaders(t *testing.T) {
+	SetCIPressure(map[string]CIPressureStatus{
+		"calm":  {Level: CIPressureLevelNormal},
+		"busy":  {Level: CIPressureLevelBusy},
+		"full":  {Level: CIPressureLevelSaturated},
+		"o/own": {Level: CIPressureLevelBusy},
+	})
+	t.Cleanup(func() { SetCIPressure(nil) })
+	for _, tc := range []struct {
+		repo                   string
+		busyOrWorse, saturated bool
+	}{
+		{"calm", false, false},
+		{"o/calm", false, false},
+		{"busy", true, false},
+		{"o/busy", true, false},
+		{"full", true, true},
+		{"o/full", true, true},
+		{"o/own", true, false},
+		{"unknown", false, false},
+		{"o/unknown", false, false},
+	} {
+		if got := CIPressureBusyOrWorseFor(tc.repo); got != tc.busyOrWorse {
+			t.Errorf("CIPressureBusyOrWorseFor(%q) = %v, want %v", tc.repo, got, tc.busyOrWorse)
+		}
+		if got := CIPressureSaturatedFor(tc.repo); got != tc.saturated {
+			t.Errorf("CIPressureSaturatedFor(%q) = %v, want %v", tc.repo, got, tc.saturated)
+		}
+	}
+}
