@@ -2600,8 +2600,19 @@ under `.github/workflows/` (GitHub refuses any App push to a fork that
 carries one, whatever the App is granted, so a person runs **Update branch**
 or `gh pr update-branch`, or merges the base in locally on a conflict), or a
 fork that allows no maintainer edits (the author turns them on or pushes).
+With a base-side workflow change and maintainer edits allowed, the ask also
+offers the smaller step: push the requested change to the fork's branch on
+top of its current head, without updating it, since **Update branch** alone
+leaves a review finding open (hivecommons/hive#22751).
 In-place adoption on the fork's own branch (when the contributor allows
-maintainer edits) is unchanged; if such an adoption later needs a re-home,
+maintainer edits) is unchanged, and a base-side workflow change does not stop
+it when the fix needs no base sync: the repository does not require a current
+base (`auto_merge.require_current_base`), GitHub reads the PR as mergeable
+(not `dirty` or `behind`, mergeability known), no conflict is reported, no
+check is red on the head (a red check may be one the base has since fixed),
+and the PR's own diff leaves `.github/workflows/` alone. The fixer then pushes
+its fix on top of the existing head and the base is left alone, so no
+workflow change reaches the fork (projectbluefin/media-writer#83); if such an adoption later needs a re-home,
 the hive records the refusal and the next pass parks it at `085` with the
 same ask. When adoption is in-place on the contributor PR's own
 branch, the hive owns the head it pushed: once that head is green, approved
