@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.134.5)
+
+### Changed
+
+- **The ci-maintainer merge-churn goal no longer flags `release_merges_per_day` on a release line that releases automatically per merge.** On such a line (for example the hive's own tagged-release workflow, which cuts a release per merge by operator ruling) the metric is still reported but marked informational and never counts as over threshold, because `refreshes_per_merged_pr` and `refresh_cancelled_run_share` already measure the real cost of a moving base. The metric name and every other threshold are unchanged. (hivecommons/hive#22781)
+
 ## 2026-12-10 (v6.134.4)
 
 ### Changed
