@@ -95,8 +95,15 @@ func (b *boot) newConfiguredGitHubPATClient(token string) *github.Client {
 // treats it as a hold (#9371), so carrying it here could hold nothing and
 // treating it as a hold would park every claimed item.
 func (b *boot) githubHoldLabels() []string {
-	labels := []string{github.CanonicalHiveHoldLabel(b.cfg.HiveID), b.cfg.Sentinel.LabelOrDefault()}
-	return append(labels, b.cfg.Project.IssueFilter.ReporterTrust.ExtraHoldLabels()...)
+	return githubHoldLabelsFor(b.cfg)
+}
+
+// githubHoldLabelsFor is the hold-label set the GitHub client is given for
+// cfg: the hive's own pause label, the sentinel alert label and the
+// reporter-trust hold labels.
+func githubHoldLabelsFor(cfg *config.Config) []string {
+	labels := []string{github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault()}
+	return append(labels, cfg.Project.IssueFilter.ReporterTrust.ExtraHoldLabels()...)
 }
 
 // openPRLinkGuardTimeout bounds the live open-PR listing behind the

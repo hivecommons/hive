@@ -46,10 +46,17 @@ import (
 // capped parent-tree read: at most ciCostTreeReadHeads distinct heads that
 // would otherwise count as a change, spread evenly over the window, each read
 // with at most two git commit lookups (the head for its first parent, then
-// that parent for its tree). The trees are cached with the runs listing, so
-// one cache fill costs at most ciCostMaxPages + ciCostJobSampleRuns +
-// 2*ciCostTreeReadHeads API calls. Heads beyond the cap stay counted as a
-// change.
+// that parent for its tree). The trees are cached with the runs listing.
+// Heads beyond the cap stay counted as a change.
+//
+// PR latency (open→merge and last-green→merge p50/p90) reads one more capped
+// listing: closed PRs by last update, newest first, at most ciCostPRMaxPages
+// pages of ciCostPRPerPage, stopping at the first PR last updated before the
+// window. Last green comes from the cached runs listing (no extra reads).
+// Main health (the share of the window the default branch is red, and PR
+// runs started while it was) also comes from the runs listing alone. One
+// cache fill therefore costs at most ciCostMaxPages + ciCostPRMaxPages +
+// ciCostJobSampleRuns + 2*ciCostTreeReadHeads API calls.
 
 const (
 	ciCostDefaultHours = 24
@@ -72,6 +79,10 @@ const (
 	// per cache fill; each costs at most two git commit lookups.
 	ciCostTreeReadHeads   = 15
 	ciCostTreeReadTimeout = 20 * time.Second
+
+	// ciCostPRMaxPages caps the closed-PR listing read per cache fill.
+	ciCostPRPerPage  = 100
+	ciCostPRMaxPages = 2
 
 	ciCostSource = "github-actions-runs"
 
@@ -138,6 +149,13 @@ type CICost struct {
 	// MergeQueue reports merge-queue ejections by reason from the window's
 	// merge_group runs; omitted when there are none.
 	MergeQueue *CICostMergeQueue `json:"merge_queue,omitempty"`
+
+	// Latency holds open→merge and last-green→merge percentiles for PRs
+	// merged in the window; omitted when the PR listing could not be read.
+	Latency *CICostLatency `json:"latency,omitempty"`
+	// MainHealth holds how long the default branch was red in the window;
+	// omitted when no push run on the default branch was seen.
+	MainHealth *CICostMainHealth `json:"main_health,omitempty"`
 }
 
 // CICostRetriggerCheck counts the distinct heads that would otherwise count
@@ -167,6 +185,45 @@ type CICostJobSample struct {
 	// QueueWait percentiles are each sampled job's created-to-started time.
 	QueueWaitP50Seconds *float64 `json:"queue_wait_p50_seconds,omitempty"`
 	QueueWaitP90Seconds *float64 `json:"queue_wait_p90_seconds,omitempty"`
+}
+
+// CICostLatency is PR latency for the PRs merged in the window.
+type CICostLatency struct {
+	// MergedPRs counts the PRs GitHub reports merged in the window (from the
+	// capped closed-PR listing, so human merges count too).
+	MergedPRs int `json:"merged_prs"`
+	// OpenToMerge percentiles are each merged PR's created-to-merged time.
+	OpenToMergeP50Hours *float64 `json:"open_to_merge_p50_hours,omitempty"`
+	OpenToMergeP90Hours *float64 `json:"open_to_merge_p90_hours,omitempty"`
+	// LastGreenPRs counts the merged PRs whose last green was found in the
+	// runs listing; the LastGreenToMerge percentiles cover those only.
+	LastGreenPRs               int      `json:"last_green_prs"`
+	LastGreenToMergeP50Minutes *float64 `json:"last_green_to_merge_p50_minutes,omitempty"`
+	LastGreenToMergeP90Minutes *float64 `json:"last_green_to_merge_p90_minutes,omitempty"`
+	// Truncated is true when the PR listing hit its page cap.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// CICostMainHealth is the default branch's red time in the window.
+type CICostMainHealth struct {
+	Branch string `json:"branch"`
+	// Runs counts completed push runs on the branch in the window.
+	Runs int `json:"runs"`
+	// RedMinutes is how long at least one workflow's newest finished push
+	// run on the branch had failed; RedShare is that over the window.
+	RedMinutes float64 `json:"red_minutes"`
+	RedShare   float64 `json:"red_share"`
+	// PRRunsDuringRed counts pull_request runs created while the branch was
+	// red.
+	PRRunsDuringRed int `json:"pr_runs_during_red"`
+}
+
+// ciCostPR is the part of a merged pull request the latency report reads.
+type ciCostPR struct {
+	Number    int
+	HeadSHA   string
+	CreatedAt time.Time
+	MergedAt  time.Time
 }
 
 // ciCostJob is the part of a workflow job the cost report reads.
@@ -203,8 +260,10 @@ type ciCostRun struct {
 	HeadSHA    string
 	// Base is the branch the run's head is measured against: the PR's base,
 	// else the repository's default branch.
-	Base    string
-	Message string
+	Base string
+	// DefaultBranch is the repository's default branch.
+	DefaultBranch string
+	Message       string
 	// TreeID is the head commit's tree; ParentTreeID its first parent's
 	// tree when known (empty otherwise). Equal trees mean an empty change.
 	TreeID       string
@@ -254,8 +313,9 @@ func ciCostRunFromGitHub(r *gh.WorkflowRun) ciCostRun {
 			break
 		}
 	}
+	out.DefaultBranch = r.GetRepository().GetDefaultBranch()
 	if out.Base == "" {
-		out.Base = r.GetRepository().GetDefaultBranch()
+		out.Base = out.DefaultBranch
 	}
 	return out
 }
@@ -481,6 +541,181 @@ func ciCostWallMinutes(r ciCostRun) float64 {
 	return r.UpdatedAt.Sub(start).Minutes()
 }
 
+// ciCostLastGreen returns when the checks on head last went green before
+// mergedAt: the latest finish among the newest finished run of each
+// workflow on head, provided each of those concluded success, skipped or
+// neutral and at least one succeeded. ok is false when no finished run on
+// head is in byHead or one of the newest ones did not pass.
+func ciCostLastGreen(byHead map[string][]ciCostRun, head string, mergedAt time.Time) (green time.Time, ok bool) {
+	latest := map[int64]ciCostRun{}
+	for _, r := range byHead[head] {
+		if r.Status != "completed" || r.UpdatedAt.After(mergedAt) {
+			continue
+		}
+		if prev, seen := latest[r.WorkflowID]; !seen || r.UpdatedAt.After(prev.UpdatedAt) {
+			latest[r.WorkflowID] = r
+		}
+	}
+	for _, r := range latest {
+		switch r.Conclusion {
+		case "success":
+			ok = true
+		case "skipped", "neutral":
+		default:
+			return time.Time{}, false
+		}
+		if r.UpdatedAt.After(green) {
+			green = r.UpdatedAt
+		}
+	}
+	if !ok {
+		return time.Time{}, false
+	}
+	return green, true
+}
+
+// buildCICostLatency reports open→merge and last-green→merge percentiles for
+// the PRs merged in [since, end). Last green is read from runs, so a PR
+// whose final head's runs predate the runs listing is left out of the
+// last-green percentiles (LastGreenPRs says how many are in).
+func buildCICostLatency(prs []ciCostPR, runs []ciCostRun, since, end time.Time) *CICostLatency {
+	byHead := map[string][]ciCostRun{}
+	for _, r := range runs {
+		if r.HeadSHA != "" {
+			byHead[r.HeadSHA] = append(byHead[r.HeadSHA], r)
+		}
+	}
+	out := &CICostLatency{}
+	var openHours, greenMinutes []float64
+	for _, pr := range prs {
+		if pr.MergedAt.Before(since) || !pr.MergedAt.Before(end) {
+			continue
+		}
+		out.MergedPRs++
+		if !pr.CreatedAt.IsZero() && !pr.MergedAt.Before(pr.CreatedAt) {
+			openHours = append(openHours, pr.MergedAt.Sub(pr.CreatedAt).Hours())
+		}
+		if green, ok := ciCostLastGreen(byHead, pr.HeadSHA, pr.MergedAt); ok {
+			out.LastGreenPRs++
+			greenMinutes = append(greenMinutes, pr.MergedAt.Sub(green).Minutes())
+		}
+	}
+	out.OpenToMergeP50Hours = percentileHours(openHours, 0.50)
+	out.OpenToMergeP90Hours = percentileHours(openHours, 0.90)
+	out.LastGreenToMergeP50Minutes = percentileHours(greenMinutes, 0.50)
+	out.LastGreenToMergeP90Minutes = percentileHours(greenMinutes, 0.90)
+	return out
+}
+
+// ciCostInterval is a half-open span of time [Start, End).
+type ciCostInterval struct {
+	Start, End time.Time
+}
+
+// ciCostRedIntervals returns when the default branch was red within
+// [since, end): at least one workflow's state was failed. A workflow's state
+// is the conclusion of its newest-created push run finished so far, so a
+// stale run finishing after a newer one does not flip it; cancelled and
+// other inconclusive runs leave it unchanged. The state before the first
+// run in the listing is unknown and taken as green. main holds completed
+// push runs on the branch.
+func ciCostRedIntervals(main []ciCostRun, since, end time.Time) []ciCostInterval {
+	sorted := append([]ciCostRun(nil), main...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].UpdatedAt.Before(sorted[j].UpdatedAt) })
+	type wfState struct {
+		red     bool
+		created time.Time
+	}
+	states := map[int64]wfState{}
+	redCount := 0
+	var start time.Time
+	var out []ciCostInterval
+	add := func(from, to time.Time) {
+		if from.Before(since) {
+			from = since
+		}
+		if to.After(end) {
+			to = end
+		}
+		if from.Before(to) {
+			out = append(out, ciCostInterval{Start: from, End: to})
+		}
+	}
+	for _, r := range sorted {
+		var red bool
+		switch r.Conclusion {
+		case "success":
+		case "failure", "timed_out", "startup_failure":
+			red = true
+		default:
+			continue
+		}
+		st, seen := states[r.WorkflowID]
+		if seen && r.CreatedAt.Before(st.created) {
+			continue
+		}
+		states[r.WorkflowID] = wfState{red: red, created: r.CreatedAt}
+		switch {
+		case red && !st.red:
+			if redCount == 0 {
+				start = r.UpdatedAt
+			}
+			redCount++
+		case !red && st.red:
+			redCount--
+			if redCount == 0 {
+				add(start, r.UpdatedAt)
+			}
+		}
+	}
+	if redCount > 0 {
+		add(start, end)
+	}
+	return out
+}
+
+// buildCICostMainHealth reports the default branch's red time in [since,
+// end) and the pull_request runs created while it was red; nil when runs
+// holds no push run on the default branch.
+func buildCICostMainHealth(runs []ciCostRun, since, end time.Time) *CICostMainHealth {
+	var branch string
+	var main []ciCostRun
+	for _, r := range runs {
+		if r.Event != "push" || r.DefaultBranch == "" || r.HeadBranch != r.DefaultBranch {
+			continue
+		}
+		branch = r.DefaultBranch
+		if r.Status == "completed" && !r.CreatedAt.Before(since) {
+			main = append(main, r)
+		}
+	}
+	if branch == "" {
+		return nil
+	}
+	out := &CICostMainHealth{Branch: branch, Runs: len(main)}
+	red := ciCostRedIntervals(main, since, end)
+	var redDur time.Duration
+	for _, iv := range red {
+		redDur += iv.End.Sub(iv.Start)
+	}
+	out.RedMinutes = redDur.Minutes()
+	if window := end.Sub(since); window > 0 {
+		out.RedShare = float64(redDur) / float64(window)
+	}
+	for _, r := range runs {
+		if r.Event != "pull_request" && r.Event != "pull_request_target" {
+			continue
+		}
+		for _, iv := range red {
+			if !r.CreatedAt.Before(iv.Start) && r.CreatedAt.Before(iv.End) {
+				out.PRRunsDuringRed++
+				break
+			}
+		}
+	}
+	return out
+}
+
 // ciCostSuperseded reports whether sorted[i] has a later run of the same
 // workflow on the same branch at a different head.
 func ciCostSuperseded(sorted []ciCostRun, i int) bool {
@@ -690,6 +925,66 @@ var ciCostListRuns = func(ctx context.Context, s *Server, owner, repo string, si
 	return runs, true, nil
 }
 
+// ciCostListMergedPRs reads the PRs merged at or after since from the
+// closed-PR listing sorted by last update, newest first; a test seam. It
+// stops at the first PR last updated before since (a PR merged in the
+// window was updated in it). truncated reports that the page cap was
+// reached first.
+var ciCostListMergedPRs = func(ctx context.Context, s *Server, owner, repo string, since time.Time) (prs []ciCostPR, truncated bool, err error) {
+	if s == nil || s.deps == nil || s.deps.GHClient == nil || s.deps.GHClient.GoGitHub() == nil {
+		return nil, false, github.ErrNoGitHubClient
+	}
+	client := s.deps.GHClient.GoGitHub()
+	ctx = github.WithRESTCaller(ctx, "hive:ci_cost")
+	opts := &gh.PullRequestListOptions{
+		State:       "closed",
+		Sort:        "updated",
+		Direction:   "desc",
+		ListOptions: gh.ListOptions{PerPage: ciCostPRPerPage},
+	}
+	for range ciCostPRMaxPages {
+		list, resp, err := client.PullRequests.List(ctx, owner, repo, opts)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, p := range list {
+			if p == nil {
+				continue
+			}
+			if p.GetUpdatedAt().Time.Before(since) {
+				return prs, false, nil
+			}
+			if merged := p.GetMergedAt().Time; !merged.IsZero() && !merged.Before(since) {
+				prs = append(prs, ciCostPR{
+					Number:    p.GetNumber(),
+					HeadSHA:   p.GetHead().GetSHA(),
+					CreatedAt: p.GetCreatedAt().Time,
+					MergedAt:  merged,
+				})
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			return prs, false, nil
+		}
+		opts.Page = resp.NextPage
+	}
+	return prs, true, nil
+}
+
+// ciCostMergedPRs reads the merged PRs for one cache fill. missing is true
+// when the listing failed; the report then omits latency and the next read
+// retries the listing.
+func (s *Server) ciCostMergedPRs(ctx context.Context, owner, repo string, since time.Time) (prs []ciCostPR, truncated, missing bool) {
+	ctx, cancel := context.WithTimeout(ctx, ciCostReadTimeout)
+	defer cancel()
+	prs, truncated, err := ciCostListMergedPRs(ctx, s, owner, repo, since)
+	if err != nil {
+		slog.Warn("ci-cost: merged PRs unavailable", "repo", owner+"/"+repo, "error", err)
+		return nil, false, true
+	}
+	return prs, truncated, false
+}
+
 type ciCostCacheEntry struct {
 	runs      []ciCostRun
 	jobs      map[int64][]ciCostJob
@@ -704,6 +999,11 @@ type ciCostCacheEntry struct {
 	// parentsIncomplete marks a read that stopped early, refilled like jobs.
 	parents           map[string]string
 	parentsIncomplete bool
+	// prs are the PRs merged since; prsMissing marks a failed listing,
+	// which the next read retries.
+	prs          []ciCostPR
+	prsTruncated bool
+	prsMissing   bool
 }
 
 var (
@@ -718,10 +1018,13 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 	ciCostCacheMu.Unlock()
 	owner, name, _ := strings.Cut(repo, "/")
 	if ok && now.Sub(cached.fetchedAt) < ciCostCacheTTL {
-		if !cached.jobsIncomplete && !cached.parentsIncomplete {
+		if !cached.jobsIncomplete && !cached.parentsIncomplete && !cached.prsMissing {
 			return cached, nil
 		}
 		served := cached
+		if cached.prsMissing {
+			served.prs, served.prsTruncated, served.prsMissing = s.ciCostMergedPRs(ctx, owner, name, cached.since)
+		}
 		if cached.jobsIncomplete {
 			served.jobs, served.jobsIncomplete = s.ciCostSampleJobsDone(ctx, owner, name, cached.runs, cached.since)
 		}
@@ -746,6 +1049,7 @@ func (s *Server) ciCostRuns(ctx context.Context, repo string, hours int, now tim
 		return ciCostCacheEntry{}, err
 	}
 	entry := ciCostCacheEntry{runs: runs, truncated: truncated, fetchedAt: now, since: since}
+	entry.prs, entry.prsTruncated, entry.prsMissing = s.ciCostMergedPRs(ctx, owner, name, since)
 	entry.jobs, entry.jobsIncomplete = s.ciCostSampleJobsDone(ctx, owner, name, runs, since)
 	entry.parents, entry.parentsIncomplete = s.ciCostParentTreesDone(ctx, owner, name, runs, since)
 	stored := entry
@@ -842,5 +1146,10 @@ func (s *Server) handleCICost(w http.ResponseWriter, r *http.Request) {
 	out.FetchedAt = runs.fetchedAt.UTC().Format(time.RFC3339)
 	out.JobSample = buildCICostJobSample(runs.jobs, out.CompletedRuns, out.MergedPRs)
 	out.MergeQueue = buildCICostMergeQueue(runs.runs, since)
+	if !runs.prsMissing {
+		out.Latency = buildCICostLatency(runs.prs, runs.runs, since, now)
+		out.Latency.Truncated = runs.prsTruncated
+	}
+	out.MainHealth = buildCICostMainHealth(runs.runs, since, now)
 	jsonResponse(w, out)
 }

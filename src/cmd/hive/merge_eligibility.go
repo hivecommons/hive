@@ -1346,6 +1346,32 @@ func needsDecisionParkLabel(labels []string) string {
 	return ""
 }
 
+// sentinelOnlyHold reports whether the only hold labels among labels are
+// the sentinel alert label: removing it leaves nothing the client's hold
+// gate (githubHoldLabelsFor) would hold on.
+func sentinelOnlyHold(labels []string, cfg *config.Config) bool {
+	sentinel := map[string]bool{"sentinel-alert": true}
+	var extra []string
+	if cfg != nil {
+		sentinel[strings.ToLower(strings.TrimSpace(cfg.Sentinel.LabelOrDefault()))] = true
+		for _, label := range githubHoldLabelsFor(cfg) {
+			if !sentinel[strings.ToLower(strings.TrimSpace(label))] {
+				extra = append(extra, label)
+			}
+		}
+	}
+	rest := make([]string, 0, len(labels))
+	for _, label := range labels {
+		if !sentinel[strings.ToLower(strings.TrimSpace(label))] {
+			rest = append(rest, label)
+		}
+	}
+	if len(rest) == len(labels) {
+		return false
+	}
+	return !github.HasHoldLabelWith(rest, extra)
+}
+
 // blockLabelNeedsRebase is the automergeBlockLabelReason result for prow's
 // needs-rebase label; the classifier routes it to the conflict bucket.
 const blockLabelNeedsRebase = "label:needs-rebase"
@@ -1924,6 +1950,20 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 			logger.Info("rebase-then-merge armed; routing PR to fixer", "repo", fullRepo, "number", pr.Number, "mergeable_state", pr.MergeableState)
 		}
 		prGates.adopted = adopted
+		// The client's hold gate counts the sentinel alert label as a hold,
+		// so a sentinel-flagged PR arrives here held. On an adopted PR the
+		// alert is a merge block only (classifyMergeEligibility keeps it
+		// out of merge-eligible): a hold that is nothing but the alert must
+		// not stop the conflict classification, or an adopted dirty PR is
+		// never routed for its rebase while 074 says the hive is rebasing
+		// it (hivecommons/hive#22779). A real hold label, or a hold drift,
+		// still holds. Only a conflicting PR is released: the conflict
+		// bucket never merges, whereas a clean PR could fall through to
+		// merge-eligible when the alert block is skipped (trusted author,
+		// renamed sentinel label), so it stays held.
+		if held && adopted && conflictMergeState(pr) && !holdDriftPRs[key] && sentinelOnlyHold(pr.Labels, cfg) {
+			held = false
+		}
 		prGates.offGitHub = cfg != nil && !cfg.RepoOnGitHub(pr.Repo)
 		bucket, verdict, intentReason := classifyMergeEligibility(pr, held, fullRepo, prGates)
 		if bucket == mergeBucketEligible {

@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.134.1)
+
+### Fixed
+
+- A relay contributor is no longer handed an issue whose claim the hive could not record. During a GitHub rate-limit window the claim's admission check failed, the assignment went ahead on the relay lease alone, and since a hive agent's claim gate reads only the claim ledger, the scanner claimed the same issue minutes later and both opened PRs in ten repositories. The assignment is now rolled back when its contributor claim is refused or cannot be checked, as already happened for Forgejo, so an issue a relay holds always refuses a later agent claim (#22749).
+
+## 2026-12-10 (v6.134.0)
+
+### Added
+
+- `GET /api/ci-cost` now reports `latency` (open→merge and last-green→merge p50/p90 for PRs merged in the window, from one closed-PR listing capped at 2 pages) and `main_health` (the share of the window the default branch was red, and pull_request runs started while it was, from the cached runs listing) (#22735).
+
+## 2026-12-10 (v6.133.5)
+
+### Fixed
+
+- A hive with a mismatched GitHub webhook secret now logs one WARN per 10 minutes for bad signatures instead of one per delivery, so it no longer files repeated self-reports; every failure is still counted in `/api/status.webhooks` (#22759).
+
+## 2026-12-10 (v6.133.4)
+
+### Changed
+
+- docs: point the hive.yaml.example github block at the scope tables (#22767)
+
 ## 2026-12-10 (v6.133.3)
 
 ### Fixed

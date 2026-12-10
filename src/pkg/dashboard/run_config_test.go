@@ -304,3 +304,64 @@ func TestRunConfig_RecordedOnTerminalReports(t *testing.T) {
 		})
 	}
 }
+
+func TestRunConfig_LabelDeduplicatesModelEffortSuffix(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		backend      string
+		model        string
+		effort       string
+		wantExecutor string
+	}{
+		{
+			name:         "dash suffix matching effort",
+			backend:      "agy",
+			model:        "gemini-4-neon-medium",
+			effort:       "medium",
+			wantExecutor: "gemini-4-neon (medium)",
+		},
+		{
+			name:         "colon suffix matching effort",
+			backend:      "omp",
+			model:        "gpt-5.6-sol:high",
+			effort:       "high",
+			wantExecutor: "gpt-5.6-sol (high)",
+		},
+		{
+			name:         "case-insensitive suffix match",
+			backend:      "agy",
+			model:        "Gemini-4-Neon-HIGH",
+			effort:       "high",
+			wantExecutor: "Gemini-4-Neon (high)",
+		},
+		{
+			name:         "mismatched suffix preserved",
+			backend:      "agy",
+			model:        "gemini-4-neon-high",
+			effort:       "medium",
+			wantExecutor: "gemini-4-neon-high (medium)",
+		},
+		{
+			name:         "non-effort tag preserved",
+			backend:      "omp",
+			model:        "ollama/qwen4-35b-a3b-q3kxl:128k",
+			effort:       "high",
+			wantExecutor: "ollama/qwen4-35b-a3b-q3kxl:128k (high)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := RunConfig{
+				Version:        runConfigVersion,
+				Backend:        tc.backend,
+				ExecutorModel:  tc.model,
+				ExecutorEffort: tc.effort,
+				Prewalk:        RunConfigRole{State: runRoleStateUnknown},
+				Advisor:        RunConfigRole{State: runRoleStateUnknown},
+			}
+			want := tc.backend + " | executor: " + tc.wantExecutor + " | prewalk: unknown | advisor: unknown"
+			if got := rc.Label(); got != want {
+				t.Errorf("Label() = %q, want %q", got, want)
+			}
+		})
+	}
+}
