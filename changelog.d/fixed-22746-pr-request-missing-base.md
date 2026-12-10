@@ -1,1 +1,0 @@
-- A PR request whose base branch does not exist on the target repository is now rejected once at every gate, including the title-artifact check, instead of being retried with backoff and logging `pr-request watcher: request failed, will retry with backoff` on every tick ([#22746](https://github.com/hivecommons/hive/issues/22746)).

@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.133.1)
+
+### Fixed
+
+- A PR request whose base branch does not exist on the target repository is now rejected once at every gate, including the title-artifact check, instead of being retried with backoff and logging `pr-request watcher: request failed, will retry with backoff` on every tick ([#22746](https://github.com/hivecommons/hive/issues/22746)).
+
 ## 2026-12-10 (v6.133.0)
 
 ### Added
