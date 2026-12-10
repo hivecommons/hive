@@ -80,9 +80,10 @@ excludes v6 as a supported release line. Use the concise status tables above
 and linked current guides for operator decisions.
 
 > **Directional, not a promise.** This roadmap reflects the direction of the v5
-> stable line as of **2026-09-22** (v5 has been the default branch and supported
-> stable line since the 2026-09-21 cut-over,
-> [#7721](https://github.com/hivecommons/hive/issues/7721)). It is
+> stable line as of **2026-09-22** (v5 has been the supported stable line since
+> the 2026-09-21 cut-over,
+> [#7721](https://github.com/hivecommons/hive/issues/7721); GitHub's default
+> branch is now `v6`). It is
 > maintained by pull request and can change as issues,
 > security reviews, and operator feedback change the order of work.
 >
