@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-10 (v6.133.3)
+
+### Fixed
+
+- The crux callback API now counts a request whose handler panicked as a 5xx with code `panic` and ends its server span as an error, instead of leaving no request count and an unended span (#22761).
+
 ## 2026-12-10 (v6.133.2)
 
 ### Fixed
