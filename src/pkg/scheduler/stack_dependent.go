@@ -27,8 +27,9 @@ import (
 //   - exactly one open blocker, in the issue's own repository (a layer has
 //     one parent, and native stacks cannot cross repositories);
 //   - exactly one open, same-repo (never a fork) PR closes that blocker;
-//   - that PR is the hive's own (never a person's PR head, the #20634 /
-//     #20635 rules);
+//   - that PR is the hive's own: authored by the App (never a person's PR
+//     head, the #20634 / #20635 rules; a hive-attributed PR opened on a
+//     person's credentials does not count);
 //   - if it is already a native-stack layer it must be the top one, and the
 //     stack with the new layer must stay within max_layers.
 
@@ -143,7 +144,14 @@ func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []g
 	if prereq.FromFork || strings.TrimSpace(prereq.HeadRef) == "" {
 		return stackHoldPlan(stackHoldFork)
 	}
-	if !prereq.HiveAttributed && !prereq.AppAuthored {
+	// Only an App-authored PR counts as the hive's own. HiveAttributed is
+	// a body trailer that a PR opened on a person's credentials also
+	// carries: hive-open-pr's person's-PR base gate
+	// (pkg/github/pr_request_person_base.go) refuses a base on such a head,
+	// so stacking on it would claim and work the issue only for the PR
+	// request to be refused. Fail closed: a hive PR this view cannot prove
+	// is the App's keeps today's hold.
+	if !prereq.AppAuthored {
 		return stackHoldPlan(stackHoldPersonHead)
 	}
 	layers := 1

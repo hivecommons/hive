@@ -33,7 +33,7 @@ func newStackingScheduler(mode string, maxLayers int, native bool) *Scheduler {
 func stackPrereqPR() github.PullRequest {
 	return github.PullRequest{
 		Repo: "test-org/console", Number: 500, State: github.PRStateOpen,
-		HeadRef: "hive/fix-41", BaseRef: "main", HiveAttributed: true,
+		HeadRef: "hive/fix-41", BaseRef: "main", AppAuthored: true, HiveAttributed: true,
 		LinkedIssues: []github.PRLinkedIssue{{Number: 41}},
 	}
 }
@@ -123,7 +123,12 @@ func TestPlanDependentLayer_Guards(t *testing.T) {
 	fork := pr()
 	fork.FromFork = true
 	person := pr()
+	person.AppAuthored = false
 	person.HiveAttributed = false
+	// A hive-attributed PR opened on a person's credentials: the relay's
+	// person's-PR base gate would refuse the stacked PR, so it is held.
+	attributedPerson := pr()
+	attributedPerson.AppAuthored = false
 	closed := pr()
 	closed.State = "closed"
 	merged := pr()
@@ -160,6 +165,7 @@ func TestPlanDependentLayer_Guards(t *testing.T) {
 		{"two PRs close the blocker", issue, pol, []github.PullRequest{pr(), other}, true, stackHoldAmbiguous},
 		{"fork head", issue, pol, []github.PullRequest{fork}, true, stackHoldFork},
 		{"a person's PR", issue, pol, []github.PullRequest{person}, true, stackHoldPersonHead},
+		{"a hive-attributed PR on a person's credentials", issue, pol, []github.PullRequest{attributedPerson}, true, stackHoldPersonHead},
 		{"not the top layer", issue, pol, []github.PullRequest{notTop}, true, stackHoldNotTop},
 		{"stack at max_layers", issue, pol, []github.PullRequest{fullStack}, true, stackHoldMaxLayers},
 		{"max_layers 2 on a 2-layer stack", issue, twoLayerPol, []github.PullRequest{twoLayerStack}, true, stackHoldMaxLayers},

@@ -123,7 +123,8 @@ the agent to branch off that PR's head and open its PR with that branch as
 the base, as the next layer of the PR's GitHub native stack; the native-stack
 rules above then apply. The issue stays held, as with `mode: off`, when the
 GitHub serving the hive has no `stackEntry`, when the blocker has no open PR
-or more than one, when that PR is from a fork or is not the hive's own, when
+or more than one, when that PR is from a fork or was not opened by the hive's
+App (a hive-attributed PR opened on a person's credentials does not count), when
 it is a native-stack layer other than the top one, or when the new layer
 would make the stack deeper than `max_layers`. Re-targeting after a closed
 bottom layer, `family` bundles and the comparison metrics are not built yet.
