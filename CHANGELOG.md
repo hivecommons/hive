@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v5.481.0)
+
+### Added
+
+- **ADR-0029 records why job kick pods mount each claim exactly once.** A claim referenced by two volume entries is legal Kubernetes but wedges kubelet volume setup silently on OpenShift with NFS-backed claims, which cost a six-day sandbox outage (#22922); the ADR pins the one-volume-per-claim contract, its test enforcement, and the rule that pod-shape changes are substrate contracts validated on a real cluster before a moving tag promotes them ([ADR-0029](../src/docs/adr/0029-one-volume-per-claim.md)).
+
+### Fixed
+
+- **Job kicks no longer hang in PodInitializing when the venv cache shares the workspace claim.** Since the venv cache landed (#21499), every job kick mounted the workspace PVC twice — as the workspace volume and as `hive-venv-cache`. On some clusters (seen on OpenShift with an NFS-backed claim) a claim mounted as two volume entries wedges kubelet volume setup with no events at all, so every kick died as `job_never_started` once the start grace expired. kubejob now mounts each claim as one pod volume and turns repeat entries into extra mounts of that volume, subPath and per-mount readOnly preserved ([#22922](https://github.com/hivecommons/hive/issues/22922)).
+
 ## 2026-12-11 (v5.480.4)
 
 ### Security
