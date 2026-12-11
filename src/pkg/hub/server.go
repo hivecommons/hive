@@ -3824,8 +3824,38 @@ func (s *HubServer) isUserEngagedNow(username string) bool {
 }
 
 func (s *HubServer) storePendingGitHubAppConfig(hiveID string, cfg *HeartbeatGitHubAppConfig) {
+	// Queue-time guard: never leave a cross-forge App waiting for a heartbeat.
+	// This is the choke point every queueing path shares (assign, webhooks,
+	// deferred webhook matches), so the invariant holds even when a caller
+	// forgets to check. An unknown hive or unknown forge is silence, not a
+	// mismatch; only positive evidence refuses.
+	if cfg != nil {
+		if h := loadSaaSHive(hiveID); h != nil {
+			forge := electedForgeForHive(h, s.clusterForHive(h))
+			if forge == "" && hiveClaimed(h) {
+				// Empty github_host means public github.com for a CLAIMED hive.
+				forge = publicForgeHost
+			}
+			if msg := crossForgeAppMismatch(forge, cfg.AppID); msg != "" {
+				if s.logger != nil {
+					s.logger.Warn("refusing to queue a cross-forge GitHub App for this hive — nothing was queued",
+						"hive_id", hiveID,
+						"hive_forge", forge,
+						"mismatch", msg,
+						"remedy", "queue the App registered on the hive's own forge",
+					)
+				}
+				return
+			}
+		}
+	}
 	s.pendingGitHubAppConfigsMu.Lock()
 	defer s.pendingGitHubAppConfigsMu.Unlock()
+	// Lazily initialise: some tests and lightweight HubServer literals never
+	// build the map, and queueing a (valid) identity must not panic them.
+	if s.pendingGitHubAppConfigs == nil {
+		s.pendingGitHubAppConfigs = make(map[string]*HeartbeatGitHubAppConfig)
+	}
 	s.pendingGitHubAppConfigs[hiveID] = cfg
 }
 
