@@ -131,7 +131,9 @@ func runConfigMode(prewalk, advisor string) string {
 
 // runConfigID derives the stable identity. Models and efforts are compared
 // case-insensitively but otherwise verbatim, so a quantization or context tag
-// such as ":128k" stays part of the identity.
+// such as ":128k" stays part of the identity. Statistics read records through
+// groupedRunConfig (run_config_group.go), which folds spelling variants and
+// role-less legacy views read-time; the stored identity never changes.
 func runConfigID(rc RunConfig) string {
 	norm := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 	role := func(r RunConfigRole) string {
@@ -322,30 +324,12 @@ func (rec TaskRunRecord) EffectiveRunConfig() RunConfig {
 //
 //	claude | executor: claude-opus-5-5 (high) | roles: not reported
 func (rc RunConfig) Label() string {
-	withEffort := func(model, effort string) string {
-		if model == "" {
-			model = "unnamed"
-		}
-		if effort == "" {
-			return model
-		}
-		lowerModel := strings.ToLower(model)
-		lowerEffort := strings.ToLower(effort)
-		for _, sep := range []string{"-", ":"} {
-			suffix := sep + lowerEffort
-			if len(model) > len(suffix) && strings.HasSuffix(lowerModel, suffix) {
-				model = model[:len(model)-len(suffix)]
-				break
-			}
-		}
-		return model + " (" + effort + ")"
-	}
 	role := func(r RunConfigRole, usage string) string {
 		switch r.State {
 		case roleStateDisabled:
 			return "off"
 		case roleStateEnabled:
-			s := withEffort(r.Model, r.Effort)
+			s := runConfigModelEffort(r.Model, r.Effort)
 			if usage == runRoleUsed {
 				return s + ", used"
 			}
@@ -368,7 +352,7 @@ func (rc RunConfig) Label() string {
 	}
 	parts = append(parts,
 		backend,
-		"executor: "+withEffort(rc.ExecutorModel, rc.ExecutorEffort),
+		"executor: "+runConfigModelEffort(rc.ExecutorModel, rc.ExecutorEffort),
 	)
 	if rc.Prewalk.State == runRoleStateUnreported && rc.Advisor.State == runRoleStateUnreported {
 		parts = append(parts, "roles: not reported")

@@ -47,7 +47,7 @@ function loadEngine(globals) {
   const ctx = vm.createContext(Object.assign(defaults, globals || {}));
   // The engine attaches its API to window (it runs inside the dashboard's
   // shared script scope), so reach it through window, not bare identifiers.
-  vm.runInContext(read('skin-engine.js') + '\nthis.resolve = window.hiveSkinResolve; this.select = window.hiveSkinSelect; this.selected = window.hiveSkinSelected; this.apply = window.hiveSkinApply; this.reset = window.hiveSkinReset; this.current = window.hiveSkinCurrent;', ctx);
+  vm.runInContext(read('skin-engine.js') + '\nthis.resolve = window.hiveSkinResolve; this.select = window.hiveSkinSelect; this.selected = window.hiveSkinSelected; this.apply = window.hiveSkinApply; this.reset = window.hiveSkinReset; this.current = window.hiveSkinCurrent; this.unapply = window.hiveSkinUnapply; this.validRef = window.hiveSkinValidRef;', ctx);
   ctx.elements = elements;
   return ctx;
 }
@@ -128,4 +128,36 @@ test('apply builds the skin link and falls back on error', () => {
 
   // Malformed refs are refused outright.
   assert.equal(ctx.apply('bad ref'), false);
+});
+
+test('unapply drops the skin link but keeps the stored pick (S-10 dismiss)', () => {
+  const ctx = loadEngine();
+  const theme = { attrs: {}, disabled: false, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; } };
+  ctx.elements['hive-theme-css'] = theme;
+  ctx.window._lastStatus = { hiveId: 'hive-abc123' };
+  ctx.select('hive/nord');
+  assert.ok(ctx.elements['hive-skin-css'], 'skin link created');
+
+  // A dismissed try-on (or any runtime hand-back) removes the link and
+  // restores the theme link, but the pick survives for the next boot.
+  ctx.unapply();
+  assert.equal(ctx.elements['hive-skin-css'], undefined, 'skin link removed');
+  assert.equal(theme.disabled, false, 'theme link restored');
+  assert.equal(ctx.selected(), 'hive/nord', 'the stored pick survives unapply');
+
+  // reset still clears the pick, unlike unapply.
+  ctx.apply('hive/nord');
+  ctx.reset();
+  assert.equal(ctx.selected(), '');
+});
+
+test('validRef is shared with the try-on bar and gallery', () => {
+  const ctx = loadEngine();
+  assert.equal(ctx.validRef('hive/nord'), true);
+  assert.equal(ctx.validRef('clubanderson/honey-amp@1.2.0'), true);
+  assert.equal(ctx.validRef('nord'), true);
+  assert.equal(ctx.validRef('off'), true, 'safe mode is a valid param the caller excludes itself');
+  assert.equal(ctx.validRef(''), false);
+  assert.equal(ctx.validRef('../../etc/passwd'), false);
+  assert.equal(ctx.validRef('not a ref'), false);
 });

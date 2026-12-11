@@ -38,6 +38,10 @@ const (
 	// reads and checks for fork origin: the 250 an unpaginated compare
 	// returns. Each checked commit costs one commit-to-PR lookup.
 	maxReleaseCommits = 250
+	// maxCommitPages bounds the commits-source scan of the watched branch.
+	// Commits are listed newest first, so reaching this ceiling before the
+	// end is reported as a *TruncatedError rather than scanning forever.
+	maxCommitPages = 10
 
 	// prStateClosed, prSortUpdated and prDirectionDesc list recently
 	// closed PRs newest first so the allOlder early-exit (which compares
@@ -197,17 +201,189 @@ func (s *GitHubSource) resolveUpstream(ctx context.Context) (repoRef, error) {
 }
 
 // wantsSource reports whether name is enabled. An empty cfg.Sources enables
-// both, matching config.applyUpstreamWatchDefaults.
+// releases and prs, matching config.applyUpstreamWatchDefaults; commits is
+// opt-in.
 func (s *GitHubSource) wantsSource(name string) bool {
-	if len(s.cfg.Sources) == 0 {
-		return true
+	return s.cfg.WantsSource(name)
+}
+
+// ResolveBranch implements CommitListSource. An empty branch means the
+// upstream's default branch, resolved on use.
+func (s *GitHubSource) ResolveBranch(ctx context.Context, branch string) (string, error) {
+	if b := strings.TrimSpace(branch); b != "" {
+		return b, nil
 	}
-	for _, src := range s.cfg.Sources {
-		if src == name {
-			return true
+	up, err := s.resolveUpstream(ctx)
+	if err != nil {
+		return "", err
+	}
+	return s.defaultBranch(ctx, up)
+}
+
+// ListBranchCommits implements CommitListSource. It lists the upstream
+// branch's commits after since, oldest first, and marks the ones the watch
+// must not surface: commits whose merged pull request the prs source handles
+// (when prs is enabled and the PR passes pr_labels), and commits that reached
+// the upstream through a pull request opened from the watching fork.
+func (s *GitHubSource) ListBranchCommits(ctx context.Context, branch string, since time.Time) (BranchListing, error) {
+	up, err := s.resolveUpstream(ctx)
+	if err != nil {
+		return BranchListing{}, err
+	}
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		if branch, err = s.defaultBranch(ctx, up); err != nil {
+			return BranchListing{}, err
 		}
 	}
-	return false
+	opts := &gh.CommitsListOptions{
+		SHA:         branch,
+		Since:       since,
+		ListOptions: gh.ListOptions{PerPage: githubPerPage},
+	}
+	var raw []*gh.RepositoryCommit
+	for page := 0; ; page++ {
+		if err := ctx.Err(); err != nil {
+			return BranchListing{}, err
+		}
+		commits, resp, err := s.client.Repositories.ListCommits(ctx, up.owner, up.repo, opts)
+		if err != nil {
+			return BranchListing{}, fmt.Errorf("list commits on %s/%s@%s: %w", up.owner, up.repo, branch, err)
+		}
+		raw = append(raw, commits...)
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		if page+1 >= maxCommitPages {
+			return BranchListing{}, &TruncatedError{Kind: KindCommit, Limit: maxCommitPages * githubPerPage, Since: since, Branch: branch}
+		}
+		opts.Page = resp.NextPage
+	}
+	sort.SliceStable(raw, func(i, j int) bool {
+		return commitTimestamp(raw[i]).Before(commitTimestamp(raw[j]))
+	})
+	out := BranchListing{Branch: branch, Commits: make([]BranchCommit, 0, len(raw))}
+	for _, rc := range raw {
+		if err := ctx.Err(); err != nil {
+			return BranchListing{}, err
+		}
+		if rc == nil || rc.GetSHA() == "" {
+			continue
+		}
+		commit := BranchCommit{
+			SHA:       rc.GetSHA(),
+			Subject:   commitSubject(rc),
+			Timestamp: commitTimestamp(rc),
+			HTMLURL:   rc.GetHTMLURL(),
+		}
+		if skip, err := s.commitSkip(ctx, up, rc.GetSHA()); err != nil {
+			return BranchListing{}, err
+		} else if skip != "" {
+			commit.Skip = skip
+			out.Commits = append(out.Commits, commit)
+			continue
+		}
+		files, err := s.commitFiles(ctx, up, rc.GetSHA())
+		if err != nil {
+			return BranchListing{}, err
+		}
+		commit.Files = files
+		out.Commits = append(out.Commits, commit)
+	}
+	return out, nil
+}
+
+// commitSkip returns why the watch must not surface sha, or "" when it must.
+// A merged pull request from the watching fork always excludes the commit;
+// a merged pull request the prs source handles excludes it too, provided the
+// PR passes the configured pr_labels filter.
+func (s *GitHubSource) commitSkip(ctx context.Context, up repoRef, sha string) (string, error) {
+	prs, _, err := s.client.PullRequests.ListPullRequestsWithCommit(ctx, up.owner, up.repo, sha, &gh.ListOptions{PerPage: githubPerPage})
+	if err != nil {
+		return "", fmt.Errorf("list pull requests for %s/%s@%s: %w", up.owner, up.repo, sha, err)
+	}
+	prsEnabled := s.wantsSource(config.UpstreamSourcePRs)
+	labelFilter := labelSet(s.cfg.PRLabels)
+	for _, pr := range prs {
+		if pr == nil || pr.MergedAt == nil {
+			continue
+		}
+		if s.fromFork(pr) {
+			return "merged pull request came from the watching fork", nil
+		}
+		if prsEnabled && (labelFilter == nil || anyLabel(labelNames(pr.Labels), labelFilter)) {
+			return "merged pull request handled by the prs source", nil
+		}
+	}
+	return "", nil
+}
+
+// commitFiles returns the files sha touched, bounded by maxFilesPerItem.
+func (s *GitHubSource) commitFiles(ctx context.Context, up repoRef, sha string) ([]string, error) {
+	rc, _, err := s.client.Repositories.GetCommit(ctx, up.owner, up.repo, sha, nil)
+	if err != nil {
+		return nil, fmt.Errorf("get %s/%s commit %s: %w", up.owner, up.repo, sha, err)
+	}
+	var files []string
+	for _, f := range rc.Files {
+		if f == nil {
+			continue
+		}
+		if name := f.GetFilename(); name != "" && len(files) < maxFilesPerItem {
+			files = append(files, name)
+		}
+	}
+	return files, nil
+}
+
+// ForkContains implements CommitListSource: it compares the upstream commit
+// (the base) with the fork's default branch (the head, in a fork of that
+// base) and reports whether the fork branch is ahead of or identical to the
+// commit, which means it carries it.
+func (s *GitHubSource) ForkContains(ctx context.Context, sha string) (bool, error) {
+	sha = strings.TrimSpace(sha)
+	if sha == "" {
+		return false, nil
+	}
+	up, err := s.resolveUpstream(ctx)
+	if err != nil {
+		return false, err
+	}
+	forkBranch, err := s.defaultBranch(ctx, s.fork)
+	if err != nil {
+		return false, err
+	}
+	head := s.fork.owner + ":" + forkBranch
+	cmp, resp, err := s.client.Repositories.CompareCommits(ctx, up.owner, up.repo, sha, head, &gh.ListOptions{PerPage: 1})
+	if err != nil {
+		if resp != nil && (resp.StatusCode == 404 || resp.StatusCode == 422) {
+			return false, nil
+		}
+		return false, fmt.Errorf("compare %s/%s %s...%s: %w", up.owner, up.repo, sha, head, err)
+	}
+	switch cmp.GetStatus() {
+	case "ahead", "identical":
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+// commitTimestamp is the committer date GitHub orders and filters commits by,
+// falling back to the author date.
+func commitTimestamp(rc *gh.RepositoryCommit) time.Time {
+	if rc == nil {
+		return time.Time{}
+	}
+	if at := rc.GetCommit().GetCommitter().GetDate().Time; !at.IsZero() {
+		return at
+	}
+	return rc.GetCommit().GetAuthor().GetDate().Time
+}
+
+func commitSubject(rc *gh.RepositoryCommit) string {
+	subject, _, _ := strings.Cut(rc.GetCommit().GetMessage(), "\n")
+	return strings.TrimSpace(subject)
 }
 
 // mergedPRs lists upstream PRs merged after since, filtered by the configured

@@ -80,6 +80,26 @@ type AllowedInstallationAccount struct {
 	Login string `yaml:"login,omitempty" json:"login,omitempty"`
 }
 
+// GitHubWebhooksConfig holds the owner's explicit webhook stance for this
+// hive (hivecommons/hive#23188).
+type GitHubWebhooksConfig struct {
+	// PollingOnly declares that this hive cannot receive webhooks at all
+	// (behind NAT, on a private tailnet, ...), so polling is the intended
+	// mode rather than a silent fallback. While set, the dashboard raises
+	// neither webhook banner and /api/status reports mode_reason_code
+	// owner_chose_polling instead of no_secret/no_deliveries. The API-budget
+	// cost of polling stays visible in the rate-limit views; this only
+	// silences the "set up a webhook" banners the owner cannot act on.
+	PollingOnly bool `yaml:"polling_only,omitempty" json:"polling_only,omitempty"`
+}
+
+// WebhookPollingOnly reports whether the owner declared this hive
+// polling-only (github.webhooks.polling_only). Default false preserves the
+// #22441 webhook banners.
+func (g GitHubConfig) WebhookPollingOnly() bool {
+	return g.Webhooks.PollingOnly
+}
+
 type GitHubConfig struct {
 	SharedUIDReadToken bool   `yaml:"shared_uid_read_token,omitempty" json:"shared_uid_read_token,omitempty"`
 	AppID              int64  `yaml:"app_id"`
@@ -223,6 +243,9 @@ type GitHubConfig struct {
 	Notifications GitHubNotificationsConfig `yaml:"notifications,omitempty" json:"notifications,omitempty"`
 	// Attention is an opt-in, single-admitter condition episode ledger.
 	Attention attention.Config `yaml:"attention,omitempty" json:"attention,omitempty"`
+	// Webhooks holds the owner's explicit webhook stance; see
+	// GitHubWebhooksConfig (#23188).
+	Webhooks GitHubWebhooksConfig `yaml:"webhooks,omitempty" json:"webhooks,omitempty"`
 	// OAuthBaseURLOverride and OAuthAPIURLOverride redirect the DEVICE-FLOW LOGIN
 	// endpoints away from public github.com. They are a TEST SEAM ONLY — see the
 	// comment on OAuthBaseURL(). They carry the `-` yaml tag so they can never be

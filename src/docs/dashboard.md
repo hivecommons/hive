@@ -140,7 +140,9 @@ does. Two alert families come from the GitHub integration:
   webhook secret/relay key, or has one but has accepted no delivery for 30
   minutes and fallen back to polling. Both messages carry the numbered setup
   steps, the per-hive-secret explanation, and the API-budget cost of polling.
-  See [webhooks.md](webhooks.md#dashboard-banners-for-missing-or-dead-webhooks).
+  A hive that cannot receive webhooks at all sets `github.webhooks.polling_only: true`
+  instead: neither banner is raised and the status reports
+  `mode_reason_code: owner_chose_polling`. See [webhooks.md](webhooks.md#dashboard-banners-for-missing-or-dead-webhooks).
 - `github-app-missing-permission:all` — one banner listing every permission the
   installed App lacks versus the source App's declared set (the hub
   permissions manifest merged over the compiled requirement rules). The link
@@ -1619,7 +1621,13 @@ Skins are the look layer above themes (RFC #22969, `dashboard.skins`). A skin
 document carries a theme (a built-in base plus tokens and fonts), a feel
 (density, corners, shadows, motion, text scale), per-device layouts and
 widget/chart choices. The topbar palette button swaps skins in one click;
-**Settings → Appearance → Skin Studio** creates and edits them.
+**Settings → Skins** is the look layer's tab: a Gallery (every built-in,
+installed and saved skin, with hover preview and one-click apply), and for the
+owner Layouts (per-device picks), Policy (`viewer_choice`, `allowed_sources`,
+`min_tier`, `channel`, `auto_update`), Advanced (library import, export, saved
+document management, the authoring contract) and **Skin Studio**, which creates
+and edits them. A `?skin=<ref>` URL parameter tries a skin on for that tab
+only; a slim bar offers **Copy skin link**, **Apply** and **Dismiss**.
 
 ```yaml
 dashboard:

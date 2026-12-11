@@ -103,7 +103,7 @@ The hub relays byte-for-byte to the managing spoke's `DashboardURL`
 (`src/pkg/hub/webhook_relay_key.go:39-45`) delivered over the heartbeat
 response until the spoke reports holding it (`src/pkg/hub/server.go:3394-3402`).
 Secrets are generated into files and shown once
-(`src/pkg/dashboard/api_github_webhook_setup.go:217`), never kept in config.
+(`src/pkg/dashboard/api_github_webhook_setup.go:224`), never kept in config.
 
 ## 3. Addressing
 

@@ -69,6 +69,12 @@ type webhookSetupResponse struct {
 	AppProbeError   string `json:"app_probe_error,omitempty"`
 	CreateAvailable bool   `json:"create_available"`
 
+	// PollingOnly is the owner's declaration (github.webhooks.polling_only,
+	// #23188) that this hive cannot receive webhooks: the card reads
+	// "polling (owner chose polling)" and offers neither banner nor the
+	// one-click hook creation.
+	PollingOnly bool `json:"polling_only"`
+
 	DocsURL string `json:"docs_url"`
 
 	// InstallationAllowlist is github.allowed_installation_accounts and the
@@ -187,7 +193,8 @@ func (s *Server) handleConfigGitHubWebhooks(w http.ResponseWriter, r *http.Reque
 		SecretConfigured:  secretSource != ghpkg.WebhookSecretSourceNone,
 		SecretSource:      secretSource,
 		CanGenerateSecret: secretSource != ghpkg.WebhookSecretSourceEnv,
-		Health:            ghpkg.WebhookHealthSnapshot(),
+		PollingOnly:       s.webhookPollingOnly(),
+		Health:            s.webhookHealthSnapshot(),
 		Org:               org,
 		Repos:             repos,
 		DocsURL:           webhookDocsURL,
@@ -212,7 +219,7 @@ func (s *Server) handleConfigGitHubWebhooks(w http.ResponseWriter, r *http.Reque
 			resp.AppOrgHooks, resp.AppRepoHooks = ghpkg.WebhookHookPermissions(info)
 		}
 	}
-	resp.CreateAvailable = resp.SecretConfigured && resp.PayloadURL != "" && (resp.AppOrgHooks || (resp.AppRepoHooks && len(repos) > 0))
+	resp.CreateAvailable = resp.SecretConfigured && !resp.PollingOnly && resp.PayloadURL != "" && (resp.AppOrgHooks || (resp.AppRepoHooks && len(repos) > 0))
 	jsonResponse(w, resp)
 }
 

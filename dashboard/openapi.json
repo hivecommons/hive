@@ -42253,7 +42253,13 @@
                             "enum": [
                               "opened_pr",
                               "pushed_commit",
+                              "filed_issue",
+                              "closed",
+                              "claimed",
                               "commented",
+                              "requested_review",
+                              "edited_pr",
+                              "labelled",
                               "recorded_beads",
                               "stood_down",
                               "refused",
@@ -42287,7 +42293,13 @@
                           "enum": [
                             "opened_pr",
                             "pushed_commit",
+                            "filed_issue",
+                            "closed",
+                            "claimed",
                             "commented",
+                            "requested_review",
+                            "edited_pr",
+                            "labelled",
                             "recorded_beads",
                             "stood_down",
                             "refused",
@@ -42322,7 +42334,13 @@
                             "enum": [
                               "opened_pr",
                               "pushed_commit",
+                              "filed_issue",
+                              "closed",
+                              "claimed",
                               "commented",
+                              "requested_review",
+                              "edited_pr",
+                              "labelled",
                               "recorded_beads",
                               "stood_down",
                               "refused",
@@ -42363,6 +42381,14 @@
                           },
                           "sha": {
                             "type": "string"
+                          },
+                          "repo": {
+                            "type": "string",
+                            "description": "The repository of the item a filed_issue, closed, claimed, requested_review, edited_pr or labelled kick wrote to."
+                          },
+                          "number": {
+                            "type": "integer",
+                            "description": "The issue or pull request number of that item."
                           },
                           "beads": {
                             "type": "object",

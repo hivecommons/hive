@@ -11,6 +11,10 @@ import (
 const (
 	UpstreamSourceReleases = "releases"
 	UpstreamSourcePRs      = "prs"
+	// UpstreamSourceCommits watches one upstream branch's direct commits and
+	// files a single rolling sync issue for the ones that did not arrive as
+	// a merged pull request or release.
+	UpstreamSourceCommits = "commits"
 
 	DefaultUpstreamWatchInterval = 6 * time.Hour
 	DefaultUpstreamWatchLabel    = "upstream/port"
@@ -34,8 +38,12 @@ type UpstreamWatchRepo struct {
 	// Upstream is the owner/repo this repo follows. Empty means it is resolved
 	// from the GitHub fork parent at runtime; an explicit value wins.
 	Upstream string `yaml:"upstream,omitempty" json:"upstream,omitempty"`
-	// Sources selects what to watch: "releases", "prs". Empty means both.
+	// Sources selects what to watch: "releases", "prs", "commits". Empty
+	// means releases and prs (the pre-commits default).
 	Sources []string `yaml:"sources,omitempty" json:"sources,omitempty"`
+	// Branch is the upstream branch the "commits" source watches. Empty
+	// means the upstream's default branch.
+	Branch string `yaml:"branch,omitempty" json:"branch,omitempty"`
 	// PRLabels restricts merged PRs to those carrying one of these labels.
 	// Empty means all merged PRs.
 	PRLabels []string `yaml:"pr_labels,omitempty" json:"pr_labels,omitempty"`
@@ -67,6 +75,21 @@ func (r UpstreamWatchRepo) StartFromTime() (time.Time, bool) {
 }
 
 var upstreamSources = []string{UpstreamSourceReleases, UpstreamSourcePRs}
+
+// WantsSource reports whether the config enables name. An empty Sources list
+// enables releases and prs only; commits is opt-in because it can file work
+// for every direct push to the watched branch.
+func (r UpstreamWatchRepo) WantsSource(name string) bool {
+	if len(r.Sources) == 0 {
+		return name == UpstreamSourceReleases || name == UpstreamSourcePRs
+	}
+	for _, s := range r.Sources {
+		if s == name {
+			return true
+		}
+	}
+	return false
+}
 
 func (c *Config) applyUpstreamWatchDefaults() {
 	w := &c.UpstreamWatch
@@ -112,9 +135,12 @@ func (c *Config) validateUpstreamWatch() error {
 			return fmt.Errorf("upstream_watch.repos[%s]: invalid upstream %q (must be owner/repo)", key, r.Upstream)
 		}
 		for _, s := range r.Sources {
-			if s != UpstreamSourceReleases && s != UpstreamSourcePRs {
-				return fmt.Errorf("upstream_watch.repos[%s]: invalid source %q (must be %s or %s)", key, s, UpstreamSourceReleases, UpstreamSourcePRs)
+			if s != UpstreamSourceReleases && s != UpstreamSourcePRs && s != UpstreamSourceCommits {
+				return fmt.Errorf("upstream_watch.repos[%s]: invalid source %q (must be %s, %s or %s)", key, s, UpstreamSourceReleases, UpstreamSourcePRs, UpstreamSourceCommits)
 			}
+		}
+		if branch := strings.TrimSpace(r.Branch); branch != "" && !validUpstreamBranch(branch) {
+			return fmt.Errorf("upstream_watch.repos[%s]: invalid branch %q", key, r.Branch)
 		}
 		if r.MaxIssuesPerRun < 0 {
 			return fmt.Errorf("upstream_watch.repos[%s]: max_issues_per_run must be positive, got %d", key, r.MaxIssuesPerRun)
@@ -131,6 +157,23 @@ func (c *Config) validateUpstreamWatch() error {
 func validOwnerRepo(s string) bool {
 	owner, repo, ok := strings.Cut(s, "/")
 	return ok && owner != "" && repo != "" && !strings.ContainsAny(s, " \t") && strings.Count(s, "/") == 1
+}
+
+// validUpstreamBranch applies git's own ref-name rules to a configured
+// branch: no whitespace, control characters, ~^:?*[\ or "..", and no leading
+// or trailing slash.
+func validUpstreamBranch(b string) bool {
+	if b == "" || strings.HasPrefix(b, "/") || strings.HasSuffix(b, "/") ||
+		strings.Contains(b, "//") || strings.Contains(b, "..") || strings.Contains(b, "@{") ||
+		strings.HasSuffix(b, ".lock") {
+		return false
+	}
+	for _, r := range b {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune(`~^:?*[\`, r) {
+			return false
+		}
+	}
+	return true
 }
 
 // ApplyUpstreamWatchDefaults fills the upstream_watch defaults the loader

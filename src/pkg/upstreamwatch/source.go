@@ -16,6 +16,10 @@ const (
 	// KindRelease is a non-draft release published on the upstream after the
 	// watermark.
 	KindRelease ItemKind = "release"
+	// KindCommit is one commit on the watched upstream branch that did not
+	// arrive as a merged pull request. It is used by the presence check; the
+	// commits source lists them through CommitListSource.
+	KindCommit ItemKind = "commit"
 )
 
 // RefPR is the stable upstream reference for a merged PR candidate; the
@@ -25,6 +29,56 @@ func RefPR(number int) string { return formatPRRef(number) }
 
 // RefRelease is the stable upstream reference for a release candidate.
 func RefRelease(tag string) string { return "release:" + tag }
+
+// RefCommits is the stable upstream reference for one watched branch's
+// rolling sync issue.
+func RefCommits(branch string) string { return "commits:" + branch }
+
+// BranchCommit is one upstream commit the commits source listed on the
+// watched branch. Commits the watch must not surface are returned with Skip
+// set to the reason, so the caller can still advance its watermark over
+// them.
+type BranchCommit struct {
+	// SHA is the full upstream commit SHA.
+	SHA string
+	// Subject is the first line of the commit message.
+	Subject string
+	// Timestamp is the committer date (the author date when GitHub reports
+	// none), the value the commits watermark follows.
+	Timestamp time.Time
+	// HTMLURL points at the commit on GitHub.
+	HTMLURL string
+	// Files are the files the commit touched; empty for a skipped commit.
+	Files []string
+	// Skip is why the commit needs no sync issue entry: it reached the
+	// upstream through a merged pull request the prs source handles, or
+	// through a pull request opened from the watching fork.
+	Skip string
+}
+
+// BranchListing is one commits-source listing together with the resolved
+// branch name (the upstream's default when the configuration named none).
+type BranchListing struct {
+	Branch  string
+	Commits []BranchCommit
+}
+
+// CommitListSource is the commits half of a source: the read-only view of one
+// upstream branch plus the ancestry probe the rolling sync issue uses to close
+// itself once the fork carries the listed range. A GitHub-backed
+// implementation is GitHubSource; tests substitute a fake.
+type CommitListSource interface {
+	// ResolveBranch returns the upstream branch to watch: branch when it is
+	// non-empty, else the upstream's default branch.
+	ResolveBranch(ctx context.Context, branch string) (string, error)
+	// ListBranchCommits returns the commits on branch after since, oldest
+	// first. Commits the watch must not list carry Skip.
+	ListBranchCommits(ctx context.Context, branch string, since time.Time) (BranchListing, error)
+	// ForkContains reports whether the fork's default branch already
+	// contains sha (shared ancestry). A cherry-pick is not detected here;
+	// the presence check covers that.
+	ForkContains(ctx context.Context, sha string) (bool, error)
+}
 
 // Item is one upstream candidate: everything downstream classification and
 // applicability need, with no judgement applied yet.
@@ -54,8 +108,9 @@ type Item struct {
 	Additions int
 	Deletions int
 	// MergeCommitSHA is the upstream PR's merge_commit_sha, the commit the
-	// presence check compares against the fork; always empty for releases,
-	// whose tag (from Ref) names their commit.
+	// presence check compares against the fork; a commits-source presence
+	// probe puts the commit SHA here. Always empty for releases, whose tag
+	// (from Ref) names their commit.
 	MergeCommitSHA string
 	// Commits lists, for a release, the upstream commits between the
 	// previous release and this one that the fork still needs: commits whose
@@ -112,6 +167,8 @@ type TruncatedError struct {
 	Limit int
 	// Since is the watermark the listing was asked to reach.
 	Since time.Time
+	// Branch is the watched branch for a commits listing.
+	Branch string
 }
 
 // Window describes the listing window that was exceeded.
@@ -123,6 +180,12 @@ func (e *TruncatedError) Window() string {
 	switch e.Kind {
 	case KindRelease:
 		return fmt.Sprintf("more than %d releases since %s", e.Limit, since)
+	case KindCommit:
+		branch := "the watched branch"
+		if e.Branch != "" {
+			branch = e.Branch
+		}
+		return fmt.Sprintf("more than %d commits on %s since %s", e.Limit, branch, since)
 	default:
 		return fmt.Sprintf("more than %d pull requests updated since %s", e.Limit, since)
 	}

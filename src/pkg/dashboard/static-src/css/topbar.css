@@ -116,6 +116,11 @@
     .subscription-gauge-chip__dial { display: inline-flex; align-items: center; }
     .subscription-gauge-chip__dial:empty { display: none; }
     .subscription-gauge-chip[data-out-of-date="true"] { border-style: dashed; }
+    /* GitHub API budget chip (#23151): calls left, burn and the threshold the
+       burn reaches before the reset. A long label ellipsizes; the title holds
+       the whole projection. */
+    .gh-budget-chip { min-width: 0; max-width: min(440px, 34vw); }
+    .gh-budget-chip .nav-chip__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .oc-version-navbar-upgrade { --oc-version-bee-lane: 56px; position: relative; display: flex; align-items: center; min-width: 0; max-width: 100%; flex: 1 1 auto; overflow: visible; }
     .oc-version-navbar-upgrade .oc-version-hive { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
     .oc-version-navbar-upgrade .oc-version-honey-dot { width: 4px; height: 4px; }
@@ -268,6 +273,14 @@
     }
     @container oc-topbar (max-width: 760px) {
       #acmm-badge { display: none; }
+    }
+    /* The budget chip goes icon-only where the chips above do; its colour and
+       title still carry the projection. */
+    @media (min-width: 769px) and (max-width: 900px) {
+      #oc-gh-budget .nav-chip__label { display: none; }
+    }
+    @container oc-topbar (max-width: 1000px) {
+      #oc-gh-budget .nav-chip__label { display: none; }
     }
 
     /* Light main content area */
