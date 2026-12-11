@@ -146,7 +146,9 @@
     if (!ref) { window.hiveSkinReset(); return true; }
     if (!validRef(ref)) return false;
     writeStoredRef(ref);
-    return window.hiveSkinApply(ref);
+    var ok = window.hiveSkinApply(ref);
+    window.hiveSkinApplyLayout(ref);
+    return ok;
   };
 
   // hiveSkinReset returns to the hive default: the pick is cleared and the
@@ -182,22 +184,93 @@
     } catch (e) { return ''; }
   };
 
+  // ── Skin layout sync (RFC #22969 S-17) ──
+  // hiveSkinApplyLayout fetches the compiled layout snapshot
+  // (/api/skin/layout) for a skin and hands it to the dashboard's snapshot
+  // apply, the same path a saved layout preset uses: the skin's arrangement
+  // becomes the working layout, the viewer's own tweaks keep working on top
+  // and the layout menu tracks the "(modified)" state with a Reset to skin.
+  //
+  // The snapshot only re-applies when the skin or its compiled digest
+  // changes (the marker below), so a reload never wipes the viewer's
+  // tweaks. An identity snapshot (a look-only skin: template order, nothing
+  // hidden, collapsed, spanned or regioned) is never applied — applying it
+  // would reset the viewer's arrangement while changing nothing visible.
+  // Widget chart preferences and the lock_layout policy apply on every
+  // sync, whatever the skin.
+  var LAYOUT_APPLIED_KEY_PREFIX = 'hive.skin.layoutApplied.';
+
+  function skinLayoutHref(ref){
+    return '/api/skin/layout?skin=' + encodeURIComponent(ref) + '&surface=' + SURFACE;
+  }
+  function layoutMarker(j, ref){
+    var skin = (j && j.skin) || {};
+    return (skin.id || ref) + '@' + (skin.digest || '');
+  }
+  function identitySnapshot(snap){
+    if (!snap) return true;
+    var layout = snap.layout || {};
+    var main = Array.isArray(layout.main) ? layout.main : [];
+    var template = (window.DASHBOARD_LAYOUT_TEMPLATE && window.DASHBOARD_LAYOUT_TEMPLATE.main) || null;
+    var orderIsTemplate = !template || (main.length === template.length && main.every(function(id, i){ return id === template[i]; }));
+    return orderIsTemplate &&
+      !snap.only && !Object.keys(snap.hidden || {}).length && !Object.keys(snap.collapsed || {}).length &&
+      !Object.keys(snap.spans || {}).length && !Object.keys(snap.regions || {}).length &&
+      !Object.keys(snap.widgets || {}).length;
+  }
+  window.hiveSkinApplyLayout = function(ref){
+    ref = String(ref || '').trim();
+    if (ref && !validRef(ref)) return Promise.resolve(false);
+    return fetch(skinLayoutHref(ref))
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){
+        if (!j || !j.snapshot) return false;
+        if (typeof window.hiveSkinWidgetPrefs === 'function') window.hiveSkinWidgetPrefs(j.snapshot.widgets || {});
+        if (typeof dashboardSetLayoutLocked === 'function') dashboardSetLayoutLocked(!!j.lock_layout);
+        var snap = j.snapshot;
+        if (identitySnapshot(snap)) return false;
+        if (typeof dashboardApplySnapshotState !== 'function') return false;
+        var marker = layoutMarker(j, ref);
+        var key = LAYOUT_APPLIED_KEY_PREFIX + (hiveId() || 'local');
+        var prev = null;
+        try { prev = localStorage.getItem(key); } catch (e) {}
+        if (prev === marker) return false;
+        try { localStorage.setItem(key, marker); } catch (e) {}
+        dashboardApplySnapshotState(snap);
+        if (typeof dashboardMarkAppliedLayout === 'function') {
+          dashboardMarkAppliedLayout('skin', (j.skin && j.skin.name) || 'skin', (j.skin && j.skin.id) || ref, snap);
+        }
+        return true;
+      })
+      .catch(function(){ return false; });
+  };
+
   // Boot: apply the resolved pick before first paint. The default look
   // (case 4) is already the server-rendered stylesheet, so nothing happens
   // and the rendered bytes are unchanged (gate G1).
   var resolved = window.hiveSkinResolve();
   if (resolved.ref) window.hiveSkinApply(resolved.ref);
 
-  // Policy re-check: the pick was applied from the cache before the policy
-  // was known; once /api/skins answers, a hive with viewer_choice off reverts
-  // to the default look.
+  // Policy re-check and layout sync: the pick was applied from the cache
+  // before the policy was known; once /api/skins answers, a hive with
+  // viewer_choice off reverts to the default look. The layout sync runs for
+  // every viewer (picked or default): it carries the lock_layout policy and
+  // the default skin's widget preferences, and applies the arrangement only
+  // for a skin whose compiled layout actually arranges something.
   document.addEventListener('DOMContentLoaded', function(){
-    if (!readStoredRef()) return;
-    fetch('/api/skins?surface=' + SURFACE)
-      .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(j){
-        if (j && j.viewer_choice === false) window.hiveSkinReset();
-      })
-      .catch(function(){});
+    var picked = readStoredRef();
+    if (picked) {
+      fetch('/api/skins?surface=' + SURFACE)
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(j){
+          if (j && j.viewer_choice === false) window.hiveSkinReset();
+          else window.hiveSkinApplyLayout(window.hiveSkinCurrent() || picked);
+        })
+        .catch(function(){});
+      return;
+    }
+    // No pick: the hive default look is already rendered; sync its layout
+    // policy and widget preferences without touching the arrangement.
+    window.hiveSkinApplyLayout(window.hiveSkinCurrent() || '');
   });
 })();
