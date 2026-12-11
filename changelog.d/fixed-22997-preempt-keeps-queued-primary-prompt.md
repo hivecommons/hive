@@ -1,0 +1,1 @@
+- fix: contributor relay delivers a primary task prompt that was still waiting for the CLI when a preempting fix-pr interrupt arrived, instead of telling the agent to resume work it never received (#22997)

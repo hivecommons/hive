@@ -674,11 +674,11 @@ always resolved server-side from the validated token.
 | `GET` | `/openrouter/callback` | Hub handler-specific | Hub Open Router Callback | `pkg/hub/openrouter.go:30` |
 | `GET` | `/dashboard` | Hub handler-specific | Dashboard | `pkg/hub/saas.go:405` |
 | `GET` | `/access-denied` | Hub handler-specific | Access Denied | `pkg/hub/saas.go:406` |
-| `GET` | `/api/hub/clusters` | Hub auth | List Clusters | `pkg/hub/saas.go:571` |
+| `GET` | `/api/hub/clusters` | Hub auth | List Clusters | `pkg/hub/saas.go:576` |
 | `GET` | `/api/hub/image-pulls` | Hub auth | Per-Release Image Pull Series | `pkg/hub/saas.go:413` |
-| `GET` | `/api/reach` | Hub admin | PR Reach Report (?pr=NNN or ?recent=K) | `pkg/hub/saas.go:558` |
-| `GET` | `/fleet` | Hub handler-specific | My-Hives Fleet Page (static; data via `/api/saas/my-hives`) | `pkg/hub/server.go:1921` |
-| `GET` | `/my-hives` | Hub handler-specific | 301 redirect to `/fleet` (query preserved) | `pkg/hub/server.go:1922` |
+| `GET` | `/api/reach` | Hub admin | PR Reach Report (?pr=NNN or ?recent=K) | `pkg/hub/saas.go:563` |
+| `GET` | `/fleet` | Hub handler-specific | My-Hives Fleet Page (static; data via `/api/saas/my-hives`) | `pkg/hub/server.go:1925` |
+| `GET` | `/my-hives` | Hub handler-specific | 301 redirect to `/fleet` (query preserved) | `pkg/hub/server.go:1926` |
 | `POST` | `/api/shared-agent-pool/leases` | Hub handler-specific | Acquire or renew a shared CLI session lease | `pkg/hub/server.go:1837` |
 | `PUT` | `/api/shared-agent-pool/leases` | Hub handler-specific | Renew an active shared CLI session lease | `pkg/hub/server.go:1838` |
 | `DELETE` | `/api/shared-agent-pool/leases` | Hub handler-specific | Release a shared CLI session lease | `pkg/hub/server.go:1839` |
@@ -699,12 +699,16 @@ always resolved server-side from the validated token.
 | `GET` | `/gh-setup` | Hub handler-specific | GitHub App Setup Router | `pkg/hub/server.go:1894` |
 | `GET` | `/learn` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1895` |
 | `GET` | `/get-started` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1896` |
+| `GET` | `/api/skins` | Public | Built-in skin catalogue for the hub surface ([#23041](https://github.com/hivecommons/hive/issues/23041), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): every dashboard-scope theme preset wrapped as `hive/<id>@1.0.0` with swatches and the S-02 canonical-JSON digest, plus the hub's `default`/`safe` look (both the safe default); `?surface=hub` filters, any other surface yields an empty list | `pkg/hub/skin.go:61` |
+| `GET` | `/api/skin.css` | Public | Compiled skin CSS for the hub surface ([#23041](https://github.com/hivecommons/hive/issues/23041)): no `?skin=` (or `?skin=off`) serves the safe default look; `?skin=hive/<id>[@1.0.0]` (bare theme ids and legacy aliases accepted) serves that preset's CSS, byte-identical to the spoke's `/api/theme.css`. `ETag` + `If-None-Match` → `304`, `Cache-Control: private, max-age=60, must-revalidate`; unknown skins and non-hub surfaces are `404` | `pkg/hub/skin.go:62` |
+| `GET` | `/skins` | Public | 302 redirect to the skin marketplace storefront at docs.hivecommons.dev/skins ([#23048](https://github.com/hivecommons/hive/issues/23048)); `HIVE_HUB_SKINS_URL` overrides the target | `pkg/hub/skin.go:66` |
+| `GET` | `/skins/{path...}` | Public | 302 redirect to the storefront with the subpath and query preserved, so shared `/skins/<owner>/<slug>` links land on that skin's page | `pkg/hub/skin.go:67` |
 | `GET` | `/api/docs` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1899` |
-| `GET` | `/api/reading-list` | Hub handler-specific | Reading List | `pkg/hub/server.go:1902` |
-| `GET` | `/reading` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1903` |
-| `GET` | `/cncf-reference-architecture` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1910` |
-| `GET` | `/cncf-reference-architecture/console` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1911` |
-| `GET` | `/cncf-reference-architecture/bluefin` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1912` |
-| `GET` | `/{$}` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1929` |
-| `GET` | `/og-card.png` | Hub handler-specific | OGCard | `pkg/hub/server.go:1934` |
-| `GET` | `/` | Public | Static asset fallback (`http.FileServerFS` over the embedded `static/` tree) for any path no other route claims | `pkg/hub/server.go:1936` |
+| `GET` | `/api/reading-list` | Hub handler-specific | Reading List | `pkg/hub/server.go:1906` |
+| `GET` | `/reading` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1907` |
+| `GET` | `/cncf-reference-architecture` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1914` |
+| `GET` | `/cncf-reference-architecture/console` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1915` |
+| `GET` | `/cncf-reference-architecture/bluefin` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1916` |
+| `GET` | `/{$}` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:1933` |
+| `GET` | `/og-card.png` | Hub handler-specific | OGCard | `pkg/hub/server.go:1938` |
+| `GET` | `/` | Public | Static asset fallback (`http.FileServerFS` over the embedded `static/` tree) for any path no other route claims | `pkg/hub/server.go:1940` |

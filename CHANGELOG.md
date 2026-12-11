@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.145.0)
+
+### Added
+
+- Upstream watch: an open fork issue whose `upstream-ref` marker names an upstream PR is now treated as covered by any open PR in the fork that names that upstream PR, so a port PR that carries two upstream changes but closes only one issue no longer leaves the other to be ported again ([#23070](https://github.com/hivecommons/hive/issues/23070)).
+
+### Changed
+
+- An issue that is `blocked` only because it waits on an open PR (a `hive:blocked-on pr=` marker) no longer looks like it needs a person. The un-park sweep posts no "What to reply" maintainer menu on it, and a menu already posted is edited to "**No action needed.** This waits on #N. The hive clears the block when #N merges or closes." Review-backlog block notes now start with "**No action needed: waiting on PR #N.**", and the dashboard signal reads `waiting on #N (clears itself)`. A `blocked` issue with no marker, a settled PR, or a needs-decision or needs-human label beside it keeps the menu ([#23073](https://github.com/hivecommons/hive/issues/23073)).
+
+### Fixed
+
+- fix: contributor nudge tells the author to push the fix for a maintainer changes request or decision answer, instead of claiming the hive is pushing it (#23069)
+- A fork contributor PR the hive cannot adopt now moves to `stage/085-needs-decision` (`adoption-stalled:fork-rehome-refused`) as soon as its author's relay is away past the adoption clock, instead of reading as the author's turn at 072 until the dwell ends, and its one note asks the maintainer to reroute it or leave it with its author; the new `/hive decision reroute [@login]` reroutes it from GitHub (#23077).
+
 ## 2026-12-11 (v6.144.0)
 
 ### Added
