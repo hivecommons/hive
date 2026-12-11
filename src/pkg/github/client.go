@@ -501,6 +501,9 @@ type Client struct {
 	// repo#number for a lane (audit trail, reused PRs excluded). The
 	// person's-PR base gate counts such a PR as the hive's (#20634).
 	relayOpenedPR atomic.Pointer[RelayOpenedPRLookup]
+	// relayStack is the record of verified contributor-relay PRs that may be
+	// stack prerequisites (relay_stack_record.go, #22903).
+	relayStack atomic.Pointer[RelayStackRecord]
 	// agentActionHook is told of each push and comment the relay made for an
 	// agent (agent_action_hook.go).
 	agentActionHook        atomic.Pointer[AgentActionHook]

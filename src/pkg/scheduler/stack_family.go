@@ -40,8 +40,9 @@ import (
 // offered and to whom, until its PR is open (familyLayerPendingTTL at most),
 // so a kick to another lane does not offer a second sibling on the same top.
 //
-// A family PR (a "layer") is an open, same-repo, never-fork, App-authored
-// PR that closes a sibling and names the root (`Part of #root`, the line
+// A family PR (a "layer") is an open, same-repo, never-fork PR that is the
+// hive's own (App-authored, or a contributor-relay PR the relay stack record
+// names, #22903) and that closes a sibling and names the root (`Part of #root`, the line
 // the kick asks for) or closes the sibling the ledger is waiting on. The
 // guards are planDependentLayer's: the native-stack probe, same repository,
 // the hive's own PR only, top layer only, max_layers. Without stackEntry, or
@@ -197,6 +198,7 @@ func (s *Scheduler) planFamilyStacks(ready, blocked []github.Issue, prs []github
 	if len(order) == 0 || !s.nativeStacksAvailable() {
 		return ready, blocked, nil, nil
 	}
+	owned := s.stackPrereqOwned()
 	plans := map[string]stackLayerPlan{}
 	promote := map[string]bool{}
 	waitKeys := map[string]bool{}
@@ -208,7 +210,7 @@ func (s *Scheduler) planFamilyStacks(ready, blocked []github.Issue, prs []github
 		if hasPending {
 			extra[pending.number] = true
 		}
-		layers := familyLayerPRs(prs, f.repo, f.root, extra)
+		layers := familyLayerPRsOwned(prs, f.repo, f.root, extra, owned)
 		closed := map[string]bool{}
 		for _, pr := range layers {
 			for _, li := range closingIssueLinks(pr) {
@@ -226,30 +228,7 @@ func (s *Scheduler) planFamilyStacks(ready, blocked []github.Issue, prs []github
 		// Only a sibling whose open blockers are all family work (an offered
 		// sibling that can itself join, or one an open layer closes) can
 		// join the stack; narrowed until no sibling depends on one that left.
-		eligible := f.members
-		for {
-			keys := make(map[string]bool, len(eligible))
-			for _, m := range eligible {
-				keys[issueKey(m)] = true
-			}
-			var kept []github.Issue
-			for _, m := range eligible {
-				inside := true
-				for _, blocker := range m.OpenBlockers() {
-					if !keys[blocker] && !closed[blocker] {
-						inside = false
-						break
-					}
-				}
-				if inside {
-					kept = append(kept, m)
-				}
-			}
-			if len(kept) == len(eligible) {
-				break
-			}
-			eligible = kept
-		}
+		eligible := familyEligible(f.members, closed)
 		if len(eligible) == 0 {
 			continue
 		}
@@ -323,6 +302,36 @@ func (s *Scheduler) planFamilyStacks(ready, blocked []github.Issue, prs []github
 	return outReady, outBlocked, plans, waiting
 }
 
+// familyEligible narrows a family's members to those that can join its
+// stack: every open blocker is another eligible member or an issue an open
+// layer closes (closed), repeated until no member depends on one that left.
+func familyEligible(members []github.Issue, closed map[string]bool) []github.Issue {
+	eligible := members
+	for {
+		keys := make(map[string]bool, len(eligible))
+		for _, m := range eligible {
+			keys[issueKey(m)] = true
+		}
+		var kept []github.Issue
+		for _, m := range eligible {
+			inside := true
+			for _, blocker := range m.OpenBlockers() {
+				if !keys[blocker] && !closed[blocker] {
+					inside = false
+					break
+				}
+			}
+			if inside {
+				kept = append(kept, m)
+			}
+		}
+		if len(kept) == len(eligible) {
+			return eligible
+		}
+		eligible = kept
+	}
+}
+
 // recordFamilyLayers notes, for each family sibling a kick actually shows,
 // that the family now waits on that sibling's PR.
 func (s *Scheduler) recordFamilyLayers(shown []workEntry, plans map[string]stackLayerPlan, lease *bundleLease) {
@@ -372,7 +381,7 @@ func (s *Scheduler) baseFamilyBottomsOnFixMain(ready []github.Issue, plans map[s
 		if !probed {
 			native, probed = s.nativeStacksAvailable(), true
 		}
-		red, reason := planRedMainLayer(issue, fact, s.cfg.Governor.StackedPRsPolicyFor(issue.Repo), lease.prs, native)
+		red, reason := planRedMainLayerOwned(issue, fact, s.cfg.Governor.StackedPRsPolicyFor(issue.Repo), lease.prs, native, s.stackPrereqOwned())
 		if reason != "" {
 			if s.logger != nil {
 				s.logger.Debug("active stacking: family bottom not stacked on the fix-main PR", "issue", issueDisplayRef(issue), "reason", reason)
@@ -417,6 +426,13 @@ func familyLayerPlan(root int, layers, open []github.PullRequest, pol config.Sta
 // than the root and either name the root (a closing link or a `Part of` /
 // `Refs` / title reference) or close a sibling in extra.
 func familyLayerPRs(prs []github.PullRequest, repo string, root int, extra map[int]bool) []github.PullRequest {
+	return familyLayerPRsOwned(prs, repo, root, extra, nil)
+}
+
+// familyLayerPRsOwned is familyLayerPRs with the second ownership test for a
+// layer (prereqOwned): a contributor-relay layer the relay stack record
+// names counts too (#22903).
+func familyLayerPRsOwned(prs []github.PullRequest, repo string, root int, extra map[int]bool, owned func(github.PullRequest) bool) []github.PullRequest {
 	var out []github.PullRequest
 	seen := map[int]bool{}
 	for _, pr := range prs {
@@ -424,7 +440,7 @@ func familyLayerPRs(prs []github.PullRequest, repo string, root int, extra map[i
 			(pr.State != "" && !strings.EqualFold(pr.State, github.PRStateOpen)) {
 			continue
 		}
-		if pr.FromFork || strings.TrimSpace(pr.HeadRef) == "" || !pr.AppAuthored {
+		if pr.FromFork || strings.TrimSpace(pr.HeadRef) == "" || !prereqOwned(pr, owned) {
 			continue
 		}
 		closesSibling, inFamily := false, false

@@ -51,7 +51,7 @@ func (s *Scheduler) redMainStackException(fact *github.RedMainFact, actionable *
 	prs := make([]github.PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Attributed))
 	prs = append(prs, actionable.PRs.Items...)
 	prs = append(prs, actionable.PRs.Attributed...)
-	plan, reason := planRedMainLayer(github.Issue{Repo: fact.Repo}, fact, pol, prs, s.nativeStacksAvailable())
+	plan, reason := planRedMainLayerOwned(github.Issue{Repo: fact.Repo}, fact, pol, prs, s.nativeStacksAvailable(), s.stackPrereqOwned())
 	if reason != "" {
 		return ""
 	}

@@ -1882,7 +1882,10 @@ type ContributeWSHub struct {
 	// mutation seam for the invalid/unverifiable fallback (repo, number, the
 	// note's marker, the note).
 	wrongBaseBranchChecker func(context.Context, string, string) (bool, error)
-	wrongBaseParker        func(context.Context, string, int, string, string) error
+	// relayNativeStacks overrides the native-stack probe relay stacking asks
+	// (contribute_stacking.go, #22903); nil asks the GitHub client.
+	relayNativeStacks func() bool
+	wrongBaseParker   func(context.Context, string, int, string, string) error
 
 	// recentlyFinished records, by task id, when a completed/failed run row was
 	// written (#7838). Consulted by the deferred disconnect booking so a task
@@ -5651,6 +5654,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					if completedTask != nil {
 						taskCopy := *completedTask
 						go h.linkReportedPRToIssue(&taskCopy, msg.PRURL, s.contributor.profile.GitHubUsername)
+						// #22903: under active stacking a verified, open,
+						// same-repo PR may be a stack prerequisite.
+						h.recordRelayBuiltPR(completedTask, msg.PRURL, s.contributor.profile.GitHubUsername, prDetail)
 					}
 					// A MERGED fix retires the finding it addresses, so the
 					// digest stops carrying work that is already done. Gated

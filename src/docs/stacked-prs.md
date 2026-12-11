@@ -228,6 +228,58 @@ after `mode` is turned off is released the same way. The writes go through the
 write-back gate as `stack_retarget` (hive PRs only, L≥4). A read or write that
 fails leaves the PR as it is and is retried on the next pass.
 
+### Contributor-relay work and relay-built prerequisites
+
+Active stacking also reaches work offered to contributor sessions through the
+contributor relay, and a PR a contributor session built can be a stack's
+prerequisite ([#22903](https://github.com/hivecommons/hive/issues/22903)).
+
+**Relay-built prerequisites.** A relay task's PR is opened on the
+contributor's own credentials, so it is not App-authored. When the hub
+verifies a task's reported PR at `task_complete` (the PR exists, targets the
+task's repository and was opened by the contributor the task was assigned to),
+the PR is still open, its head branch is in the repository itself (never a
+fork) and the repository's `mode` is `dependent` or `family`, the hub writes
+the PR's repository, number, head branch and author to its relay stack record
+(`/data/contributors/relay-built-prs.json`, override with
+`HIVE_RELAY_STACK_RECORD_PATH`). Only the hub process writes the record, mode
+`0600`; a record that is not a regular file owned by the hub's user, that
+others can write, or that does not parse is not trusted at all. A PR counts as
+the hive's own for stacking when it is App-authored or when the record names it
+with the same repository, number, head branch and author. That one rule is
+used by the dependent, family and fix-main planners for the hive's own agents,
+by the relay planners below, by hive-open-pr's person's-PR base gate (a base on
+a recorded PR's head is accepted), and by re-targeting after a closed bottom
+layer ([#22847](https://github.com/hivecommons/hive/issues/22847)). A person's
+PR without a record, including one that carries the hive attribution trailer,
+never qualifies ([#20634](https://github.com/hivecommons/hive/issues/20634),
+[#20635](https://github.com/hivecommons/hive/issues/20635)).
+
+**Relay selection.** For a repository with `mode: dependent` or `family`, a
+relay selection pass runs the same planners
+(`scheduler.PlanRelayStacks`):
+
+- an issue withheld only by open GitHub "blocked by" edges (no bead-ledger
+  edge, no unknown dependency) is offered when the dependent or family planner
+  gives it a layer, and stays withheld otherwise;
+- family siblings are offered one at a time; a sibling another session or
+  agent is working (a relay lease or an issue claim) without an open layer PR
+  yet holds the family's other siblings, since the relay has no family ledger;
+- while main is red, a family's bottom layer opens as the layer above the
+  fix-main PR, as in a kick, and other new work is offered as a layer on that
+  PR.
+
+A planned task's prompt bases the work on the prerequisite's head branch
+(`gh pr create --base <head>`) and adds the kick's instruction: `Stacked on
+#N` in the body, and never push to #N's branch. Only GitHub issues take part;
+work bundles and external-execution items are offered as before. A
+contributor without push access opens the layer from a fork; it is offered,
+but a fork layer is never recorded, so it cannot itself become a prerequisite.
+
+With `mode: off` for every repository the relay offer is byte-identical, the
+native-stack probe is not asked, and nothing is recorded. A hive whose record
+is empty keeps today's behaviour.
+
 ## Trust
 
 A `Carries:` / `Stack:` line sidelines another PR, so it is believed only from a non-draft stack PR whose head branch is in the repository itself and whose author the hive trusts (the `reporter_trust` rule that decides whether an issue author is trusted). From anyone else it carries only PRs opened by the same login. Head-SHA containment needs no declaration and is not affected.

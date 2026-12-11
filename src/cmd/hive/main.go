@@ -1583,6 +1583,9 @@ func (b *boot) bootGovernor() {
 	b.sched.SetNativeStacksAvailable(func() bool {
 		return b.ghClient != nil && b.ghClient.NativeStacksSupported(b.ctx)
 	})
+	// A contributor-relay PR the hub verified and recorded counts as the
+	// hive's own stack prerequisite, like an App-authored one (#22903).
+	b.sched.SetStackPrereqOwned(sharedRelayStackRecord().OwnsPR)
 	// A kick_template that resolves nowhere used to fail silently: the kick
 	// fell through to the pack/convention template with no log line, and the
 	// dashboard prompt editor showed an empty box (hivecommons/hive#7390).

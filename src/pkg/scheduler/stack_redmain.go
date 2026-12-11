@@ -43,6 +43,12 @@ const (
 // fix-main PR. It returns the plan, or the reason the issue is offered as
 // before.
 func planRedMainLayer(issue github.Issue, fact *github.RedMainFact, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool) (stackLayerPlan, string) {
+	return planRedMainLayerOwned(issue, fact, pol, prs, native, nil)
+}
+
+// planRedMainLayerOwned is planRedMainLayer with the second ownership test
+// for the fix-main PR (prereqOwned, #22903).
+func planRedMainLayerOwned(issue github.Issue, fact *github.RedMainFact, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool, owned func(github.PullRequest) bool) (stackLayerPlan, string) {
 	if !stackActive(pol.Mode) {
 		return stackHoldPlan(stackHoldModeOff)
 	}
@@ -75,7 +81,7 @@ func planRedMainLayer(issue github.Issue, fact *github.RedMainFact, pol config.S
 	if fixPR == nil {
 		return stackHoldPlan(stackHoldNoFixMainPR)
 	}
-	plan, reason := planLayerOn(*fixPR, pol)
+	plan, reason := planLayerOn(*fixPR, pol, owned)
 	if reason != "" {
 		return plan, reason
 	}
@@ -108,7 +114,7 @@ func (s *Scheduler) planRedMainStacks(ready []github.Issue, plans map[string]sta
 		if !probed {
 			native, probed = s.nativeStacksAvailable(), true
 		}
-		plan, reason := planRedMainLayer(issue, fact, pol, lease.prs, native)
+		plan, reason := planRedMainLayerOwned(issue, fact, pol, lease.prs, native, s.stackPrereqOwned())
 		if reason != "" {
 			if s.logger != nil {
 				s.logger.Debug("active stacking: red-main issue not stacked on the fix", "issue", issueDisplayRef(issue), "reason", reason)

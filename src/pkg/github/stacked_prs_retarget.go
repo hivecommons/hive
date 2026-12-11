@@ -35,8 +35,9 @@ import (
 // only when every latest check run on the head started after the re-target
 // and passed: a green from the old base never counts.
 //
-// It acts only when the layer AND #N are the App's own PRs from branches in
-// the repository, and #N's head branch is the layer's base: a stack a person
+// It acts only when the layer AND #N are the hive's own PRs from branches in
+// the repository (the App's, or contributor-relay PRs the relay stack record
+// names, #22903), and #N's head branch is the layer's base: a stack a person
 // built is left to its author. Every write goes through the write-back gate
 // (stack_retarget). An error leaves the PR as it is and is retried next pass.
 
@@ -71,10 +72,10 @@ func (c *Client) sweepStackRetargets(ctx context.Context, owner, name string, pr
 		}
 	}
 	for _, pr := range prs {
-		if pr == nil || !c.isAppLogin(safeGetLogin(pr.GetUser())) {
+		if pr == nil {
 			continue
 		}
-		if _, _, fork := prHeadOrigin(pr); fork {
+		if _, _, fork := prHeadOrigin(pr); fork || !c.stackLayerOwned(owner+"/"+name, pr) {
 			continue
 		}
 		retargeted := false
@@ -85,6 +86,22 @@ func (c *Client) sweepStackRetargets(ctx context.Context, owner, name string, pr
 			c.releaseRetargetedLayer(ctx, owner, name, pr)
 		}
 	}
+}
+
+// stackLayerOwned reports whether pr is a hive stack layer the re-target
+// may act on: the App's own PR, or a contributor-relay PR the relay stack
+// record names with this head branch and author (relay_stack_record.go,
+// #22903). The callers have already refused a fork head.
+func (c *Client) stackLayerOwned(repo string, pr *gh.PullRequest) bool {
+	if pr == nil {
+		return false
+	}
+	login := safeGetLogin(pr.GetUser())
+	if c.isAppLogin(login) {
+		return true
+	}
+	head, _, fork := prHeadOrigin(pr)
+	return !fork && c.RelayStackRecord().Owns(repo, pr.GetNumber(), head, login)
 }
 
 func (c *Client) isAppLogin(login string) bool {
@@ -132,7 +149,7 @@ func (c *Client) retargetOrphanLayer(ctx context.Context, owner, name string, pr
 		// GitHub re-stacks after a merge; the bottom-up flow is untouched.
 	case prereqFork || prereqHead != base:
 		// #N is not the layer this PR is built on.
-	case !c.isAppLogin(safeGetLogin(prereq.GetUser())):
+	case !c.stackLayerOwned(repo, prereq):
 		// A stack a person built: left to its author.
 	case newBase == "" || newBase == base:
 	default:

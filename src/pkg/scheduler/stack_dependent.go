@@ -27,9 +27,11 @@ import (
 //   - exactly one open blocker, in the issue's own repository (a layer has
 //     one parent, and native stacks cannot cross repositories);
 //   - exactly one open, same-repo (never a fork) PR closes that blocker;
-//   - that PR is the hive's own: authored by the App (never a person's PR
-//     head, the #20634 / #20635 rules; a hive-attributed PR opened on a
-//     person's credentials does not count);
+//   - that PR is the hive's own: authored by the App, or a contributor-relay
+//     PR the hub verified and recorded with this head branch and author
+//     (github.RelayStackRecord, #22903). Never a plain person's PR head (the
+//     #20634 / #20635 rules): a hive-attributed PR opened on a person's
+//     credentials without a record does not count;
 //   - if it is already a native-stack layer it must be the top one, and the
 //     stack with the new layer must stay within max_layers.
 
@@ -99,6 +101,39 @@ func (s *Scheduler) SetNativeStacksAvailable(fn func() bool) {
 	s.nativeStacks = fn
 }
 
+// SetStackPrereqOwned installs the second ownership test for stack
+// prerequisites (#22903): a PR that is not App-authored counts as the
+// hive's own when fn says so (github.RelayStackRecord.OwnsPR, the hub's
+// record of verified contributor-relay PRs). nil, the default, keeps
+// App-authored PRs only.
+func (s *Scheduler) SetStackPrereqOwned(fn func(github.PullRequest) bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stackOwned = fn
+}
+
+func (s *Scheduler) stackPrereqOwned() func(github.PullRequest) bool {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.stackOwned
+}
+
+// prereqOwned is the ownership guard every stack prerequisite and family
+// layer passes: App-authored, or owned says so. Callers have already
+// refused a fork or empty head.
+func prereqOwned(pr github.PullRequest, owned func(github.PullRequest) bool) bool {
+	if pr.AppAuthored {
+		return true
+	}
+	return owned != nil && owned(pr)
+}
+
 func (s *Scheduler) nativeStacksAvailable() bool {
 	s.mu.RLock()
 	fn := s.nativeStacks
@@ -115,6 +150,12 @@ func stackActive(mode string) bool {
 // the next layer of a native stack, from the kick's PR view. It returns the
 // plan, or the reason the issue stays held.
 func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool) (stackLayerPlan, string) {
+	return planDependentLayerOwned(issue, pol, prs, native, nil)
+}
+
+// planDependentLayerOwned is planDependentLayer with the second ownership
+// test for the prerequisite (prereqOwned).
+func planDependentLayerOwned(issue github.Issue, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool, owned func(github.PullRequest) bool) (stackLayerPlan, string) {
 	if !stackActive(pol.Mode) {
 		return stackLayerPlan{}, stackHoldModeOff
 	}
@@ -162,7 +203,7 @@ func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []g
 	if prereq == nil {
 		return stackHoldPlan(stackHoldNoPrereqPR)
 	}
-	plan, reason := planLayerOn(*prereq, pol)
+	plan, reason := planLayerOn(*prereq, pol, owned)
 	if reason != "" {
 		return plan, reason
 	}
@@ -174,7 +215,7 @@ func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []g
 // the hive to prereq: prereq is the hive's own same-repo PR, the top layer
 // of its stack (if it is in one), and the stack with the new layer stays
 // within max_layers.
-func planLayerOn(prereq github.PullRequest, pol config.StackedPRsPolicy) (stackLayerPlan, string) {
+func planLayerOn(prereq github.PullRequest, pol config.StackedPRsPolicy, owned func(github.PullRequest) bool) (stackLayerPlan, string) {
 	if prereq.FromFork || strings.TrimSpace(prereq.HeadRef) == "" {
 		return stackHoldPlan(stackHoldFork)
 	}
@@ -184,8 +225,11 @@ func planLayerOn(prereq github.PullRequest, pol config.StackedPRsPolicy) (stackL
 	// (pkg/github/pr_request_person_base.go) refuses a base on such a head,
 	// so stacking on it would claim and work the issue only for the PR
 	// request to be refused. Fail closed: a hive PR this view cannot prove
-	// is the App's keeps today's hold.
-	if !prereq.AppAuthored {
+	// is the App's keeps today's hold. The one exception is a
+	// contributor-relay PR the hub verified at task_complete and recorded
+	// with this head branch and author (owned, #22903); the PR request gate
+	// reads the same record, so it accepts that base.
+	if !prereqOwned(prereq, owned) {
 		return stackHoldPlan(stackHoldPersonHead)
 	}
 	layers := 1
@@ -220,6 +264,7 @@ func (s *Scheduler) promoteStackableBlocked(ready, blocked []github.Issue, prs [
 	var plans map[string]stackLayerPlan
 	var held []github.Issue
 	native, probed := false, false
+	owned := s.stackPrereqOwned()
 	for _, issue := range blocked {
 		pol := s.cfg.Governor.StackedPRsPolicyFor(issue.Repo)
 		if !stackActive(pol.Mode) {
@@ -229,7 +274,7 @@ func (s *Scheduler) promoteStackableBlocked(ready, blocked []github.Issue, prs [
 		if !probed {
 			native, probed = s.nativeStacksAvailable(), true
 		}
-		plan, reason := planDependentLayer(issue, pol, prs, native)
+		plan, reason := planDependentLayerOwned(issue, pol, prs, native, owned)
 		if reason != "" {
 			if s.logger != nil {
 				s.logger.Debug("active stacking: dependent issue held", "issue", issueDisplayRef(issue), "reason", reason)

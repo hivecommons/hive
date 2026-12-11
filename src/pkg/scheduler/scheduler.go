@@ -23,6 +23,10 @@ type Scheduler struct {
 	// (SetNativeStacksAvailable); nil means unavailable, so dependent work
 	// is held as before (hivecommons/hive#22846).
 	nativeStacks func() bool
+	// stackOwned reports whether a PR that is not App-authored is still the
+	// hive's own for active stacking: a contributor-relay PR the relay stack
+	// record names (SetStackPrereqOwned, #22903); nil means App-authored only.
+	stackOwned func(github.PullRequest) bool
 	// issueWriting serves the contributor model list the filing kicks ask
 	// agents to write for when issues.write_for_floor_tier is on
 	// (SetIssueWritingResolver).

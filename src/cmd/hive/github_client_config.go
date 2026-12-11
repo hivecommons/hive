@@ -154,6 +154,10 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 		}
 		return b.cfg.Project.Org
 	}))
+	// The record of verified contributor-relay PRs (#22903): the person's-PR
+	// base gate accepts a base on one, the stack re-target acts on one, and
+	// the contributor relay writes and reads it through this client.
+	client.SetRelayStackRecord(sharedRelayStackRecord())
 	// The opt-in reviewer App identity (github.identities.reviewer, #20153)
 	// loaded at boot by startReviewerIdentity; a rebuilt client must carry it
 	// or reviews silently revert to the author App.

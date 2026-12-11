@@ -86,6 +86,10 @@ type PRVerification struct {
 	CreatedAt time.Time
 	Body      string
 	HeadRef   string
+	// HeadRepo is the "owner/name" the head branch lives in, from the REST
+	// read only ("" from the GraphQL fallback): the relay stack record
+	// (#22903) records a PR only when it equals BaseRepo.
+	HeadRepo string
 }
 
 // VerifyReportedPR checks a client-reported PR URL against GitHub server-side
@@ -158,7 +162,7 @@ func (c *Client) VerifyReportedPR(ctx context.Context, expectedRepo, prURL, expe
 	// Merged/Title are recorded even on the negative paths below: they describe
 	// the PR that was looked up, not the verdict.
 	v := PRVerification{Author: author, BaseRepo: baseRepo, Merged: pr.GetMerged(), State: pr.GetState(), MergedAt: pr.GetMergedAt().Time, Title: pr.GetTitle(),
-		CreatedAt: pr.GetCreatedAt().Time, Body: pr.GetBody(), HeadRef: pr.GetHead().GetRef()}
+		CreatedAt: pr.GetCreatedAt().Time, Body: pr.GetBody(), HeadRef: pr.GetHead().GetRef(), HeadRepo: pr.GetHead().GetRepo().GetFullName()}
 	return prVerifyAssignedAndAuthor(v, expectedRepo, expectedAuthor)
 }
 

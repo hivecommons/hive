@@ -134,6 +134,13 @@ func (c *Client) personPRBaseRefusal(ctx context.Context, req PRRequest) (string
 		if c.personPRBaseOwnedByHive(pr.Repo, pr.Number, pr.Login) {
 			continue
 		}
+		// A contributor-relay PR the hub verified and recorded with this
+		// very head branch and author is a hive stack prerequisite
+		// (relay_stack_record.go, #22903). The lookup only lists PRs whose
+		// head is in the base repository, so a fork never reaches here.
+		if c.RelayStackRecord().Owns(pr.Repo, pr.Number, base, pr.Login) {
+			continue
+		}
 		if stagelabels.HasMergeCommitLabel(pr.Labels) {
 			continue
 		}
