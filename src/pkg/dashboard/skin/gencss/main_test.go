@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,5 +137,51 @@ func TestCommittedSidecarsMatchThemeCSS(t *testing.T) {
 			t.Fatalf("%s sidecar CSS differs from theme %s CSS (gate G1): committed sha256 %x / %d bytes, computed sha256 %x / %d bytes",
 				row.ID, th.ID, sha256.Sum256(css), len(css), sha256.Sum256([]byte(want)), len(want))
 		}
+	}
+}
+
+func TestRunErrors(t *testing.T) {
+	// A file where the output directory's parent should be: MkdirAll and
+	// WriteFile both fail against it.
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string][]string{
+		"unknown flag":      {"-nope"},
+		"check missing dir": {"-check", "-out", filepath.Join(t.TempDir(), "missing", "skins")},
+		"write blocked dir": {"-out", filepath.Join(blocker, "skins")},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			if code := run(args, &stderr); code != 2 {
+				t.Fatalf("exit %d, want 2 (stderr %q)", code, stderr.String())
+			}
+		})
+	}
+}
+
+func TestRunReportsSkinErrors(t *testing.T) {
+	origBuiltins, origCSS := builtins, skinCSS
+	t.Cleanup(func() { builtins, skinCSS = origBuiltins, origCSS })
+	out := filepath.Join(t.TempDir(), "skins")
+
+	builtins = func() ([]skin.Skin, error) { return nil, errors.New("boom") }
+	var stderr bytes.Buffer
+	if code := run([]string{"-out", out}, &stderr); code != 2 || !strings.Contains(stderr.String(), "boom") {
+		t.Fatalf("builtins error: exit %d, stderr %q", code, stderr.String())
+	}
+
+	builtins = origBuiltins
+	skinCSS = func(skin.Skin) (string, error) { return "", errors.New("css boom") }
+	if code := run([]string{"-out", out}, &stderr); code != 2 || !strings.Contains(stderr.String(), "css boom") {
+		t.Fatalf("css error: exit %d, stderr %q", code, stderr.String())
+	}
+
+	// The check path fails closed on the same errors.
+	skinCSS = func(skin.Skin) (string, error) { return "", errors.New("check boom") }
+	if code := run([]string{"-check", "-out", out}, &stderr); code != 2 || !strings.Contains(stderr.String(), "check boom") {
+		t.Fatalf("check css error: exit %d, stderr %q", code, stderr.String())
 	}
 }

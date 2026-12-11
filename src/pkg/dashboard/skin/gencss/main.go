@@ -42,6 +42,14 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
 
+// builtins and skinCSS are seams over the skin package so the tests can
+// exercise the generator's error branches (the same pattern gen/main.go
+// uses with schemaJSON).
+var (
+	builtins = skin.Builtins
+	skinCSS  = skin.CSS
+)
+
 // run is main without the process exit: 0 on success, 1 when -check finds a
 // stale sidecar, 2 on any other error.
 func run(args []string, stderr io.Writer) int {
@@ -52,15 +60,15 @@ func run(args []string, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	builtins, err := skin.Builtins()
+	builtinSkins, err := builtins()
 	if err != nil {
 		fmt.Fprintln(stderr, "gencss:", err)
 		return 2
 	}
 	files := map[string][]byte{}
-	entries := make([]shotsSkin, 0, len(builtins))
-	for _, sk := range builtins {
-		css, err := skin.CSS(sk)
+	entries := make([]shotsSkin, 0, len(builtinSkins))
+	for _, sk := range builtinSkins {
+		css, err := skinCSS(sk)
 		if err != nil {
 			fmt.Fprintln(stderr, "gencss:", err)
 			return 2
