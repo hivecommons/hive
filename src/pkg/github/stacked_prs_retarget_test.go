@@ -30,6 +30,12 @@ type fakeRetargetGitHub struct {
 	comments  []map[string]any
 	writes    []string
 	gets      int
+	// CI re-trigger (stacked_prs_retarget_reopen.go): reopenFails is how
+	// many reopens fail before one succeeds; noBranch makes branch reads
+	// 404; closed is the closed-issue list.
+	reopenFails int
+	noBranch    bool
+	closed      []map[string]any
 }
 
 func (f *fakeRetargetGitHub) record(r *http.Request) {
@@ -56,8 +62,41 @@ func (f *fakeRetargetGitHub) handler() http.Handler {
 	mux.HandleFunc("PATCH /repos/acme/widget/pulls/{n}", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.record(r)
+		body, _ := io.ReadAll(r.Body)
+		f.writes = append(f.writes, "PATCH /pulls/"+r.PathValue("n")+" "+string(body))
+		if strings.Contains(string(body), `"state":"open"`) && f.reopenFails > 0 {
+			f.reopenFails--
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			fmt.Fprint(w, `{"message":"cannot reopen"}`)
+			return
+		}
 		fmt.Fprintf(w, `{"number":%s,"updated_at":%q}`, r.PathValue("n"), retargetEditAt.Format(time.RFC3339))
+	})
+	mux.HandleFunc("PATCH /repos/acme/widget/issues/comments/{id}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var c map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&c)
+		f.writes = append(f.writes, "PATCH /issues/comments/"+r.PathValue("id")+" "+fmt.Sprint(c["body"]))
+		for _, cm := range f.comments {
+			if fmt.Sprint(cm["id"]) == r.PathValue("id") {
+				cm["body"] = c["body"]
+			}
+		}
+		_ = json.NewEncoder(w).Encode(c)
+	})
+	mux.HandleFunc("GET /repos/acme/widget/branches/{b...}", func(w http.ResponseWriter, r *http.Request) {
+		if f.noBranch {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"message":"Branch not found"}`)
+			return
+		}
+		fmt.Fprintf(w, `{"name":%q}`, r.PathValue("b"))
+	})
+	mux.HandleFunc("GET /repos/acme/widget/issues", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(f.closed)
 	})
 	mux.HandleFunc("GET /repos/acme/widget/issues/{n}/comments", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -159,6 +198,7 @@ func TestStackRetarget_ClosedUnmergedBottomRetargetsNextLayer(t *testing.T) {
 func TestStackRetarget_LabelStaysUntilFreshGreenAtNewBase(t *testing.T) {
 	f := &fakeRetargetGitHub{pulls: map[int]map[string]any{}}
 	c := newRetargetClient(t, f)
+	withRetargetClock(t, retargetEditAt.Add(time.Minute))
 	// A re-target an earlier process made: only the marker comment says when.
 	f.comments = []map[string]any{{
 		"id": 1, "user": map[string]any{"login": retargetAppLogin},
@@ -240,4 +280,12 @@ func TestStackRetarget_LeavesOtherStacksAlone(t *testing.T) {
 	if len(f.writes) != 0 || f.gets != 0 {
 		t.Errorf("open stack: writes %v, GETs %d", f.writes, f.gets)
 	}
+}
+
+// withRetargetClock sets the re-trigger's clock for one test.
+func withRetargetClock(t *testing.T, now time.Time) {
+	t.Helper()
+	prev := stackRetargetNow
+	stackRetargetNow = func() time.Time { return now }
+	t.Cleanup(func() { stackRetargetNow = prev })
 }

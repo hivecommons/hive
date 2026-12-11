@@ -149,9 +149,20 @@ are the hive App's own from branches in the repository, the hive:
 On every later pass it removes the label only when every latest check run on
 the PR's head started after the base change and passed (success, neutral or
 skipped). A green run from the old base does not count, nor does a run still
-going, and a PR with no fresh run at all stays refused: when the repository's
-workflows do not run on a base change (`pull_request: edited`), the next push
-to the PR, or a person removing the label, releases it.
+going, and a PR with no fresh run at all stays refused.
+
+A base change fires only `pull_request: edited`, which the default workflow
+triggers leave out. So when no check run has started on the PR's head 10
+minutes after the base change, the hive closes the PR and reopens it at once,
+**once per re-target**: `reopened` is a default trigger, so most workflows run
+at the new base. It first marks its re-target note `reopen=pending` (no mark,
+no close), and it leaves alone a draft or locked PR, or one whose head or base
+branch it cannot read. A reopen that fails is retried three times at once and
+then on every pass, logged as an error, and is never held by the write-back
+gate; after a restart the hive looks once for a recently closed, labelled
+layer whose note is still pending. Once the PR is open again the note is
+edited in place to `reopen=done` with one sentence saying so. If CI still does
+not run, the next push to the PR, or a person removing the label, releases it.
 
 A merged layer is left to GitHub, which re-stacks the next layer itself. A
 stack a person built (either PR not opened by the App) is left to its author,

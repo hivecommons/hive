@@ -189,6 +189,14 @@ type stackedPRTracker struct {
 	// is when this process re-targeted a layer, keyed repo#n.
 	retargetSkip map[string]bool
 	retargetAt   map[string]time.Time
+	// retargetKicked marks layers whose one CI re-trigger is spent, keyed
+	// repo#n; reopenPending is a layer the re-trigger closed and has not
+	// reopened yet, keyed repo#n; reopenRecovered marks the repos whose
+	// closed layers were checked for such a leftover since this process
+	// started (stacked_prs_retarget_reopen.go).
+	retargetKicked  map[string]bool
+	reopenPending   map[string]int
+	reopenRecovered map[string]bool
 }
 
 // SetStackedPRsPolicy installs governor.stacked_prs. Nil (the default)
