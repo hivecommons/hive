@@ -20,7 +20,7 @@ draft-first PRs [#22937](https://github.com/hivecommons/hive/issues/22937) /
 [#22943](https://github.com/hivecommons/hive/pull/22943).
 
 Out of scope: changing how `governor.ci_pressure` decides (it only gains a
-better input in phase 5), the merge queue, and billing for self-hosted
+better input in phase 7), the merge queue, and billing for self-hosted
 runners.
 
 ## Summary
@@ -58,7 +58,7 @@ reads at most `ciCostMaxPages` pages of runs per repository, so the busiest
 repositories are cut to the newest runs. Its `wall_minutes` is run wall time,
 queue wait included. The ledger below removes both.
 
-## 1. Measure: the org CI ledger
+## Measure: the org CI ledger
 
 ### Sampler (every 5 minutes)
 
@@ -72,7 +72,7 @@ per org, not a second copy.
 
 Each sample stores `(at, pool, running, queued, oldest_queued_age)` plus the
 pool's configured limit. That is enough for `cap-saturation` and for the
-governor (phase 5).
+governor (phase 7).
 
 ### Daily job history
 
@@ -97,7 +97,7 @@ pass:
 
 The ledger is append-only daily files per org (one JSON line per job), with a
 rolling summary per repository, workflow and day. Retention is 35 days: the
-7-day baseline plus 7-day verification window of phase 4, with room. The
+7-day baseline plus 7-day verification window of phase 5, with room. The
 summary is what `/api/ci-cost` and the dashboard read. The raw lines are what
 rules read.
 
@@ -111,7 +111,7 @@ part of the ledger. The tuna-os investigation exhausted a 5,000-call token
 that way. A rule that needs a failure signature (`flaky-proof-lane`) reads the
 job's step conclusions and annotations, not its logs.
 
-## 2. Detect: rules
+## Detect: rules
 
 A rule is a pure function:
 
@@ -176,7 +176,7 @@ suppressed, so a suppression that outlived its reason stays visible. Findings
 record the rule version. A version bump re-evaluates but does not reopen a
 finding that a maintainer closed as won't-fix.
 
-## 3. Recommend
+## Recommend
 
 ### Modes
 
@@ -227,7 +227,7 @@ Forms 1 to 3 edit `.github/workflows/`. Pushing them needs the GitHub App's
 `workflows` permission, which the hive App does not hold today. See open
 question 2.
 
-## 4. Verify
+## Verify
 
 When a fix lands (the issue's linked PR merges, or a config change is
 recorded), the finding stores the merge time and its baseline: the rule's
@@ -244,7 +244,7 @@ Weeks are compared like for like: the same weekdays, and normalised by
 merged PRs where the rule's metric depends on activity (jobs per merged PR,
 not raw jobs).
 
-## 5. Feed the governor
+## Feed the governor
 
 The sampler's org-wide pool counts become the input to
 `governor.ci_pressure` when `scope: org`, replacing a per-hive probe. Several
@@ -303,7 +303,7 @@ than the config says.
 
 ```yaml
 ci_advisor:
-  mode: off            # off | observe | advise | propose
+  mode: observe        # default; off | observe | advise | propose
   scope: org
   api_budget: 1500     # calls per pass, sampler and daily pass separately
   limits:              # per runner pool; unset pools use the plan default
