@@ -600,7 +600,7 @@ func runEvalCycle(
 	// steps so a conserving budget sheds its 2 list calls per repo.
 	if ghClient != nil && !budgetDecision.SkipOptional {
 		if pc := cfg.Governor.CIPressure(); pc.Mode != config.CIPressureModeOff {
-			github.SetCIPressure(observeCIPressure(ctx, pc, cfg.ActiveRepos(), ghClient.ProbeCIPressure, time.Now(), logger))
+			github.SetCIPressure(observeCIPressureWithOrgJobs(ctx, pc, cfg.ActiveRepos(), ghClient.ProbeCIPressure, ghClient.ProbeCIPressureOrgJobs, time.Now(), logger))
 		}
 	}
 

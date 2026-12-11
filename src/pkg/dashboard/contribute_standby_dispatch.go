@@ -172,6 +172,10 @@ func (h *ContributeWSHub) AutoDispatchStandby(lanes []string) {
 		if standby == nil || !standby.Enabled || !standby.AutoDispatch {
 			continue
 		}
+		if h.ciPressureStandbyAutoPaused(lane) {
+			h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", filterCIPressure)
+			continue
+		}
 		if _, err := h.DispatchStandby(lane, ""); err != nil {
 			h.logger.Info("[contribute-ws] standby auto dispatch skipped", "lane", lane, "reason", err.Error())
 		}

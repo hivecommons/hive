@@ -24,6 +24,24 @@ type CIPressureConfig struct {
 	OldestQueuedSaturated time.Duration `yaml:"oldest_queued_saturated,omitempty" json:"oldest_queued_saturated,omitempty"`
 	// Scope is repo (each repo judged on its own queue, the default) or org.
 	Scope string `yaml:"scope,omitempty" json:"scope,omitempty"`
+	// QueuedJobsBusy / QueuedJobsSaturated and RunningJobsBusy /
+	// RunningJobsSaturated are org-wide queued and running job counts at
+	// which the level becomes busy / saturated (hivecommons/hive#22936).
+	// They apply under scope org only, default 0 (off), and setting any of
+	// them turns on the cached org-wide jobs probe: a hosted-runner cap is a
+	// per-org concurrent-job cap, which the run counts of the hive's own
+	// repos cannot see.
+	QueuedJobsBusy       int `yaml:"queued_jobs_busy,omitempty" json:"queued_jobs_busy,omitempty"`
+	QueuedJobsSaturated  int `yaml:"queued_jobs_saturated,omitempty" json:"queued_jobs_saturated,omitempty"`
+	RunningJobsBusy      int `yaml:"running_jobs_busy,omitempty" json:"running_jobs_busy,omitempty"`
+	RunningJobsSaturated int `yaml:"running_jobs_saturated,omitempty" json:"running_jobs_saturated,omitempty"`
+}
+
+// OrgJobsProbe reports whether the org-wide jobs probe runs: scope org with
+// at least one jobs threshold set.
+func (c CIPressureConfig) OrgJobsProbe() bool {
+	return c.Scope == CIPressureScopeOrg &&
+		(c.QueuedJobsBusy > 0 || c.QueuedJobsSaturated > 0 || c.RunningJobsBusy > 0 || c.RunningJobsSaturated > 0)
 }
 
 const (
@@ -74,7 +92,8 @@ func validateCIPressure(c CIPressureConfig) error {
 	default:
 		return fmt.Errorf("governor.ci_pressure.scope must be repo or org (got %q)", c.Scope)
 	}
-	if c.QueuedBusy < 0 || c.QueuedSaturated < 0 || c.OldestQueuedBusy < 0 || c.OldestQueuedSaturated < 0 {
+	if c.QueuedBusy < 0 || c.QueuedSaturated < 0 || c.OldestQueuedBusy < 0 || c.OldestQueuedSaturated < 0 ||
+		c.QueuedJobsBusy < 0 || c.QueuedJobsSaturated < 0 || c.RunningJobsBusy < 0 || c.RunningJobsSaturated < 0 {
 		return fmt.Errorf("governor.ci_pressure thresholds must be at least 0")
 	}
 	return nil

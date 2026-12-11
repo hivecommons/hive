@@ -21,6 +21,11 @@ type CIPressureProbe struct {
 	// page queued it is a lower bound; the count alone already marks that
 	// repo saturated.
 	OldestQueued time.Duration
+	// QueuedJobs / RunningJobs are the org-wide job counts
+	// (ProbeCIPressureOrgJobs, hivecommons/hive#22936); zero when that probe
+	// is off.
+	QueuedJobs  int
+	RunningJobs int
 }
 
 // CIPressureProbeCalls is the list-call budget per repo per probe.
@@ -72,6 +77,34 @@ type CIPressureStatus struct {
 	InProgress       int    `json:"inProgress"`
 	OldestQueuedAgeS int64  `json:"oldestQueuedAgeS"`
 	ObservedAt       string `json:"observedAt,omitempty"`
+	// QueuedJobs / RunningJobs are the org-wide job counts, present only
+	// under scope org with a jobs threshold set (hivecommons/hive#22936).
+	QueuedJobs  int `json:"queuedJobs,omitempty"`
+	RunningJobs int `json:"runningJobs,omitempty"`
+}
+
+// CIPressureBusyRepos returns the published signal of every repo whose
+// level is busy or saturated, keyed as published (hivecommons/hive#22936).
+func CIPressureBusyRepos() map[string]CIPressureStatus {
+	ciPressureStore.RLock()
+	defer ciPressureStore.RUnlock()
+	var out map[string]CIPressureStatus
+	for repo, s := range ciPressureStore.byRepo {
+		if s.Level == CIPressureLevelBusy || s.Level == CIPressureLevelSaturated {
+			if out == nil {
+				out = map[string]CIPressureStatus{}
+			}
+			out[repo] = s
+		}
+	}
+	return out
+}
+
+// CIPressureBusyOrWorseStatus is CIPressureBusyOrWorseFor that also returns
+// the published signal, for the log lines that name the queue numbers.
+func CIPressureBusyOrWorseStatus(repo string) (CIPressureStatus, bool) {
+	s, ok := ciPressureLookup(repo)
+	return s, ok && (s.Level == CIPressureLevelBusy || s.Level == CIPressureLevelSaturated)
 }
 
 var ciPressureStore = struct {

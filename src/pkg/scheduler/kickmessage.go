@@ -162,7 +162,7 @@ func (s *Scheduler) scannerFilingKick(agentName string) bool {
 // its lane's held work bundles (#22411): lease names the holder and the PR
 // view, and a nil lease is the stateless dispatch-time bundling.
 func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issue, refsOnly bool, lease *bundleLease) (string, bool) {
-	notice := s.issueFilterNotice()
+	notice := s.issueFilterNotice() + s.ciPressureClaimNotice(agentName)
 	if len(issues) == 0 {
 		return notice + "(none)", false
 	}
@@ -453,6 +453,7 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 		if repo != "" {
 			targetIssues = filterIssuesByRepo(classifiedIssues, repo)
 		}
+		targetIssues = s.deferIssuesForCIPressure(agentName, targetKey, targetIssues)
 		elideStuffed := s.dropStuffedContext(agentName)
 		msg, idleReason := s.buildAgentMessageFor(agentName, repo, s.kickIncludesRepos(agentName), targetIssues, targetActionable, elideStuffed)
 		if idleReason != "" {
