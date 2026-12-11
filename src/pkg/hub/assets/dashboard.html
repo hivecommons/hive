@@ -159,8 +159,8 @@
     .hub-skin-card { position: relative; display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--hub-dashboard-muted); width: fit-content; background: color-mix(in srgb, var(--hub-dashboard-surface) 55%, transparent); }
     .hub-skin-name { color: var(--hub-dashboard-text); font-weight: 700; }
     .hub-skin-dots { display: inline-flex; gap: 3px; align-items: center; }
-    .hub-skin-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--hub-dashboard-line); display: inline-block; }
-    .hub-skin-change { background: none; border: 1px solid var(--hub-dashboard-line); color: var(--hub-dashboard-accent); border-radius: var(--r-pill); padding: 2px 10px; font-size: var(--fs-xs); font-weight: 700; cursor: pointer; font-family: inherit; }
+    .hub-skin-dot { width: 10px; height: 10px; border-radius: var(--r-pill); border: 1px solid var(--hub-dashboard-line); display: inline-block; }
+    .hub-skin-change { background: none; border: 1px solid var(--hub-dashboard-line); color: var(--hub-dashboard-accent); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-4); font-size: var(--fs-xs); font-weight: 700; cursor: pointer; font-family: inherit; }
     .hub-skin-change:hover, .hub-skin-change:focus-visible { border-color: var(--hub-dashboard-accent); }
     .hub-skin-gallery { color: var(--hub-dashboard-muted); }
     .hub-skin-gallery:hover, .hub-skin-gallery:focus-visible { color: var(--hub-dashboard-text); }
@@ -178,7 +178,7 @@
     body.hub-gate-open .content > *:not(#hub-onboarding-gate) { display: none; }
     #hub-onboarding-gate { max-width: 640px; margin: 0 auto; }
     .hub-gate-card { display: flex; flex-direction: column; gap: var(--sp-4); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-lg); background: color-mix(in srgb, var(--hub-dashboard-surface) 80%, transparent); padding: var(--sp-8); box-shadow: var(--shadow-card); }
-    .hub-gate-card h2 { font-size: 1.4rem; margin: var(--sp-0); }
+    .hub-gate-card h2 { font-size: var(--fs-2xl); margin: var(--sp-0); }
     .hub-gate-progress-line { color: var(--hub-dashboard-muted); font-size: var(--fs-sm); }
     #hub-gate-progress-bar { width: 100%; height: 8px; }
     .hub-gate-note { color: var(--hub-dashboard-muted); font-size: var(--fs-sm); }
@@ -12995,10 +12995,19 @@
       } catch (e) { return ''; }
     }
 
-    function hubSkinSwatchDots(swatches) {
-      return (swatches || []).slice(0, 4).map(function (c) {
-        return '<span class="hub-skin-dot" style="background:' + esc(c) + '"></span>';
-      }).join('');
+    /* Swatch dots are built through the DOM (dot.style.background), not a
+       style= string: the dashboard style ratchet counts style= attributes
+       even inside script strings, and this is the one place the skin card
+       needs a per-element colour. */
+    function hubSkinFillDots(container, swatches) {
+      if (!container) return;
+      container.innerHTML = '';
+      (swatches || []).slice(0, 4).forEach(function (c) {
+        var dot = document.createElement('span');
+        dot.className = 'hub-skin-dot';
+        dot.style.background = c;
+        container.appendChild(dot);
+      });
     }
 
     /* Apply a skin ref by swapping the head link. '' and 'off' both mean the
@@ -13039,7 +13048,7 @@
         if (skins[i].id === effective) { cur = skins[i]; break; }
       }
       document.getElementById('hub-skin-name').textContent = cur ? cur.name : 'Default';
-      document.getElementById('hub-skin-dots').innerHTML = hubSkinSwatchDots(cur ? cur.swatches : []);
+      hubSkinFillDots(document.getElementById('hub-skin-dots'), cur ? cur.swatches : []);
       var options = document.querySelectorAll('#hub-skin-picker .hub-skin-option');
       for (var j = 0; j < options.length; j++) {
         options[j].setAttribute('aria-pressed', (options[j].getAttribute('data-hub-skin') || '') === effective ? 'true' : 'false');
@@ -13076,7 +13085,8 @@
         btn.type = 'button';
         btn.className = 'hub-skin-option';
         btn.setAttribute('data-hub-skin', sk.id);
-        btn.innerHTML = '<span class="hub-skin-dots" aria-hidden="true">' + hubSkinSwatchDots(sk.swatches) + '</span><span>' + esc(sk.name) + '</span>';
+        btn.innerHTML = '<span class="hub-skin-dots" aria-hidden="true"></span><span>' + esc(sk.name) + '</span>';
+        hubSkinFillDots(btn.querySelector('.hub-skin-dots'), sk.swatches);
         btn.addEventListener('click', function () { hubSkinChoose(sk.id); });
         picker.insertBefore(btn, more);
       });

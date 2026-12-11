@@ -15,6 +15,11 @@ import (
 // behavior).
 func hubGateServer(t *testing.T, owner string, upstreamURL string) *http.ServeMux {
 	t.Helper()
+	// helperSetupTempDirs swaps the SaaS user/hive dirs mkUser writes to;
+	// newHubServerForTest alone does not cover them (the config proxy tests
+	// pair them the same way).
+	cleanup := helperSetupTempDirs(t)
+	t.Cleanup(cleanup)
 	srv := newHubServerForTest(t)
 	srv.setHubSecret(testHubSecret)
 	mkUser(t, owner)
