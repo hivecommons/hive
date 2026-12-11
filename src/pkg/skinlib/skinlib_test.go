@@ -334,18 +334,13 @@ func TestPruneNeverRemovesTheSelectedVersion(t *testing.T) {
 	}
 	mustInstall(t, st, "1.2.0", seedHex)
 	mustInstall(t, st, "1.3.0", seedHex)
-	rec, _ := st.Get("clubanderson/honey-amp")
-	if rec.Selected != "1.3.0" {
-		// Installing re-selects; the point of the fixture is that the
-		// selected version is always pruned last, checked below.
-		_ = rec
-	}
-	// Keep installing until every removable version is gone; the selected
-	// one must survive.
+	// Keep installing past the cap; each install re-selects its version, so
+	// the pruning loop only ever removes non-selected versions — but the
+	// invariant under test is that the selected one always survives.
 	for _, v := range []string{"1.4.0", "1.5.0", "1.6.0"} {
 		mustInstall(t, st, v, seedHex)
 	}
-	rec, _ = st.Get("clubanderson/honey-amp")
+	rec, _ := st.Get("clubanderson/honey-amp")
 	found := false
 	for _, vr := range rec.Versions {
 		if vr.Version == rec.Selected {
