@@ -1,0 +1,1 @@
+- Keep pull requests with an outstanding hold or human change request out of the ready-for-human-merge stage.
