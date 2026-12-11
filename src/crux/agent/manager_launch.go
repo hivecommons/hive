@@ -173,6 +173,8 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	cavemanMissing := false
 	if backend == "claude" && !isInference {
 		cavemanMissing, cavemanHealthy = m.cavemanHooksMissing(agent)
+	} else {
+		m.clearCondition(crux.ClassCavemanPluginMissing, agent.Name)
 	}
 	if cavemanMissing {
 		settings, err := cavemanHookSettings(advisorFlag != "")

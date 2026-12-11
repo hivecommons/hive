@@ -1622,6 +1622,7 @@ func (m *Manager) ReconcileAgents(configs map[string]config.AgentConfig) []strin
 		_ = m.tmuxCmd(existing, "kill-session", "-t", existing.tmuxSession).Run()
 		delete(m.idToName, existing.ID)
 		delete(m.agents, name)
+		m.clearCondition(crux.ClassCavemanPluginMissing, name)
 		m.logger.Info("audit: agent removed by reconcile", "name", name, "id", existing.ID, "session", existing.tmuxSession)
 	}
 	return added
@@ -1643,6 +1644,7 @@ func (m *Manager) RemoveAgent(name string) {
 
 	delete(m.idToName, agent.ID)
 	delete(m.agents, name)
+	m.clearCondition(crux.ClassCavemanPluginMissing, name)
 	m.logger.Info("audit: agent removed", "name", name, "id", agent.ID)
 	m.audit(AuditAgentRemoved, name, auditFields(
 		"outcome", "success",

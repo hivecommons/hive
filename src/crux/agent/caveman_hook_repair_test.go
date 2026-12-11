@@ -52,6 +52,43 @@ func TestInspectCavemanHooks(t *testing.T) {
 	}
 }
 
+func TestInspectCavemanHooksHonorsDisabledPlugin(t *testing.T) {
+	home := t.TempDir()
+	workdir := filepath.Join(home, "work")
+	homeSettings := filepath.Join(home, ".claude")
+	projectSettings := filepath.Join(workdir, ".claude")
+	for _, dir := range []string{homeSettings, projectSettings, filepath.Join(homeSettings, "plugins")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registry := filepath.Join(homeSettings, "plugins", "installed_plugins.json")
+	if err := os.WriteFile(registry, []byte(`{"plugins":{"caveman@caveman":[{"scope":"user","installPath":"/missing/caveman"}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(homeSettings, "settings.json"), []byte(`{"enabledPlugins":{"caveman@caveman":false}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := inspectCavemanHooks(home, workdir, "")
+	if err != nil || len(result.Missing) != 0 {
+		t.Fatalf("disabled plugin: %+v, %v", result, err)
+	}
+	if err := os.WriteFile(filepath.Join(projectSettings, "settings.json"), []byte(`{"enabledPlugins":{"caveman@caveman":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err = inspectCavemanHooks(home, workdir, "")
+	if err != nil || len(result.Missing) != 1 {
+		t.Fatalf("project override: %+v, %v", result, err)
+	}
+	if err := os.WriteFile(filepath.Join(projectSettings, "settings.local.json"), []byte(`{"enabledPlugins":{"caveman@caveman":false}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err = inspectCavemanHooks(home, workdir, "")
+	if err != nil || len(result.Missing) != 0 {
+		t.Fatalf("local override: %+v, %v", result, err)
+	}
+}
+
 func TestInspectCavemanHooksRejectsUnsafeRegistry(t *testing.T) {
 	for _, kind := range []string{"fifo", "oversize", "symlink"} {
 		t.Run(kind, func(t *testing.T) {

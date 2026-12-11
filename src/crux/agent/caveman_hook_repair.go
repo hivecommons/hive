@@ -21,25 +21,46 @@ const path = require('path');
 const home = process.argv[1];
 const workdir = path.resolve(process.argv[2]);
 const registry = path.join(home, '.claude', 'plugins', 'installed_plugins.json');
-let fd;
-try { fd = fs.openSync(registry, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW); }
-catch (err) { if (err.code === 'ENOENT') { console.log('{"missing":[],"healthy":false}'); process.exit(0); } throw err; }
-let data;
-try {
-  const stat = fs.fstatSync(fd);
-  const maxBytes = 1024 * 1024;
-  if (!stat.isFile() || stat.size > maxBytes) throw new Error('plugin registry is not a regular file or is too large');
-  const buf = Buffer.alloc(maxBytes + 1);
-  let length = 0;
-  while (length < buf.length) {
-    const n = fs.readSync(fd, buf, length, buf.length - length, null);
-    if (!n) break;
-    length += n;
+function readJSON(file, nofollow) {
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK |
+      (nofollow ? fs.constants.O_NOFOLLOW : 0));
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
   }
-  if (length > maxBytes) throw new Error('plugin registry is too large');
-  data = buf.toString('utf8', 0, length);
-} finally { fs.closeSync(fd); }
-const plugins = JSON.parse(data).plugins || {};
+  try {
+    const stat = fs.fstatSync(fd);
+    const maxBytes = 1024 * 1024;
+    if (!stat.isFile() || stat.size > maxBytes) throw new Error('settings or plugin registry is not a regular file or is too large');
+    const buf = Buffer.alloc(maxBytes + 1);
+    let length = 0;
+    while (length < buf.length) {
+      const n = fs.readSync(fd, buf, length, buf.length - length, null);
+      if (!n) break;
+      length += n;
+    }
+    if (length > maxBytes) throw new Error('settings or plugin registry is too large');
+    return JSON.parse(buf.toString('utf8', 0, length));
+  } finally { fs.closeSync(fd); }
+}
+let enabled;
+for (const file of [
+  path.join(home, '.claude', 'settings.json'),
+  path.join(workdir, '.claude', 'settings.json'),
+  path.join(workdir, '.claude', 'settings.local.json'),
+]) {
+  const settings = readJSON(file, false);
+  const value = settings && settings.enabledPlugins && settings.enabledPlugins['caveman@caveman'];
+  if (typeof value === 'boolean') enabled = value;
+}
+if (enabled === false) {
+  console.log('{"missing":[],"healthy":false}');
+  process.exit(0);
+}
+const data = readJSON(registry, true);
+const plugins = (data && data.plugins) || {};
 const item = plugins['caveman@caveman'];
 const entries = item ? (Array.isArray(item) ? item : [item]) : [];
 const missing = [];
