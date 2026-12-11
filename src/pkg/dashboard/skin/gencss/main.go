@@ -23,8 +23,9 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard/skin"
 )
 
-// sidecarDir is where the mobile-shots harness looks for the skin CSS.
-const sidecarDir = "../webstatic/testdata/skins"
+// sidecarDir is where the mobile-shots harness looks for the skin CSS,
+// relative to this package: pkg/dashboard/skin/gencss -> pkg/dashboard/webstatic.
+const sidecarDir = "../../webstatic/testdata/skins"
 
 // shotsSkin is one index entry: the skin a screenshot matrix row renders.
 type shotsSkin struct {

@@ -13,8 +13,8 @@ import (
 )
 
 // committedSidecarDir is the checked-in sidecar directory the Dashboard
-// Mobile Shots harness loads (relative to this package's directory).
-const committedSidecarDir = "../webstatic/testdata/skins"
+// Mobile Shots harness loads, two levels up from this package's directory.
+const committedSidecarDir = "../../webstatic/testdata/skins"
 
 func TestRunWritesThenChecksClean(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "skins")

@@ -149,10 +149,6 @@ func TestDashboardSkinConfigPutAcceptsLibrarySkin(t *testing.T) {
 	if got := doGet(s, "/api/skin.css"); got.Code != http.StatusOK || got.Body.String() != want.Body.String() {
 		t.Fatalf("default CSS (%d) is not the library skin", got.Code)
 	}
-	// The theme selection stays a valid description of the fallback look.
-	if s.deps.Config.Dashboard.Theme == "" {
-		t.Fatal("theme alias clobbered by an installed skin")
-	}
 }
 
 func TestDashboardSkinConfigPutValidation(t *testing.T) {

@@ -120,7 +120,7 @@ func TestDashboardSkinsPolicyDefaults(t *testing.T) {
 	if !p.AllowsSource(SkinSourceBuiltin) || !p.AllowsSource(SkinSourceInstalled) || !p.AllowsSource(SkinSourceMarketplace) {
 		t.Error("allowed_sources defaults to every source")
 	}
-	if !p.AllowsSource("elsewhere") {
+	if p.AllowsSource("elsewhere") {
 		t.Error("AllowsSource must be exact")
 	}
 	if p.MinTierOrDefault() != SkinTierCommunity {
