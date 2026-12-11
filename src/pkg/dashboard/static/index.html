@@ -655,6 +655,11 @@
     .subscription-gauge-chip__dial { display: inline-flex; align-items: center; }
     .subscription-gauge-chip__dial:empty { display: none; }
     .subscription-gauge-chip[data-out-of-date="true"] { border-style: dashed; }
+    /* GitHub API budget chip (#23151): calls left, burn and the threshold the
+       burn reaches before the reset. A long label ellipsizes; the title holds
+       the whole projection. */
+    .gh-budget-chip { min-width: 0; max-width: min(440px, 34vw); }
+    .gh-budget-chip .nav-chip__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .oc-version-navbar-upgrade { --oc-version-bee-lane: 56px; position: relative; display: flex; align-items: center; min-width: 0; max-width: 100%; flex: 1 1 auto; overflow: visible; }
     .oc-version-navbar-upgrade .oc-version-hive { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
     .oc-version-navbar-upgrade .oc-version-honey-dot { width: 4px; height: 4px; }
@@ -807,6 +812,14 @@
     }
     @container oc-topbar (max-width: 760px) {
       #acmm-badge { display: none; }
+    }
+    /* The budget chip goes icon-only where the chips above do; its colour and
+       title still carry the projection. */
+    @media (min-width: 769px) and (max-width: 900px) {
+      #oc-gh-budget .nav-chip__label { display: none; }
+    }
+    @container oc-topbar (max-width: 1000px) {
+      #oc-gh-budget .nav-chip__label { display: none; }
     }
 
     /* Light main content area */
@@ -7715,6 +7728,10 @@
     .gh-api-budget-label { font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin-bottom: var(--sp-4); font-weight: 600; }
     .gh-api-budget-row { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-sm); line-height: 1.45; }
     .gh-api-budget-strong { font-weight: 600; }
+    /* Sentence rows (At this pace, Top burners, Ran low) wrap under a long value. */
+    .gh-api-budget-row--text { align-items: flex-start; gap: var(--sp-4); }
+    .gh-api-budget-row--text > span:first-child { flex: 0 0 auto; white-space: nowrap; }
+    .gh-api-budget-row--text > span:last-child { min-width: 0; text-align: right; overflow-wrap: anywhere; }
     .gh-api-budget-bar { margin-top: var(--sp-3); height: 6px; }
     .gh-api-budget-bar svg { display: block; width: 100%; height: 6px; }
     .gh-api-budget-track { fill: var(--line); }
@@ -9323,6 +9340,7 @@ body.onboarding-gate-open #oc-health,
 body.onboarding-gate-open #oc-waiting-on-you,
 body.onboarding-gate-open #oc-meeting-indicator,
 body.onboarding-gate-open #oc-subscription-gauge,
+body.onboarding-gate-open #oc-gh-budget,
 body.onboarding-gate-open .usage-mini {
   display: none !important;
 }
@@ -11952,6 +11970,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       <!-- Agent Logs hidden (redundant with per-agent output) -->
       <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden></button>
       <span class="nav-chip nav-chip--status oc-providers-chip" id="oc-providers" data-status="warn" role="status" title="AI providers: all usable" aria-label="AI providers: all usable" hidden></span>
+      <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--status gh-budget-chip" id="oc-gh-budget" data-action="openGhBudgetDiagnostics" data-status="neutral" aria-label="GitHub API budget" hidden><span class="nav-chip__icon" aria-hidden="true">⏳</span><span class="nav-chip__label"></span></button>
       <button type="button" class="nav-chip nav-chip--status subscription-gauge-chip" id="oc-subscription-gauge" data-action="openSubscriptionGaugeOverview" data-status="neutral" aria-label="Plan usage left" hidden><span class="subscription-gauge-chip__dial" aria-hidden="true"></span><span class="nav-chip__label"></span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--attention oc-waiting-on-you" id="oc-waiting-on-you" data-action="showWaitingOnYou" data-count="0" title="Nothing is waiting on you" aria-label="0 waiting on you — show in the activity monitor" hidden><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Waiting on you · 0</span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--ok oc-meeting-indicator" id="oc-meeting-indicator" data-action="calendarIndicatorClick" data-target="" aria-label="Not in a meeting" hidden><span class="nav-chip__label"></span></button>
@@ -54019,6 +54038,7 @@ function burnAreaChart() {
       const now = Math.floor(Date.now() / 1000);
 
       maybeRefreshGhRateLimits(ghRateLimits);
+      renderGhBudgetChip(ghRateLimits);
       const coreStatus = debugGhRateLimitStatus(core);
       if (coreStatus.limit > 0 && !coreStatus.resetPassed && coreStatus.remainingPct <= GH_RATE_CRITICAL_REMAINING_PCT && core.reset) {
         const resetDate = new Date(core.reset);
@@ -54105,7 +54125,7 @@ function burnAreaChart() {
         if (!res.ok) return;
         const fresh = await res.json();
         if (!fresh || !fresh.core || !window._lastStatus) return;
-        window._lastStatus.ghRateLimits = Object.assign({}, window._lastStatus.ghRateLimits || {}, { core: fresh.core, etag_cache: fresh.etag_cache, top_consumers: fresh.top_consumers, api_budget: fresh.api_budget || fresh.apiBudget });
+        window._lastStatus.ghRateLimits = Object.assign({}, window._lastStatus.ghRateLimits || {}, { core: fresh.core, etag_cache: fresh.etag_cache, top_consumers: fresh.top_consumers, api_budget: fresh.api_budget || fresh.apiBudget, projection: fresh.projection || null, projection_reason: fresh.projection_reason || '' });
         window._lastStatus.api_budget = fresh.api_budget || fresh.apiBudget || window._lastStatus.api_budget;
         renderGhRateLimits(window._lastStatus.ghRateLimits);
         renderDebugSection();
@@ -71516,7 +71536,125 @@ function burnAreaChart() {
       etag: 'Share of cacheable GitHub REST GETs answered 304 Not Modified because the hive re-sent a remembered ETag (If-None-Match). GitHub does not charge a 304 against the core rate limit, so a higher rate means more of the hive’s polling is free. Counted since the process started, not over the 1h window — a low rate right after a restart is normal while the cache warms. The 304 column below shows the same hits per caller.',
       etagFill: 'How full the ETag response cache is: remembered responses held, and gzip-compressed bytes against the configured cap (Settings → Forge App → ETag cache size, github.etag_cache_max_mb, default 128 MB). At the cap, each new store evicts the least recently used body, and a body evicted before its next poll costs a charged fetch instead of a free 304 — if the hit rate slides while this sits at the cap, raise the cap.',
       agentCaps: 'Each agent may receive this many charged GitHub API responses through the API proxy in a sliding hour; past it the proxy answers 429 until the window frees up. Calls is what the proxy has counted against the cap in the last hour; an agent with no cap is not counted. The cap comes from the agent’s own setting (its General tab), its base agent for a replica or review head, or the fleet default (Settings → Forge App, agents.github_api_hourly_cap, default 300). Every agent draws on the one hourly bucket of the App installation, and below the agent reserve floor (github.agent_reserve_floor) agent reads are refused whatever their cap.',
+      burn: 'Charged core calls per minute over the last 10 minutes from every caller that spends the hive’s own bucket, agent calls through the GitHub proxy included. Calls billed elsewhere are left out: the reviewer App, unauthenticated calls, search and GraphQL. At this pace carries the calls left forward at that rate to the API reserve (conserve mode), the API critical floor and zero, and shows the times that fall before the reset. It needs 5 minutes of recorded calls, and it works whether or not API budget pacing is on.',
+      recent: 'The conserve and critical stretches of the last 24 hours, newest first: when each began, how long it lasted, and the calls left when it began. They are kept in memory, so the list starts empty when the hive restarts.',
     };
+    // GitHub API budget projection (#23151). ghRateLimits.projection carries
+    // core.remaining forward at the measured burn (pkg/github/apibudget_projection.go),
+    // or is null with projection_reason; api_budget.recent lists the conserve
+    // and critical stretches of the last day. ghBudgetModel turns both into
+    // the top-bar chip and the "At this pace" rows of the budget card.
+    function ghBudgetClock(raw) {
+      if (!raw) return '';
+      const d = raw instanceof Date ? raw : new Date(raw);
+      if (Number.isNaN(d.getTime())) return '';
+      return formatDashboardTime(d, { hour:'numeric', minute:'2-digit' });
+    }
+    function ghBudgetSpan(seconds) {
+      const s = Math.max(0, Math.round(Number(seconds) || 0));
+      if (s < 60) return s + 's';
+      const m = Math.round(s / 60);
+      return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+    }
+    function ghBudgetRate(n) {
+      const v = Math.max(0, Number(n) || 0);
+      return v >= 10 ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
+    }
+    function ghBudgetModel(ghRate, nowMs) {
+      ghRate = ghRate || {};
+      const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+      const coreRaw = ghRate.core || {};
+      const core = debugGhRateLimitStatus(coreRaw, now);
+      const budget = ghRate.api_budget || ghRate.apiBudget || {};
+      const mode = String(budget.mode || 'normal');
+      const p = ghRate.projection && typeof ghRate.projection === 'object' ? ghRate.projection : null;
+      const resetMs = coreRaw.reset ? new Date(typeof coreRaw.reset === 'number' ? coreRaw.reset * 1000 : coreRaw.reset).getTime() : NaN;
+      const resetClock = Number.isFinite(resetMs) ? ghBudgetClock(new Date(resetMs)) : '';
+      const resetIn = Number.isFinite(resetMs) && resetMs > now ? ghBudgetSpan((resetMs - now) / 1000) : '';
+      const crossings = [];
+      if (p && !core.resetPassed) {
+        [['conserve', p.conserve_at, 'reaches conserve'], ['critical', p.critical_at, 'reaches critical'], ['exhausted', p.exhausted_at, 'runs out']].forEach(([kind, at, word]) => {
+          const ms = at ? Date.parse(at) : NaN;
+          if (Number.isFinite(ms)) crossings.push({ kind, ms, word, clock: ghBudgetClock(at) });
+        });
+        crossings.sort((a, b) => a.ms - b.ms);
+      }
+      const next = crossings[0] || null;
+      const severe = crossings.some(c => c.kind !== 'conserve');
+      let status = 'ok';
+      if (core.limit <= 0) status = 'neutral';
+      else if (mode === 'critical' || severe || core.headlineClass === 'debug-quota-bad') status = 'error';
+      else if (mode === 'conserve' || crossings.length || core.headlineClass === 'debug-quota-warn') status = 'warn';
+      const burn = p ? '≈' + ghBudgetRate(p.burn_per_min) + '/min' : '';
+      const beforeReset = resetClock ? `, before the ${resetClock} reset` : ', before the reset';
+      let pace;
+      if (core.resetPassed) pace = 'The window has reset; waiting for a fresh reading.';
+      else if (!p) pace = 'No projection yet: ' + (ghRate.projection_reason || 'this hive reports no burn rate') + '.';
+      else if (crossings.length) pace = 'At this pace it ' + crossings.map(c => `${c.word} ${c.clock}`).join(', ') + beforeReset + '.';
+      else if (p.lasts_until_reset) pace = `At this pace it lasts until the ${resetClock || 'next'} reset.`;
+      else pace = 'No calls left until the reset.';
+      const burners = p && Array.isArray(p.top_burners) ? p.top_burners.map(b => `${b.caller} ${ghBudgetRate(b.per_min)}/min`).join(', ') : '';
+      const recentList = Array.isArray(budget.recent) ? budget.recent : [];
+      const recent = recentList.length
+        ? recentList.map(r => `${r.mode} from ${ghBudgetClock(r.entered)} for ${ghBudgetSpan(r.duration_s)}${r.left ? '' : ' (still on)'}, entered with ${Number(r.remaining) || 0} calls left`).join('; ')
+        : 'No conserve or critical stretch in the last 24h.';
+      // Most important first: a narrow bar ellipsizes the tail, and the title
+      // keeps the whole reading.
+      let label = `GitHub API ${core.remaining}/${core.limit || '—'} (${core.remainingPct}%)`;
+      if (next) label += ` · ⚠ ${next.word} ${next.clock}${resetClock ? `, before ${resetClock} reset` : ''}`;
+      else if (core.resetPassed) label += ' · reset passed';
+      else if (resetIn) label += ' · resets in ' + resetIn;
+      if (mode !== 'normal') label += ` · ${mode} mode`;
+      if (burn) label += ' · ' + burn;
+      const resetLine = core.resetPassed ? 'reset passed; refreshing' : `resets ${resetClock || '—'}${resetIn ? ' (in ' + resetIn + ')' : ''}`;
+      const title = [
+        `GitHub API core: ${core.remaining}/${core.limit || '—'} calls left (${core.remainingPct}% free), ${resetLine}. API budget mode: ${mode}.`,
+        p ? `Burn ${burn} over the last ${ghBudgetSpan(p.burn_span_s)}, agent proxy calls included.` : '',
+        pace,
+        burners ? 'Top burners: ' + burners + '.' : '',
+        'Ran low: ' + recent,
+        'Click for the GitHub API budget card in Diagnostics.',
+      ].filter(Boolean).join('\n');
+      return {
+        hidden: core.limit <= 0,
+        status,
+        label,
+        title,
+        burnRow: p ? `${burn.replace('/min', ' calls/min')} over ${ghBudgetSpan(p.burn_span_s)}` : 'not measured yet',
+        pace,
+        burners,
+        recent,
+      };
+    }
+    function renderGhBudgetChip(ghRate) {
+      const chip = document.getElementById('oc-gh-budget');
+      if (!chip) return;
+      const m = ghBudgetModel(ghRate);
+      chip.hidden = m.hidden;
+      if (m.hidden) return;
+      if (chip.dataset.status !== m.status) chip.dataset.status = m.status;
+      const label = chip.querySelector('.nav-chip__label');
+      if (label && label.textContent !== m.label) label.textContent = m.label;
+      if (chip.title !== m.title) chip.title = m.title;
+      chip.setAttribute('aria-label', m.label + ' — open the GitHub API budget card');
+    }
+    function openGhBudgetDiagnostics() {
+      // Diagnostics is an advanced-layer section; below that the chip still
+      // shows (its title holds the whole reading), and says where the card is.
+      const section = document.getElementById('debug-section');
+      if (section && section.classList.contains('xp-section-hidden')) {
+        if (typeof showToast === 'function') showToast('The GitHub API budget card is in Diagnostics, which the Advanced view shows. Hover the chip for the full reading, or switch the View chip to Advanced.', 'info');
+        return;
+      }
+      if (typeof ocNavigate === 'function') ocNavigate('debug-section');
+      const reveal = () => {
+        if (typeof renderDebugSection === 'function') renderDebugSection();
+        const card = document.getElementById('gh-api-budget-panel');
+        if (card) card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      };
+      if (typeof ocAfterNavLayoutSettles === 'function') ocAfterNavLayoutSettles(['debug-section'], reveal);
+      else reveal();
+    }
     function ghEtagCacheFillText(etag) {
       etag = etag || {};
       const entries = Number(etag.entries) || 0;
@@ -71562,9 +71700,15 @@ function burnAreaChart() {
         return `<tr><td class="gh-api-budget-col-caller" title="${agent}">${agent}</td><td class="gh-api-budget-col-endpoint">${esc(capFrom(r))}</td><td class="gh-api-budget-col-num">${cap > 0 ? calls : '—'}</td><td class="gh-api-budget-col-num">${esc(capText(cap))}</td><td class="gh-api-budget-col-num">${used}</td></tr>`;
       }).join('');
       const fleetCap = agentCaps.fleet_cap === undefined ? 300 : agentCaps.fleet_cap;
+      const pace = ghBudgetModel(ghRate);
+      const paceClass = pace.status === 'error' ? ' debug-quota-bad' : (pace.status === 'warn' ? ' debug-quota-warn' : '');
       return `<div id="gh-api-budget-panel" class="gh-api-budget-card">
         <div class="gh-api-budget-label">GitHub API budget (1h)</div>
         <div class="gh-api-budget-row"><span>Core remaining${ghApiBudgetHelpMark('core', 'Core remaining')}</span><span class="gh-api-budget-strong">${core.remaining} / ${core.limit || '—'} (${core.remainingPct}% free)</span></div>
+        <div class="gh-api-budget-row"><span>Burn rate${ghApiBudgetHelpMark('burn', 'Burn rate')}</span><span class="gh-api-budget-strong">${esc(pace.burnRow)}</span></div>
+        <div id="gh-api-budget-pace" class="gh-api-budget-row gh-api-budget-row--text"><span>At this pace</span><span class="gh-api-budget-strong${paceClass}">${esc(pace.pace)}</span></div>
+        ${pace.burners ? `<div class="gh-api-budget-row gh-api-budget-row--text"><span>Top burners</span><span>${esc(pace.burners)}</span></div>` : ''}
+        <div id="gh-api-budget-recent" class="gh-api-budget-row gh-api-budget-row--text"><span>Ran low (24h)${ghApiBudgetHelpMark('recent', 'Ran low')}</span><span>${esc(pace.recent)}</span></div>
         <div class="gh-api-budget-row"><span>ETag hit rate${ghApiBudgetHelpMark('etag', 'ETag hit rate')}</span><span class="gh-api-budget-strong">${etagPct}%</span></div>
         <div class="gh-api-budget-row"><span>ETag cache${ghApiBudgetHelpMark('etagFill', 'ETag cache')}</span><span class="gh-api-budget-strong">${ghEtagCacheFillText(etag)}</span></div>
         ${bar}

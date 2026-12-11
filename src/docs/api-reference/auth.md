@@ -6,7 +6,7 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 | Method | Path | Auth | Purpose | Source |
 |---|---|---|---|---|
 | `GET` | `/api/gh-auth` | Dashboard auth/session | GitHub Auth | `pkg/dashboard/api.go:204` |
-| `GET` | `/api/gh-rate-limits` | Dashboard auth/session | GitHub Rate Limits | `pkg/dashboard/api.go:205` |
+| `GET` | `/api/gh-rate-limits` | Dashboard auth/session | GitHub Rate Limits: the core, GraphQL and search buckets, the API budget `mode` with its `recent` conserve and critical stretches (last 24h), `top_consumers` and the ETag cache. `projection` is the charged core burn per minute over the last 10 minutes, `agent:*` proxy calls included, with `calls_to_conserve` / `calls_to_critical`, the `conserve_at` / `critical_at` / `exhausted_at` reached before the reset or `lasts_until_reset`, and `top_burners`; `null` with `projection_reason` while there is too little history ([#23151](https://github.com/hivecommons/hive/issues/23151)). `?top=N` sets the `top_consumers` rows and `?usage=1` adds the per-caller hour; see [Burn rate and projected run-out](../operator-reference/runtime-and-quota.md#burn-rate-and-projected-run-out) | `pkg/dashboard/api.go:205` |
 | `GET` | `/api/gh-user-auth/status` | Public | GitHub User Auth Status | `pkg/dashboard/api.go:206` |
 | `POST` | `/api/gh-user-auth/start` | Public | GitHub User Auth Start | `pkg/dashboard/api.go:207` |
 | `POST` | `/api/gh-user-auth/poll` | Public | GitHub User Auth Poll | `pkg/dashboard/api.go:208` |
