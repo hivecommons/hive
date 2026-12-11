@@ -165,6 +165,10 @@ type Options struct {
 	// alongside hive's own and the service account's (#18819). Names only.
 	ImagePullSecrets []string
 	// ExtraVolumes mounts additional claims (a compile cache, a model store).
+	// An entry whose claim repeats the workspace claim, or an earlier entry,
+	// becomes another mount of that claim's volume, never a second volume:
+	// one claim as two volume entries hangs kubelet volume setup on some
+	// clusters.
 	ExtraVolumes []VolumeMount
 	// TTLSeconds is the Job's ttlSecondsAfterFinished (default one hour).
 	TTLSeconds int
@@ -544,15 +548,28 @@ func (l *Launcher) jobManifest(ns, name, subPath string, spec sandbox.LaunchSpec
 		"mountPath": mount,
 		"subPath":   subPath,
 	}}
+	// claimVolume maps each claim to the pod volume it is already mounted
+	// as. A claim mounted as two volume entries wedges kubelet volume setup
+	// on some clusters (seen on OpenShift with an NFS-backed claim: the pod
+	// stays Pending, ready-to-start false, with no events at all, until the
+	// start grace kills it as job_never_started), so an entry repeating a
+	// claim becomes another mount of the volume that claim already has. The
+	// venv cache (#21499) rides the workspace claim this way.
+	claimVolume := map[string]string{l.Options.WorkspaceClaim: "workspace"}
 	for i, v := range l.Options.ExtraVolumes {
 		vname := v.Name
 		if vname == "" {
 			vname = fmt.Sprintf("extra-%d", i)
 		}
-		volumes = append(volumes, map[string]any{
-			"name":                  vname,
-			"persistentVolumeClaim": map[string]any{"claimName": v.Claim, "readOnly": v.ReadOnly},
-		})
+		if reused, ok := claimVolume[v.Claim]; ok {
+			vname = reused
+		} else {
+			claimVolume[v.Claim] = vname
+			volumes = append(volumes, map[string]any{
+				"name":                  vname,
+				"persistentVolumeClaim": map[string]any{"claimName": v.Claim, "readOnly": v.ReadOnly},
+			})
+		}
 		mount := map[string]any{"name": vname, "mountPath": v.MountPath, "readOnly": v.ReadOnly}
 		if strings.TrimSpace(v.SubPath) != "" {
 			mount["subPath"] = v.SubPath
