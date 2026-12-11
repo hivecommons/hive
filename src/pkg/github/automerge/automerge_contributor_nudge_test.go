@@ -309,7 +309,7 @@ func TestContributorNudgeTerminalDisabledAndNilSink(t *testing.T) {
 	if _, err := e.ApplyStageLabels(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(nudgeComments(api)) != 0 || len(api.commentEdits) != 1 || !strings.Contains(api.commentEdits[0], "reason=status-failure head=aaa n=2") {
+	if len(nudgeComments(api)) != 0 || len(api.commentEdits) != 1 || !strings.Contains(api.commentEdits[0], "reason=check-failing head=aaa n=2") {
 		t.Fatalf("renudge interval: comments=%v edits=%v", api.comments, api.commentEdits)
 	}
 	// A hive-authored PR (self lane → 070-fixing) is never nudged.

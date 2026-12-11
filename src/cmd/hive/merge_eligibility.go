@@ -204,6 +204,7 @@ func stageLabelPolicyFunc(cfg *config.Config) func() automerge.StageLabelPolicy 
 			BaseRedRememberedReady:    stageBaseRedRememberedReady,
 			ForkGuard:                 stageForkGuard,
 			HeldWorkflowRuns:          stageHeldWorkflowRuns,
+			TransientCITriaged:        stageTransientCITriaged,
 			DCORequired:               stage.DCO.RequiredFor,
 			SquashOnly:                cfg.AutoMerge.SquashOnlyFor,
 			QuietNotifications:        cfg.GitHub.Notifications.Quiet(),

@@ -617,8 +617,12 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 	// through the Actions API, not a fix task (#22622): the contributor
 	// cannot re-run anything (the relay's task token has no Actions write)
 	// and the empty "retrigger CI" commit the task used to invite discards
-	// the run's cache and starts every workflow from scratch.
-	if ciFailure && c.suppressNudgeWithCIRerun(ctx, obs) {
+	// the run's cache and starts every workflow from scratch. So is a head
+	// the hive's own scanner triaged as transient (#22886): a step timeout
+	// concludes `failure`, and every fix task on it ended with nothing to
+	// change.
+	transient := ciFailure && policy.TransientCITriaged != nil && policy.TransientCITriaged(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA)
+	if ciFailure && c.suppressNudgeWithCIRerun(ctx, obs, transient) {
 		return 0, nil
 	}
 	// A head-only rewrite (ordinal 0) keeps the class's recorded count in
@@ -745,18 +749,7 @@ func withoutForkGuard(checks, guard []string) []string {
 // a known-empty required set), so the nudge listed `check-failure` instead
 // of the check that failed.
 func bareCIToken(entry string) bool {
-	rest, ok := strings.CutPrefix(entry, "check-")
-	if !ok {
-		rest, ok = strings.CutPrefix(entry, "status-")
-	}
-	if !ok {
-		return false
-	}
-	switch rest {
-	case "failure", "error", "timed_out", "cancelled", "action_required", "startup_failure", "stale":
-		return true
-	}
-	return false
+	return stagelabels.BareCIToken(entry)
 }
 
 // nameBareCIChecks replaces the CI gate's bare tokens in checks with the
