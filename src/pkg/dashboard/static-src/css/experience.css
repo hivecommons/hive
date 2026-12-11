@@ -1,0 +1,356 @@
+/* Experience layers, the getting-started gate and the Skin Coach
+   (RFC #22969, ADR-0102 sections 6 and 9). Visibility and defaults only:
+   nothing here changes permissions or the look tokens. */
+
+.xp-section-hidden,
+.xp-nav-hidden,
+.xp-control-hidden {
+  display: none !important;
+}
+
+/* ── Getting-started gate ─────────────────────────────────────────────── */
+
+body.onboarding-gate-open #oc-sidebar,
+body.onboarding-gate-open .oc-nav-item,
+body.onboarding-gate-open #hive-dashboard-root > [data-dashboard-section] {
+  display: none !important;
+}
+
+body.onboarding-gate-open #acmm-badge,
+body.onboarding-gate-open #acmm-main-badge,
+body.onboarding-gate-open #oc-settings-btn,
+body.onboarding-gate-open #oc-matrix-tab,
+body.onboarding-gate-open [id="feedback-bug-btn"],
+body.onboarding-gate-open .layout-toggle,
+body.onboarding-gate-open #oc-xp-tier,
+body.onboarding-gate-open #skin-coach-btn,
+body.onboarding-gate-open #oc-providers,
+body.onboarding-gate-open #oc-health,
+body.onboarding-gate-open #oc-waiting-on-you,
+body.onboarding-gate-open #oc-meeting-indicator,
+body.onboarding-gate-open #oc-subscription-gauge,
+body.onboarding-gate-open .usage-mini {
+  display: none !important;
+}
+
+.onboarding-gate {
+  display: block;
+  max-width: 860px;
+  margin: var(--sp-10, 2.5rem) auto var(--sp-12, 3rem) auto;
+  padding-left: var(--sp-6, 1.5rem);
+  padding-right: var(--sp-6, 1.5rem);
+}
+
+.onboarding-gate[hidden] {
+  display: none !important;
+}
+
+.onboarding-gate-card {
+  border: 1px solid var(--line, var(--border));
+  border-radius: var(--r-lg, 14px);
+  background: var(--panel, var(--surface-1));
+  padding: var(--sp-8, 2rem);
+  display: grid;
+  gap: var(--sp-5, 1.25rem);
+  box-shadow: var(--shadow-card);
+}
+
+.onboarding-gate-eyebrow,
+.skin-coach-eyebrow {
+  font-size: var(--fs-xs, 0.72rem);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.onboarding-gate-card h2 {
+  margin: 0;
+  font-size: var(--fs-2xl, 1.6rem);
+}
+
+.onboarding-gate-note {
+  margin: 0;
+  color: var(--muted);
+  max-width: 62ch;
+}
+
+.onboarding-gate-progress-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4, 0.75rem);
+  font-size: var(--fs-sm, 0.85rem);
+  color: var(--muted);
+}
+
+.onboarding-gate-progress-row progress {
+  flex: 1;
+  height: 10px;
+  accent-color: var(--brand);
+}
+
+.onboarding-gate-steps {
+  display: grid;
+  gap: var(--sp-4, 0.75rem);
+}
+
+.onboarding-gate-step {
+  border: 1px solid var(--line, var(--border));
+  border-radius: var(--r, 8px);
+  padding: var(--sp-4, 0.75rem) var(--sp-5, 1.25rem);
+  background: var(--surface-0, transparent);
+}
+
+.onboarding-gate-step.done {
+  border-color: color-mix(in srgb, var(--status-ok) 45%, var(--line, var(--border)));
+}
+
+.onboarding-gate-step-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3, 0.5rem);
+}
+
+.onboarding-gate-step-head h3 {
+  margin: 0;
+  font-size: var(--fs-base, 1rem);
+  flex: 1;
+}
+
+.onboarding-gate-step-icon {
+  width: 24px;
+  text-align: center;
+}
+
+.onboarding-gate-step-state {
+  font-size: var(--fs-xs, 0.72rem);
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.onboarding-gate-step.done .onboarding-gate-step-state {
+  color: var(--status-ok);
+}
+
+.onboarding-gate-step p {
+  margin: var(--sp-2, 0.35rem) 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm, 0.85rem);
+}
+
+.onboarding-gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3, 0.5rem);
+  margin-top: var(--sp-3, 0.5rem);
+}
+
+.onboarding-gate-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4, 0.75rem);
+  font-size: var(--fs-sm, 0.85rem);
+  border-top: 1px solid var(--line, var(--border));
+  padding-top: var(--sp-4, 0.75rem);
+}
+
+.onboarding-gate-signout {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
+
+body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
+  animation: xp-reveal 360ms ease-out both;
+}
+
+@keyframes xp-reveal {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
+    animation: none;
+  }
+}
+
+/* ── Skin Coach ───────────────────────────────────────────────────────── */
+
+.skin-coach-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-6, 1.5rem);
+  background: color-mix(in srgb, var(--surface-0) 55%, transparent);
+}
+
+.skin-coach-overlay.hidden,
+.skin-coach-overlay[hidden] {
+  display: none !important;
+}
+
+.skin-coach-panel {
+  width: min(560px, 100%);
+  max-height: 86vh;
+  overflow: auto;
+  border: 1px solid var(--line, var(--border));
+  border-radius: var(--r-lg, 14px);
+  background: var(--panel, var(--surface-1));
+  color: var(--text);
+  box-shadow: var(--shadow-modal);
+}
+
+.skin-coach-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4, 0.75rem);
+  padding: var(--sp-5, 1.25rem) var(--sp-6, 1.5rem);
+  border-bottom: 1px solid var(--line, var(--border));
+}
+
+.skin-coach-head h2 {
+  margin: 0;
+  font-size: var(--fs-xl, 1.3rem);
+}
+
+.skin-coach-close {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font-size: var(--fs-xl);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.skin-coach-body {
+  padding: var(--sp-5, 1.25rem) var(--sp-6, 1.5rem) var(--sp-6, 1.5rem);
+  display: grid;
+  gap: var(--sp-4, 0.75rem);
+}
+
+.skin-coach-intro,
+.skin-coach-fine {
+  margin: 0;
+  color: var(--muted);
+}
+
+.skin-coach-fine {
+  font-size: var(--fs-xs, 0.72rem);
+}
+
+.skin-coach-progress {
+  font-size: var(--fs-xs, 0.72rem);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.skin-coach-question {
+  margin: 0;
+  font-size: var(--fs-lg, 1.15rem);
+}
+
+.skin-coach-options {
+  display: grid;
+  gap: var(--sp-2, 0.35rem);
+}
+
+.skin-coach-option {
+  text-align: left;
+  padding: var(--sp-3, 0.5rem) var(--sp-4, 0.75rem);
+  border: 1px solid var(--line, var(--border));
+  border-radius: var(--r, 8px);
+  background: var(--surface-0, transparent);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+
+.skin-coach-option:hover,
+.skin-coach-option:focus-visible {
+  border-color: var(--brand);
+}
+
+.skin-coach-nav,
+.skin-coach-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3, 0.5rem);
+}
+
+.skin-coach-proposal {
+  display: grid;
+  gap: var(--sp-3, 0.5rem);
+}
+
+.skin-coach-swatch {
+  height: 64px;
+  border-radius: var(--r, 8px);
+  border: 1px solid var(--line, var(--border));
+}
+
+.skin-coach-swatch--calm { background: linear-gradient(135deg, var(--surface-0), var(--surface-2)); }
+.skin-coach-swatch--dark { background: linear-gradient(135deg, var(--surface-0), var(--surface-3)); }
+.skin-coach-swatch--retro { background: linear-gradient(135deg, var(--surface-0), var(--amber)); }
+.skin-coach-swatch--bright { background: linear-gradient(135deg, var(--surface-1), var(--surface-2)); }
+.skin-coach-swatch--compact { background: linear-gradient(135deg, var(--surface-2), var(--muted)); }
+.skin-coach-swatch--bold { background: linear-gradient(135deg, var(--brand), var(--status-info), var(--status-ok)); }
+
+.skin-coach-summary {
+  display: grid;
+  gap: var(--sp-1, 0.25rem);
+}
+
+.skin-coach-label {
+  display: inline-block;
+  min-width: 64px;
+  color: var(--muted);
+  font-size: var(--fs-sm, 0.85rem);
+}
+
+.skin-coach-reasons {
+  margin: 0;
+  padding-left: var(--sp-6, 1.5rem);
+  color: var(--muted);
+}
+
+.skin-coach-tweak {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3, 0.5rem);
+  align-items: flex-end;
+}
+
+.skin-coach-tweak label {
+  display: grid;
+  gap: var(--sp-1, 0.25rem);
+  font-size: var(--fs-sm, 0.85rem);
+}
+
+.skin-coach-tweak select {
+  background: var(--surface-0, transparent);
+  color: var(--text);
+  border: 1px solid var(--line, var(--border));
+  border-radius: var(--r-sm, 4px);
+  padding: var(--sp-2, 0.35rem) var(--sp-3, 0.5rem);
+}
+
+@media (max-width: 640px) {
+  .skin-coach-overlay { padding: 0; align-items: stretch; }
+  .skin-coach-panel { width: 100%; max-height: 100dvh; border-radius: var(--r-none, 0); }
+  .onboarding-gate { margin-top: var(--sp-5, 1.25rem); padding-left: var(--sp-3, 0.5rem); padding-right: var(--sp-3, 0.5rem); }
+  .onboarding-gate-card { padding: var(--sp-5, 1.25rem); }
+}

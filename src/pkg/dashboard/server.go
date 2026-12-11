@@ -2144,6 +2144,7 @@ func (s *Server) registerCoreRoutes() {
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)
 	s.mux.HandleFunc("GET /api/status/summary", s.handleStatusSummary)
 	s.mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
+	s.mux.HandleFunc("GET /api/experience/layers", s.handleExperienceLayers)
 	s.mux.HandleFunc("GET /api/classifier/stats", s.handleClassifierStats)
 	s.mux.HandleFunc("POST "+adminMCPEndpointPath, s.handleAdminMCP)
 	s.mux.HandleFunc("GET /api/overview/issues.csv", s.handleOverviewIssuesCSV)
@@ -3022,6 +3023,13 @@ func (s *Server) isPublicPath(path string) bool {
 		return true
 	case path == "/api/style":
 		// Sanitized, same-origin CSS for public snapshot/read-only preview links.
+		return true
+	case path == "/api/experience/layers":
+		// Experience layer catalog (RFC #22969). Static presentation metadata:
+		// sections, defaults and control gates, with no identity, config or
+		// secret in the payload. The browser needs it before the first status
+		// render, and the gate itself still comes from the signed-in
+		// /api/onboarding/status.
 		return true
 	case path == "/api/themes" || path == "/api/theme.css":
 		// Shared dashboard/contributor theme catalog and stylesheet. /contribute is
