@@ -121,6 +121,12 @@ type humanApprovalEntry struct {
 	login string
 }
 
+type humanReviewsEntry struct {
+	head     string
+	at       time.Time
+	requests []prstage.ChangeRequestRef
+}
+
 // headTrustedApproval is the trusted approval on obs's head for a route
 // that would ask for one when no lane noted it this pass: an APPROVED review
 // that reaches the head (on it, or carried over the hive's base merges) and,
@@ -774,7 +780,20 @@ func (c *Engine) routeHuman(ctx context.Context, tracker *StageTracker, key stri
 	}
 
 	requests := obs.Detail.StandingChangeRequests
-	if !obs.Detail.ReviewsKnown {
+	known := obs.Detail.ReviewsKnown
+	fresh := known
+	if !known {
+		tracker.mu.Lock()
+		detail := tracker.details[key]
+		entry, cached := tracker.humanReviews[key]
+		tracker.mu.Unlock()
+		if detail.ReviewsKnown {
+			requests, known, fresh = detail.StandingChangeRequests, true, true
+		} else if cached && entry.head == obs.HeadSHA && now.Sub(entry.at) < humanChecksTTL {
+			requests, known = entry.requests, true
+		}
+	}
+	if !known {
 		if c.gh == nil {
 			e.Cause = stagelabels.CauseDecision
 			e.CauseReason = "GitHub reviews could not be read; check for outstanding change requests before merging"
@@ -799,6 +818,15 @@ func (c *Engine) routeHuman(ctx context.Context, tracker *StageTracker, key stri
 			opts.Page = resp.NextPage
 		}
 		requests = c.standingChangeRequests(reviews)
+		fresh = true
+	}
+	if fresh {
+		tracker.mu.Lock()
+		if tracker.humanReviews == nil {
+			tracker.humanReviews = map[string]humanReviewsEntry{}
+		}
+		tracker.humanReviews[key] = humanReviewsEntry{head: obs.HeadSHA, at: now, requests: requests}
+		tracker.mu.Unlock()
 	}
 	var clauses []string
 	for _, request := range requests {
