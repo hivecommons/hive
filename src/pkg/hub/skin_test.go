@@ -8,16 +8,21 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard/skin"
 )
 
-// themeAppliesToHubCount counts the catalog presets a hub list may show:
-// every theme whose scopes are empty (dashboard-only) or include
+// hubApplicableBuiltinCount counts the built-in skins a hub list may show:
+// every preset whose scopes are empty (dashboard-only) or include
 // "dashboard".
-func themeAppliesToHubCount(t *testing.T) int {
+func hubApplicableBuiltinCount(t *testing.T) int {
 	t.Helper()
+	builtins, err := skin.Builtins()
+	if err != nil {
+		t.Fatalf("skin.Builtins: %v", err)
+	}
 	n := 0
-	for _, th := range config.DashboardThemeCatalog() {
-		if hubThemeAppliesToSurface(th) {
+	for _, sk := range builtins {
+		if hubSkinAppliesToHub(sk) {
 			n++
 		}
 	}
@@ -53,7 +58,7 @@ func TestHubSkinsListServesBuiltinsForHubSurface(t *testing.T) {
 	if payload.Default != "hive/hive" || payload.Safe != "hive/hive" {
 		t.Fatalf("default=%q safe=%q, want the safe default hive/hive", payload.Default, payload.Safe)
 	}
-	if want := themeAppliesToHubCount(t); len(payload.Skins) != want {
+	if want := hubApplicableBuiltinCount(t); len(payload.Skins) != want {
 		t.Fatalf("listed %d skins, want the %d dashboard-scope presets", len(payload.Skins), want)
 	}
 	found := false
@@ -178,17 +183,26 @@ func TestHubSkinCSSMatchesThemeCSS(t *testing.T) {
 	}
 }
 
-// The digest is the S-02 canonical-JSON digest of the wrapped skin document,
-// so the same preset reports the same digest on every request.
-func TestHubSkinDigestIsStablePerPreset(t *testing.T) {
-	first := hubSkinFromTheme(config.DashboardThemeCatalog()[0])
-	second := hubSkinFromTheme(config.DashboardThemeCatalog()[0])
-	if first.Digest == "" || first.Digest != second.Digest {
-		t.Fatalf("digest not stable: %q vs %q", first.Digest, second.Digest)
+// The catalogue digest is the skin document's own (S-02 canonical JSON), so
+// the same preset reports the same digest on the hub and the spoke.
+func TestHubSkinDigestMatchesSkinDocument(t *testing.T) {
+	builtins, err := skin.Builtins()
+	if err != nil {
+		t.Fatalf("skin.Builtins: %v", err)
 	}
-	other := hubSkinFromTheme(config.DashboardThemeCatalog()[1])
-	if other.Digest == first.Digest {
-		t.Fatalf("two presets share a digest: %q", first.Digest)
+	if len(builtins) < 2 {
+		t.Fatal("too few built-ins to compare")
+	}
+	nord, ok := skin.Builtin("hive/nord")
+	if !ok {
+		t.Fatal("hive/nord missing from skin.Builtins")
+	}
+	item := hubSkinListItemFromSkin(nord)
+	if item.Digest == "" || item.Digest != nord.Digest {
+		t.Fatalf("catalogue digest %q differs from the skin document digest %q", item.Digest, nord.Digest)
+	}
+	if builtins[0].Digest == builtins[1].Digest {
+		t.Fatalf("two presets share a digest: %q", builtins[0].Digest)
 	}
 }
 

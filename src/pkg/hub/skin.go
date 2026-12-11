@@ -14,10 +14,12 @@ import (
 // dashboard is the `hub` skin surface: assets/dashboard.html links
 // /api/skin.css?surface=hub and maps the hub's --hub-dashboard-* names onto
 // the ADR-0018 tokens those stylesheets override. This file serves that
-// contract on the hub binary with the same shapes the spoke endpoints use:
-// every embedded theme preset is a built-in skin hive/<id>@1.0.0 whose CSS is
-// byte-identical to the theme's, `?skin=off` is safe mode, an unknown skin is
-// a 404, and responses carry an ETag with 60 s revalidation.
+// contract on the hub binary with the same shapes the spoke endpoints use
+// (pkg/dashboard/api_skin.go): every embedded theme preset is a built-in skin
+// hive/<id>@1.0.0 whose CSS is byte-identical to the theme's, `?skin=off` is
+// safe mode, an unknown skin is a 404, and responses carry an ETag with 60 s
+// revalidation. Skin refs resolve through the shared skin package, so a ref
+// means the same skin on both surfaces.
 //
 // The hub has no per-hive look of its own yet (that arrives with the S-33
 // catalogue), so its current look IS the safe default — which is also the
@@ -25,20 +27,13 @@ import (
 
 const (
 	// hubSkinSurface is the only surface the hub serves skin CSS for; the
-	// spoke dashboard and contributor pages own theirs.
+	// spoke dashboard and contributor pages own theirs. Built-ins carry the
+	// surfaces their theme scopes map to on the spoke; whether a preset may
+	// dress the hub is decided here, from the same "dashboard" scope.
 	hubSkinSurface = "hub"
 	// hubSkinSafeMode is the ?skin= value that forces the safe default
 	// whatever the viewer picked (ADR-0102 safe mode).
 	hubSkinSafeMode = "off"
-	// hubSkinBuiltinOwner and hubSkinBuiltinVersion mirror the reserved
-	// built-in skin prefix and version (ADR-0102): a preset edit ships with
-	// a hive release, so the release, not this number, tells two copies
-	// apart.
-	hubSkinBuiltinOwner   = "hive"
-	hubSkinBuiltinVersion = "1.0.0"
-	// hubSkinBuiltinLicense is the default licence for built-in skins
-	// (ADR-0102 open question 4).
-	hubSkinBuiltinLicense = "CC-BY-4.0"
 	// hubSkinsGalleryDefaultURL is the marketplace storefront (built in
 	// hivecommons/docs, S-40) that the hub's /skins hands viewers to.
 	hubSkinsGalleryDefaultURL = "https://docs.hivecommons.dev/skins"
@@ -73,29 +68,31 @@ func (s *HubServer) registerSkinRoutes() {
 }
 
 // handleHubSkinsList serves the skin catalogue the My Hives skin card
-// renders: every theme preset that applies to a dashboard, wrapped as the
-// built-in skin hive/<id>, plus the hub's default look. Presentation only —
-// names, swatches and digests, never data or permissions — so like the
-// spoke's skin routes it is public.
+// renders: every built-in skin whose preset may dress a dashboard, plus the
+// hub's default look. Presentation only — names, swatches and digests, never
+// data or permissions — so like the spoke's skin routes it is public.
 func (s *HubServer) handleHubSkinsList(w http.ResponseWriter, r *http.Request) {
 	surface := strings.TrimSpace(r.URL.Query().Get("surface"))
 	// The hub serves only its own surface; a request for another surface is
 	// a client bug and gets an empty catalogue, the same answer the spoke
 	// gives for a surface no skin covers.
 	applies := surface == "" || surface == hubSkinSurface
-	cat := config.DashboardThemeCatalog()
-	items := make([]hubSkinListItem, 0, len(cat))
-	for _, th := range cat {
-		if applies && hubThemeAppliesToSurface(th) {
-			items = append(items, hubSkinFromTheme(th))
+	builtins, err := skin.Builtins()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	items := make([]hubSkinListItem, 0, len(builtins))
+	for _, sk := range builtins {
+		if applies && hubSkinAppliesToHub(sk) {
+			items = append(items, hubSkinListItemFromSkin(sk))
 		}
 	}
-	safe := hubSkinDefaultID()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"skins":   items,
-		"default": safe,
-		"safe":    safe,
+		"default": skin.DefaultID,
+		"safe":    skin.DefaultID,
 	})
 }
 
@@ -154,48 +151,32 @@ func (s *HubServer) handleSkinsRedirect(w http.ResponseWriter, r *http.Request) 
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
-// hubSkinDefaultID names the look the hub wears when nothing is picked. The
-// hub has no configured look, so its default and its safe mode are the same
-// built-in skin.
-func hubSkinDefaultID() string {
-	return hubSkinBuiltinOwner + "/" + config.DefaultDashboardThemeID()
-}
-
 // hubSkinTheme resolves a skin ref to the theme it compiles from. No ref and
-// the safe mode (?skin=off) both mean the safe default; anything else must
-// name a built-in hive/<id>[@1.0.0], accepting a bare theme id and its
-// legacy aliases like the spoke's skin refs do.
+// the safe mode (?skin=off) both mean the safe default; anything else
+// resolves through the shared skin package, so hive/<id>[@1.0.0], bare theme
+// ids and legacy aliases all mean what they mean on the spoke.
 func hubSkinTheme(ref string) (config.DashboardTheme, bool) {
 	if ref == "" || ref == hubSkinSafeMode {
 		return config.DashboardThemeBuiltin(config.DefaultDashboardThemeID())
 	}
-	id, version, _ := strings.Cut(ref, "@")
-	if version != "" && version != hubSkinBuiltinVersion {
+	sk, ok := skin.Builtin(ref)
+	if !ok || !hubSkinAppliesToHub(sk) {
 		return config.DashboardTheme{}, false
 	}
-	owner, slug, hasOwner := strings.Cut(id, "/")
-	if hasOwner {
-		if owner != hubSkinBuiltinOwner {
-			return config.DashboardTheme{}, false
-		}
-	} else {
-		slug = owner
-	}
-	th, ok := config.DashboardThemeBuiltin(slug)
-	if !ok || !hubThemeAppliesToSurface(th) {
-		return config.DashboardTheme{}, false
-	}
-	return th, true
+	return sk.Spec.Theme.Theme, true
 }
 
-// hubThemeAppliesToSurface reports whether a theme preset may dress the hub
-// dashboard: scopes are the theme package's, where a missing scope means
-// dashboard-only and "dashboard" covers every dashboard-shaped surface.
-func hubThemeAppliesToSurface(th config.DashboardTheme) bool {
-	if len(th.Scopes) == 0 {
+// hubSkinAppliesToHub reports whether a built-in skin's preset may dress the
+// hub dashboard. A preset's scopes are the theme package's, where a missing
+// scope means dashboard-only and "dashboard" covers every dashboard-shaped
+// surface; the spoke maps that scope to its own surface, and this is the
+// hub's reading of the same scope.
+func hubSkinAppliesToHub(sk skin.Skin) bool {
+	scopes := sk.Spec.Theme.Scopes
+	if len(scopes) == 0 {
 		return true
 	}
-	for _, sc := range th.Scopes {
+	for _, sc := range scopes {
 		if sc == "dashboard" {
 			return true
 		}
@@ -203,40 +184,22 @@ func hubThemeAppliesToSurface(th config.DashboardTheme) bool {
 	return false
 }
 
-// hubSkinFromTheme wraps a theme preset as the built-in skin hive/<id>. The
-// theme is carried unchanged in spec.theme (gate G1: zero visual change) and
-// the digest is the S-02 canonical-JSON digest of that document, so the same
-// preset always reports the same digest. Surfaces is the hub's own view —
-// the surfaces this server serves the skin for.
-func hubSkinFromTheme(th config.DashboardTheme) hubSkinListItem {
-	doc := skin.Skin{
-		APIVersion: skin.APIVersion,
-		Kind:       skin.KindSkin,
-		Metadata: skin.Metadata{
-			ID:          hubSkinBuiltinOwner + "/" + th.ID,
-			Name:        th.Name,
-			Version:     hubSkinBuiltinVersion,
-			Description: th.Description,
-			Author:      th.Author,
-			License:     hubSkinBuiltinLicense,
-			Surfaces:    []string{hubSkinSurface},
-		},
-		Spec: skin.Spec{Theme: skin.ThemeSpec{Theme: th}},
-	}
-	digest, err := skin.Digest(&doc)
-	if err != nil {
-		digest = ""
-	}
+// hubSkinListItemFromSkin maps a built-in skin to its catalogue entry. The
+// digest is the skin document's own (S-02 canonical JSON), so the same
+// preset reports the same digest on the hub and the spoke; surfaces is the
+// hub's own view, the surfaces this server serves the skin for.
+func hubSkinListItemFromSkin(sk skin.Skin) hubSkinListItem {
+	th := sk.Spec.Theme.Theme
 	return hubSkinListItem{
-		ID:          doc.Metadata.ID,
-		Version:     hubSkinBuiltinVersion,
-		Name:        th.Name,
-		Description: th.Description,
-		Author:      th.Author,
+		ID:          sk.Metadata.ID,
+		Version:     sk.Metadata.Version,
+		Name:        sk.Metadata.Name,
+		Description: sk.Metadata.Description,
+		Author:      sk.Metadata.Author,
 		Dark:        th.Dark,
 		Swatches:    hubSkinSwatches(th),
 		Surfaces:    []string{hubSkinSurface},
-		Digest:      digest,
+		Digest:      sk.Digest,
 		Source:      "built-in",
 	}
 }
