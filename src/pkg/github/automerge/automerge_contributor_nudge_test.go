@@ -568,3 +568,26 @@ func TestTrustedHuman071NoteNeutralisesCopiedMentions(t *testing.T) {
 		t.Fatalf("copied logins not kept readably: %s", got)
 	}
 }
+
+// TestNudgeDiagnosisHumanAsksTellContributorToPush pins
+// hivecommons/hive#23069: the contributor nudge goes only to contributor PRs,
+// which the hive never pushes to, so a maintainer's changes request or
+// decision answer must tell the author to push, never that the hive will.
+func TestNudgeDiagnosisHumanAsksTellContributorToPush(t *testing.T) {
+	for _, reason := range []string{autoMergeReasonHumanChangesRequested, stageReasonDecisionAnswered} {
+		t.Run(reason, func(t *testing.T) {
+			checks, asks, human := nudgeDiagnosis(reason, stageDetail{})
+			if len(checks) != 0 || !human || len(asks) != 1 {
+				t.Fatalf("nudgeDiagnosis(%q) = checks %v asks %v human %v, want one human ask", reason, checks, asks, human)
+			}
+			if strings.Contains(asks[0], "the hive is pushing") || !strings.Contains(asks[0], "push") {
+				t.Fatalf("ask %q must tell the contributor to push, not promise a hive push", asks[0])
+			}
+			n := ContributorNudge{Author: "alice", HeadSHA: "abc1234", Nudge: 1, Reason: reason, ReviewAsks: asks}
+			body := ContributorNudgeComment(n, ContributorNudgeOutcome{})
+			if !strings.Contains(body, asks[0]) || strings.Contains(body, "the hive is pushing") {
+				t.Fatalf("nudge comment = %q, want the ask and no hive-push promise", body)
+			}
+		})
+	}
+}

@@ -148,6 +148,15 @@ type ContributorNudgeSink interface {
 	Resolve(ctx context.Context, owner, repo string, number int)
 }
 
+// humanChangesRequestedAsk and decisionAnsweredAsk tell a contributor what
+// to do after a maintainer's Request changes review or decision answer. The
+// hive does not push to a PR it did not open, so neither may promise a hive
+// push (hivecommons/hive#23069).
+const (
+	humanChangesRequestedAsk = "a maintainer requested changes: read the latest Request changes review on this PR and push a new head that addresses each point"
+	decisionAnsweredAsk      = "a maintainer answered the decision question with an instruction: read the latest maintainer comment on this PR and push a new head that follows it"
+)
+
 // nudgeDiagnosis splits a lane reason into failing checks and review asks.
 func nudgeDiagnosis(reason string, d stageDetail) (checks, asks []string, human bool) {
 	r := strings.TrimSpace(reason)
@@ -170,10 +179,13 @@ func nudgeDiagnosis(reason string, d stageDetail) (checks, asks []string, human 
 		asks = append(asks, "a reviewer requested changes")
 		human = true
 	case r == autoMergeReasonHumanChangesRequested:
-		asks = append(asks, "a maintainer requested changes; the hive is pushing the fix")
+		// The contributor nudge only runs for contributor PRs, which the
+		// hive never pushes to: the author must push the fix
+		// (hivecommons/hive#23069).
+		asks = append(asks, humanChangesRequestedAsk)
 		human = true
 	case r == stageReasonDecisionAnswered:
-		asks = append(asks, "a maintainer answered the decision question with an instruction; the hive is pushing the fix")
+		asks = append(asks, decisionAnsweredAsk)
 		human = true
 	case r == contributorLaneReasonChangesRequested, r == stagelabels.LaneReasonChangesRequested:
 		asks = append(asks, swarmChangesAsks(d)...)
