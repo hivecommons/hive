@@ -119,6 +119,16 @@ type ProjectConfig struct {
 	// repo_policies[].red_main_cancelled_is_red overrides it per repo. See
 	// RepoRedMainCancelledIsRed in repo_policy.go.
 	RedMainCancelledIsRed *bool `yaml:"red_main_cancelled_is_red,omitempty" json:"red_main_cancelled_is_red,omitempty"`
+	// DraftFirst opens hive and relay-contributor PRs as drafts and marks
+	// them ready once the work is complete (hivecommons/hive#22937), so a
+	// repository's full PR suite runs on the finished head instead of on
+	// every intermediate push. Off by default;
+	// repo_policies[].draft_first overrides it per repo. See draft_first.go.
+	DraftFirst bool `yaml:"draft_first,omitempty" json:"draft_first,omitempty"`
+	// DraftFirstSettle is how long a draft-first PR's head must stay
+	// unchanged before the hive marks it ready (a Go duration, default
+	// DefaultDraftFirstSettle). See draft_first.go.
+	DraftFirstSettle string `yaml:"draft_first_settle,omitempty" json:"draft_first_settle,omitempty"`
 	// RedMainSettledLookback is how many commits of a base branch, the tip
 	// included, a base read walks for a check's newest settled result
 	// (hivecommons/hive#22658): 1 to 100. Unset means 20;

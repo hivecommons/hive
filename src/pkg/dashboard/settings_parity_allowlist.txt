@@ -643,6 +643,7 @@ project.repo_policies[].label_driven_supersede_park_actors[] # TODO #11854
 project.repo_policies[].repo # TODO #11854
 project.repo_policies[].reporter_trust_hold # TODO #11854
 project.repo_policies[].review_event # TODO #20137 (request-changes reviews; Settings control pending)
+project.repo_policies[].draft_first # yaml-only (#22937)
 project.repo_policies[].self_authorization_hold # TODO #11854
 project.repo_policies[].sparse_checkout_ignore_paths # TODO #22190 (sparse checkout of ignore_paths; Settings control pending)
 project.repos[] # TODO #11854
@@ -923,6 +924,8 @@ model_roles.<key>.reasoning_effort # TODO #11854
 planning.design_approved_status # TODO #11854
 planning.design_requested_status # TODO #11854
 project.merge_front_timeout # TODO #11854
+project.draft_first # yaml-only (#22937)
+project.draft_first_settle # yaml-only (#22937)
 project.red_main_cancelled_is_red # yaml-only (#22658)
 project.red_main_settled_lookback # yaml-only (#22658)
 project.red_main_threshold # TODO #11854

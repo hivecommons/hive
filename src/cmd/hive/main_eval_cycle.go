@@ -961,6 +961,16 @@ func runEvalCycle(
 		sweepAnalysisFactCheck(ctx, cfg, ghClient, agentMgr, logger)
 	}
 
+	// Draft-first (hivecommons/hive#22937), default OFF: mark the App's
+	// draft-first drafts ready for review once their head has settled. The
+	// snapshot lists none unless a draft_first repo opened one, so with the
+	// setting off this does nothing. Not skipped under budget pressure: it
+	// costs GitHub calls only for a draft that is due, and a skipped tick
+	// would hold finished work back from review.
+	if ghClient != nil {
+		sweepDraftFirstReady(ctx, cfg, ghClient, actionable, logger, time.Now())
+	}
+
 	// Merge-hotspot advisor: at most hourly, score the files concurrent
 	// PRs keep colliding on (from the merge train's own records) and file
 	// one modularize issue per hotspot for the ci-maintainer lane through
