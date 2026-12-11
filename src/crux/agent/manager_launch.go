@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/taskmcp"
 )
@@ -167,9 +168,24 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	}
 	// Advisor lane (#9722): project the turn-end hook into the backend at
 	// launch — a settings argument for Claude Code — never a config-file edit.
-	if advisorFlag := m.advisorLaunchFlag(agent, backend, isInference); advisorFlag != "" {
-		launchCmd += advisorFlag
+	advisorFlag := m.advisorLaunchFlag(agent, backend, isInference)
+	cavemanHealthy := false
+	cavemanMissing := false
+	if backend == "claude" && !isInference {
+		cavemanMissing, cavemanHealthy = m.cavemanHooksMissing(agent)
 	}
+	if cavemanMissing {
+		settings, err := cavemanHookSettings(advisorFlag != "")
+		if err != nil {
+			m.logger.Warn("failed to isolate broken caveman plugin", "agent", agent.Name, "error", err)
+		} else {
+			advisorFlag = " --settings " + shellQuote(settings)
+			// A pane surviving a manager restart may still have the broken
+			// plugin loaded; the settings override needs a fresh process.
+			agent.forceRelaunch = true
+		}
+	}
+	launchCmd += advisorFlag
 	// Repeat-failure check (#14550): omp loads Hive's record extension with
 	// its own --extension, whether or not the advisor is on.
 	launchCmd += m.repeatFailureOmpLaunchFlag(agent, backend)
@@ -365,6 +381,9 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	m.tmuxSendLiteralForAgent(agent, fullCmd)
 	time.Sleep(textToEnterDelay)
 	m.tmuxSendEntersForAgent(agent)
+	if cavemanHealthy {
+		m.clearCondition(crux.ClassCavemanPluginMissing, agent.Name)
+	}
 
 	if isInference && !headless {
 		go m.dismissInferencePrompts(agent)
