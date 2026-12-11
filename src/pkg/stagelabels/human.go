@@ -482,7 +482,8 @@ const (
 	// imports this package). RouteHuman records it whatever lane reason
 	// handed the PR over, so a lane that stopped at a gate before its CI
 	// step records the guard too (projectbluefin/utah-packages#1258).
-	LaneReasonForkGuardPrefix = "fork-guard:"
+	LaneReasonForkGuardPrefix    = "fork-guard:"
+	LaneReasonFiledForHelpPrefix = "filed-for-help:"
 	// LaneReasonSupersededByMerge is the ledger reason when the hive closes
 	// its own PR because a merged PR superseded it (the issue it was for is
 	// closed, or the merged PR declares it) instead of parking it at 085 on
@@ -724,6 +725,9 @@ func withGates(e Evidence, r Route) Route {
 func routeProgress(e Evidence) Route {
 	fixing := FixingStageFor(e.SelfAuthored, e.AuthorKind)
 	summary := summarize(e)
+	if strings.HasPrefix(e.LaneReason, LaneReasonFiledForHelpPrefix) {
+		return Route{Stage: NeedsDecision, LaneReason: e.LaneReason, Reasons: []string{e.CauseReason}, Head: e.Head, Summary: summary}
+	}
 	var fix []string
 	var laneReason string
 	note := func(reason, lane string) {

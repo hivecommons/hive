@@ -59,6 +59,10 @@ func AgyLaunchEffort(model, effort string) string {
 //   - litellm sends a configured effort as `reasoning_effort` on every
 //     gateway request (hivecommons/hive#21416); unset leaves the gateway's
 //     default, so report the configured value.
+//   - copilot is launched with `--reasoning-effort` only for a concrete
+//     model and a level the CLI parses (CopilotLaunchEffort); Auto and
+//     unset mean the model's own default, which the hive does not resolve,
+//     so the answer is "" (hivecommons/hive#23087).
 //   - every other backend takes its effort from its own config, which the
 //     hive does not resolve here, so the honest answer is "".
 func ResolveReasoningEffort(backend, model, configured string) string {
@@ -70,11 +74,45 @@ func ResolveReasoningEffort(backend, model, configured string) string {
 		return ""
 	case "codex", "omp", GatewayKindLiteLLM:
 		return configured
+	case CopilotBackend:
+		return CopilotLaunchEffort(model, configured)
 	case ClaudeBackend:
 		if ValidEffort(ClaudeBackend, configured) {
 			return configured
 		}
 		return ""
+	}
+	return ""
+}
+
+// CopilotAutoModel is the Copilot CLI's auto-selection sentinel, shown to
+// operators as "Copilot Fusion (Auto)". Copilot picks the concrete model per
+// task, so a per-model reasoning effort has nothing to attach to: the Fusion
+// tier and the Auto routing profile are separate Copilot settings, never a
+// reasoning effort (hivecommons/hive#23087).
+const CopilotAutoModel = "auto"
+
+// CopilotReasoningEffortLevels is every value the pinned Copilot CLI's
+// `--reasoning-effort <level>` flag parses. It is a ceiling, not a menu:
+// which levels a given model offers comes from the SDK catalog
+// (supportedReasoningEfforts), and only those are offered and accepted at
+// set time. The launch path uses this list to drop a value the CLI could
+// not parse at all rather than break the agent's launch.
+var CopilotReasoningEffortLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// CopilotLaunchEffort returns the `--reasoning-effort` value a copilot agent
+// is launched with: the configured effort when the model is a concrete
+// Copilot model and the value is one the CLI parses, else "" (the model's
+// own default). Auto never carries an effort — the per-model level would
+// silently apply to whichever model Fusion routed to.
+func CopilotLaunchEffort(model, configured string) string {
+	if configured == "" || model == "" || strings.EqualFold(model, CopilotAutoModel) {
+		return ""
+	}
+	for _, v := range CopilotReasoningEffortLevels {
+		if v == configured {
+			return configured
+		}
 	}
 	return ""
 }

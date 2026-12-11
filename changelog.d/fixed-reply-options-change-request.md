@@ -1,0 +1,1 @@
+- The "Your move" box on a PR that only waits on a standing change request now names the reviewer and says to re-review or dismiss, instead of offering `/hive decision approve`, which is refused (#23111).

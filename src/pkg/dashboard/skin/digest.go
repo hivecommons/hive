@@ -17,7 +17,23 @@ func Canonical(s *Skin) ([]byte, error) {
 	}
 	cp := *s
 	cp.Digest = ""
-	raw, err := json.Marshal(&cp)
+	return canonicalJSON(&cp)
+}
+
+// CanonicalBundle returns the skin as canonical JSON with the digest field
+// included: the wire form the hub stores, signs and serves, and the spoke
+// verifies before installing. Signing the exact bundle bytes (rather than the
+// digest string) means a verifier re-checks both the contents and the digest
+// field with one signature.
+func CanonicalBundle(s *Skin) ([]byte, error) {
+	if s == nil {
+		s = &Skin{}
+	}
+	return canonicalJSON(s)
+}
+
+func canonicalJSON(s *Skin) ([]byte, error) {
+	raw, err := json.Marshal(s)
 	if err != nil {
 		return nil, err
 	}

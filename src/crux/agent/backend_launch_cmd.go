@@ -39,7 +39,7 @@ func toolRulesToLaunchCmdWithBobSession(binary, model, backend string, tools *co
 		// MCP server is READ-ONLY BY DEFAULT (v0.0.350+), so the write tools are
 		// never registered and read tools stay available. Enabling it would turn
 		// writes on and let agents author as the login USER via the MCP.
-		cmd := fmt.Sprintf("%s%s --no-auto-update --allow-all", binary, config.ModelFlag(model))
+		cmd := fmt.Sprintf("%s%s --no-auto-update --allow-all%s", binary, config.ModelFlag(model), copilotEffortFlag(model, effort))
 		for _, p := range denies {
 			// Translate claude-style `mcp__github__<tool>` deny patterns to
 			// copilot's built-in server syntax `github-mcp-server(<tool>)`. The
@@ -121,8 +121,10 @@ func backendLaunchCmdWithBobSession(binary, model, backend string, isInference b
 		// advisory — the mode never changes what the MCP can write (it never
 		// legitimately should), it only governs the separate, unchanged
 		// gh-wrapper/proxy layer that still reads Mode for the App-gated writes.
-		launchCmd = fmt.Sprintf("%s%s --no-auto-update --allow-all%s",
-			binary, config.ModelFlag(model), copilotGitHubWriteDenyFlags)
+		// A configured per-model reasoning effort rides as
+		// --reasoning-effort (copilotEffortFlag); Auto never carries one.
+		launchCmd = fmt.Sprintf("%s%s --no-auto-update --allow-all%s%s",
+			binary, config.ModelFlag(model), copilotEffortFlag(model, effort), copilotGitHubWriteDenyFlags)
 	case "gemini":
 		launchCmd = binary + config.ModelFlag(model)
 	case "agy":
@@ -194,6 +196,20 @@ func claudeEffortFlag(effort string) string {
 		return ""
 	}
 	return fmt.Sprintf(" --effort %s", effort)
+}
+
+// copilotEffortFlag renders Copilot CLI's `--reasoning-effort <v>` for a
+// configured per-model effort, or "" when unset, when the model is the Auto
+// (Copilot Fusion) sentinel, or when the value is not one the CLI parses
+// (config.CopilotLaunchEffort). Set time already validates the value against
+// the model's advertised levels; dropping here keeps a stale stored value from
+// breaking the launch. The flag only affects a NEW session, which is why the
+// effort endpoint restarts the agent (hivecommons/hive#23087).
+func copilotEffortFlag(model, effort string) string {
+	if e := config.CopilotLaunchEffort(model, effort); e != "" {
+		return " --reasoning-effort " + e
+	}
+	return ""
 }
 
 // agyLaunchEffort is config.AgyLaunchEffort: the --effort agy is launched

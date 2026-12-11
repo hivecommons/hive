@@ -49425,6 +49425,299 @@
         }
       }
     },
+    "/api/marketplace/skins": {
+      "get": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Skin marketplace catalogue (proxied from the hub)",
+        "description": "Returns the hub's skin catalogue with query parameters forwarded (RFC #22969 S-38). The spoke caches it with the hub's ETag for a minute and revalidates; ?refresh=1 forces revalidation. When the hub is unreachable the response is 502 with the last cached catalogue and stale=true.",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "any value forces revalidation with the hub"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Catalogue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stale": {
+                      "type": "boolean"
+                    },
+                    "index": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Hub unreachable; the last cached catalogue rides the body with stale=true"
+          },
+          "503": {
+            "description": "No hub URL configured"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/installed": {
+      "get": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Installed marketplace skins",
+        "description": "Lists the skins this hive installed from the marketplace: versions with digest, signature, channel, tier and remix attribution, the applied (selected) version, and the auto-update pin.",
+        "responses": {
+          "200": {
+            "description": "Installed skins",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "skins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Skin library not enabled"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/publish": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Publish a skin to the hub marketplace",
+        "description": "Validates the skin document, sets its digest, and posts it to the hub with the spoke's heartbeat credential, relaying the hub's answer. Owner role; audited as skin_publish.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Published (hub answer relayed)"
+          },
+          "422": {
+            "description": "The skin document does not validate, or the hub refused it"
+          },
+          "502": {
+            "description": "Hub unreachable"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/{owner}/{slug}/{version}/install": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Install a skin from the hub marketplace (verified)",
+        "description": "Fetches owner/slug@version's bundle from the hub and verifies it before anything is stored: the digest against the canonical bytes, the full document validation, and the hub's Ed25519 signature (the same key pair as heartbeat responses). Keeps the last 3 versions. Owner role; audited as skin_install.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Installed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "installed": {
+                      "type": "string"
+                    },
+                    "digest": {
+                      "type": "string"
+                    },
+                    "verified": {
+                      "type": "boolean"
+                    },
+                    "channel": {
+                      "type": "string"
+                    },
+                    "tier": {
+                      "type": "string"
+                    },
+                    "remixOf": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or yanked skin"
+          },
+          "422": {
+            "description": "Verification failed; nothing was stored"
+          },
+          "502": {
+            "description": "Hub unreachable"
+          },
+          "503": {
+            "description": "No hub URL or skin library not enabled"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/{owner}/{slug}/rollback": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Roll a skin back to its previous installed version",
+        "description": "Re-applies the previous version and pins it, so auto-update cannot immediately undo the rollback. Owner role; audited as skin_rollback.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rolled back and pinned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rolledBackTo": {
+                      "type": "string"
+                    },
+                    "pinned": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown skin"
+          },
+          "409": {
+            "description": "No earlier version to roll back to"
+          }
+        }
+      }
+    },
+    "/api/marketplace/skins/{owner}/{slug}/pin": {
+      "post": {
+        "tags": [
+          "Skins"
+        ],
+        "summary": "Pin or unpin a skin against auto-update",
+        "description": "Body {pinned: boolean}. Owner role; audited as skin_pin.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "pinned"
+                ],
+                "properties": {
+                  "pinned": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pin state stored"
+          },
+          "404": {
+            "description": "Unknown skin"
+          }
+        }
+      }
+    },
     "/api/knowledge/connectors/{name}/auth": {
       "get": {
         "tags": [

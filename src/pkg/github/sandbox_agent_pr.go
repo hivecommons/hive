@@ -153,13 +153,21 @@ func (c *Client) PRPushTarget(ctx context.Context, repo string, number int) (cru
 		baseRepo = owner + "/" + name
 	}
 	out.Fork = out.HeadRepo == "" || !strings.EqualFold(out.HeadRepo, baseRepo)
-	out.AuthorAgent = AuthorAgentForPRFromAudit(reviewVerdictAuditPath, owner+"/"+name, number)
-	if out.AuthorAgent == "" && c.appBotLogin != "" && strings.EqualFold(out.Author, c.appBotLogin) {
-		if meta, ok := ParseAttributionTrailer(pr.GetBody()); ok {
-			out.AuthorAgent = strings.TrimSpace(meta.Agent)
-		}
-	}
+	out.AuthorAgent = PROpeningAgent(owner+"/"+name, number, out.Author, pr.GetBody(), c.appBotLogin)
 	return out, nil
+}
+
+// PROpeningAgent prefers the relay's record. Only a PR opened by our App
+// may supply its agent name in an attribution trailer.
+func PROpeningAgent(repo string, number int, author, body, appLogin string) string {
+	if agent := AuthorAgentForPR(repo, number); agent != "" {
+		return agent
+	}
+	if appLogin != "" && strings.EqualFold(author, appLogin) {
+		meta, _ := ParseAttributionTrailer(body)
+		return strings.TrimSpace(meta.Agent)
+	}
+	return ""
 }
 
 // Compile-time proof that the client offers the sandbox seams.

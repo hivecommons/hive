@@ -77,6 +77,11 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Dashboard source layout](dashboard-source-layout.md) — `static/index.html` is generated from per-area CSS/JS/HTML sources in `static-src/` via `make dashboard-gen`; how to edit, add an area, and resolve merge conflicts.
 - [UI render evidence](ui-render-evidence.md) — the screenshots a UI pull request carries (desktop and phone, light and dark, fixture data), the one sticky comment that indexes them, how to read them, and what they do not prove.
 - [Dashboard design system](dashboard-design-system.md) — shared token catalogue, component variants, migration rules, ratchet plan, and #8536 theme override contract for spoke, contributor, and hub dashboard surfaces.
+- [Skin format reference](skins-format.md) — the skin document format: surfaces, tokens, feel, per-device layouts, widget/chart choices, digests, validation codes, schema location, and limits.
+- [First-skin tutorial](skins-first-skin.md) — hand-walk a person from Settings to Skin Studio to a saved, applied, per-device skin.
+- [Agents guide: authoring skins](skins-agents.md) — how Bob/Claude/Copilot/Antigravity authors a skin: the bounded prompt contract (GET /api/skins/authoring), validation flow, preview/diff/confirm, no network calls.
+- [Experience layers guide](skins-layers.md) — the adaptive view stack (gate, experience, look, viewer tweaks), ACMM levels × tiers, control tags, level-up reveal, untagged-control ratchet.
+- [Skin review policy](skins-review-policy.md) — what a skin may and may not do (tokens not structural chrome — ADR-0018 layoutGuardCSS), marketplace/moderation expectations, and security rules (server-side compilation only, digest verification).
 - [Dashboard glossary and sidebar IA](dashboard-glossary.md) — the operator-facing names used by the dashboard and the ADR-0018 sidebar information architecture.
 - [The `auto-update` Compose profile](auto-update-profile.md) — what unattended Watchtower updates cost you, what the Docker socket proxy does and does **not** fix, and why Kubernetes should not use this profile at all.
 - [Environment variable reference](env-vars.md) — centralized list of runtime, deployment, hub, backup, and contributor environment variables.

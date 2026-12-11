@@ -441,6 +441,42 @@ func liveLedgerClaim(identity string, now time.Time) func(string, int) (issuecla
 
 var claimTargetRequest = PRRequest{Repo: "o/r", Head: "scanner/fix-7", Title: "fix: thing", Body: "Fixes #7", Agent: "scanner"}
 
+func TestPRFiledForHelpWorkTargets(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/7":
+			_, _ = io.WriteString(w, `{"number":7,"state":"open"}`)
+		case "/repos/o/other/issues/7":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "body": FiledForHelpMarker("scanner"), "created_at": "2026-12-01T00:00:00Z"})
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer api.Close()
+	c := claimValidationClient(t, api)
+	for _, tt := range []struct {
+		agent, text, target string
+	}{
+		{"scanner", "Fixes #7\nPart of o/other#7", "o/other#7"},
+		{"reviewer", "Closes o/other#7", ""},
+		{"scanner", "Fixes #7\nSee o/other#7 for context", ""},
+	} {
+		target, _, err := PRFiledForHelpTarget(context.Background(), c.client, "o/r", tt.text, func() string { return tt.agent }, nil)
+		if err != nil || target != tt.target {
+			t.Errorf("%s %q: target=%q err=%v, want %q", tt.agent, tt.text, target, err, tt.target)
+		}
+	}
+	// project.filed_for_help_release_after hands the issue back by its own age.
+	filed := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, release := range []bool{false, true} {
+		released := func(createdAt time.Time) bool { return release && createdAt.Equal(filed) }
+		target, _, err := PRFiledForHelpTarget(context.Background(), c.client, "o/r", "Part of o/other#7", func() string { return "scanner" }, released)
+		if want := map[bool]string{false: "o/other#7", true: ""}[release]; err != nil || target != want {
+			t.Errorf("released=%v: target=%q err=%v, want %q", release, target, err, want)
+		}
+	}
+}
+
 // hivecommons/hive#17298: #17243 was claimed by a contributor and the
 // agent's PR closing it was opened anyway.
 func TestValidatePRRequestTargets_RefusesContributorClaimedTarget(t *testing.T) {

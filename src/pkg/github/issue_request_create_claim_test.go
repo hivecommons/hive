@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // createClaimFake mocks the create, claim-gate read, ownership label add and
@@ -20,7 +21,8 @@ type createClaimFake struct {
 	mu            sync.Mutex
 	created       int
 	createdBody   string
-	issueBody     string // body GET /issues/99 returns
+	issueBody     string    // body GET /issues/99 returns
+	issueCreated  time.Time // created_at GET /issues/99 returns; zero omits it
 	labelAdds     []string
 	helpRemoved   int
 	failLabelAdds bool
@@ -44,10 +46,14 @@ func (f *createClaimFake) server(t *testing.T) *httptest.Server {
 			f.createdBody = in.Body
 			_, _ = io.WriteString(w, `{"id":990099,"number":99,"html_url":"https://github.example/o/r/issues/99"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/99":
-			b, _ := json.Marshal(map[string]any{
+			issue := map[string]any{
 				"number": 99, "state": "open", "body": f.issueBody,
 				"labels": []map[string]string{{"name": "help wanted"}},
-			})
+			}
+			if !f.issueCreated.IsZero() {
+				issue["created_at"] = f.issueCreated.UTC().Format(time.RFC3339)
+			}
+			b, _ := json.Marshal(issue)
 			_, _ = w.Write(b)
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/o/r/issues/99/labels":
 			if f.failLabelAdds {

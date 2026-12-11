@@ -131,7 +131,7 @@ func TestResolveReasoningEffort_Claude(t *testing.T) {
 			t.Errorf("ResolveReasoningEffort(claude, no model, %q) = %q, want %q", c.configured, got, c.want)
 		}
 	}
-	if got := ResolveReasoningEffort("copilot", "m", config.ClaudeEffortHigh); got != "" {
-		t.Errorf("copilot must not report an effort it was never launched with; got %q", got)
+	if got := ResolveReasoningEffort("gemini", "m", config.ClaudeEffortHigh); got != "" {
+		t.Errorf("gemini must not report an effort it was never launched with; got %q", got)
 	}
 }

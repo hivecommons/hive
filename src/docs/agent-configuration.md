@@ -142,8 +142,10 @@ older overlays, but new configs should use `bob.session_label`.
                                  #   (low|medium|high, passed as --effort), claude
                                  #   (low|medium|high|xhigh|max, passed as --effort),
                                  #   omp (per selected model; passed as --thinking),
-                                 #   and litellm (per selected model; sent as
-                                 #   reasoning_effort on each gateway request).
+                                 #   litellm (per selected model; sent as
+                                 #   reasoning_effort on each gateway request),
+                                 #   and copilot (per selected concrete model;
+                                 #   passed as --reasoning-effort; none for auto).
                                  #   Omit for the method's own default.
     cli_pinned: true             # pin the CLI so nothing auto-switches it
     launch_cmd: "/usr/bin/copilot --allow-all --model claude-sonnet-4-6"
@@ -160,7 +162,7 @@ older overlays, but new configs should use `bob.session_label`.
 
 The dashboard API can update this field through [`POST /api/effort/{agent}/{effort}`](api-reference/agents-and-controls.md).
 
-The dashboard shows a reasoning-effort dropdown next to the model picker for every method that has an effort control (`codex`, `agy`, `claude`, `omp`, and `litellm`). The value is validated at set time against the method's own set, so a `codex`-only level such as `minimal` is refused for a `claude` agent rather than stored and dropped at launch. For `omp`, the dropdown is per selected model: Hive reads `omp models --json` and uses that model's `thinking` levels, hiding the control for models that report no thinking support. For `litellm`, the dropdown is also per selected model: Hive reads the gateway's `/model/info` and offers the dropdown for models whose `supported_openai_params` include `reasoning_effort` (or that list `reasoning_effort_levels`), using the advertised `reasoning_effort_levels` or `low`, `medium` and `high` when that list is empty. The chosen value is sent as `reasoning_effort` on each of that agent's gateway requests, so two agents on the same gateway model can run at different efforts ([#21416](https://github.com/hivecommons/hive/issues/21416)); other models keep the current UI with no dropdown. Picking `default` clears the stored value; for `claude` and `omp` that means no effort flag at all and the CLI's own default, and for `litellm` it omits `reasoning_effort` so the gateway's default applies. The dropdown persists through the same path as the model picker (`hive.yaml` plus the per-agent overlay under `agents_dir`), which is the durable path on a hosted spoke: a hand edit of the agent's file is reverted by the next sync, the dashboard write is not. Each dropdown change is recorded in the audit trail as `set_reasoning_effort` with the new value, like the other per-agent setting changes. The effort the agent was actually launched with is what the run rows and the `- hive:` PR trailer report, so a `claude` agent at `xhigh` shows `effort=xhigh` there and an agent with no stored effort shows none.
+The dashboard shows a reasoning-effort dropdown next to the model picker for every method that has an effort control (`codex`, `agy`, `claude`, `omp`, `litellm`, and `copilot`). The value is validated at set time against the method's own set, so a `codex`-only level such as `minimal` is refused for a `claude` agent rather than stored and dropped at launch. For `omp`, the dropdown is per selected model: Hive reads `omp models --json` and uses that model's `thinking` levels, hiding the control for models that report no thinking support. For `litellm`, the dropdown is also per selected model: Hive reads the gateway's `/model/info` and offers the dropdown for models whose `supported_openai_params` include `reasoning_effort` (or that list `reasoning_effort_levels`), using the advertised `reasoning_effort_levels` or `low`, `medium` and `high` when that list is empty. The chosen value is sent as `reasoning_effort` on each of that agent's gateway requests, so two agents on the same gateway model can run at different efforts ([#21416](https://github.com/hivecommons/hive/issues/21416)); other models keep the current UI with no dropdown. For `copilot`, the dropdown is per selected concrete model too: Hive keeps the `supportedReasoningEfforts` and `defaultReasoningEffort` the Copilot SDK catalog reports for each model, offers exactly those levels (not Claude Code's), labels `default` with the model's advertised default, and launches the next session with `--reasoning-effort <level>`. The effort only applies to a new session, so setting it restarts the agent. `auto`, shown as **Copilot Fusion (Auto)**, has no effort dropdown: Fusion picks the model per task, and the Fusion tier and Auto routing profile are separate Copilot settings, not reasoning efforts. Switching a `copilot` agent to a model that does not offer its stored effort (or to Fusion (Auto)) clears the effort and says so in the response warning. A backend override that moves an agent configured for another method onto `copilot` does not carry that method's effort, so the session runs at the model's own default. When the CLI catalog has not been discovered yet, setting an effort is refused with that reason rather than stored unverified ([#23087](https://github.com/hivecommons/hive/issues/23087)). Picking `default` clears the stored value; for `claude` and `omp` that means no effort flag at all and the CLI's own default, and for `litellm` it omits `reasoning_effort` so the gateway's default applies. The dropdown persists through the same path as the model picker (`hive.yaml` plus the per-agent overlay under `agents_dir`), which is the durable path on a hosted spoke: a hand edit of the agent's file is reverted by the next sync, the dashboard write is not. Each dropdown change is recorded in the audit trail as `set_reasoning_effort` with the new value, like the other per-agent setting changes. The effort the agent was actually launched with is what the run rows and the `- hive:` PR trailer report, so a `claude` agent at `xhigh` shows `effort=xhigh` there and an agent with no stored effort shows none.
 
 #### Claude setup-token
 
@@ -1678,6 +1680,21 @@ Before parking, the default policies have the agent check the target repository'
 ```yaml
 project:
   agent_issue_decision_policy: resolve  # resolve (default) or escalate
+```
+
+### Releasing a filed-for-help issue to its filer (`project.filed_for_help_release_after`)
+
+An agent that files an issue without `--claim` marks it `<!-- hive:filed-for-help <agent> -->`, and the hive then refuses that agent's own claim of it ([#17299](https://github.com/hivecommons/hive/issues/17299)): the issue is left for outside help. On a hive with no outside contributors nobody else takes it, so it waits for a maintainer to remove the marker by hand. `project.filed_for_help_release_after` lets the hive hand it back ([#23105](https://github.com/hivecommons/hive/issues/23105)):
+
+- empty (the default): today's behaviour; only a maintainer removing the marker lets the filer claim it.
+- a Go duration such as `24h`: once the issue is that old, the filing agent's own claim is admitted. Another holder's live claim still refuses the filer through the claim ledger, so the filer only gets an issue nobody else is working.
+- `off`: the marker is not written, and a marker already on an issue binds nobody, so a self-filed issue is the filer's to claim at once.
+
+The setting has no dashboard or admin-MCP control yet; set it in `hive.yaml`. An unparsable or non-positive duration keeps the default.
+
+```yaml
+project:
+  filed_for_help_release_after: 24h  # empty (default), a duration, or off
 ```
 
 ### Reference repos: what agents may study (`project.reference_repos`)
