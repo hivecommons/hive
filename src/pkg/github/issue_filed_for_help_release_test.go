@@ -1,0 +1,116 @@
+package github
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestFiledForHelpReleaseAfter_RefusedBeforeAdmittedAfter is the issue's
+// acceptance test (hivecommons/hive#23105): with
+// project.filed_for_help_release_after: 24h, the filer's own start of its
+// filed-for-help issue is refused at 23h and admitted at 25h.
+func TestFiledForHelpReleaseAfter_RefusedBeforeAdmittedAfter(t *testing.T) {
+	filed := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+	f := &createClaimFake{issueBody: "someone take this\n\n" + FiledForHelpMarker("scanner"), issueCreated: filed}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.SetFiledForHelpRelease(false, 24*time.Hour)
+
+	reason, err := c.dispatchBlockReason(context.Background(), "o/r", 99, "scanner", false, filed.Add(23*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(reason, ClaimBlockReasonFiledForHelpPrefix+"scanner") {
+		t.Fatalf("at 23h the filer's start = %q, want refused as filed for outside help", reason)
+	}
+
+	reason, err = c.dispatchBlockReason(context.Background(), "o/r", 99, "scanner", false, filed.Add(25*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(reason, ClaimBlockReasonFiledForHelpPrefix) {
+		t.Fatalf("at 25h the filer's start = %q, want the filed-for-help refusal lifted", reason)
+	}
+}
+
+// TestFiledForHelpRelease_DefaultKeepsBinding: with no setting the filer is
+// refused however old the issue is (today's behaviour, #17299).
+func TestFiledForHelpRelease_DefaultKeepsBinding(t *testing.T) {
+	filed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	f := &createClaimFake{issueBody: FiledForHelpMarker("scanner"), issueCreated: filed}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+
+	reason, err := c.dispatchBlockReason(context.Background(), "o/r", 99, "scanner", false, filed.Add(365*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(reason, ClaimBlockReasonFiledForHelpPrefix+"scanner") {
+		t.Fatalf("unset release: filer's start = %q, want refused", reason)
+	}
+}
+
+func TestFiledForHelpRefusal(t *testing.T) {
+	filed := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	marker := "scanner"
+	cases := []struct {
+		name    string
+		agent   string
+		off     bool
+		after   time.Duration
+		created time.Time
+		now     time.Time
+		refused bool
+	}{
+		{"no setting", "scanner", false, 0, filed, filed.Add(1000 * time.Hour), true},
+		{"other agent", "quality", false, 0, filed, filed, false},
+		{"replica of filer", "scanner-2", false, 0, filed, filed, true},
+		{"off", "scanner", true, 0, filed, filed, false},
+		{"before release", "scanner", false, 24 * time.Hour, filed, filed.Add(23 * time.Hour), true},
+		{"at release", "scanner", false, 24 * time.Hour, filed, filed.Add(24 * time.Hour), false},
+		{"unknown filing time", "scanner", false, 24 * time.Hour, time.Time{}, filed, true},
+	}
+	for _, tc := range cases {
+		got := FiledForHelpRefusal(marker, tc.agent, tc.off, tc.after, tc.created, tc.now)
+		if (got != "") != tc.refused {
+			t.Errorf("%s: refusal = %q, want refused=%v", tc.name, got, tc.refused)
+		}
+	}
+	if got := FiledForHelpRefusal("", "scanner", false, 0, filed, filed); got != "" {
+		t.Errorf("no marker: refusal = %q, want none", got)
+	}
+}
+
+// TestIssueRequestWatcher_ReleaseOffWritesNoMarker: with
+// project.filed_for_help_release_after: off an unclaimed create is not
+// marked, so the filer may claim it at once.
+func TestIssueRequestWatcher_ReleaseOffWritesNoMarker(t *testing.T) {
+	f := &createClaimFake{}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.SetFiledForHelpRelease(true, 0)
+	dir := withIssueDir(t)
+
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{
+		Repo: "o/r", Title: "[scanner] next step", Body: "the scanner will do this — additional report details", Agent: "scanner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessIssueRequestsOnce(context.Background())
+
+	if f.created != 1 {
+		t.Fatalf("created = %d, want 1", f.created)
+	}
+	if got := ParseFiledForHelpMarker(f.createdBody); got != "" {
+		t.Fatalf("release off: marker %q written (body %q)", got, f.createdBody)
+	}
+	if resp := readIssueResult(t, reqPath); !resp.OK {
+		t.Fatalf("expected OK result, got %+v", resp)
+	}
+}
