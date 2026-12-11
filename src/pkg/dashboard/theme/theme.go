@@ -396,7 +396,10 @@ func validateTokenValue(context, label, token, value string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("%s %s %q is empty", context, label, token)
 	}
-	if strings.ContainsAny(value, "<>") || strings.Contains(strings.ToLower(value), "</style") {
+	if strings.ContainsAny(value, "<>{};") || strings.Contains(strings.ToLower(value), "</style") {
+		// A custom property value is written inside one declaration, so a
+		// brace or semicolon would end it and start new CSS. Tokens are
+		// values, never rules.
 		return fmt.Errorf("%s %s %q contains unsafe CSS characters", context, label, token)
 	}
 	return nil

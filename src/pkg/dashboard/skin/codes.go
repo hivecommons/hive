@@ -68,7 +68,7 @@ var catalogue = []Rule{
 	{CodeSurface, "metadata.surfaces", "Each surface is one of " + list(surfaces, "or") + "."},
 	{CodeRemixOf, "metadata.remix_of", "remix_of names a skin and version, such as hive/cyberpunk@1.0.0."},
 	{CodeThemeToken, "spec.theme.tokens", "Only tokens on the dashboard token list may be set."},
-	{CodeThemeTokenValue, "spec.theme.tokens", "Token values are non-empty and cannot contain < or >."},
+	{CodeThemeTokenValue, "spec.theme.tokens", "Token values are non-empty and cannot contain <, >, braces or semicolons."},
 	{CodeThemeBackground, "spec.theme.background", "The background follows the theme background rules."},
 	{CodeThemeBase, "spec.theme.base", "base names a built-in theme."},
 	{CodeCSSSize, "spec.theme.custom_css", "Custom CSS is at most 32 KiB."},

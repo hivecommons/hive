@@ -147,7 +147,7 @@ func (c *checker) tokens(path string, tokens map[string]string, allow map[string
 			continue
 		}
 		v := tokens[name]
-		if strings.TrimSpace(v) == "" || strings.ContainsAny(v, "<>") {
+		if strings.TrimSpace(v) == "" || strings.ContainsAny(v, "<>{};") {
 			c.add(CodeThemeTokenValue, field,
 				fmt.Sprintf("The value of %s in %s is empty or contains < or >, which a style value cannot hold.", name, path),
 				"Give it a plain CSS value, for example #f4c75f.")
