@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -150,7 +151,7 @@ func (c *Client) retargetNextLayer(ctx context.Context, owner, name string, bott
 	if d := c.WritebackAllowed(repo, c.sentinelWritebackItem(next), writeback.KindStackRetarget, preview); !d.Allowed {
 		return
 	}
-	updated, resp, err := c.client.PullRequests.Edit(WithRESTCaller(ctx, "hive:stacked_prs"), owner, name, next.GetNumber(), &gh.PullRequest{Base: &gh.PullRequestBranch{Ref: gh.Ptr(base)}}) // writeback:gated — WritebackAllowed(KindStackRetarget) consulted above
+	updated, resp, err := c.client.PullRequests.Edit(WithRESTCaller(ctx, "hive:stacked_prs"), owner, name, next.GetNumber(), &gh.PullRequest{Base: &gh.PullRequestBranch{Ref: gh.Ptr(base)}}) // writeback:gated - WritebackAllowed(KindStackRetarget) consulted above
 	c.noteWritebackOutcome(repo, resp, err)
 	if err != nil {
 		if c.logger != nil {
@@ -162,6 +163,8 @@ func (c *Client) retargetNextLayer(ctx context.Context, owner, name string, bott
 	if updated != nil && !updated.GetUpdatedAt().Time.IsZero() {
 		at = updated.GetUpdatedAt().Time
 	}
+	c.recordWriteAudit(AuditActionStackRetargeted, hiveWriteMeta(), WriteTarget{Repo: repo, Number: next.GetNumber()},
+		"closed_layer", strconv.Itoa(bottom.GetNumber()), "from", from, "base", base)
 	c.recordStackRetarget(repo, next.GetNumber(), StackRetarget{ClosedLayer: bottom.GetNumber(), From: from, Base: base, At: at})
 	if c.logger != nil {
 		c.logger.Info("stacked PRs: re-targeted the next layer after the bottom layer closed unmerged", slog.String("repo", repo), slog.Int("pr", next.GetNumber()), slog.Int("closed_layer", bottom.GetNumber()), slog.String("from", from), slog.String("base", base))

@@ -76,6 +76,11 @@ const (
 	// config reload posts the one-shot notice that derived reference repos
 	// are served read-only (reference_repo_request.go, hivecommons/hive#18158).
 	AuditActionReferenceRepoReadOnlyNoticed = "reference_repos_read_only_noticed"
+	// AuditActionStackRetargeted is recorded when the hive moves the base of
+	// its own native-stack layer to the stack's base branch after the layer
+	// below it closed without merging (stacked_prs_retarget.go,
+	// hivecommons/hive#22847). Target is the re-targeted PR.
+	AuditActionStackRetargeted = "stack_retargeted"
 )
 
 // Outcome values for the internal-writer audit entries' "outcome" pair.
@@ -112,5 +117,6 @@ func InternalWriteAuditActions() []string {
 		AuditActionReporterTrustWaitCleared,
 		AuditActionDependencyBotRebaseRequested,
 		AuditActionReferenceRepoReadOnlyNoticed,
+		AuditActionStackRetargeted,
 	}
 }

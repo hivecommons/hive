@@ -97,6 +97,7 @@ func TestStackRetarget_ClosedUnmergedBottomRetargetsNextLayer(t *testing.T) {
 			srv := httptest.NewServer(f.handler())
 			defer srv.Close()
 			c := retargetClient(t, srv, tc.mode)
+			recs := captureAudit(c)
 			retargetPass(t, c)
 			f.closeBottom(tc.merged)
 			retargetPass(t, c)
@@ -107,6 +108,7 @@ func TestStackRetarget_ClosedUnmergedBottomRetargetsNextLayer(t *testing.T) {
 				if len(patches) != 0 || pending {
 					t.Fatalf("want no re-target; patches = %v, pending = %v", patches, pending)
 				}
+				assertTypedWrite(t, *recs, AuditActionStackRetargeted, "acme/widget", 302, 0)
 				return
 			}
 			if len(patches) != 1 || !strings.HasPrefix(patches[0], "PATCH /pulls/302 ") || !strings.Contains(patches[0], `"base":"main"`) {
@@ -118,6 +120,7 @@ func TestStackRetarget_ClosedUnmergedBottomRetargetsNextLayer(t *testing.T) {
 			if want := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC); !r.At.Equal(want) {
 				t.Fatalf("re-target time = %v, want GitHub's updated_at %v", r.At, want)
 			}
+			assertTypedWrite(t, *recs, AuditActionStackRetargeted, "acme/widget", 302, 1)
 			if _, pending := c.StackRetargetPending("acme/widget", 303); pending {
 				t.Fatal("#303 still stacks on #302 and must not be re-targeted")
 			}
