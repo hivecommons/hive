@@ -833,7 +833,13 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	// get is still answered.
 	held := isHeldAfterDecision(issueLabelNames(issue.Labels))
 	if !labelDriven && !held {
-		if err := c.ensureUnparkNoticeComment(ctx, owner, repo, issue, comments, releasePolicy.enabled); err != nil {
+		// A wait on an open PR clears itself (hivecommons/hive#23073): no
+		// maintainer menu, and an earlier one says no action is needed.
+		if prRepo, pr, ok := c.selfClearingPRWait(ctx, issue, comments, menu); ok {
+			if err := c.settleSelfClearingWaitNotice(ctx, owner, repo, issue, comments, selfClearingWaitNotice(owner+"/"+repo, prRepo, pr)); err != nil {
+				return false, err
+			}
+		} else if err := c.ensureUnparkNoticeComment(ctx, owner, repo, issue, comments, releasePolicy.enabled); err != nil {
 			return false, err
 		}
 	}

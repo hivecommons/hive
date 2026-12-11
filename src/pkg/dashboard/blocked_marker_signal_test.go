@@ -19,7 +19,9 @@ func TestBlockedRowSignalNamesMarker(t *testing.T) {
 		reason string
 		want   string
 	}{
-		{reason: "blocked on projectbluefin/actions#697", want: "blocked on projectbluefin/actions#697 — lifted when it merges or closes"},
+		{reason: "blocked on projectbluefin/actions#697", want: "waiting on projectbluefin/actions#697 (clears itself)"},
+		// A same-repository PR is "#N" (hivecommons/hive#23073).
+		{reason: "blocked on projectbluefin/finpilot#456", want: "waiting on #456 (clears itself)"},
 		{reason: "blocked until 2026-11-07T00:00:00Z", want: "blocked until 2026-11-07T00:00:00Z — re-checked then"},
 		{reason: "blocked", want: blockedNoReasonSignal},
 		{reason: "", want: blockedNoReasonSignal},
@@ -35,15 +37,16 @@ func TestBlockedRowSignalNamesMarker(t *testing.T) {
 
 func TestBlockedReasonSignal(t *testing.T) {
 	for reason, want := range map[string]string{
-		"blocked on o/r#5":       "blocked on o/r#5 — lifted when it merges or closes",
+		"blocked on o/r#5":       "waiting on o/r#5 (clears itself)",
+		"blocked on x/y#7":       "waiting on #7 (clears itself)",
 		"blocked":                "",
 		"hold label":             "",
 		"blocked until ":         "",
 		"blocked on o/r#notanum": "",
-		"  blocked on o/r#12  ":  "blocked on o/r#12 — lifted when it merges or closes",
+		"  blocked on o/r#12  ":  "waiting on o/r#12 (clears itself)",
 		"blocked until tomorrow": "blocked until tomorrow — re-checked then",
 	} {
-		if got := blockedReasonSignal(reason); got != want {
+		if got := blockedReasonSignal(reason, "x/y"); got != want {
 			t.Errorf("blockedReasonSignal(%q) = %q, want %q", reason, got, want)
 		}
 	}
