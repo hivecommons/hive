@@ -98,10 +98,11 @@ func TestDebouncedStageMoveKeepsTheOwningLaneGuard(t *testing.T) {
 	}
 }
 
-// The merge-commit note promises `merge-method/merge`; it is posted only
-// once that label and its stage are written. A pass that elects the merge
-// commit while its stage move is held writes the non-stage labels but must
-// post no note yet (hivecommons/hive#22942).
+// The merge-commit note promises `merge-method/merge`; it is posted on
+// the pass that writes that label. A pass that elects the merge commit
+// while its stage move is held still writes the non-stage labels, so the
+// note lands with them rather than waiting for the stage move
+// (hivecommons/hive#22942).
 func TestDebouncedStageMovePostsMergeCommitNoteOnlyWithTheWrite(t *testing.T) {
 	api, closeAPI := seededStageAPI(t)
 	defer closeAPI()
@@ -128,31 +129,33 @@ func TestDebouncedStageMovePostsMergeCommitNoteOnlyWithTheWrite(t *testing.T) {
 
 	// A trusted role makes the mixed head elect a merge commit, and the
 	// same pass derives 072 from the red check: the move is held while
-	// `merge-method/merge` and the DCO label are written.
+	// `merge-method/merge` and the DCO label are written. The note follows
+	// the label in this pass, so a later observed label cannot swallow it.
 	labels := []string{stagelabels.ReviewPending.Label(), "role/trusted", "author/clanker"}
 	labels = pass("required-check-failing:Canary", stagelabels.RoleTrusted, labels)
 	if !containsLabel(labels, stagelabels.MergeCommitLabel) || !containsLabel(labels, stagelabels.DCOLabel) {
 		t.Fatalf("non-stage labels not written on the held pass: %v", labels)
 	}
-	if notes := mergeCommitComments(api); len(notes) != 0 {
-		t.Fatalf("merge-commit note posted on a held pass: %v", notes)
+	if got := stageLabelOf(labels); got != stagelabels.ReviewPending.Label() {
+		t.Fatalf("held pass moved the stage label to %s, want 050", got)
 	}
-	if rec, _ := e.stageStoreOrShared().Get(key); rec.MergeCommitNoted("aaa") {
-		t.Fatal("a held pass marked the merge-commit note as posted")
+	if notes := mergeCommitComments(api); len(notes) != 1 {
+		t.Fatalf("merge-commit note = %v, want one with the label write", notes)
+	}
+	if rec, _ := e.stageStoreOrShared().Get(key); !rec.MergeCommitNoted("aaa") {
+		t.Fatal("the held pass wrote the label without marking its note")
 	}
 
-	// Past the window the held 072 move lands; the note may now promise
-	// the label and is posted once.
+	// Past the window the held 072 move lands. The lane's next observation
+	// carries the label written on the held pass; the note is not posted
+	// again and is not swallowed by HasMergeCommitLabel.
 	clock.at = clock.at.Add(11 * time.Minute)
-	// The lane's next observation is built from its own label snapshot,
-	// which need not carry the label written on the held pass.
-	observed := []string{stagelabels.ReviewPending.Label(), "role/trusted", "author/clanker"}
-	labels = pass("required-check-failing:Canary", stagelabels.RoleTrusted, observed)
+	labels = pass("required-check-failing:Canary", stagelabels.RoleTrusted, labels)
 	if got := stageLabelOf(labels); got != stagelabels.ReturnedToContributor.Label() {
 		t.Fatalf("past the window: label %s, want 072", got)
 	}
-	if notes := mergeCommitComments(api); len(notes) != 1 {
-		t.Fatalf("merge-commit note = %v, want one once the label is written", notes)
+	if notes := mergeCommitComments(api); len(notes) != 0 {
+		t.Fatalf("merge-commit note posted again after the stage move: %v", notes)
 	}
 }
 

@@ -2305,13 +2305,13 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		// observed head so it can count pushes after a red CI or a review
 		// kickback; it ignores PRs no clanker linked.
 		c.observeContributorHead(ctx, store, key, obs, now)
-		if p.mergeCommit != nil && err == nil && !out.Suppressed && !out.Debounced {
+		if p.mergeCommit != nil && err == nil && !out.Suppressed {
 			// The note promises the label; it is posted only once the
 			// write landed (hivecommons/hive#15710). A suppressed write
 			// leaves the record marked and the next pass refuses the
-			// election with the reason named. A debounced pass still wears
-			// the previous stage: its note waits for the pass that writes
-			// the stage move (hivecommons/hive#22942).
+			// election with the reason named. A debounced pass writes the
+			// merge-method label but holds only the stage, so its note
+			// follows that label in the same pass (hivecommons/hive#22942).
 			n, nerr := c.noteMergeCommit(ctx, store, key, obs, *p.mergeCommit)
 			result.Comments += n
 			if nerr != nil && firstErr == nil {
