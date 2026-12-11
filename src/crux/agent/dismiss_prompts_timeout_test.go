@@ -49,17 +49,32 @@ func TestDismissInferencePrompts_TimeoutWithoutMenuIsDebug(t *testing.T) {
 	}
 }
 
+func (s *scriptedPromptPane) setPane(pane string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.initialPane = pane
+}
+
 func TestDismissInferencePrompts_ReadyReArmsWarn(t *testing.T) {
-	m, agent, _, buf := newTimeoutHarness(t, "Pick one\n❯ 1. Maybe\nEnter to confirm")
+	const menu = "Pick one\n❯ 1. Maybe\nEnter to confirm"
+	m, agent, script, buf := newTimeoutHarness(t, menu)
 	agent.promptDismissTimeoutWarned.Store(true)
-	m2, agent2, _ := newDismissPromptHarness(t, "quality", readyPromptPane, 0)
-	m2.dismissInferencePrompts(agent2)
-	if agent2.promptDismissTimeoutWarned.Load() {
-		t.Fatal("ready pane should clear promptDismissTimeoutWarned")
-	}
+
 	m.dismissInferencePrompts(agent)
 	if got := countTimeoutLines(buf.String(), "WARN"); got != 0 {
-		t.Fatalf("already-warned wedge logged WARN again")
+		t.Fatalf("already-warned wedge logged WARN again\n%s", buf.String())
+	}
+
+	script.setPane(readyPromptPane)
+	m.dismissInferencePrompts(agent)
+	if agent.promptDismissTimeoutWarned.Load() {
+		t.Fatal("ready pane should clear promptDismissTimeoutWarned")
+	}
+
+	script.setPane(menu)
+	m.dismissInferencePrompts(agent)
+	if got := countTimeoutLines(buf.String(), "WARN"); got != 1 {
+		t.Fatalf("WARN timeouts after re-arm = %d, want 1\n%s", got, buf.String())
 	}
 }
 
