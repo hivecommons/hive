@@ -143,7 +143,7 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	}
 	m.installJevForAgent(agent, backend)
 
-	effort := agent.Config.ReasoningEffort
+	effort := configuredLaunchEffort(agent, backend)
 	if isInference {
 		// The effort is in the gateway model's vocabulary and rides on the
 		// inference route as reasoning_effort (#21416), not on the claude CLI.

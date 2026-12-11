@@ -56,6 +56,13 @@ func TestInvocationMetadata(t *testing.T) {
 			wantEffort:  "",
 		},
 		{
+			name:        "copilot agent reports its own per-model effort (#23087)",
+			agent:       &AgentProcess{Name: "a", Config: config.AgentConfig{Backend: "copilot", Model: "gpt-5.6-sol", ReasoningEffort: "xhigh"}},
+			wantBackend: "copilot",
+			wantModel:   "gpt-5.6-sol",
+			wantEffort:  "xhigh",
+		},
+		{
 			name:        "agy with model resolves default effort",
 			agent:       &AgentProcess{Name: "a", Config: config.AgentConfig{Backend: "agy", Model: "gemini-3.7-flash"}},
 			wantBackend: "agy",
