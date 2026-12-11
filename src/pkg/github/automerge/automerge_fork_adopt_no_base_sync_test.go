@@ -52,6 +52,14 @@ func TestForkAdoptedInPlaceWithoutBaseSync(t *testing.T) {
 		{name: "red check may need the base", reason: "check-failing:unit", mergeable: &yes, state: "unstable"},
 		{name: "PR's own diff edits workflows", reason: contributorLaneReasonChangesRequested, mergeable: &yes, state: "clean", prFiles: []map[string]any{{"filename": ".github/workflows/ci.yml", "status": "modified", "additions": 1, "deletions": 1}}},
 		{name: "fork allows no maintainer edits", reason: contributorLaneReasonChangesRequested, mergeable: &yes, state: "clean", maintainerOff: true},
+		// hivecommons/hive#22988: a merge-queue base never reports
+		// mergeable_state "behind" (it does not require a current base), so
+		// GitHub reads this fork PR as mergeable and clean even though the
+		// base sync the App cannot push is the only outstanding work. The
+		// lane reason naming that refusal must still keep it with its
+		// author.
+		{name: "lane reason is the fork workflow refusal GitHub gave the lane", reason: autoMergeReasonForkWorkflowUpdate, mergeable: &yes, state: "clean"},
+		{name: "contributor lane's own refusal reads behind", reason: "behind", mergeable: &yes, state: "clean"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
