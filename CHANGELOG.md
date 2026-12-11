@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.137.0)
+
+### Added
+
+- Active stacking: with `governor.stacked_prs.mode` set to `dependent` or `family`, an issue blocked only by an issue that an open hive PR in the same repository closes is dispatched at once as the next layer of that PR's GitHub native stack, within `max_layers`, instead of waiting for the PR to merge (#22846).
+
 ## 2026-12-11 (v6.136.6)
 
 ### Fixed
