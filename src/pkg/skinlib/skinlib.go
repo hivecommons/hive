@@ -165,7 +165,7 @@ func (s *Store) Install(sk *skin.Skin, raw []byte, signature, channel, tier, by 
 	if sk == nil {
 		return VersionRecord{}, ErrNotInstalled
 	}
-	if _, err := splitID(sk.Metadata.ID); err != nil {
+	if _, _, err := splitID(sk.Metadata.ID); err != nil {
 		return VersionRecord{}, err
 	}
 	digest, err := skin.Digest(sk)
@@ -255,7 +255,7 @@ func (s *Store) pruneVersionsLocked(rec *SkinRecord) {
 
 // Bundle returns the stored bytes of id@version.
 func (s *Store) Bundle(id, version string) ([]byte, error) {
-	if _, err := splitID(id); err != nil {
+	if _, _, err := splitID(id); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()

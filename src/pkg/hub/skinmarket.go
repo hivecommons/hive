@@ -606,6 +606,8 @@ type skinPublisher struct {
 	name  string
 	login string // set for session publishers
 	admin bool
+	// hiveID is the authenticated spoke identity on the bearer lane.
+	hiveID string
 }
 
 func (s *HubServer) skinPublishAuth(w http.ResponseWriter, r *http.Request) (skinPublisher, int, string) {
@@ -623,7 +625,7 @@ func (s *HubServer) skinPublishAuth(w http.ResponseWriter, r *http.Request) (ski
 		if !s.npsHiveRegistered(hiveID) {
 			return skinPublisher{}, http.StatusForbidden, "unknown hive - heartbeat first"
 		}
-		return skinPublisher{name: "hive:" + hiveID}, 0, ""
+		return skinPublisher{name: "hive:" + hiveID, hiveID: hiveID}, 0, ""
 	}
 	if !isCSRFSafe(r) {
 		return skinPublisher{}, http.StatusForbidden, "CSRF check failed"
@@ -821,6 +823,7 @@ func (s *HubServer) handleSkinMarketplaceInstalls(w http.ResponseWriter, r *http
 		writeJSONError(w, http.StatusUnauthorized, "spoke bearer required")
 		return
 	}
+	hiveID := who.hiveID
 	var body struct {
 		Installs []skinInstallReport `json:"installs"`
 		Active   []skinInstallReport `json:"active"`
