@@ -48,17 +48,41 @@ func TestDashboardAdminMCPSkinsListServesCatalogue(t *testing.T) {
 		t.Fatalf("import = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	data, err := adminMCPSkinsProvider(s).Read(context.Background(), adminmcp.ToolSkinsList, map[string]any{"surface": "spoke"})
-	if err != nil {
-		t.Fatal(err)
+	// Read the whole catalogue page by page: the built-in roster grows with
+	// the hive's releases, so the default row cap cannot be assumed to hold
+	// every skin.
+	p := adminMCPSkinsProvider(s)
+	var rows []any
+	offset := 0.0
+	for {
+		data, err := p.Read(context.Background(), adminmcp.ToolSkinsList, map[string]any{"surface": "spoke", "limit": float64(adminmcp.MaxResultLimit), "offset": offset})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, ok := data.(map[string]any)
+		if !ok {
+			t.Fatalf("result = %#v", data)
+		}
+		page, _ := m["skins"].([]any)
+		rows = append(rows, page...)
+		if _, has := m["default"]; !has {
+			t.Fatalf("catalogue carries no default: %#v", m)
+		}
+		next, has := m["next_offset"]
+		if !has {
+			break
+		}
+		switch v := next.(type) {
+		case float64:
+			offset = v
+		case int:
+			offset = float64(v)
+		default:
+			t.Fatalf("next_offset = %#v", next)
+		}
 	}
-	m, ok := data.(map[string]any)
-	if !ok {
-		t.Fatalf("result = %#v", data)
-	}
-	rows, _ := m["skins"].([]any)
 	if len(rows) == 0 {
-		t.Fatalf("catalogue is empty: %#v", m)
+		t.Fatal("catalogue is empty")
 	}
 	builtin, installed := false, false
 	for _, row := range rows {
@@ -71,20 +95,17 @@ func TestDashboardAdminMCPSkinsListServesCatalogue(t *testing.T) {
 		}
 	}
 	if !builtin || !installed {
-		t.Fatalf("catalogue misses built-in or installed skins: %v %v; catalogue: %#v", builtin, installed, m)
-	}
-	if _, has := m["default"]; !has {
-		t.Fatalf("catalogue carries no default: %#v", m)
+		t.Fatalf("catalogue misses built-in or installed skins: %v %v of %d rows", builtin, installed, len(rows))
 	}
 
 	// The surface filter reaches the endpoint.
-	data, err = adminMCPSkinsProvider(s).Read(context.Background(), adminmcp.ToolSkinsList, map[string]any{"surface": "hub"})
+	data, err := p.Read(context.Background(), adminmcp.ToolSkinsList, map[string]any{"surface": "hub"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m = data.(map[string]any)
-	rows, _ = m["skins"].([]any)
-	for _, row := range rows {
+	m := data.(map[string]any)
+	hubRows, _ := m["skins"].([]any)
+	for _, row := range hubRows {
 		entry, _ := row.(map[string]any)
 		if entry["id"] == "alice/honey" {
 			t.Fatalf("spoke-only skin listed on the hub surface: %#v", entry)
