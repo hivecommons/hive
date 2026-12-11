@@ -1,0 +1,1 @@
+- The reviewer queue policy now defines a breadth review for small docs-only or test-only PRs with no trust, security, verify, workflow or policy surface (a verdict plus one short comment) and tells the reviewer to cover several of those before spending the rest of a kick on one full review, so a single XL/XXL PR no longer consumes the whole 40-call budget (#22902).
