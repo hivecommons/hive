@@ -3,7 +3,10 @@ package upstreamwatch
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -159,6 +162,150 @@ func TestGitHubFiler_UpdateAndCloseIssue(t *testing.T) {
 	}
 }
 
+// An empty branch resolves to the upstream's default branch, and commits
+// GitHub returns without a SHA are skipped. A commit with no committer date
+// falls back to its author date.
+func TestListBranchCommitsUsesDefaultBranchAndSkipsEmptyEntries(t *testing.T) {
+	list := `[
+		null,
+		{"sha":""},
+		{"sha":"aaa1111","commit":{"message":"fix: author only\n\nbody","author":{"date":"2026-03-05T00:00:00Z"}}}
+	]`
+	mux := commitsMux(t, list, nil)
+	s := commitsSource(t, mux, config.UpstreamSourceCommits)
+	listing, err := s.ListBranchCommits(context.Background(), "", mustTime(t, "2026-01-01T00:00:00Z"))
+	if err != nil {
+		t.Fatalf("ListBranchCommits: %v", err)
+	}
+	if listing.Branch != "NetHack-5.0" {
+		t.Errorf("Branch = %q, want the upstream default", listing.Branch)
+	}
+	if len(listing.Commits) != 1 || listing.Commits[0].SHA != "aaa1111" {
+		t.Fatalf("commits = %+v, want only the valid commit", listing.Commits)
+	}
+	if got := listing.Commits[0].Timestamp; !got.Equal(mustTime(t, "2026-03-05T00:00:00Z")) {
+		t.Errorf("timestamp = %v, want the author date", got)
+	}
+	if len(listing.Commits[0].Files) != 1 || listing.Commits[0].Files[0] != "src/aaa1111.c" {
+		t.Errorf("files = %v", listing.Commits[0].Files)
+	}
+}
+
+// Every GitHub read on the commit path surfaces its own error rather than
+// filing an incomplete range.
+func TestListBranchCommitsReportsUpstreamErrors(t *testing.T) {
+	list := `[{"sha":"aaa1111","commit":{"message":"fix: direct","committer":{"date":"2026-03-01T00:00:00Z"}}}]`
+	t.Run("commit list", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/repos/upstream/widgets/commits", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		})
+		s := commitsSource(t, mux, config.UpstreamSourceCommits)
+		if _, err := s.ListBranchCommits(context.Background(), "main", mustTime(t, "2026-01-01T00:00:00Z")); err == nil {
+			t.Fatal("want the commit listing error")
+		}
+	})
+	t.Run("pull request lookup", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/repos/upstream/widgets/commits", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, list) })
+		mux.HandleFunc("/repos/upstream/widgets/commits/aaa1111/pulls", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		})
+		s := commitsSource(t, mux, config.UpstreamSourceCommits)
+		if _, err := s.ListBranchCommits(context.Background(), "main", mustTime(t, "2026-01-01T00:00:00Z")); err == nil {
+			t.Fatal("want the pull request lookup error")
+		}
+	})
+	t.Run("commit detail", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/repos/upstream/widgets/commits", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, list) })
+		mux.HandleFunc("/repos/upstream/widgets/commits/aaa1111/pulls", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, `[]`) })
+		mux.HandleFunc("/repos/upstream/widgets/commits/aaa1111", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		})
+		s := commitsSource(t, mux, config.UpstreamSourceCommits)
+		if _, err := s.ListBranchCommits(context.Background(), "main", mustTime(t, "2026-01-01T00:00:00Z")); err == nil {
+			t.Fatal("want the commit detail error")
+		}
+	})
+}
+
+// Reaching the page cap is a truncation, never a partial listing: the watch
+// must not move its watermark past commits it did not read.
+func TestListBranchCommitsTruncatesAtPageLimit(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/upstream/widgets/commits", func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		if page == "" {
+			page = "1"
+		}
+		w.Header().Set("Link", fmt.Sprintf(`<https://api.github.com/repos/upstream/widgets/commits?page=2>; rel="next"`))
+		writeJSON(w, `[{"sha":"sha`+page+`","commit":{"message":"fix: page `+page+`","committer":{"date":"2026-03-01T00:00:00Z"}}}]`)
+	})
+	s := commitsSource(t, mux, config.UpstreamSourceCommits)
+	_, err := s.ListBranchCommits(context.Background(), "main", mustTime(t, "2026-01-01T00:00:00Z"))
+	var trunc *TruncatedError
+	if !errors.As(err, &trunc) || trunc.Kind != KindCommit {
+		t.Fatalf("err = %v, want a commit *TruncatedError", err)
+	}
+}
+
+// A missing compare (404/422) means the fork cannot be shown to carry the
+// commit; any other failure is reported. An empty SHA is never a hit.
+func TestForkContainsHandlesMissingAndBrokenCompare(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusUnprocessableEntity, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			mux := commitsMux(t, `[]`, nil)
+			mux.HandleFunc("/repos/upstream/widgets/compare/", func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				writeJSON(w, `{"message":"nope"}`)
+			})
+			s := commitsSource(t, mux, config.UpstreamSourceCommits)
+			got, err := s.ForkContains(context.Background(), "aaa1111")
+			if status == http.StatusInternalServerError {
+				if err == nil {
+					t.Fatal("want the compare error")
+				}
+				return
+			}
+			if err != nil || got {
+				t.Errorf("ForkContains = %v, %v; want false, nil", got, err)
+			}
+		})
+	}
+	mux := commitsMux(t, `[]`, nil)
+	s := commitsSource(t, mux, config.UpstreamSourceCommits)
+	if got, err := s.ForkContains(context.Background(), "  "); err != nil || got {
+		t.Errorf("empty SHA: ForkContains = %v, %v", got, err)
+	}
+}
+
+// An unmerged or missing pull request association does not skip a commit, and
+// nameless files are dropped from the rendered list.
+func TestCommitSkipIgnoresUnmergedPRsAndFilesSkipNameless(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/upstream/widgets/commits", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, `[{"sha":"aaa1111","commit":{"message":"fix: direct","committer":{"date":"2026-03-01T00:00:00Z"}}}]`)
+	})
+	mux.HandleFunc("/repos/upstream/widgets/commits/aaa1111/pulls", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, `[null,{"number":1,"state":"open","merged_at":null}]`)
+	})
+	mux.HandleFunc("/repos/upstream/widgets/commits/aaa1111", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, `{"sha":"aaa1111","commit":{"message":"fix: direct"},"files":[null,{"filename":""},{"filename":"src/a.c"}]}`)
+	})
+	s := commitsSource(t, mux, config.UpstreamSourceCommits)
+	listing, err := s.ListBranchCommits(context.Background(), "main", mustTime(t, "2026-01-01T00:00:00Z"))
+	if err != nil {
+		t.Fatalf("ListBranchCommits: %v", err)
+	}
+	if len(listing.Commits) != 1 || listing.Commits[0].Skip != "" {
+		t.Fatalf("commits = %+v, want the direct commit surfaced", listing.Commits)
+	}
+	if !reflect.DeepEqual(listing.Commits[0].Files, []string{"src/a.c"}) {
+		t.Errorf("files = %v", listing.Commits[0].Files)
+	}
+}
+
 func TestForkContains(t *testing.T) {
 	for _, tc := range []struct {
 		status string
@@ -183,5 +330,95 @@ func TestForkContains(t *testing.T) {
 				t.Errorf("status %s: got %v, want %v", tc.status, got, tc.want)
 			}
 		})
+	}
+}
+
+// Upstream resolves the fork parent once, and each read on that path reports
+// its own failure instead of silently returning a zero value.
+func TestGitHubSourceResolvesUpstreamAndDefaults(t *testing.T) {
+	t.Run("parent", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/repos/fork-org/fork-repo", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, `{"default_branch":"main","parent":{"full_name":"upstream/widgets"}}`)
+		})
+		s := NewGitHubSource(newTestClient(t, mux), "fork-org", "fork-repo", config.UpstreamWatchRepo{})
+		got, err := s.Upstream(context.Background())
+		if err != nil || got != "upstream/widgets" {
+			t.Fatalf("Upstream = %q, %v", got, err)
+		}
+	})
+	t.Run("parent read fails", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/repos/fork-org/fork-repo", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		})
+		s := NewGitHubSource(newTestClient(t, mux), "fork-org", "fork-repo", config.UpstreamWatchRepo{})
+		if _, err := s.Upstream(context.Background()); err == nil {
+			t.Fatal("want the fork read error")
+		}
+		if _, err := s.ForkPoint(context.Background()); err == nil {
+			t.Fatal("want the fork point error")
+		}
+	})
+	t.Run("upstream default branch missing", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/repos/upstream/widgets", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, `{}`) })
+		s := commitsSource(t, mux, config.UpstreamSourceCommits)
+		if _, err := s.ResolveBranch(context.Background(), ""); err == nil {
+			t.Fatal("want the missing default branch error")
+		}
+		if _, err := s.ListBranchCommits(context.Background(), "", mustTime(t, "2026-01-01T00:00:00Z")); err == nil {
+			t.Fatal("want the missing default branch error from ListBranchCommits")
+		}
+	})
+	t.Run("fork default branch missing", func(t *testing.T) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/repos/upstream/widgets", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, `{"default_branch":"main"}`)
+		})
+		mux.HandleFunc("/repos/fork-org/fork-repo", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, `{}`) })
+		s := commitsSource(t, mux, config.UpstreamSourceCommits)
+		if _, err := s.ForkPoint(context.Background()); err == nil {
+			t.Fatal("want the fork default branch error")
+		}
+		if _, err := s.ForkContains(context.Background(), "aaa1111"); err == nil {
+			t.Fatal("want the fork default branch error from ForkContains")
+		}
+	})
+}
+
+// A commit issue names the range, bounds its commit and file lists, and
+// renders a missing timestamp as unknown.
+func TestCommitSyncRenderingBoundsLists(t *testing.T) {
+	commits := make([]BranchCommit, 0, maxRenderedCommits+2)
+	for i := 0; i < maxRenderedCommits+2; i++ {
+		commits = append(commits, BranchCommit{SHA: fmt.Sprintf("%040d", i), Subject: fmt.Sprintf("fix: %d", i)})
+	}
+	files := make([]string, 0, maxRenderedCommitFiles+2)
+	for i := 0; i < maxRenderedCommitFiles+2; i++ {
+		files = append(files, fmt.Sprintf("src/f%d.c", i))
+	}
+	commits[0].Files = files
+	commits[len(commits)-1].Timestamp = mustTime(t, "2026-03-05T00:00:00Z")
+	body := RenderCommitSyncIssue("up/widgets", "main", commits, "upstream/port").Body
+	for _, want := range []string{"unknown", "and 2 more", ", and 2 more", "upstream-ref: up/widgets@main"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, fmt.Sprintf("fix: %d", maxRenderedCommits+1)) {
+		t.Errorf("body rendered a commit past the bound:\n%s", body)
+	}
+	if got := RenderCommitSyncIssue("up/widgets", "main", nil, "").Body; !strings.Contains(got, "up/widgets@main") {
+		t.Errorf("empty range body = %q", got)
+	}
+	if got := RenderCommitSection("up/widgets", "main", nil); got != "" {
+		t.Errorf("empty section = %q", got)
+	}
+	if got := AppendCommitSection("body", "  "); got != "body" {
+		t.Errorf("empty append = %q", got)
+	}
+	if got := AppendCommitSection("body\n", "section"); got != "body\n\nsection\n" {
+		t.Errorf("markerless append = %q", got)
 	}
 }

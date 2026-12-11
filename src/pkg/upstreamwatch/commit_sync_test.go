@@ -119,8 +119,10 @@ func TestWatchCommitsSyncFilesOneRollingIssue(t *testing.T) {
 	if !bs.Watermark.Equal(t0.Add(3 * time.Hour)) {
 		t.Errorf("branch watermark = %v", bs.Watermark)
 	}
-	if !rs.Watermark.IsZero() {
-		t.Errorf("global watermark moved by commits: %v", rs.Watermark)
+	// The first pass sets the PR/release window to start_from; the commits
+	// source keeps its own per-branch watermark and must not move it further.
+	if !rs.Watermark.Equal(t0) {
+		t.Errorf("commits moved the global watermark to %v, want %v", rs.Watermark, t0)
 	}
 
 	src.commits = append(src.commits, branchCommit("ddd4444", "fix: fourth", t0.Add(4*time.Hour), "src/d.c"))

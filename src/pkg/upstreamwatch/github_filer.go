@@ -137,7 +137,7 @@ func (g *GitHubFiler) File(ctx context.Context, issue Issue) (int, error) {
 // rolling sync issue's label and state are left as they are.
 func (g *GitHubFiler) UpdateIssue(ctx context.Context, number int, issue Issue) error {
 	req := &gh.IssueRequest{Title: gh.Ptr(issue.Title), Body: gh.Ptr(issue.Body)}
-	if _, _, err := g.client.Issues.Edit(ctx, g.owner, g.repo, number, req); err != nil {
+	if _, _, err := g.client.Issues.Edit(ctx, g.owner, g.repo, number, req); err != nil { // writeback:solicited the operator configured upstream_watch for this fork; one rolling issue per branch
 		return fmt.Errorf("edit issue %s/%s#%d: %w", g.owner, g.repo, number, err)
 	}
 	return nil
@@ -147,7 +147,7 @@ func (g *GitHubFiler) UpdateIssue(ctx context.Context, number int, issue Issue) 
 // state the reconciliation pass records as ported.
 func (g *GitHubFiler) CloseIssue(ctx context.Context, number int) error {
 	req := &gh.IssueRequest{State: gh.Ptr("closed"), StateReason: gh.Ptr(stateReasonCompleted)}
-	if _, _, err := g.client.Issues.Edit(ctx, g.owner, g.repo, number, req); err != nil {
+	if _, _, err := g.client.Issues.Edit(ctx, g.owner, g.repo, number, req); err != nil { // writeback:solicited the operator configured upstream_watch for this fork; its own rolling issue
 		return fmt.Errorf("close issue %s/%s#%d: %w", g.owner, g.repo, number, err)
 	}
 	return nil

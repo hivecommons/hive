@@ -320,7 +320,7 @@ func (w *Watch) syncCommits(ctx context.Context, rs *RepoState, res *Result, jus
 				return fmt.Errorf("check fork for %s: %w", shortSHA(bs.LastSHA), err)
 			}
 			if contains {
-				if err := w.filer.CloseIssue(ctx, issueNumber); err != nil {
+				if err := w.filer.CloseIssue(ctx, issueNumber); err != nil { // writeback:solicited the operator configured upstream_watch; this is its own rolling issue
 					return fmt.Errorf("close sync issue #%d: %w", issueNumber, err)
 				}
 				w.finishCommitBranch(rs, res, bs, ref, issueNumber, StatusPorted, now)

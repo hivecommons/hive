@@ -102,6 +102,15 @@ func TestUpstreamWatchFiler_NeutralizesMentions(t *testing.T) {
 	if !strings.Contains(rec.got.Body, marker) {
 		t.Fatalf("marker was rewritten: %q", rec.got.Body)
 	}
+	if err := f.UpdateIssue(context.Background(), 7, upstreamwatch.Issue{Title: "upstream: sync @carol", Body: "thanks @dave\n" + marker}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rec.got.Title, " @carol") || strings.Contains(rec.got.Body, " @dave") {
+		t.Fatalf("mentions survived an update: %+v", rec.got)
+	}
+	if !strings.Contains(rec.got.Body, marker) {
+		t.Fatalf("marker was rewritten on update: %q", rec.got.Body)
+	}
 }
 
 func TestUpstreamWatchTruncatedAdvice(t *testing.T) {
