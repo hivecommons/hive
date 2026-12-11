@@ -1070,6 +1070,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				continue
 			}
 		}
+		// #22936: CI busy or worse in enforce mode pauses new issue tasks here.
+		if h.ciPressureRelayPaused(repo.Full) {
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[filterCIPressure] += len(repo.ActionableIssues)
+			continue
+		}
 		if h.repoUnmintable(repo.Full, time.Now()) {
 			unmintableRepoSeen = true
 			// #7869: the App could not mint a token scoped to this repo moments ago
@@ -1532,7 +1538,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		}
 		if repoScope.restricts() {
 			msg := h.taskUnavailable(taskUnavailableNoSelectedWork)
-			for _, reason := range []string{filterUnsupportedForge, filterMissingForgejoCredential, filterForgejoCapabilityRequired, filterForgejoTierIneligible, filterForgejoExternalUnsupported} {
+			for _, reason := range []string{filterUnsupportedForge, filterMissingForgejoCredential, filterForgejoCapabilityRequired, filterForgejoTierIneligible, filterForgejoExternalUnsupported, filterCIPressure} {
 				if count := filtered[reason]; count > 0 {
 					if msg.Filtered == nil {
 						msg.Filtered = make(map[string]int)
@@ -1551,6 +1557,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		}
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 		msg.Message = contributorRepoPushHoldIdleMessage(pushHeldRepos)
+		if msg.Message == "" && filtered[filterCIPressure] > 0 {
+			msg.Message = ciPressureRelayIdleMessage
+		}
 		msg.Filtered = filtered
 		return msg
 	}
