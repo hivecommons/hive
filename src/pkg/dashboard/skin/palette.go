@@ -18,9 +18,9 @@ import (
 // same as a small one.
 
 const (
-	// PaletteMinColours and PaletteMaxColours bound the returned palette,
-	// matching the RFC's "6 to 10 colours" for a starting point.
-	PaletteMinColours = 6
+	// PaletteMaxColours bounds the returned palette, matching the RFC's
+	// "6 to 10 colours" for a starting point. A flat image simply returns
+	// fewer.
 	PaletteMaxColours = 10
 
 	// maxPaletteSamples caps how many pixels one extraction reads. Sampling
@@ -31,7 +31,6 @@ const (
 	// 4096 buckets). Close colours merge before counting, which is what
 	// makes the histogram a dominance measure rather than a noise measure.
 	paletteBucketBits = 4
-	paletteBucketMax  = 1 << paletteBucketBits
 
 	// minPaletteBucketShare drops buckets covering less than this share of
 	// the sampled pixels, so a palette is not diluted by JPEG noise.
@@ -43,9 +42,9 @@ const (
 
 // Palette returns the dominant colours of img, most frequent first, as
 // #rrggbb strings. It never inspects more than maxPaletteSamples pixels and
-// returns at most PaletteMaxColours colours. Images with fewer than
-// PaletteMinColours distinct quantised colours return what exists (at least
-// one when the image has any opaque pixel).
+// returns at most PaletteMaxColours colours; an image with fewer distinct
+// quantised colours returns what exists (at least one when the image has
+// any opaque pixel).
 func Palette(img image.Image) ([]string, error) {
 	if img == nil {
 		return nil, fmt.Errorf("no image")
@@ -138,13 +137,6 @@ func hexColour(r, g, b uint64) string {
 
 // ── Palette-to-token mapping ──────────────────────────────────────────
 
-// Tokens the palette mapper may emit. Everything is intersected with the
-// theme allowlist before it leaves this file, so an unknown name can never
-// reach a document.
-var paletteTokenTargets = []string{
-	"--surface-0", "--surface-1", "--surface-2", "--text", "--text-muted", "--brand",
-}
-
 const (
 	// paletteDarkThreshold decides light or dark mode from the mean
 	// relative luminance of the palette.
@@ -210,7 +202,7 @@ func PaletteTokens(palette []string) (map[string]string, bool, error) {
 	}
 	// The brand is the most colourful colour that is not already the text
 	// or the base surface: saturation weighted toward mid luminance.
-	if brand, ok := brandColour(colours, dark); ok {
+	if brand, ok := brandColour(colours); ok {
 		set("--brand", brand.hex())
 	}
 	// Contrast guard: an unreadable pairing is replaced with plain white or
@@ -368,7 +360,7 @@ func absFloat(v float64) float64 {
 // brandColour scores each colour by HSL saturation weighted toward mid
 // luminance, then returns the best score that is neither the darkest nor
 // the lightest colour (those are surfaces and text).
-func brandColour(colours []rgb, dark bool) (rgb, bool) {
+func brandColour(colours []rgb) (rgb, bool) {
 	if len(colours) == 0 {
 		return rgb{}, false
 	}
