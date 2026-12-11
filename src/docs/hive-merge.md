@@ -759,9 +759,15 @@ implying a review is on its way. Both are suspended by a trusted human
 A head the planner leaves waiting for a free reviewer is bounded: after
 `review.stall_report_cycles` (default 6) consecutive cycles with every
 eligible reviewer busy, and whenever dispatch is disabled while green PRs are
-open, the hive files one deduped self-report through the fleet-report
-observation channel (one issue per cause and repository) and closes it when
-the condition clears. The reviewer lane's queue depth on `/api/status` counts
+open and a merge gate still requires a verdict (`governor.review_gate.mode:
+enforce`, or the contributor lane's `require_reviewer_verdict` with a reviewer
+agent configured), the hive files one deduped self-report through the
+fleet-report observation channel (one issue per cause and repository) and
+closes it when the condition clears. The report names the knob that requires
+the verdict; `review.fan_out` alone dispatches nothing, so the fix is
+`review.require_approval: true` or turning that knob off. With review off and
+no gate requiring a verdict nothing is held, so nothing is reported. The
+reviewer lane's queue depth on `/api/status` counts
 PRs at `stage/050-review-pending`, so a saturated reviewer reads as a backlog,
 not as zero.
 
