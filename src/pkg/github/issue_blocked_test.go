@@ -522,7 +522,7 @@ func TestReviewBacklogFilesIntroducedAndTouchedItemsBlockedOnItsPR(t *testing.T)
 		if _, pr, ok := ParseBlockedOnMarker(is.Body); !ok || pr != 5 {
 			t.Errorf("body lacks the blocked-on marker for PR 5: %q", is.Body)
 		}
-		if !strings.Contains(is.Body, "Blocked on PR #5") {
+		if !strings.Contains(is.Body, "**No action needed — waiting on PR #5.**") {
 			t.Errorf("body = %q", is.Body)
 		}
 		if strings.Join(is.Labels, ",") != "nit,blocked,agent/reviewer" {

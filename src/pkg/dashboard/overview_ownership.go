@@ -123,7 +123,7 @@ func nonActionableIssueInfo(item github.RepoWorkIssue, repoName string, cfg conf
 		HumanAcknowledged: item.HumanAcknowledged,
 	}, false, cfg, now, selfAuthorizationHoldActive)
 	info.Band = nonActionableIssueBand(item)
-	if named := blockedReasonSignal(item.Reason); named != "" {
+	if named := blockedReasonSignal(item.Reason, nonEmpty(item.Repo, repoName)); named != "" {
 		for i := range info.Signals {
 			if info.Signals[i].Label == blockedNoReasonSignal {
 				info.Signals[i].Label = named
