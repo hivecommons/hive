@@ -6927,6 +6927,16 @@ function spawnParallelFix(msg, hub) {
   });
 }
 
+// preemptedTaskLabel names the primary task in the park/resume prompts. A
+// local PR review cycle (isLocalOnlyTask) carries `number: 0` and a
+// bookkeeping repo that is not its scope; formatting it as `repo#0` sends the
+// agent looking for an issue that does not exist (#23063).
+function preemptedTaskLabel(task) {
+  if (!task) return 'your current task';
+  if (isLocalOnlyTask(task)) return 'the PR review cycle you were running';
+  return `${sanitizeHubText(task.repo)}#${task.number}`;
+}
+
 // preemptInteractiveSession tells the primary agent, in its own pane, to park
 // its work and fix the PR first. The primary lease is untouched; completion
 // of the fix is read back from the pane markers.
@@ -6939,10 +6949,13 @@ function preemptInteractiveSession(msg, hub) {
   preemptingFix = msg;
   Object.defineProperty(preemptingFix, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
   sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
-  const parked = currentTask ? `${sanitizeHubText(currentTask.repo)}#${currentTask.number}` : 'your current task';
+  const parked = preemptedTaskLabel(currentTask);
+  const parkNote = isLocalOnlyTask(currentTask)
+    ? 'commit or stash any work in progress on the branch you are on (it is a local review with no issue number or hub claim; do not abandon it)'
+    : 'commit or stash your work in progress on its branch (its claim stays alive; do not close or abandon it)';
   const prompt = [
     `INTERRUPT (hive fix-pr, preempt mode): one of your earlier PRs needs fixing before you continue.`,
-    `1. Park ${parked}: commit or stash your work in progress on its branch (its claim stays alive; do not close or abandon it).`,
+    `1. Park ${parked}: ${parkNote}.`,
     `2. ${resolveTaskPrompt(msg).trim()}`,
     `3. When the fix is pushed, print exactly this line on its own: ${FIX_PR_DONE_MARKER} ${msg.task_id}`,
     `   If you cannot fix it, print exactly: ${FIX_PR_FAILED_MARKER} ${msg.task_id} <short reason>`,
@@ -7017,9 +7030,11 @@ function settlePreemptingFix(ok, reason) {
       // The agent never received the primary assignment (#22997): a resume
       // line would ask it to continue work it knows nothing about.
       console.log(`Delivering the primary prompt for ${currentTask.task_id} that the interrupt displaced`);
-      tmuxSendKeys(`The fix interrupt is settled. Now start ${sanitizeHubText(currentTask.repo)}#${currentTask.number}; its assignment follows.\n\n${displaced.text}`);
+      tmuxSendKeys(`The fix interrupt is settled. Now start ${isLocalOnlyTask(currentTask) ? 'the PR review cycle' : preemptedTaskLabel(currentTask)}; its assignment follows.\n\n${displaced.text}`);
+    } else if (isLocalOnlyTask(currentTask)) {
+      tmuxSendKeys(`The fix interrupt is settled. Resume ${preemptedTaskLabel(currentTask)} now, with the same repositories and instructions as its original prompt.`);
     } else {
-      tmuxSendKeys(`The fix interrupt is settled. Resume ${sanitizeHubText(currentTask.repo)}#${currentTask.number} now.`);
+      tmuxSendKeys(`The fix interrupt is settled. Resume ${preemptedTaskLabel(currentTask)} now.`);
     }
   }
 }
