@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.146.0)
+
+### Added
+
+- **Hub getting-started gate** ([#23034](https://github.com/hivecommons/hive/issues/23034), RFC [#22969](https://github.com/hivecommons/hive/issues/22969); the spoke half landed with [#23061](https://github.com/hivecommons/hive/pull/23061)): while the viewer's only hive is still being set up — forge app not configured, no model provider signed in — the hub's My Hives page shows the setup path (step cards with progress and an Open your hive dashboard link) instead of the fleet table. The state is the spoke's own onboarding status contract, proxied through `GET /api/saas/hives/{id}/onboarding` (SSRF-guarded server-side fetch of the spoke's dashboard URL, the hub vouching for the verified caller); an unreachable or older spoke never gates the page, and every hub API keeps answering while the gate is up.
+- **Hub dashboard skins** ([#23041](https://github.com/hivecommons/hive/issues/23041), [#23048](https://github.com/hivecommons/hive/issues/23048), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): the My Hives dashboard joins the skin engine — it links `/api/skin.css?surface=hub` (every theme preset is a built-in skin `hive/<id>@1.0.0`, byte-identical CSS, ETag + 60 s like the spoke's theme CSS, `?skin=off` safe mode, unknown skin 404, missing skin falls back to the safe default), maps its `--hub-dashboard-*` names onto the skin tokens, and registers its panels as skin sections. A skin card on My Hives shows the worn skin and swaps it in one click (`/api/skins` is public, presentation only), the header and landing nav link to Skins, and hub `GET /skins*` redirects to the marketplace storefront at docs.hivecommons.dev/skins.
+- A `blocked` issue that only waits on an open PR (its newest `hive:blocked-on pr=` marker names one pull request that is still open, and no `needs-human` or needs-decision label sits beside `blocked`) now also carries `hive/waiting-on-pr`, so GitHub's own issue list says the hive clears it by itself and nobody needs to act. The blocked sweep adds the label (creating it on first use) and removes it when the block lifts, when the marker stops naming one open PR, or when a person-facing park label joins; the un-park sweep removes one left without `blocked`, and every un-park lifts it with the park labels. Writes go through the write-back gate as stage-label writes. When the hive creates `blocked` itself, its description now reads "Waiting on another issue or PR. With hive/waiting-on-pr it clears itself; without it, see the issue."; an existing label keeps its description until changed with `gh label edit blocked --description "<new text>"` ([#23076](https://github.com/hivecommons/hive/issues/23076)).
+
+### Fixed
+
+- Keep pull requests with an outstanding hold or human change request out of the ready-for-human-merge stage.
+
 ## 2026-12-11 (v6.145.0)
 
 ### Added
