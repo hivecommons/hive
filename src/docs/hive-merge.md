@@ -885,6 +885,19 @@ on "every reported check green" and warns once per repo per hour
 the human-gate reason. Declare the repo's real set under
 `auto_merge.repos.<repo>.required_checks` to clear either condition.
 
+A required check whose producing job was **skipped** on the head never
+reports either. A job that calls a reusable workflow reports its inner jobs
+as `<job> / <inner job>`; when the job's `if:` is false (for example a job
+that refuses a fork pull request because the fork cannot write a registry),
+GitHub creates one check run named `<job>` with conclusion `skipped` and
+never the required context, and a re-run repeats the skip. The contributor,
+trusted-author and self-authored lanes read that skipped check run and
+report `required-check-skipped:<check>` instead of
+`required-check-missing:<check>`, which parks the PR at
+`stage/085-needs-decision` for a person: push the branch to the base
+repository so the job runs, change the workflow, or merge by hand
+(hivecommons/hive#22898).
+
 A trusted bot's PR that is red only because of an infrastructure problem gets
 the same one re-run a hive PR gets. When every failing check run on its head
 carries an agent's `hive-ci-transient` triage marker, the eval cycle re-runs
