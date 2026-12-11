@@ -82,7 +82,7 @@ func skinSignedBundle(t *testing.T, sk *skin.Skin, seedHex string) ([]byte, stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	return raw, skinsig.SignSkinArtifact(seedHex, spoke.SkinSigBundleDomain, raw)
+	return raw, skinsig.SignSkinArtifact(seedHex, skinsig.SkinSigBundleDomain, raw)
 }
 
 // fakeSkinHub is a minimal skin marketplace hub: a catalogue index, signed
@@ -327,7 +327,7 @@ func TestSkinMarketplaceInstallRefusesTamperedAndUnsigned(t *testing.T) {
 	}
 	// Non-owner cannot install.
 	fh.mu.Lock()
-	fh.signatures[key] = skinsig.SignSkinArtifact(fh.seedHex, spoke.SkinSigBundleDomain, raw)
+	fh.signatures[key] = skinsig.SignSkinArtifact(fh.seedHex, skinsig.SkinSigBundleDomain, raw)
 	fh.mu.Unlock()
 	rec = wfReq(s, http.MethodPost, "/api/marketplace/skins/clubanderson/honey-amp/1.0.0/install", nil, false)
 	if rec.Code != http.StatusForbidden {
