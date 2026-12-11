@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.151.0)
+
+### Added
+
+- Skins: one-click skin swap from the topbar and Settings, a persisted per-person and per-device selection with pre-paint application and a default-look fallback, Skin Studio in Settings → Appearance (colours, fonts, density, per-device section layout, widget and chart choices, live phone/desktop preview, save, duplicate, reset, export), agent-assisted authoring through a bounded prompt contract with server-side validation, coded problems and a diff before apply, and per-device layouts in one document that keep the activity monitor's phone geometry (26px action row, 44px targets, 11px text floor) (#22993, #23000, #23001, #23002, #23003; umbrella #22969).
+- **hivectl skins subcommands** ([#23040](https://github.com/hivecommons/hive/issues/23040), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): new `hivectl skins validate` (validate a skin document and print coded plain-language problems), `hivectl skins pack` (produce the canonical JSON bundle and its sha256 digest), `hivectl skins schema` (emit the JSON Schema for skin documents), and `hivectl skins rollback` (roll the hive's selected skin back to the derived default from `dashboard.theme` via the owner-only config API).
+
 ## 2026-12-11 (v6.150.0)
 
 ### Added
