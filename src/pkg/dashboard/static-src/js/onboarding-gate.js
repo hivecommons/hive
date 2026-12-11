@@ -44,13 +44,13 @@
       if (!owner) return '';
       if (id === 'github-app') {
         return '<div class="onboarding-gate-actions">' +
-          '<button type="button" class="hv-btn btn-primary btn-sm" data-action="welcomeInstallGitHubApp">Install GitHub App</button>' +
-          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="welcomeRecheckGitHubApp" data-arg-types="e">Re-check</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary btn-sm" data-action="welcomeInstallGitHubApp">Install GitHub App</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="welcomeRecheckGitHubApp" data-arg-types="e">Re-check</button>' +
           '</div>';
       }
       if (id === 'logins') {
         return '<div class="onboarding-gate-actions">' +
-          '<button type="button" class="hv-btn btn-primary btn-sm" data-action="welcomeShowLogin">Show me</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary btn-sm" data-action="welcomeShowLogin">Show me</button>' +
           '</div>';
       }
       return '';

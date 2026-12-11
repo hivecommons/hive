@@ -261,8 +261,8 @@
       body.innerHTML =
         '<p class="skin-coach-intro">' + hiveSkinCoachEsc(intro) + '</p>' +
         '<div class="skin-coach-actions">' +
-          '<button type="button" class="hv-btn btn-primary" data-action="skinCoachStartInterview">Answer the questions</button>' +
-          (hasSignals ? '<button type="button" class="hv-btn btn-secondary" data-action="skinCoachUseSignals">Use what I have learned</button>' : '') +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary" data-action="skinCoachStartInterview">Answer the questions</button>' +
+          (hasSignals ? '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachUseSignals">Use what I have learned</button>' : '') +
         '</div>' +
         '<p class="skin-coach-fine">Signals are counts only and stay in this browser on this spoke. Nothing is sent to the hub.</p>';
     }
@@ -278,13 +278,13 @@
         '<div class="skin-coach-progress">Question ' + (index + 1) + ' of ' + SKIN_COACH_QUESTIONS.length + '</div>' +
         '<h3 class="skin-coach-question">' + hiveSkinCoachEsc(question.title) + '</h3>' +
         '<div class="skin-coach-options">' + question.options.map(function (option) {
-          return '<button type="button" class="skin-coach-option" data-action="skinCoachAnswer" data-arg0="' +
+          return '<button type="button" data-ux-tier="beginner" class="skin-coach-option" data-action="skinCoachAnswer" data-arg0="' +
             hiveSkinCoachEsc(question.key) + '" data-arg1="' + hiveSkinCoachEsc(option.value) + '" data-arg-types="s,s">' +
             hiveSkinCoachEsc(option.label) + '</button>';
         }).join('') + '</div>' +
         '<div class="skin-coach-nav">' +
-          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="skinCoachBack">Back</button>' +
-          '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="skinCoachSkip">Skip this one</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="skinCoachBack">Back</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="skinCoachSkip">Skip this one</button>' +
         '</div>';
     }
     function hiveSkinCoachRenderProposal(editing) {
@@ -302,7 +302,7 @@
             '<label>Density <select id="skin-coach-density">' + densityChoices.map(function (density) {
               return '<option value="' + density + '"' + (p.density === density ? ' selected' : '') + '>' + density + '</option>';
             }).join('') + '</select></label>' +
-            '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="skinCoachRefreshProposal">Update proposal</button>' +
+            '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="skinCoachRefreshProposal">Update proposal</button>' +
           '</div>'
         : '';
       body.innerHTML =
@@ -321,10 +321,10 @@
           edit +
         '</div>' +
         '<div class="skin-coach-actions">' +
-          '<button type="button" class="hv-btn btn-primary" data-action="skinCoachApply">Apply</button>' +
-          '<button type="button" class="hv-btn btn-secondary" data-action="skinCoachTweak">Tweak</button>' +
-          '<button type="button" class="hv-btn btn-secondary" data-action="skinCoachDismiss">Not now</button>' +
-          '<button type="button" class="hv-btn btn-secondary" data-action="skinCoachNever">Never</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary" data-action="skinCoachApply">Apply</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachTweak">Tweak</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachDismiss">Not now</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachNever">Never</button>' +
         '</div>';
     }
     function hiveSkinCoachRender() {

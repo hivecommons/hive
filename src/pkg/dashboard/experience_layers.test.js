@@ -337,7 +337,7 @@ test('raising the ACMM level plays the New-at-L reveal once, and only upward', (
 // defaults untagged controls to the intermediate tier, so the count may only
 // fall. Tag new controls with data-ux-tier (plus data-acmm-min where the
 // ACMM level matters) or lower this baseline in the same PR.
-const UNTAGGED_CONTROL_BASELINE = 1986;
+const UNTAGGED_CONTROL_BASELINE = 1969;
 
 test('untagged-control ratchet: the shipped dashboard controls carry an experience tag', () => {
   const html = fs.readFileSync(path.join(__dirname, 'static', 'index.html'), 'utf8');
