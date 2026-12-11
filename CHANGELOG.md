@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.147.0)
+
+### Added
+
+- **Skin engine config, boot link, local library and screenshot matrix** ([#22994](https://github.com/hivecommons/hive/issues/22994), RFC [#22969](https://github.com/hivecommons/hive/issues/22969), ADR-0102): new `dashboard.skin`, `dashboard.skins` and `dashboard.onboarding` config keys (with `dashboard.theme` kept as a working alias) behind owner-only `GET/PUT /api/config/dashboard/skin`; `js/skin-engine.js` applies a viewer's per-device skin pick before first paint (`?skin=off` safe mode, try-on and instant swap, fallback to the default look when a skin fails to load); owners can import and delete skin documents in a local library at `/data/skins` through `POST /api/skins/import` and `DELETE /api/skins/{owner}/{slug}/{version}` (owner-only, audited), with manifests at `GET /api/skins/{owner}/{slug}/{version}` and installed skins listed in `GET /api/skins`; and the Dashboard Mobile Shots workflow now captures every built-in skin at the reference phone and tablet sizes in light and dark, proving gate G1 (zero visual change: each skin's CSS is byte-identical to its theme preset's).
+- review backlog: re-reviews re-check the backlog items blocked on the PR, note the ones reported fixed, and close them as completed when the PR merges at the head reported fixed, even if the file is still on the base; a push that is not re-confirmed fixed clears the mark (#23071)
+
+### Fixed
+
+- fix: the hub no longer re-dispatches `fix-pr` tasks to a contributor whose PR's only failure the hive triaged as transient (#22886). The CI gate's bare `check-failure` / `status-*` tokens are now the same nudge class as the lane's `check-failing:<name>`, so the reason flapping between the two on one unchanged head is no longer a fresh nudge and a fresh task every few minutes; and a head whose every failing check carries the hive's own `hive-ci-transient` triage is answered at the stage-072 nudge with a gated failed-jobs re-run, once per head, instead of a fix task the contributor can only answer with "nothing to change". Where the write-back gate refuses the re-run (a contributor PR without the review opt-in label), the nudge proceeds as before, once per head plus the usual re-nudge.
+- Inference prompt dismissal no longer runs several loops at once for one agent, and its timeout warning is logged once per wedged agent (only while a menu is still showing), so a stuck agent no longer floods the fleet self-report with `inference prompt dismissal timed out` (#22991).
+- fix: a green CI run no longer lifts a `needs-human` the escalation ledger did not raise, or one on a PR parked for a person's decision, and a `needs-human` + `stage/085-needs-decision` park stays at 085 while the reviewer verdict is pending, so an agent's owner-decision ask can no longer be cleared and merged without the owner (#23096)
+- Hive refuses an agent's PR request for an issue it filed for outside help before recording a claim, and parks an existing PR by that agent at `stage/085-needs-decision` with a note naming the issue marker.
+
 ## 2026-12-11 (v6.146.1)
 
 ### Fixed
