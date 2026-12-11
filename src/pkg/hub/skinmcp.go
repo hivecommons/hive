@@ -301,6 +301,9 @@ func skinMCPCataloguePathFromArgs(args map[string]any) (string, error) {
 	if sortMode != "" && !skinMCPSortContains(sortMode) {
 		return "", fmt.Errorf("unknown sort %q: one of %s", sortMode, strings.Join(skinSorts, ", "))
 	}
+	if sortMode != "" {
+		values.Set("sort", sortMode)
+	}
 	for _, key := range []string{"surface", "ff", "tag", "channel", "q"} {
 		v, err := skinMCPStringArg(args, key, skinMCPMaxQueryLen)
 		if err != nil {
