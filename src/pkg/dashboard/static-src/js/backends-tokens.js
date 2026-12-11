@@ -74,11 +74,24 @@
       { value: 'haiku', label: 'Haiku (alias)' },
       { value: 'fable', label: 'Fable (alias)' },
     ];
+    // COPILOT_AUTO_LABEL is how the Copilot `auto` sentinel is shown in every
+    // picker and status chip (hivecommons/hive#23087).
+    const COPILOT_AUTO_LABEL = 'Copilot Fusion (Auto)';
+    // modelDisplayName is the operator-facing name for a stored model id on a
+    // backend: Copilot's `auto` sentinel reads as Copilot Fusion (Auto);
+    // every other id is returned unchanged.
+    function modelDisplayName(backend, model) {
+      if (backend === 'copilot' && model === 'auto') return COPILOT_AUTO_LABEL;
+      return model;
+    }
     const COPILOT_CLI_MODELS = [
       // Auto sentinel: `copilot --model auto` lets the Copilot CLI pick/adjust
       // the optimal model per task. Not a concrete model id — treated as an
       // always-valid selection that reconcileModelsAfterDiscovery never heals.
-      { value: 'auto', label: 'Auto (Copilot picks)' },
+      // Labelled as Copilot Fusion, the name the CLI itself shows for Auto;
+      // the stored id stays `auto` (hivecommons/hive#23087). The label names
+      // no Fusion tier: Auto alone does not imply standard, high or max.
+      { value: 'auto', label: COPILOT_AUTO_LABEL },
       { value: 'mai-code-1-flash-picker', label: 'MAI Code 1 Flash' },
       // The -5 family is DASHED in copilot CLI nomenclature (claude-fable-5,
       // not claude-fable.5) while the 4.x family is DOTTED — keep in sync with
@@ -249,12 +262,20 @@
       claude: ['low', 'medium', 'high', 'xhigh', 'max'],
     };
     const MODEL_REASONING_EFFORTS = {};
+    // MODEL_DEFAULT_REASONING_EFFORTS[backend][model] is the effort a model
+    // advertises as its own default (Copilot's SDK catalog,
+    // hivecommons/hive#23087). It labels the "default" choice; it is never
+    // shown as an effort the hive configured or observed.
+    const MODEL_DEFAULT_REASONING_EFFORTS = {};
     // Backends whose effort levels belong to the selected model, read from
     // MODEL_REASONING_EFFORTS[backend] (filled from /api/config/backends):
     // omp's per-model thinking levels, and the models a LiteLLM gateway
-    // advertises reasoning_effort for (hivecommons/hive#21416). A model with
-    // no entry gets no picker. Mirrors config.HasModelReasoningEffort.
-    const MODEL_SCOPED_EFFORT_BACKENDS = ['omp', 'litellm'];
+    // advertises reasoning_effort for (hivecommons/hive#21416), and the
+    // levels Copilot's SDK catalog advertises per model, applied with
+    // --reasoning-effort (hivecommons/hive#23087). A model with no entry gets
+    // no picker — including Copilot Fusion (Auto), whose effort is not a
+    // per-model setting. Mirrors config.HasModelReasoningEffort.
+    const MODEL_SCOPED_EFFORT_BACKENDS = ['omp', 'litellm', 'copilot'];
 
     function reasoningEffortsForAgent(a) {
       if (!a) return [];
@@ -274,6 +295,13 @@
     // the union of the per-backend effort vocabularies
     // (BACKEND_REASONING_EFFORTS), ordered on the server's canonical ladder,
     // always keeping the currently-configured floor even if unknown.
+    // advertisedDefaultEffort is the effort the agent's selected model
+    // advertises as its default, or '' when the catalog does not say.
+    function advertisedDefaultEffort(a) {
+      if (!a) return '';
+      const perModel = MODEL_DEFAULT_REASONING_EFFORTS[a.cli] || {};
+      return perModel[a.model || ''] || '';
+    }
     function contributeEffortFloorOptions(effortLadder, minEffort) {
       const known = new Set();
       for (const b in BACKEND_REASONING_EFFORTS) {
@@ -290,9 +318,14 @@
       const efforts = reasoningEffortsForAgent(a);
       if (!efforts.length) return '';
       const cur = a.reasoningEffort || '';
-      return `<select class="hv-btn btn-secondary btn backend-select" data-change-action="switchEffort" data-agent="${esc(a.name)}" title="Set this agent's reasoning effort (restarts the session). 'default' uses the backend's own default effort.">
+      // "default" names the model's advertised default when the catalog
+      // gives one — what the model runs at with nothing configured, not a
+      // value the hive sets.
+      const advertised = advertisedDefaultEffort(a);
+      const defaultLabel = advertised ? `default (model: ${esc(advertised)})` : 'default';
+      return `<select class="hv-btn btn-secondary btn backend-select" data-change-action="switchEffort" data-agent="${esc(a.name)}" title="Set this agent's model reasoning effort (restarts the session; applies to the new session). 'default' uses the model's own default effort. Not a Copilot Fusion tier.">
             <option value="" disabled selected>${cur ? esc(cur) : 'effort'} ▾</option>
-            <option value="default"${cur ? '' : ' disabled'}>default</option>
+            <option value="default"${cur ? '' : ' disabled'}>${defaultLabel}</option>
             ${efforts.map(e => `<option value="${e}"${e === cur ? ' disabled' : ''}>${e}</option>`).join('')}
           </select>`;
     }
@@ -632,7 +665,8 @@
               : 'ℹ the hive just started and is re-reading this CLI\'s model catalog. Until it answers, this is the built-in list of common models.',
           } : null));
           if (b.reasoning_efforts) MODEL_REASONING_EFFORTS[b.id] = b.reasoning_efforts;
-          const models = (b.models || []).map(m => ({ value: m, label: (b.id === 'omp' ? m : m.split('/').pop()) + labelSuffix, suffix: labelSuffix }));
+          if (b.default_reasoning_efforts) MODEL_DEFAULT_REASONING_EFFORTS[b.id] = b.default_reasoning_efforts;
+          const models = (b.models || []).map(m => ({ value: m, label: modelDisplayName(b.id, b.id === 'omp' ? m : m.split('/').pop()) + labelSuffix, suffix: labelSuffix }));
           if (!models.length) return; // keep prior (possibly fallback) list rather than blanking the dropdown
           BACKEND_MODELS[b.id] = models;
           // A degraded list is not authority either: absence from it proves
@@ -940,10 +974,10 @@
       return ` <span class="model-chip ${tier}" title="billing: ${backend}">${backend}</span>`;
     }
 
-    function modelChip(model, reason, pinned, agent) {
+    function modelChip(model, reason, pinned, agent, backend) {
       if (!model || model === '?' || model === 'unknown') return '?';
       const normalized = model.toLowerCase().replace(/\s+/g, '-');
-      const shortModel = normalized.replace(/^claude-/, '').replace(/-(\d[\d-]*\d)$/, (_, v) => '-' + v.replace(/-/g, '.'));
+      const shortModel = modelDisplayName(backend, model) !== model ? modelDisplayName(backend, model) : normalized.replace(/^claude-/, '').replace(/-(\d[\d-]*\d)$/, (_, v) => '-' + v.replace(/-/g, '.'));
       const tier = _modelTier(normalized);
       const chipCls = tier;
       const isBudgetOverride = reason && (reason.includes('budget_downgrade') || reason.includes('budget_critical'));

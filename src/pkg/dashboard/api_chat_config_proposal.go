@@ -251,6 +251,12 @@ func (s *Server) chatConfigAgentRow(name string, a config.AgentConfig) chatConfi
 	}
 	if row.Backend == ompBackendID {
 		row.Efforts = s.ompReasoningEffortsForModel(row.Model)
+	} else if row.Backend == config.CopilotBackend {
+		// Per-model levels from the Copilot catalog (#23087); none for
+		// Fusion (Auto) or a model that advertises no levels.
+		if !strings.EqualFold(row.Model, config.CopilotAutoModel) {
+			row.Efforts, _ = s.copilotReasoningEffortsForModel(row.Model)
+		}
 	} else {
 		row.Efforts = append([]string(nil), config.ReasoningEffortsByBackend[row.Backend]...)
 	}

@@ -67,6 +67,11 @@ func (s *Server) handleBackends(w http.ResponseWriter, r *http.Request) {
 		if len(r.reasoningEfforts) > 0 {
 			entry["reasoning_efforts"] = r.reasoningEfforts
 		}
+		// The model's own advertised default, so the picker can say what
+		// "default" means without claiming the hive applied it (#23087).
+		if len(r.defaultReasoningEfforts) > 0 {
+			entry["default_reasoning_efforts"] = r.defaultReasoningEfforts
+		}
 		if r.notice != nil {
 			entry["notice"] = r.notice
 		}
