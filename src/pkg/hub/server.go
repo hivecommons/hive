@@ -1555,6 +1555,11 @@ type HubServer struct {
 	marketplaceOnce      sync.Once
 	marketplaceStore     *marketplaceStore
 	marketplaceRefresher *marketplaceRefresher
+
+	// Skin marketplace catalogue (RFC #22969, skinmarket*.go). Created
+	// lazily by skinMarketplace(); tests pre-set the store.
+	skinMarketplaceOnce  sync.Once
+	skinMarketplaceStore *skinStore
 }
 
 // HubBannerEntry stores an admin banner targeted at a specific hive.
@@ -1947,6 +1952,8 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.registerActivityPageRoutes()
 	// Workflow marketplace catalogue (#17620 phase 7).
 	s.registerMarketplaceRoutes()
+	// Skin marketplace catalogue (RFC #22969).
+	s.registerSkinMarketplaceRoutes()
 	go s.saveLoop()
 	go s.refreshActiveMyHivesSnapshotsLoop()
 	// Derives the LFX Insights project list from the joined hives' repos
@@ -3631,6 +3638,12 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		resp.ResetAgentRestarts = resets
 	}
 	resp.Breaker = s.pendingBreakerForHeartbeat(payload.HiveID)
+
+	// skin_updates callback (RFC #22969 S-35): fold the spoke's installed
+	// skin report into the catalogue and answer with available updates.
+	if updates := s.noteHeartbeatSkins(payload.HiveID, payload.Skins, time.Now().UTC()); len(updates) > 0 {
+		resp.SkinUpdates = updates
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	s.signHeartbeatResponse(w, &resp, payload.HiveID)
