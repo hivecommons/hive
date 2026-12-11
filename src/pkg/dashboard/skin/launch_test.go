@@ -85,6 +85,9 @@ func TestBuiltinResolvesLaunchskins(t *testing.T) {
 	if sk, ok := Builtin(" hive/wallboard "); !ok || sk.Metadata.ID != WallboardID {
 		t.Errorf("Builtin(\" hive/wallboard \") = %q, %v; want %s", sk.Metadata.ID, ok, WallboardID)
 	}
+	if WallboardID != "hive/wallboard" {
+		t.Errorf("WallboardID = %q, want hive/wallboard", WallboardID)
+	}
 	for _, ref := range []string{"hive/mixtape-2000@2.0.0", "someone/mixtape-2000", "hive/absent-skin"} {
 		if _, ok := Builtin(ref); ok {
 			t.Errorf("Builtin(%q) resolved, want not found", ref)
