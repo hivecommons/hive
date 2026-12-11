@@ -1327,6 +1327,7 @@ test('#23090 explicit AGENT_MODEL and effort keep precedence over the agy footer
     assert.strictEqual(auth.model, 'gemini-3.6-flash-high');
     assert.strictEqual(auth.reasoning_effort, 'medium');
     assert.strictEqual(auth.reasoning_effort_source, 'explicit_override');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'AGENT_MODEL is a known model');
     assert.match(relay.buildLaunchCommand(), /--model gemini-3\.6-flash-high --effort medium/,
       'the launch line is unchanged');
   } finally { teardown(relay); }
@@ -1343,13 +1344,16 @@ test('#23090 an agy mid-session switch is reported, and a vanished footer is unk
     assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.1-pro', 'the switch reaches the next refresh');
     assert.strictEqual(relay.effectiveReasoningEffort(), 'low');
     assert.strictEqual(relay.reportedEffortSource(), 'observed');
+    assert.strictEqual(relay.progressModelFields().model_state, undefined, 'a footer model needs no model_state');
 
     footer = null;
     assert.strictEqual(relay.refreshDetectedModel(), '', 'no footer: the last model seen is not kept');
     const fields = relay.progressModelFields();
     assert.strictEqual(fields.model, undefined);
+    assert.strictEqual(fields.model_state, 'unknown', 'the hub is told to drop the last model, not left to keep it');
     assert.strictEqual(fields.reasoning_effort, 'default');
     assert.strictEqual(fields.reasoning_effort_source, 'unknown');
+    assert.strictEqual(relay.effectiveSelectionFields().model_state, 'unknown', 'terminal frames say so too');
   } finally { teardown(relay); }
 });
 
