@@ -733,6 +733,17 @@ type Server struct {
 
 	ready   bool
 	readyAt time.Time
+	// serving / listenerBound back /api/readyz, the readiness probe (see
+	// readiness.go). ready means "the dashboard's own wiring is up"; serving
+	// means "the hive finished booting and can answer real requests". Keeping
+	// them separate is what stops a rolling update from retiring the old pod
+	// while the new one is still booting. Guarded by servingMu.
+	servingMu      sync.RWMutex
+	serving        bool
+	servingReason  string
+	servingAt      time.Time
+	listenerBound  bool
+	listenerReason string
 
 	githubAppMu         sync.RWMutex
 	githubConfigMu      sync.Mutex
@@ -2127,6 +2138,10 @@ func (s *Server) registerCoreRoutes() {
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/health/deep", s.handleHealthDeep)
 	s.mux.HandleFunc("GET /api/livez", s.handleLivez)
+	// Readiness probe target (readiness.go): 200 only once the hive finished
+	// booting and the listener is accepting, so a rolling update never retires
+	// the old pod for a new one that is still starting up.
+	s.mux.HandleFunc("GET "+ReadinessPath, s.handleReadyz)
 	// The forgejo.integration key list, anonymous and opt-in
 	// (forgejo.integration.serve_key_list); 404 while off (#19996).
 	s.mux.HandleFunc("GET /.well-known/openid-configuration", s.handleForgejoKeyList) // forgejoDiscoveryRoute
@@ -2248,6 +2263,11 @@ func (s *Server) Start() error {
 	if err != nil {
 		return err
 	}
+	// The readiness gate is already open on "boot complete" by now (the boot
+	// phases run before Start in the composition root), but /api/readyz also
+	// requires a bound listener so a failed or not-yet-run bind never reads as
+	// Ready.
+	s.MarkListenerBound()
 	if idx != nil {
 		// Bind before BestCompression work so readiness/liveness probes can
 		// answer even when a saturated node is slow to build the static cache.
@@ -2277,7 +2297,20 @@ func (s *Server) Start() error {
 	// granted permissions with the set the enabled features need and raise the
 	// per-permission banners.
 	s.StartAppPermissionPreflight(followCtx)
-	return srv.Serve(ln)
+	err = srv.Serve(ln)
+	// Serve returning means the listener is gone (or refused to serve). A pod
+	// whose HTTP server died must not keep advertising readiness.
+	s.MarkListenerStopped("http listener stopped: " + serveStopReason(err))
+	return err
+}
+
+// serveStopReason renders a Serve return value for the readiness reason. A
+// clean close is still a stopped listener.
+func serveStopReason(err error) string {
+	if err == nil {
+		return "server closed"
+	}
+	return err.Error()
 }
 
 type serverTimingResponseWriter struct {
@@ -2998,6 +3031,11 @@ func (s *Server) isPublicRequest(r *http.Request) bool {
 func (s *Server) isPublicPath(path string) bool {
 	switch {
 	case strings.HasPrefix(path, "/api/health"):
+		return true
+	case path == "/api/readyz":
+		// The kubelet readiness probe hits this UNAUTHENTICATED. Public like
+		// /api/health and /api/livez, or every probe 401s and the pod never
+		// becomes Ready.
 		return true
 	case path == "/api/livez":
 		// The kubelet liveness probe hits this UNAUTHENTICATED — it must be
