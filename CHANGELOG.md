@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v5.481.1)
+
+### Fixed
+
+- Setting `review.require_approval: true` now implies `review.fan_out` (with one prominent warning naming both keys), so the enforcing merge gate can no longer hold every green PR at `no-review-bundle` while the review planner returns an empty plan and dispatches nothing. Correctly configured hives (`require_approval` and `fan_out` both on) are unchanged; `changes-requested:*` still blocks ([#22933](https://github.com/hivecommons/hive/issues/22933); design on v6: ADR-0029).
+
 ## 2026-12-11 (v5.481.0)
 
 ### Added
