@@ -1,1 +1,0 @@
-- Skins: new `pkg/dashboard/skin` package with the skin document types, `Validate` (coded plain-language problems with suggested fixes, catalogued per rule), a canonical JSON `Digest` and a generated `skin.schema.json` with a CI drift check (#22978, #22980); no visual change.

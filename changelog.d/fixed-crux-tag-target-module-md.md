@@ -1,1 +1,0 @@
-- A `crux/vX.Y.Z` tag on a hive commit later than the last `src/crux` change now finds the crux commit already synced from that tree: the tag-mode match ignores the hive sha that `crux-publish.sh` stamps into `docs/MODULE.md` (#22844).

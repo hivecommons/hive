@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.143.0)
+
+### Added
+
+- Skins: new `pkg/dashboard/skin` package with the skin document types, `Validate` (coded plain-language problems with suggested fixes, catalogued per rule), a canonical JSON `Digest` and a generated `skin.schema.json` with a CI drift check (#22978, #22980); no visual change.
+- **Dashboard: the getting-started setup checks now come from the server.** `GET /api/onboarding/status` (signed-in) returns the required setup steps as `{done, steps: [{id, done, reason}]}`: `github-app` (the Forge App is installed and the forge is reachable) and `logins` (at least one model provider is signed in), each with a one-line reason. The same `onboarding` block rides every status stream frame and `/api/status`, so a client sees a step finish without polling. It is derived from the status snapshot the dashboard already builds and never calls the forge; the Getting Started guide keeps working unchanged. This is the server side of the getting-started gate in the adaptive experience skins RFC ([#22979](https://github.com/hivecommons/hive/issues/22979), part of [#22969](https://github.com/hivecommons/hive/issues/22969)).
+
+### Fixed
+
+- The hub admin dashboard no longer calls GitHub `GET /rate_limit` on every poll when the hub has no GitHub credential; the rate-limit panel stays hidden, and after a failed call the hub and the dashboard wait 10 minutes before asking again (#22976).
+- A trusted merger's `/hive decision approve <reason>` on a contributor pull request the supersession sweep parked no longer leaves the park standing. The sweep looked the recorded approval up by the repository's bare name (`project.repos` holds it without the org), while every writer of that record keys it `owner/repo`; the lookup never matched, so the "Approval recorded" reply's promise that the PR "follows the merge path on the next pass" went unmet and the sweep kept re-escalating the PR every pass ([#22986](https://github.com/hivecommons/hive/issues/22986)).
+- The CI pressure level no longer stays `saturated` forever because of runs GitHub reports as `queued` for more than 24h: queued runs whose current attempt started more than 24h ago are left out of the queued count and the oldest queued age (#22974).
+- A `crux/vX.Y.Z` tag on a hive commit later than the last `src/crux` change now finds the crux commit already synced from that tree: the tag-mode match ignores the hive sha that `crux-publish.sh` stamps into `docs/MODULE.md` (#22844).
+
+### Security
+
+- Image builds compile with Go 1.27.5: the `golang:1.27-alpine` builder digest now resolves to `1.27.5-alpine` and the contributor image toolchain moves to Go 1.27.5, so the shipped binaries carry the standard library fixes for GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 ([#22984](https://github.com/hivecommons/hive/issues/22984)).
+- crux: bump golang.org/x/net to v0.64.0 (GO-2026-7052), which the earlier hive bump missed.
+
 ## 2026-12-11 (v6.142.2)
 
 ### Changed
