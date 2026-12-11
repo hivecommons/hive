@@ -50,8 +50,10 @@ type Outcome struct {
 	SuppressedReason string
 	// Debounced is set when the stage engine held a PR's stage-label move
 	// because the desired stage has not been stable for
-	// governor.labels.stage.debounce (hivecommons/hive#22942). Nothing was
-	// written; the stage record already carries the new stage.
+	// governor.labels.stage.debounce (hivecommons/hive#22942). The stage
+	// label was not changed; the stage record already carries the new
+	// stage. Non-stage labels (role, author kind, stalled, DCO, merge
+	// method, model labels) were still written.
 	Debounced bool
 }
 

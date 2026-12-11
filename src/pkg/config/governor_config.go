@@ -522,9 +522,13 @@ type StageLabelsConfig struct {
 	// #22942), so a PR that bounces between two stages does not restart
 	// the repository's labeled/unlabeled workflows on every bounce. The
 	// stage record moves at once; only the label lags. Terminal moves, a
-	// move into the merge queue and a PR's first stage label are never
-	// held. Unset or "0" is off (the default): every move is written at
-	// once, as before. Read it through StageLabelDebounce.
+	// move into the merge queue, a move away from a stage whose label means
+	// the hive approved the head (080/095/100) and a PR's first stage label
+	// are never held. Role, author-kind, stage/stalled, DCO, merge-method
+	// and model labels are written as before; while a stage move is held,
+	// only the stage label waits. Unset or "0" is off (the default):
+	// every move is written at once, as before. Read it through
+	// StageLabelDebounce.
 	Debounce string `yaml:"debounce,omitempty"`
 	// ContributorGraceOnline is how long after the nudge an ONLINE
 	// contributor (relay heartbeat within presence_window) has to push a new

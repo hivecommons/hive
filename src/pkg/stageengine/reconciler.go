@@ -79,7 +79,9 @@ type Options struct {
 	// StageLabelDebounce, read on every pass, is how long a PR's desired
 	// stage must hold before its stage-label move is written
 	// (governor.labels.stage.debounce, hivecommons/hive#22942). nil or 0
-	// writes every move at once, as before. See debounce.go.
+	// writes every move at once, as before. A held pass reports
+	// Outcome.Debounced and writes every non-stage label as usual. See
+	// debounce.go.
 	StageLabelDebounce func() time.Duration
 	Now                func() time.Time
 	Logger             *slog.Logger
@@ -186,13 +188,18 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	d := r.deriver(f.Ref.Kind).Derive(f)
 	if d.Abstain {
 		tr.Reason = d.Reason
+		// No opinion this pass: a pending hold must be seen holding on a
+		// pass that does have the same opinion, so it restarts there.
+		r.pendingMoves.Delete(f.Ref.Key())
 		return tr, nil
 	}
 	r.opts.Metrics.Derivation(f.Ref.Kind, d.Stage)
 	if mode == ModeShadow {
+		r.pendingMoves.Delete(f.Ref.Key())
 		return r.shadowOnly(tr, d), nil
 	}
 	if r.opts.Writer == nil {
+		r.pendingMoves.Delete(f.Ref.Key())
 		return tr, ErrNoWriter
 	}
 
@@ -205,6 +212,9 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 		// Restore the last written stage rather than retaining that reversal.
 		r.opts.Store.ObserveProgress(key, last.to, last.reason, false)
 		tr.Outcome.Suppressed = true
+		// The suppressed reversal was not the pass's applied opinion, so a
+		// held move must not keep its old window across this pass.
+		r.pendingMoves.Delete(key)
 		return tr, nil
 	}
 	// A PR the lane only found in GitHub's merge queue going back to the
@@ -222,17 +232,21 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	if storeTr.Suppressed {
 		tr.From, tr.To, tr.Reason = prev.Stage, prev.Stage, prev.Reason
 		tr.Outcome.Suppressed = true
+		r.pendingMoves.Delete(key)
 		return tr, nil
 	}
 	noteCoveringPR(r.opts.Store, key, f, d.Stage)
 
-	// The record above moved at once; a debounce only holds the label.
-	if r.holdStageMove(f, d) {
-		tr.Outcome.Debounced = true
-		return tr, nil
-	}
-
+	// The record above moved at once; a debounce only holds the stage
+	// label. Everything else the pass would write (role, author kind,
+	// stage/stalled, DCO, merge method, model labels) is still written:
+	// only the stage label waits for the desired stage to hold
+	// (hivecommons/hive#22942).
 	want := d.Desired()
+	debounced := r.holdStageMove(f, d)
+	if debounced {
+		want = keepStage(want, stagelabels.Current(f.Labels), f.Labels)
+	}
 	pass := stickyPass(f, d)
 	sticky := r.stickyActive()
 	if sticky {
@@ -245,12 +259,15 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 	}
 	out, err := r.opts.Writer.Apply(ctx, f.Ref, f.Labels, want)
 	tr.Outcome = out
+	tr.Outcome.Debounced = debounced
 	if sticky && err == nil {
 		r.opts.StickyLabels.Wrote(key, pass.Fingerprint, onlyLabels(out.Added, want.ModelLabels), out.Removed, r.opts.Now())
 	}
-	if err == nil && !out.Suppressed {
+	if err == nil && !out.Suppressed && !debounced {
 		// Use the writer's fresh-read removal, not Store: legacy callers
 		// can pre-observe a different opinion before entering Reconcile.
+		// A debounced pass wrote no stage move, so it arms no reversal
+		// guard (the next undebounced write records the real move).
 		if from := stagelabels.Current(out.Removed); from != stagelabels.None && from != out.Stage {
 			r.rememberStageWrite(f, from, out.Stage, d.Reason)
 		}
