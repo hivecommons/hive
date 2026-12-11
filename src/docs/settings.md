@@ -240,6 +240,15 @@ The **Hub settings** block at the bottom of the tab sets explicit task acceptanc
 
 **Settings → Appearance** sets the dashboard's look, stored under `dashboard.theme_overrides`: a background image (URL, opacity, position, size, attachment), the UI and monospace fonts, CSS token overrides, light-mode token overrides and custom CSS. See [Appearance themes](dashboard.md#appearance-themes).
 
+**Settings → Skins** (RFC #22969, moved from Appearance) is the look layer's
+tab: the **Gallery** (every built-in, installed and saved skin, with hover
+preview and one-click apply), per-device **Layouts**, the owner-only **Policy**
+(`viewer_choice`, `allowed_sources`, `min_tier`, `channel`, `auto_update`) and
+**Advanced** (library import, export, saved document management, the authoring
+contract) sections. Non-owners see the Gallery alone. A `?skin=<ref>` URL
+parameter tries a skin on for one tab; the try-on bar's **Copy skin link**
+shares that URL, and the topbar palette button stays the one-click switcher.
+
 The same tab carries **Skin Studio** (RFC #22969): a no-code editor for a whole skin document. It edits colours, fonts, density, corners, shadows, motion, text scale, section order and hidden sections per device, widget choices and chart style, with live phone and desktop previews. Save, duplicate, reset and export produce a validated `.hiveskin.json`; every change is checked server side and any problem is shown as a stable code with one plain sentence and a suggested fix. **Author with your own agent** hands a bounded prompt contract to Bob, Claude, Copilot or Antigravity and accepts the JSON back by paste or file; Hive validates it, shows a diff against the saved skin and applies it only on confirmation. No network service is contacted. The topbar palette button is the one-click switcher; a choice follows the person across devices, and a per-device choice is available from Studio.
 
 ## Agents

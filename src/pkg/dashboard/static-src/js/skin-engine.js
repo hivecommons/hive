@@ -153,11 +153,23 @@
   // server-rendered /api/theme.css link carries the look again.
   window.hiveSkinReset = function(){
     clearStoredRef();
+    window.hiveSkinUnapply();
+  };
+
+  // hiveSkinUnapply removes the engine's stylesheet link and restores the
+  // server-rendered default link WITHOUT clearing the stored pick, so a
+  // dismissed ?skin= try-on (S-10) hands the look back to whoever applies the
+  // stored selection next (js/skins.js) instead of forgetting it.
+  window.hiveSkinUnapply = function(){
     var link = skinLink();
     if (link) link.remove();
     var theme = themeLink();
     if (theme) theme.disabled = false;
   };
+
+  // hiveSkinValidRef shares the ref shape with the runtime UI (the try-on bar
+  // and the gallery) so they never offer a ref the engine would refuse.
+  window.hiveSkinValidRef = validRef;
 
   window.hiveSkinSelected = function(){ return readStoredRef(); };
   window.hiveSkinCurrent = function(){
