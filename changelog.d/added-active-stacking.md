@@ -1,0 +1,1 @@
+- Active stacking: with `governor.stacked_prs.mode` set to `dependent` or `family`, an issue blocked only by an issue that an open hive PR in the same repository closes is dispatched at once as the next layer of that PR's GitHub native stack, within `max_layers`, instead of waiting for the PR to merge (#22846).

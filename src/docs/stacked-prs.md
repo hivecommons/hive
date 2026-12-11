@@ -99,8 +99,8 @@ governor:
     head_containment: true
     body_convention: true
     on_stack_merged: off   # off | label | close
-    mode: off              # off | dependent | family (not used yet)
-    max_layers: 4          # at least 1 (not used yet)
+    mode: off              # off | dependent | family
+    max_layers: 4          # at least 1
     per_repo:
       owner/repo: { on_stack_merged: label }
   ci:
@@ -112,8 +112,22 @@ case-insensitively; a field a repository leaves unset inherits the hive-wide
 value.
 
 `mode` and `max_layers` are the configuration for active stacking
-([#22840](https://github.com/hivecommons/hive/issues/22840)); nothing acts on
-them yet. An unknown `mode` or a `max_layers` below 1 is a load error.
+([#22840](https://github.com/hivecommons/hive/issues/22840)). An unknown
+`mode` or a `max_layers` below 1 is a load error.
+
+With `mode: dependent` (and `family`, which includes it), an issue held by
+exactly one open "blocked by" dependency is offered at once when an open hive
+PR in the same repository closes that blocker
+([#22846](https://github.com/hivecommons/hive/issues/22846)). The kick tells
+the agent to branch off that PR's head and open its PR with that branch as
+the base, as the next layer of the PR's GitHub native stack; the native-stack
+rules above then apply. The issue stays held, as with `mode: off`, when the
+GitHub serving the hive has no `stackEntry`, when the blocker has no open PR
+or more than one, when that PR is from a fork or was not opened by the hive's
+App (a hive-attributed PR opened on a person's credentials does not count), when
+it is a native-stack layer other than the top one, or when the new layer
+would make the stack deeper than `max_layers`. Re-targeting after a closed
+bottom layer, `family` bundles and the comparison metrics are not built yet.
 
 ## Trust
 
