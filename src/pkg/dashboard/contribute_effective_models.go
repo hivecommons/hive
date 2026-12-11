@@ -214,7 +214,15 @@ type contributeEffectiveModelsCoverage struct {
 // of the nothing-to-ship rate) from the run log (a row with no runs keeps the
 // bound as-is). Unattributed rows (model unknown) are never ranked.
 type contributeEffectiveModelRow struct {
-	Model              string                       `json:"model"`
+	Model string `json:"model"`
+	// Heading is the bold one-line name of the run configuration the row
+	// covers ("claude-sonnet-5.5 (medium) · claude"); empty on the model
+	// rollup. CLI and ModelSpellings explain it: the backend that ran the
+	// configuration and the raw model spellings folded into one row
+	// (hivecommons/hive#23154).
+	Heading            string                       `json:"heading,omitempty"`
+	CLI                string                       `json:"cli,omitempty"`
+	ModelSpellings     []string                     `json:"model_spellings,omitempty"`
 	Backend            string                       `json:"backend"`
 	Backends           []string                     `json:"backends,omitempty"`
 	Sources            []governorPRModelSource      `json:"sources,omitempty"`

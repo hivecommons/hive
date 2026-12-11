@@ -1182,7 +1182,11 @@
     // The split view (#22318): one row per model x effort x run
     // configuration, listed under the model rollup.
     function governorPRModelSplitRowHtml(r) {
-      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">#${r.effectiveness_rank || '-'} ${escapeHtml(r.model || 'unknown')}${r.effort ? ` · effort ${escapeHtml(r.effort)}` : ''} · ${escapeHtml(r.configuration || 'unknown')} · score ${(Number(r.score) || 0).toFixed(3)} · ${r.merged_prs || 0} merged of ${r.prs || 0} PRs · ${r.runs || 0} runs</div>`;
+      // #23154: the server groups spelling variants, puts the CLI and effort
+      // in the heading, and lists the merged spellings for the tooltip.
+      const heading = r.heading || `${r.model || 'unknown'}${r.effort ? ` (${r.effort})` : ''}`;
+      const seen = Array.isArray(r.model_spellings) && r.model_spellings.length > 1 ? ` · seen as ${r.model_spellings.join(', ')}` : '';
+      return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(`${r.configuration || 'unknown'}${seen}`)}">#${r.effectiveness_rank || '-'} <b>${escapeHtml(heading)}</b> · ${escapeHtml(r.configuration || 'unknown')} · score ${(Number(r.score) || 0).toFixed(3)} · ${r.merged_prs || 0} merged of ${r.prs || 0} PRs · ${r.runs || 0} runs</div>`;
     }
     function governorPRModelSplitRowsHtml(split) {
       const ranked = (split.ranked || []).map(governorPRModelSplitRowHtml).join('');
