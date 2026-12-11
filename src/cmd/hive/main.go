@@ -7110,10 +7110,10 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		go func(ghClient *github.Client) {
 			res, err := ghClient.MigrateHiveAppliedHolds(b.ctx)
 			if err != nil {
-				b.logger.Warn("hive gate label migration incomplete; unmigrated hive holds keep blocking and retry next boot", "error", err, "relabeled", res.Relabeled, "skipped", res.Skipped)
+				b.logger.Warn("hive gate label migration incomplete; unmigrated hive holds keep blocking and retry next boot", "error", err, "relabeled", res.Relabeled, "skipped", res.Skipped, "refused", res.Refused)
 				return
 			}
-			b.logger.Info("hive gate label migration complete", "relabeled", res.Relabeled, "skipped", res.Skipped)
+			b.logger.Info("hive gate label migration complete", "relabeled", res.Relabeled, "skipped", res.Skipped, "refused", res.Refused)
 		}(b.ghClient)
 		// Provenance-only migration. Retired reviewer labels map to agent/reviewer;
 		// redundant lane-origin labels are removed. Nothing reads origin/* as a gate,
