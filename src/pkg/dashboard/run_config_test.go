@@ -427,3 +427,39 @@ func TestRunConfig_HandoffWithoutPairIsPrewalk(t *testing.T) {
 		t.Errorf("handoff run config = %+v", rc)
 	}
 }
+
+// An agy run whose relay could not read the selected model (#23090) is
+// labelled unknown, never "unnamed (default)"; once the relay reports the
+// model from agy's footer, the label names it and the observed effort.
+func TestRunConfig_AgyModelUnknownVersusObserved(t *testing.T) {
+	var h *ContributeWSHub
+	c := &ContributorConnection{
+		profile:    &ContributorProfile{GitHubUsername: "agy-user"},
+		cliBackend: "agy", reasoningEffort: "default",
+	}
+	if got, want := h.runConfigLocked(c, "t", true).Label(), "agy | executor: unknown | roles: not reported"; got != want {
+		t.Errorf("no model reported: label = %q, want %q", got, want)
+	}
+
+	c.model, c.reasoningEffort = "gemini-3.7-flash", "high"
+	observed := h.runConfigLocked(c, "t", true)
+	if got, want := observed.Label(), "agy | executor: gemini-3.7-flash (high) | roles: not reported"; got != want {
+		t.Errorf("observed model: label = %q, want %q", got, want)
+	}
+
+	// A mid-session switch is a different configuration, not the same one.
+	c.model, c.reasoningEffort = "gemini-3.1-pro", "low"
+	switched := h.runConfigLocked(c, "t", true)
+	if switched.ID == observed.ID {
+		t.Errorf("switched model shares the configuration id %s", switched.ID)
+	}
+	if got, want := switched.Label(), "agy | executor: gemini-3.1-pro (low) | roles: not reported"; got != want {
+		t.Errorf("switched model: label = %q, want %q", got, want)
+	}
+
+	// An explicit catalog id carrying its effort is not double-counted.
+	c.model, c.reasoningEffort = "gemini-3.7-flash-high", "high"
+	if got, want := h.runConfigLocked(c, "t", true).Label(), "agy | executor: gemini-3.7-flash (high) | roles: not reported"; got != want {
+		t.Errorf("explicit catalog id: label = %q, want %q", got, want)
+	}
+}

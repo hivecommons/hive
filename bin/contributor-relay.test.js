@@ -1243,6 +1243,126 @@ test('agy Gemini idle pane reports its visible PR as task_complete', () => {
   } finally { teardown(relay); }
 });
 
+// --- #23090: agy's selected model and effort, read from its footer ---------
+//
+// AGY_GEMINI_IDLE_PANE and AGY_GEMINI_WORKING_PANE above are real
+// `tmux capture-pane -p` captures of agy's chrome; their footer line
+// `Gemini 3.7 Flash · high` is the only place agy shows the selection.
+
+function agyAuth(relay) {
+  relay.handleMessage(JSON.stringify({ type: 'auth_challenge', seq: 1, nonce: 'n' }));
+  const auth = relay.__sent.find(m => m.type === 'auth_response');
+  assert.ok(auth, 'expected auth_response');
+  return auth;
+}
+
+function agyFooterPane(footer) {
+  return [
+    '● Bash(gh pr view 9)',
+    '',
+    '────────────────────────────────────────────',
+    '>',
+    '',
+    '',
+    '────────────────────────────────────────────',
+    footer,
+  ].join('\n');
+}
+
+test('#23090 agy footer parses into the catalog model stem and a separate effort', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.deepStrictEqual(relay.parseAgyFooter(AGY_GEMINI_IDLE_PANE), { model: 'gemini-3.7-flash', effort: 'high' });
+    assert.deepStrictEqual(relay.parseAgyFooter(AGY_GEMINI_WORKING_PANE), { model: 'gemini-3.7-flash', effort: 'high' },
+      'the in-flight footer, prefixed with "esc to cancel", names the same selection');
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.1 Pro · low')), { model: 'gemini-3.1-pro', effort: 'low' });
+    assert.deepStrictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.6 Flash')), { model: 'gemini-3.6-flash', effort: '' },
+      'a footer without an effort names the model only');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy footer: stale, absent or unknown chrome yields no selection', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    assert.strictEqual(relay.parseAgyFooter(''), null, 'no pane (headless, or a failed capture)');
+    assert.strictEqual(relay.parseAgyFooter(AGY_WEDGED_PANE), null, 'an older build whose footer names no model');
+    // The footer scrolled up into task output is not the current selection.
+    const stale = [
+      '────────────────────────────────────────────',
+      '                                        Gemini 3.7 Flash · high',
+      '● Read(README.md)',
+      '────────────────────────────────────────────',
+      '>',
+      '────────────────────────────────────────────',
+    ].join('\n');
+    assert.strictEqual(relay.parseAgyFooter(stale), null);
+    assert.strictEqual(relay.parseAgyFooter('  I am now on Gemini 3.7 Flash · high'), null,
+      'a sentence quoting the footer, without the box rule above it, is not the footer');
+    assert.strictEqual(relay.parseAgyFooter(agyFooterPane('                    Gemini 3.7 Flash · turbo')), null,
+      'an effort outside agy\'s vocabulary means an unknown format, not a model');
+    assert.strictEqual(relay.parseAgyFooter(agyFooterPane('                    Claude Sonnet 4.6 (Thinking)')), null,
+      'a non-Gemini display name has no known catalog id, so it stays unknown');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy reports the footer model and observed effort at auth and on progress', () => {
+  const relay = loadRelay({ backend: 'agy', paneText: AGY_GEMINI_IDLE_PANE });
+  try {
+    const auth = agyAuth(relay);
+    assert.strictEqual(auth.model, 'gemini-3.7-flash');
+    assert.strictEqual(auth.reasoning_effort, 'high');
+    assert.strictEqual(auth.reasoning_effort_source, 'observed');
+    assert.deepStrictEqual(
+      (({ model, reasoning_effort, reasoning_effort_source }) => ({ model, reasoning_effort, reasoning_effort_source }))(relay.progressModelFields()),
+      { model: 'gemini-3.7-flash', reasoning_effort: 'high', reasoning_effort_source: 'observed' });
+  } finally { teardown(relay); }
+});
+
+test('#23090 explicit AGENT_MODEL and effort keep precedence over the agy footer', () => {
+  const relay = loadRelay({ backend: 'agy', model: 'gemini-3.6-flash-high', reasoningEffort: 'medium', paneText: AGY_GEMINI_IDLE_PANE });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.6-flash-high');
+    assert.strictEqual(relay.detectRunningModel(), '', 'detection does not run when AGENT_MODEL is set');
+    const auth = agyAuth(relay);
+    assert.strictEqual(auth.model, 'gemini-3.6-flash-high');
+    assert.strictEqual(auth.reasoning_effort, 'medium');
+    assert.strictEqual(auth.reasoning_effort_source, 'explicit_override');
+    assert.match(relay.buildLaunchCommand(), /--model gemini-3\.6-flash-high --effort medium/,
+      'the launch line is unchanged');
+  } finally { teardown(relay); }
+});
+
+test('#23090 an agy mid-session switch is reported, and a vanished footer is unknown again', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '/ commands for help\n' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'high');
+
+    footer = 'esc to cancel                           Gemini 3.1 Pro · low';
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.1-pro', 'the switch reaches the next refresh');
+    assert.strictEqual(relay.effectiveReasoningEffort(), 'low');
+    assert.strictEqual(relay.reportedEffortSource(), 'observed');
+
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), '', 'no footer: the last model seen is not kept');
+    const fields = relay.progressModelFields();
+    assert.strictEqual(fields.model, undefined);
+    assert.strictEqual(fields.reasoning_effort, 'default');
+    assert.strictEqual(fields.reasoning_effort_source, 'unknown');
+  } finally { teardown(relay); }
+});
+
+test('#23090 agy with no footer on screen reports model and effort as unknown', () => {
+  const relay = loadRelay({ backend: 'agy' });
+  try {
+    const auth = agyAuth(relay);
+    assert.ok(!auth.model, 'no model is inferred from the backend name or catalog');
+    assert.strictEqual(auth.reasoning_effort, 'default');
+    assert.strictEqual(auth.reasoning_effort_source, 'unknown');
+  } finally { teardown(relay); }
+});
+
 test('agy still reads as WORKING while activity is in the tail', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {

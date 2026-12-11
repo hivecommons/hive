@@ -324,7 +324,13 @@ func (rec TaskRunRecord) EffectiveRunConfig() RunConfig {
 func (rc RunConfig) Label() string {
 	withEffort := func(model, effort string) string {
 		if model == "" {
-			model = "unnamed"
+			// #23090: no model was reported, so it is unknown, and the
+			// wire's "default" effort (the backend's own, unobserved)
+			// says nothing more about it.
+			model = "unknown"
+			if strings.EqualFold(effort, effortLegacyDefaultEffort) {
+				effort = ""
+			}
 		}
 		if effort == "" {
 			return model

@@ -5887,13 +5887,94 @@ function ompAdvisorSidecarModel(sidecar) {
   return '';
 }
 
-const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel, bob: detectBobModel, codex: () => detectCodexSelection().model, omp: () => detectOmpSelection().model };
+// --- agy: the selected model and effort from its footer (hivecommons/hive#23090) ---
+//
+// agy keeps no local transcript or config the relay can read for the model
+// in use: ~/.gemini/antigravity-cli holds a conversation-summary database and
+// onboarding state, and `agy models` needs a signed-in account and lists the
+// catalog, not the selection. What agy DOES show is the selection itself, in
+// the footer under its input box, right-aligned after the closing rule:
+//
+//   ────────────────────────────────────────────
+//   >
+//
+//   ────────────────────────────────────────────
+//                                           Gemini 3.7 Flash · high
+//
+// (prefixed with `esc to cancel` while a turn is in flight, and on older
+// builds with `? for shortcuts` at rest). It changes as
+// soon as the operator picks another model or effort, so it also answers a
+// mid-session switch. The fixtures in contributor-relay.test.js are real
+// `tmux capture-pane -p` captures of it.
+//
+// The parse is narrow on purpose. Only the LAST non-blank pane line counts,
+// and only when the line above it is the box's rule: anything scrolled up
+// into task output (a quoted footer, a stale line from an earlier frame) is
+// not the selection. The display name must be a Gemini name, because only
+// those map to agy's catalog ids without a lookup table: `Gemini 3.7 Flash`
+// is `gemini-3.7-flash`, the stem of the `gemini-3.7-flash-{low,medium,high}`
+// catalog entries. The effort is kept apart from the model, so it is not
+// counted twice as a suffix. A Claude or GPT name, an unknown footer, a
+// footer hidden by a picker, or no pane at all (headless) yields nothing: the
+// model and effort are then unknown, never guessed from the backend or the
+// catalog.
+const AGY_FOOTER_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const AGY_FOOTER_RE = /^(?:esc to cancel|\? for shortcuts)?\s*(Gemini\s\d+(?:\.\d+)?(?:\s(?:Flash|Pro|Flash\sLite|Flash-Lite))?)(?:\s+·\s+([a-z]+))?\s*$/;
+const AGY_RULE_RE = /^\s*─{8,}\s*$/;
+
+// parseAgyFooter returns { model, effort } from agy's footer in pane text,
+// or null when the bottom of the pane is not that footer. effort is '' when
+// the footer names no effort; a word outside agy's --effort vocabulary
+// rejects the whole footer, because the format is then not the one known.
+function parseAgyFooter(text) {
+  if (typeof text !== 'string' || !text) return null;
+  const lines = text.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() !== '');
+  if (lines.length < 2) return null;
+  if (!AGY_RULE_RE.test(lines[lines.length - 2])) return null;
+  const m = AGY_FOOTER_RE.exec(lines[lines.length - 1]);
+  if (!m) return null;
+  const effort = m[2] || '';
+  if (effort && !AGY_FOOTER_EFFORTS.includes(effort)) return null;
+  const model = m[1].toLowerCase().replace(/\s+/g, '-');
+  return { model, effort };
+}
+
+// The relay reads the footer for the model and, separately, for the observed
+// effort, back to back in refreshDetectedModel(), which empties this cache
+// first. One capture serves both.
+const AGY_FOOTER_REUSE_MS = 2000;
+let agyFooterCache = { at: 0, value: null };
+
+function readAgyFooter() {
+  const now = Date.now();
+  if (agyFooterCache.at && now - agyFooterCache.at < AGY_FOOTER_REUSE_MS) return agyFooterCache.value;
+  const value = parseAgyFooter(capturePaneText());
+  agyFooterCache = { at: now, value };
+  return value;
+}
+
+// detectAgySelection is agy's SELECTION_DETECTORS entry: the footer's model,
+// with source 'footer', or nothing. The effort travels through
+// observedAgyEffort() instead, so it is reported as observed.
+function detectAgySelection() {
+  const footer = readAgyFooter();
+  if (!footer) return { model: '', effort: '', source: '' };
+  return { model: footer.model, effort: '', source: 'footer' };
+}
+
+// observedAgyEffort: the effort agy's footer shows, '' when there is none.
+function observedAgyEffort() {
+  const footer = readAgyFooter();
+  return footer ? footer.effort : '';
+}
+
+const MODEL_DETECTORS = { claude: detectClaudeModel, copilot: detectCopilotModel, bob: detectBobModel, codex: () => detectCodexSelection().model, omp: () => detectOmpSelection().model, agy: () => detectAgySelection().model };
 
 // Backends whose transcript yields more than a model name: the effort in
 // effect and a second, reviewing model (#7760). Read on the same schedule as
 // MODEL_DETECTORS — at auth and on every progress tick — and reported through
 // effectiveReasoningEffort() / advisorFields() below.
-const SELECTION_DETECTORS = { omp: detectOmpSelection, codex: detectCodexSelection };
+const SELECTION_DETECTORS = { omp: detectOmpSelection, codex: detectCodexSelection, agy: detectAgySelection };
 
 // REASONING_EFFORT_DEFAULT is what the relay reports when no effort was set
 // and the CLI records none: the backend runs at its own default. It is a
@@ -6148,7 +6229,7 @@ function detectRunningSelection() {
       effort: sanitizeDeclaredValue(sel.effort || ''),
       advisorModel: sanitizeDeclaredValue(sel.advisorModel || ''),
       advisorEffort: sanitizeDeclaredValue(sel.advisorEffort || ''),
-      source: sel.source === 'transcript' || sel.source === 'config' || sel.source === 'fallback' ? sel.source : '',
+      source: sel.source === 'transcript' || sel.source === 'config' || sel.source === 'fallback' || sel.source === 'footer' ? sel.source : '',
       plannerModel: sanitizeDeclaredValue(sel.plannerModel || ''),
       plannerEffort: sanitizeDeclaredValue(sel.plannerEffort || ''),
       executorModel: sanitizeDeclaredValue(sel.executorModel || ''),
@@ -6172,6 +6253,7 @@ const OBSERVED_EFFORT_DETECTORS = {
   copilot: observedCopilotEffort,
   codex: observedCodexEffort,
   omp: observedOmpEffort,
+  agy: observedAgyEffort,
 };
 
 // One diagnostic line per distinct read error (#22390): an unreadable
@@ -6205,6 +6287,9 @@ function refreshObservedEffort() {
 }
 
 function refreshDetectedModel() {
+  // #23090: one fresh footer capture per refresh, shared by the observed
+  // effort and the selection below.
+  agyFooterCache = { at: 0, value: null };
   // #22390: the observed effort refreshes on the same cadence as the model
   // detection, so a mid-session effort change travels with a model change.
   refreshObservedEffort();
@@ -6212,15 +6297,24 @@ function refreshDetectedModel() {
   // AGENT_MODEL wins over detection for the primary exactly as before; the
   // advisor has no env var, so it is always what the CLI reports.
   const m = sel ? (MODEL ? '' : sel.model) : detectRunningModel();
+  // #23090: agy's footer is a live reading, not a record. When it is gone
+  // (a picker over it, an unknown format, a pane that could not be
+  // captured) the model is unknown again rather than the last one seen.
+  if (BACKEND === 'agy' && !m && detectedModel) {
+    console.log(`${BACKEND} footer no longer names a model; reporting it as unknown (was ${detectedModel})`);
+    detectedModel = '';
+  }
   if (m && m !== detectedModel) {
     detectedModel = m;
     // Say where the value came from (#7922): a config.yml default is what omp
     // is SET to run, not evidence of what it resolved — the transcript is.
     const from = sel && sel.source === 'config'
       ? `${BACKEND} ${BACKEND === 'codex' ? 'config.toml' : 'config.yml'} (no session transcript yet)`
-      : sel && sel.source === 'fallback' && ompDefaultFallback
-        ? `${BACKEND}'s startup warning (it fell back from its configured default ${ompDefaultFallback.from}, which it could not use)`
-        : `${BACKEND} session transcript`;
+      : sel && sel.source === 'footer'
+        ? `${BACKEND}'s model footer`
+        : sel && sel.source === 'fallback' && ompDefaultFallback
+          ? `${BACKEND}'s startup warning (it fell back from its configured default ${ompDefaultFallback.from}, which it could not use)`
+          : `${BACKEND} session transcript`;
     console.log(`Detected running model from ${from}: ${m}`);
   }
   detectedAdvisorOffNow = !!(sel && sel.advisorOffNow);
@@ -14197,6 +14291,9 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     observedCopilotEffort,
     observedCodexEffort,
     observedOmpEffort,
+    parseAgyFooter,
+    detectAgySelection,
+    observedAgyEffort,
     getObservedEffort: () => observedEffort,
     detectCodexEffort,
     REASONING_EFFORT_DEFAULT,
