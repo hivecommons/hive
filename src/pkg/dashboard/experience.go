@@ -19,6 +19,7 @@ import (
 // ExperienceTier is a viewer tier, ordered beginner < intermediate < advanced.
 type ExperienceTier string
 
+// Viewer tiers, ordered beginner < intermediate < advanced.
 const (
 	ExperienceBeginner     ExperienceTier = "beginner"
 	ExperienceIntermediate ExperienceTier = "intermediate"
