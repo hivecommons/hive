@@ -95,3 +95,36 @@ func TestWidgetPaletteFunctionPresent(t *testing.T) {
 		}
 	}
 }
+
+// TestSourceReturnsEmbeddedCopy pins the Source accessor: the export path
+// serves exactly the embedded bytes.
+func TestSourceReturnsEmbeddedCopy(t *testing.T) {
+	got := Source()
+	if got == "" {
+		t.Fatal("Source() returned an empty widget source")
+	}
+	if got != source {
+		t.Error("Source() must return the embedded copy verbatim")
+	}
+}
+
+// TestRenderRefusesMissingConfigurationLine covers the guard that refuses to
+// export when a widget refactor dropped one of the four configuration lines:
+// the substitution must error rather than ship a misconfigured file. The
+// embedded source is swapped for a truncated copy for the duration of the
+// test and restored afterwards.
+func TestRenderRefusesMissingConfigurationLine(t *testing.T) {
+	saved := source
+	defer func() { source = saved }()
+	for _, line := range []string{
+		`const HIVE_URL = "";`,
+		`const WIDGET_TOKEN = "";`,
+		`const SKIN_MODE = "follow";`,
+		`const PANELS = ["governor", "agents", "repos"];`,
+	} {
+		source = strings.Replace(saved, line, "", 1)
+		if _, err := Render(Config{HiveURL: "https://hive.example.com", WidgetToken: "hwt_x"}); err == nil {
+			t.Errorf("Render must refuse a widget source missing %q", line)
+		}
+	}
+}
