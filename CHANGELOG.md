@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.138.0)
+
+### Added
+
+- **While main is red, new hive work stacks on the fix-main PR.** With `governor.stacked_prs.mode` set to `dependent` or `family`, an issue offered for a repository whose default branch is red is told to branch off the open, App-authored fix-main PR's head and open its PR as the next layer of that PR's GitHub native stack (within `max_layers`), so its CI runs on the fixed base and it lands right after the fix; hive-open-pr accepts such a layer while it keeps pausing every other new PR, and PRs already held are not restacked (#22889).
+
+### Fixed
+
+- The OSS-model proxy now logs a failed tool-result spill once per agent, with the cause (for example a workspace it cannot write to), instead of on every oversized result; the result is still truncated safely, and the repeated warning no longer files an `unclassified_error_repeated` self-report (#22885).
+
 ## 2026-12-11 (v6.137.0)
 
 ### Added
