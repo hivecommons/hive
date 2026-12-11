@@ -126,8 +126,36 @@ GitHub serving the hive has no `stackEntry`, when the blocker has no open PR
 or more than one, when that PR is from a fork or was not opened by the hive's
 App (a hive-attributed PR opened on a person's credentials does not count), when
 it is a native-stack layer other than the top one, or when the new layer
-would make the stack deeper than `max_layers`. Re-targeting after a closed
-bottom layer, `family` bundles and the comparison metrics are not built yet.
+would make the stack deeper than `max_layers`.
+
+With `mode: family` the siblings of one decomposed root that the work bundler
+([#22364](https://github.com/hivecommons/hive/issues/22364)) did not group
+into one PR (children citing different files, a root marked `separate`, a
+child held behind a sibling) become consecutive layers of one GitHub native
+stack instead of separate PRs on the default branch
+([#22848](https://github.com/hivecommons/hive/issues/22848)). The stack then
+runs one merge-group CI, and the upper layers skip their own PR CI runs and
+"Merge main" refreshes. The siblings are offered one at a time, in dependency
+then issue-number order:
+
+- with no open layer yet, the first sibling opens the bottom layer on the
+  default branch, and its kick asks for `Part of #<root>` in the PR body;
+- once the family's top open layer has a PR, the next sibling is offered as
+  the layer above it (branch off its head, PR base its head, `Stacked on #N`);
+- a stack at `max_layers` is left as it is and the next sibling opens the
+  bottom of a new stack, which the following siblings build on.
+
+The other siblings are listed under "Waiting to stack" and are not claimed.
+The hive remembers which sibling it offered, and to which lane, until that
+sibling's PR is open (three hours at most), so another lane is not offered a
+second layer on the same top. A family layer is an open PR from the same
+repository, not from a fork, opened by the hive's App, that closes a sibling
+and names the root (or closes the sibling the hive is waiting on). A sibling
+blocked by an issue outside the family keeps the `dependent` rules. Without
+`stackEntry` the family is offered as with `mode: off`. A family sibling's
+place in its family's stack takes precedence over stacking on the fix-main PR
+below. Re-targeting after a closed bottom layer and the comparison metrics are
+not built yet.
 
 ### Stacking on the fix-main PR
 

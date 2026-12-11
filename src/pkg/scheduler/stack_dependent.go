@@ -61,10 +61,24 @@ type stackLayerPlan struct {
 	// FixesMain is set when Prereq is the fix-main PR of a red default
 	// branch (stack_redmain.go, #22889) rather than a blocker's PR.
 	FixesMain bool
+	// Family is the decomposed root of a family-mode layer (#22848), 0 for
+	// a dependent layer.
+	Family int
+	// Bottom is a family sibling that opens the bottom layer of a stack, on
+	// the default branch (Prereq and BaseRef are empty).
+	Bottom bool
+	// FullStack is the top layer of the family's stack that is already at
+	// MaxLayers, when Bottom starts a new stack because of it.
+	FullStack int
+	// MaxLayers is the resolved max_layers, for the family kick line.
+	MaxLayers int
 }
 
 // kickLine is the instruction rendered under the issue's offer line.
 func (p stackLayerPlan) kickLine() string {
+	if p.Family > 0 {
+		return p.familyKickLine()
+	}
 	if p.FixesMain {
 		return fmt.Sprintf("    ↳ stacked dispatch: main is red and open PR #%d fixes it. Branch off `%s` (not the default branch) and open your PR with base `%s`, as layer %d of #%d's GitHub native stack (`gh stack` when available), so its CI runs on the fixed base and it lands right after the fix; write `Stacked on #%d` in the body. Do not push to #%d's branch.\n",
 			p.Prereq, p.BaseRef, p.BaseRef, p.Layer, p.Prereq, p.Prereq, p.Prereq)
