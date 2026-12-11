@@ -82,6 +82,13 @@ func (r *recordingFiler) GetIssue(context.Context, int) (upstreamwatch.IssueOutc
 	return upstreamwatch.IssueOutcome{}, false, nil
 }
 
+func (r *recordingFiler) UpdateIssue(_ context.Context, _ int, issue upstreamwatch.Issue) error {
+	r.got = issue
+	return nil
+}
+
+func (r *recordingFiler) CloseIssue(context.Context, int) error { return nil }
+
 func TestUpstreamWatchFiler_NeutralizesMentions(t *testing.T) {
 	rec := &recordingFiler{}
 	f := upstreamWatchFiler{Filer: rec}

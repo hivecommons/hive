@@ -96,6 +96,8 @@ func runUpstreamWatch(ctx context.Context, cfg *config.Config, ghClient *github.
 			MaxIssuesPerRun: rc.MaxIssuesPerRun,
 			History:         upstreamwatch.NewGitHubCommitHistory(client, owner, repo, upstream),
 			StartFrom:       startFrom,
+			Commits:         rc.WantsSource(config.UpstreamSourceCommits),
+			Branch:          rc.Branch,
 		}, src,
 			upstreamwatch.NewGitHubForkContents(client, owner, repo),
 			store,
