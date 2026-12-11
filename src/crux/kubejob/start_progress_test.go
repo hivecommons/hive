@@ -85,7 +85,7 @@ func TestStartGracePullingExtendsAndFailsAtTheCap(t *testing.T) {
 	if !errors.As(err, &fe) || fe.Reason != sandbox.FailReasonJobStartStalled {
 		t.Fatalf("Run error = %v, want job_start_stalled", err)
 	}
-	for _, want := range []string{"node-a", "still pulling its images", "within 8m0s", "4x the start grace", "waiting=PodInitializing"} {
+	for _, want := range []string{"node-a", "still pulling its images (pulling for ", "not already present on the node", "within 8m0s", "4x the start grace", "waiting=PodInitializing"} {
 		if !strings.Contains(fe.Message, want) {
 			t.Errorf("message %q missing %q", fe.Message, want)
 		}
@@ -340,6 +340,9 @@ func TestStartGraceFinishedPullThenSilenceIsNeverStarted(t *testing.T) {
 	if !strings.Contains(fe.Message, "pulled its images but did not start its sandbox within 2m0s of the last pull") {
 		t.Errorf("message = %q, want the finished-pull wording", fe.Message)
 	}
+	if !strings.Contains(fe.Message, "of it pulling)") {
+		t.Errorf("message = %q, want how long the pod was seen pulling (#22915)", fe.Message)
+	}
 	if api.jobCreations != 2 {
 		t.Errorf("Jobs created = %d, want the original and one retry", api.jobCreations)
 	}
@@ -383,5 +386,58 @@ func TestNeverStartedRetryReportsTheSickNode(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Node != "node-a" || got[0].Detail == "" || !strings.Contains(got[0].Message, "node-a") {
 		t.Errorf("never-started retry events = %+v, want one for node-a with the pod-start detail and failure line", got)
+	}
+}
+
+// A never-started pod says whether its images were already present on the
+// node or showed no pull at all, so an operator is sent to the node only when
+// the pull is ruled out (#22915).
+func TestNeverStartedMessageNamesCachedImages(t *testing.T) {
+	for name, tc := range map[string]struct {
+		events     string
+		wantCached bool
+	}{
+		"images already present": {cachedOnly, true},
+		"scheduled only":         {scheduledOnly, false},
+		"mount only":             {mountOnly, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := newFakeAPI()
+			api.statuses = []string{statusPending}
+			api.podLists = []string{sickPod}
+			api.eventLists = []string{tc.events}
+			srv := httptest.NewServer(api.handler(t))
+			defer srv.Close()
+			l := newLauncher(srv, Options{StartGrace: 2 * time.Minute})
+			l.Now = steppingClock()
+
+			_, err := l.Run(context.Background(), specFor(preflightWorkspace))
+			var fe *sandbox.FailError
+			if !errors.As(err, &fe) || fe.Reason != sandbox.FailReasonJobNeverStarted {
+				t.Fatalf("Run error = %v, want job_never_started", err)
+			}
+			cached := strings.Contains(fe.Message, "images already present on the node")
+			if cached != tc.wantCached {
+				t.Errorf("message = %q, want images-already-present %v", fe.Message, tc.wantCached)
+			}
+			if !tc.wantCached && !strings.Contains(fe.Message, "showed no image pull") {
+				t.Errorf("message = %q, want the no-pull wording", fe.Message)
+			}
+		})
+	}
+}
+
+// The kubelet's own pull time is read off a Pulled event, so the message can
+// say how long the pull took even when it finished between two polls.
+func TestPodEventPullTook(t *testing.T) {
+	for msg, want := range map[string]time.Duration{
+		`Successfully pulled image "x" in 1m46s`: 106 * time.Second,
+		`Successfully pulled image "x" in 31m30.5s (31m30.5s including waiting). Image size: 7290000000 bytes.`: 31*time.Minute + 30500*time.Millisecond,
+		`Container image "x" already present on machine`:                                                        0,
+		`Pulling image "x"`: 0,
+	} {
+		if got := (podEvent{Reason: "Pulled", Message: msg}).pullTook(); got != want {
+			t.Errorf("pullTook(%q) = %v, want %v", msg, got, want)
+		}
 	}
 }
