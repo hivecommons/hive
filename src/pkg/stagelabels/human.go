@@ -117,9 +117,15 @@ type Evidence struct {
 	// head the hive withholds an opinion (050); with one it is the
 	// reviewer's answer, and an approved head waits at 060 for its checks.
 	HeadFresh bool
-	Verdict   VerdictState
-	Checks    CheckSummary
-	DCO       DCOState
+	// DecisionParked is true when the PR wears both `needs-human` and the
+	// 085 needs-decision stage label: an agent or a person parked it for a
+	// person's decision. The park stands until a person removes
+	// `needs-human` or answers; a pending reviewer verdict does not turn it
+	// back into 050 (hivecommons/hive#23096).
+	DecisionParked bool
+	Verdict        VerdictState
+	Checks         CheckSummary
+	DCO            DCOState
 	// Sentinel is true when the sentinel alert label is on the PR.
 	Sentinel bool
 	// Conflict is true when the head does not merge cleanly (lane reason,
@@ -651,6 +657,10 @@ func RequiresHumanReasons(head, finding, question string, summaries []string) []
 // (projectbluefin/fsdk-containers#553).
 const DecisionReasonUnnamed = "the reviewer asked for a human decision"
 
+// DecisionParkedReason is the 085 reason for a PR parked for a person's
+// decision (Evidence.DecisionParked) that names no other cause.
+const DecisionParkedReason = "a person was asked to decide on this PR (`needs-human` with `stage/085-needs-decision`); it waits for their answer"
+
 // RouteHuman decides which stage a lane's "a human must act" resolves to.
 func RouteHuman(e Evidence) Route {
 	return withGates(e, routeProgress(e))
@@ -801,7 +811,10 @@ func routeProgress(e Evidence) Route {
 	// an approved head whose runs wait for a maintainer's "Approve and run"
 	// sat at 050 on every good check read and flipped to 060 whenever the
 	// read failed ("checks could not be read"), on the same head.
-	if len(e.ForkGuard) == 0 && (e.Verdict == VerdictPending || (e.HeadFresh && e.Verdict != VerdictRequiresHuman && e.Verdict != VerdictApproved)) {
+	//
+	// A decision park (DecisionParked) is not waiting on the reviewer: a
+	// person was asked, so it stays at 085 below whatever the verdict.
+	if !e.DecisionParked && len(e.ForkGuard) == 0 && (e.Verdict == VerdictPending || (e.HeadFresh && e.Verdict != VerdictRequiresHuman && e.Verdict != VerdictApproved)) {
 		return Route{Stage: ReviewPending, Reasons: []string{"no reviewer verdict for this head yet"}, Summary: summary}
 	}
 	var decide []string
@@ -859,6 +872,9 @@ func routeProgress(e Evidence) Route {
 		decide = append(decide, trustedAuthorMergesReason)
 	} else if e.Cause == CauseDecision && len(e.ForkGuard) == 0 && !manualMergeApproved && !fenceReleased {
 		decide = append(decide, decisionConsequenceReason)
+	}
+	if e.DecisionParked && !slices.Contains(decide, DecisionParkedReason) {
+		decide = append([]string{DecisionParkedReason}, decide...)
 	}
 	if len(decide) > 0 {
 		route := Route{Stage: NeedsDecision, Reasons: decide, LaneReason: decideReason, Summary: summary, Head: e.Head, SelfAuthored: e.SelfAuthored, Verdict: e.Verdict,
