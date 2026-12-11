@@ -6577,9 +6577,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  golang.org/x/net
-Version:  v0.63.0
+Version:  v0.64.0
 License:  BSD-3-Clause
-Source:   https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE
+Source:   https://cs.opensource.google/go/x/net/+/v0.64.0:LICENSE
 
 Copyright 2009 The Go Authors.
 
