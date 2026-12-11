@@ -1,1 +1,0 @@
-- crux: bump golang.org/x/net to v0.64.0 (GO-2026-7052), which the earlier hive bump missed.
