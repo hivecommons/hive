@@ -21,13 +21,13 @@ func TestStackDependent_DraftFirstPrereqIsOffered(t *testing.T) {
 	actionable.PRs.Attributed = []github.PullRequest{attributed}
 	pol := config.StackedPRsConfig{}.PolicyFor("test-org/console")
 	pol.Mode = config.StackModeDependent
-	plan, reason := planDependentLayer(stackDependentIssues()[0], pol, kickPRView(actionable), true)
+	plan, reason := planDependentLayer(stackDependentIssues()[0], pol, kickPRView(actionable), true, nil)
 	if reason != "" || plan.Prereq != 500 || plan.BaseRef != "hive/fix-41" {
 		t.Fatalf("plan = %+v, %q; want a layer on draft #500", plan, reason)
 	}
 	// Without the draft-first row the attributed row alone cannot carry it.
 	actionable.PRs.DraftFirst = nil
-	if _, reason := planDependentLayer(stackDependentIssues()[0], pol, kickPRView(actionable), true); reason == "" {
+	if _, reason := planDependentLayer(stackDependentIssues()[0], pol, kickPRView(actionable), true, nil); reason == "" {
 		t.Fatal("an attributed row without a head branch must not be stacked on")
 	}
 }
