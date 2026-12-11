@@ -1200,5 +1200,13 @@ RUN ps -o pid --no-headers --ppid "$$" >/dev/null \
  && pgrep --version \
  && pkill --version
 
+# The small hive-relays image (src/Dockerfile.relays) the sandbox Job's
+# hive-relays init container pulls instead of this multi-GB image (#22883).
+# docker.yml publishes it in the same run and passes its digest here, only
+# when it is anonymously pullable; any other build leaves it empty and the
+# init container keeps using this image (src/crux/kubejob/relays.go).
+ARG HIVE_RELAY_IMAGE=""
+ENV HIVE_RELAY_IMAGE=${HIVE_RELAY_IMAGE}
+
 ENTRYPOINT ["entrypoint.sh"]
 CMD ["--config", "/etc/hive/hive.yaml"]
