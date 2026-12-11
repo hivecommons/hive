@@ -134,7 +134,7 @@ func formatFamilyWaitNote(waiting []familyWait) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("\nWaiting to stack (family mode, %d, not ready — do NOT start these; each is offered as the next layer of its family's native stack once the layer below it has an open PR):\n", len(waiting)))
+	b.WriteString(fmt.Sprintf("\nWaiting to stack (family mode, %d, not ready: do NOT start these; each is offered as the next layer of its family's native stack once the layer below it has an open PR):\n", len(waiting)))
 	for i, w := range waiting {
 		if i >= maxBlockedIssuesNamed {
 			b.WriteString(fmt.Sprintf("  … and %d more\n", len(waiting)-i))
