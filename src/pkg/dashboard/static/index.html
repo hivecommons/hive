@@ -84292,7 +84292,7 @@ function burnAreaChart() {
         const ipPatterns = ipEntry.patterns || [];
         const ipLocked = !dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write');
         const baseChecks = (_configState.data.repoWaitForBaseChecks || {})[r] || [];
-        const dependencyRow = `<p class="config-help">Depends-on after merge ${yamlHint('repos.<key>.dependencies.wait_for_base_checks')}: ${baseChecks.length ? 'wait for ' + esc(baseChecks.join(', ')) : 'no base-branch workflows required'}</p>`;
+        const dependencyRow = `<p class="config-help">Depends-on after merge ${yamlHint('repos.<key>.dependencies.wait_for_base_checks[]')}: ${baseChecks.length ? 'wait for ' + esc(baseChecks.join(', ')) : 'no base-branch workflows required'}</p>`;
         const ipSub = repoIgnorePathsEditorHtml(r, ipPatterns, ipLocked, ipEntry.filePatterns || []);
         // Fully forge-qualified so the row is unambiguous: github.ibm.com/org/repo.
         const displayName = ghHost + '/' + r;
