@@ -69,7 +69,7 @@ type ReviewBacklogBlockResolver interface {
 func blockedOnReviewedPRNote(repo string, pr int) string {
 	var b strings.Builder
 	b.WriteString(BlockedOnMarker(repo, pr))
-	fmt.Fprintf(&b, "\n**No action needed — waiting on PR #%d.** This finding came from reviewing PR #%d and is about code that PR is changing. Fix it in the PR, or leave it: when the PR merges the hive checks whether the finding is still on the base branch — closing this item as completed if its file or symbol is gone, lifting the block otherwise — and unblocks this item for re-triage if the PR is closed without merging. Once it is unblocked, check the finding still applies on the base branch; if it is already fixed, close this item without a PR.\n\n", pr, pr)
+	fmt.Fprintf(&b, "\n**No action needed: waiting on PR #%d.** This finding came from reviewing PR #%d and is about code that PR is changing. Fix it in the PR, or leave it: when the PR merges the hive checks whether the finding is still on the base branch — closing this item as completed if its file or symbol is gone, lifting the block otherwise — and unblocks this item for re-triage if the PR is closed without merging. Once it is unblocked, check the finding still applies on the base branch; if it is already fixed, close this item without a PR.\n\n", pr, pr)
 	return b.String()
 }
 
@@ -84,7 +84,7 @@ func blockedOnTwinPRNote(repo string, pr, twin int, file string, filesKnown bool
 	if !filesKnown {
 		how = "may change that file (its changed files could not be read)"
 	}
-	fmt.Fprintf(&b, "\n**No action needed — waiting on PR #%d.** Open PR #%d closes #%d, which cites the same file (`%s`), and %s, so this finding is probably being fixed there. Do not start a second fix: when the PR merges the hive checks whether the finding is still on the base branch, closing this item as completed if its file or symbol is gone and lifting the block otherwise, and if the PR is closed without merging this item is unblocked for re-triage.", pr, pr, twin, strings.TrimSpace(file), how)
+	fmt.Fprintf(&b, "\n**No action needed: waiting on PR #%d.** Open PR #%d closes #%d, which cites the same file (`%s`), and %s, so this finding is probably being fixed there. Do not start a second fix: when the PR merges the hive checks whether the finding is still on the base branch, closing this item as completed if its file or symbol is gone and lifting the block otherwise, and if the PR is closed without merging this item is unblocked for re-triage.", pr, pr, twin, strings.TrimSpace(file), how)
 	return b.String()
 }
 

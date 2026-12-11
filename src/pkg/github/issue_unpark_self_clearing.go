@@ -18,6 +18,8 @@ import (
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // selfClearingWaitMarker finds the PR a self-clearing wait names: the
@@ -99,8 +101,10 @@ func selfClearingWaitNotice(issueRepo, prRepo string, pr int) string {
 }
 
 // settleSelfClearingWaitNotice posts nothing on a self-clearing wait and
-// edits an existing notice in place to the no-action text.
-func (c *Client) settleSelfClearingWaitNotice(ctx context.Context, owner, repo string, number int, comments []*gh.IssueComment, desired string) error {
+// edits an existing notice in place to the no-action text. The edit consults
+// the write-back gate (KindNeedsDecisionComment, as the notice move does); a
+// refusal leaves the notice as it is.
+func (c *Client) settleSelfClearingWaitNotice(ctx context.Context, owner, repo string, issue *gh.Issue, comments []*gh.IssueComment, desired string) error {
 	var keep *gh.IssueComment
 	for _, cm := range comments {
 		if cm != nil && strings.Contains(cm.GetBody(), unparkNoticeMarker) {
@@ -110,8 +114,13 @@ func (c *Client) settleSelfClearingWaitNotice(ctx context.Context, owner, repo s
 	if keep == nil || keep.GetBody() == desired {
 		return nil
 	}
+	number := issue.GetNumber()
+	item := c.WritebackItemForIssue(Issue{Number: number, Author: safeGetLogin(issue.GetUser()), Labels: issueLabelNames(issue.Labels), CreatedAt: issue.GetCreatedAt().Time})
+	if d := c.WritebackAllowed(owner+"/"+repo, item, writeback.KindNeedsDecisionComment, desired); !d.Allowed {
+		return nil
+	}
 	defer c.forgetUnparkRead(ctx, owner, repo, number)
-	if _, _, err := c.client.Issues.EditComment(ctx, owner, repo, keep.GetID(), &gh.IssueComment{Body: gh.Ptr(desired)}); err != nil {
+	if _, _, err := c.client.Issues.EditComment(ctx, owner, repo, keep.GetID(), &gh.IssueComment{Body: gh.Ptr(desired)}); err != nil { // writeback:gated
 		return fmt.Errorf("editing unpark notice on self-clearing wait %s/%s#%d: %w", owner, repo, number, err)
 	}
 	return nil

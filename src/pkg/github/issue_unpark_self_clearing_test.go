@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // hivecommons/hive#23073: projectbluefin/media-writer#441, #446 and #460
@@ -33,8 +35,9 @@ func blockedOnPRIssue(number, pr int, labels []string, comments ...unparkWireCom
 }
 
 // sweepBlockedOnPR sweeps issue with pr served by pulls/{n} in state
-// ("open", "closed"); pr 0 serves no PR.
-func sweepBlockedOnPR(t *testing.T, issue unparkWireIssue, pr int, state string) *unparkServer {
+// ("open", "closed"); pr 0 serves no PR. A gate, when given, is installed
+// on the client.
+func sweepBlockedOnPR(t *testing.T, issue unparkWireIssue, pr int, state string, gate ...*writeback.Gate) *unparkServer {
 	t.Helper()
 	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "admin"})
 	if pr > 0 {
@@ -42,6 +45,9 @@ func sweepBlockedOnPR(t *testing.T, issue unparkWireIssue, pr int, state string)
 	}
 	c := newTestClient(t, server, "org", []string{"repo"})
 	c.SetHiveIdentity(HiveIdentity{AppLogin: "hive[bot]"})
+	for _, g := range gate {
+		c.SetWritebackGate(g)
+	}
 	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
 		t.Fatalf("sweep: %v", err)
 	}
@@ -74,6 +80,20 @@ func TestSelfClearingPRWaitRewritesExistingNotice(t *testing.T) {
 	}
 	if strings.Contains(body, "What to reply") || strings.Contains(body, "/hive decision") {
 		t.Fatalf("the rewritten notice must not offer maintainer commands: %q", body)
+	}
+}
+
+// The in-place rewrite is an unsolicited write: a gate that refuses it
+// leaves the existing notice untouched.
+func TestSelfClearingPRWaitRewriteConsultsGate(t *testing.T) {
+	old := hiveNotice(90, unparkNoticeBody(blockedOnPRIssue(460, 456, nil).Body))
+	off := writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{"org/repo": {Mode: writeback.RepoModeOff}}}, writeback.Deps{}, "")
+	rec := sweepBlockedOnPR(t, blockedOnPRIssue(460, 456, []string{"blocked"}, old), 456, "open", off)
+	if body, ok := rec.edited[90]; ok {
+		t.Fatalf("a refusing gate must leave the notice as it is, got edit %q", body)
+	}
+	if got := noticesPosted(rec, 460); len(got) != 0 || len(rec.deleted) != 0 {
+		t.Fatalf("a refused rewrite writes nothing else: posted %v, deleted %v", got, rec.deleted)
 	}
 }
 

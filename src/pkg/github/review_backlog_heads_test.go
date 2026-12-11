@@ -301,10 +301,10 @@ func TestBlockedOnReviewedPRNote(t *testing.T) {
 		t.Fatalf("marker = %q %d %v", repo, pr, ok)
 	}
 	// The first words say nothing is owed (hivecommons/hive#23073).
-	if _, after, ok := strings.Cut(note, "-->\n"); !ok || !strings.HasPrefix(after, "**No action needed — waiting on PR #12.**") {
+	if _, after, ok := strings.Cut(note, "-->\n"); !ok || !strings.HasPrefix(after, "**No action needed: waiting on PR #12.**") {
 		t.Fatalf("note must start with \"No action needed\" after the marker: %q", note)
 	}
-	for _, want := range []string{"No action needed — waiting on PR #12.", "unblocks this item for re-triage if the PR is closed without merging", "close this item without a PR"} {
+	for _, want := range []string{"No action needed: waiting on PR #12.", "unblocks this item for re-triage if the PR is closed without merging", "close this item without a PR"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("note missing %q: %q", want, note)
 		}
