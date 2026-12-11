@@ -616,6 +616,9 @@ func ReconcileBlockedIssues(ctx context.Context, client *Client, result *Actiona
 // BlockedSweepOptions configures SweepBlockedIssues.
 type BlockedSweepOptions struct {
 	Repos []string
+	// WaitForBaseChecks resolves the dependent PR's repository policy.
+	// Nil (or no workflow names) leaves the PR sweep's merge-only hold unchanged.
+	WaitForBaseChecks func(repo string) []string
 }
 
 // SweepBlockedIssues lists open issues with the `blocked` label across repos

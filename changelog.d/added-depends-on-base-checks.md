@@ -1,0 +1,1 @@
+- Repositories can keep a `Depends-on:` PR blocked until named base-branch workflows succeed on the dependency's merge commit ([#23095](https://github.com/hivecommons/hive/issues/23095)).

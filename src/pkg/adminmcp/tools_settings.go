@@ -29,7 +29,7 @@ const SettingsSectionDefault = "governor"
 // not here must be listed, with its reason, in the dashboard's
 // settingsReadExcludedRoutes (pkg/dashboard/admin_mcp_settings_test.go).
 var settingsSections = []SettingsSection{
-	{SettingsSectionDefault, "/api/config/governor", "Governor settings: modes and cadences, labels, budget, hub, LiteLLM, watchdog, trajectory, classifier, release sentinel, contribute, health and the other Governor/Features tabs."},
+	{SettingsSectionDefault, "/api/config/governor", "Governor settings: modes and cadences, labels, budget, hub, LiteLLM, watchdog, trajectory, classifier, release sentinel, contribute, health and the other Governor/Features tabs. repoWaitForBaseChecks lists the push workflows each repository requires before a Depends-on hold lifts after merge."},
 	{"project", "/api/config", "Project summary: org, repos, primary repo, AI author, hive id, hub URL, GitHub base URL, issue bands, writing guide, the active issue filter and plain_text_agent_footer."},
 	{"github_apps", "/api/config/github/forge-apps", "GitHub/forge connection: API and base URLs, App slug, forge, OAuth client id, key file path; under settings, the GitHub API budget and ETag cache settings (api_reserve, api_critical, agent_reserve_floor, pr_detail_ttl_s, graphql_pr_batch_page_size, etag_cache_max_mb, etag_cache_max_entries, with their defaults) that github.settings changes, and the fleet agent cap."},
 	{"authorized_users", "/api/config/authorized-users", "Users authorized on this dashboard, and their roles. Read-only: on a hub-linked hive managed_note says access is changed on the hub's Manage Access screen and manage_access_url links to it."},

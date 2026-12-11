@@ -18,6 +18,7 @@ var repoSettingsMu sync.RWMutex
 // inherits the hive-wide value of every knob, so an absent map is exactly the
 // previous behaviour.
 type RepoSettings struct {
+	Dependencies *RepoDependencies `yaml:"dependencies,omitempty" json:"dependencies,omitempty"`
 	// AgentsMdMaxBytes caps this repo's rendered AGENTS.md block, overriding
 	// project.agents_md_max_bytes. Zero inherits it. The agentsmd floor and
 	// hard ceiling still apply (agentsmd.EffectiveMaxBytes).
@@ -36,6 +37,19 @@ type RepoSettings struct {
 	// ReviewPreflight overrides review.preflight for this repo
 	// (hivecommons/hive#19069). Unset fields inherit the hive-wide value.
 	ReviewPreflight ReviewPreflightConfig `yaml:"review_preflight,omitempty" json:"review_preflight,omitempty"`
+}
+
+type RepoDependencies struct {
+	// WaitForBaseChecks names push workflows on each dependency's merge commit.
+	WaitForBaseChecks []string `yaml:"wait_for_base_checks,omitempty" json:"wait_for_base_checks,omitempty"`
+}
+
+func (c *Config) WaitForBaseChecks(repo string) []string {
+	rs, _ := c.RepoSettingsFor(repo)
+	if rs.Dependencies == nil {
+		return nil
+	}
+	return trimmedNonEmpty(rs.Dependencies.WaitForBaseChecks)
 }
 
 // Parent auto-close policy values for RepoSettings.ParentAutoClose.
@@ -68,7 +82,7 @@ func (c *Config) ParentAutoCloseFor(repo string) string {
 // either way too: both sides are org-qualified and case-folded before they are
 // compared, since GitHub repository names are case-insensitive.
 func (c *Config) RepoSettingsFor(repo string) (RepoSettings, bool) {
-	if c == nil || len(c.Repos) == 0 || strings.TrimSpace(repo) == "" {
+	if c == nil || strings.TrimSpace(repo) == "" {
 		return RepoSettings{}, false
 	}
 	repoSettingsMu.RLock()

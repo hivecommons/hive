@@ -44,6 +44,8 @@ Which labels hold, require, or route work, the label the merger queue applies to
 
 ## Repos
 
+Each repository row shows **Depends-on after merge**: the base-branch workflows that must succeed before a dependent PR is released. Set `repos.<key>.dependencies.wait_for_base_checks` in `hive.yaml`; the default is an empty list. See the [Depends-on hold and configuration example](labels-and-control-signals/reference.md#blocked).
+
 **Settings → Repos** lists the repos the hive manages. **Kick prompt list caps** on the same tab sets how many issues and PRs are listed in one kick (`governor.kick_limits`); see the `governor.kick_limits` row of the [notable fields](operator-reference.md#notable-fields).
 
 To quiet one repository without stopping the hive, open **Projects** and use the repository card's **⏸ pause** button (owner role only); **▶ resume** on the same card brings it back. A pause writes `project.paused_repos` and records who paused the repo, when and why. The file-level equivalent is the `project.paused_repos` list in `hive.yaml`; see [Per-repo agent pause](repo-pause.md).

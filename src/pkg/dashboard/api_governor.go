@@ -81,6 +81,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 	// Per-repo path ignore list (#21574): the patterns the owner declared
 	// out of scope, always an array so the editor can render its empty state.
 	repoIgnorePaths := make(map[string]map[string]any, len(cfg.Project.Repos))
+	repoWaitForBaseChecks := make(map[string][]string, len(cfg.Project.Repos))
 	for _, repo := range cfg.Project.Repos {
 		full := repo
 		if strings.Contains(repo, "/") {
@@ -107,6 +108,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		repoCurrentBase[full] = cbEntry
 		repoOpenPRs[full] = repoOpenPRsPayload(cfg, repo)
 		repoIgnorePaths[full] = repoIgnorePathsPayload(cfg, repo)
+		repoWaitForBaseChecks[full] = nonNilStrings(cfg.WaitForBaseChecks(repo))
 	}
 	// hivecommons/hive#11313 label-driven approval, rendered on the Repos tab
 	// next to the per-repo opt-in. EFFECTIVE values are sent for the defaulted
@@ -242,6 +244,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		"repoCurrentBase":                repoCurrentBase,
 		"repoOpenPRs":                    repoOpenPRs,
 		"repoIgnorePaths":                repoIgnorePaths,
+		"repoWaitForBaseChecks":          repoWaitForBaseChecks,
 		"openPRsHiveWide":                cfg.Project.PRsAllowed(),
 		// Kick-list caps, rendered on the Repos tab. The EFFECTIVE values are
 		// sent (defaults and ceiling already resolved) so the fields always
