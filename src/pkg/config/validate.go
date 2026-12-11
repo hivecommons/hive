@@ -284,6 +284,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.validateRepoReviewEvent(); err != nil {
 		return err
 	}
+	if err := c.validateDraftFirst(); err != nil {
+		return err
+	}
 	if err := c.Forgejo.Integration.Validate(); err != nil {
 		return err
 	}

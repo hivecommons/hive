@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.141.0)
+
+### Added
+
+- **Draft-first PRs, per-repo opt-in.** With `project.draft_first` or `project.repo_policies[].draft_first` on, `hive-open-pr` opens the agent's PR as a draft carrying a hidden marker, relay contributors are asked to open theirs with `--draft`, and the PR is marked ready for review when the work is complete: for hive agents once the head has not moved for `project.draft_first_settle` (default 15m), for relay contributors when the hub verifies the task's completion. The repository's full PR suite then runs once on the finished head instead of on every intermediate push. A PR someone moved between draft and ready is never touched. Draft-first drafts age from their last update for the stale-draft list and are still offered as stack prerequisites. Off by default, and off changes nothing. (hivecommons/hive#22937)
+- The hive and contributor images now ship the OpenSpec (`openspec` 2.3.0) and Spec Kit (`specify` 1.4.9) CLIs at the versions `src/pkg/openspec` and `src/pkg/speckit` are pinned to, each downloaded from its published release, SHA-256-verified before install, and installed exactly once on PATH. Selecting `runs.engine: openspec` or `runs.engine: speckit` no longer probes "binary not available".
+
+### Fixed
+
+- An enforcing review gate can no longer hold every green PR at `no-review-bundle` with nothing producing a verdict. Setting `review.require_approval: true` now implies `review.fan_out` (with one prominent warning naming both keys), the resolved value covers the event-driven derivation, and a head with no verdict while the planner is not dispatching reads the new gate outcome `review-dispatch-disabled` instead of implying a review is on its way. A head starved of a free reviewer past `review.stall_report_cycles` (default 6), or dispatch disabled while green PRs are open, files one deduped self-report through the existing fleet-report observation channel and closes it when the condition clears, and the reviewer lane's queue depth now counts PRs at `stage/050-review-pending` rather than issues (it read 0 while green PRs waited). `changes-requested:*` and the trusted-human approval override are unchanged ([#22933](https://github.com/hivecommons/hive/issues/22933)).
+
+## 2026-12-11 (v6.140.1)
+
+### Fixed
+
+- A PR whose required check is absent because its workflow failed to start (`startup_failure`, an invalid workflow file) is now routed as CI failing, so it reaches the fixer or its contributor with the workflow named, instead of waiting in the merge queue as "CI running" forever (#22916).
+- A sandbox kick that fails as `job_never_started` or `job_start_stalled` now archives the pod's node, volume list (with the claim each binds, flagging a claim bound twice) and event list in the kick log, and its failure message names the node, the event reasons or that there were none, and the volumes, so the failure can be diagnosed after the pod is gone (#22929).
+
 ## 2026-12-11 (v6.140.0)
 
 ### Added
