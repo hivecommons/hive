@@ -342,7 +342,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
+          # Bounded retries (#23062): a transient sum.golang.org or
+          # proxy.golang.org stream reset must not fail the shard before its
+          # tests start. Same policy as .github/actions/go-mod-download-retry:
+          # 5 attempts, exponential backoff, hard failure after the last one.
+          delay=2
+          for i in 1 2 3 4 5; do
+            if go install gotest.tools/gotestsum@v1.13.0; then
+              break
+            fi
+            if [ "$i" -eq 5 ]; then
+              echo "::error::go install gotestsum failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::go install gotestsum failed (attempt $i/5); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
           "$(go env GOPATH)/bin/gotestsum" --version
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
@@ -633,7 +649,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
+          # Bounded retries (#23062): a transient sum.golang.org or
+          # proxy.golang.org stream reset must not fail the shard before its
+          # tests start. Same policy as .github/actions/go-mod-download-retry:
+          # 5 attempts, exponential backoff, hard failure after the last one.
+          delay=2
+          for i in 1 2 3 4 5; do
+            if go install gotest.tools/gotestsum@v1.13.0; then
+              break
+            fi
+            if [ "$i" -eq 5 ]; then
+              echo "::error::go install gotestsum failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::go install gotestsum failed (attempt $i/5); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
           "$(go env GOPATH)/bin/gotestsum" --version
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
@@ -912,7 +944,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
+          # Bounded retries (#23062): a transient sum.golang.org or
+          # proxy.golang.org stream reset must not fail the shard before its
+          # tests start. Same policy as .github/actions/go-mod-download-retry:
+          # 5 attempts, exponential backoff, hard failure after the last one.
+          delay=2
+          for i in 1 2 3 4 5; do
+            if go install gotest.tools/gotestsum@v1.13.0; then
+              break
+            fi
+            if [ "$i" -eq 5 ]; then
+              echo "::error::go install gotestsum failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::go install gotestsum failed (attempt $i/5); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
           "$(go env GOPATH)/bin/gotestsum" --version
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
@@ -1502,7 +1550,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
+          # Bounded retries (#23062): a transient sum.golang.org or
+          # proxy.golang.org stream reset must not fail the shard before its
+          # tests start. Same policy as .github/actions/go-mod-download-retry:
+          # 5 attempts, exponential backoff, hard failure after the last one.
+          delay=2
+          for i in 1 2 3 4 5; do
+            if go install gotest.tools/gotestsum@v1.13.0; then
+              break
+            fi
+            if [ "$i" -eq 5 ]; then
+              echo "::error::go install gotestsum failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::go install gotestsum failed (attempt $i/5); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
           "$(go env GOPATH)/bin/gotestsum" --version
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
@@ -1729,7 +1793,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install gotest.tools/gotestsum@v1.13.0
+          # Bounded retries (#23062): a transient sum.golang.org or
+          # proxy.golang.org stream reset must not fail the shard before its
+          # tests start. Same policy as .github/actions/go-mod-download-retry:
+          # 5 attempts, exponential backoff, hard failure after the last one.
+          delay=2
+          for i in 1 2 3 4 5; do
+            if go install gotest.tools/gotestsum@v1.13.0; then
+              break
+            fi
+            if [ "$i" -eq 5 ]; then
+              echo "::error::go install gotestsum failed after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::go install gotestsum failed (attempt $i/5); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
           "$(go env GOPATH)/bin/gotestsum" --version
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
