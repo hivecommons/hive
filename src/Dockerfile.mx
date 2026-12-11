@@ -8,7 +8,7 @@
 # to mirror.gcr.io/library; CI falls back to docker.io/library when the mirror
 # throttles (see src/Dockerfile).
 ARG BASE_REGISTRY=mirror.gcr.io/library
-FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS builder
 WORKDIR /src
 COPY src/go.mod src/go.sum ./
 COPY src/crux/go.mod src/crux/go.sum crux/
