@@ -60,6 +60,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/theme.css", s.handleThemeCSS)
 	s.mux.HandleFunc("GET /api/skins", s.handleSkinsList)
 	s.mux.HandleFunc("GET /api/skin.css", s.handleSkinCSS)
+	s.mux.HandleFunc("GET /api/skin/layout", s.handleSkinLayout)
 	s.mux.HandleFunc("POST /api/skins/import", s.handleSkinsImport)
 	s.mux.HandleFunc("GET /api/skins/{owner}/{slug}/{version}", s.handleSkinManifest)
 	s.mux.HandleFunc("DELETE /api/skins/{owner}/{slug}/{version}", s.handleSkinDelete)
