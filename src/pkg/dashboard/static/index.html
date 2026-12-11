@@ -80629,6 +80629,9 @@ function burnAreaChart() {
       } catch (e) { showToast(e.message || String(e), 'error'); }
     }
 
+    // Export copies the canonical document JSON to the clipboard — the same
+    // in-app affordance Skin Studio's export uses; served UI never forces a
+    // browser download (no_native_dialogs_test.go ratchet).
     async function hiveSkinTabExport() {
       const id = (this && this.dataset && this.dataset.skinId) || '';
       if (!id) return;
@@ -80637,14 +80640,10 @@ function burnAreaChart() {
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.document) throw new Error(data.error || ('HTTP ' + res.status));
         const body = JSON.stringify(data.document, null, 2);
-        const slug = String(id).split('/').pop() || 'skin';
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
-        a.download = slug + '.hiveskin.json';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(a.href);
+        const done = ok => showToast(ok ? 'Skin JSON copied — paste it anywhere, or into Advanced → Import' : 'Could not copy the skin JSON', ok ? 'success' : 'error');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(body).then(() => done(true), () => done(false));
+        } else done(false);
       } catch (e) { showToast(e.message || String(e), 'error'); }
     }
 
