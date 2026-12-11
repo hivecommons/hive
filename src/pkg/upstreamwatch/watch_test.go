@@ -64,6 +64,14 @@ type fakeFiler struct {
 	issues map[int]IssueOutcome
 	getErr error
 	gotten []int
+
+	// updates records UpdateIssue calls, closes records CloseIssue calls;
+	// updateErr and closeErr fail every call when set.
+	updates    []Issue
+	updateNums []int
+	updateErr  error
+	closes     []int
+	closeErr   error
 }
 
 func (f *fakeFiler) FindMarker(_ context.Context, marker string) (Existing, bool, error) {
@@ -80,7 +88,12 @@ func (f *fakeFiler) File(_ context.Context, issue Issue) (int, error) {
 		return 0, errors.New("create failed")
 	}
 	f.filed = append(f.filed, issue)
-	return 100 + len(f.filed) - 1, nil
+	number := 100 + len(f.filed) - 1
+	if f.issues == nil {
+		f.issues = map[int]IssueOutcome{}
+	}
+	f.issues[number] = IssueOutcome{Open: true, Body: issue.Body}
+	return number, nil
 }
 
 func (f *fakeFiler) GetIssue(_ context.Context, number int) (IssueOutcome, bool, error) {
@@ -93,6 +106,34 @@ func (f *fakeFiler) GetIssue(_ context.Context, number int) (IssueOutcome, bool,
 		return IssueOutcome{Open: true}, true, nil
 	}
 	return out, true, nil
+}
+
+func (f *fakeFiler) UpdateIssue(_ context.Context, number int, issue Issue) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	f.updates = append(f.updates, issue)
+	f.updateNums = append(f.updateNums, number)
+	if f.issues == nil {
+		f.issues = map[int]IssueOutcome{}
+	}
+	f.issues[number] = IssueOutcome{Open: true, Body: issue.Body}
+	return nil
+}
+
+func (f *fakeFiler) CloseIssue(_ context.Context, number int) error {
+	if f.closeErr != nil {
+		return f.closeErr
+	}
+	f.closes = append(f.closes, number)
+	out := f.issues[number]
+	out.Open = false
+	out.Ported = true
+	if f.issues == nil {
+		f.issues = map[int]IssueOutcome{}
+	}
+	f.issues[number] = out
+	return nil
 }
 
 var t0 = time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)

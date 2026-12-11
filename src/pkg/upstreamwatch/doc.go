@@ -7,5 +7,8 @@
 // issues with a hidden upstream-ref marker (hivecommons/hive#10002), all
 // modelled on pkg/releasesentinel. It opens issues only, never PRs. Each run
 // also reconciles previously filed refs against their fork issue, recording
-// ported or dismissed once the fork has closed it (hivecommons/hive#9969).
+// ported or dismissed once the fork has closed it (hivecommons/hive#9969). The
+// commits source lists one upstream branch and keeps a single rolling sync
+// issue for the direct pushes that did not arrive as a merged PR or release
+// (hivecommons/hive#23141).
 package upstreamwatch

@@ -822,6 +822,7 @@ triggers[].agent # TODO #11854
 triggers[].expr # TODO #11854
 triggers[].name # TODO #11854
 triggers[].priority # TODO #11854
+upstream_watch.repos.<key>.branch # TODO #11854
 upstream_watch.repos.<key>.label # TODO #11854
 upstream_watch.repos.<key>.max_issues_per_run # TODO #11854
 upstream_watch.repos.<key>.pr_labels[] # TODO #11854

@@ -15,6 +15,7 @@ import (
 type upstreamWatchRepoPatch struct {
 	Upstream        *string   `json:"upstream,omitempty"`
 	Sources         *[]string `json:"sources,omitempty"`
+	Branch          *string   `json:"branch,omitempty"`
 	PRLabels        *[]string `json:"pr_labels,omitempty"`
 	MaxIssuesPerRun *int      `json:"max_issues_per_run,omitempty"`
 	Label           *string   `json:"label,omitempty"`
@@ -105,6 +106,9 @@ func (s *Server) handleUpstreamWatchConfigPut(w http.ResponseWriter, r *http.Req
 		}
 		if patch.Sources != nil {
 			entry.Sources = upstreamWatchCleanList(*patch.Sources)
+		}
+		if patch.Branch != nil {
+			entry.Branch = sanitizeString(*patch.Branch)
 		}
 		if patch.PRLabels != nil {
 			entry.PRLabels = upstreamWatchCleanList(*patch.PRLabels)
