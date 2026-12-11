@@ -35,11 +35,18 @@ func recheckReport(t *testing.T, head string, rechecks ...map[string]any) string
 // symbol self-check alone would lift every item.
 func recheckServer(t *testing.T, pr string) *httptest.Server {
 	t.Helper()
+	return recheckServerVar(t, &pr)
+}
+
+// recheckServerVar is recheckServer serving whatever *pr holds at the time
+// of each request, so a test can move the PR's head or merge it.
+func recheckServerVar(t *testing.T, pr *string) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/repos/o/r/pulls/5":
-			_, _ = io.WriteString(w, pr)
+			_, _ = io.WriteString(w, *pr)
 		case r.URL.Path == "/repos/o/r/contents/pkg/bridge.rs":
 			body := "fn bridgeAndStage() {}\n"
 			_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","name":"bridge.rs","path":"pkg/bridge.rs","content":%q}`, base64.StdEncoding.EncodeToString([]byte(body)))
@@ -88,7 +95,7 @@ func recheckClient(t *testing.T, srvURL string, sink ReviewBacklogSink) *Client 
 func TestReviewBacklogRecheckFixedClosesOnMerge(t *testing.T) {
 	withReviewBacklogState(t)
 	seedRecheckLedger(t)
-	srv := recheckServer(t, `{"number":5,"state":"closed","merged":true,"base":{"ref":"v5"}}`)
+	srv := recheckServer(t, `{"number":5,"state":"closed","merged":true,"base":{"ref":"v5"},"head":{"sha":"abc"}}`)
 	sink := &fakeCloserSink{fakeResolverSink: fakeResolverSink{fakeBacklogSink: fakeBacklogSink{dest: config.ReviewBacklogLinear}}}
 	c := recheckClient(t, srv.URL, sink)
 
@@ -155,7 +162,7 @@ func TestReviewBacklogRecheckFixedClosesOnMerge(t *testing.T) {
 func TestReviewBacklogRecheckFixedRetriagesWhenPRClosedUnmerged(t *testing.T) {
 	withReviewBacklogState(t)
 	seedRecheckLedger(t)
-	srv := recheckServer(t, `{"number":5,"state":"closed","merged":false,"base":{"ref":"v5"}}`)
+	srv := recheckServer(t, `{"number":5,"state":"closed","merged":false,"base":{"ref":"v5"},"head":{"sha":"abc"}}`)
 	sink := &fakeCloserSink{fakeResolverSink: fakeResolverSink{fakeBacklogSink: fakeBacklogSink{dest: config.ReviewBacklogLinear}}}
 	c := recheckClient(t, srv.URL, sink)
 	report := recheckReport(t, "abc", map[string]any{"fingerprint": "fp-fixed", "status": "fixed", "note": "fixed"})
@@ -165,6 +172,92 @@ func TestReviewBacklogRecheckFixedRetriagesWhenPRClosedUnmerged(t *testing.T) {
 	res := ReconcileReviewBacklogBlocks(context.Background(), c, nil)
 	if res.Closed != 0 || res.Retriaged != 3 || len(sink.closed) != 0 {
 		t.Fatalf("result = %+v closed=%v, want all three retriaged and none closed", res, sink.closed)
+	}
+}
+
+// A fixed mark is good for one head: a push followed by a review that does
+// not report the item fixed again (here, one with no backlog_rechecks at
+// all) clears it, and the merge then falls through to the self-check.
+func TestReviewBacklogRecheckFixedMarkClearedByLaterHead(t *testing.T) {
+	withReviewBacklogState(t)
+	seedRecheckLedger(t)
+	pr := `{"number":5,"state":"open","merged":false,"base":{"ref":"v5"},"head":{"sha":"abc"}}`
+	srv := recheckServerVar(t, &pr)
+	sink := &fakeCloserSink{fakeResolverSink: fakeResolverSink{fakeBacklogSink: fakeBacklogSink{dest: config.ReviewBacklogLinear}}}
+	c := recheckClient(t, srv.URL, sink)
+	fixed := recheckReport(t, "abc", map[string]any{"fingerprint": "fp-fixed", "status": "fixed", "note": "fixed"})
+	if err := c.fileOutOfScopeReviewBacklog(context.Background(), ReviewRequest{Repo: "o/r", Number: 5, Agent: "reviewer", Report: fixed}, time.Now().UTC()); err != nil {
+		t.Fatalf("relay at abc: %v", err)
+	}
+	saved, err := loadReviewBacklog("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := saved.Fingerprints["o/r"]["fp-fixed"].FixedAtHead; got != "abc" {
+		t.Fatalf("FixedAtHead after abc = %q, want abc", got)
+	}
+	if got := saved.Fingerprints["o/r"]["fp-still"].FixedAtHead; got != "" {
+		t.Fatalf("mark from an older head survived a review that did not re-confirm it: %q", got)
+	}
+
+	pr = `{"number":5,"state":"open","merged":false,"base":{"ref":"v5"},"head":{"sha":"def"}}`
+	if err := c.fileOutOfScopeReviewBacklog(context.Background(), ReviewRequest{Repo: "o/r", Number: 5, Agent: "reviewer", Report: recheckReport(t, "def")}, time.Now().UTC()); err != nil {
+		t.Fatalf("relay at def: %v", err)
+	}
+	saved, err = loadReviewBacklog("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := saved.Fingerprints["o/r"]["fp-fixed"]; rec.FixedAtHead != "" || rec.FixedNote != "" {
+		t.Fatalf("fixed mark survived a push: %+v", rec)
+	}
+
+	pr = `{"number":5,"state":"closed","merged":true,"base":{"ref":"v5"},"head":{"sha":"def"}}`
+	res := ReconcileReviewBacklogBlocks(context.Background(), c, nil)
+	if res.Closed != 0 || res.Lifted != 3 || len(sink.closed) != 0 {
+		t.Fatalf("result = %+v closed=%v, want all three lifted by the self-check", res, sink.closed)
+	}
+}
+
+// The head a fixed mark records is the one GitHub reports for the review,
+// not one the reviewer names: a report claiming another head marks nothing.
+func TestReviewBacklogRecheckIgnoresReviewerSuppliedHead(t *testing.T) {
+	withReviewBacklogState(t)
+	seedRecheckLedger(t)
+	srv := recheckServer(t, `{"number":5,"state":"open","merged":false,"base":{"ref":"v5"},"head":{"sha":"def"}}`)
+	sink := &fakeCloserSink{fakeResolverSink: fakeResolverSink{fakeBacklogSink: fakeBacklogSink{dest: config.ReviewBacklogLinear}}}
+	c := recheckClient(t, srv.URL, sink)
+	report := recheckReport(t, "abc", map[string]any{"fingerprint": "fp-fixed", "status": "fixed", "note": "fixed"})
+	if err := c.fileOutOfScopeReviewBacklog(context.Background(), ReviewRequest{Repo: "o/r", Number: 5, Agent: "reviewer", Report: report}, time.Now().UTC()); err != nil {
+		t.Fatalf("relay: %v", err)
+	}
+	if len(sink.appends) != 0 {
+		t.Fatalf("appends = %+v, want none for a report about another head", sink.appends)
+	}
+	saved, err := loadReviewBacklog("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := saved.Fingerprints["o/r"]["fp-fixed"].FixedAtHead; got != "" {
+		t.Fatalf("FixedAtHead = %q, want none", got)
+	}
+}
+
+// A mark for a head other than the one the PR merged at closes nothing:
+// the item goes through the file-or-symbol self-check.
+func TestReviewBacklogRecheckMergeAtOtherHeadSelfChecks(t *testing.T) {
+	withReviewBacklogState(t)
+	ledger := newReviewBacklogLedger()
+	ledger.setFingerprint("o/r", "fp-fixed", reviewBacklogFingerprintRecord{Destination: config.ReviewBacklogLinear, ItemID: "id-FIXED", ItemKey: "FIXED", BlockedOnPR: 5, BlockState: reviewBacklogBlockBlocked, File: "pkg/bridge.rs", Title: "Review backlog (correctness): bridgeAndStage leaves wiped slots in the state file", FixedAtHead: "abc", FixedNote: "fixed"})
+	if err := ledger.save("", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	srv := recheckServer(t, `{"number":5,"state":"closed","merged":true,"base":{"ref":"v5"},"head":{"sha":"def"}}`)
+	sink := &fakeCloserSink{fakeResolverSink: fakeResolverSink{fakeBacklogSink: fakeBacklogSink{dest: config.ReviewBacklogLinear}}}
+	c := recheckClient(t, srv.URL, sink)
+	res := ReconcileReviewBacklogBlocks(context.Background(), c, nil)
+	if res.Closed != 0 || res.Lifted != 1 || len(sink.closed) != 0 {
+		t.Fatalf("result = %+v closed=%v, want the item lifted, not closed", res, sink.closed)
 	}
 }
 

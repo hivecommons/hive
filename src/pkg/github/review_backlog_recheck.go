@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
+
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -16,11 +18,16 @@ import (
 // item blocked on the PR it was filed from is listed in that PR's review
 // prompt (PullRequest.BlockedBacklog), and the reviewer reports it fixed or
 // still present at the reviewed head (PerspectiveReport.BacklogRechecks). A
-// fixed report is noted on the item and recorded on its ledger entry; when
-// the PR merges, ReconcileReviewBacklogBlocks closes the item as completed
-// even if its file is still on the base. A still-present report clears the
-// mark. An item no report mentions keeps whatever it had, and an item never
-// reported fixed goes through the merge-time self-check as before. Nothing
+// fixed report is noted on the item and recorded on its ledger entry with
+// the head the relay posted the review on (never a head the reviewer
+// supplied); when the PR merges at that same head,
+// ReconcileReviewBacklogBlocks closes the item as completed even if its
+// file is still on the base. A mark is good for one head only: a
+// still-present report clears it, and so does any review of a later head
+// that does not report the item fixed again, so an item must be
+// re-confirmed after every push. A PR that merges at a head other than the
+// marked one, and an item never reported fixed, go through the merge-time
+// file-or-symbol self-check as before. Nothing
 // closes before the PR merges, and a PR closed unmerged unblocks the item
 // for re-triage exactly as it did.
 
@@ -69,8 +76,11 @@ func ReviewBacklogBlockedItems() func(repo string, pr int) []review.BacklogItem 
 // reviewBacklogRecheckCalls folds every report's backlog_rechecks into one
 // call per fingerprint (or, when a recheck names no fingerprint, per item
 // number). A still-present call from any report wins over a fixed one: one
-// reviewer that still sees the finding is enough to keep the item open.
-func reviewBacklogRecheckCalls(reports []review.PerspectiveReport) (byFP map[string]review.BacklogRecheck, byItem map[int]review.BacklogRecheck) {
+// reviewer that still sees the finding is enough to keep the item open. A
+// fixed call counts only from a report that names no head or names head,
+// the head the review was posted on: a report about another head is no
+// evidence about this one.
+func reviewBacklogRecheckCalls(reports []review.PerspectiveReport, head string) (byFP map[string]review.BacklogRecheck, byItem map[int]review.BacklogRecheck) {
 	byFP, byItem = map[string]review.BacklogRecheck{}, map[int]review.BacklogRecheck{}
 	fold := func(prev review.BacklogRecheck, seen bool, rc review.BacklogRecheck) review.BacklogRecheck {
 		if !seen || rc.Status == review.BacklogRecheckStillPresent {
@@ -79,9 +89,14 @@ func reviewBacklogRecheckCalls(reports []review.PerspectiveReport) (byFP map[str
 		return prev
 	}
 	for _, r := range reports {
+		reportHead := strings.TrimSpace(r.HeadSHA)
+		atHead := head != "" && (reportHead == "" || strings.EqualFold(reportHead, head))
 		for _, rc := range r.BacklogRechecks {
 			rc.Status = strings.ToLower(strings.TrimSpace(rc.Status))
 			if rc.Status != review.BacklogRecheckFixed && rc.Status != review.BacklogRecheckStillPresent {
+				continue
+			}
+			if rc.Status == review.BacklogRecheckFixed && !atHead {
 				continue
 			}
 			rc.Fingerprint = strings.TrimSpace(rc.Fingerprint)
@@ -99,17 +114,17 @@ func reviewBacklogRecheckCalls(reports []review.PerspectiveReport) (byFP map[str
 }
 
 // recordReviewBacklogRechecks applies the accepted reports' backlog
-// re-checks to the items blocked on req's PR. Failures are logged: the
-// review itself is already recorded, and an item whose note could not be
-// posted is left unmarked so the next review of the PR tries again.
-func (c *Client) recordReviewBacklogRechecks(ctx context.Context, req ReviewRequest, reports []review.PerspectiveReport, now time.Time) {
-	byFP, byItem := reviewBacklogRecheckCalls(reports)
-	if len(byFP) == 0 && len(byItem) == 0 {
-		return
-	}
-	head := reqHeadSHAFromReports(reports)
-	routing, _ := c.reviewBacklogRoutingConfig()
-	sink, _ := c.reviewBacklogTarget(routing)
+// re-checks to the items blocked on req's PR. posted is the review the relay
+// just created: its commit is the head the re-check is about. Without one
+// the PR's current head is read. Failures are logged: the review itself is
+// already recorded, and an item whose note could not be posted is left
+// unmarked so the next review of the PR tries again.
+//
+// A fixed mark from an earlier head is cleared whenever this review does
+// not report the item fixed at its own head, including when it reports no
+// re-checks at all: the item was listed again at the new head, and only a
+// fresh fixed call there may keep it.
+func (c *Client) recordReviewBacklogRechecks(ctx context.Context, req ReviewRequest, reports []review.PerspectiveReport, posted *gh.PullRequestReview, now time.Time) {
 	reviewBacklogLedgerMu.Lock()
 	defer reviewBacklogLedgerMu.Unlock()
 	ledger, err := loadReviewBacklog("")
@@ -120,43 +135,54 @@ func (c *Client) recordReviewBacklogRechecks(ctx context.Context, req ReviewRequ
 	}
 	repoKey := reviewBacklogRepoKey(req.Repo)
 	fps := make([]string, 0, len(ledger.Fingerprints[repoKey]))
-	for fp := range ledger.Fingerprints[repoKey] {
-		fps = append(fps, fp)
+	for fp, rec := range ledger.Fingerprints[repoKey] {
+		if rec.BlockState == reviewBacklogBlockBlocked && rec.BlockedOnPR == req.Number {
+			fps = append(fps, fp)
+		}
+	}
+	if len(fps) == 0 {
+		return
 	}
 	sort.Strings(fps)
+	head := c.reviewBacklogRecheckHead(ctx, req, posted)
+	byFP, byItem := reviewBacklogRecheckCalls(reports, head)
+	routing, _ := c.reviewBacklogRoutingConfig()
+	sink, _ := c.reviewBacklogTarget(routing)
 	changed := false
 	for _, fp := range fps {
 		rec := ledger.Fingerprints[repoKey][fp]
-		if rec.BlockState != reviewBacklogBlockBlocked || rec.BlockedOnPR != req.Number {
-			continue
-		}
 		call, ok := byFP[fp]
 		if !ok && rec.ItemNumber > 0 {
 			call, ok = byItem[rec.ItemNumber]
 		}
-		if !ok {
+		fixedHere := ok && call.Status == review.BacklogRecheckFixed
+		switch {
+		case fixedHere && strings.EqualFold(rec.FixedAtHead, head):
 			continue
-		}
-		switch call.Status {
-		case review.BacklogRecheckStillPresent:
-			if rec.FixedAtHead == "" {
-				continue
-			}
-			rec.FixedAtHead, rec.FixedNote = "", ""
-		case review.BacklogRecheckFixed:
-			if head == "" || rec.FixedAtHead == head {
-				continue
-			}
+		case fixedHere:
 			if sink.Destination() != rec.Destination {
-				continue
+				if rec.FixedAtHead == "" {
+					continue
+				}
+				rec.FixedAtHead, rec.FixedNote = "", ""
+				break
 			}
 			note := reviewBacklogFixedQuote(call.Note)
 			if err := sink.AppendToItem(ctx, req.Repo, rec.ref(), reviewBacklogFixedComment(req.Repo, req.Number, head, note)); err != nil {
 				c.logger.Warn("review backlog: fixed note not posted; item left unmarked",
 					slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("item", rec.ItemKey), slog.String("error", err.Error()))
-				continue
+				if rec.FixedAtHead == "" {
+					continue
+				}
+				rec.FixedAtHead, rec.FixedNote = "", ""
+				break
 			}
 			rec.FixedAtHead, rec.FixedNote = head, note
+		case rec.FixedAtHead != "":
+			// Reported still present, or not re-confirmed at this head.
+			rec.FixedAtHead, rec.FixedNote = "", ""
+		default:
+			continue
 		}
 		rec.UpdatedAt = now.UTC()
 		ledger.Fingerprints[repoKey][fp] = rec
@@ -168,6 +194,27 @@ func (c *Client) recordReviewBacklogRechecks(ctx context.Context, req ReviewRequ
 				slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", err.Error()))
 		}
 	}
+}
+
+// reviewBacklogRecheckHead is the head a re-check is about: the commit the
+// relay's posted review is on, else the PR's head now. Both come from
+// GitHub, not from the reviewer's report. "" when neither can be read; no
+// fixed call is accepted then, and any earlier mark is cleared.
+func (c *Client) reviewBacklogRecheckHead(ctx context.Context, req ReviewRequest, posted *gh.PullRequestReview) string {
+	if head := strings.TrimSpace(posted.GetCommitID()); head != "" {
+		return head
+	}
+	if c.client == nil {
+		return ""
+	}
+	owner, name := c.splitRepo(req.Repo)
+	pr, _, err := c.client.PullRequests.Get(ctx, owner, name, req.Number)
+	if err != nil {
+		c.logger.Warn("review backlog: re-check head unreadable; fixed calls ignored",
+			slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("error", err.Error()))
+		return ""
+	}
+	return strings.TrimSpace(pr.GetHead().GetSHA())
 }
 
 // reviewBacklogFixedQuote is the reviewer's line made safe to quote: one
@@ -203,12 +250,13 @@ func reviewBacklogShortHead(sha string) string {
 }
 
 // reviewBacklogCloseReportedFixed closes an item a re-review of its merged
-// PR reported fixed. It reports false, and the caller falls through to the
-// file-or-symbol self-check, when the item was never reported fixed or the
-// sink cannot close.
-func (c *Client) reviewBacklogCloseReportedFixed(ctx context.Context, sink ReviewBacklogSink, repo string, rec reviewBacklogFingerprintRecord, logger *slog.Logger) (bool, error) {
+// PR reported fixed at mergedHead, the head the PR merged at. It reports
+// false, and the caller falls through to the file-or-symbol self-check,
+// when the item was never reported fixed, was reported fixed at another
+// head, or the sink cannot close.
+func (c *Client) reviewBacklogCloseReportedFixed(ctx context.Context, sink ReviewBacklogSink, repo string, rec reviewBacklogFingerprintRecord, mergedHead string, logger *slog.Logger) (bool, error) {
 	head := strings.TrimSpace(rec.FixedAtHead)
-	if head == "" {
+	if head == "" || !strings.EqualFold(head, strings.TrimSpace(mergedHead)) {
 		return false, nil
 	}
 	closer, can := sink.(ReviewBacklogCloser)

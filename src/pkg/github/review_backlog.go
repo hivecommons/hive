@@ -246,7 +246,7 @@ func (c *Client) fileReviewBacklog(ctx context.Context, req ReviewRequest, now t
 	}
 	// Items already blocked on this PR are re-checked whether or not
 	// filing new ones is still on (hivecommons/hive#23071).
-	c.recordReviewBacklogRechecks(ctx, req, reports, now)
+	c.recordReviewBacklogRechecks(ctx, req, reports, posted, now)
 	outOfScopeEnabled, outOfScopeCap := c.reviewBacklogConfig()
 	routing, routed := c.reviewBacklogRoutingConfig()
 	belowLine := routing.belowLineBacklogEnabled()

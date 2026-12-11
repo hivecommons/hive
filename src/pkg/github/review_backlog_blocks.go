@@ -204,13 +204,13 @@ const (
 
 // reviewBacklogPROutcomeBase reads a tracked PR's outcome plus its base
 // branch, which the self-check reads the finding's file from.
-func (c *Client) reviewBacklogPROutcomeBase(ctx context.Context, repo string, number int) (reviewBacklogPROutcome, string, error) {
+func (c *Client) reviewBacklogPROutcomeBase(ctx context.Context, repo string, number int) (reviewBacklogPROutcome, string, string, error) {
 	owner, name := c.splitRepo(repo)
 	pr, _, err := c.client.PullRequests.Get(ctx, owner, name, number)
 	if err != nil {
-		return reviewBacklogPROpen, "", err
+		return reviewBacklogPROpen, "", "", err
 	}
-	return prOutcome(pr), strings.TrimSpace(pr.GetBase().GetRef()), nil
+	return prOutcome(pr), strings.TrimSpace(pr.GetBase().GetRef()), strings.TrimSpace(pr.GetHead().GetSHA()), nil
 }
 
 func prOutcome(pr *gh.PullRequest) reviewBacklogPROutcome {
@@ -254,6 +254,7 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 	sort.Strings(repos)
 	outcomes := map[string]reviewBacklogPROutcome{}
 	bases := map[string]string{}
+	heads := map[string]string{}
 	lookups := 0
 	changed := false
 	for _, repo := range repos {
@@ -278,7 +279,7 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 					continue
 				}
 				lookups++
-				o, base, err := c.reviewBacklogPROutcomeBase(ctx, repo, rec.BlockedOnPR)
+				o, base, head, err := c.reviewBacklogPROutcomeBase(ctx, repo, rec.BlockedOnPR)
 				if err != nil {
 					res.Errors++
 					logger.Warn("review backlog block sweep: PR lookup failed", "pr", prKey, "error", err)
@@ -286,6 +287,7 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 				}
 				outcomes[prKey] = o
 				bases[prKey] = base
+				heads[prKey] = head
 				outcome = o
 			}
 			if outcome == reviewBacklogPROpen {
@@ -302,10 +304,10 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 			switch outcome {
 			case reviewBacklogPRMerged:
 				var closed bool
-				// A finding the PR's own review reported fixed closes
-				// whatever the file-or-symbol check would say
-				// (hivecommons/hive#23071).
-				closed, actErr = c.reviewBacklogCloseReportedFixed(ctx, sink, repo, rec, logger)
+				// A finding the PR's own review reported fixed at the
+				// head that merged closes whatever the file-or-symbol
+				// check would say (hivecommons/hive#23071).
+				closed, actErr = c.reviewBacklogCloseReportedFixed(ctx, sink, repo, rec, heads[prKey], logger)
 				if actErr == nil && !closed {
 					closed, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, bases[prKey], logger)
 				}
@@ -329,7 +331,7 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 				}
 			case reviewBacklogPRClosed:
 				if supersededBy, isSuperseded := c.pullRequestSupersededBy(ctx, repo, rec.BlockedOnPR); isSuperseded && supersededBy > 0 && supersededBy != rec.BlockedOnPR {
-					yOutcome, yBase, yErr := c.reviewBacklogPROutcomeBase(ctx, repo, supersededBy)
+					yOutcome, yBase, _, yErr := c.reviewBacklogPROutcomeBase(ctx, repo, supersededBy)
 					if yErr == nil {
 						switch yOutcome {
 						case reviewBacklogPRMerged:
