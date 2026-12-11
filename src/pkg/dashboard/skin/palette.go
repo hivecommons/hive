@@ -275,9 +275,10 @@ func PaletteDocument(palette []string, owner string) (*Skin, error) {
 // needs.
 type rgb struct{ r, g, b int }
 
-// hex renders the colour as #rrggbb. #nosec G115 -- the fields are 8-bit
-// channel values, so the widening conversion cannot overflow.
-func (c rgb) hex() string { return hexColour(uint64(c.r), uint64(c.g), uint64(c.b)) }
+// hex renders the colour as #rrggbb.
+func (c rgb) hex() string {
+	return hexColour(uint64(c.r), uint64(c.g), uint64(c.b)) // #nosec G115 -- 8-bit channel values, cannot overflow
+}
 
 func (c rgb) less(o rgb) bool {
 	if c.r != o.r {
