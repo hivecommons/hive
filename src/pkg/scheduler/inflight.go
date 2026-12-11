@@ -87,8 +87,11 @@ func (s *Scheduler) freeOfInflight(issues []github.Issue) []github.Issue {
 // kickIssueRefs returns the issues a kick actually offers: not held by a
 // session and not dependency-blocked. The blocked footer tells the agent
 // "do NOT start these", so recording a claim for them (and posting the 🔒
-// comment on GitHub every kick) would contradict the kick itself.
-func (s *Scheduler) kickIssueRefs(issues []github.Issue) []github.Issue {
-	ready, _ := partitionBlockedIssues(s.freeOfInflight(issues))
+// comment on GitHub every kick) would contradict the kick itself. A blocked
+// issue the kick offers as the next layer of a native stack (#22846) is
+// offered, so it is claimed like any ready issue.
+func (s *Scheduler) kickIssueRefs(issues []github.Issue, prs []github.PullRequest) []github.Issue {
+	ready, blocked := partitionBlockedIssues(s.freeOfInflight(issues))
+	ready, _, _ = s.promoteStackableBlocked(ready, blocked, prs)
 	return ready
 }

@@ -19,6 +19,10 @@ import (
 
 type Scheduler struct {
 	surgeDuration func() (time.Duration, bool)
+	// nativeStacks reports whether GitHub native stacks are available
+	// (SetNativeStacksAvailable); nil means unavailable, so dependent work
+	// is held as before (hivecommons/hive#22846).
+	nativeStacks func() bool
 	// issueWriting serves the contributor model list the filing kicks ask
 	// agents to write for when issues.write_for_floor_tier is on
 	// (SetIssueWritingResolver).
