@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -250,7 +251,7 @@ func (s *HubServer) newSkinPreviewView(sk skin.Skin, q map[string][]string, immu
 	if surface == "" {
 		surface = skinPreviewDefaultSurfaceFor(sk)
 	}
-	if !skinPreviewContains(skinPreviewSurfaces, surface) {
+	if !slices.Contains(skinPreviewSurfaces, surface) {
 		return skinPreviewRequest{}, errSkinPreviewBadRequest
 	}
 	if !sk.HasSurface(surface) {
@@ -260,7 +261,7 @@ func (s *HubServer) newSkinPreviewView(sk skin.Skin, q map[string][]string, immu
 	if ff == "" {
 		ff = "base"
 	}
-	if !skinPreviewContains(skinPreviewFormFactors, ff) {
+	if !slices.Contains(skinPreviewFormFactors, ff) {
 		return skinPreviewRequest{}, errSkinPreviewBadRequest
 	}
 	mode := firstQueryParam(q, "mode")
@@ -275,7 +276,7 @@ func (s *HubServer) newSkinPreviewView(sk skin.Skin, q map[string][]string, immu
 			mode = "light"
 		}
 	}
-	if !skinPreviewContains(skinPreviewModes, mode) {
+	if !slices.Contains(skinPreviewModes, mode) {
 		return skinPreviewRequest{}, errSkinPreviewBadRequest
 	}
 	// Compile here, before any header is written, so a skin that cannot
@@ -295,15 +296,6 @@ func skinPreviewDefaultSurfaceFor(sk skin.Skin) string {
 		return sk.Metadata.Surfaces[0]
 	}
 	return skinPreviewDefaultSurface
-}
-
-func skinPreviewContains(list []string, v string) bool {
-	for _, item := range list {
-		if item == v {
-			return true
-		}
-	}
-	return false
 }
 
 func firstQueryParam(q map[string][]string, key string) string {

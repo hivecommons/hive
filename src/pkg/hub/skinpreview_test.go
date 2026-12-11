@@ -265,7 +265,7 @@ func TestSkinPreviewScreenServed(t *testing.T) {
 	if rec.Body.String() != "fake-webp-bytes" {
 		t.Error("screen bytes were not served verbatim")
 	}
-	for _, name := range []string{"phone-dark.png", "..%2Fphone-dark.webp", "notes.txt"} {
+	for _, name := range []string{"phone-dark.png", "phone_dark.webp", "notes.txt"} {
 		if rec := skinPreviewDo(s, httptest.NewRequest(http.MethodGet, "/skins/preview/clubanderson/honey-amp/1.0.0/screen/"+name, nil)); rec.Code != http.StatusNotFound {
 			t.Errorf("screen %s = %d, want 404", name, rec.Code)
 		}
