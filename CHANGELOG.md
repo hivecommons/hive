@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.142.2)
+
+### Changed
+
+- docs: CI health advisor design doc (#22952)
+
+### Fixed
+
+- An ambiguous label write no longer stays refused and reported as `effect_ledger_op_stuck` forever: label mutations now expire past the unresolved TTL like issue creates and comments, so the next attempt reapplies the label (#22958).
+- A hub answering 502, 503 or 504 while it restarts no longer files a selfreport_upstream_write_failed fleet issue; the publisher already retries it.
+
 ## 2026-12-11 (v6.142.1)
 
 ### Fixed

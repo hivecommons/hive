@@ -1,1 +1,0 @@
-- An ambiguous label write no longer stays refused and reported as `effect_ledger_op_stuck` forever: label mutations now expire past the unresolved TTL like issue creates and comments, so the next attempt reapplies the label (#22958).

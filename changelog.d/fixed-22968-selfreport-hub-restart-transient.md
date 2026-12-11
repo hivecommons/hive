@@ -1,1 +1,0 @@
-- A hub answering 502, 503 or 504 while it restarts no longer files a selfreport_upstream_write_failed fleet issue; the publisher already retries it.
