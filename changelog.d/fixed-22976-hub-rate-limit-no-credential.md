@@ -1,1 +1,0 @@
-- The hub admin dashboard no longer calls GitHub `GET /rate_limit` on every poll when the hub has no GitHub credential; the rate-limit panel stays hidden, and after a failed call the hub and the dashboard wait 10 minutes before asking again (#22976).

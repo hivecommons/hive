@@ -5,6 +5,10 @@ import dashboardtheme "github.com/hivecommons/hive/pkg/dashboard/theme"
 type DashboardTheme = dashboardtheme.Theme
 type DashboardThemeOverrides = dashboardtheme.Overrides
 
+// DashboardThemeCustomID is the dashboard.theme value that selects the
+// operator palette supplied entirely by theme_overrides.
+const DashboardThemeCustomID = dashboardtheme.CustomID
+
 func DashboardThemeCatalog() []DashboardTheme { return dashboardtheme.Catalog() }
 func DashboardThemeBuiltin(id string) (DashboardTheme, bool) {
 	return dashboardtheme.Builtin(id)

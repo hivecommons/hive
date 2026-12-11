@@ -1394,3 +1394,75 @@
       #activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }
       #activity-monitor-section .dash-card-title-text { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--lh-control); }
     }
+
+    /* ---- Phone activity monitor (<=480px, hivecommons/hive#22814) --------
+       The approved stacked row. Every rule here either scopes to
+       .ham-row-phone, which tracker-row-phone.js emits only under this
+       query, or to a phone-only control (freshness, density), so desktop is
+       unchanged. Tokens only (ADR-0018); the 80% pill scale, the 26px action
+       bar, its 44px tap slop and the density pair live in tokens.css. */
+    /* The freshness line exists in the DOM at every width; the base rule
+       hides it so desktop stays exactly as it was. */
+    .ham-fresh { display: none; }
+    @media (max-width: 480px) {
+      /* The row padding out-specifies the phone tier's generic .ham-row
+         padding-block so Compact / Comfortable really own the row height. */
+      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: column; gap: var(--ham-phone-row-gap); padding: var(--ham-phone-row-pad-y) var(--sp-4); }
+      .ham-phone-title { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+      .ham-phone-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--ham-phone-chip-fs); color: var(--ham-phone-meta-ink); }
+      .ham-phone-line .ham-repo-chip, .ham-phone-line .ham-base-pill { font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); color: var(--ham-phone-soft-ink); }
+      .ham-phone-num { font-family: var(--font-mono); font-size: var(--ham-phone-chip-fs); color: var(--text); }
+      .ham-phone-title-text { appearance: none; -webkit-appearance: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-phone-title-clamp); line-clamp: var(--ham-phone-title-clamp); margin: 0; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--ham-phone-title-fs); font-weight: var(--fw-semibold); line-height: var(--ham-phone-title-lh); text-align: left; overflow: hidden; overflow-wrap: anywhere; cursor: pointer; }
+      .ham-phone-title-text.ham-title-expanded { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
+      .ham-phone-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--ham-phone-chip-fs); }
+      .ham-phone-person { display: inline-flex; align-items: center; justify-content: center; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--ham-phone-soft-line); border-radius: var(--r-pill); background: var(--ham-phone-soft-bg); color: var(--ham-phone-soft-ink); }
+      .ham-phone-person .ham-person-ico { width: var(--fs-base); height: var(--fs-base); }
+      .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
+      .ham-phone-strip > .ham-strip { display: none; }
+      .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
+      .ham-phone-state .ham-pill::before { content: ""; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }
+      .ham-phone-state .ham-pill .ham-pill-step, .ham-phone-state .ham-pill .ham-pill-label { min-width: 0; white-space: nowrap; }
+      .ham-phone-state .ham-pill .ham-pill-label { overflow: hidden; text-overflow: ellipsis; }
+      .ham-phone-state .ham-pill .ham-pill-since { display: none; }
+      .ham-phone-age { color: var(--ham-phone-age-ink); font-size: var(--ham-phone-chip-fs); font-variant-numeric: tabular-nums; }
+      .ham-phone-claim { display: inline-flex; align-items: center; gap: var(--sp-1); max-width: 100%; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-pill); color: var(--ham-phone-meta-ink); font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ham-phone-claim.ham-claim-stale { border-color: var(--ham-phone-warn-line); background: var(--ham-phone-warn-bg); color: var(--ham-phone-warn-ink); }
+      .ham-phone-claim b { font-family: var(--font-mono); font-weight: var(--fw-semibold); color: var(--text); }
+      .ham-phone-claim .ham-claim-ico { width: var(--fs-xs); height: var(--fs-xs); flex: 0 0 auto; }
+      .ham-phone-claim .ham-claim-age { opacity: 0.8; font-variant-numeric: tabular-nums; }
+      .ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-state-action-gap); min-height: var(--tap-target-touch); }
+      .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; min-height: var(--ham-phone-action-h); justify-content: center; border-radius: var(--r-lg); padding: 0 var(--sp-3); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* The phone tier's generic tap-target floor sets .ham-lead-act to 44px;
+         the approved row paints at 26px and re-adds the 44px target with the
+         transparent slop below. */
+      #activity-monitor-section .ham-phone-actions .ham-lead-act { height: var(--ham-phone-action-h); min-height: var(--ham-phone-action-h); max-height: var(--ham-phone-action-h); min-width: 0; }
+      .ham-phone-actions .ham-lead-act::after { content: none; }
+      .ham-phone-actions .ham-lead-act.ham-act-primary { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
+      .ham-phone-actions .ham-lead-act.ham-act-secondary { background: var(--panel); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
+      .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; background: var(--panel-strong); border-color: var(--line-strong); color: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
+      /* The painted action is 26px; ::before carries a transparent 44px
+         target. The slop stays inside the action row's own vertical gap, so
+         it never reaches the state line above (the stage pill also keeps
+         z-index 2, the #22816 regression) or the meta line below. */
+      .ham-phone-actions .ham-lead-act::before { content: ""; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }
+      .ham-phone-actions .ham-row-tools { position: static; left: auto; right: auto; top: auto; width: auto; flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: var(--ham-phone-action-gap); }
+      .ham-phone-actions .ham-row-tools .ham-sel { display: none; }
+      .ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }
+      .ham-phone-meta { margin-top: var(--ham-phone-row-gap); color: var(--ham-phone-meta-ink); font-size: var(--ham-phone-body-fs); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* Comfortable density grows body text, row padding and the action bar
+         together; Compact is the default and leaves the tokens above. */
+      #activity-monitor-section[data-ham-density="comfortable"] { --ham-phone-action-h: var(--ham-phone-action-h-comfortable); --ham-phone-body-fs: var(--ham-phone-body-fs-comfortable); }
+      #activity-monitor-section[data-ham-density="comfortable"] .ham-row-phone { padding-top: var(--ham-phone-row-pad-y-comfortable); padding-bottom: var(--ham-phone-row-pad-y-comfortable); }
+      #activity-monitor-section[data-ham-density="comfortable"] .ham-phone-title-text { font-size: var(--ham-phone-title-fs-comfortable); }
+      .ham-density { display: inline-flex; align-items: center; gap: var(--sp-1); }
+      .ham-fresh .ham-density { display: inline-flex; align-items: center; gap: var(--sp-1); }
+      .ham-fresh .ham-density-opt { min-height: var(--tap-target-touch); padding: 0 var(--sp-3); font-size: var(--ham-phone-chip-fs); }
+      .ham-density .ham-density-opt[aria-pressed="true"] { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
+      /* Freshness under the attention banner: driven by the payload's own
+         generated_at, re-stamped by the tracker clock, never a timer. */
+      .ham-fresh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1) var(--sp-2); width: 100%; min-height: var(--tap-target-touch); padding: 0 var(--sp-3); border-bottom: var(--line-width) solid var(--line); background: var(--panel); color: var(--ham-phone-age-ink); font-size: var(--ham-phone-chip-fs); }
+      .ham-fresh .ham-fresh-age { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+      .ham-fresh .ham-fresh-dot { color: var(--status-ok); }
+      .ham-fresh .ham-fresh-pull { appearance: none; -webkit-appearance: none; margin: 0; padding: var(--sp-1) var(--sp-2); min-height: var(--tap-target-touch); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ham-phone-meta-ink); font: inherit; font-size: var(--ham-phone-chip-fs); cursor: pointer; white-space: nowrap; }
+      .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
+    }
