@@ -255,17 +255,17 @@ var (
 	// riskyWorkflowLineRE matches a changed workflow line that touches
 	// triggers, permissions, credentials, actions, runners or egress,
 	// whichever key it sits under.
-	riskyWorkflowLineRE = regexp.MustCompile(`(?i)` + riskyWorkflowEventTokens + `|` + riskyWorkflowTokens)
+	riskyWorkflowLineRE = regexp.MustCompile(`(?i)` + riskyWorkflowEventPattern + `|` + riskyWorkflowPattern)
 	// riskyConcurrencyLineRE is riskyWorkflowLineRE without the event
 	// tokens: a concurrency group or condition routinely reads
 	// github.event.pull_request.number or compares github.event_name to
 	// 'pull_request', and concurrency can only cancel or queue runs.
-	riskyConcurrencyLineRE = regexp.MustCompile(`(?i)` + riskyWorkflowTokens)
+	riskyConcurrencyLineRE = regexp.MustCompile(`(?i)` + riskyWorkflowPattern)
 )
 
 const (
-	riskyWorkflowEventTokens = `github\.event\.|pull_request`
-	riskyWorkflowTokens      = `\bsecrets\b|\bpermissions\b|\bid-token\b|github\.token|GITHUB_TOKEN|ACTIONS_[A-Z_]*(TOKEN|URL)|GITHUB_ENV|GITHUB_PATH|pull_request_target|workflow_run|workflow_call|workflow_dispatch|repository_dispatch|issue_comment|\buses\s*:|\bruns-on\b|\bcontainer\s*:|\bservices\s*:|\benvironment\s*:|\bimage\s*:|\bcredentials\b|https?://|\b(curl|wget|nc|ncat|socat|ssh|scp|rsync|ftp|tftp|telnet)\b|/dev/tcp/|<<\s*:|:\s*[&*][A-Za-z0-9_-]+\s*$|^\s*-\s+\*[A-Za-z0-9_-]+\s*$`
+	riskyWorkflowEventPattern = `github\.event\.|pull_request`
+	riskyWorkflowPattern      = `\bsecrets\b|\bpermissions\b|\bid-token\b|github\.token|GITHUB_TOKEN|ACTIONS_[A-Z_]*(TOKEN|URL)|GITHUB_ENV|GITHUB_PATH|pull_request_target|workflow_run|workflow_call|workflow_dispatch|repository_dispatch|issue_comment|\buses\s*:|\bruns-on\b|\bcontainer\s*:|\bservices\s*:|\benvironment\s*:|\bimage\s*:|\bcredentials\b|https?://|\b(curl|wget|nc|ncat|socat|ssh|scp|rsync|ftp|tftp|telnet)\b|/dev/tcp/|<<\s*:|:\s*[&*][A-Za-z0-9_-]+\s*$|^\s*-\s+\*[A-Za-z0-9_-]+\s*$`
 )
 
 // riskyWorkflowKeys are keys whose whole subtree is part of the attack
