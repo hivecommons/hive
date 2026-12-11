@@ -494,6 +494,77 @@ func TestSweepBlockedPRDependencies_PlacesHoldForMissingBaseWorkflow(t *testing.
 	if err != nil || res.Placed != 1 || res.Marked != 1 || res.Errors != 0 || !issueHasLabel(f.item("acme/widget#10").labels, BlockedLabel) || reads != 1 {
 		t.Fatalf("want just widget held for publish with a single run listing, got %+v err=%v reads=%d", res, err, reads)
 	}
+	if posted := f.postedOn("acme/widget#10"); len(posted) != 1 || !strings.Contains(posted[0], "no base-branch push run has appeared for acme/images#8 from: publish.") {
+		t.Fatalf("the marker must name the workflow it waits for: %q", posted)
+	}
+}
+
+// A required workflow with no push run on the merge commit (path filters, a
+// rename, expired history) is named in the marker so the hold is not silent;
+// an unreadable listing leaves the note alone and it goes once the run appears.
+func TestSweepBlockedPRDependencies_NamesMissingBaseWorkflow(t *testing.T) {
+	const held = "acme/widget#41"
+	f := newBPDFake()
+	blockedPRFixture(t, f, held, "Depends-on: acme/gadget#9", "acme/gadget#9")
+	f.put("acme/gadget#9", &bpdItem{isPR: true, state: "closed", merged: true})
+	t.Cleanup(func() { forgetBlockedOnSeen("acme/widget", 41) })
+
+	runs, edits := `[]`, 0
+	setRuns := func(s string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		runs = s
+	}
+	f.serveExtra = func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case "/repos/acme/gadget/pulls/9":
+			fmt.Fprint(w, `{"merged":true,"base":{"ref":"main"},"merge_commit_sha":"abc123"}`)
+		case "/repos/acme/gadget/actions/runs":
+			if runs == "" {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"message":"Resource not accessible by integration"}`)
+				return true
+			}
+			fmt.Fprintf(w, `{"workflow_runs":%s}`, runs)
+		case "/repos/acme/widget/issues/comments/1":
+			var cm gh.IssueComment
+			if r.Method != http.MethodPatch || json.NewDecoder(r.Body).Decode(&cm) != nil {
+				t.Error("expected a marker comment edit")
+			}
+			f.items[held].comments[0] = cm.GetBody()
+			edits++
+			fmt.Fprint(w, `{}`)
+		default:
+			return false
+		}
+		return true
+	}
+	c := f.client(t)
+	sweep := func() BlockedPRSweepResult {
+		t.Helper()
+		res, err := c.SweepBlockedPRDependencies(context.Background(), BlockedSweepOptions{
+			Repos: []string{"acme/widget"}, WaitForBaseChecks: func(string) []string { return []string{"build"} },
+		})
+		if err != nil {
+			t.Fatalf("sweep: %v", err)
+		}
+		return res
+	}
+	const note = "no base-branch push run has appeared for acme/gadget#9 from: build."
+	sweep()
+	sweep()
+	if body := f.item(held).comments[0]; edits != 1 || !strings.Contains(body, note) || !issueHasLabel(f.item(held).labels, BlockedLabel) {
+		t.Fatalf("a missing workflow must be named once and keep the hold: edits=%d, body=%q", edits, body)
+	}
+	setRuns("")
+	if res := sweep(); res.Errors == 0 || edits != 1 || !strings.Contains(f.item(held).comments[0], note) {
+		t.Fatalf("an unreadable run listing must leave the note alone: %+v, edits=%d", res, edits)
+	}
+	setRuns(`[{"id":5,"name":"build","head_sha":"abc123","head_branch":"main","event":"push","status":"in_progress"}]`)
+	sweep()
+	if body := f.item(held).comments[0]; edits != 2 || strings.Contains(body, "no base-branch push run") || !strings.Contains(body, BlockedOnMarker("acme/gadget", 9)) || !issueHasLabel(f.item(held).labels, BlockedLabel) {
+		t.Fatalf("the note must go once the run appears, keeping the hold: edits=%d, body=%q", edits, body)
+	}
 }
 
 // The lift: all targets merged → lifted with the note; one still open →

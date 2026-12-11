@@ -97,6 +97,8 @@ type blockedPRTargetState struct {
 	open     bool
 	merged   bool
 	baseRuns dependencyBaseRuns
+	// baseRunsUnread: listing the dependency's push runs failed this pass.
+	baseRunsUnread bool
 	// body and author are the target's own text and login: the successor
 	// lookup reads them when the target closed without merging.
 	body   string
@@ -333,9 +335,7 @@ func (c *Client) liftOrKeepBlockedPR(ctx context.Context, repo string, pr *gh.Pu
 			build := c.dependencyBuildStatus(ctx, t, checks, cache, res)
 			if build.wait {
 				open = append(open, t)
-				if len(build.failed) > 0 {
-					c.noteDependencyBuildFailure(ctx, repo, pr, labels, t, comments, build.failed, res)
-				}
+				c.noteDependencyBuild(ctx, repo, pr, labels, t, comments, build, res)
 				continue
 			}
 			clause := t.ref() + " merged"
@@ -427,8 +427,8 @@ func (c *Client) markBlockedPRTargets(ctx context.Context, repo string, number i
 		comment := blockedPRDependsOnMarkerComment(t.repo, t.number)
 		if len(checks) > 0 {
 			comment = BlockedOnMarker(t.repo, t.number) + "\nHive: this pull request depends on " + t.ref() + ". After it merges, Hive waits for these base-branch push workflows: " + strings.Join(checks, ", ") + ". Removing the `blocked` label releases this hold."
-			if runs := cache[t.key()].baseRuns; runs != nil {
-				comment = dependencyFailureNote(comment, t, runs.status(checks).failed)
+			if cache[t.key()].baseRuns != nil {
+				comment = dependencyBuildNote(comment, t, c.dependencyBuildStatus(ctx, t, checks, cache, res))
 			}
 		}
 		posted, err := c.postBlockedOnPRMarker(ctx, repo, number, t.repo, t.number, comment)
