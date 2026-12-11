@@ -28,8 +28,11 @@ type StackedPRsConfig struct {
 // StackedPRsRepo is the set of knobs both scopes share. Pointers so an
 // omitted key inherits (nil).
 type StackedPRsRepo struct {
-	// Enabled (default true) turns stacked-PR detection on for the scope.
-	// False treats every PR as standalone, exactly as before #22615.
+	// Enabled (default true) turns stacked-PR detection on for the scope:
+	// which open PRs are carried by a stack PR, and the landed action.
+	// False treats every PR as standalone for detection, exactly as before
+	// #22615. It does not gate active stacking: Mode still asks the hive to
+	// build stacks when Enabled is false.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// HeadContainment (default true) treats a PR as carried when another
 	// open PR to the same base lists the PR's head commit among its own
@@ -97,7 +100,8 @@ func (p StackedPRsPolicy) Detects() bool {
 }
 
 // ActiveStacking reports whether Mode asks the hive to build stacks itself
-// (dependent or family).
+// (dependent or family). It is independent of Enabled, which gates carried-PR
+// detection rather than stack building.
 func (p StackedPRsPolicy) ActiveStacking() bool {
 	return p.Mode == StackModeDependent || p.Mode == StackModeFamily
 }

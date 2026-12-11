@@ -113,7 +113,9 @@ value.
 
 `mode` and `max_layers` are the configuration for active stacking
 ([#22840](https://github.com/hivecommons/hive/issues/22840)). An unknown
-`mode` or a `max_layers` below 1 is a load error.
+`mode` or a `max_layers` below 1 is a load error. `enabled: false` turns off
+detection of carried PRs and the landed action; it does not turn off active
+stacking, so `mode: dependent` or `family` still builds stacks.
 
 With `mode: dependent` (and `family`, which includes it), an issue held by
 exactly one open "blocked by" dependency is offered at once when an open hive
