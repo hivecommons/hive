@@ -12935,6 +12935,124 @@
       } catch (e) { /* non-fatal */ }
     }
 
+    /* ── Hub skin card (RFC #22969 S-45) ──
+       Shows the look this dashboard wears and swaps it in one click. The
+       pick lives in localStorage (the same key the head boot reads), so it
+       survives reloads without a hub account; ?skin= in the URL still wins
+       for the tab, and choosing from the card clears it so the click is not
+       silently overridden. */
+    var HUB_SKIN_STORAGE_KEY = 'hive.skin.selected.hub';
+
+    function hubSkinCurrentRef() {
+      try {
+        var q = new URLSearchParams(window.location.search).get('skin');
+        if (q) return q; /* try-on or safe mode for this tab */
+        return localStorage.getItem(HUB_SKIN_STORAGE_KEY) || '';
+      } catch (e) { return ''; }
+    }
+
+    function hubSkinSwatchDots(swatches) {
+      return (swatches || []).slice(0, 4).map(function (c) {
+        return '<span class="hub-skin-dot" style="background:' + esc(c) + '"></span>';
+      }).join('');
+    }
+
+    /* Apply a skin ref by swapping the head link. '' and 'off' both mean the
+       safe default. The fallback wired by the head boot still guards a ref
+       that no longer resolves. */
+    function hubSkinApply(ref) {
+      var link = document.getElementById('hive-skin-css');
+      if (!link) return;
+      hubSkinWireFallback(link);
+      var href = '/api/skin.css?surface=hub';
+      if (ref && ref !== 'off') href += '&skin=' + encodeURIComponent(ref);
+      link.setAttribute('href', href);
+    }
+
+    function hubSkinChoose(ref) {
+      try {
+        if (ref && ref !== 'off') localStorage.setItem(HUB_SKIN_STORAGE_KEY, ref);
+        else localStorage.removeItem(HUB_SKIN_STORAGE_KEY);
+      } catch (e) { /* private mode: the swap still applies for this tab */ }
+      /* A ?skin= try-on would override the stored pick on reload; the click
+         is the newer intent, so drop the parameter. */
+      if (new URLSearchParams(window.location.search).get('skin')) {
+        var u = new URL(window.location.href);
+        u.searchParams.delete('skin');
+        history.replaceState(null, '', u);
+      }
+      hubSkinApply(ref);
+      hubSkinRenderCard();
+      hubSkinTogglePicker(false);
+    }
+
+    function hubSkinRenderCard() {
+      var ref = hubSkinCurrentRef();
+      var effective = (ref && ref !== 'off') ? ref : '';
+      var skins = window._hubSkins || [];
+      var cur = null;
+      for (var i = 0; i < skins.length; i++) {
+        if (skins[i].id === effective) { cur = skins[i]; break; }
+      }
+      document.getElementById('hub-skin-name').textContent = cur ? cur.name : 'Default';
+      document.getElementById('hub-skin-dots').innerHTML = hubSkinSwatchDots(cur ? cur.swatches : []);
+      var options = document.querySelectorAll('#hub-skin-picker .hub-skin-option');
+      for (var j = 0; j < options.length; j++) {
+        options[j].setAttribute('aria-pressed', (options[j].getAttribute('data-hub-skin') || '') === effective ? 'true' : 'false');
+      }
+    }
+
+    function hubSkinTogglePicker(open) {
+      var picker = document.getElementById('hub-skin-picker');
+      var btn = document.getElementById('hub-skin-change');
+      if (!picker || !btn) return;
+      var show = typeof open === 'boolean' ? open : picker.hidden;
+      picker.hidden = !show;
+      btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+    }
+
+    async function loadHubSkinCard() {
+      var card = document.getElementById('hub-skin-card');
+      if (!card) return;
+      var skins;
+      try {
+        var resp = await fetch('/api/skins?surface=hub');
+        if (!resp.ok) return; /* hub build without the skin engine: keep the card hidden */
+        var data = await resp.json();
+        skins = data.skins || [];
+      } catch (e) { return; }
+      if (!skins.length) return;
+      window._hubSkins = skins;
+      /* Fill the picker: the safe default first (already in the markup),
+         then one button per built-in skin. */
+      var picker = document.getElementById('hub-skin-picker');
+      var more = picker.querySelector('.hub-skin-more');
+      skins.forEach(function (sk) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'hub-skin-option';
+        btn.setAttribute('data-hub-skin', sk.id);
+        btn.innerHTML = '<span class="hub-skin-dots" aria-hidden="true">' + hubSkinSwatchDots(sk.swatches) + '</span><span>' + esc(sk.name) + '</span>';
+        btn.addEventListener('click', function () { hubSkinChoose(sk.id); });
+        picker.insertBefore(btn, more);
+      });
+      document.getElementById('hub-skin-change').addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        hubSkinTogglePicker();
+      });
+      /* Clicking anywhere else closes the picker, like the other popovers. */
+      document.addEventListener('click', function (ev) {
+        var pickerEl = document.getElementById('hub-skin-picker');
+        if (pickerEl && !pickerEl.hidden && !pickerEl.contains(ev.target)) hubSkinTogglePicker(false);
+      });
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') hubSkinTogglePicker(false);
+      });
+      picker.querySelector('.hub-skin-option[data-hub-skin=""]').addEventListener('click', function () { hubSkinChoose(''); });
+      hubSkinRenderCard();
+      card.hidden = false;
+    }
+
     /* ---- Self-service (byo-) hive registration (#18060, #18145) ----
        Everything here is gated by GET /api/hub/selfservice/status. When the
        hub runs without HIVE_HUB_SELFSERVICE_REGISTRATION the two "Register
@@ -13272,124 +13390,6 @@
       hiveToast('Removed ' + id, 'success');
       loadSelfServiceHives();
       loadHives();
-    }
-
-    /* ── Hub skin card (RFC #22969 S-45) ──
-       Shows the look this dashboard wears and swaps it in one click. The
-       pick lives in localStorage (the same key the head boot reads), so it
-       survives reloads without a hub account; ?skin= in the URL still wins
-       for the tab, and choosing from the card clears it so the click is not
-       silently overridden. */
-    var HUB_SKIN_STORAGE_KEY = 'hive.skin.selected.hub';
-
-    function hubSkinCurrentRef() {
-      try {
-        var q = new URLSearchParams(window.location.search).get('skin');
-        if (q) return q; /* try-on or safe mode for this tab */
-        return localStorage.getItem(HUB_SKIN_STORAGE_KEY) || '';
-      } catch (e) { return ''; }
-    }
-
-    function hubSkinSwatchDots(swatches) {
-      return (swatches || []).slice(0, 4).map(function (c) {
-        return '<span class="hub-skin-dot" style="background:' + esc(c) + '"></span>';
-      }).join('');
-    }
-
-    /* Apply a skin ref by swapping the head link. '' and 'off' both mean the
-       safe default. The fallback wired by the head boot still guards a ref
-       that no longer resolves. */
-    function hubSkinApply(ref) {
-      var link = document.getElementById('hive-skin-css');
-      if (!link) return;
-      hubSkinWireFallback(link);
-      var href = '/api/skin.css?surface=hub';
-      if (ref && ref !== 'off') href += '&skin=' + encodeURIComponent(ref);
-      link.setAttribute('href', href);
-    }
-
-    function hubSkinChoose(ref) {
-      try {
-        if (ref && ref !== 'off') localStorage.setItem(HUB_SKIN_STORAGE_KEY, ref);
-        else localStorage.removeItem(HUB_SKIN_STORAGE_KEY);
-      } catch (e) { /* private mode: the swap still applies for this tab */ }
-      /* A ?skin= try-on would override the stored pick on reload; the click
-         is the newer intent, so drop the parameter. */
-      if (new URLSearchParams(window.location.search).get('skin')) {
-        var u = new URL(window.location.href);
-        u.searchParams.delete('skin');
-        history.replaceState(null, '', u);
-      }
-      hubSkinApply(ref);
-      hubSkinRenderCard();
-      hubSkinTogglePicker(false);
-    }
-
-    function hubSkinRenderCard() {
-      var ref = hubSkinCurrentRef();
-      var effective = (ref && ref !== 'off') ? ref : '';
-      var skins = window._hubSkins || [];
-      var cur = null;
-      for (var i = 0; i < skins.length; i++) {
-        if (skins[i].id === effective) { cur = skins[i]; break; }
-      }
-      document.getElementById('hub-skin-name').textContent = cur ? cur.name : 'Default';
-      document.getElementById('hub-skin-dots').innerHTML = hubSkinSwatchDots(cur ? cur.swatches : []);
-      var options = document.querySelectorAll('#hub-skin-picker .hub-skin-option');
-      for (var j = 0; j < options.length; j++) {
-        options[j].setAttribute('aria-pressed', (options[j].getAttribute('data-hub-skin') || '') === effective ? 'true' : 'false');
-      }
-    }
-
-    function hubSkinTogglePicker(open) {
-      var picker = document.getElementById('hub-skin-picker');
-      var btn = document.getElementById('hub-skin-change');
-      if (!picker || !btn) return;
-      var show = typeof open === 'boolean' ? open : picker.hidden;
-      picker.hidden = !show;
-      btn.setAttribute('aria-expanded', show ? 'true' : 'false');
-    }
-
-    async function loadHubSkinCard() {
-      var card = document.getElementById('hub-skin-card');
-      if (!card) return;
-      var skins;
-      try {
-        var resp = await fetch('/api/skins?surface=hub');
-        if (!resp.ok) return; /* hub build without the skin engine: keep the card hidden */
-        var data = await resp.json();
-        skins = data.skins || [];
-      } catch (e) { return; }
-      if (!skins.length) return;
-      window._hubSkins = skins;
-      /* Fill the picker: the safe default first (already in the markup),
-         then one button per built-in skin. */
-      var picker = document.getElementById('hub-skin-picker');
-      var more = picker.querySelector('.hub-skin-more');
-      skins.forEach(function (sk) {
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'hub-skin-option';
-        btn.setAttribute('data-hub-skin', sk.id);
-        btn.innerHTML = '<span class="hub-skin-dots" aria-hidden="true">' + hubSkinSwatchDots(sk.swatches) + '</span><span>' + esc(sk.name) + '</span>';
-        btn.addEventListener('click', function () { hubSkinChoose(sk.id); });
-        picker.insertBefore(btn, more);
-      });
-      document.getElementById('hub-skin-change').addEventListener('click', function (ev) {
-        ev.stopPropagation();
-        hubSkinTogglePicker();
-      });
-      /* Clicking anywhere else closes the picker, like the other popovers. */
-      document.addEventListener('click', function (ev) {
-        var pickerEl = document.getElementById('hub-skin-picker');
-        if (pickerEl && !pickerEl.hidden && !pickerEl.contains(ev.target)) hubSkinTogglePicker(false);
-      });
-      document.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Escape') hubSkinTogglePicker(false);
-      });
-      picker.querySelector('.hub-skin-option[data-hub-skin=""]').addEventListener('click', function () { hubSkinChoose(''); });
-      hubSkinRenderCard();
-      card.hidden = false;
     }
 
     async function init() {
