@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.154.0)
+
+### Added
+
+- **GitHub API burn rate and projected run-out** ([#23151](https://github.com/hivecommons/hive/issues/23151)): `/api/gh-rate-limits`, `/api/status` and the admin MCP's `github_api_usage` now carry a `projection` — charged core calls per minute over the last 10 minutes, `agent:*` proxy calls included, with the calls and the times left to conserve, critical and zero before the reset (or `lasts_until_reset`) and the top burners — computed whether or not API budget pacing is on, plus `api_budget.recent`, the conserve and critical stretches of the last 24 hours. A ⏳ GitHub API chip in the dashboard top bar shows calls left, the reset and the burn, turns amber or red when the pace reaches conserve or critical before the reset, and opens Debug → GitHub API budget, which gains Burn rate, At this pace, Top burners and Ran low (24h) rows.
+- **Skins: hub preview renderer, screenshot job, Skin Jam banner and Skin of the Week.** The hub serves a sandboxed read-only fixture dashboard at `/skins/preview/{owner}/{slug}/{version}?surface=&ff=&mode=` (and `POST /skins/preview` for unsaved Skin Studio documents, never stored) so marketplace listing pages can iframe any catalogue skin or built-in safely: fixture data only, no scripts, CSP `default-src 'none'`, framing limited to the hub and the docs storefront, skins re-validated before rendering. A new `src/scripts/skin-preview-shots.mjs` job captures the listing screenshots (`screens/<version>/<ff>-<mode>.webp` in the catalogue, served at `/skins/preview/…/screen/{name}`) following the Dashboard Mobile Shots harness. My Hives also gains the Skin Jam banner and the Skin of the Week card (`/api/skins/jam`, `/api/skins/week`), driven by the catalogue's ratings and installs with admin curation seams (`skin-jam.json`, `skin-of-week.json` in the catalogue root, the pin expiring after a week) ([#23045](https://github.com/hivecommons/hive/issues/23045), [#23053](https://github.com/hivecommons/hive/issues/23053), part of [#22969](https://github.com/hivecommons/hive/issues/22969)).
+
 ## 2026-12-11 (v6.153.0)
 
 ### Added
