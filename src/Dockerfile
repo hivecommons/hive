@@ -21,9 +21,9 @@
 # stage, so placing it after builder's FROM hijacked the builder steps and
 # left /hive, /bd, /hivectl unbuilt (v5 docker build broke on 470c2002).
 ARG BASE_REGISTRY=mirror.gcr.io/library
-FROM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS agent-go
+FROM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS agent-go
 
-FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS builder
 RUN apk add --no-cache git
 WORKDIR /src
 
@@ -103,7 +103,7 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
 # `go install pkg@version` writes to $GOPATH/bin/${GOOS}_${GOARCH}/ when
 # cross-compiling and to $GOPATH/bin/ when the target equals the host, and it
 # refuses GOBIN for cross builds, so the copy below checks both locations.
-FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go-sec-tools
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS go-sec-tools
 ARG GOVULNCHECK_VERSION=1.1.4
 ARG GOSEC_VERSION=2.29.0
 ARG TARGETOS
