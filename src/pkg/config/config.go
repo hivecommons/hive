@@ -7496,6 +7496,7 @@ func (c *Config) applyDefaults() {
 	// path (boot, reload, dashboard save) and Save() persists the explicit
 	// value, after which this is a no-op for the life of the hive.
 	c.MigrateReviewFixHumanPRs()
+	c.ImplyReviewFanOut()
 	c.WarnDeprecatedReviewAllAuthors()
 	c.WarnDeprecatedSpektacularRecheck()
 	// Repo targets are built as org + "/" + repo, so an entry that already
