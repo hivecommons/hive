@@ -129,6 +129,33 @@ it is a native-stack layer other than the top one, or when the new layer
 would make the stack deeper than `max_layers`. Re-targeting after a closed
 bottom layer, `family` bundles and the comparison metrics are not built yet.
 
+### Stacking on the fix-main PR
+
+While a repository's default branch is red and the red-main breaker
+([#13630](https://github.com/hivecommons/hive/issues/13630)) pauses new PRs
+there, `mode: dependent` or `family` lets new work start on a fixed base
+instead of waiting ([#22889](https://github.com/hivecommons/hive/issues/22889)).
+When the repository's red-main fact names an open fix-main PR (the primary fix
+that red-main detection found: `fixes-main` label, a `Fixes` link to the
+tracking issue, or overlap with the failing files), each new issue offered for
+that repository is told to branch off the fix PR's head and open its PR with
+that branch as the base, as the next layer of the fix PR's GitHub native stack
+(`Stacked on #<fix>`). Its CI runs where the red check is fixed, and it lands
+right after the fix. The red-main notice in the kick names this exception, and
+hive-open-pr accepts a new PR whose base is the head branch of a detected,
+App-authored, same-repository fix PR not carried by a stack PR, while it keeps
+refusing every other new PR.
+
+The guards are dependent mode's: native stacks available, the fix PR in the
+same repository and authored by the hive's App (never a person's PR or a fork),
+the top layer of its stack, and within `max_layers`. A fix carried by a stack
+PR, the red-main tracking issue itself and work bundles are not stacked. When
+any guard fails, or the fix PR is not in the kick's PR view, the kick is
+exactly as with `mode: off`. PRs already held by the pause are not restacked
+(that would be a force-push); they keep the single re-run of their failed jobs
+once main is green. Once main is green, new work branches off the default
+branch again.
+
 ## Trust
 
 A `Carries:` / `Stack:` line sidelines another PR, so it is believed only from a non-draft stack PR whose head branch is in the repository itself and whose author the hive trusts (the `reporter_trust` rule that decides whether an issue author is trusted). From anyone else it carries only PRs opened by the same login. Head-SHA containment needs no declaration and is not affected.

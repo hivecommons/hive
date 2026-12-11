@@ -58,10 +58,17 @@ type stackLayerPlan struct {
 	Blocker string
 	// Layer is the new layer's position in the stack (2 for a first stack).
 	Layer int
+	// FixesMain is set when Prereq is the fix-main PR of a red default
+	// branch (stack_redmain.go, #22889) rather than a blocker's PR.
+	FixesMain bool
 }
 
 // kickLine is the instruction rendered under the issue's offer line.
 func (p stackLayerPlan) kickLine() string {
+	if p.FixesMain {
+		return fmt.Sprintf("    ↳ stacked dispatch: main is red and open PR #%d fixes it. Branch off `%s` (not the default branch) and open your PR with base `%s`, as layer %d of #%d's GitHub native stack (`gh stack` when available), so its CI runs on the fixed base and it lands right after the fix; write `Stacked on #%d` in the body. Do not push to #%d's branch.\n",
+			p.Prereq, p.BaseRef, p.BaseRef, p.Layer, p.Prereq, p.Prereq, p.Prereq)
+	}
 	return fmt.Sprintf("    ↳ stacked dispatch: its blocker %s is in open PR #%d. Branch off `%s` (not the default branch) and open your PR with base `%s`, as layer %d of #%d's GitHub native stack (`gh stack` when available); write `Stacked on #%d` in the body. Do not push to #%d's branch.\n",
 		p.Blocker, p.Prereq, p.BaseRef, p.BaseRef, p.Layer, p.Prereq, p.Prereq, p.Prereq)
 }
@@ -141,6 +148,19 @@ func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []g
 	if prereq == nil {
 		return stackHoldPlan(stackHoldNoPrereqPR)
 	}
+	plan, reason := planLayerOn(*prereq, pol)
+	if reason != "" {
+		return plan, reason
+	}
+	plan.Blocker = blocker
+	return plan, ""
+}
+
+// planLayerOn applies the guards every new layer shares, whatever brought
+// the hive to prereq: prereq is the hive's own same-repo PR, the top layer
+// of its stack (if it is in one), and the stack with the new layer stays
+// within max_layers.
+func planLayerOn(prereq github.PullRequest, pol config.StackedPRsPolicy) (stackLayerPlan, string) {
 	if prereq.FromFork || strings.TrimSpace(prereq.HeadRef) == "" {
 		return stackHoldPlan(stackHoldFork)
 	}
@@ -168,7 +188,7 @@ func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []g
 	if layers+1 > maxLayers {
 		return stackHoldPlan(stackHoldMaxLayers)
 	}
-	return stackLayerPlan{Prereq: prereq.Number, BaseRef: strings.TrimSpace(prereq.HeadRef), Blocker: blocker, Layer: layers + 1}, ""
+	return stackLayerPlan{Prereq: prereq.Number, BaseRef: strings.TrimSpace(prereq.HeadRef), Layer: layers + 1}, ""
 }
 
 func stackHoldPlan(reason string) (stackLayerPlan, string) {
