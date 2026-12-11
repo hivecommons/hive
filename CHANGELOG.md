@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.140.1)
+
+### Fixed
+
+- A PR whose required check is absent because its workflow failed to start (`startup_failure`, an invalid workflow file) is now routed as CI failing, so it reaches the fixer or its contributor with the workflow named, instead of waiting in the merge queue as "CI running" forever (#22916).
+- A sandbox kick that fails as `job_never_started` or `job_start_stalled` now archives the pod's node, volume list (with the claim each binds, flagging a claim bound twice) and event list in the kick log, and its failure message names the node, the event reasons or that there were none, and the volumes, so the failure can be diagnosed after the pod is gone (#22929).
+
 ## 2026-12-11 (v6.140.0)
 
 ### Added
