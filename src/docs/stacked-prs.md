@@ -194,7 +194,8 @@ layer is left targeting a branch nobody will merge
 enumeration, for an open PR whose base is not the default branch and not the
 head of any open PR, and whose body says `Stacked on #N`, the hive reads #N.
 When #N was closed unmerged, its head branch is the PR's base, and both PRs
-are the hive App's own from branches in the repository, the hive:
+are the hive's own from branches in the repository (the App's, or
+contributor-relay PRs the relay stack record names, see below), the hive:
 
 1. adds the `hive/stack-retargeted` label, before anything else, so every
    automerge lane refuses the PR (`stack-retargeted`) from then on;

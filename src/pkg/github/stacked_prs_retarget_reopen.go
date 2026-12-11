@@ -266,7 +266,9 @@ func (c *Client) recoverPendingReopens(ctx context.Context, owner, name, repoKey
 		return
 	}
 	for _, is := range issues {
-		if !is.IsPullRequest() || !c.isAppLogin(safeGetLogin(is.GetUser())) {
+		// The App's own layers, and relay-built layers the relay stack
+		// record names (#22903).
+		if login := safeGetLogin(is.GetUser()); !is.IsPullRequest() || (!c.isAppLogin(login) && !c.RelayStackRecord().OwnsNumber(owner+"/"+name, is.GetNumber(), login)) {
 			continue
 		}
 		comment, found, err := c.findOwnMarkerComment(ctx, owner, name, is.GetNumber(), stackRetargetMarkerPrefix)

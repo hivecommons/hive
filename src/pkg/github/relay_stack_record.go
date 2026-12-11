@@ -212,6 +212,29 @@ func (r *RelayStackRecord) Owns(repo string, number int, head, login string) boo
 	return false
 }
 
+// OwnsNumber reports whether the record names repo#number by login,
+// whatever its head branch: for a closed PR read from the issue list, which
+// carries no head (the re-target's reopen recovery, which also requires its
+// own pending marker comment on the PR).
+func (r *RelayStackRecord) OwnsNumber(repo string, number int, login string) bool {
+	login = strings.TrimSpace(login)
+	if r == nil || number <= 0 || login == "" || strings.TrimSpace(repo) == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.loadLocked()
+	if r.broken != nil {
+		return false
+	}
+	for _, e := range r.entries {
+		if e.Number == number && strings.EqualFold(e.Login, login) && repoRefsMatch(e.Repo, repo) {
+			return true
+		}
+	}
+	return false
+}
+
 // OwnsPR reports whether pr is a relay-built PR the record names: open,
 // from a branch in its own repository (never a fork), with the recorded
 // head branch and author.
