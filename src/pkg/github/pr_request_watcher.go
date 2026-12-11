@@ -629,7 +629,11 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 		}
 	}
 
-	res, err := c.CreatePR(ctx, req.Repo, req.Head, req.Base, title, body)
+	// Draft-first (hivecommons/hive#22937): on an opted-in repo the PR is
+	// born a draft with the marker the ready sweep keys on. Off, this is
+	// CreatePR with the body unchanged.
+	create, body := c.draftFirstCreate(req.Repo, body)
+	res, err := create(ctx, req.Repo, req.Head, req.Base, title, body)
 	resp := PRResponse{
 		At:            nowFn().UTC().Format(time.RFC3339),
 		SignedCommit:  signed.OID,

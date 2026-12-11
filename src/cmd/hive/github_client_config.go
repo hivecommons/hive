@@ -373,6 +373,11 @@ func (b *boot) applyGitHubClientAppPolicyHooks(client *github.Client) {
 	// GitHub-signed and authored by the App bot. Read through a func so a
 	// config reload takes effect on the next request.
 	client.SetSignedCommits(b.cfg.GitHubAppSignedCommitsEnabled)
+	// project.draft_first / repo_policies[].draft_first
+	// (hivecommons/hive#22937): open the hive's PRs as drafts on opted-in
+	// repos. Read through a func so a config reload takes effect on the
+	// next request.
+	client.SetDraftFirst(b.cfg.RepoDraftFirst)
 }
 
 // prRepoPolicyGate refuses a PR request when the repo's effective ACMM level

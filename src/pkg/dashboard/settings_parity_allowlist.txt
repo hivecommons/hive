@@ -348,6 +348,10 @@ governor.ci_pressure.queued_saturated # CI pressure saturated threshold, queued 
 governor.ci_pressure.oldest_queued_busy # CI pressure busy threshold, oldest queued age (#22649); yaml-only
 governor.ci_pressure.oldest_queued_saturated # CI pressure saturated threshold, oldest queued age (#22649); yaml-only
 governor.ci_pressure.scope # CI pressure scope, repo or org (#22649); yaml-only
+governor.ci_pressure.queued_jobs_busy # CI pressure org-wide queued-jobs busy threshold (#22936); yaml-only
+governor.ci_pressure.queued_jobs_saturated # CI pressure org-wide queued-jobs saturated threshold (#22936); yaml-only
+governor.ci_pressure.running_jobs_busy # CI pressure org-wide running-jobs busy threshold (#22936); yaml-only
+governor.ci_pressure.running_jobs_saturated # CI pressure org-wide running-jobs saturated threshold (#22936); yaml-only
 governor.dependency_bot_rebase_after_s # stranded dependency-bot PR window (bot_rebase_request); yaml-only
 governor.inference_resilience.connect_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.idle_stream_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
@@ -643,6 +647,7 @@ project.repo_policies[].label_driven_supersede_park_actors[] # TODO #11854
 project.repo_policies[].repo # TODO #11854
 project.repo_policies[].reporter_trust_hold # TODO #11854
 project.repo_policies[].review_event # TODO #20137 (request-changes reviews; Settings control pending)
+project.repo_policies[].draft_first # yaml-only (#22937)
 project.repo_policies[].self_authorization_hold # TODO #11854
 project.repo_policies[].sparse_checkout_ignore_paths # TODO #22190 (sparse checkout of ignore_paths; Settings control pending)
 project.repos[] # TODO #11854
@@ -738,6 +743,7 @@ review.recommendations.labels[] # TODO #11854
 review.recommendations.repos[] # TODO #11854
 review.reviewer_agents[] # TODO #11854
 review.revise_repos[] # TODO #11854
+review.stall_report_cycles # TODO #22933 (reviewer-stall self-report threshold; edited in hive.yaml, Settings control pending)
 review.verdict_labels.approve # TODO #13833
 review.verdict_labels.changes_requested # TODO #13833
 review.verdict_labels.requires_human # TODO #13833
@@ -923,6 +929,8 @@ model_roles.<key>.reasoning_effort # TODO #11854
 planning.design_approved_status # TODO #11854
 planning.design_requested_status # TODO #11854
 project.merge_front_timeout # TODO #11854
+project.draft_first # yaml-only (#22937)
+project.draft_first_settle # yaml-only (#22937)
 project.red_main_cancelled_is_red # yaml-only (#22658)
 project.red_main_settled_lookback # yaml-only (#22658)
 project.red_main_threshold # TODO #11854

@@ -329,10 +329,7 @@ func (s *Scheduler) substituteTemplate(template string, actionable *github.Actio
 	// lane's open bundle PR is read from this kick's PR view.
 	var lease *bundleLease
 	if agentName != "" {
-		prs := make([]github.PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Attributed))
-		prs = append(prs, actionable.PRs.Items...)
-		prs = append(prs, actionable.PRs.Attributed...)
-		lease = &bundleLease{holder: agentName, prs: prs, now: now, redMain: actionable.RedMain}
+		lease = &bundleLease{holder: agentName, prs: kickPRView(actionable), now: now, redMain: actionable.RedMain}
 	}
 	issueList, issueFailClosed := s.formatIssueListLeased(baseName, agentIssuesForList, elideStuffed, lease)
 	prList, prFailClosed := s.formatPRListWithPolicyForAgent(actionable, baseName, elideStuffed)

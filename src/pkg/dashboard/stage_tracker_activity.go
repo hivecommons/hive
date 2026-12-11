@@ -610,7 +610,7 @@ func stageTrackerUnreportedChecksSentence(names []string) string {
 // both on (planReviewDispatchWith's answeredOnly rule). Without a config
 // the tracker keeps assuming it does.
 func stageTrackerReviewDispatched(cfg *config.Config) bool {
-	return cfg == nil || (cfg.Review.RequireApproval && cfg.Review.FanOut)
+	return cfg == nil || cfg.Review.ReviewDispatchEnabled()
 }
 
 // stageTrackerExpectedPerspectives is the swarm's perspective set for this

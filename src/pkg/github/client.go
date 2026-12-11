@@ -485,6 +485,14 @@ type Client struct {
 	// request without rebuilding the client. nil means off. See
 	// reauthorBranchSigned.
 	prSignedCommits func() bool
+	// prDraftFirst, when set and returning true for a repo, makes the hive
+	// open its PRs there as drafts (hivecommons/hive#22937). nil means off.
+	// See draft_first.go.
+	prDraftFirst func(repo string) bool
+	// draftFirstRows hands the draft-first rows one repo's PR fetch saw to
+	// the enumeration aggregate (draft_first.go).
+	draftFirstMu   sync.Mutex
+	draftFirstRows map[string][]PullRequest
 	// signedReconcile is the state of the follow-up signing pass (#9364):
 	// last-seen head per open PR, PRs already told why they can't be signed,
 	// and when the pass last ran. See pr_signed_reconcile.go.
@@ -1904,6 +1912,13 @@ type PRResult struct {
 	// EVERY draft before the agent ever sees it, so that instruction had
 	// nothing to act on. See kubestellar/hive#3963.
 	StaleDrafts []PullRequest `json:"stale_drafts,omitempty"`
+	// DraftFirst are the App's own open draft-first drafts
+	// (hivecommons/hive#22937): PRs the hive opened as drafts on a
+	// draft_first repo that the ready sweep has not marked ready yet. Like
+	// every draft they stay out of Items, so no merge, repair or review lane
+	// acts on them; the stack planner reads them so a draft layer is still
+	// offered as a prerequisite, and the ready sweep reads their heads.
+	DraftFirst []PullRequest `json:"draft_first,omitempty"`
 	// Held carries the FULL PullRequest for every non-draft PR that fetchPRs
 	// moved into HoldResult.Items. HoldItem has no CIStatus, head SHA or
 	// failing-check names, so a held PR used to be invisible to every red-PR
@@ -2150,6 +2165,7 @@ func (c *Client) EnumerateActionable(ctx context.Context) (*ActionableResult, er
 	var holdItems []HoldItem
 	var allHeldPRs []PullRequest
 	var allStaleDrafts []PullRequest
+	var allDraftFirst []PullRequest
 	totalByRepo := make(map[string]RepoCounts)
 	workBreakdownByRepo := make(map[string]RepoWorkBreakdown)
 	workDetailsByRepo := make(map[string]RepoWorkDetails)
@@ -2175,6 +2191,7 @@ func (c *Client) EnumerateActionable(ctx context.Context) (*ActionableResult, er
 		allAttributedPRs = append(allAttributedPRs, enum.attributed...)
 		allHeldPRs = append(allHeldPRs, enum.heldPRs...)
 		allStaleDrafts = append(allStaleDrafts, enum.staleDrafts...)
+		allDraftFirst = append(allDraftFirst, enum.draftFirst...)
 		totalByRepo[repo] = enum.counts
 		workBreakdownByRepo[repo] = enum.breakdown
 		workDetailsByRepo[repo] = enum.details
@@ -2222,7 +2239,9 @@ func (c *Client) EnumerateActionable(ctx context.Context) (*ActionableResult, er
 			continue
 		}
 
+		c.takeDraftFirstRows(repo) // drop any rows a failed earlier pass left
 		prs, heldItems, heldPRs, staleDrafts, attributedPRs, prTotal, prBreakdown, sidelinedPRs, err := c.fetchPRsWithDetails(repoCtx, repo, clankerRequestedBudget)
+		draftFirstPRs := c.takeDraftFirstRows(repo)
 		if err != nil {
 			// A PR-only failure is partial and must not count toward the
 			// all-repos-failed guard, which would discard real issue data and
@@ -2243,6 +2262,7 @@ func (c *Client) EnumerateActionable(ctx context.Context) (*ActionableResult, er
 			prs:         prs,
 			heldPRs:     heldPRs,
 			staleDrafts: staleDrafts,
+			draftFirst:  draftFirstPRs,
 			attributed:  attributedPRs,
 			counts:      RepoCounts{Issues: issueTotal, PRs: prTotal},
 			breakdown:   RepoWorkBreakdown{Issues: issueBreakdown, PRs: prBreakdown},
@@ -2331,6 +2351,7 @@ func (c *Client) EnumerateActionable(ctx context.Context) (*ActionableResult, er
 		Items:       allPRs,
 		Attributed:  allAttributedPRs,
 		StaleDrafts: allStaleDrafts,
+		DraftFirst:  allDraftFirst,
 		Held:        allHeldPRs,
 	}
 	result.Hold = HoldResult{
@@ -2928,7 +2949,42 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 			breakdown.Draft++
 			sidelined = append(sidelined, c.repoWorkPR(repo, pr, labels, hasAttr, workBucketPRDraft, "Draft"))
 			author := safeGetLogin(pr.GetUser())
-			if strings.EqualFold(author, c.appBotLogin) && now.Sub(pr.GetCreatedAt().Time) > staleDraftAfter {
+			// Draft-first (hivecommons/hive#22937): the App's own draft
+			// carrying the marker is finished work waiting for the ready
+			// sweep, not an abandoned WIP. It ages from its last update,
+			// not from when it opened, so an active one is never called
+			// stale, and it is offered to the stack planner and the ready
+			// sweep as a full row.
+			draftFirst := c.appBotLogin != "" && strings.EqualFold(author, c.appBotLogin) && HasDraftFirstMarker(pr.GetBody())
+			if draftFirst {
+				headRef, headRepo, fromFork := prHeadOrigin(pr)
+				c.noteDraftFirstRow(repo, PullRequest{
+					Repo:             repo,
+					Number:           pr.GetNumber(),
+					Title:            pr.GetTitle(),
+					Author:           author,
+					AppAuthored:      true,
+					Labels:           labels,
+					Draft:            true,
+					CreatedAt:        pr.GetCreatedAt().Time,
+					UpdatedAt:        pr.GetUpdatedAt().Time,
+					State:            pr.GetState(),
+					URL:              pr.GetHTMLURL(),
+					HeadSHA:          prHeadSHA(pr),
+					HeadRef:          headRef,
+					HeadRepo:         headRepo,
+					FromFork:         fromFork,
+					BaseRef:          prBaseRef(pr),
+					ReferencedIssues: PRReferencedIssues(pr.GetTitle(), pr.GetBody(), repo, pr.GetNumber()),
+					DependsOn:        ParseDependsOn(pr.GetBody(), repo),
+					NativeStack:      c.nativeStackPtr(repo, pr.GetNumber()),
+				})
+			}
+			draftAge := now.Sub(pr.GetCreatedAt().Time)
+			if draftFirst {
+				draftAge = now.Sub(pr.GetUpdatedAt().Time)
+			}
+			if strings.EqualFold(author, c.appBotLogin) && draftAge > staleDraftAfter {
 				reqLogins, reqTeams := prRequestedReviews(pr)
 				staleDrafts = append(staleDrafts, PullRequest{
 					Repo:               repo,
@@ -4477,6 +4533,10 @@ func (c *Client) reconcileLabelMutation(ctx context.Context, claim effects.Claim
 		if expErr != nil {
 			return effects.Result{}, fmt.Errorf("%w (label read for reconciliation failed: %v; expiry failed: %v)", journalErr, lookupErr, expErr)
 		}
+		// The boundary may already have expired the op on the refused
+		// Execute (label mutations carry a default unresolved TTL), in
+		// which case this second expiry finds nothing left to expire.
+		expired = expired || errors.Is(journalErr, effects.ErrUnresolvedExpired)
 		if !expired {
 			return effects.Result{}, fmt.Errorf("%w (label read for reconciliation failed: %v)", journalErr, lookupErr)
 		}

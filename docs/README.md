@@ -34,6 +34,8 @@ Proposals and designs here are not commitments; check each page for its status.
 - [RFC #19788: Hive Chat config assist (model-proposed, owner-confirmed config changes)](rfc-19788-hive-chat-config-assist.md)
 - [RFC #21408: Betty's audio and turn-taking, with parts borrowed from Meetily and Pipecat](rfc-21408-betty-audio-and-turn-taking.md)
 - [RFC #22085: A forge-neutral agent execution path](rfc-22085-forge-neutral-agent-execution.md)
+- [RFC #22948: CI health advisor](rfc-22948-ci-health-advisor.md)
+- [RFC #22969: Adaptive Experience System part 1 — Hive Skins, experience layers and the skin marketplace](rfc-22969-adaptive-experience-skins.md)
 - [RFC #7629: Standby contributors](rfc-7629-standby-contributors.md)
 - [Contribute-app distribution roadmap](contribute-distribution-roadmap.md)
 - [Proposed upstream issue: Goose-at-scale guide](goose-at-scale-upstream-proposal.md)

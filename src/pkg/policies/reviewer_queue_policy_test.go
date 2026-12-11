@@ -128,3 +128,37 @@ func TestReviewerQueuePolicy_SchemaAndSkipRule(t *testing.T) {
 		t.Error("reviewer-queue.md still invites a single-perspective verdict for the whole PR")
 	}
 }
+
+// The per-kick budget (40 tool calls, 8 comments) was sized for depth on a few
+// PRs, so one XL/XXL diff consumed a whole kick while small PRs queued behind
+// it: 3 verdicts in 7 hours against 12 arrivals in 6.5 (#22902). The policy
+// must name which PRs get a breadth review, keep the full treatment for trust,
+// security, verify, workflow and policy surfaces, and tell the reviewer to
+// cover breadth PRs before spending the rest of the kick on one large PR.
+func TestReviewerQueuePolicy_BreadthReviewRule(t *testing.T) {
+	data, err := DefaultPolicies.ReadFile("defaults/reviewer-queue.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(data)
+	budget := body[strings.Index(body, "## Budget"):]
+	if end := strings.Index(budget, "## What NOT to do"); end > 0 {
+		budget = budget[:end]
+	}
+	for _, want := range []string{
+		"### Breadth review versus full review",
+		"**Breadth review** applies only when **all** of these hold",
+		"only docs",
+		"only tests",
+		"trust, security, verify, workflow or policy surface",
+		"**verdict plus a single short comment**",
+		"No per-perspective treatment",
+		"one object per perspective",
+		"Cover several breadth PRs first",
+		"then spend the remaining budget on **one** full review",
+	} {
+		if !strings.Contains(budget, want) {
+			t.Errorf("reviewer-queue.md Budget section must contain %q (#22902)", want)
+		}
+	}
+}

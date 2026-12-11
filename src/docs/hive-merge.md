@@ -710,8 +710,9 @@ Immediately before an automerge lane merges a PR — the self-authored sweep for
 the App's own and trusted-bot PRs, and the trusted-author tier for a human's
 (after the head SHA is re-verified) — it reads the swarm review verdict for that
 head from the same `review-verdicts.json` the merge-eligible lane uses and
-classifies it as `no-review-bundle`, `awaiting-review-approval`,
-`changes-requested:<perspectives>`, `requires-human` or `approved`
+classifies it as `no-review-bundle`, `review-dispatch-disabled`,
+`awaiting-review-approval`, `changes-requested:<perspectives>`,
+`requires-human` or `approved`
 ([#12592](https://github.com/hivecommons/hive/issues/12592)). The class
 follows the normalized **aggregate** verdict — the same one the contributor
 lane and `stage/085-needs-decision` route on — so a `requires_human` head
@@ -740,6 +741,29 @@ its trusted-author passes merged heads an enforcing gate should have held.
   has read the reviewer's objection and decided the head lands as-is. The
   outcome becomes `human-approved` and the merge proceeds.
 - **off**: no evaluation.
+
+**`no-review-bundle` versus `review-dispatch-disabled`.** The headline rule
+for an operator is: **if you enforce review, fan-out must be on — otherwise
+nothing is ever reviewed and every green PR is held forever.**
+`review.require_approval: true` now implies `review.fan_out`, and a warning
+names both keys, but the distinction is worth knowing when reading the audit.
+`no-review-bundle` means the head has no aggregate verdict while the planner
+is dispatching reviewers; it is the normal "review still owed" state and it
+ends when the verdict lands. `review-dispatch-disabled` means the planner is
+not dispatching at all, so no verdict can ever arrive for this head; it holds
+just like `no-review-bundle` but tells the operator the truth rather than
+implying a review is on its way. Both are suspended by a trusted human
+**Approve** on the exact head, and neither weakens
+`changes-requested:<perspectives>` or `requires-human`.
+
+A head the planner leaves waiting for a free reviewer is bounded: after
+`review.stall_report_cycles` (default 6) consecutive cycles with every
+eligible reviewer busy, and whenever dispatch is disabled while green PRs are
+open, the hive files one deduped self-report through the fleet-report
+observation channel (one issue per cause and repository) and closes it when
+the condition clears. The reviewer lane's queue depth on `/api/status` counts
+PRs at `stage/050-review-pending`, so a saturated reviewer reads as a backlog,
+not as zero.
 
 **A decision is head-scoped — except across the hive's own base refresh.**
 A recorded operator decision (dashboard Approve, `/hive decision …`, a

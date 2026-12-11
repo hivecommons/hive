@@ -619,3 +619,29 @@ func TestPRAuthorBasePrefersCallerResolvedBase(t *testing.T) {
 		t.Errorf("reviewersForPR() = %v, want [beta]", got)
 	}
 }
+
+// TestPlanDispatchReReviewsAfterApprovedHeadPush pins hivecommons/hive#22933's
+// head-churn rule: the verdict artifact is keyed by head SHA, so a push after
+// an approval leaves the new head with no bundle. The planner must ask for a
+// review of the new head rather than dead-ending the PR.
+func TestPlanDispatchReReviewsAfterApprovedHeadPush(t *testing.T) {
+	approvedAtOldHead := Artifact{Items: []Aggregate{{
+		Repo: "acme/hive", Number: 7, HeadSHA: "old", Verdict: VerdictApprove,
+	}}}
+	// The PR's head moved to "new" while an unrelated reviewer is free.
+	plan := PlanDispatch([]PullRequest{dispatchPR("new")}, approvedAtOldHead, DispatchState{}, DispatchOptions{
+		RequireApproval: true,
+		FanOut:          true,
+		ProjectOrg:      "acme",
+		Agents:          []AgentCapability{reviewer("r1")},
+	})
+	if len(plan.ReviewKicks) != 1 {
+		t.Fatalf("review kicks = %+v, want one for the new head", plan.ReviewKicks)
+	}
+	if plan.ReviewKicks[0].HeadSHA != "new" {
+		t.Fatalf("kick head = %q, want the pushed head", plan.ReviewKicks[0].HeadSHA)
+	}
+	if len(plan.State.Pending) != 1 || plan.State.Pending[0].HeadSHA != "new" {
+		t.Fatalf("pending = %+v, want the new head", plan.State.Pending)
+	}
+}
