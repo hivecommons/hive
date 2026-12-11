@@ -1,1 +1,0 @@
-- A PR whose required check comes from a workflow GitHub refused to start (`startup_failure`, an invalid workflow file) now shows CI failing with the workflow's name and run link, instead of "required check hasn't reported for this head yet" forever, and its decision options are no longer held behind "CI running" (#22916).
