@@ -27,9 +27,11 @@ import (
 //   - exactly one open blocker, in the issue's own repository (a layer has
 //     one parent, and native stacks cannot cross repositories);
 //   - exactly one open, same-repo (never a fork) PR closes that blocker;
-//   - that PR is the hive's own: authored by the App (never a person's PR
-//     head, the #20634 / #20635 rules; a hive-attributed PR opened on a
-//     person's credentials does not count);
+//   - that PR is the hive's own: authored by the App, or recorded by the
+//     relay as one it opened (the relay ownership record the person's-PR
+//     base gate trusts, #22907). Never a person's PR head (the #20634 /
+//     #20635 rules): a hive-attributed PR opened on a person's credentials
+//     without a relay record does not count;
 //   - if it is already a native-stack layer it must be the top one, and the
 //     stack with the new layer must stay within max_layers.
 
@@ -58,10 +60,31 @@ type stackLayerPlan struct {
 	Blocker string
 	// Layer is the new layer's position in the stack (2 for a first stack).
 	Layer int
+	// FixesMain is set when Prereq is the fix-main PR of a red default
+	// branch (stack_redmain.go, #22889) rather than a blocker's PR.
+	FixesMain bool
+	// Family is the decomposed root of a family-mode layer (#22848), 0 for
+	// a dependent layer.
+	Family int
+	// Bottom is a family sibling that opens the bottom layer of a stack, on
+	// the default branch (Prereq and BaseRef are empty).
+	Bottom bool
+	// FullStack is the top layer of the family's stack that is already at
+	// MaxLayers, when Bottom starts a new stack because of it.
+	FullStack int
+	// MaxLayers is the resolved max_layers, for the family kick line.
+	MaxLayers int
 }
 
 // kickLine is the instruction rendered under the issue's offer line.
 func (p stackLayerPlan) kickLine() string {
+	if p.Family > 0 {
+		return p.familyKickLine()
+	}
+	if p.FixesMain {
+		return fmt.Sprintf("    ↳ stacked dispatch: main is red and open PR #%d fixes it. Branch off `%s` (not the default branch) and open your PR with base `%s`, as layer %d of #%d's GitHub native stack (`gh stack` when available), so its CI runs on the fixed base and it lands right after the fix; write `Stacked on #%d` in the body. Do not push to #%d's branch.\n",
+			p.Prereq, p.BaseRef, p.BaseRef, p.Layer, p.Prereq, p.Prereq, p.Prereq)
+	}
 	return fmt.Sprintf("    ↳ stacked dispatch: its blocker %s is in open PR #%d. Branch off `%s` (not the default branch) and open your PR with base `%s`, as layer %d of #%d's GitHub native stack (`gh stack` when available); write `Stacked on #%d` in the body. Do not push to #%d's branch.\n",
 		p.Blocker, p.Prereq, p.BaseRef, p.BaseRef, p.Layer, p.Prereq, p.Prereq, p.Prereq)
 }
@@ -78,6 +101,28 @@ func (s *Scheduler) SetNativeStacksAvailable(fn func() bool) {
 	s.nativeStacks = fn
 }
 
+// SetRelayOpenedPRLookup installs the relay's ownership record
+// (github.Client.RelayOpenedPR): a same-repo, non-fork PR it names counts as
+// the hive's own stack prerequisite (#22907). nil, the default, trusts only
+// App-authored PRs.
+func (s *Scheduler) SetRelayOpenedPRLookup(fn func(repo string, number int) bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.relayOpened = fn
+}
+
+func (s *Scheduler) relayOpenedLookup() func(repo string, number int) bool {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.relayOpened
+}
+
 func (s *Scheduler) nativeStacksAvailable() bool {
 	s.mu.RLock()
 	fn := s.nativeStacks
@@ -91,9 +136,10 @@ func stackActive(mode string) bool {
 }
 
 // planDependentLayer decides whether blocked issue may be dispatched now as
-// the next layer of a native stack, from the kick's PR view. It returns the
-// plan, or the reason the issue stays held.
-func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool) (stackLayerPlan, string) {
+// the next layer of a native stack, from the kick's PR view. relayOpened is
+// the relay ownership record (nil: none). It returns the plan, or the reason
+// the issue stays held.
+func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool, relayOpened func(repo string, number int) bool) (stackLayerPlan, string) {
 	if !stackActive(pol.Mode) {
 		return stackLayerPlan{}, stackHoldModeOff
 	}
@@ -141,6 +187,20 @@ func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []g
 	if prereq == nil {
 		return stackHoldPlan(stackHoldNoPrereqPR)
 	}
+	plan, reason := planLayerOn(*prereq, pol, relayOpened)
+	if reason != "" {
+		return plan, reason
+	}
+	plan.Blocker = blocker
+	return plan, ""
+}
+
+// planLayerOn applies the guards every new layer shares, whatever brought
+// the hive to prereq: prereq is the hive's own same-repo PR (App-authored,
+// or named by relayOpened, the relay ownership record), the top layer of its
+// stack (if it is in one), and the stack with the new layer stays within
+// max_layers.
+func planLayerOn(prereq github.PullRequest, pol config.StackedPRsPolicy, relayOpened func(repo string, number int) bool) (stackLayerPlan, string) {
 	if prereq.FromFork || strings.TrimSpace(prereq.HeadRef) == "" {
 		return stackHoldPlan(stackHoldFork)
 	}
@@ -151,7 +211,12 @@ func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []g
 	// so stacking on it would claim and work the issue only for the PR
 	// request to be refused. Fail closed: a hive PR this view cannot prove
 	// is the App's keeps today's hold.
-	if !prereq.AppAuthored {
+	//
+	// The one exception is a PR the relay's ownership record says the
+	// relay opened (#22907): that gate counts it as the hive's too
+	// (personPRBaseOwnedByHive), so a layer on it is not refused. The fork
+	// and empty-head check above still applies to it.
+	if !prereq.AppAuthored && !relayOpenedPrereq(prereq, relayOpened) {
 		return stackHoldPlan(stackHoldPersonHead)
 	}
 	layers := 1
@@ -168,7 +233,16 @@ func planDependentLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []g
 	if layers+1 > maxLayers {
 		return stackHoldPlan(stackHoldMaxLayers)
 	}
-	return stackLayerPlan{Prereq: prereq.Number, BaseRef: strings.TrimSpace(prereq.HeadRef), Blocker: blocker, Layer: layers + 1}, ""
+	return stackLayerPlan{Prereq: prereq.Number, BaseRef: strings.TrimSpace(prereq.HeadRef), Layer: layers + 1}, ""
+}
+
+// relayOpenedPrereq reports whether the relay ownership record names
+// prereq. A PR without a number or repository is never looked up.
+func relayOpenedPrereq(prereq github.PullRequest, relayOpened func(repo string, number int) bool) bool {
+	if relayOpened == nil || prereq.Number <= 0 || strings.TrimSpace(prereq.Repo) == "" {
+		return false
+	}
+	return relayOpened(strings.TrimSpace(prereq.Repo), prereq.Number)
 }
 
 func stackHoldPlan(reason string) (stackLayerPlan, string) {
@@ -186,6 +260,7 @@ func (s *Scheduler) promoteStackableBlocked(ready, blocked []github.Issue, prs [
 	var plans map[string]stackLayerPlan
 	var held []github.Issue
 	native, probed := false, false
+	relayOpened := s.relayOpenedLookup()
 	for _, issue := range blocked {
 		pol := s.cfg.Governor.StackedPRsPolicyFor(issue.Repo)
 		if !stackActive(pol.Mode) {
@@ -195,7 +270,7 @@ func (s *Scheduler) promoteStackableBlocked(ready, blocked []github.Issue, prs [
 		if !probed {
 			native, probed = s.nativeStacksAvailable(), true
 		}
-		plan, reason := planDependentLayer(issue, pol, prs, native)
+		plan, reason := planDependentLayer(issue, pol, prs, native, relayOpened)
 		if reason != "" {
 			if s.logger != nil {
 				s.logger.Debug("active stacking: dependent issue held", "issue", issueDisplayRef(issue), "reason", reason)

@@ -310,6 +310,17 @@ func ReviewRerequestedNote(acr AddressedChangeRequest, head string) string {
 // (POST pulls/{n}/requested_reviewers). The effect claim is keyed on the
 // head so a re-request on a new head is a new effect.
 func (c *Client) RerequestReview(ctx context.Context, repo string, number int, reviewer, head string) error {
+	return c.rerequestReview(ctx, repo, number, reviewer, head, "changes-addressed")
+}
+
+// RerequestStaleApproval re-requests the review of a person whose approval
+// predates head (hivecommons/hive#22901), as RerequestReview does for an
+// addressed change request.
+func (c *Client) RerequestStaleApproval(ctx context.Context, repo string, number int, reviewer, head string) error {
+	return c.rerequestReview(ctx, repo, number, reviewer, head, "approval-stale")
+}
+
+func (c *Client) rerequestReview(ctx context.Context, repo string, number int, reviewer, head, reason string) error {
 	if c == nil {
 		return ErrNoGitHubClient
 	}
@@ -323,9 +334,9 @@ func (c *Client) RerequestReview(ctx context.Context, repo string, number int, r
 		Repo:   owner + "/" + repoName,
 		Kind:   effects.KindReviewRequest,
 		Target: strconv.Itoa(number),
-		Inputs: map[string]string{"reviewers": reviewer, "head_sha": strings.ToLower(strings.TrimSpace(head)), "reason": "changes-addressed"},
+		Inputs: map[string]string{"reviewers": reviewer, "head_sha": strings.ToLower(strings.TrimSpace(head)), "reason": reason},
 	}, func(ctx context.Context) (effects.Result, error) {
-		_, _, apiErr := c.client.PullRequests.RequestReviewers(ctx, owner, repoName, number, gh.ReviewersRequest{Reviewers: []string{reviewer}}) // writeback:solicited the reviewer's own change request on this PR, now addressed
+		_, _, apiErr := c.client.PullRequests.RequestReviewers(ctx, owner, repoName, number, gh.ReviewersRequest{Reviewers: []string{reviewer}}) // writeback:solicited the reviewer's own change request (now addressed) or approval (now stale) on this PR
 		return effects.Result{Provenance: owner + "/" + repoName + "#" + strconv.Itoa(number)}, apiErr
 	})
 	c.recordNotificationWrite(ctx, notificationWrite{kind: notificationWriteReviewRequest, repo: owner + "/" + repoName, item: number, requested: []string{reviewer}, class: NotificationClassRequiredReview, err: err})

@@ -372,6 +372,13 @@
       const prFollowUpDefaults = f.prFollowUpDefaults || {};
       const platformDefaults = f.platformDefaults || {};
       const runsDefaults = f.runsDefaults || {};
+      // The planning-engine selector (#22712). The API reports the engines the
+      // running build registered, so an unlinked optional engine is not
+      // offered as a choice that would fail to install a runner.
+      const runsEngineLabels = { spektacular: 'Spektacular (default)', openspec: 'OpenSpec', speckit: 'Spec Kit' };
+      const runsEngines = Array.isArray(f.runsEngines) && f.runsEngines.length ? f.runsEngines : ['spektacular', 'openspec', 'speckit'];
+      const runsEngineSelected = f.runsEngine || runsDefaults.runsEngine || 'spektacular';
+      const runsEngineOptions = runsEngines.map(e => `<option value="${esc(e)}"${runsEngineSelected === e ? ' selected' : ''}>${esc(runsEngineLabels[e] || e)}</option>`).join('');
       const publicationAvailable = f.publicationAvailable === true;
       const publicationMinACMMLevel = f.publicationMinACMMLevel || 3;
       const cls = (_configState.data || {}).classifier || {};
@@ -1676,6 +1683,11 @@
         </div>
         <div class="settings-subsection">
           <div class="settings-subsection-title">Long-running runs ${settingHelpMark('settings', 'features', 'Long-running runs', `The spec, plan, and implement stages on one lease. Off by default; an absent runs block is zero behaviour change.`)}</div>
+          <div class="config-field">
+            <label for="runs-engine">Planning engine ${yamlHint('runs.engine')} ${settingHelpMark('settings', 'features', 'Planning engine', `The registered engine that observes spec and plan documents. Spektacular is the default. Selecting an engine does not turn it on: its own enabled switch below decides that, and a selected engine that is off installs no stage observer.`)}</label>
+            <select id="runs-engine" data-change-action="markDirty" data-arg0="features" data-arg1="runsEngine" data-arg-types="s,s,v">${runsEngineOptions}</select>
+            <div class="config-help">Each engine reads its own runs block. The selector never moves or copies another engine's settings.</div>
+          </div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.spektacularEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="spektacularEnabled"></div>
             <span class="config-toggle-label">Spek stage runner ${settingHelpMark('spektacular', '', 'Spek stage runner', `Polls the spektacular status verb for every active stage lease and advances the lease when the artifact reaches document_status final. A lease that expires without final is retried up to runs.max_stage_retries (${esc(String(f.maxStageRetries || ''))}) and then escalated for a decision. Hive never opens a Spek file; see src/docs/spektacular.md.`)}</span>
@@ -1684,6 +1696,24 @@
             <label>Spektacular binary ${yamlHint('runs.spektacular.binary')} ${settingHelpMark('spektacular', '', 'Spektacular binary', `Path of the spektacular executable the runner shells out to. Empty resolves spektacular through PATH.`)}</label>
             <input type="text" value="${esc(f.spektacularBinary || '')}" placeholder="spektacular" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularBinary" data-arg-types="s,s,w">
             <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-2) var(--sp-0) var(--sp-0)">Poll every ${esc(String(f.spektacularPollS || ''))}s (runs.spektacular.poll_interval_s, yaml only).</p>
+          </div>
+          <div class="settings-subsection-title mt-5">OpenSpec engine</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${f.openspecEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="openspecEnabled"></div>
+            <span class="config-toggle-label">Enable the OpenSpec engine ${yamlHint('runs.openspec.enabled')} ${settingHelpMark('settings', 'features', 'OpenSpec engine', `The optional OpenSpec planning engine. It observes a run only when runs.engine selects openspec and this switch is on; enabling it also turns on the run-stage work source. See src/docs/spektacular.md for how its stages map.`)}</span>
+          </div>
+          <div class="config-field-row">
+            <div class="config-field"><label for="ext-openspec-binary">Binary ${yamlHint('runs.openspec.binary')} ${settingHelpMark('settings', 'features', 'OpenSpec binary', `Path of the openspec executable the engine shells out to. Empty resolves openspec through PATH.`)}</label><input id="ext-openspec-binary" type="text" value="${esc(f.openspecBinary || '')}" placeholder="${esc(runsDefaults.openspecBinary || 'openspec')}" data-change-action="markDirty" data-arg0="features" data-arg1="openspecBinary" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label for="ext-openspec-poll">Poll interval seconds ${yamlHint('runs.openspec.poll_interval_s')} ${settingHelpMark('settings', 'features', 'OpenSpec poll interval', `Seconds between status calls for one active OpenSpec stage. Must be at least one.`)}</label><input id="ext-openspec-poll" type="number" min="1" step="1" value="${esc(String(f.openspecPollIntervalS || runsDefaults.openspecPollIntervalS || ''))}" data-change-action="markDirty" data-arg0="features" data-arg1="openspecPollIntervalS" data-arg-types="s,s,N"></div>
+          </div>
+          <div class="settings-subsection-title mt-5">Spec Kit engine</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${f.speckitEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="speckitEnabled"></div>
+            <span class="config-toggle-label">Enable the Spec Kit engine ${yamlHint('runs.speckit.enabled')} ${settingHelpMark('settings', 'features', 'Spec Kit engine', `The optional Spec Kit planning engine. It observes a run only when runs.engine selects speckit and this switch is on; enabling it also turns on the run-stage work source. See src/docs/spektacular.md for how its stages map.`)}</span>
+          </div>
+          <div class="config-field-row">
+            <div class="config-field"><label for="ext-speckit-binary">Binary ${yamlHint('runs.speckit.binary')} ${settingHelpMark('settings', 'features', 'Spec Kit binary', `Path of the specify executable the engine shells out to. Empty resolves specify through PATH.`)}</label><input id="ext-speckit-binary" type="text" value="${esc(f.speckitBinary || '')}" placeholder="${esc(runsDefaults.speckitBinary || 'specify')}" data-change-action="markDirty" data-arg0="features" data-arg1="speckitBinary" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label for="ext-speckit-poll">Poll interval seconds ${yamlHint('runs.speckit.poll_interval_s')} ${settingHelpMark('settings', 'features', 'Spec Kit poll interval', `Seconds between status calls for one active Spec Kit stage. Must be at least one.`)}</label><input id="ext-speckit-poll" type="number" min="1" step="1" value="${esc(String(f.speckitPollIntervalS || runsDefaults.speckitPollIntervalS || ''))}" data-change-action="markDirty" data-arg0="features" data-arg1="speckitPollIntervalS" data-arg-types="s,s,N"></div>
           </div>
           <div class="settings-subsection-title mt-5">Stage checkpoints ${settingHelpMark('settings', 'features', 'Stage checkpoints', `A checkpoint holds the run at a stage boundary until the owner approves. All three are on when unset.`)}</div>
           <div class="config-toggle">

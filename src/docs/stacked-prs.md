@@ -126,8 +126,65 @@ GitHub serving the hive has no `stackEntry`, when the blocker has no open PR
 or more than one, when that PR is from a fork or was not opened by the hive's
 App (a hive-attributed PR opened on a person's credentials does not count), when
 it is a native-stack layer other than the top one, or when the new layer
-would make the stack deeper than `max_layers`. Re-targeting after a closed
-bottom layer, `family` bundles and the comparison metrics are not built yet.
+would make the stack deeper than `max_layers`.
+
+With `mode: family` the siblings of one decomposed root that the work bundler
+([#22364](https://github.com/hivecommons/hive/issues/22364)) did not group
+into one PR (children citing different files, a root marked `separate`, a
+child held behind a sibling) become consecutive layers of one GitHub native
+stack instead of separate PRs on the default branch
+([#22848](https://github.com/hivecommons/hive/issues/22848)). The stack then
+runs one merge-group CI, and the upper layers skip their own PR CI runs and
+"Merge main" refreshes. The siblings are offered one at a time, in dependency
+then issue-number order:
+
+- with no open layer yet, the first sibling opens the bottom layer on the
+  default branch, and its kick asks for `Part of #<root>` in the PR body;
+- once the family's top open layer has a PR, the next sibling is offered as
+  the layer above it (branch off its head, PR base its head, `Stacked on #N`);
+- a stack at `max_layers` is left as it is and the next sibling opens the
+  bottom of a new stack, which the following siblings build on.
+
+The other siblings are listed under "Waiting to stack" and are not claimed.
+The hive remembers which sibling it offered, and to which lane, until that
+sibling's PR is open (three hours at most), so another lane is not offered a
+second layer on the same top. A family layer is an open PR from the same
+repository, not from a fork, opened by the hive's App, that closes a sibling
+and names the root (or closes the sibling the hive is waiting on). A sibling
+blocked by an issue outside the family keeps the `dependent` rules. Without
+`stackEntry` the family is offered as with `mode: off`. A family sibling's
+place in its family's stack takes precedence over stacking on the fix-main PR
+below, with one exception: while main is red and the fix-main PR qualifies, a
+family's bottom layer opens as the layer above that fix instead of on the red
+default branch, and the family's upper layers stack on it as usual. Re-targeting after a closed bottom layer and the comparison metrics are
+not built yet.
+
+### Stacking on the fix-main PR
+
+While a repository's default branch is red and the red-main breaker
+([#13630](https://github.com/hivecommons/hive/issues/13630)) pauses new PRs
+there, `mode: dependent` or `family` lets new work start on a fixed base
+instead of waiting ([#22889](https://github.com/hivecommons/hive/issues/22889)).
+When the repository's red-main fact names an open fix-main PR (the primary fix
+that red-main detection found: `fixes-main` label, a `Fixes` link to the
+tracking issue, or overlap with the failing files), each new issue offered for
+that repository is told to branch off the fix PR's head and open its PR with
+that branch as the base, as the next layer of the fix PR's GitHub native stack
+(`Stacked on #<fix>`). Its CI runs where the red check is fixed, and it lands
+right after the fix. The red-main notice in the kick names this exception, and
+hive-open-pr accepts a new PR whose base is the head branch of a detected,
+App-authored, same-repository fix PR not carried by a stack PR, while it keeps
+refusing every other new PR.
+
+The guards are dependent mode's: native stacks available, the fix PR in the
+same repository and authored by the hive's App (never a person's PR or a fork),
+the top layer of its stack, and within `max_layers`. A fix carried by a stack
+PR, the red-main tracking issue itself and work bundles are not stacked. When
+any guard fails, or the fix PR is not in the kick's PR view, the kick is
+exactly as with `mode: off`. PRs already held by the pause are not restacked
+(that would be a force-push); they keep the single re-run of their failed jobs
+once main is green. Once main is green, new work branches off the default
+branch again.
 
 ## Trust
 

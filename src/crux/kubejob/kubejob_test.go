@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/podlint"
 	"github.com/hivecommons/hive/crux/sandbox"
 )
 
@@ -194,6 +195,11 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 			var m map[string]any
 			if err := json.Unmarshal(body, &m); err != nil {
 				t.Errorf("manifest is not JSON: %v", err)
+			}
+			// Every Job any test sends must keep the pod-spec invariants
+			// (hivecommons/hive#22928), whatever the test itself asserts.
+			for _, v := range podlint.Check(m) {
+				t.Errorf("created Job breaks a pod-spec invariant: %s", v)
 			}
 			f.created = m
 			f.createdAll = append(f.createdAll, m)
@@ -578,6 +584,44 @@ func TestManifestShape(t *testing.T) {
 	for _, leak := range []string{"GITHUB_TOKEN", "MY_SECRET", "leak"} {
 		if strings.Contains(m, leak) {
 			t.Errorf("credential-shaped env %q reached the Job manifest:\n%s", leak, m)
+		}
+	}
+}
+
+func TestManifestMountsEachClaimOnce(t *testing.T) {
+	api := newFakeAPI()
+	api.statuses = []string{statusComplete}
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, Options{
+		WorkspaceClaim: "hive-data",
+		ExtraVolumes: []VolumeMount{
+			// The venv-cache shape: the workspace claim again, at its own
+			// subPath (#21499). It must ride the workspace volume, not add a
+			// second volume for the same claim.
+			{Name: "hive-venv-cache", Claim: "hive-data", MountPath: "/data/cache/sandbox-venvs", SubPath: "cache/sandbox-venvs"},
+			{Name: "compile-cache", Claim: "compile-cache", MountPath: "/cache", ReadOnly: true},
+			{Claim: "compile-cache", MountPath: "/also-cache"},
+		},
+	})
+	if _, err := l.Run(context.Background(), specFor("/data/agents/sandbox/deps-123")); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	raw, _ := json.Marshal(api.created)
+	m := string(raw)
+	if got := strings.Count(m, `"claimName":"hive-data"`); got != 1 {
+		t.Fatalf("workspace claim appears as %d volume entries, want 1:\n%s", got, m)
+	}
+	if got := strings.Count(m, `"claimName":"compile-cache"`); got != 1 {
+		t.Fatalf("compile-cache claim appears as %d volume entries, want 1:\n%s", got, m)
+	}
+	for _, want := range []string{
+		`"mountPath":"/data/cache/sandbox-venvs","name":"workspace","readOnly":false,"subPath":"cache/sandbox-venvs"`,
+		`"mountPath":"/cache","name":"compile-cache","readOnly":true`,
+		`"mountPath":"/also-cache","name":"compile-cache","readOnly":false`,
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("manifest missing %s\n%s", want, m)
 		}
 	}
 }

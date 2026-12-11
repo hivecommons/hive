@@ -30191,6 +30191,52 @@
         }
       }
     },
+    "/api/onboarding/status": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Get getting-started setup checks",
+        "description": "Returns the required getting-started steps (Forge App installed and reachable, logins) in guide order and whether all are done. The same body is carried in the `onboarding` block of every status stream frame. Presentation only: it gates nothing. Requires a signed-in caller (X-Hive-User or X-Hive-Role); responses are not cached.",
+        "responses": {
+          "200": {
+            "description": "Onboarding status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "done": {
+                      "type": "boolean"
+                    },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "done": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Caller is not signed in"
+          }
+        }
+      }
+    },
     "/api/openrouter/connect/start": {
       "get": {
         "tags": [

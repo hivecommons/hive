@@ -242,6 +242,52 @@ func TestToolResultCompactionUnknownWorkspaceTruncatesAndLogsOnce(t *testing.T) 
 	}
 }
 
+// TestToolResultCompactionSpillFailureTruncatesAndLogsOnce asserts a workspace
+// the spill cannot write to still compacts (no spill path) and warns one time
+// for that agent, with the cause, rather than on every oversized result
+// (hivecommons/hive#22885).
+func TestToolResultCompactionSpillFailureTruncatesAndLogsOnce(t *testing.T) {
+	var buf bytes.Buffer
+	root := t.TempDir()
+	ws := filepath.Join(root, "strategist")
+	if err := os.Mkdir(ws, 0o700); err != nil {
+		t.Fatalf("mkdir workspace: %v", err)
+	}
+	// A regular file where the spill directory must go makes MkdirAll fail
+	// regardless of the uid the test runs as.
+	if err := os.WriteFile(filepath.Join(ws, ".hive"), []byte("not a dir"), 0o600); err != nil {
+		t.Fatalf("write blocker: %v", err)
+	}
+	p := &GitHubProxy{
+		logger:                  slog.New(slog.NewTextHandler(&buf, nil)),
+		toolResultWorkspaceRoot: root,
+	}
+	route := &InferenceRoute{Model: "qwen", ToolResultMaxBytes: 2048}
+
+	for i := 0; i < 3; i++ {
+		c := p.newToolResultCompactor(route, "strategist")
+		out := c.compact(strings.Repeat(fmt.Sprintf("request %d log line\n", i), 500))
+		if !strings.Contains(out, "bytes elided") {
+			t.Fatalf("request %d: no elision marker", i)
+		}
+		if strings.Contains(out, "[Full tool result saved to") {
+			t.Fatalf("request %d: compacted content names a spill path that was never written", i)
+		}
+		if got := serializedLen(out); got > route.ToolResultMaxBytes {
+			t.Errorf("request %d: serialized content = %d, want <= %d", i, got, route.ToolResultMaxBytes)
+		}
+	}
+
+	log := buf.String()
+	const wantMsg = "tool result spill failed; truncating only"
+	if got := strings.Count(log, wantMsg); got != 1 {
+		t.Errorf("spill-failed warnings = %d, want 1; log:\n%s", got, log)
+	}
+	if !strings.Contains(log, "create spill dir") {
+		t.Errorf("spill-failed warning does not name the cause; log:\n%s", log)
+	}
+}
+
 // TestToolResultCompactionSkippedForNonProxyBuiltRequest asserts a request that
 // does not go through the proxy's compactor (for example a CLI's own turn) is
 // forwarded verbatim.

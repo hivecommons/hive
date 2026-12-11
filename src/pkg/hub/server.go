@@ -4647,7 +4647,16 @@ func (s *HubServer) handleRegistryDelete(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *HubServer) handleGHRateLimits(w http.ResponseWriter, r *http.Request) {
-	limits, err := hubGitHubRateLimits(r.Context())
+	// Without a credential GitHub can only report the unauthenticated limit for
+	// the hub's own address, which says nothing about hub or spoke usage, and a
+	// locked-down egress proxy rejects the call. Skip it and tell the dashboard
+	// to hide the panel (#22976).
+	if !hubGitHubCredentialConfigured() {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"available": false, "reason": "no_github_credential"})
+		return
+	}
+	limits, err := hubGitHubRateLimitsWithBackoff(r.Context(), time.Now())
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)

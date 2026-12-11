@@ -165,6 +165,10 @@ type Options struct {
 	// alongside hive's own and the service account's (#18819). Names only.
 	ImagePullSecrets []string
 	// ExtraVolumes mounts additional claims (a compile cache, a model store).
+	// An entry whose claim repeats the workspace claim, or an earlier entry,
+	// becomes another mount of that claim's volume, never a second volume:
+	// one claim as two volume entries hangs kubelet volume setup on some
+	// clusters.
 	ExtraVolumes []VolumeMount
 	// TTLSeconds is the Job's ttlSecondsAfterFinished (default one hour).
 	TTLSeconds int
@@ -176,7 +180,9 @@ type Options struct {
 	PollInterval time.Duration
 	// RelayImage is the image of the init container that supplies hive's
 	// sandbox relays to a LaunchSpec with Relays set (#18512). Empty resolves
-	// the running hive image, by digest, from hive's own pod; RelayImageNone
+	// the running hive image, by digest, from hive's own pod, or the small
+	// relay image named by RelayImageEnv when it is that image's sibling
+	// (#22883); RelayImageHive always takes the hive image; RelayImageNone
 	// skips the relays.
 	RelayImage string
 	// RelayRunAsUser pins the relay init container's uid. Nil leaves it to
@@ -400,6 +406,13 @@ type jobOutcome struct {
 	// pulledFor is set on a job_never_started that came after a finished
 	// image pull: how long the pod had gone without starting in all.
 	pulledFor time.Duration
+	// pullingFor is how long the watch saw the pod pulling: from the first
+	// pull seen to the last finished pull (job_never_started), or to the
+	// failure (job_start_stalled). imagesCached is set on a
+	// job_never_started whose images were all already present on the node,
+	// with no pull seen (#22915).
+	pullingFor   time.Duration
+	imagesCached bool
 }
 
 // parseJobStatus reads the Complete/Failed conditions off a Job object.
@@ -537,15 +550,28 @@ func (l *Launcher) jobManifest(ns, name, subPath string, spec sandbox.LaunchSpec
 		"mountPath": mount,
 		"subPath":   subPath,
 	}}
+	// claimVolume maps each claim to the pod volume it is already mounted
+	// as. A claim mounted as two volume entries wedges kubelet volume setup
+	// on some clusters (seen on OpenShift with an NFS-backed claim: the pod
+	// stays Pending, ready-to-start false, with no events at all, until the
+	// start grace kills it as job_never_started), so an entry repeating a
+	// claim becomes another mount of the volume that claim already has. The
+	// venv cache (#21499) rides the workspace claim this way.
+	claimVolume := map[string]string{l.Options.WorkspaceClaim: "workspace"}
 	for i, v := range l.Options.ExtraVolumes {
 		vname := v.Name
 		if vname == "" {
 			vname = fmt.Sprintf("extra-%d", i)
 		}
-		volumes = append(volumes, map[string]any{
-			"name":                  vname,
-			"persistentVolumeClaim": map[string]any{"claimName": v.Claim, "readOnly": v.ReadOnly},
-		})
+		if reused, ok := claimVolume[v.Claim]; ok {
+			vname = reused
+		} else {
+			claimVolume[v.Claim] = vname
+			volumes = append(volumes, map[string]any{
+				"name":                  vname,
+				"persistentVolumeClaim": map[string]any{"claimName": v.Claim, "readOnly": v.ReadOnly},
+			})
+		}
 		mount := map[string]any{"name": vname, "mountPath": v.MountPath, "readOnly": v.ReadOnly}
 		if strings.TrimSpace(v.SubPath) != "" {
 			mount["subPath"] = v.SubPath

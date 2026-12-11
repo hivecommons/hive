@@ -86,8 +86,10 @@ sequencing; ADR-0019/0025 give their current action/mode contract first.
 - [ADR-0026: Sandbox runtime selection](0026-sandbox-runtime-selection.md) (Accepted — phase 1 implemented, runtime opt-in)
 - [ADR-0027: Hybrid wire and transcript cost accounting](0027-hybrid-wire-and-transcript-cost-accounting.md) — **Proposed**, design only; no phase is started.
 - [ADR-0028: Position on interoperable context](0028-interoperable-context-position.md) — **Proposed**, documentation and vocabulary only; no format ships until a normative external schema exists.
+- [ADR-0029: An enforcing review gate requires review fan-out](0029-enforcing-review-requires-fanout.md) — enabling `review.require_approval` implies `review.fan_out`; a gate reason that depends on another subsystem must carry a live signal or self-report.
 
 ### v6-only ADRs (`0100`+)
 
 - [ADR-0100: Spek continuous convergence](0100-spek-continuous-convergence.md) (v6 addendum: run-rewind semantics for recheck)
 - [ADR-0101: Post-quantum migration path for RSA and classical public-key use](0101-post-quantum-migration.md) — **Proposed**, design only; inventory in [rsa-inventory.csv](rsa-inventory.csv).
+- [ADR-0102: Dashboard skins, experience layers and the skin marketplace](0102-dashboard-skins-layers-marketplace.md) — direction accepted on #22969 (AES part 1); design only, no phase has shipped. Design: [rfc-22969](../../../docs/rfc-22969-adaptive-experience-skins.md).

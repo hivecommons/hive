@@ -74,6 +74,7 @@ const (
 	promotionLaneSkipReason                = prstage.PromotionLaneSkipReason
 	workflowApprovalRequiredPrefix         = prstage.WorkflowApprovalRequiredPrefix
 	requiredCheckNeverReportedPrefix       = prstage.RequiredCheckNeverReportedPrefix
+	requiredCheckSkippedPrefix             = prstage.RequiredCheckSkippedPrefix
 	stageReasonUnauthorizedPrefix          = prstage.StageReasonUnauthorizedPrefix
 )
 
@@ -650,6 +651,12 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// instead of a bare "needs a person".
 		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}
 	}
+	if strings.HasPrefix(reason, requiredCheckSkippedPrefix) {
+		// The job that produces a required check was skipped on this head,
+		// so the check never reports: polling, a re-run or a label cannot
+		// move it, and the PR waits on a person (hivecommons/hive#22898).
+		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}
+	}
 	if strings.HasPrefix(reason, stageReasonUnauthorizedPrefix) {
 		// The App lacks the permission the next step needs; only a person
 		// can take it (hivecommons/hive#14589). The reason keeps the step.
@@ -856,7 +863,7 @@ func ReviewGateStage(reason string, fixing stagelabels.Stage) (stageVerdict, boo
 	}
 	outcome := strings.TrimPrefix(reason, autoMergeReasonReviewGatePrefix)
 	switch {
-	case outcome == ReviewGateOutcomeNoBundle, outcome == ReviewGateOutcomeAwaiting:
+	case outcome == ReviewGateOutcomeNoBundle, outcome == ReviewGateOutcomeAwaiting, outcome == prstage.ReviewGateOutcomeDispatchDisabled:
 		return stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}, true
 	case strings.HasPrefix(outcome, ReviewGateOutcomeChangesRequested):
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stagelabels.LaneReasonChangesRequested}, true

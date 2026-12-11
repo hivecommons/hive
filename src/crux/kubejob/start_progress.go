@@ -122,9 +122,31 @@ func (e podEvent) image() string {
 
 // pullActivity is the pod's image-pull activity read off its events: inFlight
 // fingerprints the pulls still running or retrying, done the pulls that have
-// finished. Either is "" when there is none.
+// finished. Either is "" when there is none. cached reports a kubelet
+// "already present on machine" for at least one image, and took is the
+// longest pull time a finished Pulled reports (#22915).
 type pullActivity struct {
 	inFlight, done string
+	cached         bool
+	took           time.Duration
+}
+
+// pullTook is the pull time a kubelet Pulled reports ("Successfully pulled
+// image \"x\" in 1m46.2s (1m46.2s including waiting)"), 0 when it names none.
+func (e podEvent) pullTook() time.Duration {
+	_, rest, ok := strings.Cut(e.Message, `" in `)
+	if !ok {
+		return 0
+	}
+	f := strings.Fields(rest)
+	if len(f) == 0 {
+		return 0
+	}
+	d, err := time.ParseDuration(strings.TrimRight(f[0], ".,"))
+	if err != nil || d < 0 {
+		return 0
+	}
+	return d
 }
 
 // pullMarker reads the pod's events and returns its image-pull activity. A
@@ -148,9 +170,15 @@ func (l *Launcher) pullMarker(ctx context.Context, ns, pod, waitingReason string
 	}
 	pullWaiting := waitingReason == waitingImagePullBackOff || waitingReason == waitingErrImagePull
 	pulled := map[string]bool{}
+	cached, took := false, time.Duration(0)
 	for _, e := range list.Items {
-		if e.Reason == eventReasonPulled && !e.alreadyPresent() {
-			pulled[e.image()] = true
+		if e.Reason == eventReasonPulled {
+			if e.alreadyPresent() {
+				cached = true
+			} else {
+				pulled[e.image()] = true
+				took = max(took, e.pullTook())
+			}
 		}
 	}
 	var inFlight, done []string
@@ -168,17 +196,23 @@ func (l *Launcher) pullMarker(ctx context.Context, ns, pod, waitingReason string
 			inFlight = append(inFlight, e.mark())
 		}
 	}
-	return pullActivity{inFlight: strings.Join(inFlight, ","), done: strings.Join(done, ",")}
+	return pullActivity{inFlight: strings.Join(inFlight, ","), done: strings.Join(done, ","), cached: cached, took: took}
 }
 
 // observePull records image-pull progress on the watch: whether a pull is in
-// flight now, and when a finished pull was last seen to advance.
+// flight now, when a pull was first seen, when a finished pull was last seen
+// to advance, and whether the kubelet found an image already present.
 func (l *Launcher) observePull(ctx context.Context, ns string, st podState, w *podWatch, now time.Time) {
 	if st.name == "" {
 		return
 	}
 	act := l.pullMarker(ctx, ns, st.name, st.waitingReason)
 	w.pulling = act.inFlight != ""
+	w.cached = w.cached || act.cached
+	w.pullTook = max(w.pullTook, act.took)
+	if w.pullSince.IsZero() && (act.inFlight != "" || act.done != "") {
+		w.pullSince = now
+	}
 	if act.done != "" && act.done != w.pulledMarker {
 		w.pulledMarker, w.pulledAt = act.done, now
 	}

@@ -162,7 +162,7 @@ func (s *Scheduler) scannerFilingKick(agentName string) bool {
 // its lane's held work bundles (#22411): lease names the holder and the PR
 // view, and a nil lease is the stateless dispatch-time bundling.
 func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issue, refsOnly bool, lease *bundleLease) (string, bool) {
-	notice := s.issueFilterNotice()
+	notice := s.issueFilterNotice() + s.ciPressureClaimNotice(agentName)
 	if len(issues) == 0 {
 		return notice + "(none)", false
 	}
@@ -187,10 +187,30 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 	// family, a blocked issue whose blocker is in an open hive PR is offered
 	// now, as the next layer of that PR's native stack.
 	var stackPlans map[string]stackLayerPlan
+	// Family mode (#22848): the ungrouped siblings of one root are offered
+	// one at a time as consecutive layers of one native stack; the others
+	// wait for the layer below them.
+	var familyWaiting []familyWait
 	if lease != nil {
+		var familyPlans map[string]stackLayerPlan
+		ready, blocked, familyPlans, familyWaiting = s.planFamilyStacks(ready, blocked, lease.prs, lease.holder, lease.now)
 		ready, blocked, stackPlans = s.promoteStackableBlocked(ready, blocked, lease.prs)
+		// A family plan comes first: the sibling's place in its family's
+		// stack decides its base.
+		for k, plan := range familyPlans {
+			if stackPlans == nil {
+				stackPlans = map[string]stackLayerPlan{}
+			}
+			stackPlans[k] = plan
+		}
+		// While main is red, a family's bottom layer opens on the fix-main
+		// PR (#22889); its upper layers stack on the family as before.
+		s.baseFamilyBottomsOnFixMain(ready, stackPlans, lease)
+		// While main is red (#22889), new work in that repository stacks on
+		// the open hive fix-main PR instead of the red default branch.
+		stackPlans = s.planRedMainStacks(ready, stackPlans, lease)
 	}
-	if len(ready) == 0 && len(blocked) > 0 && len(bundles) == 0 {
+	if len(ready) == 0 && (len(blocked) > 0 || len(familyWaiting) > 0) && len(bundles) == 0 {
 		b.WriteString("(none ready)\n")
 	}
 	// A bundle is one offer anchored on its root, so it takes one cap slot
@@ -199,6 +219,7 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 	// unrelated singles, so the cap keeps it and the agent takes it first.
 	entries := bundlesFirst(bundleEntries(ready, bundles))
 	shown := fairShareByRepo(entries, s.issueCap(), func(e workEntry) string { return e.entryIssue().Repo })
+	s.recordFamilyLayers(shown, stackPlans, lease)
 	if refsOnly {
 		for _, e := range shown {
 			issue := e.entryIssue()
@@ -212,7 +233,7 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 				continue
 			}
 			if plan, ok := stackPlans[issueKey(issue)]; ok {
-				b.WriteString(fmt.Sprintf("  %s (stack on #%d, base %s)\n", issueDisplayRef(issue), plan.Prereq, plan.BaseRef))
+				b.WriteString(plan.refsLine(issueDisplayRef(issue)))
 				continue
 			}
 			b.WriteString(fmt.Sprintf("  %s\n", issueDisplayRef(issue)))
@@ -296,6 +317,7 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 		}
 	}
 	b.WriteString(formatBlockedIssuesNote(blocked))
+	b.WriteString(formatFamilyWaitNote(familyWaiting))
 	b.WriteString(s.formatFoldedTrackersNote(issues))
 	return b.String(), failClosed
 }
@@ -431,6 +453,7 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 		if repo != "" {
 			targetIssues = filterIssuesByRepo(classifiedIssues, repo)
 		}
+		targetIssues = s.deferIssuesForCIPressure(agentName, targetKey, targetIssues)
 		elideStuffed := s.dropStuffedContext(agentName)
 		msg, idleReason := s.buildAgentMessageFor(agentName, repo, s.kickIncludesRepos(agentName), targetIssues, targetActionable, elideStuffed)
 		if idleReason != "" {
@@ -464,7 +487,7 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 				Repo:      repo,
 				Forge:     s.cfg.ForgeKindForRepo(repo),
 				Message:   msg,
-				IssueRefs: issueRefsForAgent(agentName, s.kickIssueRefs(s.withoutBundleHeld(agentName, targetIssues, targetActionable), kickPRView(targetActionable)), s.issueCap()),
+				IssueRefs: issueRefsForAgent(agentName, s.kickIssueRefsFor(agentName, s.withoutBundleHeld(agentName, targetIssues, targetActionable), kickPRView(targetActionable)), s.issueCap()),
 
 				supervisorFaults: faults,
 			})
