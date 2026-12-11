@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.148.0)
+
+### Added
+
+- Copilot agents can now set a reasoning effort for a concrete model: the dashboard offers only the levels the Copilot CLI catalog advertises for that model, labels the "default" choice with the model's advertised default, launches the next session with `--reasoning-effort`, and clears an effort the newly selected model does not offer (with a warning). The Copilot `auto` model is now shown as "Copilot Fusion (Auto)", which names no Fusion tier, and it has no per-model effort picker ([#23087](https://github.com/hivecommons/hive/issues/23087)).
+- Repositories can keep a `Depends-on:` PR blocked until named base-branch workflows succeed on the dependency's merge commit ([#23095](https://github.com/hivecommons/hive/issues/23095)).
+
 ## 2026-12-11 (v6.147.0)
 
 ### Added
