@@ -101,11 +101,16 @@
     function hiveOnboardingGateOpen() {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = false;
+      window.hiveOnboardingGateOpen = true;
       document.body.classList.add('onboarding-gate-open');
+      // The gate owns the first screen; the Getting Started dialog would
+      // duplicate the same steps on top of it.
+      if (typeof closeWelcomeDialog === 'function') closeWelcomeDialog();
     }
     function hiveOnboardingGateClose(wasGated) {
       var gate = document.getElementById('onboarding-gate');
       if (gate) gate.hidden = true;
+      window.hiveOnboardingGateOpen = false;
       document.body.classList.remove('onboarding-gate-open');
       if (wasGated && !_onboardingGateCelebrated) {
         _onboardingGateCelebrated = true;
