@@ -1957,6 +1957,9 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.registerMarketplaceRoutes()
 	// Skin marketplace catalogue (RFC #22969).
 	s.registerSkinMarketplaceRoutes()
+	// Skin preview renderer and spotlight surfaces (RFC #22969 S-36/S-50).
+	s.registerSkinPreviewRoutes()
+	s.registerSkinSpotlightRoutes()
 	go s.saveLoop()
 	go s.refreshActiveMyHivesSnapshotsLoop()
 	// Derives the LFX Insights project list from the joined hives' repos
