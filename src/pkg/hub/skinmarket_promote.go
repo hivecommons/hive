@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/dashboard/skin"
 )
 
 // RFC #22969 S-35: skin release channels, the soak promotion job, the
