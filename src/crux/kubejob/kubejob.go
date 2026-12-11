@@ -400,6 +400,13 @@ type jobOutcome struct {
 	// pulledFor is set on a job_never_started that came after a finished
 	// image pull: how long the pod had gone without starting in all.
 	pulledFor time.Duration
+	// pullingFor is how long the watch saw the pod pulling: from the first
+	// pull seen to the last finished pull (job_never_started), or to the
+	// failure (job_start_stalled). imagesCached is set on a
+	// job_never_started whose images were all already present on the node,
+	// with no pull seen (#22915).
+	pullingFor   time.Duration
+	imagesCached bool
 }
 
 // parseJobStatus reads the Complete/Failed conditions off a Job object.

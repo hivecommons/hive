@@ -130,6 +130,10 @@ type Scheduler struct {
 	// bundleLedger holds the living work bundles renewed at each kick
 	// (workbundle_lease.go, #22411); it guards itself, never with mu.
 	bundleLedger bundleLedger
+	// familyStacks remembers the family sibling offered as the next stack
+	// layer until its PR is open (stack_family.go, #22848); it guards
+	// itself, never with mu.
+	familyStacks familyStackLedger
 }
 
 // SetRunTriageDeps attaches the narrow surfaces the scheduler needs for the

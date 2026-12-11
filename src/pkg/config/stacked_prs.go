@@ -51,7 +51,11 @@ type StackedPRsRepo struct {
 	// dispatch a blocked issue whose blocker is in an open hive PR as the
 	// next native-stack layer (pkg/scheduler/stack_dependent.go, #22846),
 	// and while main is red they stack new work on the hive's open fix-main
-	// PR (pkg/scheduler/stack_redmain.go, #22889).
+	// PR (pkg/scheduler/stack_redmain.go, #22889). family also dispatches
+	// the siblings of one decomposed root that the work bundler did not
+	// group into one PR as consecutive layers of one native stack, one
+	// layer at a time in dependency then issue-number order; a family past
+	// max_layers starts a new stack (pkg/scheduler/stack_family.go, #22848).
 	Mode string `yaml:"mode,omitempty" json:"mode,omitempty"`
 	// MaxLayers (default DefaultStackMaxLayers) caps how many layers an
 	// active stack may have, the new layer included. Values below 1 are a

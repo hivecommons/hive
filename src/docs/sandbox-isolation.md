@@ -319,7 +319,7 @@ The failure also self-reports under the class **`sandbox_job_never_started`** (o
 | `node_unhealthy` | `preflight`, or a `setup.health_commands` check, failed on the node, and again on the retry node | The command's output in the kick log; the node named in the run record; cordon or fix the node |
 | `setup_failed` | a `setup.commands` command failed or timed out; no retry | The command's output in the kick log; the setup script and the package mirror it installs from |
 | `waiting_for_node` | the pod stayed Unschedulable past `schedule_timeout_s` | The scheduler's message in the kick log: `node_selector`, `affinity`, `tolerations`, device `resources` and `scheduler_name` against the cluster's nodes; a retry excluding the only fitting node ends here |
-| `job_never_started` | the pod was placed on a node but its sandbox or containers did not start within `start_grace_s`, with no image pull; retried once immediately on another node (the preflight `retry_delay_s` does not apply), and two in an hour avoid the node for 30 minutes | The node and the pod-start detail in the run record and audit log: the node's container runtime (sandbox creation) and the volume mounts behind the workspace and extra claims, typically the NFS/PVC backend; drain the node or fix the storage backend |
+| `job_never_started` | the pod was placed on a node but its sandbox or containers did not start within `start_grace_s`, with no image pull (the message says when its images were already present on the node, and how long a finished pull took); retried once immediately on another node (the preflight `retry_delay_s` does not apply), and two in an hour avoid the node for 30 minutes | The node and the pod-start detail in the run record and audit log: the node's container runtime (sandbox creation) and the volume mounts behind the workspace and extra claims, typically the NFS/PVC backend; drain the node or fix the storage backend |
 | `job_start_stalled` | the pod was pulling its images but had not started at 4 × `start_grace_s`; no retry | The images and the node in the report: pre-pull them ([Pre-pulling the kick images on sandbox nodes](#pre-pulling-the-kick-images-on-sandbox-nodes)), check `job.image_pull_secrets` against the backend registry, or raise `start_grace_s` |
 
 ### Pre-pulling the kick images on sandbox nodes
@@ -340,6 +340,50 @@ kubectl -n hive rollout status ds/hive-sandbox-image-prepull
 **Re-pull when a tag moves.** `IfNotPresent` never refreshes an image the node already has under the same reference. Pin each image by digest and update the digests on every hive upgrade or backend image change; the changed pod template rolls the DaemonSet, which pulls the new images ahead of the next kick. If you keep a moving tag instead, set `imagePullPolicy: Always` in the pre-pull pod and run `kubectl -n hive rollout restart ds/hive-sandbox-image-prepull` after each upgrade. A node that joins later gets a pre-pull pod as soon as it matches the selector; a kick placed on it before the pull finishes still pulls cold, which `start_grace_s` covers or fails fast on.
 
 A scheduled pull works too when a long-running pod per node is not wanted: a `CronJob` whose pod has the same init containers, pull secrets, selector and tolerations warms one node per run, so it suits a small, fixed pool better than an autoscaled one. The DaemonSet is the simpler default because it follows the node set.
+
+### Pin the hive image by digest and pre-pull it on every upgrade
+
+**Run the hive Deployment from a digest, not a moving tag (#22915).** The `hive-relays` init container pulls the *running* hive image by digest, and kick pods pull with `IfNotPresent`. A Deployment that follows a moving tag (`:candidate`, `:edge`, `:latest`) therefore gets a new digest on every build it picks up, and each new digest is a cold pull of the full hive image (about 7 GB) on every node a kick can land on. On one production cluster that pull took 31m30s for 7.29 GB against a 300 s start grace, and every agent failed the same way on every node, which read as a node fault. A digest reference keeps each node's cache valid until you upgrade on purpose, and makes the upgrade a step you can prepare for. The recommended mode is:
+
+```yaml
+# deployment.yaml, the hive container
+image: ghcr.io/hivecommons/hive@sha256:<digest>
+```
+
+Resolve the digest of the build you mean to run once, with a tool you already have:
+
+```bash
+# Any of these prints the digest of a tag; pick one.
+crane digest ghcr.io/hivecommons/hive:stable
+skopeo inspect --format '{{.Digest}}' docker://ghcr.io/hivecommons/hive:stable
+docker buildx imagetools inspect ghcr.io/hivecommons/hive:stable --format '{{json .Manifest.Digest}}'
+```
+
+To pin the build a hive already runs, read it off the pod:
+
+```bash
+kubectl -n hive get pod -l app.kubernetes.io/name=hive \
+  -o jsonpath='{.items[0].status.containerStatuses[?(@.name=="hive")].imageID}'
+```
+
+Pin each `sandbox.image` the same way (`registry/backend@sha256:...`): the backend image is the larger pull on most clusters.
+
+**Upgrade procedure.** Pre-pull the new digest on the sandbox nodes before the hive Deployment moves to it, so the first kick after the upgrade starts from the cache:
+
+1. Resolve the new digest (above).
+2. Set it as `<hive-image>` (and any new backend digest as `<backend-image>`) in your copy of [`hive-sandbox-image-prepull.yaml`](../deploy/k8s/node-prep/hive-sandbox-image-prepull.yaml) and apply it. The changed pod template rolls the DaemonSet, which pulls the new images on every node that can host a kick.
+3. Wait for the rollout with a long deadline: a 7 GB pull on a slow registry link takes tens of minutes, and `rollout status` gives up after its own timeout, not the pull's.
+
+   ```bash
+   kubectl -n hive apply -f hive-sandbox-image-prepull.yaml
+   kubectl -n hive rollout status ds/hive-sandbox-image-prepull --timeout=90m
+   ```
+
+4. Only then set the same digest on the hive Deployment (`kubectl -n hive set image deploy/hive hive=ghcr.io/hivecommons/hive@sha256:<digest>`, or your GitOps change) and let it roll.
+
+Run steps 2 and 3 once per new digest. A node whose pre-pull pod is still in `Init` has not finished pulling; a kick placed there in the meantime pulls cold. Raising `start_grace_s` is the fallback for a cluster that cannot pre-pull, not the fix: the grace is per kick, the pull is per node and digest.
+
+**Reading the failure.** The `job_never_started` and `job_start_stalled` messages say which of the two the pod did: "with its images already present on the node (no image pull ...)" means the node had the images and still did not start the pod, so look at the node's container runtime and mounts; "pulled its images ... (N in all, M of it pulling)" and "was still pulling its images (pulling for M, not already present on the node ...)" mean the pod spent its start on a pull, so pre-pull the digest instead of draining the node.
 
 ### Workspace setup before the agent
 
