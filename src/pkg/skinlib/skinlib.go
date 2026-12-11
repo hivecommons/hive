@@ -1,16 +1,22 @@
-// Package skinlib is the spoke's installed-skin store (RFC #22969, S-38):
-// verified marketplace skins saved under the hive's data dir, an index of
-// what is installed, and the rollback/auto-update bookkeeping around them.
+// Package skinlib is the spoke's marketplace-install store (RFC #22969,
+// S-38): verified marketplace skins saved under the hive's data dir, an
+// index of what is installed, and the rollback/auto-update bookkeeping
+// around them.
 //
 // Layout under Root (the hive data dir):
 //
-//	skins/<owner>/<slug>/<version>.hiveskin.json   the verified bundle bytes
-//	skins/index.json                               install records
-//	skins/apply-failures.json                      unreported apply failures
+//	skinmarketplace/<owner>/<slug>/<version>.hiveskin.json  the verified bundle bytes
+//	skinmarketplace/index.json                              install records
+//	skinmarketplace/apply-failures.json                     unreported apply failures
 //
-// Bundle files are written once and never modified; version records live in
-// index.json. The store keeps the last KeepVersions versions of each skin
-// (never the selected or pinned one) so Rollback always has somewhere to go.
+// The subtree is deliberately separate from the local skin library's
+// <data>/skins (S-07, skin_library.go): both store skin documents per
+// owner/slug@version, but their index.json shapes and bookkeeping differ,
+// and one shared directory would have the two stores rewrite each other's
+// index. Bundle files are written once and never modified; version records
+// live in index.json. The store keeps the last KeepVersions versions of
+// each skin (never the selected or pinned one) so Rollback always has
+// somewhere to go.
 package skinlib
 
 import (
@@ -34,8 +40,9 @@ const (
 	EnvRoot = "HIVE_SKINS_DATA_DIR"
 	// DefaultRoot is the hive data dir.
 	DefaultRoot = "/data"
-	// Subdir is the directory under the data root.
-	Subdir = "skins"
+	// Subdir is the directory under the data root, kept separate from the
+	// local skin library's skins/ tree (see the package comment).
+	Subdir = "skinmarketplace"
 	// KeepVersions is how many versions of one skin the store keeps.
 	KeepVersions = 3
 	// MaxApplyFailures bounds the unreported apply-failure queue.
