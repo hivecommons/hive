@@ -184,8 +184,8 @@ func boundRunes(s string, n int) string {
 }
 
 // Summary is the one-line, bounded form for the failure message the
-// dashboard shows: node, the event reasons (or that there were none) and the
-// volumes.
+// dashboard shows: node, any claim bound by more than one volume, the event
+// reasons (or that there were none) and the volumes.
 func (d podStartDiagnostics) Summary() string {
 	if d.readErr != "" {
 		return "pod unreadable: " + d.readErr
@@ -196,6 +196,11 @@ func (d podStartDiagnostics) Summary() string {
 		node = "none"
 	}
 	parts = append(parts, "node="+node)
+	// shared_claims is the signal that settled #22922; it goes right after
+	// the node so the summary cap trims the event and volume lists first.
+	if shared := d.sharedClaims(); len(shared) > 0 {
+		parts = append(parts, "shared_claims="+strings.Join(shared, ","))
+	}
 	switch {
 	case d.eventsErr != "":
 		parts = append(parts, "events=unreadable")
@@ -213,9 +218,6 @@ func (d podStartDiagnostics) Summary() string {
 		vols = append(vols, v.String())
 	}
 	parts = append(parts, "volumes="+strings.Join(vols, ","))
-	if shared := d.sharedClaims(); len(shared) > 0 {
-		parts = append(parts, "shared_claims="+strings.Join(shared, ","))
-	}
 	return boundRunes(strings.Join(parts, "; "), diagSummaryMax)
 }
 

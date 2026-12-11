@@ -64,7 +64,15 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 		if res.FailReason == sandbox.FailReasonJobNeverStarted {
 			why = "never started its pod (job_never_started)"
 		}
-		fmt.Fprintf(&earlier, "hive: attempt %d on node %s %s; retrying on another node\n%s\n\n", attempt+1, res.Node, why, res.Stdout)
+		fmt.Fprintf(&earlier, "hive: attempt %d on node %s %s; retrying on another node\n%s\n", attempt+1, res.Node, why, res.Stdout)
+		if res.FailReason == sandbox.FailReasonJobNeverStarted && res.Stderr != "" {
+			// The hung pod's start diagnostics (node, volumes, events) live
+			// in this attempt's Stderr, and only the last attempt's Result is
+			// returned: keep them with the retry note so the archived kick log
+			// still shows the pod that never started (#22929).
+			fmt.Fprintf(&earlier, "%s\n", res.Stderr)
+		}
+		earlier.WriteString("\n")
 		l.emit(Event{Kind: EventNodeRetry, Node: res.Node, Detail: detail})
 		if res.FailReason == sandbox.FailReasonJobNeverStarted {
 			// The retry may succeed and its Result name the healthy node, so
