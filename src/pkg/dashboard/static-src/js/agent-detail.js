@@ -238,6 +238,7 @@
     }
     function ocNavigate(section, skipScroll) {
       section = dashboardAliasSectionId(section);
+      if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
       if (dashboardFeatureSectionHidden(section)) return;
       if (dashboardSectionHidden(section)) dashboardSetSectionHidden(section,false);
       _ocSelectedAgent = null;

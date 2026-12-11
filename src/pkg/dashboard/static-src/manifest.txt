@@ -46,6 +46,7 @@ css/design-system.css
 css/responsive.css
 css/recipes-utilities.css
 css/welcome.css
+css/experience.css
 css/review-campaigns.css
 css/sessions.css
 css/kiosk.css
@@ -59,6 +60,7 @@ js/boot.js
 glue/boot-script-close.html
 html/auth.html
 html/root-notices.html
+html/onboarding-gate.html
 html/chat.html
 html/dialogs.html
 html/sidebar.html
@@ -78,6 +80,7 @@ html/debug-logs.html
 html/agents.html
 html/tracker.html
 html/faq.html
+html/skin-coach.html
 glue/main-script-open.html
 js/core.js
 js/progressive.js
@@ -168,6 +171,9 @@ js/vault-audit.js
 js/review-queue.js
 js/contributors.js
 js/refresh.js
+js/experience.js
+js/onboarding-gate.js
+js/skin-coach.js
 js/scroll-stabilizer.js
 js/inception.js
 js/subscription-gauge.js

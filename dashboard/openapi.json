@@ -30237,6 +30237,122 @@
         }
       }
     },
+    "/api/experience/layers": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Get experience layers for every ACMM level and viewer tier",
+        "description": "Returns the dashboard section catalog, the control-gating catalog and all 18 experience bundles (ACMM L1-L6 x beginner/intermediate/advanced). A bundle lists the sections a viewer sees, the sections to hide, the initial collapse defaults, the allowed controls and whether it is the L6 full console. Presentation metadata only: layers change visibility and defaults, never permissions. Public and cached for five minutes; the browser applies one bundle under the viewer's persisted tier.",
+        "responses": {
+          "200": {
+            "description": "Experience layer catalog and bundles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "apiVersion": {
+                      "type": "string"
+                    },
+                    "levels": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "tiers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "sections": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "controls": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "minLevel": {
+                            "type": "integer"
+                          },
+                          "tier": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "layers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "level": {
+                            "type": "integer"
+                          },
+                          "tier": {
+                            "type": "string"
+                          },
+                          "visibleSections": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "hiddenSections": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "collapsedSections": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "defaults": {
+                            "type": "object",
+                            "properties": {
+                              "density": {
+                                "type": "string"
+                              },
+                              "agentCards": {
+                                "type": "string"
+                              },
+                              "trackerDensity": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "allowedControls": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "fullConsole": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/openrouter/connect/start": {
       "get": {
         "tags": [
