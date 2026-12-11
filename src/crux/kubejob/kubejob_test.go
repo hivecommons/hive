@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/crux/podlint"
 	"github.com/hivecommons/hive/crux/sandbox"
 )
 
@@ -194,6 +195,11 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 			var m map[string]any
 			if err := json.Unmarshal(body, &m); err != nil {
 				t.Errorf("manifest is not JSON: %v", err)
+			}
+			// Every Job any test sends must keep the pod-spec invariants
+			// (hivecommons/hive#22928), whatever the test itself asserts.
+			for _, v := range podlint.Check(m) {
+				t.Errorf("created Job breaks a pod-spec invariant: %s", v)
 			}
 			f.created = m
 			f.createdAll = append(f.createdAll, m)
