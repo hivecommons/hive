@@ -136,9 +136,13 @@ func TestAddressedChangeRequests(t *testing.T) {
 			t.Fatalf("got %+v", got)
 		}
 		for name, rv := range map[string]rawPRComment{
-			"does not name the reviewer": hiveReview("COMMENTED", "looks fine", "abc"),
-			"older head":                 hiveReview("COMMENTED", "@danathar fixed", "def"),
-			"requests changes":           hiveReview("CHANGES_REQUESTED", "@danathar fixed but a new bug", "abc"),
+			"does not name the reviewer":    hiveReview("COMMENTED", "looks fine", "abc"),
+			"mention without a fixed claim": hiveReview("COMMENTED", "@danathar, can you take another look?", "abc"),
+			"negated":                       hiveReview("COMMENTED", "@danathar this is not fixed yet", "abc"),
+			"question":                      hiveReview("COMMENTED", "@danathar is this fixed?", "abc"),
+			"other login prefix":            hiveReview("COMMENTED", "@danathar2 fixed", "abc"),
+			"older head":                    hiveReview("COMMENTED", "@danathar fixed", "def"),
+			"requests changes":              hiveReview("CHANGES_REQUESTED", "@danathar fixed but a new bug", "abc"),
 		} {
 			raw := changeRequestConversation(at)
 			raw.Reviews.Nodes = append(raw.Reviews.Nodes, rv)

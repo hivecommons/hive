@@ -177,7 +177,6 @@ func hiveConfirmation(raw rawPRConversation, rv rawPRComment, login, head string
 	if head == "" {
 		return ""
 	}
-	mention := "@" + login
 	url := ""
 	for _, hr := range raw.Reviews.Nodes {
 		if !hiveComment(hr) || hr.Commit == nil || !strings.EqualFold(strings.TrimSpace(hr.Commit.OID), head) {
@@ -187,11 +186,34 @@ func hiveConfirmation(raw rawPRConversation, rv rawPRComment, login, head string
 		if state == reviewStateChangesRequested {
 			return ""
 		}
-		if (state == "APPROVED" || state == "COMMENTED") && hr.CreatedAt.After(rv.CreatedAt) && strings.Contains(strings.ToLower(hr.Body), mention) {
+		if (state == "APPROVED" || state == "COMMENTED") && hr.CreatedAt.After(rv.CreatedAt) && confirmsFixed(hr.Body, login) {
 			url = hr.URL
 		}
 	}
 	return url
+}
+
+var (
+	sentenceSplit  = regexp.MustCompile(`[.!?;\n]+\s*`)
+	fixedWord      = regexp.MustCompile(`\b(fixed|resolved|addressed)\b`)
+	notFixedPhrase = regexp.MustCompile(`\b(not|never|no longer|still|unfixed|unresolved|unaddressed|remains?|cannot|can't|isn't|aren't|wasn't|doesn't|don't|didn't)\b|n't\b`)
+)
+
+// confirmsFixed reports whether body states, in a sentence that @-mentions
+// login as a whole word, that the request is fixed. Negated sentences
+// ("not fixed", "still broken") and questions never confirm.
+func confirmsFixed(body, login string) bool {
+	mention := regexp.MustCompile(`(?i)@` + regexp.QuoteMeta(login) + `\b`)
+	for _, part := range sentenceSplit.Split(body, -1) {
+		if !mention.MatchString(part) {
+			continue
+		}
+		lower := strings.ToLower(part)
+		if fixedWord.MatchString(lower) && !notFixedPhrase.MatchString(lower) {
+			return true
+		}
+	}
+	return false
 }
 
 // changeRequestPoints lists the points of review rv by login and reports
