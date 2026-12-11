@@ -1583,6 +1583,12 @@ func (b *boot) bootGovernor() {
 	b.sched.SetNativeStacksAvailable(func() bool {
 		return b.ghClient != nil && b.ghClient.NativeStacksSupported(b.ctx)
 	})
+	// A same-repo, non-fork PR the relay's ownership record says the relay
+	// opened is a stack prerequisite like an App-authored one (#22907): the
+	// person's-PR base gate already trusts the same record.
+	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
+		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)
+	})
 	// A kick_template that resolves nowhere used to fail silently: the kick
 	// fell through to the pack/convention template with no log line, and the
 	// dashboard prompt editor showed an empty box (hivecommons/hive#7390).

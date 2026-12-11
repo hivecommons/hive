@@ -3,8 +3,12 @@ package kubejob
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path"
 	"strings"
 	"testing"
 
@@ -299,5 +303,138 @@ func TestRelayJobPodReadUsesNamespaceAndName(t *testing.T) {
 	}
 	if seen != "/api/v1/namespaces/tenant/pods/hive-0" {
 		t.Errorf("read %s, want hive's own pod in its namespace", seen)
+	}
+}
+
+// testRelayDigest is the small relay image the release workflow bakes into
+// the hive image beside testHiveDigest (#22883).
+const testRelayDigest = "ghcr.io/hivecommons/hive-relays@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
+func relayInitImage(t *testing.T, pod map[string]any) string {
+	t.Helper()
+	inits, _ := pod["initContainers"].([]any)
+	if len(inits) != 1 {
+		t.Fatalf("initContainers = %s, want one relay init container", asJSON(pod["initContainers"]))
+	}
+	c, _ := inits[0].(map[string]any)
+	img, _ := c["image"].(string)
+	return img
+}
+
+func TestRelayJobDefaultsToTheSmallRelayImage(t *testing.T) {
+	t.Setenv(RelayImageEnv, testRelayDigest)
+	api := newFakeAPI()
+	api.selfPod = vanillaSelfPod
+	pod := runRelayJob(t, api, Options{})
+	if got := relayInitImage(t, pod); got != testRelayDigest {
+		t.Errorf("relay init image = %q, want the small relay image %q, not the multi-GB hive image", got, testRelayDigest)
+	}
+	initC := asJSON(pod["initContainers"])
+	if !strings.Contains(initC, `"command":["cp","/usr/local/bin/hive-review","/usr/local/bin/hive-open-issue","/usr/local/bin/hive-topic","/usr/local/bin/hive-step-done","/opt/hive/relays/"]`) {
+		t.Errorf("the relay image installs the relays where the hive image does: %s", initC)
+	}
+	if got := asJSON(pod["imagePullSecrets"]); got != `[{"name":"ghcr-pull"}]` {
+		t.Errorf("imagePullSecrets = %s, want hive's own pull secret for the sibling relay image", got)
+	}
+}
+
+func TestRelayJobFallsBackToTheHiveImage(t *testing.T) {
+	for name, env := range map[string]string{
+		"unset":                 "",
+		"tag, not digest":       "ghcr.io/hivecommons/hive-relays:v6-latest",
+		"empty digest":          "ghcr.io/hivecommons/hive-relays@sha256:",
+		"other registry":        "registry.internal/hivecommons/hive-relays@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+		"not the sibling repo":  "ghcr.io/hivecommons/other-relays@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+		"hive repo itself":      "ghcr.io/hivecommons/hive@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+		"whitespace only value": "   ",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(RelayImageEnv, env)
+			api := newFakeAPI()
+			api.selfPod = vanillaSelfPod
+			if got := relayInitImage(t, runRelayJob(t, api, Options{})); got != testHiveDigest {
+				t.Errorf("relay init image = %q, want the running hive image %q", got, testHiveDigest)
+			}
+		})
+	}
+}
+
+func TestRelayJobFromAMirroredHiveKeepsTheHiveImage(t *testing.T) {
+	t.Setenv(RelayImageEnv, testRelayDigest)
+	const mirrored = "registry.internal/hive@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	api := newFakeAPI()
+	api.selfPod = strings.ReplaceAll(vanillaSelfPod, testHiveDigest, mirrored)
+	if got := relayInitImage(t, runRelayJob(t, api, Options{})); got != mirrored {
+		t.Errorf("relay init image = %q, want the mirrored hive image %q: the relay image is not on that registry", got, mirrored)
+	}
+}
+
+func TestRelayJobExplicitImageWinsOverTheSmallRelayImage(t *testing.T) {
+	t.Setenv(RelayImageEnv, testRelayDigest)
+	api := newFakeAPI()
+	api.selfPod = vanillaSelfPod
+	if got := relayInitImage(t, runRelayJob(t, api, Options{RelayImage: "registry.internal/hive:v5"})); got != "registry.internal/hive:v5" {
+		t.Errorf("relay init image = %q, want the configured relay_image", got)
+	}
+}
+
+func TestRelayJobHiveKeywordKeepsTheHiveImage(t *testing.T) {
+	t.Setenv(RelayImageEnv, testRelayDigest)
+	api := newFakeAPI()
+	api.selfPod = vanillaSelfPod
+	pod := runRelayJob(t, api, Options{RelayImage: RelayImageHive})
+	if got := relayInitImage(t, pod); got != testHiveDigest {
+		t.Errorf("relay_image: %s gave %q, want the running hive image %q", RelayImageHive, got, testHiveDigest)
+	}
+}
+
+// The copy transport copies crux, which only the hive image has, so it never
+// takes the small relay image.
+func TestCopyTransportImageIgnoresTheSmallRelayImage(t *testing.T) {
+	t.Setenv(RelayImageEnv, testRelayDigest)
+	api := newFakeAPI()
+	api.selfPod = labelledSelfPod
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	plan, err := newLauncher(srv, Options{}).resolveHiveImagePlan(context.Background(), "hive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan == nil || plan.image != testHiveDigest {
+		t.Errorf("copy transport image plan = %+v, want the hive image %q", plan, testHiveDigest)
+	}
+}
+
+func TestImageRepository(t *testing.T) {
+	for in, want := range map[string]string{
+		"ghcr.io/hivecommons/hive":               "ghcr.io/hivecommons/hive",
+		"ghcr.io/hivecommons/hive:v6-latest":     "ghcr.io/hivecommons/hive",
+		testHiveDigest:                           "ghcr.io/hivecommons/hive",
+		"ghcr.io/hivecommons/hive:v6@sha256:abc": "ghcr.io/hivecommons/hive",
+		"registry:5000/hive":                     "registry:5000/hive",
+		"registry:5000/hive:dev":                 "registry:5000/hive",
+		" ghcr.io/hivecommons/hive:stable ":      "ghcr.io/hivecommons/hive",
+		"":                                       "",
+	} {
+		if got := imageRepository(in); got != want {
+			t.Errorf("imageRepository(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The small relay image must install every relay where the init container's
+// cp looks for it (#22883).
+func TestRelayDockerfileInstallsEveryRelay(t *testing.T) {
+	raw, err := os.ReadFile("../../Dockerfile.relays")
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("src/Dockerfile.relays is not part of this tree (published crux module)")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range sandbox.RelayNames {
+		if want := " " + path.Join(relaySourceDir, name) + "\n"; !strings.Contains(string(raw), want) {
+			t.Errorf("src/Dockerfile.relays does not install %s at %s", name, path.Join(relaySourceDir, name))
+		}
 	}
 }

@@ -42,7 +42,7 @@ const (
 // default branch is red (fact), is dispatched as the next layer on the
 // fix-main PR. It returns the plan, or the reason the issue is offered as
 // before.
-func planRedMainLayer(issue github.Issue, fact *github.RedMainFact, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool) (stackLayerPlan, string) {
+func planRedMainLayer(issue github.Issue, fact *github.RedMainFact, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool, relayOpened func(repo string, number int) bool) (stackLayerPlan, string) {
 	if !stackActive(pol.Mode) {
 		return stackHoldPlan(stackHoldModeOff)
 	}
@@ -75,7 +75,7 @@ func planRedMainLayer(issue github.Issue, fact *github.RedMainFact, pol config.S
 	if fixPR == nil {
 		return stackHoldPlan(stackHoldNoFixMainPR)
 	}
-	plan, reason := planLayerOn(*fixPR, pol)
+	plan, reason := planLayerOn(*fixPR, pol, relayOpened)
 	if reason != "" {
 		return plan, reason
 	}
@@ -92,6 +92,7 @@ func (s *Scheduler) planRedMainStacks(ready []github.Issue, plans map[string]sta
 		return plans
 	}
 	native, probed := false, false
+	relayOpened := s.relayOpenedLookup()
 	for _, issue := range ready {
 		key := issueKey(issue)
 		if _, ok := plans[key]; ok {
@@ -108,7 +109,7 @@ func (s *Scheduler) planRedMainStacks(ready []github.Issue, plans map[string]sta
 		if !probed {
 			native, probed = s.nativeStacksAvailable(), true
 		}
-		plan, reason := planRedMainLayer(issue, fact, pol, lease.prs, native)
+		plan, reason := planRedMainLayer(issue, fact, pol, lease.prs, native, relayOpened)
 		if reason != "" {
 			if s.logger != nil {
 				s.logger.Debug("active stacking: red-main issue not stacked on the fix", "issue", issueDisplayRef(issue), "reason", reason)

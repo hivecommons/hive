@@ -256,8 +256,165 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash .refresh-check/.github/scripts/refresh-only-head.sh
 
-  build:
+  # The small hive-relays image (src/Dockerfile.relays, #22883): the four
+  # sandbox relay scripts on a pinned Alpine, a few MB. The hive-relays init
+  # container of every sandboxed kick Job used to pull the full hive image
+  # (several GB) only to `cp` those scripts, and a bandwidth-limited spoke
+  # could not finish that pull within the Job's start grace.
+  #
+  # It runs before `build` and hands it the published digest, which the hive
+  # image bakes in as HIVE_RELAY_IMAGE; src/crux/kubejob/relays.go then uses
+  # it when relay_image is unset. The output is set ONLY when the image was
+  # pushed, tagged and is pullable WITHOUT credentials, so a failed relay
+  # build, a PR build, or a package that is still private leaves it empty and
+  # the hive image keeps today's behaviour (the init container pulls the hive
+  # image). Every step that could fail is continue-on-error for the same
+  # reason: this job must never block or fail the hive image publish.
+  #
+  # One multi-platform build, no per-arch split: the Dockerfile only COPYs, so
+  # arm64 needs no emulation. Tags follow the hive image exactly (<sha7>,
+  # <branch>-latest, the v6 channel) through publish-image-tags.sh.
+  build-relays:
     needs: gate
+    # Same gate as `build` (see the comments there).
+    if: >-
+      (needs.gate.outputs.push == 'true' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.gate.outputs.refresh_only != 'true')) &&
+      !startsWith(github.ref, 'refs/heads/release-gate/')
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.verify.outputs.image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: network=host
+
+      - name: Log in to GHCR
+        if: needs.gate.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+        uses: ./.github/actions/docker-base-registry
+
+      - name: Build and push relay image by digest
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.relays
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # Plain manifests, as for every image here (#3760, see `build`).
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-relays,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      # #20622, as for every other image: a mirror.gcr.io 429 during the build
+      # retries once against docker.io/library (same @sha256 pins). Unlike
+      # `build`, any other failure must not fail this job, so the decision is
+      # continue-on-error too.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        continue-on-error: true
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push relay image by digest (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.relays
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-relays,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      - name: Publish relay image tags
+        id: publish
+        if: >-
+          needs.gate.outputs.push == 'true' &&
+          (steps.build.outcome == 'success' || steps.build_retry.outcome == 'success')
+        continue-on-error: true
+        env:
+          REF_NAME: ${{ needs.gate.outputs.ref_name }}
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          DIGEST: ${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/relay-digests
+          touch "/tmp/relay-digests/${DIGEST#sha256:}"
+          src/scripts/publish-image-tags.sh \
+            ghcr.io/${{ github.repository_owner }}/hive-relays /tmp/relay-digests \
+            "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
+            v6 false edge
+
+      # Bake the digest behind the immutable <sha7> tag (a tagged manifest is
+      # never pruned as untagged), and only once an anonymous client can pull
+      # it: a cluster that pulls the public hive image without a pull secret
+      # must be able to pull this one too, or every kick would fail.
+      - name: Verify the relay image is published and public
+        id: verify
+        if: steps.publish.outcome == 'success'
+        continue-on-error: true
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/hive-relays
+          REPO: ${{ github.repository_owner }}/hive-relays
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          digest=$(docker buildx imagetools inspect "${IMAGE}:${GATE_SHA:0:7}" --format '{{.Manifest.Digest}}')
+          case "$digest" in
+            sha256:?*) ;;
+            *) echo "::warning::could not resolve ${IMAGE}:${GATE_SHA:0:7}; the hive image keeps pulling itself for the relays"; exit 0 ;;
+          esac
+          token=$(curl -fsS --retry 3 "https://ghcr.io/token?scope=repository:${REPO}:pull" | jq -r '.token // empty')
+          if [ -z "$token" ] || ! curl -fsS --retry 3 -o /dev/null \
+              -H "Authorization: Bearer ${token}" \
+              -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+              "https://ghcr.io/v2/${REPO}/manifests/${digest}"; then
+            echo "::warning::${IMAGE}@${digest} is not anonymously pullable (is the ghcr package public?); the hive image keeps pulling itself for the relays"
+            exit 0
+          fi
+          echo "image=${IMAGE}@${digest}" >> "$GITHUB_OUTPUT"
+          echo "Relay image for this build: ${IMAGE}@${digest}"
+
+  build:
+    # build-relays only supplies HIVE_RELAY_IMAGE; whatever its result, the
+    # hive image still builds (an empty value keeps the relays on the hive
+    # image), hence !cancelled() and the explicit gate check below.
+    needs: [gate, build-relays]
     # Runs when `gate` decided push=true, i.e. a long-lived branch or a
     # workflow_dispatch release, and on same-repo PRs so Dockerfile/platform
     # changes prove both release architectures before merge. Fork PRs still
@@ -281,6 +438,7 @@ jobs:
     # there); the explicit clause is kept because test-release-push-retry.sh
     # asserts it (#5339) and it makes the intent readable.
     if: >-
+      !cancelled() && needs.gate.result == 'success' &&
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
@@ -445,6 +603,7 @@ jobs:
             GIT_HASH=${{ needs.gate.outputs.sha }}
             GIT_BRANCH=${{ needs.gate.outputs.ref_name }}
             VERSION=${{ needs.gate.outputs.release_version }}
+            HIVE_RELAY_IMAGE=${{ needs.build-relays.outputs.image }}
           # Monotonic moving-tag guard metadata (#4804). This config label is
           # inherited by each platform manifest without changing its media type.
           labels: |
@@ -510,6 +669,7 @@ jobs:
             GIT_HASH=${{ needs.gate.outputs.sha }}
             GIT_BRANCH=${{ needs.gate.outputs.ref_name }}
             VERSION=${{ needs.gate.outputs.release_version }}
+            HIVE_RELAY_IMAGE=${{ needs.build-relays.outputs.image }}
           labels: |
             io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
             org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}

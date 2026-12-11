@@ -180,7 +180,9 @@ type Options struct {
 	PollInterval time.Duration
 	// RelayImage is the image of the init container that supplies hive's
 	// sandbox relays to a LaunchSpec with Relays set (#18512). Empty resolves
-	// the running hive image, by digest, from hive's own pod; RelayImageNone
+	// the running hive image, by digest, from hive's own pod, or the small
+	// relay image named by RelayImageEnv when it is that image's sibling
+	// (#22883); RelayImageHive always takes the hive image; RelayImageNone
 	// skips the relays.
 	RelayImage string
 	// RelayRunAsUser pins the relay init container's uid. Nil leaves it to
