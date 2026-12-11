@@ -165,10 +165,11 @@ const (
 
 // ClassSelfReportWriteFailed: the self-report publisher's own upstream write
 // (issue create/join/comment, or the hub relay) failed with a non-transient
-// error — a hub that rejects the credential, answers 4xx, or returns a body
-// the relay cannot decode. Transient transport failures (connection refused,
-// timeouts, DNS) never reach the feed: the publisher retries them with
-// backoff and the slogfeed filter keeps them local (#21807). Without this
+// error: a hub that rejects the credential, answers 4xx or 500, or returns a
+// body the relay cannot decode. Transient failures (connection refused,
+// timeouts, DNS, and the hub answering 502, 503 or 504 while it or the hive
+// restarts) never reach the feed: the publisher retries them with backoff and
+// the slogfeed filter keeps them local (#21807, #22968). Without this
 // class the constant message "fleet report: upstream write failed" is keyed
 // alone, so six fingerprint-distinct reports failing in one cycle read as one
 // repeated unclassified defect.
