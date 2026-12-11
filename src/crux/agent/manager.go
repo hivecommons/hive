@@ -317,8 +317,18 @@ type AgentProcess struct {
 	// with m.mu HELD for the entire delivery, so a poller that had to take
 	// m.mu to read this would serialize behind the very delivery it is trying
 	// to observe.
-	kickDelivering   atomic.Bool
-	lastTokenRestart time.Time // cooldown for auto-restart after token detection
+	kickDelivering atomic.Bool
+	// promptDismissRunning single-flights dismissInferencePrompts: launch,
+	// re-adoption of a surviving pane and the stuck-consent watcher each
+	// start one, and overlapping loops typed into the same menu and each
+	// logged their own 60s timeout (hivecommons/hive#22991).
+	promptDismissRunning atomic.Bool
+	// promptDismissTimeoutWarned is set after a dismissal timeout was logged
+	// at WARN; further consecutive timeouts log at debug until the agent is
+	// seen ready again, so one wedged agent is not re-reported as an
+	// unclassified repeated error (hivecommons/hive#22991).
+	promptDismissTimeoutWarned atomic.Bool
+	lastTokenRestart           time.Time // cooldown for auto-restart after token detection
 	// Last prompt-timeout WARN pane dump (UnixNano) and dumps demoted to INFO
 	// since; atomics as concurrent kick waits run without m.mu (#19376).
 	promptTimeoutDumpAt          atomic.Int64
