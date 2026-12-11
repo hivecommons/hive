@@ -165,8 +165,9 @@
       const ageText = (/>([^<]*)<\/span>/.exec(sinceHtml) || [])[1] || (Number(nowMs) && Date.parse(shown.stage_since || '') ? stageTrackerShortAgo(nowMs - Date.parse(shown.stage_since)) : '');
       const age = ageText ? `<span class="ham-phone-age">${esc(ageText)}</span>` : '';
 
+      const claimant = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;
       const claim = (function () {
-        const c = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;
+        const c = claimant;
         if (!c) return '';
         const who = stageTrackerClaimantName(c);
         if (!who) return '';
@@ -179,7 +180,8 @@
       })();
 
       const actions = stageTrackerPhoneActionsHtml(item, ctx, nowMs, extra.subRows, extra.actionsHtml);
-      const hiveOwns = !actions && !reasons.length && !!(typeof stageTrackerClaimant === 'function' ? (function (c) { return c && (c.kind === 'hive-agent' || c.kind === 'clanker'); })(stageTrackerClaimant(item)) : false);
+      const stageActor = shown.stage_actor && shown.stage_actor.kind ? shown.stage_actor.kind : '';
+      const hiveOwns = !actions && !reasons.length && (!!(claimant && (claimant.kind === 'hive-agent' || claimant.kind === 'clanker')) || stageActor === 'hive');
       const actionHtml = actions || (hiveOwns ? `<button type="button" class="ham-lead-act ham-act-primary" aria-disabled="true" disabled>${esc(STAGE_TRACKER_PHONE_HIVE_HAS_IT)}</button>` : '');
       const tools = typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(item) : '';
       const meta = String(shown.caption || shown.reason || '').trim();
