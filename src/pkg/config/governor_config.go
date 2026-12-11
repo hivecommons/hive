@@ -517,6 +517,15 @@ type StageLabelsConfig struct {
 	// contributor to count as online (default 15m). Online contributors get
 	// the fix-pr relay interrupt immediately; offline ones only the comment.
 	PresenceWindow string `yaml:"presence_window,omitempty"`
+	// Debounce holds a PR's stage-label move until the stage the hive wants
+	// has stayed the same for this long (a Go duration, hivecommons/hive
+	// #22942), so a PR that bounces between two stages does not restart
+	// the repository's labeled/unlabeled workflows on every bounce. The
+	// stage record moves at once; only the label lags. Terminal moves, a
+	// move into the merge queue and a PR's first stage label are never
+	// held. Unset or "0" is off (the default): every move is written at
+	// once, as before. Read it through StageLabelDebounce.
+	Debounce string `yaml:"debounce,omitempty"`
 	// ContributorGraceOnline is how long after the nudge an ONLINE
 	// contributor (relay heartbeat within presence_window) has to push a new
 	// head before the hive adopts the PR (default 2h).
@@ -935,6 +944,21 @@ const DefaultPresenceWindow = 15 * time.Minute
 // (the caller falls back to auto_merge.nudge_repeat_after).
 func (c ContributorNudgeConfig) EffectiveRenudgeInterval() time.Duration {
 	return parseDurationOr(c.RenudgeInterval, 0)
+}
+
+// MaxStageLabelDebounce caps governor.labels.stage.debounce: a longer hold
+// would leave a PR's label behind its stage for longer than any lane
+// expects.
+const MaxStageLabelDebounce = time.Hour
+
+// StageLabelDebounce parses Debounce (hivecommons/hive#22942): 0 (off) when
+// unset, "0", invalid or non-positive, and at most MaxStageLabelDebounce.
+func (s StageLabelsConfig) StageLabelDebounce() time.Duration {
+	d := parseDurationOr(s.Debounce, 0)
+	if d > MaxStageLabelDebounce {
+		return MaxStageLabelDebounce
+	}
+	return d
 }
 
 // EffectiveAbandonAfter parses AbandonAfter; unset, "0", invalid or

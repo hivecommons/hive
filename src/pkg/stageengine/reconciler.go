@@ -76,6 +76,11 @@ type Options struct {
 	// without an actor rather than failing the pass.
 	// hivecommons/hive#20979.
 	StickyRemovalActor func(ctx context.Context, ref Ref, label string) (RemovalActor, error)
+	// StageLabelDebounce, read on every pass, is how long a PR's desired
+	// stage must hold before its stage-label move is written
+	// (governor.labels.stage.debounce, hivecommons/hive#22942). nil or 0
+	// writes every move at once, as before. See debounce.go.
+	StageLabelDebounce func() time.Duration
 	Now                func() time.Time
 	Logger             *slog.Logger
 	Metrics            Metrics
@@ -90,6 +95,9 @@ type reconciler struct {
 
 	locks  sync.Map // Ref.Key() → *sync.Mutex
 	writes sync.Map // Ref.Key() → stageWriteTransition; protected by the per-Ref lock
+	// pendingMoves holds the stage-label move a debounce is holding, per
+	// Ref.Key() → pendingStageMove; protected by the per-Ref lock.
+	pendingMoves sync.Map
 
 	mu        sync.Mutex
 	anomalies map[string]bool // key+from→to already logged
@@ -217,6 +225,12 @@ func (r *reconciler) Reconcile(ctx context.Context, f Facts) (Transition, error)
 		return tr, nil
 	}
 	noteCoveringPR(r.opts.Store, key, f, d.Stage)
+
+	// The record above moved at once; a debounce only holds the label.
+	if r.holdStageMove(f, d) {
+		tr.Outcome.Debounced = true
+		return tr, nil
+	}
 
 	want := d.Desired()
 	pass := stickyPass(f, d)

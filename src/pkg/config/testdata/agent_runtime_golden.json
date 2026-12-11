@@ -203,6 +203,7 @@
           "CIFailureCooldown": ""
         },
         "PresenceWindow": "",
+        "Debounce": "",
         "ContributorGraceOnline": "",
         "ContributorGraceOffline": "",
         "AbandonAfter": "",
