@@ -91,6 +91,9 @@ func paneShowsConsentScreen(pane string) bool {
 //
 // Stops when the main Claude Code input prompt appears ("esc to interrupt").
 func (m *Manager) dismissInferencePrompts(agent *AgentProcess) {
+	// Launch, re-adoption of a surviving pane and the stuck-consent watcher
+	// each start this loop; overlapping loops typed into the same menu and
+	// each logged their own timeout (hivecommons/hive#22991).
 	if !agent.promptDismissRunning.CompareAndSwap(false, true) {
 		m.logger.Debug("inference prompt dismissal already running", "agent", agent.Name)
 		return
