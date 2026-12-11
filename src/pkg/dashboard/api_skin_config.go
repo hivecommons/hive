@@ -90,7 +90,7 @@ func (s *Server) handleDashboardSkinPut(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := config.DashboardThemeEffective(next); err != nil {
+	if _, err := config.DashboardThemeEffective(next); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
