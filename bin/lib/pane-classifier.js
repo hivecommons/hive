@@ -781,6 +781,20 @@ function classifyReadiness(text, backend) {
       // call, and in a pane six exchanges deep with the splash long since
       // scrolled away.
       if (/─+\d+%─|^\s*╰─/m.test(recent)) return 'ready';
+  } else if (backend === 'freebuff') {
+      // Captured live (freebuff 0.2.38, tmux -x 200 -y 50; fixtures
+      // freebuff_*.pane.txt). Signed out, the TUI draws only its logo and
+      // "Press ENTER to login..." — Enter opens a browser login the relay
+      // cannot finish, so this is needs-login, never onboarding. Signed in,
+      // the input box always carries one of two placeholders: "Enter a
+      // coding task or / for commands" when idle, "Add to the current task
+      // (/ for commands)" while a turn runs. Both sit in the last few rows
+      // with only the model/cwd footer and "? for help" below them, and an
+      // ad box (arbitrary sponsor text) above them, so the match is on the
+      // placeholder wording, not on generic words an ad could contain.
+      const recent = paneTail(text, 15);
+      if (/Press ENTER to login/i.test(recent)) return 'needs-login';
+      if (/Enter a coding task or \/ for commands|Add to the current task \(\/ for commands\)/.test(recent)) return 'ready';
   } else {
     if (/>\s*$|❯|\$\s*$/.test(text)) return 'ready';
   }
@@ -1388,6 +1402,18 @@ function classifyPane(text, backend, deps = {}) {
     const agyBusyMarker = /esc to cancel/.test(agyTail);
     isWorking = agyBusyMarker ||
       (!hasIdlePrompt && /Running|Searching|Reading|Writing|Editing/i.test(agyTail));
+  } else if (backend === 'freebuff') {
+    // freebuff 0.2.38 (fixtures freebuff_busy / freebuff_idle): while a turn
+    // runs, a "working... <N>s ■ Esc" row sits above the input box and the
+    // placeholder reads "Add to the current task"; once the turn ends both
+    // go and the placeholder returns to "Enter a coding task". Freebuff
+    // prints no completion banner of its own, so completion is the idle
+    // prompt plus the HIVE_VERDICT line the relay already looks for.
+    const freebuffTail = paneTail(text, 15);
+    hasIdlePrompt = /Enter a coding task or \/ for commands/.test(freebuffTail);
+    hasCompletionMarker = true;
+    isWorking = /^\s*working\.\.\.(?:\s|$)/m.test(freebuffTail) ||
+      /Add to the current task \(\/ for commands\)/.test(freebuffTail);
   } else {
     hasIdlePrompt = />\s*$|\$\s*$/.test(text);
     hasCompletionMarker = /completed|done|finished/i.test(text);

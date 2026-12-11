@@ -4759,7 +4759,9 @@ function warnOnProtocolDrift(hub, hubVersion) {
 // "Cannot read properties of undefined (reading 'maxTokens')" (bobshell 1.0.6).
 // openhands has no --model flag at all: its model is the LLM_MODEL environment
 // variable, which headlessChildEnv() populates from AGENT_MODEL.
-const NO_MODEL_FLAG_BACKENDS = ['goose', 'bob', 'openhands'];
+// freebuff has no --model flag either (0.2.38 rejects it as an unknown
+// option): Freebuff picks the model itself and /model in the TUI changes it.
+const NO_MODEL_FLAG_BACKENDS = ['goose', 'bob', 'openhands', 'freebuff'];
 
 // headlessChildEnv returns the environment for a headless one-shot child.
 // Backends that take their model from the environment rather than argv get it

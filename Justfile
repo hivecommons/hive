@@ -391,6 +391,22 @@ contribute-check-backend backend="claude":
           exit 1
         fi
         ;;
+      freebuff)
+        if command -v freebuff &>/dev/null; then
+          echo "Freebuff CLI detected ($(freebuff --version 2>&1 | head -1))"
+          echo "  Free, ad-supported build of Codebuff. Freebuff picks the model; /model in the TUI changes it."
+          echo "  Freebuff's terms say it may use your session data for AI training."
+          echo "  Auth: run 'freebuff' once and press Enter to sign in (credentials stored at ~/.config/manicode/credentials.json)"
+          echo "  freebuff has NO sandbox or approval flag and no one-shot mode: it runs as an interactive TUI,"
+          echo "  and local mode refuses to launch without HIVE_FREEBUFF_DANGEROUSLY_RUN_UNCONFINED=1."
+          if [[ ! -s "$HOME/.config/manicode/credentials.json" ]]; then
+            echo "  WARNING: ~/.config/manicode/credentials.json not found — freebuff will stop at its login screen."
+          fi
+        else
+          echo "ERROR: freebuff CLI not found. Install: npm install -g freebuff"
+          exit 1
+        fi
+        ;;
       *)
         echo "ERROR: Unknown backend '{{backend}}'. Supported: ${KNOWN_BACKENDS// /, }"
         exit 1
@@ -1082,9 +1098,9 @@ contribute-hive backend="" mode="docker": check-version
     # would otherwise start and only then report "<backend> CLI not found".
     # Same list contribute-check-backend accepts.
     case "$BACKEND" in
-      claude|copilot|gemini|bob|goose|codex|pi|litellm|agy|opencode|kilo|openhands|muse|omp) ;;
+      claude|copilot|gemini|bob|goose|codex|pi|litellm|agy|opencode|kilo|openhands|muse|omp|freebuff) ;;
       *)
-        echo "ERROR: Unknown backend '${BACKEND}'. Supported: claude, copilot, goose, codex, pi, bob, agy, litellm, opencode, kilo, muse, omp, openhands"
+        echo "ERROR: Unknown backend '${BACKEND}'. Supported: claude, copilot, goose, codex, pi, bob, agy, litellm, opencode, kilo, muse, omp, openhands, freebuff"
         echo "  Usage: just contribute-hive [backend] [docker|local|krun]"
         exit 1
         ;;
@@ -1200,6 +1216,14 @@ contribute-hive backend="" mode="docker": check-version
     fi
     unset HIVE_MLX_LAUNCH_MODEL _MLX_LAUNCH_MODEL
     # End MLX-only launch override.
+    # Freebuff is local-only: the contributor image does not install it, and
+    # its sign-in is a browser login with no env-injected credential, so a
+    # container launch would only fail later with "CLI not found". Say so now.
+    if [[ "$BACKEND" == "freebuff" && "$_MODE" != "local" ]]; then
+      echo "ERROR: freebuff runs only in local mode (it is not in the contributor image)."
+      echo "  just contribute-hive freebuff local"
+      exit 1
+    fi
     # Bob has no headless credential other than its API key — without it the
     # agent would launch and sit at Bob's key prompt forever. Fail fast.
     if [[ "$BACKEND" == "bob" && -z "${BOB_API_KEY:-}" && -z "${BOBSHELL_API_KEY:-}" ]]; then
@@ -1480,9 +1504,9 @@ contribute-hive backend="" mode="docker": check-version
         codex)
           PERM_FLAG=$(backend_perm_flag_shell "$BACKEND" 2>/dev/null || echo "")
           ;;
-        goose|agy|bob|pi|aider|kilo|omp|openhands|omnigent|cline)
+        goose|agy|bob|pi|aider|kilo|omp|openhands|omnigent|cline|freebuff)
           # No sandbox, filesystem allowlist, or command deny-list exists for
-          # any of these nine (see the "no confinement mechanism at all"
+          # any of these (see the "no confinement mechanism at all"
           # block in backends.conf) — refuse to launch unconfined by
           # default rather than silently grant full host access (#4918).
           if ! PERM_FLAG=$(unconfined_local_perm_flag_shell "$BACKEND"); then

@@ -447,6 +447,19 @@ detect_cli() {
         echo "NOT_AUTHED"
       fi
       ;;
+    freebuff)
+      # `freebuff --version` exits 0 with no credential at all (verified
+      # against 0.2.38 with an empty HOME), so the binary alone proves
+      # nothing. Probe the sign-in Freebuff writes after its browser login:
+      # ~/.config/manicode/credentials.json (Codebuff's historical name).
+      if ! freebuff --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -s "${HOME}/.config/manicode/credentials.json" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
     *)
       echo "UNKNOWN"
       ;;

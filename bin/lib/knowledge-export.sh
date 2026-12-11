@@ -531,6 +531,11 @@ GOOSECFG
       ln -sf "$agent_md" "${dest_dir}/AGENTS.md"
       ln -sf "$agent_md" "${dest_dir}/CLAUDE.md"
       ;;
+    freebuff)
+      # Freebuff (Codebuff) reads AGENTS.md / CLAUDE.md project instructions.
+      ln -sf "$agent_md" "${dest_dir}/AGENTS.md"
+      ln -sf "$agent_md" "${dest_dir}/CLAUDE.md"
+      ;;
     *)
       ln -sf "$agent_md" "${dest_dir}/CLAUDE.md"
       ;;

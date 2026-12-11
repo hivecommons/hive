@@ -13668,6 +13668,22 @@ test('pane-classifier: copilot 1.0.88 footer chrome ("/ commands" without "for h
     paneClassifier.classifyPane('/ commands for help\nesc cancel\n', 'copilot'), paneClassifier.PANE_STATE_WORKING);
 });
 
+test('pane-classifier: Freebuff captured chrome distinguishes ready, login, busy, and idle states', () => {
+  const fixture = (name) => fs.readFileSync(path.join(PANE_FIXTURES_DIR, `${name}.pane.txt`), 'utf8');
+  assert.strictEqual(paneClassifier.classifyReadiness(fixture('freebuff_ready'), 'freebuff'), 'ready');
+  assert.strictEqual(paneClassifier.classifyReadiness(fixture('freebuff_busy'), 'freebuff'), 'ready');
+  // "Press ENTER to login..." opens a browser login: never auto-dismissed.
+  assert.strictEqual(paneClassifier.classifyReadiness(fixture('freebuff_login'), 'freebuff'), 'needs-login');
+  assert.strictEqual(paneClassifier.blockingPromptKey(fixture('freebuff_login'), 'freebuff'), null);
+  assert.strictEqual(
+    paneClassifier.classifyPane(fixture('freebuff_busy'), 'freebuff'), paneClassifier.PANE_STATE_WORKING);
+  assert.strictEqual(
+    paneClassifier.classifyPane(fixture('freebuff_idle'), 'freebuff'), paneClassifier.PANE_STATE_IDLE_COMPLETE);
+  // The generic fallback (a trailing '>' or '$') never matches Freebuff's
+  // chrome, which is why the backend needs its own branch.
+  assert.strictEqual(paneClassifier.classifyReadiness(fixture('freebuff_ready'), 'unknown-backend'), 'starting');
+});
+
 test('pane-classifier: OMP captured chrome distinguishes ready, onboarding, login, busy, idle, and verdict states', () => {
   const fixture = (name) => fs.readFileSync(path.join(PANE_FIXTURES_DIR, `${name}.pane.txt`), 'utf8');
   assert.strictEqual(paneClassifier.classifyReadiness(fixture('omp_ready'), 'omp'), 'ready');
