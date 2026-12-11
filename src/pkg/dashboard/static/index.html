@@ -3008,7 +3008,8 @@
       .ham-phone-person .ham-person-ico { width: var(--fs-base); height: var(--fs-base); }
       .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
       .ham-phone-strip > .ham-strip { display: none; }
-      .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: 0; height: auto; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
+      .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
+      .ham-phone-state .ham-pill::before { content: ""; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }
       .ham-phone-state .ham-pill .ham-pill-step, .ham-phone-state .ham-pill .ham-pill-label { min-width: 0; white-space: nowrap; }
       .ham-phone-state .ham-pill .ham-pill-label { overflow: hidden; text-overflow: ellipsis; }
       .ham-phone-state .ham-pill .ham-pill-since { display: none; }

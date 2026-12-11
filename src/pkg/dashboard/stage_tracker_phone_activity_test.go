@@ -48,6 +48,7 @@ func TestStageTrackerPhoneActivityCSS(t *testing.T) {
 		"-webkit-line-clamp: var(--ham-phone-title-clamp);",
 		".ham-phone-title-text.ham-title-expanded { display: block;",
 		".ham-phone-state .ham-pill { position: relative; z-index: 2;",
+		".ham-phone-state .ham-pill::before { content: \"\"; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);",
 		".ham-phone-person { display: inline-flex;",
 		"background: var(--ham-phone-soft-bg);",
 		".ham-phone-claim.ham-claim-stale { border-color: var(--ham-phone-warn-line); background: var(--ham-phone-warn-bg);",
