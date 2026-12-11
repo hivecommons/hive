@@ -49,6 +49,7 @@
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.18);
   --shadow-raised: 0 4px 16px rgba(0, 0, 0, 0.45);
   --shadow-modal: 0 20px 60px rgba(0, 0, 0, 0.5);
+  --shadow-bar: 0 -4px 16px rgba(0, 0, 0, 0.25);
 
   /* Surfaces, lines, and text */
   --surface-0: #080b0f;
@@ -280,6 +281,7 @@ body.light-mode {
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.08);
   --shadow-raised: 0 4px 16px rgba(15, 23, 42, 0.12);
   --shadow-modal: 0 20px 60px rgba(15, 23, 42, 0.15);
+  --shadow-bar: 0 -4px 16px rgba(15, 23, 42, 0.18);
   --overlay-scrim: rgba(17, 24, 39, 0.36);
   --brand: #9a5f0b;
   --status-ok: #16a34a;

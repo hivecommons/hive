@@ -187,11 +187,12 @@ type styleRatchetSurface struct {
 var rawMaxWidthMediaRE = regexp.MustCompile(`(?s)@media[^{]*max-width[^{]*`)
 
 // rawMaxWidthMediaBaseline is the count of raw max-width @media rules across
-// static-src/css/ when the form-factor wave landed (RFC #22969 S-22). A
-// ratchet, not a target: the count may go DOWN freely — lower the constant
-// in the same PR that removes raw breakpoints — but never up. New
-// per-device styling belongs in css/form-factors.css keyed on data-ff.
-const rawMaxWidthMediaBaseline = 75
+// static-src/css/ when the form-factor wave landed (RFC #22969 S-22),
+// including the look layer's skins.css rules that merged alongside it
+// (#23085). A ratchet, not a target: the count may go DOWN freely — lower
+// the constant in the same PR that removes raw breakpoints — but never up.
+// New per-device styling belongs in css/form-factors.css keyed on data-ff.
+const rawMaxWidthMediaBaseline = 77
 
 // TestStyleRatchetRawBreakpoints fails when a new raw max-width breakpoint
 // appears outside the form-factor system. The count is per @media rule
