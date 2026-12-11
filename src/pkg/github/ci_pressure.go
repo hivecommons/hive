@@ -42,8 +42,9 @@ const ciPressureStaleQueuedAfter = 24 * time.Hour
 // ProbeCIPressure reads queued and in-progress run counts for repo with
 // exactly CIPressureProbeCalls list calls: one queued page (per_page=100, for
 // the total and the oldest age) and one in_progress page (per_page=1, total
-// only). First-page queued runs older than ciPressureStaleQueuedAfter are
-// dropped from both the total and the oldest age.
+// only). First-page queued runs whose current attempt (run_started_at, else
+// created_at) is older than ciPressureStaleQueuedAfter are dropped from both
+// the total and the oldest age.
 func (c *Client) ProbeCIPressure(ctx context.Context, repo string, now time.Time) (CIPressureProbe, error) {
 	var out CIPressureProbe
 	queued, _, err := c.client.Actions.ListRepositoryWorkflowRuns(ctx, c.org, repo, &gh.ListWorkflowRunsOptions{
@@ -54,8 +55,14 @@ func (c *Client) ProbeCIPressure(ctx context.Context, repo string, now time.Time
 	}
 	out.Queued = queued.GetTotalCount()
 	for _, run := range queued.WorkflowRuns {
-		if t := run.GetCreatedAt(); !t.IsZero() {
-			age := now.Sub(t.Time)
+		// A re-run keeps its original created_at; only run_started_at moves
+		// to the new attempt, so age from that (as merge_ci_gate.go does).
+		t := run.GetRunStartedAt().Time
+		if t.IsZero() {
+			t = run.GetCreatedAt().Time
+		}
+		if !t.IsZero() {
+			age := now.Sub(t)
 			if age > ciPressureStaleQueuedAfter {
 				out.Queued--
 				continue
