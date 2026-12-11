@@ -19,8 +19,8 @@ const (
 	CodeLicense          = "SKIN-META-003"
 	CodeSurface          = "SKIN-META-004"
 	CodeRemixOf          = "SKIN-META-005"
-	CodeThemeToken       = "SKIN-THEME-001"
-	CodeThemeTokenValue  = "SKIN-THEME-002"
+	CodeThemeToken       = "SKIN-THEME-001" // #nosec G101 -- a validation message code, not a credential
+	CodeThemeTokenValue  = "SKIN-THEME-002" // #nosec G101 -- a validation message code, not a credential
 	CodeThemeBackground  = "SKIN-THEME-003"
 	CodeThemeBase        = "SKIN-THEME-004"
 	CodeCSSSize          = "SKIN-CSS-001"

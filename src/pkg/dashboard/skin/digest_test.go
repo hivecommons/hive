@@ -82,8 +82,10 @@ func TestDigestStableAcrossKeyOrder(t *testing.T) {
 
 func TestDigestRepeatable(t *testing.T) {
 	s := validSkin()
-	if mustDigest(t, s) != mustDigest(t, s) {
-		t.Fatal("digest changed between calls")
+	first := mustDigest(t, s)
+	second := mustDigest(t, s)
+	if first != second {
+		t.Fatalf("digest changed between calls: %s vs %s", first, second)
 	}
 }
 
