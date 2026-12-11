@@ -1641,7 +1641,7 @@ dashboard:
               phone: { order: [overview-section, activity-monitor-section], only: true }
 ```
 
-A selection names a saved document or a built-in skin (`hive/<theme>`). Resolution is person, then device, then hive default, then the built-in theme. Saved documents may not use the reserved `hive/` owner; edit a built-in by duplicating it.
+A selection names a saved document or a built-in skin (`hive/<theme>`). Resolution is person, then device, then hive default, then the built-in theme. Saved documents may not use the reserved `hive/` owner; edit a built-in by duplicating it. A caller who is not the owner saves only under their own login prefix, so one viewer cannot overwrite another person's saved skin by id.
 A selection that names no saved document, or a document that no longer
 validates, falls back to the default look instead of breaking the dashboard.
 The spoke renders CSS from the validated document server side; the browser

@@ -194,6 +194,28 @@ func (s *Server) skinsPayload(r *http.Request, items []skinListItem) skinsRespon
 	}
 }
 
+// skinOwnerPrefix sanitizes an identity into the owner segment of a skin id,
+// matching the Studio's client-side rule.
+func skinOwnerPrefix(user string) string {
+	user = strings.ToLower(strings.TrimSpace(user))
+	var b strings.Builder
+	for _, r := range user {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		out = "local"
+	}
+	if len(out) > 39 {
+		out = out[:39]
+	}
+	return out
+}
+
 func jsonCodedError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -286,6 +308,16 @@ func (s *Server) handleSkinSave(w http.ResponseWriter, r *http.Request) {
 		jsonCodedError(w, http.StatusBadRequest, skinCodeSelection, "the "+skin.BuiltinOwner+"/ id space is reserved for built-in skins; duplicate the skin under your own name")
 		return
 	}
+	// A document's owner segment is its author namespace. Only an owner may
+	// save outside their own prefix, so one viewer cannot overwrite another
+	// person's saved skin by id.
+	if !requestIsOwner(r) {
+		prefix, _, ok := strings.Cut(doc.Metadata.ID, "/")
+		if !ok || prefix != skinOwnerPrefix(requestUser(r)) {
+			jsonCodedError(w, http.StatusForbidden, skinCodeSelection, "save the skin under your own login prefix ("+skinOwnerPrefix(requestUser(r))+"/...) or ask the hive owner")
+			return
+		}
+	}
 	if err := skin.Validate(doc); err != nil {
 		jsonProblemsError(w, http.StatusBadRequest, "the skin did not validate", skinProblems(err))
 		return
@@ -300,6 +332,23 @@ func (s *Server) handleSkinSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	doc.Digest = digest
+	scope := strings.TrimSpace(req.Scope)
+	if scope == "" {
+		scope = "person"
+	}
+	if req.Select {
+		// Saving and selecting must not be a side door around the guards on
+		// PUT /api/skins/selection: the hive default is owner-only and a
+		// hive with viewer_choice off pins everyone to it.
+		if scope == "hive" {
+			if !requireOwnerRole(w, r) {
+				return
+			}
+		} else if cfg, ok := s.skinsConfig(); ok && !cfg.ViewerChoiceEnabled() {
+			jsonCodedError(w, http.StatusForbidden, skinCodeViewerOff, "this hive pins every viewer to its default skin")
+			return
+		}
+	}
 	cfg, ok := s.skinsConfig()
 	if !ok {
 		jsonCodedError(w, http.StatusInternalServerError, skinCodeNoDocument, "config unavailable")
@@ -309,7 +358,7 @@ func (s *Server) handleSkinSave(w http.ResponseWriter, r *http.Request) {
 	cfg.Upsert(*doc)
 	device := normalizeSkinDevice(req.Device)
 	if req.Select {
-		if err := cfg.SetSelection(req.Scope, requestUser(r), device, doc.Metadata.ID); err != nil {
+		if err := cfg.SetSelection(scope, requestUser(r), device, doc.Metadata.ID); err != nil {
 			*cfg = before
 			jsonCodedError(w, http.StatusBadRequest, skinCodeSelection, err.Error())
 			return

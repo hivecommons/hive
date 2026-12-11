@@ -99,7 +99,7 @@ func TestSkinsAPI_DefaultWithoutDocuments(t *testing.T) {
 // per device, and the effective payload carries the phone layout (#23000).
 func TestSkinsAPI_SaveSelectAndPerDevicePersistence(t *testing.T) {
 	s := govServer(t)
-	doc := apiSkinDocument("clubanderson/api-skin")
+	doc := apiSkinDocument("alice/api-skin")
 	rec := skinRequest(s, http.MethodPost, "/api/skins", "alice", map[string]any{
 		"document": doc,
 		"select":   true,
@@ -164,7 +164,7 @@ func TestSkinsAPI_SaveSelectAndPerDevicePersistence(t *testing.T) {
 // coded problem, and nothing is saved (#23000, #23001).
 func TestSkinsAPI_RefusesMismatchedDigest(t *testing.T) {
 	s := govServer(t)
-	doc := apiSkinDocument("clubanderson/digest-skin")
+	doc := apiSkinDocument("alice/digest-skin")
 	doc.Digest = "sha256:" + strings.Repeat("0", 64)
 	rec := skinRequest(s, http.MethodPost, "/api/skins/preview", "alice", map[string]any{"document": doc})
 	if rec.Code != http.StatusOK {
@@ -296,7 +296,7 @@ func TestSkinsAPI_SchemaAndAuthoringContract(t *testing.T) {
 
 func TestSkinsAPI_SelectionRefusesUnknownSkin(t *testing.T) {
 	s := govServer(t)
-	rec := skinRequest(s, http.MethodPut, "/api/skins/selection", "alice", map[string]any{"skin_id": "clubanderson/not-saved"})
+	rec := skinRequest(s, http.MethodPut, "/api/skins/selection", "alice", map[string]any{"skin_id": "alice/not-saved"})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("selection = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -314,11 +314,11 @@ func TestSkinsAPI_SelectionRefusesUnknownSkin(t *testing.T) {
 // delete it; deletion clears the selections that named it.
 func TestSkinsAPI_GetAndDeleteDocument(t *testing.T) {
 	s := govServer(t)
-	doc := apiSkinDocument("clubanderson/editable-skin")
+	doc := apiSkinDocument("alice/editable-skin")
 	if rec := skinRequest(s, http.MethodPost, "/api/skins", "alice", map[string]any{"document": doc, "select": true}); rec.Code != http.StatusOK {
 		t.Fatalf("save = %d: %s", rec.Code, rec.Body.String())
 	}
-	rec := skinRequest(s, http.MethodGet, "/api/skins/document?id=clubanderson%2Feditable-skin", "alice", nil)
+	rec := skinRequest(s, http.MethodGet, "/api/skins/document?id=alice%2Feditable-skin", "alice", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -330,11 +330,11 @@ func TestSkinsAPI_GetAndDeleteDocument(t *testing.T) {
 		t.Fatalf("document = %+v, want the saved skin", got.Document)
 	}
 	// No owner marker: the delete route refuses.
-	if rec := skinRequest(s, http.MethodDelete, "/api/skins/document?id=clubanderson%2Feditable-skin", "alice", nil); rec.Code != http.StatusForbidden {
+	if rec := skinRequest(s, http.MethodDelete, "/api/skins/document?id=alice%2Feditable-skin", "alice", nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-owner delete = %d, want 403", rec.Code)
 	}
 	del := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodDelete, "/api/skins/document?id=clubanderson%2Feditable-skin", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/skins/document?id=alice%2Feditable-skin", nil)
 	markOwnerRequest(req)
 	s.mux.ServeHTTP(del, req)
 	if del.Code != http.StatusOK {
@@ -413,15 +413,50 @@ func TestSkinsAPI_RefusalPaths(t *testing.T) {
 	if rec := skinRequest(s, http.MethodPut, "/api/skins/selection", "alice", map[string]any{"skin_id": "", "scope": "hive"}); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-owner hive default = %d, want 403", rec.Code)
 	}
+	// Saving with select:true must not bypass the selection guards: the hive
+	// default needs the owner, and viewer_choice:off refuses a personal pick.
+	hivePick := skinRequest(s, http.MethodPost, "/api/skins", "alice", map[string]any{
+		"document": apiSkinDocument("alice/hive-pick"),
+		"select":   true,
+		"scope":    "hive",
+	})
+	if hivePick.Code != http.StatusForbidden {
+		t.Fatalf("non-owner hive selection on save = %d, want 403", hivePick.Code)
+	}
+	if _, ok := s.deps.Config.Dashboard.Skins.Document("alice/hive-pick"); ok {
+		t.Fatal("a refused save stored its document")
+	}
+	impersonate := skinRequest(s, http.MethodPost, "/api/skins", "alice", map[string]any{
+		"document": apiSkinDocument("clubanderson/someone-else"),
+	})
+	if impersonate.Code != http.StatusForbidden {
+		t.Fatalf("saving under another login = %d, want 403", impersonate.Code)
+	}
+	if _, ok := s.deps.Config.Dashboard.Skins.Document("clubanderson/someone-else"); ok {
+		t.Fatal("an impersonated document was stored")
+	}
+	off := false
+	pinned := govServer(t)
+	pinned.deps.Config.Dashboard.Skins.ViewerChoice = &off
+	pick := skinRequest(pinned, http.MethodPost, "/api/skins", "alice", map[string]any{
+		"document": apiSkinDocument("alice/pinned-pick"),
+		"select":   true,
+	})
+	if pick.Code != http.StatusForbidden {
+		t.Fatalf("personal selection with viewer_choice off = %d, want 403", pick.Code)
+	}
+	if _, ok := pinned.deps.Config.Dashboard.Skins.Document("alice/pinned-pick"); ok {
+		t.Fatal("a refused save stored its document while viewer_choice was off")
+	}
 	// No writable config source: saving is a 409 and the document is rolled
 	// back out of memory.
 	noSource := govServer(t)
 	noSource.deps.Config.SourcePath = ""
-	rec = skinRequest(noSource, http.MethodPost, "/api/skins", "alice", map[string]any{"document": apiSkinDocument("clubanderson/no-source")})
+	rec = skinRequest(noSource, http.MethodPost, "/api/skins", "alice", map[string]any{"document": apiSkinDocument("alice/no-source")})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("save without a config source = %d: %s", rec.Code, rec.Body.String())
 	}
-	if _, ok := noSource.deps.Config.Dashboard.Skins.Document("clubanderson/no-source"); ok {
+	if _, ok := noSource.deps.Config.Dashboard.Skins.Document("alice/no-source"); ok {
 		t.Fatal("a refused save stayed in memory")
 	}
 }
