@@ -89,6 +89,18 @@ func (c *Client) nativeStacksSupported(ctx context.Context) bool {
 	return support == 1
 }
 
+// NativeStacksSupported is nativeStacksSupported for callers outside the
+// package: active stacking (governor.stacked_prs.mode, hivecommons/hive#22846)
+// opens a new native-stack layer only when the GitHub serving the hive
+// exposes PullRequest.stackEntry, and holds the work as before otherwise.
+// The answer is cached, so a call costs nothing after the first probe.
+func (c *Client) NativeStacksSupported(ctx context.Context) bool {
+	if c == nil {
+		return false
+	}
+	return c.nativeStacksSupported(ctx)
+}
+
 const stackGraphQueryFmt = `query($owner:String!,$name:String!,$cursor:String){
   repository(owner:$owner,name:$name){
     pullRequests(states:OPEN,first:50,after:$cursor){

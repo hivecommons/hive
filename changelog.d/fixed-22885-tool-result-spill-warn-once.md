@@ -1,0 +1,1 @@
+- The OSS-model proxy now logs a failed tool-result spill once per agent, with the cause (for example a workspace it cannot write to), instead of on every oversized result; the result is still truncated safely, and the repeated warning no longer files an `unclassified_error_repeated` self-report (#22885).

@@ -339,14 +339,14 @@ func stageTrackerCIActivity(pr github.PullRequest, now time.Time) *StageTrackerA
 			break
 		}
 		out.Caption = "CI waiting · required check " + check + " hasn't reported for this head yet"
-		out.Detail = "Branch protection requires a check named " + check + ", but no check run or commit status with that name exists for the PR's current commit. Usually the workflow that produces it has not been triggered; a push, re-run, or label can start it."
+		out.Detail = "Branch protection requires a check named " + check + ", but no check run or commit status with that name exists for the PR's current commit. Usually the workflow that produces it has not been triggered, and a push, re-run, or label can start it; if the workflow ran and skipped the job that produces it (as some workflows do for a fork pull request), none of those will, and the PR waits on a person."
 	case "unknown":
 		if statusesMissing {
 			out.Caption = "CI unknown · commit statuses not observed for this head"
 			out.Detail = "A required check is reported as a commit status rather than a check run, and hive has not yet fetched commit statuses for the PR's current commit."
 		} else if noRunUnread[out.Blocker] {
 			out.Caption = "CI waiting · required check " + check + " hasn't reported for this head yet"
-			out.Detail = "Branch protection requires a check named " + check + ", but no check run with that name exists for the PR's current commit, and hive has not yet read its commit statuses. Usually the workflow that produces it has not been triggered; a push, re-run, or label can start it."
+			out.Detail = "Branch protection requires a check named " + check + ", but no check run with that name exists for the PR's current commit, and hive has not yet read its commit statuses. Usually the workflow that produces it has not been triggered, and a push, re-run, or label can start it; if the workflow ran and skipped the job that produces it (as some workflows do for a fork pull request), none of those will, and the PR waits on a person."
 		} else {
 			out.Caption = "CI unknown · " + check + " reported but with no conclusion"
 			out.Detail = "Required check " + check + " exists for the PR's current commit but hive cannot read a clear result from it (several runs share the name, or the run ended with no conclusion)."

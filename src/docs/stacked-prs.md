@@ -99,8 +99,8 @@ governor:
     head_containment: true
     body_convention: true
     on_stack_merged: off   # off | label | close
-    mode: off              # off | dependent | family (not used yet)
-    max_layers: 4          # at least 1 (not used yet)
+    mode: off              # off | dependent | family
+    max_layers: 4          # at least 1
     per_repo:
       owner/repo: { on_stack_merged: label }
   ci:
@@ -112,8 +112,49 @@ case-insensitively; a field a repository leaves unset inherits the hive-wide
 value.
 
 `mode` and `max_layers` are the configuration for active stacking
-([#22840](https://github.com/hivecommons/hive/issues/22840)); nothing acts on
-them yet. An unknown `mode` or a `max_layers` below 1 is a load error.
+([#22840](https://github.com/hivecommons/hive/issues/22840)). An unknown
+`mode` or a `max_layers` below 1 is a load error.
+
+With `mode: dependent` (and `family`, which includes it), an issue held by
+exactly one open "blocked by" dependency is offered at once when an open hive
+PR in the same repository closes that blocker
+([#22846](https://github.com/hivecommons/hive/issues/22846)). The kick tells
+the agent to branch off that PR's head and open its PR with that branch as
+the base, as the next layer of the PR's GitHub native stack; the native-stack
+rules above then apply. The issue stays held, as with `mode: off`, when the
+GitHub serving the hive has no `stackEntry`, when the blocker has no open PR
+or more than one, when that PR is from a fork or was not opened by the hive's
+App (a hive-attributed PR opened on a person's credentials does not count), when
+it is a native-stack layer other than the top one, or when the new layer
+would make the stack deeper than `max_layers`. Re-targeting after a closed
+bottom layer, `family` bundles and the comparison metrics are not built yet.
+
+### Stacking on the fix-main PR
+
+While a repository's default branch is red and the red-main breaker
+([#13630](https://github.com/hivecommons/hive/issues/13630)) pauses new PRs
+there, `mode: dependent` or `family` lets new work start on a fixed base
+instead of waiting ([#22889](https://github.com/hivecommons/hive/issues/22889)).
+When the repository's red-main fact names an open fix-main PR (the primary fix
+that red-main detection found: `fixes-main` label, a `Fixes` link to the
+tracking issue, or overlap with the failing files), each new issue offered for
+that repository is told to branch off the fix PR's head and open its PR with
+that branch as the base, as the next layer of the fix PR's GitHub native stack
+(`Stacked on #<fix>`). Its CI runs where the red check is fixed, and it lands
+right after the fix. The red-main notice in the kick names this exception, and
+hive-open-pr accepts a new PR whose base is the head branch of a detected,
+App-authored, same-repository fix PR not carried by a stack PR, while it keeps
+refusing every other new PR.
+
+The guards are dependent mode's: native stacks available, the fix PR in the
+same repository and authored by the hive's App (never a person's PR or a fork),
+the top layer of its stack, and within `max_layers`. A fix carried by a stack
+PR, the red-main tracking issue itself and work bundles are not stacked. When
+any guard fails, or the fix PR is not in the kick's PR view, the kick is
+exactly as with `mode: off`. PRs already held by the pause are not restacked
+(that would be a force-push); they keep the single re-run of their failed jobs
+once main is green. Once main is green, new work branches off the default
+branch again.
 
 ## Trust
 

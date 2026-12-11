@@ -183,6 +183,16 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 	// once at the end with its blockers so the deferral is visible and a
 	// reader can check it; when the blocker closes it is simply back.
 	ready, blocked := partitionBlockedIssues(offered)
+	// Active stacking (#22846): under governor.stacked_prs.mode dependent or
+	// family, a blocked issue whose blocker is in an open hive PR is offered
+	// now, as the next layer of that PR's native stack.
+	var stackPlans map[string]stackLayerPlan
+	if lease != nil {
+		ready, blocked, stackPlans = s.promoteStackableBlocked(ready, blocked, lease.prs)
+		// While main is red (#22889), new work in that repository stacks on
+		// the open hive fix-main PR instead of the red default branch.
+		stackPlans = s.planRedMainStacks(ready, stackPlans, lease)
+	}
 	if len(ready) == 0 && len(blocked) > 0 && len(bundles) == 0 {
 		b.WriteString("(none ready)\n")
 	}
@@ -202,6 +212,10 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 			if e.bundle != nil {
 				b.WriteString(fmt.Sprintf("  %s (+bundle %s)\n", issueDisplayRef(issue), bundleChildRefs(*e.bundle)))
 				b.WriteString(bundleDeltaLines(*e.bundle))
+				continue
+			}
+			if plan, ok := stackPlans[issueKey(issue)]; ok {
+				b.WriteString(fmt.Sprintf("  %s (stack on #%d, base %s)\n", issueDisplayRef(issue), plan.Prereq, plan.BaseRef))
 				continue
 			}
 			b.WriteString(fmt.Sprintf("  %s\n", issueDisplayRef(issue)))
@@ -238,6 +252,9 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 		b.WriteString(fmt.Sprintf("  %dm %s %s [%s] %s\n",
 			issue.AgeMinutes, issueDisplayRef(issue), issuePriorityMarker(issue),
 			strings.Join(labels, ","), title))
+		if plan, ok := stackPlans[issueKey(issue)]; ok {
+			b.WriteString(plan.kickLine())
+		}
 		if diff := s.upstreamPortDiffURL(issue); diff != "" {
 			b.WriteString(fmt.Sprintf("    ↳ upstream patch: %s — read it first, then port the change to this fork by hand; do not cherry-pick across repos\n", diff))
 		}
@@ -450,7 +467,7 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 				Repo:      repo,
 				Forge:     s.cfg.ForgeKindForRepo(repo),
 				Message:   msg,
-				IssueRefs: issueRefsForAgent(agentName, s.kickIssueRefs(s.withoutBundleHeld(agentName, targetIssues, targetActionable)), s.issueCap()),
+				IssueRefs: issueRefsForAgent(agentName, s.kickIssueRefs(s.withoutBundleHeld(agentName, targetIssues, targetActionable), kickPRView(targetActionable)), s.issueCap()),
 
 				supervisorFaults: faults,
 			})
