@@ -525,7 +525,7 @@ func blockedBacklogLabels(labels []string) []string {
 func blockedBacklogNote(repo string, pr int, file, baseRef string) string {
 	var b strings.Builder
 	b.WriteString(BlockedOnMarker(repo, pr))
-	fmt.Fprintf(&b, "\n**Blocked on PR #%d.** `%s` does not exist on `%s`; this finding tracks code the PR introduces, so there is nothing to ship until it lands. The hive lifts the `blocked` label when the PR merges or closes.\n\n", pr, strings.TrimSpace(file), baseRef)
+	fmt.Fprintf(&b, "\n**No action needed: waiting on PR #%d.** `%s` does not exist on `%s`; this finding tracks code the PR introduces, so there is nothing to ship until it lands. The hive lifts the `blocked` label when the PR merges or closes.\n\n", pr, strings.TrimSpace(file), baseRef)
 	return b.String()
 }
 
@@ -588,7 +588,9 @@ type blockedIssueTarget struct {
 // whose `blocked` the hive itself applied is lifted as a defect
 // (liftBlockedMarkerless, hivecommons/hive#13364); every other marker-less
 // block is a relay's verdict or a person's and stays. Lookup failures are
-// counted and skipped.
+// counted and skipped. Each pass also keeps `hive/waiting-on-pr` on the
+// blocked issues that wait on one open PR alone, and off the rest
+// (syncWaitingOnPRLabels, hivecommons/hive#23076).
 func ReconcileBlockedIssues(ctx context.Context, client *Client, result *ActionableResult, logger *slog.Logger) BlockedIssueResult {
 	var res BlockedIssueResult
 	if client == nil || client.client == nil || result == nil {
@@ -618,7 +620,8 @@ type BlockedSweepOptions struct {
 
 // SweepBlockedIssues lists open issues with the `blocked` label across repos
 // and reconciles their blocker status (unblocking settled blockers, re-targeting
-// on supersede, stripping help wanted on open blockers).
+// on supersede, stripping help wanted on open blockers, keeping
+// `hive/waiting-on-pr` in step with the wait).
 func (c *Client) SweepBlockedIssues(ctx context.Context, opts BlockedSweepOptions) (BlockedIssueResult, error) {
 	if c == nil || c.client == nil {
 		return BlockedIssueResult{}, ErrNoGitHubClient
@@ -673,7 +676,12 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 	}
 	lookups := 0
 	now := blockedSweepNow()
-	for _, t := range targets {
+	// verdicts: whether each target waits on an open PR alone, for
+	// syncWaitingOnPRLabels after the pass (hivecommons/hive#23076). A pass
+	// that read the comments and found anything else says waitNo; one that
+	// could not tell leaves waitUnknown.
+	verdicts := make([]waitVerdict, len(targets))
+	for i, t := range targets {
 		if ctx.Err() != nil {
 			break
 		}
@@ -699,6 +707,9 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			lookups++
 			scan, err := c.blockedSweepComments(ctx, t.repo, t.number, t.recheckAfter)
 			scanned = err == nil
+			if scanned {
+				verdicts[i] = waitNo
+			}
 			if scan.ok {
 				prRepo, prNumber, onIssue, ok = scan.prRepo, scan.pr, scan.issue, scan.ok
 				noteBlockedOnSeenRef(t.repo, t.number, blockedOnRef{repo: scan.prRepo, number: scan.pr, issue: scan.issue})
@@ -785,6 +796,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 			res.Errors++
 			logger.Warn("blocked sweep: tracked PR lookup failed", "repo", t.repo, "issue", t.number, "pr", prRepo+"#"+strconv.Itoa(prNumber), "error", err)
+			verdicts[i] = waitUnknown
 			continue
 		}
 		if settled {
@@ -799,6 +811,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 				if yErr != nil {
 					res.Errors++
 					logger.Warn("blocked sweep: superseding PR lookup failed", "repo", t.repo, "issue", t.number, "pr", prRepo+"#"+strconv.Itoa(supersededBy), "error", yErr)
+					verdicts[i] = waitUnknown
 					continue
 				}
 				if ySettled {
@@ -809,6 +822,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 					}
 					note := blockedSupersededSettledNote(prRepo, supersededBy, prNumber, c.unblockAdmission(t.labels))
 					c.postUnblockedNote(ctx, t.repo, t.number, note, logger)
+					verdicts[i] = waitNo
 					res.Unblocked++
 					logger.Info("blocked sweep: issue unblocked", "repo", t.repo, "issue", t.number, "pr", prRepo+"#"+strconv.Itoa(supersededBy), "superseded", prNumber)
 					continue
@@ -839,6 +853,11 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 				note := fmt.Sprintf("%s\nRe-targeted: blocker #%d was superseded by #%d.", BlockedOnMarker(prRepo, supersededBy), prNumber, supersededBy)
 				if err := c.CreateIssueCommentBudgeted(ctx, t.repo, t.number, note); err != nil {
 					logger.Warn("blocked sweep: re-target note not posted", "repo", t.repo, "issue", t.number, "error", err)
+					// The marker still names the closed PR; the next pass
+					// retries the re-target, so the label waits for it.
+					verdicts[i] = waitUnknown
+				} else if !owner && !artifact {
+					verdicts[i] = waitYes
 				}
 				stripBlockedHelpWanted(ctx, c, t, &res, logger)
 				res.Retargeted++
@@ -853,12 +872,19 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			}
 			note := blockedPRSettledNote(prRepo+"#"+strconv.Itoa(prNumber), c.unblockAdmission(t.labels))
 			c.postUnblockedNote(ctx, t.repo, t.number, note, logger)
+			verdicts[i] = waitNo
 			res.Unblocked++
 			logger.Info("blocked sweep: issue unblocked", "repo", t.repo, "issue", t.number, "pr", prRepo+"#"+strconv.Itoa(prNumber))
 			continue
 		}
+		// An owner step or an awaited artifact beside the PR still asks a
+		// person for something (selfClearingWaitMarker agrees).
+		if scanned && !owner && !artifact {
+			verdicts[i] = waitYes
+		}
 		stripBlockedHelpWanted(ctx, c, t, &res, logger)
 	}
+	c.syncWaitingOnPRLabels(ctx, targets, verdicts, logger)
 	return res
 }
 

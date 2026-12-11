@@ -2013,6 +2013,11 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 		// A PR whose verdict asks a person takes the answer whatever its
 		// stage label says.
 		PRDecisionAsked: prDecisionAskedFunc(cfg, logger),
+		// `/hive decision reroute` on a PR parked for a decision runs the
+		// dashboard's Reroute (hivecommons/hive#23077).
+		PRReroute: func(ctx context.Context, repo string, number int, actor, to string) string {
+			return dashSrv.RerouteFromDecision(ctx, repo, number, actor, to)
+		},
 		PRAudit: func(event github.PullRequestDecisionEvent) {
 			if dashSrv == nil {
 				return
@@ -3214,6 +3219,9 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	// (hivecommons/hive#22716); nil leaves every decider unconfirmed.
 	deciderPerms, _ := ghr.(reviewRepoWriterReader)
 	preparationHeads := reviewPreparationHeads(ctx, cfg, candidates, reviewPreparationObserver(cfg, ghr, logger), artifact, logger)
+	// Backlog items still blocked on each PR, for the reviewer to re-check
+	// (hivecommons/hive#23071); one ledger read per sweep.
+	blockedBacklog := github.ReviewBacklogBlockedItems()
 	prs := make([]review.PullRequest, 0, len(candidates))
 	for _, pr := range candidates {
 		lane := classify.Classify(github.Issue{Title: pr.Title, Labels: pr.Labels}).Lane
@@ -3267,6 +3275,9 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 			// (review.delta_rereview).
 			DeltaDiff:     reviewDeltaDiffFor(ctx, cfg, ghr, artifact, state, fullRepo, pr.Number, pr.BaseRef, pr.HeadSHA, pr.BodyDigest),
 			BaseDiffEmpty: pr.BaseDiffEmpty,
+			// Open backlog items this PR's earlier reviews filed and parked
+			// on it, re-checked at this head (hivecommons/hive#23071).
+			BlockedBacklog: blockedBacklog(fullRepo, pr.Number),
 			// Reviewer slots go to heads whose verdict unblocks a merge
 			// first and to heads whose CI is still running last
 			// (hivecommons/hive#15823).

@@ -288,6 +288,12 @@ type IssueClaim struct {
 	// repeated only once the issue's UpdatedAt moves past it, so a claim
 	// costs at most one timeline read per issue activity, not one per pass.
 	ReopenCheckedAt time.Time `json:"reopen_checked_at,omitempty"`
+	// UpstreamRef is set on a claim recovered from an upstream-watch issue's
+	// `upstream-ref` marker matching an upstream PR the open PR names
+	// (hivecommons/hive#23070), e.g. "owner/repo#186". Such a claim covers
+	// the issue but is not Closing, and no closing link or keyword is ever
+	// added for it: the hive marks the issue covered, it does not close it.
+	UpstreamRef string `json:"upstream_ref,omitempty"`
 }
 
 // ReopenedAfterMerge reports whether a person reopened the claimed issue
@@ -1201,6 +1207,7 @@ func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, s
 	var history []IssuePRRecord
 	var firstErr error
 	openPRs := &OpenPRListing{}
+	var upstreamMentions []UpstreamPortMention
 
 	// Claims are what dispatch reads to decide who is already working what; a
 	// paused repo must contribute none (#6203).
@@ -1228,6 +1235,9 @@ func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, s
 					continue
 				}
 				openPRs.addPR(owner, repoName, pr.GetNumber())
+				if m, ok := upstreamPortMentionFromPR(pr, repo, identity, now); ok {
+					upstreamMentions = append(upstreamMentions, m)
+				}
 				prClaims := claimsFromPR(pr, repo, identity, now)
 				c.canonicalizeClaimRepos(prClaims)
 				for i := range prClaims {
@@ -1351,7 +1361,7 @@ func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, s
 		}
 	}
 
-	return ClaimScan{Claims: claims, History: history, StartedAt: now, OpenPRs: openPRs}, firstErr
+	return ClaimScan{Claims: claims, History: history, StartedAt: now, OpenPRs: openPRs, UpstreamMentions: upstreamMentions}, firstErr
 }
 
 func (c *Client) prTerminalMergedBy(ctx context.Context, owner, repo string, pr *gh.PullRequest) string {
@@ -2186,6 +2196,7 @@ func claimContext(c IssueClaim, decision string) *IssueClaimContext {
 		Reference:      c.Reference,
 		MergedPR:       c.MergedPR,
 		MergedAt:       c.MergedAt,
+		UpstreamRef:    c.UpstreamRef,
 		Decision:       decision,
 	}
 }
@@ -2631,6 +2642,14 @@ func SyncIssuePRClaimLabels(ctx context.Context, client *Client, result *Actiona
 						logger.Debug("not linking issue to reference-only PR; a closing link would auto-close the issue on merge", "repo", issue.Repo, "issue", issue.Number, "pr", claim.PRNumber)
 					}
 				}
+			} else if claim.UpstreamRef != "" {
+				// The PR names the upstream change this issue tracks but not
+				// the issue itself (hivecommons/hive#23070): a closing link
+				// would close it on merge, which nobody asked for. The
+				// covered-by-PR stage and its comment are the signal.
+				if logger != nil {
+					logger.Debug("not linking issue to PR that covers it only by upstream ref", "repo", issue.Repo, "issue", issue.Number, "pr", claim.PRNumber, "upstream_ref", claim.UpstreamRef)
+				}
 			} else if res, err := client.EnsureClosingIssueLink(ctx, issue.Repo, claim.PRNumber, issue.Number); err != nil {
 				linksRateLimited = logPRClaimLinkError(logger, "linking issue to covering PR failed; will retry next sweep", issue.Repo, issue.Number, claim.PRNumber, err)
 			} else if res.Linked && logger != nil {
@@ -2763,7 +2782,7 @@ func ApplyDuplicatePRGuardScoped(
 			"cached_claims", ledger.Len(),
 		)
 	}
-	ledger.ReconcileScan(scan, authoritative, OpenIssuesOf(result))
+	ledger.ReconcileScan(withUpstreamPortClaims(scan, result), authoritative, OpenIssuesOf(result))
 	// Churn history accumulates from whatever the scan DID return, partial or
 	// not (#7995): a record is an observation that a pull request existed in a
 	// state, which a later failure cannot falsify.

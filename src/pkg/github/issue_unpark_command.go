@@ -280,6 +280,13 @@ type IssueUnparkSweepOptions struct {
 	// the self-authored lane sets for a human approval or changes_requested
 	// review. nil (not configured) means no PR decision is acted on.
 	TrustedMerger func(login string) bool
+	// PRReroute answers a trusted maintainer's `/hive decision reroute
+	// [@login]` on a PR parked for a decision (hivecommons/hive#23077): it
+	// hands the PR's follow-up work to another online clanker, as the
+	// dashboard row's Reroute does, and returns the reply to post. to is
+	// "" for any online clanker. nil leaves the command to the ordinary
+	// `/hive decision` path.
+	PRReroute func(ctx context.Context, repo string, number int, actor, to string) string
 	// PRAudit, when set, is called once per PR decision routed to the fix lane.
 	PRAudit func(PullRequestDecisionEvent)
 	// ClosedAudit, when set, is called once per parked issue a maintainer's
@@ -511,6 +518,12 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				c.logger.Warn("unpark sweep skipped attention commands", "repo", repo, "item", issue.GetNumber(), "error", err)
 			}
 			labels := issueLabelNames(issue.Labels)
+			// The blocked sweep only visits blocked issues, so a
+			// hive/waiting-on-pr left behind when something else took
+			// `blocked` off comes off here (hivecommons/hive#23076).
+			if !issue.IsPullRequest() && issueHasLabel(labels, WaitingOnPRLabel) && !hasBlockedLabel(labels) {
+				c.dropWaitingOnPRLabel(ctx, repo, issue.GetNumber(), c.logger)
+			}
 			// A bound model's reply verbs follow the item's current model
 			// state (hivecommons/hive#18357): on a PR or an issue that is not
 			// parked, a `/hive <verb>` the state offers is answered here.
@@ -826,7 +839,13 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	// get is still answered.
 	held := isHeldAfterDecision(issueLabelNames(issue.Labels))
 	if !labelDriven && !held {
-		if err := c.ensureUnparkNoticeComment(ctx, owner, repo, issue, comments, releasePolicy.enabled); err != nil {
+		// A wait on an open PR clears itself (hivecommons/hive#23073): no
+		// maintainer menu, and an earlier one says no action is needed.
+		if prRepo, pr, ok := c.selfClearingPRWait(ctx, issue, comments, menu); ok {
+			if err := c.settleSelfClearingWaitNotice(ctx, owner, repo, issue, comments, selfClearingWaitNotice(owner+"/"+repo, prRepo, pr)); err != nil {
+				return false, err
+			}
+		} else if err := c.ensureUnparkNoticeComment(ctx, owner, repo, issue, comments, releasePolicy.enabled); err != nil {
 			return false, err
 		}
 	}
@@ -1462,6 +1481,8 @@ func hasIssueParkingLabel(labels []string) bool {
 func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string, number int, labels []string, actor string, liftNeedsHuman bool) ([]string, error) {
 	var removed, stageLabels []string
 	toClear := append(c.parkingLabelsPresent(labels), c.unparkDoneVerdictLabels()...)
+	// A lifted park no longer waits on anything (hivecommons/hive#23076).
+	toClear = append(toClear, WaitingOnPRLabel)
 	for _, label := range toClear {
 		if !labelPresent(labels, label) {
 			continue

@@ -384,6 +384,15 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := dashboardtheme.ValidateSelection(c.Dashboard.Theme, c.Dashboard.ThemeOverrides); err != nil {
 		return err
 	}
+	if err := ValidateDashboardSkinRef(c.Dashboard.Skin); err != nil {
+		return err
+	}
+	if err := ValidateDashboardSkinsPolicy(c.Dashboard.Skins); err != nil {
+		return err
+	}
+	if err := ValidateDashboardOnboarding(c.Dashboard.Onboarding); err != nil {
+		return err
+	}
 	if normalized, err := NormalizeContributeHelpLinks(c.Contribute.HelpLinks); err != nil {
 		return err
 	} else {

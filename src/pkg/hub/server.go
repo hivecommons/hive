@@ -1899,6 +1899,10 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("GET /api/docs", s.serveStatic("static/api-docs.html"))
 	s.mux.HandleFunc("GET /tokens.css", s.serveStatic("static/tokens.css"))
 	s.mux.HandleFunc("GET /components.css", s.serveStatic("static/components.css"))
+	// Hub skin engine (RFC #22969, S-32/S-45): the built-in skin catalogue
+	// and compiled skin CSS the My Hives dashboard links, plus the /skins
+	// redirect to the marketplace storefront in hivecommons/docs.
+	s.registerSkinRoutes()
 	s.mux.HandleFunc("GET /api/reading-list", s.handleReadingList)
 	s.mux.HandleFunc("GET /reading", s.serveStatic("static/reading.html"))
 	s.mux.HandleFunc("GET /robots.txt", s.handleRobotsTxt)

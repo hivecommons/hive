@@ -559,9 +559,23 @@ func mixHex(base, accent string, accentRatio float64) string {
 	if accentRatio > 1 {
 		accentRatio = 1
 	}
-	baseRatio := 1 - accentRatio
-	return fmt.Sprintf("#%02x%02x%02x", int(float64(br)*baseRatio+float64(ar)*accentRatio+0.5), int(float64(bg)*baseRatio+float64(ag)*accentRatio+0.5), int(float64(bb)*baseRatio+float64(ab)*accentRatio+0.5))
+	// Integer fixed-point mixing. The float form
+	// base*baseRatio+accent*accentRatio is exactly the expression the Go
+	// spec lets a compiler contract into a fused multiply-add, and gc does
+	// so on arm64 but not on amd64 — the derived light-mode colours (and
+	// every ETag and skin sidecar over them) came out one channel value
+	// apart depending on the CPU that built the binary. Whole per-mille
+	// arithmetic cannot contract and is exact on every architecture.
+	accentPermille := int(accentRatio*mixPermille + 0.5)
+	mixChannel := func(base, accent int) int {
+		return (base*(mixPermille-accentPermille) + accent*accentPermille + mixPermille/2) / mixPermille
+	}
+	return fmt.Sprintf("#%02x%02x%02x", mixChannel(br, ar), mixChannel(bg, ag), mixChannel(bb, ab))
 }
+
+// mixPermille is the fixed-point scale mixHex mixes at: one part in a
+// thousand, well under the 1/255 channel granularity the result rounds to.
+const mixPermille = 1000
 
 func hexRGB(value string) (int, int, int, bool) {
 	rgb, ok := parseHexColor(value)

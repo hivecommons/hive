@@ -6949,6 +6949,14 @@ function preemptInteractiveSession(msg, hub) {
     `4. Wait for the relay to tell you to resume ${parked}; do not resume immediately after printing the marker.`,
   ].join('\n');
   console.log(`fix-pr ${fixPRLabel(msg)}: preempting the primary task (no parallel capacity)`);
+  // #22997: the primary's own prompt may still be queued for a CLI that is
+  // coming up; the interrupt is about to take that single slot. Keep it so the
+  // primary is handed its instructions, not just told to resume, once the
+  // interrupt settles.
+  if (currentTask && pendingTask !== null && pendingTaskId === currentTask.task_id) {
+    displacedPrimaryPrompt = { text: pendingTask, taskId: pendingTaskId };
+    console.log(`fix-pr ${fixPRLabel(msg)}: the primary prompt for ${currentTask.task_id} has not reached the agent yet; it is delivered after the interrupt`);
+  }
   tmuxSendKeys(prompt);
 }
 
@@ -7003,7 +7011,16 @@ function settlePreemptingFix(ok, reason) {
   }
   releaseHeldFixes(hub);
   if (currentTask && !preemptingFix) {
-    tmuxSendKeys(`The fix interrupt is settled. Resume ${sanitizeHubText(currentTask.repo)}#${currentTask.number} now.`);
+    const displaced = displacedPrimaryPrompt;
+    displacedPrimaryPrompt = null;
+    if (displaced && displaced.taskId === currentTask.task_id) {
+      // The agent never received the primary assignment (#22997): a resume
+      // line would ask it to continue work it knows nothing about.
+      console.log(`Delivering the primary prompt for ${currentTask.task_id} that the interrupt displaced`);
+      tmuxSendKeys(`The fix interrupt is settled. Now start ${sanitizeHubText(currentTask.repo)}#${currentTask.number}; its assignment follows.\n\n${displaced.text}`);
+    } else {
+      tmuxSendKeys(`The fix interrupt is settled. Resume ${sanitizeHubText(currentTask.repo)}#${currentTask.number} now.`);
+    }
   }
 }
 
@@ -8363,6 +8380,14 @@ let pendingTask = null;
 // task-exit path now discards the queue, and flushPendingTask() refuses to type
 // a prompt whose owner is not the task the relay currently holds.
 let pendingTaskId = null;
+// The primary task's prompt that a fix-pr interrupt displaced from the queue
+// before it ever reached the agent (#22997): { text, taskId } or null. The
+// queue holds one prompt, so an interrupt arriving while the primary prompt
+// waits for CLI readiness (e.g. across the periodic memory-cleanup restart)
+// replaced it, and the agent was later told to "resume" a task it was never
+// given. settlePreemptingFix() delivers it in place of the resume line; it
+// dies with its task exactly as the queue does (discardPendingTask).
+let displacedPrimaryPrompt = null;
 // True once a CLI-readiness wait has timed out and we handed its task back.
 // Used so the eventual recovery re-advertises availability to the hub, which
 // we deliberately withheld at failure time (see armCLIReadyWait).
@@ -8460,6 +8485,10 @@ function queuePendingTask(text) {
 // on never came up (#7779). Called from every task-exit path, and by
 // flushPendingTask() itself when the owner no longer matches.
 function discardPendingTask(why) {
+  if (displacedPrimaryPrompt) {
+    console.log(`Dropping the displaced primary prompt for ${displacedPrimaryPrompt.taskId} — ${why}`);
+    displacedPrimaryPrompt = null;
+  }
   if (pendingTask === null) return;
   console.log(`Dropping the queued prompt for ${pendingTaskId || 'no task'} — ${why}`);
   pendingTask = null;
@@ -10438,6 +10467,7 @@ function stopAgentForTaskExit(opts) {
   // that is no longer ours must not keep its credential under any branch.
   dropTaskCredential();
   clearTaskFooter();
+  displacedPrimaryPrompt = null;
   if (preemptingFix) {
     const fix = preemptingFix;
     preemptingFix = null;
@@ -11425,7 +11455,8 @@ function markIssueBlocked(task, reason) {
     markIssueLabel(task, reason, NEEDS_HUMAN_LABEL, 'Waiting on a person (an admin, maintainer or operator) to act; not contributor work until a human clears the label', 'blocked');
     return;
   }
-  markIssueLabel(task, reason, BLOCKED_WORKFLOW_LABEL, 'Waiting on something outside this repository; not contributor work until a human clears the label', 'blocked',
+  // Same text as BlockedLabelDescription in src/pkg/github/issue_blocked_waiting_label.go (hivecommons/hive#23076).
+  markIssueLabel(task, reason, BLOCKED_WORKFLOW_LABEL, 'Waiting on another issue or PR. With hive/waiting-on-pr it clears itself; without it, see the issue.', 'blocked',
     (env, issueURL) => postOwnerActionMarker(issueURL, reason, env, task));
 }
 
@@ -14213,6 +14244,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     // was set up under.
     setPendingTask: (v) => { pendingTask = v; pendingTaskId = (v !== null && currentTask) ? currentTask.task_id : null; },
     getPendingTaskId: () => pendingTaskId,
+    getDisplacedPrimaryPrompt: () => displacedPrimaryPrompt,
     // Per-task prompt-delivery surface (kubestellar/hive#5650).
     getTaskPromptDelivered: () => taskPromptDelivered,
     setTaskPromptDelivered: (v) => { taskPromptDelivered = v; },

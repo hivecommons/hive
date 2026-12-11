@@ -17811,6 +17811,53 @@ test('#12436 preempt: the interactive primary is told to park, fix and resume; t
   } finally { console.log = log; teardown(relay); }
 });
 
+test('#22997 a preempting fix does not replace a primary prompt still queued for CLI readiness', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    const sent = [];
+    hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+    relay.setCurrentTask({ task_id: 't-primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' });
+    // The primary prompt is queued: the CLI is restarting for memory cleanup.
+    relay.setCliReady(false);
+    relay.setPendingTask('PRIMARY ASSIGNMENT: implement foo/bar#1');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix-p', { mode: 'preempt' })), hub);
+    assert.strictEqual(relay.fixPRState().preempting, 'fix-p');
+    assert.ok(/INTERRUPT/.test(relay.getPendingTask()), 'the interrupt takes the queue slot');
+    assert.deepStrictEqual(relay.getDisplacedPrimaryPrompt(), { text: 'PRIMARY ASSIGNMENT: implement foo/bar#1', taskId: 't-primary' });
+    // The CLI comes up and the interrupt is delivered.
+    relay.setCliReady(true);
+    relay.flushPendingTask();
+    const sendsBefore = relay.__tmuxSends().length;
+    relay.scanPaneForFixMarkers([`${relay.FIX_PR_DONE_MARKER} fix-p`]);
+    assert.ok(sent.some(m => m.type === 'task_complete' && m.task_id === 'fix-p'), JSON.stringify(sent));
+    const typed = relay.__tmuxSends().slice(sendsBefore).join('\n');
+    assert.ok(typed.includes('PRIMARY ASSIGNMENT: implement foo/bar#1'), `the original primary prompt must reach the agent after the interrupt: ${typed}`);
+    assert.ok(!/Resume foo\/bar#1 now/.test(typed), `a bare resume line must not replace the primary prompt: ${typed}`);
+    assert.strictEqual(relay.getDisplacedPrimaryPrompt(), null);
+    assert.strictEqual(relay.getCurrentTask().task_id, 't-primary');
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#22997 a displaced primary prompt dies with its task when the primary is revoked', () => {
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_MAX_PARALLEL_FIXES: '0' } });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    hub.ws = { readyState: 1, send: () => {} };
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'primary', kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary' }), hub);
+    relay.setCliReady(false);
+    relay.setPendingTask('PRIMARY ASSIGNMENT');
+    relay.handleMessage(JSON.stringify(FIX_PR_TASK('fix', { mode: 'preempt' })), hub);
+    assert.ok(relay.getDisplacedPrimaryPrompt());
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'primary', reason: 'test' }), hub);
+    assert.strictEqual(relay.getDisplacedPrimaryPrompt(), null, 'a revoked primary prompt must never be typed');
+    assert.strictEqual(relay.fixPRState().preempting, null);
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('#21712 a fix-pr running as the primary interactive task is asked for HIVE_VERDICT', () => {
   const relay = loadRelay({ backend: 'copilot' });
   const log = console.log; console.log = () => {};

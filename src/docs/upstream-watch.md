@@ -210,6 +210,27 @@ a filing error stops the filing pass — the rest is retried next run — and
 never moves the watermark, which already advanced past the ref when it was
 first filed.
 
+## Covered by a port PR
+
+One fork PR often ports several upstream PRs at once, for example a change and
+the prerequisite it builds on, but closes only one of their fork issues. The
+duplicate-PR guard therefore treats an open fork issue as covered when an open
+PR in the same repository names the upstream PR its `upstream-ref` marker
+tracks, as `owner/repo#N` or `https://github.com/owner/repo/pull/N` in the PR
+title or body:
+
+- the issue moves to `stage/040-covered-by-pr` and is not offered to a
+  contributor or dispatched to an agent;
+- the stage comment names the PR and the upstream ref;
+- no closing keyword or closing link is added, so merging the PR does not
+  close the issue: close it by hand or add `Closes #N` to the PR;
+- when the PR closes without merging, the issue returns to
+  `stage/010-actionable`.
+
+Only the upstream ref counts. A PR that mentions the fork issue's own number
+without a closing keyword is a weak reference, as before. Issues without a
+marker, and release markers (`owner/repo@<tag>`), are not matched.
+
 ## Dashboard and API
 
 The Features tab of the dashboard carries an **Upstream Watch** panel: one
@@ -334,4 +355,4 @@ refiling everything.
 
 Sources: `src/pkg/config/upstream_watch.go`, `src/pkg/upstreamwatch/`,
 `src/cmd/hive/upstream_watch.go`, `src/pkg/dashboard/api_upstream_watch.go`,
-`src/pkg/scheduler/kickmessage.go`.
+`src/pkg/scheduler/kickmessage.go`, `src/pkg/github/upstream_port_claims.go`.

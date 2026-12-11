@@ -1,1 +1,0 @@
-- Fix parent-autoclose to never auto-close a parent wearing `hive/partially-addressed` or an RFC/proposal umbrella (labels: `proposal`, `kind/proposal`, `rfc`, `kind/design`), regardless of the `parent_autoclose` policy setting (hivecommons/hive#22998).
