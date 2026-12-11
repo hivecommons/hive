@@ -96,7 +96,7 @@ func TestDashboardSkinConfigPutRoundTrip(t *testing.T) {
 	if s.deps.Config.Dashboard.Skins.ViewerChoiceEnabled() {
 		t.Fatal("viewer_choice off not stored")
 	}
-	if !s.deps.Config.Dashboard.Onboarding.GateEnabled() {
+	if s.deps.Config.Dashboard.Onboarding.GateEnabled() {
 		t.Fatal("gate off not stored")
 	}
 	// The policy reaches the catalogue the switcher reads.

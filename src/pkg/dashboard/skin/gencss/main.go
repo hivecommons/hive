@@ -11,6 +11,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -86,7 +88,8 @@ func run(args []string, stderr io.Writer) int {
 			seen[name] = true
 			have, err := os.ReadFile(filepath.Join(*out, name))
 			if err != nil || !bytes.Equal(have, want) {
-				fmt.Fprintf(stderr, "gencss: %s is stale; run `make skin-shots-css`\n", filepath.Join(*out, name))
+				fmt.Fprintf(stderr, "gencss: %s is stale (committed sha256 %s / %d bytes, generated sha256 %s / %d bytes); run `make skin-shots-css`\n",
+					filepath.Join(*out, name), sha256Hex(have), len(have), sha256Hex(want), len(want))
 				stale = true
 			}
 		}
@@ -117,6 +120,16 @@ func run(args []string, stderr io.Writer) int {
 		}
 	}
 	return 0
+}
+
+// sha256Hex renders a short content fingerprint for the drift message, so a
+// stale sidecar report names both sides even when the bytes cannot be shown.
+func sha256Hex(b []byte) string {
+	if b == nil {
+		return "unreadable"
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
 }
 
 // sidecarName maps a skin id to a flat file name; the slash cannot appear in

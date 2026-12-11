@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -132,7 +133,8 @@ func TestCommittedSidecarsMatchThemeCSS(t *testing.T) {
 			t.Fatal(err)
 		}
 		if string(css) != want {
-			t.Fatalf("%s sidecar CSS differs from theme %s CSS (gate G1)", row.ID, th.ID)
+			t.Fatalf("%s sidecar CSS differs from theme %s CSS (gate G1): committed sha256 %x / %d bytes, computed sha256 %x / %d bytes",
+				row.ID, th.ID, sha256.Sum256(css), len(css), sha256.Sum256([]byte(want)), len(want))
 		}
 	}
 }
