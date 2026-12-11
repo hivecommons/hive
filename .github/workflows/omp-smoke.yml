@@ -119,8 +119,13 @@ jobs:
             ghcr.io/hivecommons/hive-contributor:latest \
             -lc 'export HOME=$(mktemp -d) OMP_SKIP_SETUP=1 TERM=xterm-256color LANG=C.UTF-8
               tmux -u new-session -d -s smoke -x 200 -y 50 "omp --approval-mode yolo"
-              sleep 8
-              tmux capture-pane -p -t smoke > /out/omp-pane.txt
+              # Poll instead of a fixed sleep: a cold start on a busy hosted
+              # runner can leave the pane blank past 8s (#22938).
+              for _ in $(seq 1 60); do
+                sleep 1
+                tmux capture-pane -p -t smoke > /out/omp-pane.txt || break
+                grep -qF -- "╰─" /out/omp-pane.txt && grep -qF -- "▶─" /out/omp-pane.txt && break
+              done
               tmux kill-server || true'
           cat omp-chrome/omp-pane.txt
           fail=0
