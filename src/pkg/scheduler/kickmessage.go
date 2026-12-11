@@ -189,6 +189,9 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 	var stackPlans map[string]stackLayerPlan
 	if lease != nil {
 		ready, blocked, stackPlans = s.promoteStackableBlocked(ready, blocked, lease.prs)
+		// While main is red (#22889), new work in that repository stacks on
+		// the open hive fix-main PR instead of the red default branch.
+		stackPlans = s.planRedMainStacks(ready, stackPlans, lease)
 	}
 	if len(ready) == 0 && len(blocked) > 0 && len(bundles) == 0 {
 		b.WriteString("(none ready)\n")
