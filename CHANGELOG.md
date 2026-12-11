@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.136.6)
+
+### Fixed
+
+- The boot migration now swaps the literal `hold` the hive's gates put on the hive's own PRs for `ready-for-review` under the default write-back config (it used to tell the write-back gate nothing about who opened the PR, so every swap was refused), logs and counts a gate refusal as `refused` instead of `skipped`, and the default `operations` hold-gated policy no longer tells the agent to label its PR `hold` (#22879).
+
 ## 2026-12-11 (v6.136.5)
 
 ### Security
