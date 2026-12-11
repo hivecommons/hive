@@ -109,21 +109,21 @@ func TestPaletteTokensDarkAndLight(t *testing.T) {
 	if isDark {
 		t.Fatal("a light-heavy palette must read as light mode")
 	}
-	// Mode follows the dominant (first) colour, not the mean: two dark
-	// accents must not drag a light-background palette into dark mode even
-	// though their WCAG luminances pull the average below 0.5.
-	tokens, isDark, err = PaletteTokens([]string{"#f0e9dc", "#d8cfc0", "#c0392b", "#2c3e50", "#8a6d3b", "#fdfaf3"})
-	if err != nil {
-		t.Fatalf("PaletteTokens(dominant light): %v", err)
-	}
-	if isDark {
-		t.Fatal("a palette whose dominant colour is light must read as light mode")
-	}
 	if tokens["--surface-0"] != "#fdfaf3" {
 		t.Errorf("light --surface-0 = %s, want the lightest colour", tokens["--surface-0"])
 	}
 	if tokens["--text"] != "#2c3e50" {
 		t.Errorf("light --text = %s, want the darkest colour", tokens["--text"])
+	}
+	// Mode follows the dominant (first) colour, not the mean: two dark
+	// accents must not drag a light-background palette into dark mode even
+	// though their WCAG luminances pull the average below 0.5.
+	_, isDark, err = PaletteTokens([]string{"#f0e9dc", "#d8cfc0", "#c0392b", "#2c3e50", "#8a6d3b", "#fdfaf3"})
+	if err != nil {
+		t.Fatalf("PaletteTokens(dominant light): %v", err)
+	}
+	if isDark {
+		t.Fatal("a palette whose dominant colour is light must read as light mode")
 	}
 }
 

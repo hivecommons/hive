@@ -121,7 +121,9 @@ func Palette(img image.Image) ([]string, error) {
 	}
 	out := make([]string, 0, len(ordered))
 	for _, b := range ordered {
-		out = append(out, hexColour(b.r/uint64(b.count), b.g/uint64(b.count), b.b/uint64(b.count)))
+		// count is a positive sample tally and the sums are bounded by 255
+		// times it, so the conversion cannot overflow.
+		out = append(out, hexColour(b.r/uint64(b.count), b.g/uint64(b.count), b.b/uint64(b.count))) // #nosec G115 -- bounded channel sums over a positive tally
 	}
 	return out, nil
 }
@@ -273,6 +275,8 @@ func PaletteDocument(palette []string, owner string) (*Skin, error) {
 // needs.
 type rgb struct{ r, g, b int }
 
+// hex renders the colour as #rrggbb. #nosec G115 -- the fields are 8-bit
+// channel values, so the widening conversion cannot overflow.
 func (c rgb) hex() string { return hexColour(uint64(c.r), uint64(c.g), uint64(c.b)) }
 
 func (c rgb) less(o rgb) bool {

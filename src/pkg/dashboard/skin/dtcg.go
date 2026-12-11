@@ -385,27 +385,26 @@ const remToPx = 16
 // normaliseDimension renders a dimension in px.
 func normaliseDimension(raw string) string {
 	value := strings.TrimSpace(raw)
-	px := value
-	if strings.HasSuffix(value, "rem") {
+	switch {
+	case strings.HasSuffix(value, "rem"):
 		n, err := strconv.ParseFloat(strings.TrimSuffix(value, "rem"), 64)
 		if err != nil {
 			return value
 		}
-		px = trimFloat(n*remToPx) + "px"
-	} else if strings.HasSuffix(value, "px") {
+		return trimFloat(n*remToPx) + "px"
+	case strings.HasSuffix(value, "px"):
 		n, err := strconv.ParseFloat(strings.TrimSuffix(value, "px"), 64)
 		if err != nil {
 			return value
 		}
-		px = trimFloat(n) + "px"
-	} else {
+		return trimFloat(n) + "px"
+	default:
 		n, err := strconv.ParseFloat(value, 64)
 		if err != nil {
 			return value
 		}
-		px = trimFloat(n) + "px"
+		return trimFloat(n) + "px"
 	}
-	return px
 }
 
 func trimFloat(n float64) string {
