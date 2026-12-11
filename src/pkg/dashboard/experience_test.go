@@ -48,7 +48,7 @@ func TestExperienceResolveCoversEveryLevelAndTier(t *testing.T) {
 				t.Fatalf("L%d %s accounts for %d sections, want %d", level, tier, len(seen), len(experienceSections))
 			}
 			// overview-section is the dashboard anchor and is never hidden.
-			if !containsString(layer.VisibleSections, "overview-section") {
+			if !experienceListContains(layer.VisibleSections, "overview-section") {
 				t.Fatalf("L%d %s hides overview-section", level, tier)
 			}
 		}
@@ -60,10 +60,10 @@ func TestExperienceTierSetsGrowWithinALevel(t *testing.T) {
 		beginner, _ := ResolveExperience(level, string(ExperienceBeginner))
 		intermediate, _ := ResolveExperience(level, string(ExperienceIntermediate))
 		advanced, _ := ResolveExperience(level, string(ExperienceAdvanced))
-		if !isSubset(beginner.VisibleSections, intermediate.VisibleSections) {
+		if !experienceIsSubset(beginner.VisibleSections, intermediate.VisibleSections) {
 			t.Fatalf("L%d intermediate does not include every beginner section", level)
 		}
-		if !isSubset(intermediate.VisibleSections, advanced.VisibleSections) {
+		if !experienceIsSubset(intermediate.VisibleSections, advanced.VisibleSections) {
 			t.Fatalf("L%d advanced does not include every intermediate section", level)
 		}
 	}
@@ -73,7 +73,7 @@ func TestExperienceBeginnerSetsGrowWithLevel(t *testing.T) {
 	var previous []string
 	for _, level := range experienceLevels {
 		layer, _ := ResolveExperience(level, string(ExperienceBeginner))
-		if previous != nil && !isSubset(previous, layer.VisibleSections) {
+		if previous != nil && !experienceIsSubset(previous, layer.VisibleSections) {
 			t.Fatalf("L%d beginner does not include every L%d beginner section", level, level-1)
 		}
 		previous = layer.VisibleSections
@@ -88,14 +88,14 @@ func TestExperienceL1NeverAllowsAnL6Control(t *testing.T) {
 				t.Fatalf("L1 %s allows L6-only control %q", tier, id)
 			}
 		}
-		if containsString(layer.VisibleSections, "repos-section") {
+		if experienceListContains(layer.VisibleSections, "repos-section") {
 			t.Fatalf("L1 %s shows repos-section, home of the auto-merge control", tier)
 		}
 	}
 	// The control is allowed exactly at L6.
 	for _, level := range experienceLevels {
 		layer, _ := ResolveExperience(level, string(ExperienceIntermediate))
-		if got := containsString(layer.AllowedControls, "repo-auto-merge"); got != (level == 6) {
+		if got := experienceListContains(layer.AllowedControls, "repo-auto-merge"); got != (level == 6) {
 			t.Fatalf("L%d intermediate auto-merge allowed = %v, want %v", level, got, level == 6)
 		}
 	}
@@ -211,7 +211,7 @@ func TestExperienceSectionCatalogMatchesDashboardTemplate(t *testing.T) {
 	}
 }
 
-func containsString(list []string, want string) bool {
+func experienceListContains(list []string, want string) bool {
 	for _, value := range list {
 		if value == want {
 			return true
@@ -220,7 +220,7 @@ func containsString(list []string, want string) bool {
 	return false
 }
 
-func isSubset(sub, super []string) bool {
+func experienceIsSubset(sub, super []string) bool {
 	have := make(map[string]bool, len(super))
 	for _, id := range super {
 		have[id] = true
