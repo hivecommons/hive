@@ -1,6 +1,8 @@
 package github
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,6 +41,23 @@ func TestWorkflowStartupFailuresFromRuns(t *testing.T) {
 	if workflowStartupFailuresFromRuns(runs[3:4]) != nil {
 		t.Fatal("no startup failures must yield nil")
 	}
+
+	// A run still queued on the head may yet report the missing required
+	// check: an unrelated startup failure must not mark it as never reporting.
+	for _, status := range []string{"queued", "waiting", "in_progress", "pending", "requested"} {
+		active := run(8, 50, "e2e", "pull_request", "", t0)
+		active.Status = gh.Ptr(status)
+		if got := workflowStartupFailuresFromRuns(append(slices.Clone(runs), active)); got != nil {
+			t.Fatalf("%s run on head: got %+v, want nil", status, got)
+		}
+	}
+	// A run held behind the approve-workflows gate is not still on its way
+	// by itself; it does not hide the startup failure.
+	held := run(9, 60, "fork", "pull_request", "", t0)
+	held.Status = gh.Ptr(WorkflowApprovalStatus)
+	if got := workflowStartupFailuresFromRuns(append(slices.Clone(runs), held)); len(got) != 1 {
+		t.Fatalf("approval-held run: got %+v, want the canary failure", got)
+	}
 }
 
 func TestCloneCIActivityCopiesWorkflowStartupFailures(t *testing.T) {
@@ -47,5 +66,62 @@ func TestCloneCIActivityCopiesWorkflowStartupFailures(t *testing.T) {
 	out.WorkflowStartupFailures[0].RunID = 9
 	if src.WorkflowStartupFailures[0].RunID != 7 {
 		t.Fatal("clone shares startup failures with its source")
+	}
+}
+
+// hivecommons/hive#22916: a required check whose workflow ended
+// startup_failure on the head never reports. The PR must read CI failing
+// (so it routes to ci-failing.json and the fixer), not pending.
+func TestApplyWorkflowStartupFailureCIRoutesRed(t *testing.T) {
+	startup := []PRWorkflowStartupFailure{{RunID: 7, Name: "Canary", Path: ".github/workflows/canary.yml", URL: "https://example.test/runs/7"}}
+	pr := func(status string, realRuns int) PullRequest {
+		return PullRequest{CIStatus: status, CIRealCheckRuns: realRuns,
+			CIActivity: &PRCIActivity{WorkflowStartupFailures: startup},
+			Protection: &ProtectionFacts{RequiredChecksKnown: true, MissingRequiredChecks: []string{"Canary"}}}
+	}
+	for _, tc := range []struct {
+		status   string
+		realRuns int
+	}{{"success", 2}, {"pending", 0}} {
+		got := pr(tc.status, tc.realRuns)
+		applyWorkflowStartupFailureCI(&got)
+		if got.CIStatus != "failure" || !slices.Equal(got.FailingChecks, []string{"Canary"}) || !got.HasFailingRequiredCheck() {
+			t.Fatalf("%s: status=%q failing=%v", tc.status, got.CIStatus, got.FailingChecks)
+		}
+		if !slices.Equal(got.Protection.FailingRequiredChecks, []string{"Canary"}) || len(got.Protection.MissingRequiredChecks) != 0 {
+			t.Fatalf("%s: protection=%+v", tc.status, got.Protection)
+		}
+		if !strings.Contains(got.CIFailureExcerpt, "startup_failure") || !strings.Contains(got.CIFailureExcerpt, "Canary (.github/workflows/canary.yml)") {
+			t.Fatalf("%s: excerpt=%q", tc.status, got.CIFailureExcerpt)
+		}
+	}
+
+	// Checks still running on the head: the verdict stays pending.
+	running := pr("pending", 1)
+	applyWorkflowStartupFailureCI(&running)
+	if running.CIStatus != "pending" {
+		t.Fatalf("running: %q", running.CIStatus)
+	}
+	// Runs held behind the approve-workflows gate stay neutral.
+	held := pr("pending", 0)
+	held.CIActivity.WorkflowApproval = &PRWorkflowApproval{Pending: 1, RunIDs: []int64{8}}
+	applyWorkflowStartupFailureCI(&held)
+	if held.CIStatus != "pending" {
+		t.Fatalf("approval-held: %q", held.CIStatus)
+	}
+	// No startup-failure evidence (a pull_request_target zero-job block is
+	// filtered out before this): a missing check keeps waiting.
+	none := pr("success", 2)
+	none.CIActivity.WorkflowStartupFailures = nil
+	applyWorkflowStartupFailureCI(&none)
+	if none.CIStatus != "success" || len(none.Protection.MissingRequiredChecks) != 1 {
+		t.Fatalf("no evidence: %q", none.CIStatus)
+	}
+	// Every required check reported: nothing to turn red.
+	green := pr("success", 3)
+	green.Protection.MissingRequiredChecks = nil
+	applyWorkflowStartupFailureCI(&green)
+	if green.CIStatus != "success" {
+		t.Fatalf("green: %q", green.CIStatus)
 	}
 }
