@@ -43,12 +43,13 @@ type bpdItem struct {
 // blocked PR sweep reads, and records its writes. Label writes add the App's
 // labeled/unlabeled events, as GitHub would.
 type bpdFake struct {
-	mu      sync.Mutex
-	items   map[string]*bpdItem // "owner/repo#N"
-	posted  []string            // "owner/repo#N: body"
-	added   []string            // "owner/repo#N"
-	removed []string            // "owner/repo#N"
-	tick    int
+	mu         sync.Mutex
+	serveExtra func(http.ResponseWriter, *http.Request) bool
+	items      map[string]*bpdItem // "owner/repo#N"
+	posted     []string            // "owner/repo#N: body"
+	added      []string            // "owner/repo#N"
+	removed    []string            // "owner/repo#N"
+	tick       int
 }
 
 func newBPDFake() *bpdFake { return &bpdFake{items: map[string]*bpdItem{}} }
@@ -123,6 +124,9 @@ func (f *bpdFake) server(t *testing.T) *httptest.Server {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if f.serveExtra != nil && f.serveExtra(w, r) {
+			return
+		}
 		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/repos/"), "/")
 		if len(parts) < 3 {
 			w.WriteHeader(http.StatusNotFound)
@@ -372,6 +376,124 @@ func blockedPRFixture(t *testing.T, f *bpdFake, ref, body string, targets ...str
 	}
 	f.put(ref, it)
 	f.event(ref, "labeled", testHiveAppBotLogin)
+}
+
+func TestSweepBlockedPRDependencies_WaitsForMergeCommitBuild(t *testing.T) {
+	const held = "acme/widget#40"
+	f := newBPDFake()
+	blockedPRFixture(t, f, held, "Depends-on: acme/gadget#8", "acme/gadget#8")
+	f.put("acme/gadget#8", &bpdItem{isPR: true, state: "closed", merged: true})
+	t.Cleanup(func() { forgetBlockedOnSeen("acme/widget", 40) })
+
+	status, conclusion := "in_progress", ""
+	setRun := func(s, c string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		status, conclusion = s, c
+	}
+	edits := 0
+	f.serveExtra = func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case "/repos/acme/gadget/pulls/8":
+			fmt.Fprint(w, `{"merged":true,"base":{"ref":"release"},"merge_commit_sha":"abc123"}`)
+		case "/repos/acme/gadget/actions/runs":
+			q := r.URL.Query()
+			if q.Get("head_sha") != "abc123" || q.Get("branch") != "release" || q.Get("event") != "push" {
+				t.Errorf("workflow run query = %s", r.URL.RawQuery)
+			}
+			fmt.Fprintf(w, `{"workflow_runs":[
+				{"id":91,"name":"build","head_sha":"other","head_branch":"release","event":"push","status":"completed","conclusion":"success"},
+				{"id":92,"name":"build","head_sha":"abc123","head_branch":"main","event":"push","status":"completed","conclusion":"success"},
+				{"id":93,"name":"build","head_sha":"abc123","head_branch":"release","event":"pull_request","status":"completed","conclusion":"success"},
+				{"id":11,"name":"build","head_sha":"abc123","head_branch":"release","event":"push","status":%q,"conclusion":%q},
+				{"id":12,"name":"sign","head_sha":"abc123","head_branch":"release","event":"push","status":"completed","conclusion":"success"}
+			]}`, status, conclusion)
+		case "/repos/acme/widget/issues/comments/1":
+			var cm gh.IssueComment
+			if r.Method != http.MethodPatch || json.NewDecoder(r.Body).Decode(&cm) != nil {
+				t.Error("expected a marker comment edit")
+			}
+			f.items[held].comments[0] = cm.GetBody()
+			edits++
+			fmt.Fprint(w, `{}`)
+		default:
+			return false
+		}
+		return true
+	}
+	c := f.client(t)
+	sweep := func() BlockedPRSweepResult {
+		t.Helper()
+		res, err := c.SweepBlockedPRDependencies(context.Background(), BlockedSweepOptions{
+			Repos: []string{"acme/widget"}, WaitForBaseChecks: func(repo string) []string {
+				if repo != "acme/widget" {
+					t.Fatalf("resolved policy for %s, want the dependent repo", repo)
+				}
+				return []string{"build", "sign"}
+			},
+		})
+		if err != nil || res.Errors != 0 {
+			t.Fatalf("sweep: %+v, %v", res, err)
+		}
+		return res
+	}
+	if sweep().Unblocked != 0 || !issueHasLabel(f.item(held).labels, BlockedLabel) || edits != 0 || len(f.postedOn(held)) != 0 {
+		t.Fatal("an in-progress build must keep the existing hold quietly")
+	}
+	setRun("completed", "failure")
+	c.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{"acme/widget": {Mode: writeback.RepoModeOff}}}, writeback.Deps{}, ""))
+	if res := sweep(); res.Suppressed != 1 || edits != 0 {
+		t.Fatalf("the write-back gate must suppress the marker edit: %+v, edits=%d", res, edits)
+	}
+	c.SetWritebackGate(nil)
+	sweep()
+	sweep()
+	if body := f.item(held).comments[0]; edits != 1 || !strings.Contains(body, "build (run 11): failure") || !strings.Contains(body, BlockedOnMarker("acme/gadget", 8)) || !issueHasLabel(f.item(held).labels, BlockedLabel) {
+		t.Fatalf("failure must update the marker once and keep the hold: edits=%d, body=%q", edits, body)
+	}
+	setRun("completed", "success")
+	if sweep().Unblocked != 1 || issueHasLabel(f.item(held).labels, BlockedLabel) {
+		t.Fatal("all configured push runs succeeded; the hold must lift")
+	}
+	if notes := f.postedOn(held); len(notes) != 1 || !strings.Contains(notes[0], "build") || !strings.Contains(notes[0], "sign") {
+		t.Fatalf("lift note must name both runs: %q", notes)
+	}
+}
+
+// Two repositories can see the same already-merged dependency for the first
+// time but require different artifacts. Share the read, not the verdict.
+func TestSweepBlockedPRDependencies_PlacesHoldForMissingBaseWorkflow(t *testing.T) {
+	f := newBPDFake()
+	const dep = "Depends-on: acme/images#8"
+	f.put("acme/widget#10", bpdOpenPR(dep))
+	f.put("acme/tools#20", bpdOpenPR(dep))
+	f.put("acme/images#8", &bpdItem{isPR: true, state: "closed", merged: true})
+	t.Cleanup(func() { forgetBlockedOnSeen("acme/widget", 10) })
+	reads := 0
+	f.serveExtra = func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case "/repos/acme/images/pulls/8":
+			fmt.Fprint(w, `{"merged":true,"base":{"ref":"main"},"merge_commit_sha":"abc123"}`)
+		case "/repos/acme/images/actions/runs":
+			reads++
+			fmt.Fprint(w, `{"workflow_runs":[{"id":7,"name":"build","head_sha":"abc123","head_branch":"main","event":"push","status":"completed","conclusion":"success"}]}`)
+		default:
+			return false
+		}
+		return true
+	}
+	c := f.client(t)
+	res, err := c.SweepBlockedPRDependencies(context.Background(), BlockedSweepOptions{
+		Repos: []string{"acme/tools", "acme/widget"}, WaitForBaseChecks: func(repo string) []string {
+			if repo == "acme/tools" {
+				return []string{"build"}
+			}
+			return []string{"build", "publish"}
+		},
+	})
+	if err != nil || res.Placed != 1 || res.Marked != 1 || res.Errors != 0 || !issueHasLabel(f.item("acme/widget#10").labels, BlockedLabel) || reads != 1 {
+		t.Fatalf("want just widget held for publish with a single run listing, got %+v err=%v reads=%d", res, err, reads)
+	}
 }
 
 // The lift: all targets merged → lifted with the note; one still open →
