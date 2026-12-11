@@ -22,10 +22,9 @@ package stagelabels
 //     and only trust/tier/role stops it. The maintainer's /lgtm /approve is
 //     the whole remaining job.
 //
-// A sentinel alert and a hold-class label are gates, not stages
-// (hivecommons/hive#17327): the stage stays the head's real progress and
-// the gate rides it as a pill (Route.Gates). The lanes refuse the merge on
-// the label itself, so a gated head at 090 is "held", never "queued".
+// Sentinel alerts and hold-class labels ride the progress stage as gates
+// (Route.Gates). A hold additionally prevents 090: once the head would be
+// ready, it parks at 085 until a maintainer removes the label.
 //
 // RouteHuman is a pure function of Evidence so every rule is testable.
 
@@ -348,9 +347,8 @@ func HumanApprovedReason(reason string) (base, approver string) {
 }
 
 // HoldLabels are the modifier labels that gate a human hand-off: the hive
-// never merges while one is set, and the route carries it as a pill on the
-// head's real stage (hivecommons/hive#17327). `do-not-merge/*` (prow's
-// family) matches by prefix.
+// never merges while one is set. They ride earlier stages as pills and prevent
+// a ready head from reaching 090. `do-not-merge/*` matches by prefix.
 // `needs-decision` is retired (hivecommons/hive#12683; nothing writes it)
 // and stays here only so a PR still carrying it keeps its decision routing
 // until the label is gone.
@@ -684,9 +682,9 @@ func GateReasons(e Evidence) []string {
 
 // withGates rides the sentinel / hold gates on the progress route: they
 // are appended to Reasons so the entry comment and the decision popover
-// still say why the hive will not merge, recorded in Gates so the
-// dashboard can draw the held pill, and never change the Stage. A hive
-// superseding PR's own hard stop already names them in its 085 route.
+// still say why the hive will not merge, and recorded in Gates so the
+// dashboard can draw the held pill. A hive superseding PR's own hard stop
+// already names them in its 085 route.
 func withGates(e Evidence, r Route) Route {
 	if e.HiveSuperseder && strings.TrimSpace(e.HiveSupersederHardStop) != "" {
 		return r
@@ -843,9 +841,8 @@ func routeProgress(e Evidence) Route {
 		decide = append(decide, RequiresHumanReasons(e.Head, e.DecisionFinding, e.DecisionQuestion, e.HumanSummaries)...)
 		decideReason = ""
 	}
-	// A sentinel alert or a hold-class label is a gate, not a stage
-	// (hivecommons/hive#17327): withGates rides it on whatever stage the
-	// head's progress earns, and the lanes refuse the merge on the label.
+	// Sentinel and hold gates ride the progress stage; a hold prevents a
+	// fully ready head from reaching 090 below.
 	manualMergeApproved := e.Cause == CauseDecision && e.ManualMergeRule && approver != "" && strings.TrimSpace(e.CauseReason) != "" && len(decide) == 0
 	// The approval on this head released the workflow-path fence: it is no
 	// longer a reason, and no "will not merge unattended" stands in for it.
@@ -900,6 +897,16 @@ func routeProgress(e Evidence) Route {
 	}
 	if len(wait) > 0 {
 		return Route{Stage: Reviewed, Reasons: wait, Summary: summary, HumanApprover: approver}
+	}
+	if len(e.Holds) > 0 {
+		// Nothing else remains before a human merge, but the hold must be
+		// resolved first. Preserve the hold details for the decision actions.
+		var reasons []string
+		if manualMergeApproved {
+			reasons = append(reasons, e.CauseReason)
+		}
+		return Route{Stage: NeedsDecision, Reasons: reasons, Summary: summary, Head: e.Head, SelfAuthored: e.SelfAuthored, Verdict: e.Verdict,
+			Holds: append([]string(nil), e.Holds...), Sentinel: e.Sentinel, HumanApprover: approver, Hold: e.Hold}
 	}
 	if manualMergeApproved {
 		// A manual-merge lane rule the trusted merger has ruled on: the

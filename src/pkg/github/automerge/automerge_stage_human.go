@@ -768,6 +768,54 @@ func (c *Engine) routeHuman(ctx context.Context, tracker *StageTracker, key stri
 		cause = stagelabels.CauseDecision
 	}
 	e := c.humanEvidence(ctx, tracker, key, obs, cause, now)
+	route := stagelabels.RouteHuman(e)
+	if route.Stage != stagelabels.ReadyForHumanMerge {
+		return route, e
+	}
+
+	requests := obs.Detail.StandingChangeRequests
+	if !obs.Detail.ReviewsKnown {
+		if c.gh == nil {
+			e.Cause = stagelabels.CauseDecision
+			e.CauseReason = "GitHub reviews could not be read; check for outstanding change requests before merging"
+			e.ManualMergeRule, e.CauseAwaitsApproval = false, false
+			return stagelabels.RouteHuman(e), e
+		}
+		opts := &gh.ListOptions{PerPage: 100}
+		var reviews []*gh.PullRequestReview
+		for {
+			page, resp, err := c.gh.PullRequests.ListReviews(ctx, obs.Owner, obs.Repo, obs.Number, opts)
+			if err != nil {
+				c.warn("stage labels: could not read PR reviews", "repo", obs.Display, "pr", obs.Number, "error", err)
+				e.Cause = stagelabels.CauseDecision
+				e.CauseReason = "GitHub reviews could not be read; check for outstanding change requests before merging"
+				e.ManualMergeRule, e.CauseAwaitsApproval = false, false
+				return stagelabels.RouteHuman(e), e
+			}
+			reviews = append(reviews, page...)
+			if resp == nil || resp.NextPage == 0 {
+				break
+			}
+			opts.Page = resp.NextPage
+		}
+		requests = c.standingChangeRequests(reviews)
+	}
+	if len(requests) == 0 {
+		return route, e
+	}
+	for _, request := range requests {
+		if request.CommitID == obs.HeadSHA && obs.HeadSHA != "" {
+			e.HumanChangeRequester = request.Login
+			return stagelabels.RouteHuman(e), e
+		}
+	}
+	var clauses []string
+	for _, request := range requests {
+		clauses = append(clauses, changeRequestClause(request, obs.HeadSHA, "the author"))
+	}
+	e.Cause = stagelabels.CauseDecision
+	e.CauseReason = "A change request still stands: " + strings.Join(clauses, "; ") + ". Ask the reviewer to re-review or a maintainer to dismiss the request before merging"
+	e.ManualMergeRule, e.CauseAwaitsApproval = false, false
 	return stagelabels.RouteHuman(e), e
 }
 
