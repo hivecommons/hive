@@ -13,10 +13,10 @@ import (
 func newCIPressureScheduler(mode string) *Scheduler {
 	cfg := &config.Config{
 		Project: config.ProjectConfig{Org: "test-org", Repos: []string{"test-org/busy", "test-org/calm"}},
-		Agents: map[string]config.AgentConfig{
-			"worker":  {Mode: "ISSUES_AND_PRS"},
-			"scanner": {Mode: "ISSUES_ONLY"},
-		},
+	}
+	cfg.Agents = map[string]config.AgentConfig{
+		"worker":  {Mode: "ISSUES_AND_PRS"},
+		"scanner": {Mode: "ISSUES_ONLY"},
 	}
 	cfg.Governor.CIPressureSetting = config.CIPressureConfig{Mode: mode}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
