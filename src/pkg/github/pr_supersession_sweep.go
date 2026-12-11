@@ -334,7 +334,7 @@ func (c *Client) trySweepSupersededPR(ctx context.Context, prRepo, prOwner, prRe
 		detected.Action = SupersessionActionDetectedContributor
 		opts.Audit(detected)
 	}
-	if supersessionHasLabel(pr, SupersessionKeepOpenLabel) || supersessionApprovedForHead(opts.HumanChangeRequests, prRepo, pr) {
+	if supersessionHasLabel(pr, SupersessionKeepOpenLabel) || supersessionApprovedForHead(opts.HumanChangeRequests, prOwner, prRepoName, pr) {
 		if opts.Audit != nil {
 			event.Action = SupersessionActionKeptOpen
 			opts.Audit(event)
@@ -688,7 +688,14 @@ func (c *Client) prFileSet(ctx context.Context, owner, repo string, number int) 
 // "is this still wanted" (hivecommons/hive#22165). A stale approval recorded
 // against an earlier head does not count — the sweep must re-ask once the
 // head moves. A nil store (not wired, or no approval on file) is "no".
-func supersessionApprovedForHead(store review.HumanChangeRequestStore, prRepo string, pr *gh.PullRequest) bool {
+//
+// owner and repoName are passed separately rather than as the sweep's own
+// prRepo, which is the bare name from project.repos (ProjectConfig.Repos
+// holds each repo without its org). Every writer of this store
+// (tryUnparkPullRequest, the automerge engine) keys its record as
+// owner+"/"+repoName, so looking it up by the bare name alone never matches
+// and the recorded approval never lifts the park (hivecommons/hive#22986).
+func supersessionApprovedForHead(store review.HumanChangeRequestStore, owner, repoName string, pr *gh.PullRequest) bool {
 	if store == nil || pr == nil || pr.GetHead() == nil {
 		return false
 	}
@@ -696,7 +703,7 @@ func supersessionApprovedForHead(store review.HumanChangeRequestStore, prRepo st
 	if head == "" {
 		return false
 	}
-	req, ok := store.For(prRepo, pr.GetNumber(), head)
+	req, ok := store.For(owner+"/"+repoName, pr.GetNumber(), head)
 	return ok && req.IsApproval()
 }
 

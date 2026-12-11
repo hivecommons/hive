@@ -917,7 +917,7 @@ func TestSweepSupersededOpenPRs_ApprovedDecisionKeepsOpen(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		store := review.NewHumanChangeRequests("")
 		if err := store.Record(review.HumanChangeRequest{
-			Repo:    autoCloseRepo,
+			Repo:    autoCloseOrg + "/" + autoCloseRepo,
 			Number:  12,
 			HeadSHA: approvedHeadSHA,
 			Source:  review.HumanChangeRequestSourceDecision,
@@ -950,7 +950,7 @@ func TestSweepSupersededOpenPRs_ApprovedDecisionReleasesStalePark(t *testing.T) 
 	escalation := renderSupersessionComment(event, closer, supersessionDecisionNotice(autoCloseOrg, closer, ""))
 	store := review.NewHumanChangeRequests("")
 	if err := store.Record(review.HumanChangeRequest{
-		Repo:    autoCloseRepo,
+		Repo:    autoCloseOrg + "/" + autoCloseRepo,
 		Number:  12,
 		HeadSHA: approvedHeadSHA,
 		Source:  review.HumanChangeRequestSourceDecision,
