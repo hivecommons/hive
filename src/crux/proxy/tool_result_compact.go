@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -59,6 +60,10 @@ const (
 	// toolResultFitAttempts bounds the shrink loop in fitToolResult; each pass
 	// removes at least the overshoot, so a handful is always enough.
 	toolResultFitAttempts = 32
+
+	// toolResultSpillFailedKey prefixes the warned-map key for a failed spill,
+	// keeping it apart from the missing-workspace key (the bare agent name).
+	toolResultSpillFailedKey = "spill-failed:"
 )
 
 // toolResultCompactor caps and spills oversized tool_result blocks for one
@@ -69,8 +74,9 @@ type toolResultCompactor struct {
 	workspace string // resolved agent workspace; "" = unknown
 	agent     string
 	logger    *slog.Logger
-	// warned records agents already told about a missing workspace, so the
-	// truncate-only fallback logs once per agent rather than per request.
+	// warned records agents already told about a missing workspace or a
+	// failed spill, so the truncate-only fallback logs once per agent and
+	// cause rather than on every oversized result (hivecommons/hive#22885).
 	warned *sync.Map
 }
 
@@ -92,12 +98,12 @@ func (c *toolResultCompactor) compact(body string) string {
 	}
 
 	suffix := ""
-	if path, ok := c.spill(body); ok {
-		suffix = fmt.Sprintf(toolResultSpillSuffixFormat, path)
-	} else if c.workspace == "" {
+	if c.workspace == "" {
 		c.warnNoWorkspaceOnce()
-	} else if c.logger != nil {
-		c.logger.Warn("tool result spill failed; truncating only", "agent", c.agent)
+	} else if path, err := c.spill(body); err == nil {
+		suffix = fmt.Sprintf(toolResultSpillSuffixFormat, path)
+	} else {
+		c.warnSpillFailedOnce(err)
 	}
 
 	out, _ := fitToolResult(body, suffix, maxBytes)
@@ -106,37 +112,56 @@ func (c *toolResultCompactor) compact(body string) string {
 
 // spill writes the full body to <workspace>/.hive/tool-results/<sha256>.txt
 // with mode 0600 and returns the path. The file is content-addressed, so a
-// conversation that resends the same result reuses one file.
-func (c *toolResultCompactor) spill(body string) (string, bool) {
+// conversation that resends the same result reuses one file. The error names
+// the step that failed (for example a workspace the proxy cannot write to).
+func (c *toolResultCompactor) spill(body string) (string, error) {
 	if c.workspace == "" {
-		return "", false
+		return "", errors.New("agent workspace unknown")
 	}
 	sum := sha256.Sum256([]byte(body))
 	path, ok := toolResultSpillPath(c.workspace, hex.EncodeToString(sum[:]))
 	if !ok {
-		return "", false
+		return "", errors.New("unsafe spill path")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), toolResultSpillDirMode); err != nil {
-		return "", false
+		return "", fmt.Errorf("create spill dir: %w", err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, toolResultSpillFileMode)
 	if err != nil {
-		return "", false
+		return "", fmt.Errorf("open spill file: %w", err)
 	}
 	// O_CREATE's mode applies on create only; a file left behind by an older
 	// build could still be group/world readable, so pin it every write.
 	if err := f.Chmod(toolResultSpillFileMode); err != nil {
 		_ = f.Close()
-		return "", false
+		return "", fmt.Errorf("chmod spill file: %w", err)
 	}
 	if _, err := f.WriteString(body); err != nil {
 		_ = f.Close()
-		return "", false
+		return "", fmt.Errorf("write spill file: %w", err)
 	}
 	if err := f.Close(); err != nil {
-		return "", false
+		return "", fmt.Errorf("close spill file: %w", err)
 	}
-	return path, true
+	return path, nil
+}
+
+// warnSpillFailedOnce logs a failed spill one time per agent, with the cause.
+// The fallback (truncate without a spill path) is safe, and a workspace the
+// proxy cannot write to fails the same way on every oversized result, so a
+// warning per request only floods the log and trips the fleet's repeated-error
+// self-report (hivecommons/hive#22885).
+func (c *toolResultCompactor) warnSpillFailedOnce(err error) {
+	if c.logger == nil {
+		return
+	}
+	if c.warned != nil {
+		if _, loaded := c.warned.LoadOrStore(toolResultSpillFailedKey+c.agent, struct{}{}); loaded {
+			return
+		}
+	}
+	c.logger.Warn("tool result spill failed; truncating only",
+		"agent", c.agent, "workspace", c.workspace, "error", err)
 }
 
 // warnNoWorkspaceOnce logs the truncate-only fallback one time per agent.
