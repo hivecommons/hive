@@ -1,1 +1,0 @@
-- fix: a contributor refused because a person holds the issue is no longer re-offered it every poll or logged as a runtime error (#23019)
