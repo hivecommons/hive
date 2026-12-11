@@ -394,6 +394,8 @@ func parseList(value string) []string {
 }
 
 func parseMustHave(key, value string, mh *MustHave) {
+	// Handle both plain and markdown-bold keys
+	key = strings.Trim(key, "*")
 	switch key {
 	case "Density":
 		mh.Density = value
