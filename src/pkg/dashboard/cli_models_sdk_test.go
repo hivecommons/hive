@@ -37,7 +37,7 @@ func TestParseCopilotSDKModels_FiltersPolicyAndAuto(t *testing.T) {
 	// enabled ids kept; absent policy kept; non-enabled policy dropped; the
 	// "auto" pseudo-entry and empty ids dropped.
 	want := []string{"gpt-5.4", "claude-fable-5", "gemini-2.5-pro"}
-	if !equalStrings(got, want) {
+	if !equalStrings(got.models, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
@@ -53,8 +53,8 @@ func TestParseCopilotSDKModels_Empty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if len(got) != 0 {
-		t.Fatalf("expected no models, got %v", got)
+	if len(got.models) != 0 {
+		t.Fatalf("expected no models, got %v", got.models)
 	}
 }
 

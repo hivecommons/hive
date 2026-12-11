@@ -24,6 +24,17 @@ test('all seven outcome kinds and real evidence render', () => {
   assert.ok(html.includes('&lt;This is untrusted agent text.&gt;'));
 });
 
+test('relay write outcomes label each write and show the item only in detailed responses', () => {
+  const render = build().kickOutcomesHtml;
+  const kinds = {filed_issue: 'Filed issue', closed: 'Closed', claimed: 'Claimed', requested_review: 'Requested review', edited_pr: 'Edited PR', labelled: 'Labelled'};
+  for (const [kind, label] of Object.entries(kinds)) {
+    const html = render({detail: true, kicks: [{kind, summary: 'x', repo: 'org/<repo>', number: 7}]});
+    assert.match(html, new RegExp('<strong>' + label + '</strong>'), kind);
+    assert.ok(html.includes('Item: <code>org/&lt;repo&gt;#7</code>'), kind);
+  }
+  assert.doesNotMatch(render({detail: false, latest: {kind: 'claimed', repo: 'org/repo', number: 7}}), /Item:/);
+});
+
 test('bead outcomes show their counts only in detailed responses', () => {
   const kick = {kind: 'recorded_beads', summary: 'recorded beads: closed 31, created 0', beads: {created: 0, closed: 31}};
   const render = build().kickOutcomesHtml;

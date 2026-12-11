@@ -150,6 +150,11 @@ type Client struct {
 	// contributorGraceNanos is governor.claims.contributor_grace_s as a
 	// duration in nanoseconds (0 = off; see SetContributorGrace).
 	contributorGraceNanos atomic.Int64
+	// filedForHelpReleaseNanos is project.filed_for_help_release_after
+	// (hivecommons/hive#23105): 0 keeps the filed-for-help binding, > 0 is
+	// the age after which the filer may claim, < 0 is "off" (see
+	// SetFiledForHelpRelease).
+	filedForHelpReleaseNanos atomic.Int64
 	// humanClaims caches the out-of-ledger human-claim verdicts and the
 	// maintainer lookups behind them (IssueHumanClaimReason).
 	humanClaims humanClaimState
@@ -509,8 +514,8 @@ type Client struct {
 	// repo#number for a lane (audit trail, reused PRs excluded). The
 	// person's-PR base gate counts such a PR as the hive's (#20634).
 	relayOpenedPR atomic.Pointer[RelayOpenedPRLookup]
-	// agentActionHook is told of each push and comment the relay made for an
-	// agent (agent_action_hook.go).
+	// agentActionHook is told of each write the relay made for an agent
+	// (agent_action_hook.go).
 	agentActionHook        atomic.Pointer[AgentActionHook]
 	prTerminalObservedHook atomic.Pointer[PRTerminalObservedHook]
 	// branchUpdatedHook observes every successful update-branch the hive
@@ -5162,6 +5167,10 @@ type RateLimitInfo struct {
 	PRDetailCache  ETagCacheInfo       `json:"pr_detail_cache"`
 	GraphQLPRBatch GraphQLPRBatchStats `json:"graphql_pr_batch"`
 	Webhooks       WebhookHealth       `json:"webhooks"`
+	// Projection carries core forward at the measured burn (#23151); nil
+	// with ProjectionReason saying why when there is nothing to project.
+	Projection       *APIBudgetProjection `json:"projection,omitempty"`
+	ProjectionReason string               `json:"projection_reason,omitempty"`
 }
 
 type GraphQLPRBatchStats struct {
@@ -5280,6 +5289,7 @@ func (c *Client) RateLimits(ctx context.Context) (*RateLimitInfo, error) {
 	info.TopConsumers = RESTTopConsumers(10)
 	_, snapshot := c.APIBudgetMode()
 	info.APIBudget = snapshot
+	info.Projection, info.ProjectionReason = c.apiBudgetProjection(info.Core)
 
 	return info, nil
 }

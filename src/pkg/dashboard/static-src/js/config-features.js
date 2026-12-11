@@ -1603,7 +1603,7 @@
           </div>
         </div>
         <div class="hv-upstream-watch">
-          <div class="hv-upstream-watch-title">Upstream Watch ${settingHelpMark('upstream-watch', 'configuration', 'Upstream Watch', `Divergence between each watched fork and the upstream it follows (#9969): the watermark and last run, how much has been surfaced, ported or dismissed, and the recent upstream refs with their fork issue. Switch the watch on, set the poll interval, and add, edit or remove the forks it follows here — changes are saved to upstream_watch in hive.yaml and take effect on the next poll.`)}</div>
+          <div class="hv-upstream-watch-title">Upstream Watch ${settingHelpMark('upstream-watch', 'configuration', 'Upstream Watch', `Divergence between each watched fork and the upstream it follows (#9969): the watermark and last run, how much has been surfaced, ported or dismissed, and the recent upstream refs with their fork issue. Switch the watch on, set the poll interval, and add, edit or remove the forks it follows here — changes are saved to upstream_watch in hive.yaml and take effect on the next poll. Sources are releases, merged PRs, and — for upstreams that push straight to a branch — direct commits, which file one rolling sync issue per branch.`)}</div>
           <div id="upstream-watch-panel" class="hv-upstream-watch-panel">Loading…</div>
           <div class="config-field mt-5">
             <button class="hv-btn btn-secondary btn" data-action="loadUpstreamWatch">Refresh</button>

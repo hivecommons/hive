@@ -16,7 +16,8 @@ package github
 // a `blocked` PR. The same sweep lifts the label, with the existing
 // `<!-- hive:unblocked -->` note, once every marked target has merged or
 // closed, or is no longer listed in the body, so a stale marker never holds
-// the PR for ever.
+// the PR for ever. A repository can also require base-branch push workflows
+// to succeed on each merged target's merge commit before it counts as settled.
 //
 // A target that closed WITHOUT merging may have been replaced: a maintainer
 // re-did a contributor's pull request on another branch. Before releasing on
@@ -91,10 +92,13 @@ func (t blockedPRTarget) key() string { return strings.ToLower(t.ref()) }
 
 // blockedPRTargetState is one read of a Depends-on target, cached per pass.
 type blockedPRTargetState struct {
-	err    error
-	isPR   bool
-	open   bool
-	merged bool
+	err      error
+	isPR     bool
+	open     bool
+	merged   bool
+	baseRuns dependencyBaseRuns
+	// baseRunsUnread: listing the dependency's push runs failed this pass.
+	baseRunsUnread bool
 	// body and author are the target's own text and login: the successor
 	// lookup reads them when the target closed without merging.
 	body   string
@@ -166,11 +170,15 @@ func (c *Client) SweepBlockedPRDependencies(ctx context.Context, opts BlockedSwe
 			}
 			continue
 		}
+		var checks []string
+		if opts.WaitForBaseChecks != nil {
+			checks = opts.WaitForBaseChecks(owner + "/" + name)
+		}
 		for _, pr := range prs {
 			if ctx.Err() != nil {
 				return res, firstErr
 			}
-			c.reconcileBlockedPR(ctx, owner+"/"+name, pr, cache, &res)
+			c.reconcileBlockedPR(ctx, owner+"/"+name, pr, checks, cache, &res)
 		}
 	}
 	return res, firstErr
@@ -195,8 +203,8 @@ func (c *Client) listOpenPRsForBlockedSweep(ctx context.Context, owner, repo str
 
 // reconcileBlockedPR places or lifts the hive's `blocked` on one open PR. A
 // PR without the label costs nothing beyond its (per-pass cached) target
-// reads unless one of them is an open pull request.
-func (c *Client) reconcileBlockedPR(ctx context.Context, repo string, pr *gh.PullRequest, cache map[string]blockedPRTargetState, res *BlockedPRSweepResult) {
+// reads unless one is open or its required base-branch builds are not green.
+func (c *Client) reconcileBlockedPR(ctx context.Context, repo string, pr *gh.PullRequest, checks []string, cache map[string]blockedPRTargetState, res *BlockedPRSweepResult) {
 	if pr == nil || pr.GetNumber() <= 0 {
 		return
 	}
@@ -209,7 +217,7 @@ func (c *Client) reconcileBlockedPR(ctx context.Context, repo string, pr *gh.Pul
 		if len(deps) == 0 || pr.GetDraft() {
 			return
 		}
-		if open = c.openBlockedPRTargets(ctx, repo, number, deps, cache); len(open) == 0 {
+		if open = c.unsettledPRTargets(ctx, repo, number, deps, checks, cache, res); len(open) == 0 {
 			return
 		}
 	}
@@ -244,8 +252,8 @@ func (c *Client) reconcileBlockedPR(ctx context.Context, repo string, pr *gh.Pul
 				unmarked = append(unmarked, d)
 			}
 		}
-		fresh := c.openBlockedPRTargets(ctx, repo, number, unmarked, cache)
-		c.liftOrKeepBlockedPR(ctx, repo, pr, labels, deps, marked, fresh, comments, cache, res)
+		fresh := c.unsettledPRTargets(ctx, repo, number, unmarked, checks, cache, res)
+		c.liftOrKeepBlockedPR(ctx, repo, pr, labels, deps, marked, fresh, comments, checks, cache, res)
 		return
 	}
 	// Placement. An open target already marked counts too: the hive lifted
@@ -273,15 +281,15 @@ func (c *Client) reconcileBlockedPR(ctx context.Context, repo string, pr *gh.Pul
 		return
 	}
 	res.Placed++
-	c.markBlockedPRTargets(ctx, repo, number, fresh, res)
+	c.markBlockedPRTargets(ctx, repo, number, fresh, checks, cache, res)
 	noteBlockedOnSeen(repo, number, open[0].repo, open[0].number)
 	notifyItemRefresh(repo, number, true)
 	c.logger.Info("blocked PR sweep: PR held on its Depends-on targets", "repo", repo, "pr", number, "targets", blockedPRRefs(open))
 }
 
 // liftOrKeepBlockedPR settles a PR wearing the hive's own `blocked`: it
-// keeps the label while any marked target is open and still listed (or a
-// newly listed target is open, which it marks), and otherwise lifts it with
+// keeps the label while any listed target is open or awaits a required
+// base-branch build (marking newly listed targets), and otherwise lifts it with
 // one unblocked note. A PR the hive blocked without any marker (not this
 // sweep's placement) is left alone. A target read error keeps the block.
 //
@@ -291,7 +299,7 @@ func (c *Client) reconcileBlockedPR(ctx context.Context, repo string, pr *gh.Pul
 // this pass on. A successor lookup GitHub definitely refuses releases at
 // once, as before; one that fails for a reason that may pass keeps the block
 // for at most blockedSuccessorLookupGrace, then releases as before.
-func (c *Client) liftOrKeepBlockedPR(ctx context.Context, repo string, pr *gh.PullRequest, labels []string, deps, marked, fresh []blockedPRTarget, comments []*gh.IssueComment, cache map[string]blockedPRTargetState, res *BlockedPRSweepResult) {
+func (c *Client) liftOrKeepBlockedPR(ctx context.Context, repo string, pr *gh.PullRequest, labels []string, deps, marked, fresh []blockedPRTarget, comments []*gh.IssueComment, checks []string, cache map[string]blockedPRTargetState, res *BlockedPRSweepResult) {
 	number := pr.GetNumber()
 	if len(marked) == 0 {
 		return
@@ -324,7 +332,17 @@ func (c *Client) liftOrKeepBlockedPR(ctx context.Context, repo string, pr *gh.Pu
 		case st.open:
 			open = append(open, t)
 		case st.merged:
-			clauses = append(clauses, t.ref()+" merged")
+			build := c.dependencyBuildStatus(ctx, t, checks, cache, res)
+			if build.wait {
+				open = append(open, t)
+				c.noteDependencyBuild(ctx, repo, pr, labels, t, comments, build, res)
+				continue
+			}
+			clause := t.ref() + " merged"
+			if len(build.passed) > 0 {
+				clause += " and its base-branch push runs succeeded: " + strings.Join(build.passed, ", ")
+			}
+			clauses = append(clauses, clause)
 		default:
 			if succ, ok := blockedSuccessorReplacedBy(t, links); ok {
 				// Already followed on an earlier pass: the successor is
@@ -359,7 +377,7 @@ func (c *Client) liftOrKeepBlockedPR(ctx context.Context, repo string, pr *gh.Pu
 	}
 	if len(open)+len(fresh) > 0 {
 		if len(fresh) > 0 && c.blockedPRWriteAllowed(repo, pr, labels, "blocked on "+blockedPRRefs(fresh), res) {
-			c.markBlockedPRTargets(ctx, repo, number, fresh, res)
+			c.markBlockedPRTargets(ctx, repo, number, fresh, checks, cache, res)
 		}
 		for _, l := range found {
 			c.markBlockedPRSuccessor(ctx, repo, pr, labels, l, res)
@@ -404,9 +422,16 @@ func (c *Client) blockedPRWriteAllowed(repo string, pr *gh.PullRequest, labels [
 }
 
 // markBlockedPRTargets posts one blocked-on marker comment per target.
-func (c *Client) markBlockedPRTargets(ctx context.Context, repo string, number int, targets []blockedPRTarget, res *BlockedPRSweepResult) {
+func (c *Client) markBlockedPRTargets(ctx context.Context, repo string, number int, targets []blockedPRTarget, checks []string, cache map[string]blockedPRTargetState, res *BlockedPRSweepResult) {
 	for _, t := range targets {
-		posted, err := c.postBlockedOnPRMarker(ctx, repo, number, t.repo, t.number, blockedPRDependsOnMarkerComment(t.repo, t.number))
+		comment := blockedPRDependsOnMarkerComment(t.repo, t.number)
+		if len(checks) > 0 {
+			comment = BlockedOnMarker(t.repo, t.number) + "\nHive: this pull request depends on " + t.ref() + ". After it merges, Hive waits for these base-branch push workflows: " + strings.Join(checks, ", ") + ". Removing the `blocked` label releases this hold."
+			if cache[t.key()].baseRuns != nil {
+				comment = dependencyBuildNote(comment, t, c.dependencyBuildStatus(ctx, t, checks, cache, res))
+			}
+		}
+		posted, err := c.postBlockedOnPRMarker(ctx, repo, number, t.repo, t.number, comment)
 		if err != nil {
 			res.Errors++
 			c.logger.Warn("blocked PR sweep: blocked-on marker not posted", "repo", repo, "pr", number, "target", t.ref(), "error", err)
@@ -418,10 +443,9 @@ func (c *Client) markBlockedPRTargets(ctx context.Context, repo string, number i
 	}
 }
 
-// openBlockedPRTargets returns the targets that are open pull requests.
-// An unreadable target places nothing and is logged once per PR and ref; an
-// issue or a closed PR is skipped.
-func (c *Client) openBlockedPRTargets(ctx context.Context, repo string, number int, targets []blockedPRTarget, cache map[string]blockedPRTargetState) []blockedPRTarget {
+// unsettledPRTargets includes a merged PR whose required builds aren't green,
+// even if it merged before the sweep first saw the Depends-on line.
+func (c *Client) unsettledPRTargets(ctx context.Context, repo string, number int, targets []blockedPRTarget, checks []string, cache map[string]blockedPRTargetState, res *BlockedPRSweepResult) []blockedPRTarget {
 	var out []blockedPRTarget
 	for _, t := range targets {
 		st := c.blockedPRTargetRead(ctx, t, cache)
@@ -436,7 +460,7 @@ func (c *Client) openBlockedPRTargets(ctx context.Context, repo string, number i
 			}
 			continue
 		}
-		if st.isPR && st.open {
+		if st.isPR && (st.open || st.merged && c.dependencyBuildStatus(ctx, t, checks, cache, res).wait) {
 			out = append(out, t)
 		}
 	}

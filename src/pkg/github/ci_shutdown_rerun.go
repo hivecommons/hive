@@ -40,6 +40,12 @@ import (
 // skipped as "queue-saturated" without spending its budget, the caller
 // holds the contributor nudge, and a later pass re-runs it once the queue
 // drains.
+//
+// RerunTransientCIHead extends the same re-run to a head whose every
+// failing check the hive's own scanner triaged as transient
+// (hivecommons/hive#22886): a step timeout concludes `failure`, so the
+// cancelled-only test sent it to the contributor as a fix task the relay
+// could only answer with "nothing to change".
 
 // CIShutdownRerunSkippedQueueSaturated is the Skipped reason for a head
 // whose re-run is deferred because the repository's runner queue is
@@ -54,12 +60,40 @@ const CIShutdownRerunSkippedQueueSaturated = "queue-saturated"
 // no-retrigger-commit instruction.
 const ciShutdownRerunMaxPerHead = 2
 
+// transientCIRerunMaxPerHead bounds RerunTransientCIHead: a head the
+// hive triaged as transient is re-run once, like the fix loop's transient
+// re-run for hive-agent PRs (cmd/hive transient_ci_rerun.go). A re-run that
+// goes red again is a new failure for the contributor (or a fresh triage),
+// not another re-run.
+const transientCIRerunMaxPerHead = 1
+
+// ciHeadRerunCause is what a head-level re-run answers: a runner shutdown
+// (every red run cancelled) or the hive's own transient triage of every
+// failing check (hivecommons/hive#22886).
+type ciHeadRerunCause struct {
+	// label names the cause in the write-back preview and errors.
+	label string
+	// caller tags the REST calls.
+	caller string
+	// maxPerHead is the cause's budget in the shared per-head ledger.
+	maxPerHead int
+	// anyRed re-runs the red runs whatever their conclusion; without it a
+	// head with a non-cancelled red run is skipped as "not-shutdown".
+	anyRed bool
+}
+
+var (
+	ciRerunCauseShutdown  = ciHeadRerunCause{label: "runner shutdown", caller: "hive:ci_shutdown_rerun", maxPerHead: ciShutdownRerunMaxPerHead}
+	ciRerunCauseTransient = ciHeadRerunCause{label: "transient CI triage", caller: "hive:transient_ci_rerun", maxPerHead: transientCIRerunMaxPerHead, anyRed: true}
+)
+
 // ciShutdownRerunHeadMemory bounds the per-head attempt ledger; the oldest
 // entry is evicted first. Far above one governed repository's red heads.
 const ciShutdownRerunHeadMemory = 1024
 
-// CIShutdownRerunOutcome is what RerunShutDownCIHead did about one head's
-// runner-shutdown CI failure.
+// CIShutdownRerunOutcome is what RerunShutDownCIHead (or
+// RerunTransientCIHead) did about one head's runner-shutdown (or
+// transient-triaged) CI failure.
 type CIShutdownRerunOutcome struct {
 	// Rerun is true when a re-run request reached GitHub for this head.
 	Rerun bool
@@ -104,6 +138,32 @@ func ciShutdownRerunKey(repo string, number int, headSHA string) string {
 // head, and only when the write-back gate allows the write. It never
 // pushes a commit.
 func (c *Client) RerunShutDownCIHead(ctx context.Context, repo string, number int, headSHA, author string) (CIShutdownRerunOutcome, error) {
+	return c.rerunRedCIHead(ctx, repo, number, headSHA, author, ciRerunCauseShutdown)
+}
+
+// RerunTransientCIHead is RerunShutDownCIHead for a head whose every
+// failing check the hive's own `hive-ci-transient` triage covers
+// (PullRequest.TransientCITriaged, hivecommons/hive#22886): a step timeout
+// or runner fault that concludes `failure`, not `cancelled`, which the
+// runner-shutdown test skips as "not-shutdown". The triage stands in for
+// that test, so the red runs are re-run whatever their conclusion, once
+// per head (transientCIRerunMaxPerHead, counted in the same per-head
+// ledger), behind the same stack-carry, write-back gate, forbidden,
+// in-flight and runner-queue checks. Once that budget is spent the head is
+// answered as RerunShutDownCIHead answers it, so a head whose red runs were
+// all cancelled keeps that path's second attempt. It never pushes.
+func (c *Client) RerunTransientCIHead(ctx context.Context, repo string, number int, headSHA, author string) (CIShutdownRerunOutcome, error) {
+	out, err := c.rerunRedCIHead(ctx, repo, number, headSHA, author, ciRerunCauseTransient)
+	if err == nil && out.Skipped == "already-rerun" {
+		return c.rerunRedCIHead(ctx, repo, number, headSHA, author, ciRerunCauseShutdown)
+	}
+	return out, err
+}
+
+// rerunRedCIHead is the re-run behind RerunShutDownCIHead and
+// RerunTransientCIHead; cause sets the budget and whether a non-cancelled
+// red run stops it.
+func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, headSHA, author string, cause ciHeadRerunCause) (CIShutdownRerunOutcome, error) {
 	if c == nil || c.client == nil {
 		return CIShutdownRerunOutcome{}, ErrNoGitHubClient
 	}
@@ -118,14 +178,14 @@ func (c *Client) RerunShutDownCIHead(ctx context.Context, repo string, number in
 	key := ciShutdownRerunKey(repo, number, headSHA)
 	ciShutdownRerunMu.Lock()
 	attempt, seen := ciShutdownRerunHeads[key]
-	if seen && attempt.attempts >= ciShutdownRerunMaxPerHead {
+	if seen && attempt.attempts >= cause.maxPerHead {
 		ciShutdownRerunMu.Unlock()
 		return CIShutdownRerunOutcome{Skipped: "already-rerun"}, nil
 	}
 	ciShutdownRerunMu.Unlock()
 	item := writeback.Item{Number: number, IsPR: true, Author: author,
 		HiveAuthored: author != "" && c.IsHiveAuthorLogin(author)}
-	preview := fmt.Sprintf("re-run the failed jobs on %s#%d at %s (runner shutdown)", repo, number, shortSHA(headSHA))
+	preview := fmt.Sprintf("re-run the failed jobs on %s#%d at %s (%s)", repo, number, shortSHA(headSHA), cause.label)
 	if d := c.WritebackAllowed(repo, item, writeback.KindCIRerun, preview); !d.Allowed {
 		return CIShutdownRerunOutcome{Skipped: d.Reason}, nil
 	}
@@ -149,7 +209,7 @@ func (c *Client) RerunShutDownCIHead(ctx context.Context, repo string, number in
 		return CIShutdownRerunOutcome{Skipped: "no-failed-runs"}, nil
 	}
 	for _, run := range runs {
-		if run.GetConclusion() != sharedCIConclusionCancelled {
+		if !cause.anyRed && run.GetConclusion() != sharedCIConclusionCancelled {
 			// A real failure is among the red runs: the contributor's to
 			// fix, not a re-run's.
 			return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
@@ -165,13 +225,13 @@ func (c *Client) RerunShutDownCIHead(ctx context.Context, repo string, number in
 	}
 	out := CIShutdownRerunOutcome{}
 	for _, run := range runs {
-		if err := c.rerunSharedCIRun(WithRESTCaller(ctx, "hive:ci_shutdown_rerun"), owner, name, run); err != nil {
+		if err := c.rerunSharedCIRun(WithRESTCaller(ctx, cause.caller), owner, name, run); err != nil {
 			if isWriteForbiddenError(err) {
 				c.markSharedCIRerunForbidden(repo)
 				out.Skipped = "rerun-forbidden"
 				return out, nil
 			}
-			return out, fmt.Errorf("re-running run %d of %s after a runner shutdown: %w", run.GetID(), repo, err)
+			return out, fmt.Errorf("re-running run %d of %s (%s): %w", run.GetID(), repo, cause.label, err)
 		}
 		out.Rerun = true
 	}

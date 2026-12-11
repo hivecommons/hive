@@ -1613,12 +1613,66 @@ dashboard:
       .panel { border-radius: 2px; }
 ```
 
+### Skins
+
+Skins are the look layer above themes (RFC #22969, `dashboard.skins`). A skin
+document carries a theme (a built-in base plus tokens and fonts), a feel
+(density, corners, shadows, motion, text scale), per-device layouts and
+widget/chart choices. The topbar palette button swaps skins in one click;
+**Settings → Skins** is the look layer's tab: a Gallery (every built-in,
+installed and saved skin, with hover preview and one-click apply), and for the
+owner Layouts (per-device picks), Policy (`viewer_choice`, `allowed_sources`,
+`min_tier`, `channel`, `auto_update`), Advanced (library import, export, saved
+document management, the authoring contract) and **Skin Studio**, which creates
+and edits them. A `?skin=<ref>` URL parameter tries a skin on for that tab
+only; a slim bar offers **Copy skin link**, **Apply** and **Dismiss**.
+
+```yaml
+dashboard:
+  skins:
+    selection: clubanderson/honey-amp   # hive default; empty keeps the theme look
+    viewer_choice: true                 # false pins everyone to selection
+    by_user: { alice: clubanderson/honey-amp }
+    by_device: { phone: clubanderson/compact }
+    documents:
+      - apiVersion: skins.hivecommons.dev/v1
+        kind: Skin
+        metadata: { id: clubanderson/honey-amp, name: Honey Amp, version: 1.0.0 }
+        spec:
+          theme: { base: hive, tokens: { --brand: "#f4c75f" } }
+          feel: { density: compact, corners: sharp, type_scale: 1.0 }
+          layouts:
+            spoke:
+              base: { order: [overview-section, activity-monitor-section] }
+              phone: { order: [overview-section, activity-monitor-section], only: true }
+```
+
+A selection names a saved document or a built-in skin (`hive/<theme>`). Resolution is person, then device, then hive default, then the built-in theme. Saved documents may not use the reserved `hive/` owner; edit a built-in by duplicating it. A caller who is not the owner saves only under their own login prefix, so one viewer cannot overwrite another person's saved skin by id.
+A selection that names no saved document, or a document that no longer
+validates, falls back to the default look instead of breaking the dashboard.
+The spoke renders CSS from the validated document server side; the browser
+never turns a stored string into a style rule. The activity monitor's phone
+geometry (26px action row, 44px tap targets, 11px text floor) is preserved when
+a skin is applied. Documents are validated by `pkg/dashboard/skin`; the schema
+is served at `GET /api/skins/schema` and the agent prompt contract at
+`GET /api/skins/authoring`.
+
 Built-ins are loaded from one YAML file per theme under `src/pkg/dashboard/theme/themes/`. Initial themes include `hive`, `hive-dark`, `hive-light`, `star-wars`, `dungeons-and-dragons`, `star-trek`, `cyberpunk`, `terminal`, `solarized-dark`, `nord`, `sandstone`, and migrated contributor profile skins such as `contributor-violet-advisor`. Theme files can set `scopes: [dashboard, contributor]` so the same catalog drives dashboard Appearance and contributor profile styling. Tokens are
 validated against the dashboard's `:root` CSS custom properties so typos fail
 fast. Custom CSS is capped at 32 KiB, strips HTML/style-breakout characters, and
 only permits `https:` or bounded `data:` URLs; inlined backgrounds are capped at
 256 KiB. `/api/theme.css` serves the effective theme with an ETag and is linked
 from the document head so the themed stylesheet is available before first paint.
+
+Skins build on that catalog: every theme preset is a built-in skin
+`hive/<id>@1.0.0`, and the authored launch collection (RFC #22969 S-47/S-48)
+ships beside it — one YAML document per skin under
+`src/pkg/dashboard/skin/launch/` (Mixtape 2000, Boomstick '96, Neon Coast,
+Laserdisc Quest, Insert Coin, Cartridge, Mission Control, Blueprint,
+Broadsheet, Honeybee Junior, Calm Hive and the Wallboard TV default). Each
+document carries its own palette, typography, feel, per-device layouts and
+chart choices, loads through the same `Validate` an imported skin passes,
+and resolves through `?skin=hive/<slug>` like a preset.
 
 A dark preset (and `custom`) without its own `light_tokens` derives its
 light-mode surfaces, lines, text, scrim and shadows rather than reusing its

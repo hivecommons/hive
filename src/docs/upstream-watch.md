@@ -6,10 +6,14 @@ follow and how much of it to surface. It is **off by default**.
 
 When it is on, the hive polls each configured upstream and opens a labelled
 issue in the fork for every merged PR or release that still applies, so the
-existing fixer agents pick the port up like any other issue. It opens issues
-only, never PRs. Tracking issues:
+existing fixer agents pick the port up like any other issue. For an upstream
+that pushes most of its work straight to a branch, the opt-in `commits` source
+instead keeps **one rolling sync issue per watched branch** listing every new
+direct commit, which a fixer answers with a single `upstream-sync` merge PR.
+It opens issues only, never PRs. Tracking issues:
 [#9963](https://github.com/hivecommons/hive/issues/9963),
-[#9967](https://github.com/hivecommons/hive/issues/9967).
+[#9967](https://github.com/hivecommons/hive/issues/9967),
+[#23141](https://github.com/hivecommons/hive/issues/23141).
 
 ## Configuration
 
@@ -20,7 +24,8 @@ upstream_watch:
   repos:
     myorg/forked-thing:             # must be in project.repos (bare or org-qualified)
       upstream: origin-owner/thing  # optional
-      sources: [releases, prs]      # default: both
+      sources: [releases, prs]      # default: both; add commits for direct pushes
+      branch: main                  # commits source only; default = upstream default branch
       pr_labels: [bug, security]    # empty = all merged PRs
       max_issues_per_run: 5         # omit = no cap
       label: upstream/port          # default upstream/port
@@ -32,15 +37,17 @@ upstream_watch:
 | `enabled` | `false` | Master switch. |
 | `interval` | `6h` | Poll cadence; must not be negative. |
 | `repos.<repo>.upstream` | fork parent | `owner/repo`. If omitted it is resolved from the GitHub fork parent (`parent.full_name`) at runtime; an explicit value always wins. |
-| `repos.<repo>.sources` | `[releases, prs]` | Known values: `releases`, `prs`. |
+| `repos.<repo>.sources` | `[releases, prs]` | Known values: `releases`, `prs`, `commits`. Use `commits` when the upstream pushes most work straight to a branch instead of merging it through PRs; it is opt-in because it can surface every direct push. |
+| `repos.<repo>.branch` | upstream default branch | Branch the `commits` source watches. Ignored unless `commits` is enabled. |
 | `repos.<repo>.pr_labels` | all merged PRs | Only PRs carrying one of these labels. |
 | `repos.<repo>.max_issues_per_run` | no cap | Must be positive when set. |
 | `repos.<repo>.label` | `upstream/port` | Label on filed issues. |
 | `repos.<repo>.start_from` | the fork point | `YYYY-MM-DD`. Where the repo's **first pass** starts (00:00 UTC on that date), instead of the fork's last commit in common with its upstream; it may be earlier or later than the fork point. Ignored once the repo has upstream-watch history (any saved ref or a non-zero watermark). |
 
 Loading fails if a `repos` key is not in `project.repos`, `upstream` is not
-`owner/repo`, a source is unknown, `max_issues_per_run` is negative, or
-`start_from` is not a valid `YYYY-MM-DD` date.
+`owner/repo`, a source is unknown, `branch` is not a valid git branch name,
+`max_issues_per_run` is negative, or `start_from` is not a valid `YYYY-MM-DD`
+date.
 
 ## Reporter-trust acceptance
 
@@ -111,26 +118,55 @@ repo under `upstream_watch.repos`, in key order, one pass:
    this step; it already moved past a ref when the ref was first filed.
 
 The listing is bounded: at most 10 pages of 100 closed PRs (newest updated
-first) and 5 pages of 100 releases (newest first); each stops early once a
-whole page is at or before the watermark. **A truncated listing is never
-handled**, on any pass: if a cap is reached before that early stop, the pass
-files nothing, leaves the watermark unchanged, logs a warning naming the repo,
-the window that was exceeded (more than 1000 PRs updated, or more than 500
-releases, since the watermark) and the advice to set a later `start_from`, and
-moves on to the next repo. Handling it would move the watermark past older
-items the listing never returned. On a first pass, setting a later
-`start_from` is enough: the next pass starts there. A repo with history ignores
-`start_from`, so remove its entry from the state file first; issues already
-filed are found again by their marker and not refiled.
+first), 5 pages of 100 releases (newest first), and 10 pages of 100 commits on
+the watched branch (newest first); each stops early once a whole page is at or
+before the watermark. **A truncated listing is never handled**, on any pass:
+if a cap is reached before that early stop, the pass files nothing, leaves the
+watermark unchanged, logs a warning naming the repo, the window that was
+exceeded (more than 1000 PRs updated, more than 500 releases, or more than
+1000 commits on the branch, since the watermark) and the advice to set a later
+`start_from`, and moves on to the next repo. Handling it would move the
+watermark past older items the listing never returned. On a first pass, setting
+a later `start_from` is enough: the next pass starts there. A repo with history
+ignores `start_from`, so remove its entry from the state file first; issues
+already filed are found again by their marker and not refiled.
 
 `max_issues_per_run` is opt-in pacing and does not choose where a pass starts.
 Unset, a first pass files every eligible item after its start point. Set, it
 stops a repo's pass after that many issues; the remaining items stay behind
-the watermark and are picked up next pass. Set it when a fork's backlog after
-the start point is still large. A GitHub error
-stops the repo's pass the same way, after saving what was already handled.
-Cancelling the hive's context stops the loop between items with the state
-saved.
+the watermark and are picked up next pass. The rolling commits issue counts
+like any other new issue, but appending to an issue already open does not.
+Set it when a fork's backlog after the start point is still large. A GitHub
+error stops the repo's pass the same way, after saving what was already
+handled. Cancelling the hive's context stops the loop between items with the
+state saved.
+
+### The commits source
+
+With `sources: [commits]` (add it to `prs`/`releases` rather than replacing
+them when the upstream also ships PRs), each pass resolves `branch` (blank =
+the upstream's default branch) and lists that branch's commits after its own
+watermark, oldest first. It leaves out:
+
+- commits whose merged upstream pull request the `prs` source handles — that
+  is, when `prs` is enabled and the PR passes `pr_labels`;
+- commits that reached the upstream through a pull request opened from the
+  watching fork, which the fork already has;
+- commits the fork's default branch already carries, using the same presence
+  check described below (shared commit, or a rewrite/cherry-pick with a
+  matching patch-id).
+
+The rest become one rolling issue per branch, titled
+`upstream: sync <owner/repo>@<branch>`, carrying the configured label (default
+`upstream/port`) and the hidden marker
+`<!-- upstream-ref: owner/repo@<branch> -->`. The body lists the range (short
+SHAs and dates) and every new commit with its subject and touched files. A
+later pass **appends** its new commits to the same open issue instead of
+filing a second one: the open issue number and the list of commits already on
+it are recorded in the state file. When the fork's default branch contains the
+newest listed commit — as a merged `upstream-sync` PR does, because the merge
+keeps upstream's ancestry — the watch closes the rolling issue as completed
+and records it ported, and the next new commit opens a fresh issue.
 
 ## Already in the fork
 
@@ -179,7 +215,8 @@ the fork.
 
 ## Dedupe and dismissal
 
-Each upstream item has a ref: `upstream#<pr>` or `release:<tag>`.
+Each upstream item has a ref: `upstream#<pr>`, `release:<tag>`, or
+`commits:<branch>` for a rolling sync issue.
 
 - **State index first.** A ref with any recorded outcome is never filed again.
 - **Marker search second.** Before filing, the fork is searched for the hidden
@@ -187,7 +224,9 @@ Each upstream item has a ref: `upstream#<pr>` or `release:<tag>`.
   duplicate, which covers a lost or restored state file.
 - **Dismissal.** If the matching fork issue was closed as *not planned* or
   carries the `upstream/dismissed` label, the ref is recorded as `dismissed`
-  and never resurfaced.
+  and never resurfaced. A dismissed rolling commits issue dismisses the
+  commits it listed; the branch keeps watching and the next new commit opens a
+  fresh issue.
 
 ## Reconciliation
 
@@ -243,6 +282,9 @@ The panel is also the editor for the block, so `hive.yaml` is optional:
 
 - **Watch enabled** switches `upstream_watch.enabled`; **Poll interval** sets
   `interval` (blank = 6h).
+- Each watched fork's sources are checkboxes: **Releases**, **Merged PRs** and
+  **Direct commits**, with a **Branch** field for the commits source (blank =
+  the upstream's default branch).
 - **Add fork** lists only repos already in `project.repos` that are not yet
   watched, and adds the bare repo name — the same spelling the Repos tab
   stores.
@@ -310,7 +352,7 @@ stored bare):
   "enabled": true,
   "interval": "6h",
   "repos": {
-    "forked-thing": {"upstream": "origin-owner/thing", "sources": ["prs"], "pr_labels": ["bug"], "max_issues_per_run": 5, "label": "upstream/port", "start_from": "2026-06-01"},
+    "forked-thing": {"upstream": "origin-owner/thing", "sources": ["prs", "commits"], "branch": "main", "pr_labels": ["bug"], "max_issues_per_run": 5, "label": "upstream/port", "start_from": "2026-06-01"},
     "old-fork": null
   }
 }
@@ -335,9 +377,9 @@ kick list, the list entry gains a patch line and a sync hint:
 ```
 
 The URL is rebuilt from the validated `owner/repo#number` marker, never echoed
-from the issue body, so an issue cannot inject a link of its own. A release
-marker has no diff and gets no patch line; every labelled issue gets the sync
-hint.
+from the issue body, so an issue cannot inject a link of its own. A release or
+rolling-branch marker has no diff and gets no patch line; every labelled issue
+gets the sync hint.
 
 A PR that merges the upstream into the fork must keep upstream's ancestry, so
 both merge paths (the automerge sweep and the serialized lane) land it as a
@@ -350,9 +392,12 @@ carries the `upstream-sync` label, its head branch starts with
 The watermark, last-run time and per-ref outcomes (`filed`, `skipped`,
 `ported`, `dismissed`, with the fork issue number) are kept in
 `/data/upstream-watch.json` on the PVC, written atomically, so a restart never
-re-scans an upstream from zero. A corrupt file stops the watch rather than
-refiling everything.
+re-scans an upstream from zero. A `branches` map adds the commits source's own
+per-branch watermark, the open rolling issue number, the commit SHAs already
+listed on it and the newest listed SHA. A corrupt file stops the watch rather
+than refiling everything.
 
 Sources: `src/pkg/config/upstream_watch.go`, `src/pkg/upstreamwatch/`,
 `src/cmd/hive/upstream_watch.go`, `src/pkg/dashboard/api_upstream_watch.go`,
-`src/pkg/scheduler/kickmessage.go`, `src/pkg/github/upstream_port_claims.go`.
+`src/pkg/scheduler/kickmessage.go`, `src/pkg/github/upstream_port_claims.go`,
+`src/pkg/adminmcp/tools_repo_watch_ops.go`.

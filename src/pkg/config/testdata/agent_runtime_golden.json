@@ -203,6 +203,7 @@
           "CIFailureCooldown": ""
         },
         "PresenceWindow": "",
+        "Debounce": "",
         "ContributorGraceOnline": "",
         "ContributorGraceOffline": "",
         "AbandonAfter": "",
@@ -532,6 +533,7 @@
     "AgentsDir": "/data/agent-configs",
     "NousDir": "/data/nous",
     "WorkflowsDir": "",
+    "SkinsDir": "",
     "SessionRetentionDays": null
   },
   "tokens": {

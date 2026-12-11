@@ -234,6 +234,14 @@ type StageLabelPolicy struct {
 	// maintainer at 085 with reason `workflow-approval-required:held-runs:<ids>`.
 	// nil = unknown (no park).
 	HeldWorkflowRuns func(repo string, number int, head string) []int64
+	// TransientCITriaged reports whether the hive's own `hive-ci-transient`
+	// triage covers every failing check run on the PR head (repo
+	// "owner/name", number, head SHA) — hgithub.PullRequest.TransientCITriaged.
+	// The stage-072 nudge then answers the head with a failed-jobs re-run
+	// (or holds while one is in flight or the runner queue is saturated)
+	// instead of a fix-pr task, once per head (hivecommons/hive#22886).
+	// nil = unknown (not triaged).
+	TransientCITriaged func(repo string, number int, head string) bool
 	// QuietNotifications is github.notifications.mode != normal (default
 	// quiet): the stall note, the regression note and the trusted-human
 	// 071 note are folded into the PR's one hive status comment and edited
@@ -2310,8 +2318,18 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				firstErr = err
 			}
 		}
+		// The stage the pass decided. A debounced pass reports the stage
+		// still on the label (the old one), but the record has already
+		// moved: the owner guard and the dwell/abandon timers must follow
+		// the record, as they do on a write (hivecommons/hive#22942).
+		writtenStage := out.Stage
+		if out.Debounced {
+			if rec, ok := store.Get(key); ok {
+				writtenStage = rec.Stage
+			}
+		}
 		if err == nil && p.owned {
-			tracker.noteOwner(key, stageOwner{Lane: obs.Lane, Head: obs.HeadSHA, Stage: out.Stage, At: now})
+			tracker.noteOwner(key, stageOwner{Lane: obs.Lane, Head: obs.HeadSHA, Stage: writtenStage, At: now})
 		}
 		result.Writes += len(out.Removed)
 		if len(out.Added) > 0 {
@@ -2331,7 +2349,9 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// The note promises the label; it is posted only once the
 			// write landed (hivecommons/hive#15710). A suppressed write
 			// leaves the record marked and the next pass refuses the
-			// election with the reason named.
+			// election with the reason named. A debounced pass writes the
+			// merge-method label but holds only the stage, so its note
+			// follows that label in the same pass (hivecommons/hive#22942).
 			n, nerr := c.noteMergeCommit(ctx, store, key, obs, *p.mergeCommit)
 			result.Comments += n
 			if nerr != nil && firstErr == nil {
@@ -2355,7 +2375,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		}
 		if abandonRec, _ := store.Get(key); err == nil && !out.Suppressed && c.abandonContributor(obs, policy, abandonRec) {
 			// abandon_close_repos: warn once, then close after the grace.
-			n, closed, aerr := c.closeAbandonedIfDue(ctx, store, key, obs, policy, out.Stage, now)
+			n, closed, aerr := c.closeAbandonedIfDue(ctx, store, key, obs, policy, writtenStage, now)
 			result.Comments += n
 			if aerr != nil && firstErr == nil {
 				firstErr = aerr
@@ -2370,7 +2390,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		if err == nil && !out.Suppressed && !obs.Merged {
 			// governor.labels.stage.adoption.person_after: warn once, then
 			// after the grace hand a person's idle PR to the Adopt now path.
-			n, takeover, perr := c.takeOverPersonPRIfDue(ctx, store, key, obs, policy, out.Stage, now)
+			n, takeover, perr := c.takeOverPersonPRIfDue(ctx, store, key, obs, policy, writtenStage, now)
 			result.Comments += n
 			if perr != nil && firstErr == nil {
 				firstErr = perr
@@ -2391,9 +2411,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				firstErr = err
 			}
 		}
-		if err == nil && !out.Suppressed {
+		if err == nil && !out.Suppressed && !out.Debounced {
 			// The 071 note and the 085 comment must not outlive their
 			// stage (projectbluefin/server#653), whatever moved the PR on.
+			// A debounced pass still wears the old stage label, so its notes
+			// are retired on the pass that writes the move instead.
 			c.retireLeftStageNotes(ctx, store, key, obs, now)
 		}
 		if obs.Route != nil && err == nil && !out.Suppressed && want.Stage == stagelabels.ReadyForHumanMerge && out.Stage == stagelabels.ReadyForHumanMerge {

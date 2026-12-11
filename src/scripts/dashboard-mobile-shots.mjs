@@ -80,9 +80,10 @@ const THEMES = ['light', 'dark'];
 const TOPBAR_WIDTHS = [700, 800, 900, 1024, 1110, 1280, 1366, 1440, 1600];
 // Built-in skin screenshot matrix (RFC #22969 S-08, gate G1): every built-in
 // skin at the reference phone and tablet sizes, in light and dark. The
-// sidecar CSS each row loads is byte-identical to the theme preset's own
-// (TestCommittedSidecarsMatchThemeCSS in pkg/dashboard/skin/gencss), so a
-// skin shot is the preset's shot — the zero-visual-change proof.
+// sidecar CSS each row loads is byte-identical to the skin's own compiled
+// CSS (TestCommittedSidecarsMatchThemeCSS in pkg/dashboard/skin/gencss), so
+// a preset's shot is the preset's pre-skins shot — the zero-visual-change
+// proof — and an authored launch skin's shot is its document's look.
 const SKIN_SIDECAR_DIR = path.join(process.cwd(), 'src/pkg/dashboard/webstatic/testdata/skins');
 const SKIN_MATRIX_VIEWPORT_NAMES = ['390x844@3', '768x1024@2'];
 

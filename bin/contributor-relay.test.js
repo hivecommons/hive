@@ -20053,6 +20053,24 @@ test('#7924 the label is for GitHub issue tasks only', () => {
   } finally { teardown(relay); }
 });
 
+test('fix-pr tasks do not claim the needs-human label', () => {
+  const relay = loadRelay({});
+  const log = console.log; const logged = []; console.log = (...a) => logged.push(a.join(' '));
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    const before = relay.__commands.length;
+    relay.markIssueBlocked({ task_id: 't', kind: 'fix-pr', repo: 'foo/bar', number: 0 }, PERSON_BLOCKED_REASON);
+    relay.markIssueBlocked(null, PERSON_BLOCKED_REASON);
+    const after = relay.__commands.slice(before);
+    assert.strictEqual(after.filter(c => /gh /.test(c)).length, 0,
+      `non-issue tasks must not label: ${JSON.stringify(after)}`);
+    assert.ok(!logged.some(l => /applying 'needs-human' instead of/.test(l)),
+      `no line may claim the label was applied, got: ${JSON.stringify(logged)}`);
+    assert.strictEqual(logged.filter(l => /not applying 'needs-human' label; task kind is not eligible/.test(l)).length, 2,
+      `expected one not-applying line per non-issue task, got: ${JSON.stringify(logged)}`);
+  } finally { console.log = log; teardown(relay); }
+});
+
 test('hub announcement and operator message attribute only valid sender logins', () => {
   const relay = loadRelay();
   try {

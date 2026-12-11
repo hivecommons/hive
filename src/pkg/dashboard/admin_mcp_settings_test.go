@@ -12,6 +12,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/adminmcp"
 	"github.com/hivecommons/hive/pkg/config"
+	"gopkg.in/yaml.v3"
 )
 
 // settingsReadExcludedRoutes are the GET /api/config routes settings_read does
@@ -258,6 +259,27 @@ func TestSettingsReadSectionsAnswerWithoutSecrets(t *testing.T) {
 	}
 	if secretFields < 10 {
 		t.Fatalf("only %d secret fields filled; the config fill is broken", secretFields)
+	}
+}
+
+func TestSettingsReadDependencyBaseWorkflows(t *testing.T) {
+	deps := testDeps(t)
+	deps.Config.Project.Org = "acme"
+	deps.Config.Project.Repos = []string{"widget", "tools"}
+	if err := yaml.Unmarshal([]byte("widget:\n  dependencies:\n    wait_for_base_checks: [build, publish]\n"), &deps.Config.Repos); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(0, deps.Logger)
+	s.RegisterAPI(deps)
+	owner := dashboardAdminMCPProvider{server: s, role: config.RoleOwner, ownerVerified: true}
+	data, err := owner.Read(context.Background(), adminmcp.ToolSettingsRead, map[string]any{"section": "governor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gov := data.(map[string]any)
+	want := map[string]any{"acme/widget": []any{"build", "publish"}, "acme/tools": []any{}}
+	if got := gov["repoWaitForBaseChecks"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("dependency workflows in settings_read = %#v, want %#v", got, want)
 	}
 }
 

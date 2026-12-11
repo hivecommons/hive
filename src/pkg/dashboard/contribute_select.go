@@ -994,6 +994,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		// bundle is the work package this candidate anchors: claiming the
 		// root hands over the root plus these children (#22408).
 		bundle *scheduler.WorkBundle
+		// stackBlocked marks a candidate withheld only for open GitHub
+		// blocked-by edges, kept for the stack planners (#22903): it is
+		// offered only with a stack plan. stackDecision is that refusal.
+		stackBlocked  bool
+		stackDecision contributorAdmissionDecision
+		// stack is the candidate's active-stacking plan (#22903), nil
+		// when it is offered as before.
+		stack *scheduler.StackLayerPlan
 	}
 	var candidates []candidate
 	capabilityMismatchSeen := false
@@ -1020,6 +1028,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	// dependencies against the same contract. Discarded when the pass ends, so
 	// every selection re-observes current state rather than trusting a cache.
 	admissionSweep := h.newAdmissionSweep()
+
+	// Active stacking (#22903): whether any scanned repository builds
+	// stacks, and the family siblings being worked right now (a relay lease
+	// or an issue claim), which hold their family's next layer.
+	stackingSeen := false
+	stackInFlight := map[string][]int{}
 
 	for _, repo := range status.Repos {
 		if len(repo.ActionableIssues) == 0 {
@@ -1102,10 +1116,28 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			}
 			continue
 		}
+		repoStacking := h.relayStackingOn(repo.Full)
+		repoFamilyStacking := repoStacking && h.relayStackPolicy(repo.Full).Mode == config.StackModeFamily
+		if repoStacking {
+			stackingSeen = true
+		}
 		forEachActionableIssue(h.logger, "[contribute-ws]", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
 			itemKey := ref.Key()
 			number := ref.Number
 			issuesSeen++
+			if repoFamilyStacking && relayStackableRef(ref, forge, "") {
+				body, _ := issue["body"].(string)
+				if root := ghpkg.ParseParentMarker(body); root > 0 && root != number {
+					inFlight := activeIssues[itemKey]
+					if !inFlight {
+						_, inFlight = h.claimFromIssueMap(issue, time.Now())
+					}
+					if inFlight {
+						key := relayStackFamilyKey(repo.Full, root)
+						stackInFlight[key] = append(stackInFlight[key], number)
+					}
+				}
+			}
 			// Operator HOLD (#queue-hold): skip a manually-parked issue outright. This
 			// is a persistent operator decision, DISTINCT from the time-based cooldown
 			// below — a held issue never becomes a candidate until the operator Resumes
@@ -1241,11 +1273,16 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				authorCommentedAt:   authorCommentedAt,
 				waitForRunDecidedAt: waitForRunDecidedAt,
 			})
+			// Active stacking (#22903): a candidate withheld only for its
+			// open GitHub blocked-by edges stays in the pass for the stack
+			// planners below, which offer it as a layer or drop it.
+			stackBlocked := repoStacking && relayStackableRef(ref, forge, extEngine) &&
+				onlyNativeBlockers(decision, dependenciesFromIssueMap(issue))
 			// An unchanged refusal was already logged on an earlier pass.
-			if !decision.admitted && !h.admissionSkipChanged(itemKey, decision) {
+			if !decision.admitted && !stackBlocked && !h.admissionSkipChanged(itemKey, decision) {
 				return
 			}
-			if !decision.admitted {
+			if !decision.admitted && !stackBlocked {
 				switch decision.reason {
 				case contributorAdmissionReasonOpenPRClaim:
 					h.logger.Info("[contribute-ws] skip: issue already claimed by a PR",
@@ -1337,7 +1374,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				filtered[filterAdmission]++
 				return
 			}
-			h.admissionSkipCleared(itemKey)
+			if !stackBlocked {
+				h.admissionSkipCleared(itemKey)
+			}
 			// Yank self-exclusion: an issue this SAME clanker was just yanked off is
 			// briefly skipped for it (yankSelfExcludeSeconds), so the immediate post-yank
 			// reassignment moves the clanker to genuinely different work instead of re-
@@ -1468,6 +1507,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 					Labels: labels, DependsOn: dependenciesFromIssueMap(issue),
 				},
 				openSubIssues: trackerHold.openSubIssues,
+				stackBlocked:  stackBlocked,
+				stackDecision: decision,
 			})
 		})
 	}
@@ -1485,7 +1526,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 	{
 		familyInput := make([]ghpkg.Issue, 0, len(candidates))
 		for _, cand := range candidates {
-			if cand.extEngine == "" && cand.ref.IsGitHubIssue() {
+			// A candidate kept only for the stack planners (#22903) is
+			// not ready work, so it never joins a bundle.
+			if cand.extEngine == "" && cand.ref.IsGitHubIssue() && !cand.stackBlocked {
 				familyInput = append(familyInput, cand.family)
 			}
 		}
@@ -1518,6 +1561,61 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 					"repo", cand.repoFull, "number", cand.number, "title", cand.title, "open_sub_issues", cand.openSubIssues)
 				filtered[filterExcluded]++
 				continue
+			}
+			kept = append(kept, cand)
+		}
+		candidates = kept
+	}
+
+	// Active stacking (#22903): run the scheduler's planners over the pass.
+	// Skipped entirely, native-stack probe included, when no scanned
+	// repository builds stacks.
+	if stackingSeen {
+		var stackCands []scheduler.RelayStackCandidate
+		for _, cand := range candidates {
+			if cand.bundle != nil || !relayStackableRef(cand.ref, cand.forge, cand.extEngine) {
+				continue
+			}
+			stackCands = append(stackCands, scheduler.RelayStackCandidate{Issue: cand.family, Blocked: cand.stackBlocked})
+		}
+		planned := scheduler.PlanRelayStacks(stackCands, h.relayStackView(status.Repos, stackInFlight))
+		kept := candidates[:0]
+		for _, cand := range candidates {
+			key := scheduler.IssueKey(cand.family)
+			if reason, held := planned.Held[key]; held {
+				h.logger.Debug("[contribute-ws] skip: held by active stacking",
+					"repo", cand.repoFull, "number", cand.number, "reason", reason)
+				filtered[filterStackHold]++
+				continue
+			}
+			plan, ok := planned.Plans[key]
+			if cand.stackBlocked && (!ok || cand.bundle != nil) {
+				// Not stackable: held for its blockers exactly as before.
+				if h.admissionSkipChanged(cand.ref.Key(), cand.stackDecision) {
+					h.logger.Info("[contribute-ws] skip: dependency not satisfied",
+						"repo", cand.repoFull, "number", cand.number,
+						"reason", cand.stackDecision.convergence.Reason,
+						"blockers", strings.Join(cand.stackDecision.convergence.Blockers, ","))
+				}
+				filtered[filterAdmission]++
+				continue
+			}
+			if ok && !relayStackBaseSafe(plan) {
+				// A head branch the prompt cannot name safely: fail closed.
+				h.logger.Warn("[contribute-ws] active stacking: prerequisite head is not a plain branch name; not stacked",
+					"repo", cand.repoFull, "number", cand.number, "prereq", plan.Prereq)
+				if cand.stackBlocked {
+					filtered[filterAdmission]++
+					continue
+				}
+				ok = false
+			}
+			if ok {
+				p := plan
+				cand.stack = &p
+				h.logger.Info("[contribute-ws] active stacking: offered as a stack layer",
+					"repo", cand.repoFull, "number", cand.number, "prereq", p.Prereq,
+					"base", p.BaseRef, "layer", p.Layer, "family", p.Family, "fixes_main", p.FixesMain)
 			}
 			kept = append(kept, cand)
 		}
@@ -2004,6 +2102,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		chosen.targetBranch, canPush, guide, hints)
 	if chosen.bundle != nil {
 		prompt += bundleTaskPromptSection(chosen.repoFull, chosen.number, *chosen.bundle)
+	}
+	if chosen.stack != nil {
+		prompt += relayStackPromptSection(*chosen.stack)
 	}
 	if requestedRole != "" {
 		task := ghpkg.Issue{Repo: chosen.repoFull, Number: chosen.number, Title: chosen.title, Body: chosen.body, Labels: chosen.labels}

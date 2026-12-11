@@ -37,6 +37,7 @@ func Check(s *Skin) []Problem {
 	c.theme(&s.Spec)
 	c.feel(s.Spec.Feel)
 	c.layouts(s.Spec.Layouts)
+	c.charts(s.Spec.Charts)
 	c.assets(s.Spec.Assets)
 	c.bundle(s)
 	return c.problems
@@ -146,7 +147,7 @@ func (c *checker) tokens(path string, tokens map[string]string, allow map[string
 			continue
 		}
 		v := tokens[name]
-		if strings.TrimSpace(v) == "" || strings.ContainsAny(v, "<>") {
+		if strings.TrimSpace(v) == "" || strings.ContainsAny(v, "<>{};") {
 			c.add(CodeThemeTokenValue, field,
 				fmt.Sprintf("The value of %s in %s is empty or contains < or >, which a style value cannot hold.", name, path),
 				"Give it a plain CSS value, for example #f4c75f.")
@@ -275,6 +276,85 @@ func (c *checker) layout(path string, l Layout) {
 				"Use "+list(regions, "or")+".")
 		}
 	}
+	c.widgets(path, l.Widgets)
+}
+
+// widgetKeyRe bounds a widget key to a section id or "<section>.<slot>".
+var widgetKeyRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
+
+// tileRe bounds one widget tile id.
+var tileRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+func (c *checker) widgets(path string, ws map[string]Widget) {
+	if len(ws) > MaxWidgetsPerLayout {
+		c.add(CodeWidget, path+".widgets",
+			fmt.Sprintf("%s.widgets has %d widgets, more than the limit of %d.", path, len(ws), MaxWidgetsPerLayout),
+			"Remove widget choices you do not use.")
+	}
+	for _, key := range sortedKeys(ws) {
+		field := path + ".widgets." + key
+		if !widgetKeyRe.MatchString(key) {
+			c.add(CodeWidget, field,
+				fmt.Sprintf("The widget key %q in %s is not a section id or a section and slot.", key, path),
+				"Use a dashboard section id such as overview-section, or section.slot such as overview.kpis.")
+		}
+		w := ws[key]
+		if len(w.Tiles) > MaxTilesPerWidget {
+			c.add(CodeWidget, field+".tiles",
+				fmt.Sprintf("The widget %q lists %d tiles, more than the limit of %d.", key, len(w.Tiles), MaxTilesPerWidget),
+				"Keep the tiles people see first and remove the rest.")
+		}
+		for i, tile := range w.Tiles {
+			if !tileRe.MatchString(tile) {
+				c.add(CodeWidget, fmt.Sprintf("%s.tiles[%d]", field, i),
+					fmt.Sprintf("The tile %q in %s is not a tile id.", tile, field),
+					"Use lowercase letters, digits or dashes, for example prs-open.")
+			}
+		}
+		c.widgetChoice(field+".chart", w.Chart, chartKinds)
+		c.widgetChoice(field+".range", w.Range, chartRanges)
+	}
+}
+
+func (c *checker) widgetChoice(field, v string, allowed []string) {
+	if v == "" || slices.Contains(allowed, v) {
+		return
+	}
+	c.add(CodeWidgetChoice, field,
+		fmt.Sprintf("The value %q in %s is not one of the choices %s.", v, field, list(allowed, "or")),
+		fmt.Sprintf("Set %s to %s, or remove it.", field, list(allowed, "or")))
+}
+
+func (c *checker) charts(ch *Charts) {
+	if ch == nil {
+		return
+	}
+	for _, slot := range sortedKeys(ch.Defaults) {
+		field := "spec.charts.defaults." + slot
+		if !slices.Contains(chartSlots, slot) {
+			c.add(CodeChart, field,
+				fmt.Sprintf("The chart slot %q in spec.charts.defaults is not a slot Hive draws.", slot),
+				"Use "+list(chartSlots, "or")+".")
+			continue
+		}
+		c.widgetChoice(field, ch.Defaults[slot], chartKinds)
+	}
+	if len(ch.Palette) > 8 {
+		c.add(CodeChartPalette, "spec.charts.palette",
+			fmt.Sprintf("The chart palette lists %d tokens, more than the limit of 8.", len(ch.Palette)),
+			"Keep at most eight --chart-N tokens.")
+	}
+	allow := theme.TokenAllowList()
+	for i, tok := range ch.Palette {
+		field := fmt.Sprintf("spec.charts.palette[%d]", i)
+		if _, ok := allow[tok]; !ok {
+			c.add(CodeChartPalette, field,
+				fmt.Sprintf("The palette entry %q in %s is not a chart token a skin may set.", tok, field),
+				"Use --chart-1 through --chart-8.")
+		}
+	}
+	c.widgetChoice("spec.charts.gridlines", ch.Gridlines, chartGridlines)
+	c.widgetChoice("spec.charts.curve", ch.Curve, chartCurves)
 }
 
 func (c *checker) assets(assets map[string]string) {

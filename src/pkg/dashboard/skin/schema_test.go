@@ -45,7 +45,7 @@ func TestSchemaCoversEveryRuleField(t *testing.T) {
 	// Every fieldRules key must name a real field, so a rename cannot
 	// silently drop a constraint from the schema.
 	types := map[string]reflect.Type{}
-	for _, v := range []any{Skin{}, Metadata{}, Spec{}, Feel{}, Layout{}, Requires{}} {
+	for _, v := range []any{Skin{}, Metadata{}, Spec{}, Feel{}, Layout{}, Requires{}, Widget{}, Charts{}} {
 		rt := reflect.TypeOf(v)
 		types[rt.Name()] = rt
 	}

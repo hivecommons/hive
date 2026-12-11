@@ -3,14 +3,9 @@
 # TODO #11854
 dashboard.onboarding.gate # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.onboarding.required_steps[] # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.allowed_sources[] # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.auto_update # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.channel # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.lock_layout # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
+dashboard.skins.lock_layout # Layouts tab disables per-device picks when set; no control to set it yet (#23021 follow-up)
 dashboard.skins.marketplace_url # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.min_tier # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.skins.report_usage # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.viewer_choice # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].key # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].operator # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].values[] # TODO #18809
@@ -418,6 +413,7 @@ governor.labels.decision_needed # label-name override; yaml-only (#18468)
 governor.labels.exempt[] # TODO #11854
 governor.labels.ready_for_review # label-name override; yaml-only (#18468)
 governor.labels.stage.dco.required.<key> # TODO #12542
+governor.labels.stage.debounce # yaml-only (#22942)
 governor.litellm.api_key_env # TODO #11854
 governor.litellm.api_key_file # TODO #11854
 governor.litellm.ca_bundle # TODO #11854
@@ -616,6 +612,7 @@ planning.plan_labels[] # TODO #11854
 project.agent_issue_decision_policy # TODO #12851
 project.agents_md_max_bytes # TODO #11854
 project.checkouts_dir # TODO #11854
+project.filed_for_help_release_after # TODO #11854 (#23105 added the key; Settings control pending)
 project.style_max_bytes # TODO #14575
 project.issue_filter.agent_proposal.labels[] # agent proposal gate; yaml-only (#15329)
 project.issue_filter.agent_proposal.title_prefixes[] # agent proposal gate; yaml-only (#15329)
@@ -825,6 +822,7 @@ triggers[].agent # TODO #11854
 triggers[].expr # TODO #11854
 triggers[].name # TODO #11854
 triggers[].priority # TODO #11854
+upstream_watch.repos.<key>.branch # TODO #11854
 upstream_watch.repos.<key>.label # TODO #11854
 upstream_watch.repos.<key>.max_issues_per_run # TODO #11854
 upstream_watch.repos.<key>.pr_labels[] # TODO #11854
@@ -969,6 +967,7 @@ governor.hotspot_min_lines # merge-hotspot advisor; yaml-only
 governor.hotspot_refile_days # merge-hotspot advisor; yaml-only
 governor.hotspot_max_open # merge-hotspot advisor; yaml-only
 governor.hotspot_max_per_pass # merge-hotspot advisor; yaml-only
+data.skins_dir # marketplace-install store root; deployment knob, no Settings control planned (RFC #22969 S-38)
 data.workflows_dir # workflow-model store root; deployment knob, no Settings control planned (RFC #17620)
 project.workflow_bindings[].name # set through the per-repo workflow select on Settings → Repos via PUT /api/workflows/bindings, not a leaf-path control (RFC #17620)
 project.workflow_bindings[].repo # see project.workflow_bindings[].name

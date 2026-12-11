@@ -1639,8 +1639,8 @@ func runBlockedIssuesSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 		logger.Info("blocked issues reconciliation sweep complete", "items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "help_wanted_stripped", res.Stripped, "errors", res.Errors)
 	}
 	// The same sweep holds PRs on the open pull requests their Depends-on
-	// lines name, and lifts that hold once they land.
-	prRes, err := ghClient.SweepBlockedPRDependencies(ctx, github.BlockedSweepOptions{Repos: repos})
+	// lines name, and optionally waits for builds after they land.
+	prRes, err := ghClient.SweepBlockedPRDependencies(ctx, github.BlockedSweepOptions{Repos: repos, WaitForBaseChecks: cfg.WaitForBaseChecks})
 	if err != nil {
 		logger.Warn("blocked PR dependency sweep: a repository could not be listed", "error", err)
 	}
