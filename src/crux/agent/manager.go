@@ -318,9 +318,7 @@ type AgentProcess struct {
 	// m.mu to read this would serialize behind the very delivery it is trying
 	// to observe.
 	kickDelivering atomic.Bool
-	// promptDismissRunning single-flights dismissInferencePrompts, and
-	// promptDismissTimeoutWarned keeps repeated dismissal timeouts to one
-	// WARN until the agent is seen ready again (hivecommons/hive#22991).
+	// Inference prompt dismissal single-flight and timeout-WARN dedupe; see dismissInferencePrompts.
 	promptDismissRunning       atomic.Bool
 	promptDismissTimeoutWarned atomic.Bool
 	lastTokenRestart           time.Time // cooldown for auto-restart after token detection
