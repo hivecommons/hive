@@ -13,7 +13,7 @@ import (
 //
 // New implementation work handed to a contributor relay opens a new PR, and
 // so a new CI run, on the runners the hive shares. When
-// governor.ci_pressure.mode is enforce and a repository's published level is
+// the CI pressure mode is enforce and a repository's published level is
 // busy or worse (under scope org every repository carries the org level),
 // the relay stops admitting NEW issue tasks there. What still goes out:
 //
@@ -39,7 +39,8 @@ const ciPressureRelayIdleMessage = "CI pressure: the CI queue is busy, so new is
 // pause is logged once per change instead of on every ready.
 var ciPressureRelayLog sync.Map // lower(repo) -> state string
 
-// ciPressureMode is governor.ci_pressure.mode, off when the hub has no config.
+// ciPressureMode is the configured CI pressure mode (GovernorConfig.CIPressure),
+// off when the hub has no config.
 func (h *ContributeWSHub) ciPressureMode() string {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return config.CIPressureModeOff

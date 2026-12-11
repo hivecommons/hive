@@ -114,7 +114,7 @@ func (s *Scheduler) ciPressureClaimNotice(agentName string) string {
 		parts = append(parts, part+")")
 	}
 	var b strings.Builder
-	b.WriteString("CI PRESSURE (governor.ci_pressure enforce — already enforced; the issue list below reflects it):\n")
+	b.WriteString("CI PRESSURE (governor.ci_pressure enforce, already enforced; the issue list below reflects it):\n")
 	b.WriteString("  CI is backed up on " + strings.Join(parts, ", ") + ". New issue claims in these repos are paused until the queue drains.\n")
 	b.WriteString("  ⛔ Do NOT claim new issues or open new PRs there, and do not push commits that only refresh a branch. Keep working your open PRs: red-CI fixes and review feedback.\n")
 	return b.String()
