@@ -70,10 +70,10 @@ test('a summary for another window is not shown', () => {
 // TestContributeOperationsEffectiveVerdictsDistinguishConfigurations.
 test('rows with the same model and setup show their distinct configurations', () => {
   const rows = [
-    { model: 'claude-sonnet-5.5', setup: 'legacy / unknown', config_id: 'legacy-aaaa', configuration: 'legacy | copilot | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown', verdict: 'mixed', reason: 'r1', merged_prs: 6 },
-    { model: 'claude-sonnet-5.5', setup: 'legacy / unknown', config_id: 'legacy-bbbb', configuration: 'legacy | claude | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown', verdict: 'mixed', reason: 'r2', merged_prs: 6 },
-    { model: 'claude-opus-5.5', setup: 'unknown', config_id: 'rc1-cccc', configuration: 'omp | executor: claude-opus-5.5 | prewalk: off | advisor: unknown', verdict: 'mixed', reason: 'r3', merged_prs: 6 },
-    { model: 'claude-opus-5.5', setup: 'unknown', config_id: 'rc1-dddd', configuration: 'omp | executor: claude-opus-5.5 (medium) | prewalk: off | advisor: unknown', verdict: 'mixed', reason: 'r4', merged_prs: 6 },
+    { model: 'claude-sonnet-5.5', heading: 'claude-sonnet-5.5 · copilot', setup: 'legacy / unknown', config_id: 'legacy-aaaa', configuration: 'legacy | copilot | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown', verdict: 'mixed', reason: 'r1', merged_prs: 6 },
+    { model: 'claude-sonnet-5.5', heading: 'claude-sonnet-5.5 · claude', model_spellings: ['claude-sonnet-5-5', 'claude-sonnet-5.5'], setup: 'legacy / unknown', config_id: 'legacy-bbbb', configuration: 'legacy | claude | executor: claude-sonnet-5.5 | prewalk: unknown | advisor: unknown', verdict: 'mixed', reason: 'r2', merged_prs: 6 },
+    { model: 'claude-opus-5.5', heading: 'claude-opus-5.5 · omp', setup: 'unknown', config_id: 'rc1-cccc', configuration: 'omp | executor: claude-opus-5.5 | prewalk: off | advisor: unknown', verdict: 'mixed', reason: 'r3', merged_prs: 6 },
+    { model: 'claude-opus-5.5', heading: 'claude-opus-5.5 (medium) · omp', setup: 'unknown', config_id: 'rc1-dddd', configuration: 'omp | executor: claude-opus-5.5 (medium) | prewalk: off | advisor: unknown', verdict: 'mixed', reason: 'r4', merged_prs: 6 },
     { model: 'tiny', setup: 'unknown', verdict: 'not_enough_data', reason: 'r5', merged_prs: 1 },
   ];
   lifted.set({ ...summary, columns: ['merged_prs'], counts: { mixed: 4, not_enough_data: 1 }, rows });
@@ -87,4 +87,9 @@ test('rows with the same model and setup show their distinct configurations', ()
     'configuration unknown',
   ]);
   assert.match(out, /Mixed · 4/);
+  // #23154: the heading carries the CLI, and the merged spellings stay in
+  // the tooltip rather than splitting the row.
+  assert.match(out, /<b>claude-sonnet-5\.5 · claude<\/b>/);
+  assert.match(out, /<b>claude-opus-5\.5 \(medium\) · omp<\/b>/);
+  assert.match(out, /seen as: claude-sonnet-5-5, claude-sonnet-5\.5/);
 });
