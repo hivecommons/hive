@@ -83125,6 +83125,7 @@ function burnAreaChart() {
 
     function webhookStatusChip(d) {
       const h = d.health || {};
+      if (d.polling_only) return chip('polling (owner chose polling)', 'muted');
       if (d.verification === 'none') return chip('not configured', 'muted');
       if (h.events_1h > 0 || h.healthy) return chip(`receiving · ${h.events_1h || 0}/1h`, 'ok');
       if (h.last_event_at) return chip('quiet · last ' + webhookAgo(h.last_event_at), 'warn');
@@ -83173,7 +83174,8 @@ function burnAreaChart() {
         ${row('Last event', h.last_event_at ? esc(formatDashboardDateTime(h.last_event_at)) + ' <span class="wh-muted">(' + esc(webhookAgo(h.last_event_at)) + ')</span>' : '<span class="wh-muted">none yet</span>')}
         ${row('Deliveries (1h)', esc(String(h.events_1h || 0)) + ' <span class="wh-muted">· ' + esc(String(h.invalidations_1h || 0)) + ' cache patches · ' + esc(String(h.ci_events_1h || 0)) + ' CI events</span>')}
         ${row('Cadence', code(h.mode || 'polling') + (h.mode_reason ? ' <span class="wh-warn">' + esc(h.mode_reason) + '</span>' : ''))}
-        ${(!h.last_event_at && d.verification !== 'none') ? '<div class="wh-warn wh-note">No events yet — on GitHub open the webhook (Settings → Webhooks → your hook → Recent deliveries) and check the response code: 401 means the secret differs, 404 means the path is wrong, 503 means this hive has no secret.</div>' : ''}
+        ${d.polling_only ? '<div class="wh-muted wh-note">This hive is set polling-only (<code>github.webhooks.polling_only</code>): it cannot receive webhooks, so polling is by design. The missing-webhook warnings stay silenced while that is set; unset it to be warned again.</div>' : ''}
+        ${(!h.last_event_at && d.verification !== 'none' && !d.polling_only) ? '<div class="wh-warn wh-note">No events yet — on GitHub open the webhook (Settings → Webhooks → your hook → Recent deliveries) and check the response code: 401 means the secret differs, 404 means the path is wrong, 503 means this hive has no secret.</div>' : ''}
       </div>`;
 
       html += `<div class="wh-card">
@@ -83210,7 +83212,9 @@ function burnAreaChart() {
       }
       const state = d.secret_source === 'file'
         ? `Configured · stored at <code>${esc(d.secret_path || '')}</code>${_webhookSecretOnce ? '' : ' (value not shown again — regenerate if lost)'}`
-        : '<span class="wh-warn">No secret yet — generate one. Without it every delivery is rejected with 503.</span>';
+        : (d.polling_only
+          ? '<span class="wh-muted">No secret — not needed while this hive is polling-only.</span>'
+          : '<span class="wh-warn">No secret yet — generate one. Without it every delivery is rejected with 503.</span>');
       const label = _webhookConfirmRegenerate ? 'Confirm: replace secret' : (d.secret_source === 'file' ? 'Regenerate secret' : 'Generate secret');
       const cls = _webhookConfirmRegenerate ? 'btn-danger' : 'btn-primary';
       html += `<div class="wh-actions wh-note">

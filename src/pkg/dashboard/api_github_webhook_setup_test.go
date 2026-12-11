@@ -56,6 +56,33 @@ func TestWebhookSetup_OwnerOnly(t *testing.T) {
 	}
 }
 
+// A polling-only hive (#23188) is reported as such by the setup GET: the
+// card reads "polling (owner chose polling)" and one-click creation is not
+// offered.
+func TestWebhookSetup_PollingOnlyReported(t *testing.T) {
+	t.Setenv(ghpkg.WebhookSecretEnvVar, "")
+	restore := ghpkg.SetWebhookSecretPathForTest(filepath.Join(t.TempDir(), "secret.key"))
+	defer restore()
+	restoreRelay := ghpkg.SetWebhookRelayKeyPathForTest(filepath.Join(t.TempDir(), "relay.key"))
+	defer restoreRelay()
+	srv := newFullServer(t)
+	srv.deps.Config.GitHub.Webhooks.PollingOnly = true
+
+	rec, body := webhookSetupGet(t, srv, true, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET: %d %s", rec.Code, rec.Body.String())
+	}
+	if !body.PollingOnly {
+		t.Fatal("polling_only = false, want true for a polling-only hive")
+	}
+	if body.Health.Mode != ghpkg.WebhookModePolling || body.Health.ReasonCode != ghpkg.WebhookReasonOwnerChosePolling {
+		t.Fatalf("health = %+v, want polling with %q", body.Health.WebhookModeStatus, ghpkg.WebhookReasonOwnerChosePolling)
+	}
+	if body.CreateAvailable {
+		t.Fatal("create must not be offered on a polling-only hive")
+	}
+}
+
 // The GET describes the setup without ever carrying the secret; the generate
 // call returns it once and flips the verification mode to github-signed.
 func TestWebhookSetup_PayloadURLSecretLifecycle(t *testing.T) {

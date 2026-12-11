@@ -66,6 +66,12 @@ const (
 	// WebhookReasonNoDeliveries: the secret is set but no verified delivery
 	// is inside the health window (none ever, or none while GitHub was busy).
 	WebhookReasonNoDeliveries = "no_deliveries"
+	// WebhookReasonOwnerChosePolling: the owner declared this hive
+	// polling-only (github.webhooks.polling_only, #23188) because it cannot
+	// receive webhooks at all. It is never recorded by the tracker; the
+	// dashboard stamps it onto the snapshot at serve time so polling reads
+	// as a deliberate, visible choice rather than a silent fallback.
+	WebhookReasonOwnerChosePolling = "owner_chose_polling"
 )
 
 // webhookReasonNoSecret*Text are the plain-words mode_reason for
