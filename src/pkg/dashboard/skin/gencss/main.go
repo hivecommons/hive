@@ -1,0 +1,125 @@
+// Command gencss writes every built-in skin's compiled CSS to the checked-in
+// sidecars the Dashboard Mobile Shots workflow loads over file:// (RFC
+// #22969 S-08, gate G1). Each theme preset's skin CSS is byte-identical to
+// the theme's own, so a screenshot taken with a sidecar applied is a
+// screenshot of the theme preset exactly as it rendered before skins existed.
+//
+// It is wired to `make skin-shots-css`; with -check it writes nothing and
+// exits non-zero when a committed sidecar (or the index) is stale.
+// TestShotsCSSSidecarsAreGenerated performs the same check in CI.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/dashboard/skin"
+)
+
+// sidecarDir is where the mobile-shots harness looks for the skin CSS.
+const sidecarDir = "../webstatic/testdata/skins"
+
+// shotsSkin is one index entry: the skin a screenshot matrix row renders.
+type shotsSkin struct {
+	ID       string   `json:"id"`
+	Version  string   `json:"version"`
+	Digest   string   `json:"digest"`
+	File     string   `json:"file"`
+	Surfaces []string `json:"surfaces"`
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stderr))
+}
+
+// run is main without the process exit: 0 on success, 1 when -check finds a
+// stale sidecar, 2 on any other error.
+func run(args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("gencss", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	out := fs.String("out", sidecarDir, "directory holding the skin CSS sidecars")
+	check := fs.Bool("check", false, "compare only; exit 1 if any sidecar is stale")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	builtins, err := skin.Builtins()
+	if err != nil {
+		fmt.Fprintln(stderr, "gencss:", err)
+		return 2
+	}
+	files := map[string][]byte{}
+	entries := make([]shotsSkin, 0, len(builtins))
+	for _, sk := range builtins {
+		css, err := skin.CSS(sk)
+		if err != nil {
+			fmt.Fprintln(stderr, "gencss:", err)
+			return 2
+		}
+		name := sidecarName(sk.Metadata.ID)
+		files[name] = []byte(css)
+		entries = append(entries, shotsSkin{ID: sk.Metadata.ID, Version: sk.Metadata.Version, Digest: sk.Digest, File: name, Surfaces: sk.Metadata.Surfaces})
+	}
+	index, err := json.MarshalIndent(map[string]any{"skins": entries}, "", "  ")
+	if err != nil {
+		fmt.Fprintln(stderr, "gencss:", err)
+		return 2
+	}
+	files["index.json"] = append(index, '\n')
+
+	if *check {
+		committed, err := os.ReadDir(*out)
+		if err != nil {
+			fmt.Fprintln(stderr, "gencss:", err)
+			return 2
+		}
+		stale := false
+		seen := map[string]bool{}
+		for name, want := range files {
+			seen[name] = true
+			have, err := os.ReadFile(filepath.Join(*out, name))
+			if err != nil || !bytes.Equal(have, want) {
+				fmt.Fprintf(stderr, "gencss: %s is stale; run `make skin-shots-css`\n", filepath.Join(*out, name))
+				stale = true
+			}
+		}
+		for _, e := range committed {
+			if !seen[e.Name()] {
+				fmt.Fprintf(stderr, "gencss: %s is no longer generated; remove it\n", filepath.Join(*out, e.Name()))
+				stale = true
+			}
+		}
+		if stale {
+			return 1
+		}
+		return 0
+	}
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		fmt.Fprintln(stderr, "gencss:", err)
+		return 2
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(*out, name), files[name], 0o644); err != nil {
+			fmt.Fprintln(stderr, "gencss:", err)
+			return 2
+		}
+	}
+	return 0
+}
+
+// sidecarName maps a skin id to a flat file name; the slash cannot appear in
+// a file name.
+func sidecarName(id string) string {
+	return strings.ReplaceAll(id, "/", "__") + ".css"
+}
