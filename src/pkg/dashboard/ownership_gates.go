@@ -94,28 +94,8 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 	if held || !ownershipGateMayDecide(out) {
 		return out
 	}
-	// A PR parked at 085 only because GitHub refused its merge for a
-	// missing approval waits on the same review as one the hive has not
-	// tried to merge, so it takes the review rule's decision ahead of the
-	// parking label (ownership_review_refusal.go).
-	if refused, ok := prRefusedReviewOwnership(pr, cfg, env); ok {
-		return refused
-	}
-	// Another bot's PR the stage pass parked at 085 for this head because
-	// only non-required checks failed: the park's own decision, naming the
-	// check, ahead of the generic parking label
-	// (ownership_bot_optional_red.go). Another 085 reason never reads as it.
-	if red, ok := botPROptionalRedOwnership(pr, env); ok {
-		return red
-	}
-	// A PR parked at 085 because GitHub holds its workflow runs for a
-	// maintainer's approval: the decision names Approve and run ahead of
-	// the generic parking label (ownership_workflow_runs_held.go).
-	if runs, ok := prWorkflowRunsHeldOwnership(pr, env); ok {
-		return runs
-	}
-	if gated, ok := prGateLabelOwnership(pr, cfg, env); ok {
-		return gated
+	if parked, ok := prParkGateOwnership(pr, cfg, env); ok {
+		return parked
 	}
 	if reason, blocks := pr.HumanReviewBlocksMerge(); blocks && !pr.Draft {
 		return reviewDecisionOwnership(reason)
@@ -148,6 +128,30 @@ func decidePROwnershipGated(pr github.PullRequest, verdict *github.MergeVerdict,
 		return stalled
 	}
 	return out
+}
+
+func prParkGateOwnership(pr github.PullRequest, cfg config.DashboardIssueBandsConfig, env ownershipEnv) (Ownership, bool) {
+	// A PR parked at 085 only because GitHub refused its merge for a
+	// missing approval waits on the same review as one the hive has not
+	// tried to merge, so it takes the review rule's decision ahead of the
+	// parking label (ownership_review_refusal.go).
+	if refused, ok := prRefusedReviewOwnership(pr, cfg, env); ok {
+		return refused, true
+	}
+	// Another bot's PR the stage pass parked at 085 for this head because
+	// only non-required checks failed: the park's own decision, naming the
+	// check, ahead of the generic parking label
+	// (ownership_bot_optional_red.go). Another 085 reason never reads as it.
+	if red, ok := botPROptionalRedOwnership(pr, env); ok {
+		return red, true
+	}
+	// A PR parked at 085 because GitHub holds its workflow runs for a
+	// maintainer's approval: the decision names Approve and run ahead of
+	// the generic parking label (ownership_workflow_runs_held.go).
+	if runs, ok := prWorkflowRunsHeldOwnership(pr, env); ok {
+		return runs, true
+	}
+	return prGateLabelOwnership(pr, cfg, env)
 }
 
 // prGateLabelOwnership decides a PR carrying a label that puts it in the

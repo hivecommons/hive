@@ -41,20 +41,9 @@ func prWorkflowRunsHeldOwnership(pr github.PullRequest, env ownershipEnv) (Owner
 	return workflowRunsHeldOwnership(env.prParkReason(pr))
 }
 
-// restageParkedPROwnership re-decides, on a repository a webhook patch just
-// changed, every open PR whose patched labels now carry
-// stage/085-needs-decision while its stored decision is neither your turn
-// nor waiting elsewhere. The decisions were made when the snapshot was
-// built; a PR the stage pass moved to 085 after that (it re-parks a PR
-// whose runs GitHub still holds minutes after each review pass) kept the
-// earlier stage's "not your turn", and the Overview card read
-// unexplained:stage_085_not_your_turn until the next full refresh
-// (hivecommons/hive#22870). The full pass gives such a PR the parking
-// label's decision, so this gives the same: the held-runs or bot
-// optional-red decision its stage reason names, else parked_needs_decision.
-// parkReason is the stage store's reason for a PR at 085 on its current
-// head (prParkReasonFor). The map is copied before it is written: the
-// previous snapshot shares it. Returns the number of decisions changed.
+// restageParkedPROwnership updates the two specific park reasons whose
+// labels can arrive after ownership was decided. Other decisions wait for
+// the full refresh, which has the complete ownership environment.
 func restageParkedPROwnership(repo *FrontendRepo, parkReason func(github.PullRequest) string) int {
 	if repo == nil {
 		return 0
@@ -64,23 +53,20 @@ func restageParkedPROwnership(repo *FrontendRepo, parkReason func(github.PullReq
 	changed := 0
 	for _, entry := range frontendRepoPRs(*repo, false) {
 		pr := entry.pr
-		if pr.Draft || !labelSet(pr.Labels)[config.PRNeedsDecisionStageLabel] {
+		labels := labelSet(pr.Labels)
+		if pr.Draft || !labels[config.PRNeedsDecisionStageLabel] || labels[ownershipLabelNeedsHuman] ||
+			github.HasHoldLabel(pr.Labels) || holdSourcesHide(pr.HoldSources) {
 			continue
 		}
 		key := ownershipKey(ownershipKindPR, pr.Number)
-		if cur, ok := repo.Ownership[key]; ok && (cur.YourTurn || cur.WaitingElsewhere) {
+		cur, ok := repo.Ownership[key]
+		if !ok || !ownershipGateMayDecide(cur) {
 			continue
 		}
 		pr.Repo = nonEmpty(pr.Repo, repoName)
-		reason := ""
-		if parkReason != nil {
-			reason = parkReason(pr)
-		}
-		decision := parkedOwnership(config.DefaultNeedsDecisionLabel)
-		if held, ok := workflowRunsHeldOwnership(reason); ok {
-			decision = held
-		} else if check, ok := botPROptionalRedHandoff(pr, stagelabels.NeedsDecision, reason, pr.HeadSHA); ok {
-			decision = yourTurn(OwnershipReasonBotPROptionalRed, botPROptionalRedReason(check))
+		decision, ok := prParkGateOwnership(pr, config.DashboardIssueBandsConfig{}, ownershipEnv{prParkReason: parkReason})
+		if !ok || (decision.ReasonCode != OwnershipReasonWorkflowRunsHeld && decision.ReasonCode != OwnershipReasonBotPROptionalRed) {
+			continue
 		}
 		if next == nil {
 			next = make(map[string]Ownership, len(repo.Ownership)+1)

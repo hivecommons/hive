@@ -96,14 +96,31 @@ func TestRestageParkedPROwnershipAfterWebhookPatch22870(t *testing.T) {
 		t.Errorf("second pass changed %d decisions, want 0", n)
 	}
 
-	// With no stage reason for the head the label still reads as the
-	// parking label's decision, as the full pass gives it.
+	// Unrelated parks wait for a full refresh with all decision inputs.
 	other := repos[0]
 	other.OpenPrs = repo.OpenPrs
-	if n := restageParkedPROwnership(&other, func(github.PullRequest) string { return "" }); n != 1 {
-		t.Fatalf("no reason: changed %d decisions, want 1", n)
+	if n := restageParkedPROwnership(&other, func(github.PullRequest) string { return "" }); n != 0 {
+		t.Fatalf("no reason: changed %d decisions, want 0", n)
 	}
-	if o := other.Ownership[ownershipKey(ownershipKindPR, 1390)]; !o.YourTurn || o.ReasonCode != OwnershipReasonParkedNeedsDecision {
-		t.Errorf("no reason = %+v, want %q", o, OwnershipReasonParkedNeedsDecision)
+}
+
+func TestRestageParkedPROwnershipRespectsExistingGates(t *testing.T) {
+	key := ownershipKey(ownershipKindPR, 1390)
+	for _, tc := range []struct {
+		name      string
+		labels    []string
+		ownership map[string]Ownership
+	}{
+		{"needs human", []string{config.PRNeedsDecisionStageLabel, ownershipLabelNeedsHuman}, map[string]Ownership{key: notYourTurn()}},
+		{"hold", []string{config.PRNeedsDecisionStageLabel, "hold"}, map[string]Ownership{key: notYourTurn()}},
+		{"waiting elsewhere", []string{config.PRNeedsDecisionStageLabel}, map[string]Ownership{key: waitingElsewhere()}},
+		{"no prior decision", []string{config.PRNeedsDecisionStageLabel}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := FrontendRepo{Full: cardTestRepo, OpenPrs: []any{FrontendPR{PullRequest: heldRunsPR22870(tc.labels...)}}, Ownership: tc.ownership}
+			if n := restageParkedPROwnership(&repo, func(github.PullRequest) string { return heldRunsReason22870() }); n != 0 {
+				t.Fatalf("changed %d decisions, want 0", n)
+			}
+		})
 	}
 }
