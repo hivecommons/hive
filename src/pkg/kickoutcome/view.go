@@ -50,6 +50,8 @@ func Summary(r Record, o Outcome) string {
 			return "pushed a commit to " + r.PushBranch
 		}
 		return "pushed a commit"
+	case KindReviewed:
+		return "reviewed"
 	case KindCommented:
 		return "commented"
 	case KindRecordedBeads:

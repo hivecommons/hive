@@ -31,6 +31,7 @@ import (
 const (
 	KindOpenedPR             = "opened_pr"
 	KindPushedCommit         = "pushed_commit"
+	KindReviewed             = "reviewed"
 	KindCommented            = "commented"
 	KindRecordedBeads        = "recorded_beads"
 	KindStoodDown            = "stood_down"
@@ -98,13 +99,14 @@ type Record struct {
 	// RefusalReason the quoted text behind it (sanitized).
 	RefusalCode   string `json:"refusal_code,omitempty"`
 	RefusalReason string `json:"refusal_reason,omitempty"`
-	// PR, push and comment signals, each with the time it was seen.
+	// PR, push, review and comment signals, each with the time it was seen.
 	PRURL      string     `json:"pr_url,omitempty"`
 	PRNumber   int        `json:"pr_number,omitempty"`
 	PRAt       *time.Time `json:"pr_at,omitempty"`
 	PushBranch string     `json:"push_branch,omitempty"`
 	PushSHA    string     `json:"push_sha,omitempty"`
 	PushAt     *time.Time `json:"push_at,omitempty"`
+	ReviewAt   *time.Time `json:"review_at,omitempty"`
 	CommentAt  *time.Time `json:"comment_at,omitempty"`
 	// Beads is the agent's bead activity in the kick's window. It is not
 	// persisted: the host fills it from the agent's bead store when it
@@ -134,7 +136,7 @@ type Outcome struct {
 // Derive concludes what a kick came to from its signals alone. latest says it
 // is the agent's most recent kick (only that one can still be running). The
 // order is the strength of the evidence: a refusal means nothing ran; a pull
-// request, push or comment is visible GitHub activity; a bead the agent
+// request, push, review or comment is visible GitHub activity; a bead the agent
 // created or closed is visible in its own store; a stand-down is the agent's
 // own statement; a turn that ended with none of those, or a kick that
 // can no longer be told apart from one that ended, is ended_no_visible_action.
@@ -146,6 +148,8 @@ func Derive(r Record, now time.Time, latest bool) Outcome {
 		return Outcome{Kind: KindOpenedPR, At: *r.PRAt}
 	case r.PushAt != nil:
 		return Outcome{Kind: KindPushedCommit, At: *r.PushAt}
+	case r.ReviewAt != nil:
+		return Outcome{Kind: KindReviewed, At: *r.ReviewAt}
 	case r.CommentAt != nil:
 		return Outcome{Kind: KindCommented, At: *r.CommentAt}
 	case r.Beads != nil && r.Beads.Created+r.Beads.Closed > 0:

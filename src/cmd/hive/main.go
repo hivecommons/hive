@@ -2630,6 +2630,10 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		relay.pushAppBotIdentity = func() (int64, string) {
 			return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), b.appBotUserIDResolver(), b.cfg.GitHub.BotLogin())
 		}
+		relay.reviewAction = func(a github.AgentAction) {
+			kickOutcomeAgentAction(kickOutcomesFor(b.cfg, b.logger), a)
+		}
+		relay.verdicts.SetAgentActionHook(relay.reviewAction)
 		relay.verdicts.SetSandboxStepHandler(b.handleSandboxStepRequest)
 		if a, ok := b.agentMgr.(forgeCloneAuthorizerSource); ok {
 			relay.withCloneRelay(a.AuthorizeForgeClone)

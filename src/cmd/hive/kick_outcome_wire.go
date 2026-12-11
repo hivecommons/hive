@@ -77,13 +77,15 @@ func kickOutcomeDelivered(s *kickoutcome.Store, ev crux.KickEvent) {
 	}
 }
 
-// kickOutcomeAgentAction files a relay push or comment.
+// kickOutcomeAgentAction files a relay push, comment or review.
 func kickOutcomeAgentAction(s *kickoutcome.Store, a github.AgentAction) {
 	switch a.Kind {
 	case github.AgentActionPush:
 		s.Pushed(a.Agent, a.Branch, a.SHA, a.At)
 	case github.AgentActionComment:
 		s.Commented(a.Agent, a.At)
+	case github.AgentActionReview:
+		s.Reviewed(a.Agent, a.At)
 	}
 }
 

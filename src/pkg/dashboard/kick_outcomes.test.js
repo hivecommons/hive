@@ -24,6 +24,15 @@ test('all seven outcome kinds and real evidence render', () => {
   assert.ok(html.includes('&lt;This is untrusted agent text.&gt;'));
 });
 
+test('reviewed outcomes display a review label for detailed and read-only views', () => {
+  const render = build().kickOutcomesHtml;
+  const kick = {kind: 'reviewed', summary: 'Reviewed PR #42', pr_url: 'https://github.com/acme/repo/pull/42', pr_number: 42};
+  assert.match(render({detail: true, kicks: [kick]}), /<strong>Reviewed<\/strong>/);
+  assert.match(render({detail: true, kicks: [kick]}), /PR #42<\/a>/);
+  assert.match(render({detail: false, latest: kick}), /<strong>Reviewed<\/strong>/);
+  assert.doesNotMatch(render({detail: false, latest: kick}), /<a /);
+});
+
 test('bead outcomes show their counts only in detailed responses', () => {
   const kick = {kind: 'recorded_beads', summary: 'recorded beads: closed 31, created 0', beads: {created: 0, closed: 31}};
   const render = build().kickOutcomesHtml;

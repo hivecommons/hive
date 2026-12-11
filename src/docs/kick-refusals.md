@@ -235,6 +235,7 @@ workflow hand-off), when it started and ended, and what it came to:
 | `opened_pr` | the relay opened a pull request for the agent during the kick (or within 15 minutes after its turn ended); the record keeps the PR number and URL |
 | `pushed_commit` | the relay pushed a branch for the agent; the record keeps the branch and sha |
 | `commented` | the relay posted a comment for the agent |
+| `reviewed` | the relay posted a review or review-thread reply, or successfully recorded a structured review verdict |
 | `recorded_beads` | the agent created or closed beads in its own bead store during the kick; the summary and the record keep the counts ("closed 31, created 0") |
 | `stood_down` | the agent ended its turn on a stand-down line; the record quotes that line |
 | `refused` | the hive refused to deliver the kick (including a governor kick withheld during `provider_backoff`, recorded without the provider's error line), or the agent's model declined it; the record keeps the reason code from this page and the quoted text |

@@ -58,6 +58,17 @@ func TestKickOutcomeRelayActionsFileOnTheKick(t *testing.T) {
 	kickOutcomeAgentAction(s, github.AgentAction{Agent: "a", Kind: "unknown", At: now})
 }
 
+func TestKickOutcomeReviewAction(t *testing.T) {
+	s, _ := kickoutcome.Open("", nil)
+	now := time.Now()
+	s.Delivered("reviewer", now)
+	kickOutcomeAgentAction(s, github.AgentAction{Agent: "reviewer", Kind: github.AgentActionReview, At: now.Add(time.Second)})
+	s.SetClock(func() time.Time { return now.Add(time.Minute) })
+	if v, _ := s.LatestOf("reviewer"); v.Kind != kickoutcome.KindReviewed {
+		t.Fatalf("review outcome = %+v", v)
+	}
+}
+
 func TestKickOutcomeDeliveredIgnoresOtherEvents(t *testing.T) {
 	s, _ := kickoutcome.Open("", nil)
 	kickOutcomeDelivered(s, crux.KickEvent{Agent: "a", Event: crux.KickEventQueued, At: time.Now()})

@@ -143,8 +143,9 @@ type forgeRequestRelay struct {
 
 	// record_verdict on the review queue (forge_review_relay.go, #20292).
 	// Without reviewAuthz every verdict is denied (fail closed).
-	reviewAuthz github.ReviewRequestAuthorizer
-	verdicts    *github.Client
+	reviewAuthz  github.ReviewRequestAuthorizer
+	verdicts     *github.Client
+	reviewAction func(github.AgentAction)
 
 	// The clone queue (forge_clone_relay.go, #19997).
 	cloneAuthz forgeCloneAuthorizer

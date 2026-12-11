@@ -193,6 +193,18 @@ func (s *Store) Pushed(agent, branch, sha string, at time.Time) {
 	})
 }
 
+// Reviewed records a review the relay posted for agent.
+func (s *Store) Reviewed(agent string, at time.Time) {
+	s.update(agent, at, "review", func(r *Record) bool {
+		if r.ReviewAt != nil {
+			return false
+		}
+		t := at
+		r.ReviewAt = &t
+		return true
+	})
+}
+
 // Commented records a comment the relay posted for agent.
 func (s *Store) Commented(agent string, at time.Time) {
 	s.update(agent, at, "comment", func(r *Record) bool {

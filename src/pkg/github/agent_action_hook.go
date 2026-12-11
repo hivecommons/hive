@@ -11,14 +11,15 @@ import "time"
 
 // Agent action kinds.
 const (
-	AgentActionPush           = "push"
-	AgentActionComment        = "comment"
-	AgentActionLabel          = "label"
-	AgentActionClaim          = "claim"
-	AgentActionClose          = "close"
-	AgentActionRequestReview  = "request_review"
-	AgentActionEditPR         = "edit_pr"
-	AgentActionIssueCreate    = "issue"
+	AgentActionPush          = "push"
+	AgentActionComment       = "comment"
+	AgentActionReview        = "review"
+	AgentActionLabel         = "label"
+	AgentActionClaim         = "claim"
+	AgentActionClose         = "close"
+	AgentActionRequestReview = "request_review"
+	AgentActionEditPR        = "edit_pr"
+	AgentActionIssueCreate   = "issue"
 )
 
 // AgentAction is one write the relay made for an agent.
