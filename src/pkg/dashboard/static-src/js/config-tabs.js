@@ -1674,7 +1674,7 @@
         const current = byDevice[device] || '';
         const layout = layouts[device] || layouts.base;
         return '<tr><td class="py-2-px-4"><strong>' + esc(device) + '</strong></td>'
-          + '<td class="py-2-px-4"><select class="skin-tab-select" data-change-action="hiveSkinTabDeviceSkin" data-arg0="' + esc(device) + '" data-arg-types="sv"' + (lock ? ' disabled' : '') + '>'
+          + '<td class="py-2-px-4"><select class="skin-tab-select" data-ux-tier="beginner" data-change-action="hiveSkinTabDeviceSkin" data-arg0="' + esc(device) + '" data-arg-types="sv"' + (lock ? ' disabled' : '') + '>'
           + options(current) + '</select></td>'
           + '<td class="py-2-px-4 text-muted">' + esc(skinsLayoutSummary(layout)) + '</td></tr>';
       }).join('');
