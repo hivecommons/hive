@@ -1,0 +1,1 @@
+- 📖 skins: document the skin format, first-skin tutorial, agent authoring contract, experience layers and review policy (S-49) (#23052)

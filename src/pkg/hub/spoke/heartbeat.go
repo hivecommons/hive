@@ -1240,6 +1240,31 @@ type HeartbeatPayload struct {
 	// (#15963) at send time; nil when hub.activity is off or the tracker has
 	// nothing yet, an etag-only marker when the hub holds it already.
 	Activity *hubactivity.Digest `json:"activity,omitempty"`
+	// Skins is this spoke's installed marketplace skin report (RFC #22969
+	// S-35): id, version and channel per skin, at most 32 entries. The hub
+	// folds it into install/active counts and answers skin_updates.
+	Skins []HeartbeatSkinReport `json:"skins,omitempty"`
+	// SkinApplies are skin apply results reported on this beat. Keep the
+	// JSON tags in step with hub.HeartbeatSkinApply.
+	SkinApplies []HeartbeatSkinApply `json:"skin_applies,omitempty"`
+}
+
+// HeartbeatSkinApply is one skin apply result this spoke reports.
+type HeartbeatSkinApply struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	OK      bool   `json:"ok"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// HeartbeatSkinReport is one installed marketplace skin this spoke reports.
+// Keep the JSON tags in step with hub.HeartbeatSkinReport, which is what
+// decodes the wire body on the hub side.
+type HeartbeatSkinReport struct {
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	Channel     string `json:"channel,omitempty"`
+	ActiveHives int    `json:"active_hives,omitempty"`
 }
 
 const (
@@ -1479,6 +1504,7 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 	var onUpgradePolicy UpgradePolicyCallback
 	var onUpgradeAnnounce UpgradeAnnounceCallback
 	var onPermissionsSignal PermissionsSignalCallback
+	var onSkinUpdates SkinUpdatesCallback
 	var activitySrc *ActivitySource
 	for _, cb := range callbacks {
 		switch fn := cb.(type) {
@@ -1514,6 +1540,8 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 			onUpgradeAnnounce = fn
 		case PermissionsSignalCallback:
 			onPermissionsSignal = fn
+		case SkinUpdatesCallback:
+			onSkinUpdates = fn
 		case ActivitySource:
 			activitySrc = &fn
 		}
@@ -1608,6 +1636,9 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 		}
 		if (resp.PermissionsManifestVersion > 0 || resp.PermissionRecheck != nil) && onPermissionsSignal != nil {
 			onPermissionsSignal(resp.PermissionsManifestVersion, resp.PermissionRecheck)
+		}
+		if len(resp.SkinUpdates) > 0 && onSkinUpdates != nil {
+			onSkinUpdates(resp.SkinUpdates)
 		}
 	}
 
@@ -3086,7 +3117,27 @@ type HeartbeatResponse struct {
 	// installation is below the manifest: re-run the App permission
 	// preflight now instead of waiting for the poll (#22484).
 	PermissionRecheck *PermissionRecheck `json:"permission_recheck,omitempty"`
+	// SkinUpdates is the hub's skin_updates callback (RFC #22969 S-35): one
+	// entry per installed skin with a newer version available on the spoke's
+	// channel. The spoke fetches, verifies and applies them on its own; the
+	// hub cannot push to a firewalled spoke any other way.
+	SkinUpdates []HeartbeatSkinUpdate `json:"skin_updates,omitempty"`
 }
+
+// HeartbeatSkinUpdate is one available skin update. Keep the JSON tags in
+// step with hub.HeartbeatSkinUpdate, which is what the hub marshals.
+type HeartbeatSkinUpdate struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Channel string `json:"channel"`
+	Digest  string `json:"digest"`
+	Tier    string `json:"tier,omitempty"`
+}
+
+// SkinUpdatesCallback is called on every beat whose response carries skin
+// updates. The spoke verifies each bundle's signature and digest before
+// applying anything.
+type SkinUpdatesCallback func(updates []HeartbeatSkinUpdate)
 
 // PermissionRecheck mirrors hub.PermissionRecheck (#22483).
 type PermissionRecheck struct {
