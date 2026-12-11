@@ -373,6 +373,15 @@ func (st *skinStore) Publish(sk *skin.Skin, by string, now time.Time, tier strin
 		PublishedAt: now.UTC(),
 		PublishedBy: by,
 	}
+	// Persist the meta BEFORE rebuilding: the index is derived from the
+	// per-skin files, so an unsaved meta makes the just-published version
+	// invisible to entryForLocked below.
+	if err := st.saveMetaLocked(owner, slug, meta); err != nil {
+		return skinIndexEntry{}, false, err
+	}
+	if err := st.saveStatsLocked(owner, slug, &skinStats{}); err != nil {
+		return skinIndexEntry{}, false, err
+	}
 	if err := st.rebuildIndexLocked(now); err != nil {
 		return skinIndexEntry{}, false, err
 	}
