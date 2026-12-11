@@ -280,6 +280,13 @@ type IssueUnparkSweepOptions struct {
 	// the self-authored lane sets for a human approval or changes_requested
 	// review. nil (not configured) means no PR decision is acted on.
 	TrustedMerger func(login string) bool
+	// PRReroute answers a trusted maintainer's `/hive decision reroute
+	// [@login]` on a PR parked for a decision (hivecommons/hive#23077): it
+	// hands the PR's follow-up work to another online clanker, as the
+	// dashboard row's Reroute does, and returns the reply to post. to is
+	// "" for any online clanker. nil leaves the command to the ordinary
+	// `/hive decision` path.
+	PRReroute func(ctx context.Context, repo string, number int, actor, to string) string
 	// PRAudit, when set, is called once per PR decision routed to the fix lane.
 	PRAudit func(PullRequestDecisionEvent)
 	// ClosedAudit, when set, is called once per parked issue a maintainer's
