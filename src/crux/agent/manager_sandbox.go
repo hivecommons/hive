@@ -336,6 +336,7 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source st
 		// once, a failure is left for the sweep's debugging window.
 		TeardownOnSuccess: true,
 		VenvCacheDir:      cacheDir,
+		VenvExtraKeyFiles: agent.Config.SandboxVenvExtraKeyFiles(m.sandboxConfig),
 	}
 	if m.project.AppAuthoredPRs {
 		spec.appBotUserID = m.project.AppBotUserID

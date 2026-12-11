@@ -442,7 +442,10 @@ agent_sandbox:
     dir: /data/cache/sandbox-venvs  # default; must be outside /data/agents/sandbox
     max_entries: 8                  # LRU cap enforced by the data janitor
     max_bytes: 17179869184          # 16 GiB
+    extra_key_files: [spyre-rpms.lock] # optional, workspace-relative runtime lockfiles
 ```
+
+`extra_key_files` adds runtime lockfiles to the cache key; each configured file must be readable inside the checkout or the kick builds its own venv. An agent can replace the global list under `agents.<name>.sandbox.venv_cache.extra_key_files`, including with `[]` to clear it. These files do not enable caching without a Python lockfile. Image changes are not tracked automatically: pin relevant runtime dependencies or disable the cache when the image changes its ABI.
 
 **By default the workspace transport is a shared claim.** (`workspace_transport: copy`, below, copies it instead.) The Job mounts `workspace_claim` with a `subPath` pointing at the per-kick workspace, at the same `/workspace` mount the Podman launcher uses. The sandbox `workspace_dir` must therefore live under `workspace_claim_mount` (it does by default: `/data/agents/sandbox`). When the Job is scheduled onto a different node than hive, which is the whole point of a node selector, the claim must be **ReadWriteMany**. Hive cannot check the access mode from inside its pod; a Job that fails to start with a multi-attach error is the symptom.
 
