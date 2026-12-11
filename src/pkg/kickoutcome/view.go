@@ -27,6 +27,11 @@ type Detail struct {
 	PRNumber     int        `json:"pr_number,omitempty"`
 	Branch       string     `json:"branch,omitempty"`
 	SHA          string     `json:"sha,omitempty"`
+	// Repo and Number name the item a relay write other than a pull request,
+	// push or comment touched (filed_issue, closed, claimed,
+	// requested_review, edited_pr, labelled).
+	Repo   string `json:"repo,omitempty"`
+	Number int    `json:"number,omitempty"`
 	// Beads is the bead activity behind a recorded_beads kick.
 	Beads *BeadActivity `json:"beads,omitempty"`
 	// RefusalCode is the kick-refusals docs reason code of a refused kick.
@@ -50,8 +55,20 @@ func Summary(r Record, o Outcome) string {
 			return "pushed a commit to " + r.PushBranch
 		}
 		return "pushed a commit"
+	case KindFiledIssue:
+		return writeSummary(r, o.Kind, "filed issue", "filed an issue")
+	case KindClosed:
+		return writeSummary(r, o.Kind, "closed", "closed an issue or PR")
+	case KindClaimed:
+		return writeSummary(r, o.Kind, "claimed", "claimed an issue")
 	case KindCommented:
 		return "commented"
+	case KindRequestedReview:
+		return writeSummary(r, o.Kind, "requested review on", "requested a review")
+	case KindEditedPR:
+		return writeSummary(r, o.Kind, "edited PR", "edited a PR")
+	case KindLabelled:
+		return writeSummary(r, o.Kind, "labelled", "labelled an issue or PR")
 	case KindRecordedBeads:
 		if r.Beads == nil {
 			return "recorded beads"
@@ -65,6 +82,15 @@ func Summary(r Record, o Outcome) string {
 		return "still running"
 	}
 	return "ended, no visible action"
+}
+
+// writeSummary is "<verb> #N" for a relay write whose item number is known,
+// else the generic line.
+func writeSummary(r Record, kind, verb, generic string) string {
+	if w := writeOf(r, kind); w != nil && w.Number > 0 {
+		return fmt.Sprintf("%s #%d", verb, w.Number)
+	}
+	return generic
 }
 
 // ViewOf derives the summary view of a record.
@@ -89,6 +115,10 @@ func DetailOf(r Record, now time.Time, latest bool) Detail {
 		d.PRURL, d.PRNumber = r.PRURL, r.PRNumber
 	case KindPushedCommit:
 		d.Branch, d.SHA = r.PushBranch, r.PushSHA
+	case KindFiledIssue, KindClosed, KindClaimed, KindRequestedReview, KindEditedPR, KindLabelled:
+		if w := writeOf(r, o.Kind); w != nil {
+			d.Repo, d.Number = w.Repo, w.Number
+		}
 	case KindRecordedBeads:
 		b := *r.Beads
 		d.Beads = &b
