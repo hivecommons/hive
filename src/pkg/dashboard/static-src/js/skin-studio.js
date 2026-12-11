@@ -461,14 +461,14 @@
     else done();
   }
 
-  async function save(select) {
+  async function save(select, scope) {
     if (!studio.draft || studio.busy) return;
     studio.busy = true;
     try {
       var res = await fetch('/api/skins', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ document: studio.draft, select: select === true, scope: 'person', device: window.hiveSkinDeviceClass ? window.hiveSkinDeviceClass() : 'desktop' })
+        body: JSON.stringify({ document: studio.draft, select: select === true, scope: scope || 'person', device: window.hiveSkinDeviceClass ? window.hiveSkinDeviceClass() : 'desktop' })
       });
       var data = await res.json().catch(function () { return null; });
       if (!res.ok || !data || !data.ok) {
@@ -654,7 +654,7 @@
       case 'export': exportSkin(); break;
       case 'save': save(false); break;
       case 'save-apply': save(true); break;
-      case 'apply-device': if (studio.draft) applySkin(studio.draft.metadata.id, 'device'); break;
+      case 'apply-device': save(true, 'device'); break;
       case 'device': studio.device = el.getAttribute('data-skin-device'); renderStudio(); break;
       case 'move': moveSection(parseInt(el.getAttribute('data-skin-index'), 10), parseInt(el.getAttribute('data-skin-dir'), 10)); break;
       case 'hide': toggleHide(id, el.checked); break;
