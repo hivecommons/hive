@@ -188,9 +188,19 @@ runs:
     poll_interval_s: 30       # default
 ```
 
-The Settings -> Features dialog and the admin MCP `feature_settings` tool
-expose the selector as `runsEngine`, validated against the engines the
-running build registered.
+In the dashboard the selector is in Settings -> Features -> Long-running runs:
+a **Planning engine** select bound to `runs.engine` that lists the engines the
+running build registered (Spektacular, the default, plus OpenSpec and Spec Kit
+when they are linked). Below it, one compact block per optional engine carries
+that engine's enable switch, binary and poll interval, so a hosted operator can
+turn OpenSpec or Spec Kit on without editing hive.yaml. The Spektacular fields
+stay under the existing stage-runner toggle. Selecting an engine does not turn
+it on: the engine's own switch still decides whether its observer is installed.
+
+The admin MCP `feature_settings` tool exposes the same keys, validated against
+the engines the running build registered: `runsEngine`, `openspecEnabled`,
+`openspecBinary`, `openspecPollIntervalS`, `speckitEnabled`, `speckitBinary`
+and `speckitPollIntervalS`.
 
 #### The OpenSpec engine
 

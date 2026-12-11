@@ -41,7 +41,10 @@ func jobOptionsForKick(job config.SandboxJobConfig, kickTimeout time.Duration, v
 
 // venvCacheVolume mounts the shared venv cache at the same absolute path
 // inside the Job, as a subtree of the workspace claim, so a workspace's .venv
-// symlink resolves without exposing the rest of /data (#21499).
+// symlink resolves without exposing the rest of /data (#21499). kubejob
+// mounts it as a second mount of the workspace volume, not a second volume:
+// one claim as two volume entries hangs kubelet volume setup on some
+// clusters.
 func venvCacheVolume(job config.SandboxJobConfig, cacheDir string) (kubejob.VolumeMount, bool) {
 	if strings.TrimSpace(cacheDir) == "" || job.CopiesWorkspace() || strings.TrimSpace(job.WorkspaceClaim) == "" {
 		return kubejob.VolumeMount{}, false

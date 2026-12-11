@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.139.0)
+
+### Added
+
+- **`crux/audit` can verify and extend the chains `pkg/auditchain` writes.** New additive options: `WithHashField("row_hash")` reads the hash from another member name (the whole row as read is still hashed, so members `Record` does not know stay covered), and `WithAnchoredStart()` accepts a rotated or pruned file whose first row has seq > 1 with a `prev_hash`, reporting it as the new `Report.Anchor`. They are taken by the new `VerifyWith`, `VerifyReaderWith` and `NewFileSinkWith`; the existing functions and the default `hash` contract are unchanged. This lets Hive move onto `crux/audit` without rewriting tamper-evident history (#22904).
+- **A family stack's bottom layer now starts on the fix-main PR while main is red.** With `governor.stacked_prs.mode: family`, when a repository's default branch is red and its open hive fix-main PR qualifies for stacking, the first sibling of a decomposed family opens as the layer above that fix instead of on the red default branch, so the whole family stack runs CI on the fixed base and lands right after the fix; the next siblings stack on the family as before (#22848, #22889).
+- **Active stacking `family` mode now builds one native stack per decomposed family.** With `governor.stacked_prs.mode: family`, the siblings of one root that the work bundler did not group into one PR (different files, a `separate` directive, a child held behind a sibling) are offered one at a time as consecutive layers of one GitHub native stack, in dependency then issue-number order, instead of separate PRs racing on the default branch: the first opens the bottom layer, each next one stacks on the family's top open layer once its PR exists, a family past `max_layers` starts a new stack, and the waiting siblings are listed but not claimed. `off` and `dependent` are unchanged (#22848).
+
+### Fixed
+
+- A PR whose required check comes from a workflow GitHub refused to start (`startup_failure`, an invalid workflow file) now shows CI failing with the workflow's name and run link, instead of "required check hasn't reported for this head yet" forever, and its decision options are no longer held behind "CI running" (#22916).
+- **Job kicks no longer hang in PodInitializing when the venv cache shares the workspace claim.** Since the venv cache landed (#21499), every job kick mounted the workspace PVC twice — as the workspace volume and as `hive-venv-cache`. On some clusters (seen on OpenShift with an NFS-backed claim) a claim mounted as two volume entries wedges kubelet volume setup with no events at all, so every kick died as `job_never_started` once the start grace expired. kubejob now mounts each claim as one pod volume and turns repeat entries into extra mounts of that volume, subPath and per-mount readOnly preserved ([#22922](https://github.com/hivecommons/hive/issues/22922)).
+- Sandbox `job_never_started` and `job_start_stalled` messages now say whether the kick pod's images were already present on the node or being pulled, and for how long, and the docs recommend pinning the hive image by digest with a pre-pull step on every upgrade (#22915).
+- The review-feedback sweep now re-requests the review of a person whose approval predates the head of a hive-authored PR, once per head, with a short note: an APPROVED review given on an earlier commit (skipped while `lgtm` is still on the PR), or a Prow `lgtm` the person applied as a label or by `/lgtm` before the head, which a later push removed while `approved` stayed. A push after approval no longer leaves a green approved PR stalled with nobody told (#22901).
+
+## 2026-12-11 (v6.138.1)
+
+### Fixed
+
+- **A PR whose required check's producing job was skipped is handed to a person instead of waiting at 060 forever.** When a required context comes from a reusable workflow (`build_main / Check all testing builds successful`) and the caller job was skipped on the head — as workflows do for fork pull requests they refuse — GitHub never creates the context and a re-run repeats the skip. The contributor, trusted-author and self-authored lanes now see the skipped job's check run and report `required-check-skipped:<check>`, which parks the PR at `stage/085-needs-decision` with a caption naming the fix (push the branch to the repository, change the workflow, or merge by hand); the CI tracker's "a push, re-run, or label can start it" hint now says when none of those will (projectbluefin/utah#1836, [#22898](https://github.com/hivecommons/hive/issues/22898)).
+
 ## 2026-12-11 (v6.138.0)
 
 ### Added

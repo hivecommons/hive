@@ -582,6 +582,44 @@ func TestManifestShape(t *testing.T) {
 	}
 }
 
+func TestManifestMountsEachClaimOnce(t *testing.T) {
+	api := newFakeAPI()
+	api.statuses = []string{statusComplete}
+	srv := httptest.NewServer(api.handler(t))
+	defer srv.Close()
+	l := newLauncher(srv, Options{
+		WorkspaceClaim: "hive-data",
+		ExtraVolumes: []VolumeMount{
+			// The venv-cache shape: the workspace claim again, at its own
+			// subPath (#21499). It must ride the workspace volume, not add a
+			// second volume for the same claim.
+			{Name: "hive-venv-cache", Claim: "hive-data", MountPath: "/data/cache/sandbox-venvs", SubPath: "cache/sandbox-venvs"},
+			{Name: "compile-cache", Claim: "compile-cache", MountPath: "/cache", ReadOnly: true},
+			{Claim: "compile-cache", MountPath: "/also-cache"},
+		},
+	})
+	if _, err := l.Run(context.Background(), specFor("/data/agents/sandbox/deps-123")); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	raw, _ := json.Marshal(api.created)
+	m := string(raw)
+	if got := strings.Count(m, `"claimName":"hive-data"`); got != 1 {
+		t.Fatalf("workspace claim appears as %d volume entries, want 1:\n%s", got, m)
+	}
+	if got := strings.Count(m, `"claimName":"compile-cache"`); got != 1 {
+		t.Fatalf("compile-cache claim appears as %d volume entries, want 1:\n%s", got, m)
+	}
+	for _, want := range []string{
+		`"mountPath":"/data/cache/sandbox-venvs","name":"workspace","readOnly":false,"subPath":"cache/sandbox-venvs"`,
+		`"mountPath":"/cache","name":"compile-cache","readOnly":true`,
+		`"mountPath":"/also-cache","name":"compile-cache","readOnly":false`,
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("manifest missing %s\n%s", want, m)
+		}
+	}
+}
+
 func TestManifestAffinity(t *testing.T) {
 	const affinityJSON = `{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"accelerator","operator":"In","values":["spyre","gpu"]}]}]},"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":50,"preference":{"matchExpressions":[{"key":"zone","operator":"In","values":["east"]}]}}]}}`
 	var affinity config.SandboxJobAffinity
