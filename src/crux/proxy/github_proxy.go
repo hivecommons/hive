@@ -98,8 +98,10 @@ type GitHubProxy struct {
 	// SetToolResultWorkspaceRoot, so no lock is needed on the read path.
 	toolResultWorkspaceRoot string
 	// toolResultWarned records agents already warned about a missing
-	// workspace, so the truncate-only fallback logs one line per agent
-	// rather than one per request.
+	// workspace (keyed by agent) or a failed spill (keyed by
+	// toolResultSpillFailedKey+agent), so the truncate-only fallback logs one
+	// line per agent and cause rather than one per request
+	// (hivecommons/hive#22885).
 	toolResultWarned sync.Map
 	// proseFilterOff turns off the agent-write dash filter
 	// (outbound_prose.go). Zero means on, so every proxy, test literals
