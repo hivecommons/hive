@@ -99,6 +99,8 @@
     if (!el) return;
     var sections = sectionEls();
     sections.forEach(function (s) { s.classList.remove('hive-skin-hidden'); });
+    if (typeof dashboardApplySpansRegions === 'function') dashboardApplySpansRegions({});
+    if (typeof hiveSkinWidgetPrefs === 'function') hiveSkinWidgetPrefs({});
     if (state.originalOrder) {
       state.originalOrder.forEach(function (id) {
         var section = document.getElementById(id);
@@ -122,7 +124,7 @@
     var byId = {};
     var sections = sectionEls();
     sections.forEach(function (s) { byId[s.id] = s; });
-    if (!layout || (!layout.order && !layout.hide && !layout.collapse && !layout.only)) return;
+    if (!layout || (!layout.order && !layout.hide && !layout.collapse && !layout.only && !layout.spans && !layout.regions && !layout.widgets)) return;
     var order = Array.isArray(layout.order) ? layout.order : [];
     var hide = Array.isArray(layout.hide) ? layout.hide : [];
     var collapse = Array.isArray(layout.collapse) ? layout.collapse : [];
@@ -150,6 +152,29 @@
       });
     }
     ordered.concat(rest).forEach(function (s) { el.appendChild(s); });
+    // RFC #22969 S-16/S-17: the compiled layout carries grid spans, regions
+    // and widget chart preferences beside the order. Apply the geometry and
+    // the chart picks through the dashboard's snapshot helpers, and mark the
+    // skin's arrangement as the layout menu's baseline so the viewer's own
+    // tweaks show as (modified) with a Reset to skin.
+    var arranged = ordered.concat(rest).map(function (s) { return s.id; });
+    var snap = {
+      layout: { main: arranged },
+      collapsed: {},
+      hidden: {},
+      spans: layout.spans && typeof layout.spans === 'object' ? layout.spans : {},
+      regions: layout.regions && typeof layout.regions === 'object' ? layout.regions : {},
+      widgets: layout.widgets && typeof layout.widgets === 'object' ? layout.widgets : {}
+    };
+    collapse.forEach(function (id) { if (!neverHide[id]) snap.collapsed[id] = true; });
+    hide.forEach(function (id) { if (!neverHide[id]) snap.hidden[id] = true; });
+    if (only) rest.forEach(function (s) { if (!neverHide[s.id]) snap.hidden[s.id] = true; });
+    if (typeof dashboardApplySpansRegions === 'function') dashboardApplySpansRegions(snap);
+    if (typeof hiveSkinWidgetPrefs === 'function') hiveSkinWidgetPrefs(snap.widgets || {});
+    if (typeof dashboardMarkAppliedLayout === 'function') {
+      var eff = (state.payload && state.payload.effective) || {};
+      dashboardMarkAppliedLayout('skin', eff.name || eff.id || 'skin', eff.id || '', snap);
+    }
   }
 
   function layoutForDevice(effective, device) {
@@ -190,6 +215,8 @@
     cacheEffective(effective, state.device);
     try { localStorage.setItem(DEVICE_KEY, state.device); } catch (e) {}
     applySkinLayout(layoutForDevice(effective, state.device));
+    // dashboard.skins.lock_layout hides the layout grips (RFC #22969 S-17).
+    if (typeof dashboardSetLayoutLocked === 'function') dashboardSetLayoutLocked(!!payload.lock_layout);
     renderMenu();
     document.dispatchEvent(new CustomEvent('hive-skin-applied', { detail: payload }));
   }

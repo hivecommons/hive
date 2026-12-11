@@ -1,8 +1,10 @@
-// Skin layout sync (RFC #22969 S-17): hiveSkinApplyLayout fetches the
-// compiled snapshot and hands it to the dashboard apply, re-applies only
-// when the skin or its digest changes, never applies an identity snapshot
-// (a look-only skin must not reset a viewer's arrangement), and always
-// carries the widget chart preferences and the lock_layout policy.
+// Skin layout application (RFC #22969 S-16/S-17): js/skins.js applies the
+// server's compiled layout — order, hide, collapse — to the DOM only, and
+// this wave extends that apply with the grid spans, regions and widget
+// chart preferences, marks the skin's arrangement as the layout menu's
+// baseline (the "(modified)" state with Reset to skin) and wires the
+// dashboard.skins.lock_layout policy. Exercised without a browser by
+// loading skins.js in a vm and driving its exported apply path.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,114 +13,146 @@ const vm = require('node:vm');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, 'static-src/js', f), 'utf8');
 
-const TEMPLATE = ['overview-section', 'governor', 'runs-section', 'pr-throughput-section', 'repos-section', 'faq-section'];
-
-function layoutPayload(snapshot, extra) {
-  return Object.assign({
-    skin: { id: 'clubanderson/honey-amp', name: 'Honey Amp', version: '1.2.0', digest: 'sha256:' + 'a'.repeat(64) },
-    surface: 'spoke', ff: 'base', lock_layout: false, snapshot,
-  }, extra || {});
+function makeEl(id) {
+  return {
+    id: id,
+    children: [],
+    parentNode: null,
+    attrs: {},
+    classes: new Set(),
+    classList: {
+      add(c) { this._el.classes.add(c); },
+      remove(c) { this._el.classes.delete(c); },
+      contains(c) { return this._el.classes.has(c); },
+      _el: null,
+    },
+    getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null; },
+    setAttribute(n, v) { this.attrs[n] = String(v); },
+    removeAttribute(n) { delete this.attrs[n]; },
+    hasAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n); },
+    querySelectorAll(sel) {
+      if (sel === ':scope > [data-dashboard-section]') return this.children.filter((c) => c.attrs['data-dashboard-section']);
+      return [];
+    },
+    querySelector() { return null; },
+    appendChild(ch) {
+      if (ch.parentNode) ch.parentNode.children = ch.parentNode.children.filter((x) => x !== ch);
+      ch.parentNode = this;
+      this.children.push(ch);
+      return ch;
+    },
+    contains() { return false; },
+  };
 }
-const identitySnapshot = () => ({ v: 1, layout: { v: 1, main: TEMPLATE.slice() }, collapsed: {}, hidden: {} });
-const arrangingSnapshot = () => ({
-  v: 1,
-  layout: { v: 1, main: ['overview-section', 'faq-section', 'governor', 'runs-section', 'pr-throughput-section', 'repos-section'] },
-  collapsed: { 'faq-section': true }, hidden: {},
-  spans: { 'pr-throughput-section': 'half' }, regions: { aside: ['repos-section'] },
-  widgets: { 'throughput.trend': { chart: 'bars' } },
-});
 
-function loadEngine(overrides) {
-  const applied = [];
-  const marked = [];
-  const locked = [];
-  let prefs = null;
+function loadSkins(overrides) {
+  const sections = ['overview-section', 'governor', 'runs-section', 'pr-throughput-section', 'faq-section'].map(makeEl);
+  sections.forEach((s) => { s.attrs['data-dashboard-section'] = s.id; });
+  const root = makeEl('hive-dashboard-root');
+  sections.forEach((s) => { s.classList._el = s; root.appendChild(s); });
+  const documentElement = makeEl('html');
+  const calls = { spans: [], prefs: [], marked: [], locked: [] };
   const state = {
     window: {},
     document: {
+      readyState: 'loading',
+      documentElement,
       head: { appendChild: () => {} },
-      getElementById: () => null,
-      createElement: () => ({ setAttribute: () => {}, getAttribute: () => null }),
+      getElementById: (id) => (id === 'hive-dashboard-root' ? root : null),
+      createElement: () => makeEl('made'),
       addEventListener: () => {},
+      dispatchEvent: () => true,
     },
     localStorage: {
       _s: {},
       getItem(k) { return Object.prototype.hasOwnProperty.call(this._s, k) ? this._s[k] : null; },
       setItem(k, v) { this._s[k] = String(v); },
       removeItem(k) { delete this._s[k]; },
-      key(i) { return Object.keys(this._s)[i] || null; },
-      get length() { return Object.keys(this._s).length; },
     },
-    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve(layoutPayload(identitySnapshot())) }),
-    // Dashboard-side stubs the layout sync hands off to.
-    DASHBOARD_LAYOUT_TEMPLATE: { main: TEMPLATE },
-    dashboardApplySnapshotState: (snap) => { applied.push(snap); },
-    dashboardMarkAppliedLayout: (kind, name, id, snap) => { marked.push({ kind, name, id, snap }); },
-    dashboardSetLayoutLocked: (v) => { locked.push(v); },
-    hiveSkinWidgetPrefs: (p) => { if (arguments.length > 0 && p !== undefined) prefs = p; return prefs || {}; },
+    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
+    CustomEvent: function (type, o) { this.type = type; this.detail = o && o.detail; },
+    URL,
+    setTimeout,
+    clearTimeout,
+    // Dashboard-side helpers the skin apply hands off to; recorders.
+    dashboardApplySpansRegions: (snap) => { calls.spans.push(snap); },
+    hiveSkinWidgetPrefs: (p) => { if (p !== undefined) calls.prefs.push(p); },
+    dashboardMarkAppliedLayout: (kind, name, id, snap) => { calls.marked.push({ kind, name, id, snap }); },
+    dashboardSetLayoutLocked: (v) => { calls.locked.push(v); },
+    toggleSection: () => {},
+    isSectionCollapsed: () => false,
   };
   const ctx = vm.createContext(Object.assign(state, overrides || {}));
-  // skin-engine reaches widget prefs through window.*; expose the stub there.
-  state.window.hiveSkinWidgetPrefs = state.hiveSkinWidgetPrefs;
-  state.window.DASHBOARD_LAYOUT_TEMPLATE = state.DASHBOARD_LAYOUT_TEMPLATE;
-  vm.runInContext(read('skin-engine.js') + '\nthis.applyLayout = window.hiveSkinApplyLayout; this.select = window.hiveSkinSelect;', ctx);
-  ctx.applied = applied;
-  ctx.marked = marked;
-  ctx.locked = locked;
+  state.window.hiveSkinState = null;
+  vm.runInContext(read('skins.js') + '\nthis.applyLayout = window.hiveSkinApplyLayout; this.skinState = window.hiveSkinState; this.refresh = window.hiveSkinRefresh;', ctx);
+  ctx.sections = sections;
+  ctx.root = root;
+  ctx.calls = calls;
   return ctx;
 }
 
-test('an identity snapshot is never applied, but prefs and lock still land', async () => {
-  const ctx = loadEngine();
-  await ctx.applyLayout('clubanderson/honey-amp');
-  assert.equal(ctx.applied.length, 0, 'a look-only skin must not touch the arrangement');
-  assert.equal(ctx.marked.length, 0);
-  // The lock policy and (empty) widget prefs still sync.
-  assert.deepEqual(ctx.locked, [false]);
+test('applySkinLayout carries spans, regions and widget chart picks', () => {
+  const ctx = loadSkins();
+  ctx.skinState.payload = { effective: { id: 'clubanderson/honey-amp', name: 'Honey Amp' } };
+  ctx.applyLayout({
+    order: ['overview-section', 'governor'],
+    hide: ['faq-section'],
+    collapse: ['runs-section'],
+    spans: { 'pr-throughput-section': 'half' },
+    regions: { aside: ['governor'] },
+    widgets: { 'throughput.trend': { chart: 'bars' } },
+  });
+  // The apply first restores (clearing geometry and picks), then applies:
+  // the recorder sees the empty restore, then the skin's snapshot.
+  assert.equal(ctx.calls.spans.length, 2);
+  assert.equal(JSON.stringify(ctx.calls.spans[0]), '{}', 'the apply restores first');
+  assert.equal(ctx.calls.spans[1].spans['pr-throughput-section'], 'half');
+  assert.equal(JSON.stringify(ctx.calls.spans[1].regions.aside), JSON.stringify(['governor']));
+  assert.equal(ctx.calls.prefs.length, 2);
+  assert.equal(JSON.stringify(ctx.calls.prefs[0]), '{}');
+  assert.equal(ctx.calls.prefs[1]['throughput.trend'].chart, 'bars');
+  // The skin becomes the layout menu's applied baseline: "(modified)" and
+  // Reset to skin track against it.
+  assert.equal(ctx.calls.marked.length, 1);
+  assert.equal(ctx.calls.marked[0].kind, 'skin');
+  assert.equal(ctx.calls.marked[0].name, 'Honey Amp');
+  const snap = ctx.calls.marked[0].snap;
+  assert.equal(JSON.stringify(snap.layout.main.slice(0, 2)), JSON.stringify(['overview-section', 'governor']));
+  assert.equal(snap.hidden['faq-section'], true);
+  assert.equal(snap.collapsed['runs-section'], true);
+  assert.equal(snap.hidden['overview-section'], undefined, 'the denylist section never hides');
+  // The ephemeral hide still lands as a class, not stored state.
+  const faq = ctx.sections.find((s) => s.id === 'faq-section');
+  assert.ok(faq.classes.has('hive-skin-hidden'));
 });
 
-test('an arranging snapshot applies once and marks the skin as the applied layout', async () => {
-  const snap = arrangingSnapshot();
-  const ctx = loadEngine({ fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve(layoutPayload(snap)) }) });
-  await ctx.applyLayout('clubanderson/honey-amp');
-  assert.equal(ctx.applied.length, 1, 'the compiled snapshot must reach dashboardApplySnapshotState');
-  assert.equal(ctx.marked.length, 1);
-  assert.equal(ctx.marked[0].kind, 'skin');
-  assert.equal(ctx.marked[0].name, 'Honey Amp');
-  assert.equal(ctx.marked[0].snap.layout.main[1], 'faq-section');
-
-  // Same skin, same digest: no re-apply, so the viewer's tweaks survive.
-  await ctx.applyLayout('clubanderson/honey-amp');
-  assert.equal(ctx.applied.length, 1);
-
-  // A new digest (the skin updated) re-applies.
-  const ctx2 = loadEngine({ fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve(layoutPayload(snap, { skin: { id: 'clubanderson/honey-amp', name: 'Honey Amp', version: '1.3.0', digest: 'sha256:' + 'b'.repeat(64) } })) }) });
-  await ctx2.applyLayout('clubanderson/honey-amp');
-  assert.equal(ctx2.applied.length, 1);
-  await ctx2.applyLayout('clubanderson/honey-amp');
-  assert.equal(ctx2.applied.length, 1);
+test('a layout with only spans, regions or widgets still applies', () => {
+  const ctx = loadSkins();
+  ctx.applyLayout({ spans: { governor: 'third' } });
+  assert.equal(ctx.calls.spans.length, 2);
+  assert.equal(ctx.calls.spans[1].spans.governor, 'third');
 });
 
-test('lock_layout and widget chart prefs come through on every sync', async () => {
-  const snap = arrangingSnapshot();
-  const ctx = loadEngine({ fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve(layoutPayload(snap, { lock_layout: true })) }) });
-  await ctx.applyLayout('clubanderson/honey-amp');
-  assert.deepEqual(ctx.locked, [true]);
-  const prefs = ctx.hiveSkinWidgetPrefs();
-  assert.equal(prefs['throughput.trend'].chart, 'bars');
+test('an empty layout restores the geometry and chart picks', () => {
+  const ctx = loadSkins();
+  ctx.applyLayout({ spans: { governor: 'third' }, widgets: { 'cost.trend': { chart: 'line' } } });
+  assert.equal(ctx.calls.spans.length, 2);
+  ctx.applyLayout(null);
+  // restoreLayout cleared the picks before the empty guard returned.
+  const lastSpans = ctx.calls.spans[ctx.calls.spans.length - 1];
+  assert.equal(JSON.stringify(lastSpans), '{}', 'restoring must clear the spans');
+  const lastPrefs = ctx.calls.prefs[ctx.calls.prefs.length - 1];
+  assert.equal(JSON.stringify(lastPrefs), '{}', 'restoring must clear the widget chart picks');
 });
 
-test('a failed layout fetch never breaks the page', async () => {
-  const ctx = loadEngine({ fetch: () => Promise.reject(new Error('offline')) });
-  const ok = await ctx.applyLayout('clubanderson/honey-amp');
-  assert.equal(ok, false);
-  assert.equal(ctx.applied.length, 0);
-});
-
-test('hiveSkinSelect applies the layout after the stylesheet', async () => {
-  const snap = arrangingSnapshot();
-  const ctx = loadEngine({ fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve(layoutPayload(snap)) }) });
-  ctx.select('clubanderson/honey-amp');
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(ctx.applied.length, 1, 'selecting a skin applies its arrangement');
+test('refresh wires the lock_layout policy from the payload', async () => {
+  const ctx = loadSkins({
+    fetch: () => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({ lock_layout: true, effective: {}, skins: [] }),
+    }),
+  });
+  await ctx.refresh();
+  assert.equal(ctx.calls.locked.length, 1, 'lock_layout must reach the dashboard lock');
+  assert.equal(ctx.calls.locked[0], true);
 });

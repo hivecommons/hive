@@ -11517,9 +11517,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     if (!ref) { window.hiveSkinReset(); return true; }
     if (!validRef(ref)) return false;
     writeStoredRef(ref);
-    var ok = window.hiveSkinApply(ref);
-    window.hiveSkinApplyLayout(ref);
-    return ok;
+    return window.hiveSkinApply(ref);
   };
 
   // hiveSkinReset returns to the hive default: the pick is cleared and the
@@ -11555,94 +11553,23 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     } catch (e) { return ''; }
   };
 
-  // ── Skin layout sync (RFC #22969 S-17) ──
-  // hiveSkinApplyLayout fetches the compiled layout snapshot
-  // (/api/skin/layout) for a skin and hands it to the dashboard's snapshot
-  // apply, the same path a saved layout preset uses: the skin's arrangement
-  // becomes the working layout, the viewer's own tweaks keep working on top
-  // and the layout menu tracks the "(modified)" state with a Reset to skin.
-  //
-  // The snapshot only re-applies when the skin or its compiled digest
-  // changes (the marker below), so a reload never wipes the viewer's
-  // tweaks. An identity snapshot (a look-only skin: template order, nothing
-  // hidden, collapsed, spanned or regioned) is never applied — applying it
-  // would reset the viewer's arrangement while changing nothing visible.
-  // Widget chart preferences and the lock_layout policy apply on every
-  // sync, whatever the skin.
-  var LAYOUT_APPLIED_KEY_PREFIX = 'hive.skin.layoutApplied.';
-
-  function skinLayoutHref(ref){
-    return '/api/skin/layout?skin=' + encodeURIComponent(ref) + '&surface=' + SURFACE;
-  }
-  function layoutMarker(j, ref){
-    var skin = (j && j.skin) || {};
-    return (skin.id || ref) + '@' + (skin.digest || '');
-  }
-  function identitySnapshot(snap){
-    if (!snap) return true;
-    var layout = snap.layout || {};
-    var main = Array.isArray(layout.main) ? layout.main : [];
-    var template = (window.DASHBOARD_LAYOUT_TEMPLATE && window.DASHBOARD_LAYOUT_TEMPLATE.main) || null;
-    var orderIsTemplate = !template || (main.length === template.length && main.every(function(id, i){ return id === template[i]; }));
-    return orderIsTemplate &&
-      !snap.only && !Object.keys(snap.hidden || {}).length && !Object.keys(snap.collapsed || {}).length &&
-      !Object.keys(snap.spans || {}).length && !Object.keys(snap.regions || {}).length &&
-      !Object.keys(snap.widgets || {}).length;
-  }
-  window.hiveSkinApplyLayout = function(ref){
-    ref = String(ref || '').trim();
-    if (ref && !validRef(ref)) return Promise.resolve(false);
-    return fetch(skinLayoutHref(ref))
-      .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(j){
-        if (!j || !j.snapshot) return false;
-        if (typeof window.hiveSkinWidgetPrefs === 'function') window.hiveSkinWidgetPrefs(j.snapshot.widgets || {});
-        if (typeof dashboardSetLayoutLocked === 'function') dashboardSetLayoutLocked(!!j.lock_layout);
-        var snap = j.snapshot;
-        if (identitySnapshot(snap)) return false;
-        if (typeof dashboardApplySnapshotState !== 'function') return false;
-        var marker = layoutMarker(j, ref);
-        var key = LAYOUT_APPLIED_KEY_PREFIX + (hiveId() || 'local');
-        var prev = null;
-        try { prev = localStorage.getItem(key); } catch (e) {}
-        if (prev === marker) return false;
-        try { localStorage.setItem(key, marker); } catch (e) {}
-        dashboardApplySnapshotState(snap);
-        if (typeof dashboardMarkAppliedLayout === 'function') {
-          dashboardMarkAppliedLayout('skin', (j.skin && j.skin.name) || 'skin', (j.skin && j.skin.id) || ref, snap);
-        }
-        return true;
-      })
-      .catch(function(){ return false; });
-  };
-
   // Boot: apply the resolved pick before first paint. The default look
   // (case 4) is already the server-rendered stylesheet, so nothing happens
   // and the rendered bytes are unchanged (gate G1).
   var resolved = window.hiveSkinResolve();
   if (resolved.ref) window.hiveSkinApply(resolved.ref);
 
-  // Policy re-check and layout sync: the pick was applied from the cache
-  // before the policy was known; once /api/skins answers, a hive with
-  // viewer_choice off reverts to the default look. The layout sync runs for
-  // every viewer (picked or default): it carries the lock_layout policy and
-  // the default skin's widget preferences, and applies the arrangement only
-  // for a skin whose compiled layout actually arranges something.
+  // Policy re-check: the pick was applied from the cache before the policy
+  // was known; once /api/skins answers, a hive with viewer_choice off reverts
+  // to the default look.
   document.addEventListener('DOMContentLoaded', function(){
-    var picked = readStoredRef();
-    if (picked) {
-      fetch('/api/skins?surface=' + SURFACE)
-        .then(function(r){ return r.ok ? r.json() : null; })
-        .then(function(j){
-          if (j && j.viewer_choice === false) window.hiveSkinReset();
-          else window.hiveSkinApplyLayout(window.hiveSkinCurrent() || picked);
-        })
-        .catch(function(){});
-      return;
-    }
-    // No pick: the hive default look is already rendered; sync its layout
-    // policy and widget preferences without touching the arrangement.
-    window.hiveSkinApplyLayout(window.hiveSkinCurrent() || '');
+    if (!readStoredRef()) return;
+    fetch('/api/skins?surface=' + SURFACE)
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){
+        if (j && j.viewer_choice === false) window.hiveSkinReset();
+      })
+      .catch(function(){});
   });
 })();
 </script>
@@ -13238,7 +13165,8 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
 
 
     // ── hiveChart: the dashboard's chart kinds (RFC #22969 S-12) ──
-    // One renderer for the twelve chart kinds a skin may switch a widget to:
+    // One renderer for the twelve chart kinds a skin may switch a widget to
+    // (plus table, the data-table-only view the skin menu offers):
     // sparkline, line, area, bars, step, stacked-bar, bar, donut, treemap,
     // arc, number and heat-strip. Every chart is an SVG (number is an HTML
     // tile) styled only by .hc-* classes and the --chart-* tokens, carries
@@ -13254,7 +13182,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     // globals) so the node harness can load charts.js alone.
     (function () {
       var HC_VERSION = 1;
-      var HC_KINDS = ['sparkline', 'line', 'area', 'bars', 'step', 'stacked-bar', 'bar', 'donut', 'treemap', 'arc', 'number', 'heat-strip'];
+      var HC_KINDS = ['sparkline', 'line', 'area', 'bars', 'step', 'stacked-bar', 'bar', 'donut', 'treemap', 'arc', 'number', 'heat-strip', 'table'];
       var HC_PALETTE_SIZE = 8;           // --chart-1 … --chart-8
       var HC_DONUT_MAX_SLICES = 6;       // RFC: ≤ 6 slices + Other
       var HC_DEFAULT_W = 160;
@@ -13368,7 +13296,9 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       }
       function hcWrap(kind, inner, table, opts) {
         return '<span class="hc-chart hc-' + kind + (opts && opts.className ? ' ' + hcEsc(opts.className) : '') + '"' +
-          (opts && opts.widget ? ' data-hc-widget="' + hcEsc(opts.widget) + '"' : '') + '>' + inner + (table || '') + '</span>';
+          (opts && opts.widget ? ' data-hc-widget="' + hcEsc(opts.widget) + '"' : '') +
+          (kind === 'table' && opts && opts.ariaLabel ? ' role="img" aria-label="' + hcEsc(opts.ariaLabel) + '"' : '') +
+          '>' + inner + (table || '') + '</span>';
       }
 
       // ── series kinds ──
@@ -13604,6 +13534,22 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       // hiveChart(kind, data, opts) renders one chart kind. An unknown kind
       // returns '' so callers fall back to their own render (the same rule
       // as a disallowed kind: the widget default wins).
+      // hcTable renders the data table alone: the "table" chart kind is
+      // the accessible fallback every other kind carries as its Show data
+      // details, offered as a first-class choice for reading numbers.
+      function hcTable(data, opts) {
+        var slices = hcSlices(data);
+        if (slices.length) {
+          var sopts = Object.assign({}, opts, { ariaLabel: opts && opts.ariaLabel ? opts.ariaLabel : hcSliceSummary('table', slices) });
+          return hcWrap('table', hcSliceTable(slices), '', sopts);
+        }
+        var values = hcValues(data);
+        if (!values.length) return '';
+        var ext = hcExtent(values);
+        var vopts = Object.assign({}, opts, { ariaLabel: opts && opts.ariaLabel ? opts.ariaLabel : hcSummary('table', values.length, ext, values[values.length - 1]) });
+        return hcWrap('table', hcSeriesTable(values, hcTimes(data)), '', vopts);
+      }
+
       function hiveChart(kind, data, opts) {
         opts = opts || {};
         if (typeof kind !== 'string') return '';
@@ -13627,6 +13573,8 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
           return hcArc(data, opts);
         case 'number':
           return hcNumber(data, opts);
+        case 'table':
+          return hcTable(data, opts);
         default:
           return '';
         }
@@ -16867,6 +16815,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     if (!el) return;
     var sections = sectionEls();
     sections.forEach(function (s) { s.classList.remove('hive-skin-hidden'); });
+    if (typeof dashboardApplySpansRegions === 'function') dashboardApplySpansRegions({});
+    if (typeof hiveSkinWidgetPrefs === 'function') hiveSkinWidgetPrefs({});
     if (state.originalOrder) {
       state.originalOrder.forEach(function (id) {
         var section = document.getElementById(id);
@@ -16890,7 +16840,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     var byId = {};
     var sections = sectionEls();
     sections.forEach(function (s) { byId[s.id] = s; });
-    if (!layout || (!layout.order && !layout.hide && !layout.collapse && !layout.only)) return;
+    if (!layout || (!layout.order && !layout.hide && !layout.collapse && !layout.only && !layout.spans && !layout.regions && !layout.widgets)) return;
     var order = Array.isArray(layout.order) ? layout.order : [];
     var hide = Array.isArray(layout.hide) ? layout.hide : [];
     var collapse = Array.isArray(layout.collapse) ? layout.collapse : [];
@@ -16918,6 +16868,29 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
     }
     ordered.concat(rest).forEach(function (s) { el.appendChild(s); });
+    // RFC #22969 S-16/S-17: the compiled layout carries grid spans, regions
+    // and widget chart preferences beside the order. Apply the geometry and
+    // the chart picks through the dashboard's snapshot helpers, and mark the
+    // skin's arrangement as the layout menu's baseline so the viewer's own
+    // tweaks show as (modified) with a Reset to skin.
+    var arranged = ordered.concat(rest).map(function (s) { return s.id; });
+    var snap = {
+      layout: { main: arranged },
+      collapsed: {},
+      hidden: {},
+      spans: layout.spans && typeof layout.spans === 'object' ? layout.spans : {},
+      regions: layout.regions && typeof layout.regions === 'object' ? layout.regions : {},
+      widgets: layout.widgets && typeof layout.widgets === 'object' ? layout.widgets : {}
+    };
+    collapse.forEach(function (id) { if (!neverHide[id]) snap.collapsed[id] = true; });
+    hide.forEach(function (id) { if (!neverHide[id]) snap.hidden[id] = true; });
+    if (only) rest.forEach(function (s) { if (!neverHide[s.id]) snap.hidden[s.id] = true; });
+    if (typeof dashboardApplySpansRegions === 'function') dashboardApplySpansRegions(snap);
+    if (typeof hiveSkinWidgetPrefs === 'function') hiveSkinWidgetPrefs(snap.widgets || {});
+    if (typeof dashboardMarkAppliedLayout === 'function') {
+      var eff = (state.payload && state.payload.effective) || {};
+      dashboardMarkAppliedLayout('skin', eff.name || eff.id || 'skin', eff.id || '', snap);
+    }
   }
 
   function layoutForDevice(effective, device) {
@@ -16958,6 +16931,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     cacheEffective(effective, state.device);
     try { localStorage.setItem(DEVICE_KEY, state.device); } catch (e) {}
     applySkinLayout(layoutForDevice(effective, state.device));
+    // dashboard.skins.lock_layout hides the layout grips (RFC #22969 S-17).
+    if (typeof dashboardSetLayoutLocked === 'function') dashboardSetLayoutLocked(!!payload.lock_layout);
     renderMenu();
     document.dispatchEvent(new CustomEvent('hive-skin-applied', { detail: payload }));
   }
