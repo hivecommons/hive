@@ -139,6 +139,8 @@ summary and the `health_deep_read` diagnostic tool.
 | `GET` | `/api/skins/authoring` | Dashboard auth/session | Bounded prompt contract, schema and limits for agent-assisted authoring | `pkg/dashboard/api_skins.go` |
 | `GET` | `/api/skins/document?id=<skin-id>` | Dashboard auth/session | One saved or built-in skin document for editing or duplicating | `pkg/dashboard/api_skins.go` |
 | `DELETE` | `/api/skins/document?id=<skin-id>` | Owner only | Remove a saved skin and clear every selection that named it | `pkg/dashboard/api_skins.go` |
+| `POST` | `/api/skins/palette` | Owner only | Extract a dominant palette from an uploaded PNG/JPEG/GIF screenshot or mood board (multipart `image` field, byte- and pixel-bounded, stdlib decoders only) and map it onto skin colour tokens; returns the palette, the mapped tokens and a validating starter document for Skin Studio | `pkg/dashboard/api_skins_import.go` |
+| `POST` | `/api/skins/dtcg` | Owner only | Import a W3C Design Tokens (DTCG) JSON file (Figma variables, Tokens Studio, Penpot) into skin colour, type and spacing tokens, reporting matched and skipped source tokens | `pkg/dashboard/api_skins_import.go` |
 | `GET` | `/api/config/export` | Owner only | Redacted JSON export of the effective config, layer files, side files, and provenance | `pkg/dashboard/api_config_export.go` |
 | `GET` | `/api/config/provenance` | Owner only | Config Provenance | `pkg/dashboard/api.go:70` |
 | `GET` | `/api/config/variables` | Dashboard auth/session | Variables List | `pkg/dashboard/api.go:71` |

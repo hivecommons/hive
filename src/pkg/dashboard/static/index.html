@@ -16922,6 +16922,119 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       + '<div class="skin-hint">Applying asks Hive to validate the document again server side before saving and selecting it.</div></div>';
   }
 
+  // ── Start from an image or design tokens (#23058) ─────────────────────
+  // Both imports are owner-only server side, size-bounded, and land in the
+  // draft as starting points: the existing preview flow validates them, and
+  // nothing is saved until the person clicks Save.
+  var MAX_PALETTE_UPLOAD_BYTES = 8 * 1024 * 1024;
+
+  function importHTML() {
+    return '<div class="skin-studio-section skin-agent-panel"><h4>Start from an image or design tokens</h4>'
+      + '<div class="skin-hint">Owners can drop a screenshot or mood board to pull its palette, or paste a W3C Design Tokens (DTCG) file from Figma variables, Tokens Studio or Penpot. Both map onto this draft; the preview validates the result.</div>'
+      + '<div class="skin-file-row"><input type="file" id="skin-palette-file" accept="image/png,image/jpeg,image/gif" aria-label="Upload a screenshot or mood board">'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="palette-import">Extract palette</button></div>'
+      + '<div id="skin-palette-strip" class="skin-card-swatches" aria-label="Extracted palette"></div>'
+      + '<textarea id="skin-dtcg-json" aria-label="Design tokens JSON" placeholder="{ &quot;color&quot;: { &quot;brand&quot;: { &quot;$value&quot;: &quot;#f4c75f&quot; } } }"></textarea>'
+      + '<div class="skin-file-row"><input type="file" id="skin-dtcg-file" accept=".json,application/json" aria-label="Load a design tokens file">'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="dtcg-import">Import tokens</button></div>'
+      + '<div id="skin-import-report" class="skin-hint"></div></div>';
+  }
+
+  function renderPaletteStrip(palette) {
+    var strip = document.getElementById('skin-palette-strip');
+    if (!strip) return;
+    strip.innerHTML = (palette || []).map(function (colour) {
+      return '<span class="skin-swatch" data-skin-swatch="' + ESC(colour) + '" title="' + ESC(colour) + '"></span>';
+    }).join('');
+    paintSwatches();
+  }
+
+  function renderImportReport(matched, skipped) {
+    var box = document.getElementById('skin-import-report');
+    if (!box) return;
+    var parts = [];
+    if (matched && matched.length) parts.push('Mapped: ' + matched.join(', '));
+    if (skipped && skipped.length) parts.push('Skipped: ' + skipped.join(', '));
+    box.textContent = parts.join(' · ');
+  }
+
+  function applyImportedTokens(tokens, fonts, message) {
+    var target = ensurePath(studio.draft, 'spec.theme.tokens', {});
+    Object.keys(tokens || {}).forEach(function (name) { target[name] = tokens[name]; });
+    if (fonts && fonts.ui) ensurePath(studio.draft, 'spec.theme.fonts', {}).ui = fonts.ui;
+    if (fonts && fonts.mono) ensurePath(studio.draft, 'spec.theme.fonts', {}).mono = fonts.mono;
+    renderStudio();
+    validateDraft();
+    if (typeof showToast === 'function') showToast(message, 'success');
+  }
+
+  async function importPalette() {
+    var input = document.getElementById('skin-palette-file');
+    var file = input && input.files && input.files[0];
+    if (!file) { studioError('Choose a screenshot or mood board first.'); return; }
+    if (file.size > MAX_PALETTE_UPLOAD_BYTES) { studioError('That image is larger than the palette import accepts.'); return; }
+    try {
+      var form = new FormData();
+      form.append('image', file);
+      var res = await fetch('/api/skins/palette', { method: 'POST', headers: { 'Accept': 'application/json' }, body: form });
+      var data = await res.json().catch(function () { return null; });
+      if (!res.ok || !data || !data.ok) {
+        studioError((data && data.error) || 'the palette could not be extracted');
+        return;
+      }
+      // applyImportedTokens re-renders the Studio, which recreates the
+      // strip element; paint the swatches after it, not before.
+      applyImportedTokens(data.tokens, null, 'Palette mapped onto ' + Object.keys(data.tokens || {}).length + ' skin tokens.');
+      renderPaletteStrip(data.palette);
+    } catch (e) { studioError(e.message); }
+  }
+
+  async function importDTCG() {
+    var box = document.getElementById('skin-dtcg-json');
+    var raw = box ? box.value : '';
+    if (!raw.trim()) { studioError('Paste a design tokens file, or load one from disk.'); return; }
+    try {
+      var res = await fetch('/api/skins/dtcg', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: raw
+      });
+      var data = await res.json().catch(function () { return null; });
+      if (!res.ok || !data || !data.ok) {
+        studioError((data && data.error) || 'the tokens file could not be imported');
+        return;
+      }
+      renderImportReport(data.matched, data.skipped);
+      applyImportedTokens(data.tokens, data.fonts, 'Imported ' + (data.matched || []).length + ' design tokens.');
+    } catch (e) { studioError(e.message); }
+  }
+
+  function readDTCGFile(input) {
+    var file = input && input.files && input.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var box = document.getElementById('skin-dtcg-json');
+      if (box) box.value = String(reader.result || '');
+    };
+    reader.onerror = function () { studioError('Could not read that file.'); };
+    reader.readAsText(file);
+  }
+
+  // importDraft opens any complete skin document as the Studio draft, the
+  // handoff the Skin Coach uses for its auto-tuned proposal (#23049). The
+  // draft is validated immediately; saving still needs the person's click.
+  function importDraft(doc, meta) {
+    if (!doc || typeof doc !== 'object') return;
+    studio.currentDoc = null;
+    studio.draft = clone(doc);
+    studio.agent.label = (meta && meta.source) || 'import';
+    if (studio.mounted && studio.root) {
+      renderStudio();
+      validateDraft();
+    }
+  }
+
   function renderStudio() {
     if (!studio.root || !studio.draft) return;
     studio.root.innerHTML = '<div class="skin-studio-head"><div><div class="skin-studio-title">Skin Studio</div>'
@@ -16930,7 +17043,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="duplicate">Duplicate</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="reset">Reset</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="export">Export</button></div></div>'
-      + deckHTML() + studioHTML() + agentHTML()
+      + deckHTML() + studioHTML() + agentHTML() + importHTML()
       + '<div class="skin-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="save">Save</button>'
       + '<button type="button" class="hv-btn btn-primary btn-sm" data-skin-act="save-apply">Save and apply</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="apply-device">Apply to this device only</button>'
@@ -17218,6 +17331,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       case 'agent-validate': agentValidate(); break;
       case 'agent-diff': showAgentDiff(null); break;
       case 'agent-apply': agentApply(); break;
+      case 'palette-import': importPalette(); break;
+      case 'dtcg-import': importDTCG(); break;
       default: break;
     }
   }
@@ -17273,7 +17388,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     studio.mounted = true;
     studio.device = window.hiveSkinDeviceClass ? window.hiveSkinDeviceClass() : 'phone';
     if (studio.device !== 'phone' && studio.device !== 'tablet' && studio.device !== 'desktop') studio.device = 'desktop';
-    if (!studio.draft) {
+    if (window.__hiveSkinStudioPendingDraft) {
+      // The Skin Coach (or any opener) stashed a draft before the Studio
+      // mounted; it becomes the draft instead of the current selection.
+      var pending = window.__hiveSkinStudioPendingDraft;
+      window.__hiveSkinStudioPendingDraft = null;
+      importDraft(pending, { source: 'coach' });
+    } else if (!studio.draft) {
       var selected = payload().selection && payload().selection.id;
       if (selected) {
         edit(selected);
@@ -17290,7 +17411,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       root.addEventListener('change', onChange);
       root.addEventListener('click', onClick);
       root.addEventListener('change', function (e) {
-        if (e.target && e.target.id === 'skin-agent-file') readAgentFile(e.target);
+        if (!e.target) return;
+        if (e.target.id === 'skin-agent-file') readAgentFile(e.target);
+        if (e.target.id === 'skin-dtcg-file') readDTCGFile(e.target);
       });
     }
     if (!window.__hiveSkinStudioListening) {
@@ -17304,6 +17427,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
   window.hiveSkinStudioMount = mount;
   window.hiveSkinStudioState = studio;
   window.hiveSkinStudioValidate = validateDraft;
+  window.hiveSkinStudioImportDraft = importDraft;
+  window.hiveSkinStudioUserID = userID;
 })();
     // The API, not the browser's role hint, decides whether evidence is visible.
     function kickOutcomesHtml(data) {
@@ -68537,11 +68662,14 @@ function burnAreaChart() {
     });
     // ── Skin Coach (RFC #22969, ADR-0102 section 9) ──────────────────────
     // A short interview plus a local signal collector proposes a personal
-    // look and an experience layer. Nothing applies until the person confirms
-    // with Apply. Signals are counts only (sections used, device classes,
-    // density changes), stay in localStorage on this spoke, and are never
-    // sent anywhere. This file contains no fetch call: there is no external
-    // telemetry path.
+    // look and an experience layer, and auto-tunes a full skin document the
+    // person previews and accepts in Skin Studio. Nothing applies until the
+    // person confirms: Apply for the quick path, or "Tune in Skin Studio"
+    // for the auto-tuned document, which lands as a Studio draft and is
+    // validated and saved through the Studio's own preview flow. Signals
+    // are counts only (sections used, device classes, density changes),
+    // stay in localStorage on this spoke, and are never sent anywhere. This
+    // file contains no fetch call: there is no external telemetry path.
     var SKIN_COACH_QUESTIONS = [
       { key: 'focus', title: 'What do you mostly do here?', options: [
         { value: 'watch', label: 'Watch agents' },
@@ -68767,6 +68895,93 @@ function burnAreaChart() {
       hiveSkinCoachClose();
       return p;
     }
+    // ── Auto-tune: a tuned skin document for Skin Studio (#23049) ───────
+    // hiveSkinCoachKnownSections mirrors the section list Skin Studio reads,
+    // so a tuned document orders real sections even before the dashboard
+    // markup is present (for example in tests).
+    function hiveSkinCoachKnownSections() {
+      var ids = [];
+      Array.prototype.forEach.call(document.querySelectorAll('[data-dashboard-section]'), function (el) {
+        if (el.id && ids.indexOf(el.id) < 0) ids.push(el.id);
+      });
+      if (!ids.length) {
+        ids = ['overview-section', 'governor', 'pr-throughput-section', 'repos-section', 'activity-monitor-section', 'inventory-section', 'cost-panel', 'faq-section'];
+      }
+      return ids;
+    }
+    function hiveSkinCoachUserPrefix() {
+      if (typeof window.hiveSkinStudioUserID === 'function') return window.hiveSkinStudioUserID();
+      var payload = (window.hiveSkinState && window.hiveSkinState.payload) || {};
+      var user = String(payload.user || 'local').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
+      if (!user) user = 'local';
+      if (user.length > 39) user = user.slice(0, 39);
+      return user;
+    }
+    function hiveSkinCoachTopDevice(signals) {
+      var devices = (signals && signals.devices) || {};
+      var ranked = Object.keys(devices).sort(function (a, b) {
+        return (parseInt(devices[b], 10) || 0) - (parseInt(devices[a], 10) || 0);
+      });
+      return ranked[0] || '';
+    }
+    // hiveSkinCoachTunedDocument is pure: it turns a proposal plus the local
+    // signals into a complete skin document for Skin Studio. Top sections
+    // move first, untouched sections collapse (never hide), and a
+    // phone-heavy viewer gets a shorter phone layout. It writes nothing and
+    // applies nothing; the Studio draft is confirmed by the person there.
+    function hiveSkinCoachTunedDocument(proposal, signals) {
+      var p = proposal || {};
+      if (!p.theme || !p.tier) return null;
+      var s = signals || hiveSkinCoachSignals();
+      var known = hiveSkinCoachKnownSections();
+      var top = hiveSkinCoachTopSections(s, 3).map(function (item) { return item.id; })
+        .filter(function (id) { return known.indexOf(id) >= 0; });
+      var order = top.concat(known.filter(function (id) { return top.indexOf(id) < 0; }));
+      var collapse = [];
+      if (Object.keys(s.sections || {}).length) {
+        collapse = known.filter(function (id) {
+          return id !== 'overview-section' && !s.sections[id];
+        });
+      }
+      var layouts = { base: { order: order, collapse: collapse } };
+      var device = hiveSkinCoachTopDevice(s);
+      if (device === 'phone' || device === 'tablet') {
+        layouts.phone = { order: order.slice(0, 4), only: true };
+      }
+      return {
+        apiVersion: 'skins.hivecommons.dev/v1',
+        kind: 'Skin',
+        metadata: {
+          id: hiveSkinCoachUserPrefix() + '/coach-tune',
+          name: 'Coach tune',
+          version: '1.0.0',
+          license: 'CC-BY-4.0',
+          surfaces: ['spoke'],
+          author: hiveSkinCoachUserPrefix()
+        },
+        spec: {
+          theme: { base: p.theme, tokens: {}, light_tokens: {}, fonts: { ui: '', mono: '' } },
+          feel: { density: p.density || 'cozy' },
+          layouts: { spoke: layouts }
+        }
+      };
+    }
+    // hiveSkinCoachPreviewInStudio hands the tuned document to Skin Studio
+    // and opens Settings, Appearance, where the Studio lives. The draft is
+    // only a draft: the Studio validates it against the preview API and
+    // nothing is saved or applied until the person clicks Save there.
+    function hiveSkinCoachPreviewInStudio() {
+      var doc = hiveSkinCoachTunedDocument(_coachProposal, hiveSkinCoachSignals());
+      if (!doc) return null;
+      if (typeof window.hiveSkinStudioImportDraft === 'function') {
+        window.hiveSkinStudioImportDraft(doc, { source: 'coach' });
+      } else {
+        window.__hiveSkinStudioPendingDraft = doc;
+      }
+      hiveSkinCoachClose();
+      if (typeof openConfigDialog === 'function') openConfigDialog('governor', null, 'Appearance');
+      return doc;
+    }
     function hiveSkinCoachDismiss() {
       var record = hiveSkinCoachRecord();
       record.dismissedAt = new Date().toISOString();
@@ -68859,6 +69074,7 @@ function burnAreaChart() {
         '</div>' +
         '<div class="skin-coach-actions">' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary" data-action="skinCoachApply">Apply</button>' +
+          '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachPreviewStudio">Tune in Skin Studio</button>' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachTweak">Tweak</button>' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachDismiss">Not now</button>' +
           '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary" data-action="skinCoachNever">Never</button>' +
@@ -68951,6 +69167,7 @@ function burnAreaChart() {
     function skinCoachBack() { hiveSkinCoachBack(); }
     function skinCoachSkip() { hiveSkinCoachSkip(); }
     function skinCoachApply() { return hiveSkinCoachApply(); }
+    function skinCoachPreviewStudio() { return hiveSkinCoachPreviewInStudio(); }
     function skinCoachTweak() { hiveSkinCoachTweak(); }
     function skinCoachDismiss() { hiveSkinCoachDismiss(); }
     function skinCoachNever() { hiveSkinCoachNever(); }
