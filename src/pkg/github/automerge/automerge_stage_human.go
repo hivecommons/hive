@@ -18,6 +18,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
+	"github.com/hivecommons/hive/pkg/config"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/oktotest"
 	"github.com/hivecommons/hive/pkg/prstatus"
@@ -702,6 +703,12 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	// Nothing has reported on the head yet: it was just pushed (a repo
 	// with no CI at all would not pass the lane's evidence gate either).
 	e.HeadFresh = known && summary.Total == 0
+	// An agent or a person parked this PR for a decision: needs-human next
+	// to the 085 label. A pending verdict must not turn it into 050
+	// (hivecommons/hive#23096). A trusted merger's approval of this head
+	// is the answer, and releases it.
+	e.DecisionParked = e.HumanApprover == "" &&
+		hasLabelFold(obs.Labels, config.DefaultNeedsHumanLabel) && hasLabelFold(obs.Labels, stagelabels.NeedsDecision.Label())
 	if soak := c.currentContributorLanePolicy().Soak; soak > 0 {
 		e.Soak = soak
 		if known && summary.Total > 0 && summary.Pending == 0 && len(summary.Red) == 0 {
