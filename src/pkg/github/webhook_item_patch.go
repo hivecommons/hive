@@ -270,6 +270,7 @@ func (r *ActionableResult) Clone() *ActionableResult {
 	out.PRs.Items = append([]PullRequest(nil), r.PRs.Items...)
 	out.PRs.Held = append([]PullRequest(nil), r.PRs.Held...)
 	out.PRs.StaleDrafts = append([]PullRequest(nil), r.PRs.StaleDrafts...)
+	out.PRs.DraftFirst = append([]PullRequest(nil), r.PRs.DraftFirst...)
 	out.PRs.Attributed = append([]PullRequest(nil), r.PRs.Attributed...)
 	out.Hold.Items = append([]HoldItem(nil), r.Hold.Items...)
 	out.StaleRepos = append([]string(nil), r.StaleRepos...)
@@ -474,7 +475,7 @@ func (r *ActionableResult) ReplayWebhookPatches(prev *ActionableResult) int {
 // updated_at of that copy (zero when the list has none).
 func (r *ActionableResult) listedUpdatedAt(repo string, number int, isPR bool) (time.Time, bool) {
 	if isPR {
-		for _, list := range [][]PullRequest{r.PRs.Items, r.PRs.Held, r.PRs.StaleDrafts, r.PRs.Attributed} {
+		for _, list := range [][]PullRequest{r.PRs.Items, r.PRs.Held, r.PRs.StaleDrafts, r.PRs.DraftFirst, r.PRs.Attributed} {
 			for _, pr := range list {
 				if sameItem(pr.Repo, pr.Number, repo, number) {
 					return pr.UpdatedAt, true
@@ -791,6 +792,10 @@ func (r *ActionableResult) removeItem(repo string, number int, isPR bool) (remov
 			found = true
 		})
 		r.PRs.StaleDrafts = filterPRs(r.PRs.StaleDrafts, repo, number, func(pr PullRequest) {
+			rem.noteLinkedIssues(pr.LinkedIssues)
+			found = true
+		})
+		r.PRs.DraftFirst = filterPRs(r.PRs.DraftFirst, repo, number, func(pr PullRequest) {
 			rem.noteLinkedIssues(pr.LinkedIssues)
 			found = true
 		})

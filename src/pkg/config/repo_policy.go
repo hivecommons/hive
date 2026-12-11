@@ -102,6 +102,10 @@ type RepoPolicy struct {
 	// "request_changes" (hivecommons/hive#20137). Read it through
 	// Config.RepoReviewEventFor; see repo_review_event.go.
 	ReviewEvent string `yaml:"review_event,omitempty" json:"review_event,omitempty"`
+	// DraftFirst overrides project.draft_first for this repo
+	// (hivecommons/hive#22937). Nil inherits the hive-wide value. Read it
+	// through Config.RepoDraftFirst.
+	DraftFirst *bool `yaml:"draft_first,omitempty" json:"draft_first,omitempty"`
 }
 
 // Per-repo merge strategies (hivecommons/hive#10886). The strategy decides how
@@ -456,7 +460,7 @@ func (c *Config) SetSelfAuthorizationHoldForRepoAndSave(repo string, enabled *bo
 
 func repoPolicyHasNoOverrides(rp RepoPolicy) bool {
 	return rp.SelfAuthorizationHold == nil && rp.ReporterTrustHold == nil && rp.AutoMerge == nil && strings.TrimSpace(rp.OpenPRs) == "" && rp.ACMMLevel == nil && !rp.ACMMPinned && rp.ACMMLastAutomatic == nil && !rp.LabelDriven && !rp.ReleaseOnApprove && rp.ReleaseVersionSource == "" && rp.MergeStrategy == "" && rp.MergeFrontTimeout == "" && rp.RedMainThreshold == "" && rp.RedMainCancelledIsRed == nil && rp.RedMainSettledLookback == nil && rp.MaxOpenHeldPRs == nil && len(rp.LabelDrivenApprovalLabels) == 0 && len(rp.LabelDrivenSupersedeParkActors) == 0 && len(rp.CompanionRepos) == 0 && rp.SentinelSensitivePaths == nil && len(rp.IgnorePaths) == 0 && rp.SparseCheckoutIgnorePaths == nil && strings.TrimSpace(rp.WorkflowFenceScope) == "" &&
-		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == "" && strings.TrimSpace(rp.ReviewEvent) == ""
+		strings.TrimSpace(rp.Forge) == "" && strings.TrimSpace(rp.ForgeURL) == "" && strings.TrimSpace(rp.ReviewEvent) == "" && rp.DraftFirst == nil
 }
 
 // ValidateRepoMergeStrategy accepts "" (unset, meaning direct), "direct" and

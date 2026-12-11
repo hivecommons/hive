@@ -84,6 +84,11 @@ func FilterActionableForRepos(res *ActionableResult, keep func(repo string) bool
 	if len(stale) > 0 {
 		out.PRs.StaleDrafts = stale
 	}
+	for _, pr := range res.PRs.DraftFirst {
+		if keep(pr.Repo) {
+			out.PRs.DraftFirst = append(out.PRs.DraftFirst, pr)
+		}
+	}
 
 	hold := make([]HoldItem, 0, len(res.Hold.Items))
 	for _, item := range res.Hold.Items {

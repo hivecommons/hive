@@ -5652,6 +5652,13 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 						taskCopy := *completedTask
 						go h.linkReportedPRToIssue(&taskCopy, msg.PRURL, s.contributor.profile.GitHubUsername)
 					}
+					// Draft-first (hivecommons/hive#22937): the verified
+					// completion is the contributor's "done", so a draft PR
+					// on a draft_first repo is marked ready for review now.
+					if completedTask != nil {
+						taskCopy := *completedTask
+						go h.markDraftFirstReadyOnCompletion(&taskCopy, msg.PRURL)
+					}
 					// A MERGED fix retires the finding it addresses, so the
 					// digest stops carrying work that is already done. Gated
 					// on prDetail.Merged, not on verification alone: a PR

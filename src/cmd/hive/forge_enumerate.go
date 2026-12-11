@@ -503,6 +503,7 @@ func dropOffGitHubRepos(cfg *config.Config, result *github.ActionableResult) {
 	result.PRs.Held = keepGitHubItems(result.PRs.Held, prRepo, onGitHub)
 	result.PRs.Attributed = keepGitHubItems(result.PRs.Attributed, prRepo, onGitHub)
 	result.PRs.StaleDrafts = keepGitHubItems(result.PRs.StaleDrafts, prRepo, onGitHub)
+	result.PRs.DraftFirst = keepGitHubItems(result.PRs.DraftFirst, prRepo, onGitHub)
 	setHoldItems(result, keepGitHubItems(result.Hold.Items, func(h github.HoldItem) string { return h.Repo }, onGitHub))
 
 	for repo := range result.TotalByRepo {
@@ -594,6 +595,7 @@ func githubPRView(cfg *config.Config, result *github.ActionableResult) *github.A
 	view.PRs.Held = keepGitHubItems(result.PRs.Held, prRepo, onGitHub)
 	view.PRs.Attributed = keepGitHubItems(result.PRs.Attributed, prRepo, onGitHub)
 	view.PRs.StaleDrafts = keepGitHubItems(result.PRs.StaleDrafts, prRepo, onGitHub)
+	view.PRs.DraftFirst = keepGitHubItems(result.PRs.DraftFirst, prRepo, onGitHub)
 	setHoldItems(&view, keepGitHubItems(result.Hold.Items, func(h github.HoldItem) string { return h.Repo }, onGitHub))
 	return &view
 }
