@@ -1,1 +1,0 @@
-- The `hive-relays` init container of sandboxed kick Jobs now pulls a few-MB `hive-relays` image published beside the hive image instead of the multi-GB hive image, so bandwidth-limited spokes can start kicks within the start grace; hive falls back to its own image when no published relay image is known, and `relay_image: hive` keeps the old behaviour (#22883).
