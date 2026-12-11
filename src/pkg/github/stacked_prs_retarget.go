@@ -58,6 +58,10 @@ func (c *Client) sweepStackRetargets(ctx context.Context, owner, name string, pr
 	if c == nil || c.client == nil || c.appBotLogin == "" {
 		return
 	}
+	// A layer the CI re-trigger closed and could not reopen yet is not in
+	// the open list: reopen it first (stacked_prs_retarget_reopen.go),
+	// whatever the stacking mode, so a restart never leaves it closed.
+	c.reopenPendingLayers(ctx, owner, name)
 	openHeads := make(map[string]bool, len(prs))
 	for _, pr := range prs {
 		if pr == nil {
@@ -240,10 +244,13 @@ func (c *Client) releaseRetargetedLayer(ctx context.Context, owner, name string,
 	if !ok {
 		return
 	}
-	fresh, reason := c.checksGreenSince(ctx, owner, name, sha, at)
+	fresh, started, reason := c.checksGreenSince(ctx, owner, name, sha, at)
 	if !fresh {
 		if c.logger != nil {
 			c.logger.Debug("stack re-target: layer still waits for CI at the new base", slog.String("repo", repo), slog.Int("pr", number), slog.String("reason", reason))
+		}
+		if !started && stackRetargetNow().Sub(at) >= stackRetargetKickAfter {
+			c.kickRetargetedLayerCI(ctx, owner, name, pr)
 		}
 		return
 	}
@@ -262,37 +269,58 @@ func (c *Client) releaseRetargetedLayer(ctx context.Context, owner, name string,
 }
 
 // checksGreenSince reports whether every latest check run on sha started
-// at or after since and passed, with at least one run.
-func (c *Client) checksGreenSince(ctx context.Context, owner, name, sha string, since time.Time) (bool, string) {
+// at or after since and passed, with at least one run. started reports
+// whether CI has started at the new base at all: some run started at or
+// after since, or is still queued. A read error reports started, so no
+// caller acts on a lookup that failed.
+func (c *Client) checksGreenSince(ctx context.Context, owner, name, sha string, since time.Time) (green, started bool, reason string) {
 	opts := &gh.ListCheckRunsOptions{Filter: gh.Ptr("latest"), ListOptions: gh.ListOptions{PerPage: 100}}
 	total := 0
 	for page := 0; page < 10; page++ {
 		res, resp, err := c.client.Checks.ListCheckRunsForRef(ctx, owner, name, sha, opts)
 		if err != nil {
-			return false, "check runs: " + err.Error()
+			return false, true, "check runs: " + err.Error()
 		}
 		for _, run := range res.CheckRuns {
 			total++
 			label := run.GetName()
-			if run.GetStartedAt().Time.Before(since) {
-				return false, label + " last ran before the re-target"
+			done := strings.EqualFold(run.GetStatus(), "completed")
+			startedAt := run.GetStartedAt().Time
+			switch {
+			case !startedAt.Before(since):
+				started = true
+			case startedAt.IsZero() && !done:
+				started = true
+				if reason == "" {
+					reason = label + " is queued"
+				}
+				continue
+			default:
+				if reason == "" {
+					reason = label + " last ran before the re-target"
+				}
+				continue
 			}
-			if !strings.EqualFold(run.GetStatus(), "completed") {
-				return false, label + " is still running"
+			if reason != "" {
+				continue
+			}
+			if !done {
+				reason = label + " is still running"
+				continue
 			}
 			switch strings.ToLower(run.GetConclusion()) {
 			case "success", "neutral", "skipped":
 			default:
-				return false, label + " concluded " + strconv.Quote(run.GetConclusion())
+				reason = label + " concluded " + strconv.Quote(run.GetConclusion())
 			}
 		}
 		if resp == nil || resp.NextPage == 0 {
 			if total == 0 {
-				return false, "no check run yet"
+				return false, false, "no check run yet"
 			}
-			return true, ""
+			return reason == "", started, reason
 		}
 		opts.Page = resp.NextPage
 	}
-	return false, "too many check runs"
+	return false, true, "too many check runs"
 }
