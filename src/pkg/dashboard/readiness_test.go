@@ -62,7 +62,7 @@ func TestReadyzGateOpensInOrder(t *testing.T) {
 	if code, _ := probe(t, s, "/api/health"); code != http.StatusOK {
 		t.Fatalf("/api/health after MarkReady = %d, want 200", code)
 	}
-	code, body = probe(t, s, ReadinessPath)
+	code, _ = probe(t, s, ReadinessPath)
 	if code != http.StatusServiceUnavailable {
 		t.Fatalf("%s after MarkReady but before boot completion = %d, want 503", ReadinessPath, code)
 	}
