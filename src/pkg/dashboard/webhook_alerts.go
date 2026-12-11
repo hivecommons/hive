@@ -48,6 +48,16 @@ func (s *Server) reconcileWebhookAlerts() {
 }
 
 func (s *Server) reconcileWebhookAlertsAt(now time.Time) {
+	// A hive that cannot receive webhooks at all declares polling-only
+	// (github.webhooks.polling_only, #23188): polling is then the intended
+	// mode, so neither banner is raised — and a banner raised before the
+	// opt-out was set clears on the next cycle. Polling stays visible via
+	// the owner_chose_polling reason on /api/status and the API-budget views.
+	if s.webhookPollingOnly() {
+		s.ClearSystemAlert(webhookNotConfiguredAlertID)
+		s.ClearSystemAlert(webhookNoDeliveriesAlertID)
+		return
+	}
 	if !s.webhookAlertsApplicable() {
 		s.ClearSystemAlert(webhookNotConfiguredAlertID)
 		s.ClearSystemAlert(webhookNoDeliveriesAlertID)
@@ -87,6 +97,30 @@ func (s *Server) reconcileWebhookAlertsAt(now time.Time) {
 		return
 	}
 	s.AddSystemAlert(webhookNoDeliveriesAlertID, webhookAlertSeverity, webhookNoDeliveriesMessage(payloadURL, snap.Events1h))
+}
+
+// webhookOwnerChosePollingReason is the plain-words mode_reason stamped on
+// the snapshot of a polling-only hive: visible, but not a warning the owner
+// is told to fix.
+const webhookOwnerChosePollingReason = "polling (owner chose polling) — this hive cannot receive webhooks, so polling is by design"
+
+// webhookPollingOnly reports whether the owner declared this hive
+// polling-only (github.webhooks.polling_only, #23188).
+func (s *Server) webhookPollingOnly() bool {
+	return s.deps != nil && s.deps.Config != nil && s.deps.Config.GitHub.WebhookPollingOnly()
+}
+
+// webhookHealthSnapshot returns the live webhook health block, stamped with
+// the owner_chose_polling cause while a polling-only hive is polling. A
+// delivery that somehow arrives still reports webhook mode: the opt-out
+// silences banners, it does not hide real deliveries.
+func (s *Server) webhookHealthSnapshot() github.WebhookHealth {
+	snap := github.WebhookHealthSnapshot()
+	if s.webhookPollingOnly() && snap.Mode == github.WebhookModePolling {
+		snap.ReasonCode = github.WebhookReasonOwnerChosePolling
+		snap.Reason = webhookOwnerChosePollingReason
+	}
+	return snap
 }
 
 // webhookAlertsApplicable reports whether this hive should be told about its

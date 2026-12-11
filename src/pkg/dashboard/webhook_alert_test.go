@@ -151,3 +151,62 @@ func TestWebhookAlertClearedWhenNotApplicable(t *testing.T) {
 		t.Fatal("webhook banners must clear when the hive manages no repos")
 	}
 }
+
+// A hive that cannot receive webhooks declares polling-only
+// (github.webhooks.polling_only, #23188): with no secret configured the
+// not-configured banner must not rise, and setting the opt-out after it
+// rose must clear it.
+func TestWebhookAlertPollingOnlySilencesNotConfigured(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	isolateWebhookStateForDashboard(t, func() time.Time { return now })
+	s := webhookTestServer(t)
+	s.deps.Config.GitHub.Webhooks.PollingOnly = true
+
+	s.reconcileWebhookAlerts()
+	if systemAlertByID(s, webhookNotConfiguredAlertID) != nil || systemAlertByID(s, webhookNoDeliveriesAlertID) != nil {
+		t.Fatal("polling-only hive raised a webhook banner with no secret configured")
+	}
+
+	// Without the opt-out the banner rises; setting it clears the banner.
+	s.deps.Config.GitHub.Webhooks.PollingOnly = false
+	s.reconcileWebhookAlerts()
+	if systemAlertByID(s, webhookNotConfiguredAlertID) == nil {
+		t.Fatal("expected the not-configured banner without the polling-only opt-out")
+	}
+	s.deps.Config.GitHub.Webhooks.PollingOnly = true
+	s.reconcileWebhookAlerts()
+	if systemAlertByID(s, webhookNotConfiguredAlertID) != nil || systemAlertByID(s, webhookNoDeliveriesAlertID) != nil {
+		t.Fatal("webhook banners must clear once the owner chooses polling")
+	}
+}
+
+// With a secret configured but no deliveries ever arriving, a polling-only
+// hive must not raise the no-deliveries banner past the threshold (#23188);
+// unsetting the opt-out restores the banner.
+func TestWebhookAlertPollingOnlySilencesNoDeliveries(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	isolateWebhookStateForDashboard(t, func() time.Time { return now })
+	if _, err := github.GenerateWebhookSecret(); err != nil {
+		t.Fatalf("generate webhook secret: %v", err)
+	}
+	s := webhookTestServer(t)
+	s.deps.Config.GitHub.Webhooks.PollingOnly = true
+
+	s.reconcileWebhookAlerts()
+	now = now.Add(webhookNoDeliveriesAfter + time.Minute)
+	s.reconcileWebhookAlerts()
+	if systemAlertByID(s, webhookNotConfiguredAlertID) != nil || systemAlertByID(s, webhookNoDeliveriesAlertID) != nil {
+		t.Fatal("polling-only hive raised a webhook banner past the no-deliveries threshold")
+	}
+
+	// Unsetting the opt-out restores the banner once the silent stretch is
+	// past the threshold.
+	s.deps.Config.GitHub.Webhooks.PollingOnly = false
+	s.reconcileWebhookAlerts()
+	s.reconcileWebhookAlerts()
+	now = now.Add(webhookNoDeliveriesAfter + time.Minute)
+	s.reconcileWebhookAlerts()
+	if systemAlertByID(s, webhookNoDeliveriesAlertID) == nil {
+		t.Fatal("no-deliveries banner not raised after the polling-only opt-out was unset")
+	}
+}

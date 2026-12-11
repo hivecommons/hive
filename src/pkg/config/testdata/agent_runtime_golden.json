@@ -470,6 +470,7 @@
     "AppSignedCommits": null,
     "notifications": {},
     "attention": {},
+    "webhooks": {},
     "OAuthBaseURLOverride": "",
     "OAuthAPIURLOverride": ""
   },
