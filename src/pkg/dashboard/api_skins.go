@@ -95,6 +95,21 @@ func (s *Server) skinsConfig() (*config.DashboardSkinsConfig, bool) {
 	return &s.deps.Config.Dashboard.Skins, true
 }
 
+// requireSkinSelection applies the two selection trust rules in one place so
+// the save-and-select path and PUT /api/skins/selection cannot drift: the
+// hive default is owner-only, and a hive with viewer_choice off pins everyone
+// to it. It writes the refusal itself and reports whether the caller may go on.
+func (s *Server) requireSkinSelection(w http.ResponseWriter, r *http.Request, scope string) bool {
+	if scope == "hive" {
+		return requireOwnerRole(w, r)
+	}
+	if cfg, ok := s.skinsConfig(); ok && !cfg.ViewerChoiceEnabled() {
+		jsonCodedError(w, http.StatusForbidden, skinCodeViewerOff, "this hive pins every viewer to its default skin")
+		return false
+	}
+	return true
+}
+
 // resolveEffective renders the skin selected for one person on one device.
 func resolveEffective(cfg *config.DashboardSkinsConfig, user, device string) skinEffective {
 	id, source := cfg.Resolve(user, device)
@@ -336,18 +351,10 @@ func (s *Server) handleSkinSave(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = "person"
 	}
-	if req.Select {
+	if req.Select && !s.requireSkinSelection(w, r, scope) {
 		// Saving and selecting must not be a side door around the guards on
-		// PUT /api/skins/selection: the hive default is owner-only and a
-		// hive with viewer_choice off pins everyone to it.
-		if scope == "hive" {
-			if !requireOwnerRole(w, r) {
-				return
-			}
-		} else if cfg, ok := s.skinsConfig(); ok && !cfg.ViewerChoiceEnabled() {
-			jsonCodedError(w, http.StatusForbidden, skinCodeViewerOff, "this hive pins every viewer to its default skin")
-			return
-		}
+		// PUT /api/skins/selection.
+		return
 	}
 	cfg, ok := s.skinsConfig()
 	if !ok {
@@ -423,13 +430,7 @@ func (s *Server) handleSkinSelectionPut(w http.ResponseWriter, r *http.Request) 
 	if scope == "" {
 		scope = "person"
 	}
-	if scope == "hive" {
-		if !requireOwnerRole(w, r) {
-			return
-		}
-	}
-	if scope != "hive" && !cfg.ViewerChoiceEnabled() {
-		jsonCodedError(w, http.StatusForbidden, skinCodeViewerOff, "this hive pins every viewer to its default skin")
+	if !s.requireSkinSelection(w, r, scope) {
 		return
 	}
 	device := normalizeSkinDevice(req.Device)
