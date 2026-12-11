@@ -406,3 +406,34 @@ func TestTakeApplyFailuresWithoutFileIsEmpty(t *testing.T) {
 		t.Errorf("failures without a file = %+v, want nil", got)
 	}
 }
+
+func TestStoreErrorsSurfaceWhenRootIsNotADirectory(t *testing.T) {
+	seedHex, _ := testSeed(t)
+	notDir := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := Open(notDir)
+	if list := st.List(); list != nil {
+		t.Errorf("List on an unreadable root = %+v, want nil", list)
+	}
+	sk := testSkin("1.0.0")
+	raw, sig := signBundle(t, sk, seedHex)
+	if _, err := st.Install(sk, raw, sig, "stable", "community", "a", time.Now().UTC()); err == nil {
+		t.Error("Install on an unreadable root succeeded")
+	}
+	// The index read error surfaces through the record APIs too, never as
+	// a silent empty library.
+	if err := st.Select("clubanderson/honey-amp", "1.0.0"); err == nil {
+		t.Error("Select on an unreadable root succeeded")
+	}
+	if _, err := st.Rollback("clubanderson/honey-amp"); err == nil {
+		t.Error("Rollback on an unreadable root succeeded")
+	}
+	if err := st.Pin("clubanderson/honey-amp", true); err == nil {
+		t.Error("Pin on an unreadable root succeeded")
+	}
+	if rec, ok := st.Get("clubanderson/honey-amp"); ok {
+		t.Errorf("Get on an unreadable root = %+v, want not found", rec)
+	}
+}
