@@ -352,10 +352,9 @@ func HumanApprovedReason(reason string) (base, approver string) {
 // `needs-decision` is retired (hivecommons/hive#12683; nothing writes it)
 // and stays here only so a PR still carrying it keeps its decision routing
 // until the label is gone.
-// `ready-for-review` and `decision-needed` are the hive's own gate labels
-// (hivecommons/hive#18468; github.DefaultReadyForReviewLabel and
-// github.DefaultDecisionNeededLabel): the hive applies them instead of
-// `hold`, and they gate the hand-off the same way.
+// `ready-for-review` is the hive's human-merge hand-off gate; unlike a
+// hold, it does not mean a decision is owed before a human can review.
+// `decision-needed` is the hive's decision gate (hivecommons/hive#18468).
 var HoldLabels = []string{"hold", "do-not-merge", "needs-decision", "ready-for-review", "decision-needed"}
 
 // Holds filters labels down to the decision-class modifiers, lower-cased.
@@ -898,9 +897,11 @@ func routeProgress(e Evidence) Route {
 	if len(wait) > 0 {
 		return Route{Stage: Reviewed, Reasons: wait, Summary: summary, HumanApprover: approver}
 	}
-	if len(e.Holds) > 0 {
-		// Nothing else remains before a human merge, but the hold must be
-		// resolved first. Preserve the hold details for the decision actions.
+	for _, hold := range e.Holds {
+		if strings.EqualFold(hold, "ready-for-review") {
+			continue
+		}
+		// A real hold must be resolved before the human merge hand-off.
 		var reasons []string
 		if manualMergeApproved {
 			reasons = append(reasons, e.CauseReason)

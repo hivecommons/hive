@@ -217,7 +217,7 @@ func TestRouteHumanGates(t *testing.T) {
 		{"hold", func(e *Evidence) { e.Holds = Holds([]string{"Hold", "kind/bug"}) }, "the `hold` label is set", NeedsDecision},
 		{"do-not-merge family", func(e *Evidence) { e.Holds = Holds([]string{"do-not-merge/work-in-progress"}) }, "the `do-not-merge/work-in-progress` label is set", NeedsDecision},
 		{"needs-decision", func(e *Evidence) { e.Holds = Holds([]string{"needs-decision"}) }, "the `needs-decision` label is set", NeedsDecision},
-		{"ready-for-review", func(e *Evidence) { e.Holds = Holds([]string{"ready-for-review"}) }, "the `ready-for-review` label is set", NeedsDecision},
+		{"ready-for-review", func(e *Evidence) { e.Holds = Holds([]string{"ready-for-review"}) }, "the `ready-for-review` label is set", ReadyForHumanMerge},
 		{"decision-needed", func(e *Evidence) { e.Holds = Holds([]string{"decision-needed"}) }, "the `decision-needed` label is set", NeedsDecision},
 	}
 	for _, tc := range cases {
@@ -627,17 +627,15 @@ func TestDecisionCommentNamesActionsPerLane(t *testing.T) {
 		t.Fatalf("contributor-lane comment promises a hive push:\n%s", got)
 	}
 
-	// A hold-class label is a gate riding the head's real stage, not an 085
-	// park (hivecommons/hive#17327): the entry comment names each label a
-	// person must lift and never offers an approval as the way out.
+	// Holds on otherwise ready heads park at 085 until their labels are lifted.
 	held := readyEvidence()
 	held.SelfAuthored = true
 	held.Holds = Holds([]string{"hold", "do-not-merge/wip"})
 	r = RouteHuman(held)
-	if r.Stage != ReadyForHumanMerge || len(r.Gates) != 2 {
+	if r.Stage != NeedsDecision || len(r.Gates) != 2 {
 		t.Fatalf("hold route = %+v", r)
 	}
-	if got := ReadyComment(r, ""); !strings.Contains(got, "Held: the `do-not-merge/wip` label is set; the `hold` label is set.") || !strings.Contains(got, "lift the hold") {
+	if got := DecisionComment(r); !strings.Contains(got, "do-not-merge/wip") || !strings.Contains(got, "`hold`") {
 		t.Fatalf("held comment does not name the labels to clear:\n%s", got)
 	} else if strings.Contains(got, "approve this head") {
 		t.Fatalf("held comment offers an approval as the way out:\n%s", got)

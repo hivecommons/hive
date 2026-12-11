@@ -800,18 +800,17 @@ func (c *Engine) routeHuman(ctx context.Context, tracker *StageTracker, key stri
 		}
 		requests = c.standingChangeRequests(reviews)
 	}
-	if len(requests) == 0 {
-		return route, e
-	}
+	var clauses []string
 	for _, request := range requests {
-		if request.CommitID == obs.HeadSHA && obs.HeadSHA != "" {
+		trusted, configured := c.isTrustedMerger(request.Login)
+		if request.CommitID == obs.HeadSHA && obs.HeadSHA != "" && configured && trusted {
 			e.HumanChangeRequester = request.Login
 			return stagelabels.RouteHuman(e), e
 		}
-	}
-	var clauses []string
-	for _, request := range requests {
 		clauses = append(clauses, changeRequestClause(request, obs.HeadSHA, "the author"))
+	}
+	if len(clauses) == 0 {
+		return route, e
 	}
 	e.Cause = stagelabels.CauseDecision
 	e.CauseReason = "A change request still stands: " + strings.Join(clauses, "; ") + ". Ask the reviewer to re-review or a maintainer to dismiss the request before merging"

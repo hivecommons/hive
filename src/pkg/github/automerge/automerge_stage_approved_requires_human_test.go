@@ -95,6 +95,7 @@ func TestApprovedRequiresHumanStaysReadyAcrossCycles(t *testing.T) {
 	s, closeAPI := newApprovedRequiresHumanStage(t, 0, []map[string]any{
 		{"id": 1, "state": "APPROVED", "commit_id": "sha", "user": map[string]any{"login": "maint1"}},
 		{"id": 2, "state": "CHANGES_REQUESTED", "commit_id": "old", "user": map[string]any{"login": "contrib1"}},
+		{"id": 3, "state": "APPROVED", "commit_id": "sha", "user": map[string]any{"login": "contrib1"}},
 	})
 	defer closeAPI()
 	ready := []string{"role/untrusted", "author/human", stagelabels.ReadyForHumanMerge.Label()}

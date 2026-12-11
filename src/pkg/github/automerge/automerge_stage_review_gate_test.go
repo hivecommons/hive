@@ -26,7 +26,8 @@ func TestHumanRouteRequiresStandingReviewsToClear(t *testing.T) {
 		{"approved on later page", []map[string]any{review("alice", "CHANGES_REQUESTED", "old")}, []map[string]any{review("alice", "APPROVED", "sha")}, false, stagelabels.ReadyForHumanMerge, nil},
 		{"dismissed on later page", []map[string]any{review("alice", "CHANGES_REQUESTED", "old")}, []map[string]any{review("alice", "DISMISSED", "old")}, false, stagelabels.ReadyForHumanMerge, nil},
 		{"later page unreadable", []map[string]any{review("alice", "CHANGES_REQUESTED", "old")}, nil, true, stagelabels.NeedsDecision, nil},
-		{"current head still requested", []map[string]any{review("alice", "CHANGES_REQUESTED", "sha")}, nil, false, stagelabels.NeedsAuthor, nil},
+		{"untrusted current head still requested", []map[string]any{review("alice", "CHANGES_REQUESTED", "sha")}, nil, false, stagelabels.NeedsDecision, nil},
+		{"trusted current head still requested", []map[string]any{review("maintainer", "CHANGES_REQUESTED", "sha")}, nil, false, stagelabels.NeedsAuthor, nil},
 		{"bot request ignored", []map[string]any{review("robot[bot]", "CHANGES_REQUESTED", "old")}, nil, false, stagelabels.ReadyForHumanMerge, nil},
 		{"hold and human request", []map[string]any{review("alice", "CHANGES_REQUESTED", "old")}, nil, false, stagelabels.NeedsDecision, []string{"hold"}},
 	}
@@ -54,6 +55,7 @@ func TestHumanRouteRequiresStandingReviewsToClear(t *testing.T) {
 			}
 			clock := &contributorLaneClock{at: time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)}
 			e, tracker, _ := gatedConflictEngine(t, api.url, clock, nil, nil)
+			e.SetMergerAuthorizer(func(login string) bool { return strings.EqualFold(login, "maintainer") })
 			obs := stageObservation{Lane: stageLaneContributor, Display: "acme/widget", Owner: "acme", Repo: "widget", Number: 9, HeadSHA: "sha", Labels: tc.labels, Reason: contributorLaneReasonClaimTier}
 			route, ev := e.routeHuman(context.Background(), tracker, stageKey("acme", "widget", 9), obs, stagelabels.ReadyForHumanMerge, clock.now())
 			if route.Stage != tc.want {
