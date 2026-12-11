@@ -170,11 +170,11 @@ func TestValidateAgentReasoningEffort_CopilotUnknownCatalog(t *testing.T) {
 // backend are untouched.
 func TestClearCopilotEffortUnsupportedByModel(t *testing.T) {
 	s := copilotEffortServer(t)
-	s.deps = &Dependencies{Config: &config.Config{Agents: map[string]config.AgentConfig{
+	s.deps = &Dependencies{Config: &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{
 		"scanner":   {Backend: "copilot", Model: "gpt-5.6-sol", ReasoningEffort: "xhigh"},
 		"architect": {Backend: "copilot", Model: "gpt-5.6-sol", ReasoningEffort: "xhigh"},
 		"reviewer":  {Backend: "codex", ReasoningEffort: "xhigh"},
-	}}}
+	}}}}
 
 	// Still offered by the new model: kept, no warning.
 	if w := s.clearCopilotEffortUnsupportedByModel("scanner", "copilot", "gpt-5.6-sol"); w != "" {
@@ -220,9 +220,9 @@ func TestClearCopilotEffortUnsupportedByModel(t *testing.T) {
 func TestClearCopilotEffortUnsupportedByModel_UnknownCatalogKeeps(t *testing.T) {
 	now := time.Now()
 	s := &Server{cliModels: newLastGoodTestCache(t, &now), logger: testLogger()}
-	s.deps = &Dependencies{Config: &config.Config{Agents: map[string]config.AgentConfig{
+	s.deps = &Dependencies{Config: &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{
 		"scanner": {Backend: "copilot", Model: "gpt-5.6-sol", ReasoningEffort: "high"},
-	}}}
+	}}}}
 	if w := s.clearCopilotEffortUnsupportedByModel("scanner", "copilot", "claude-sonnet-5.5"); w != "" {
 		t.Fatalf("unknown catalog produced warning %q", w)
 	}

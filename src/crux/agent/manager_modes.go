@@ -374,7 +374,21 @@ func (m *Manager) InvocationMetadata(agentName string) (backend, model, effort s
 	if agent.ModelOverride != "" {
 		model = agent.ModelOverride
 	}
-	return backend, model, ResolveReasoningEffort(backend, model, agent.Config.ReasoningEffort), true
+	return backend, model, ResolveReasoningEffort(backend, model, configuredLaunchEffort(agent, backend)), true
+}
+
+// configuredLaunchEffort is the configured reasoning effort the launch path
+// hands backend, the agent's effective backend. A Copilot effort is per-model
+// and validated at set time only against a copilot agent's own model, so when
+// a BackendOverride moves an agent configured for another backend onto
+// copilot, that backend's effort (claude's xhigh, say) is dropped rather than
+// passed as --reasoning-effort to a model that may not offer it
+// (hivecommons/hive#23087).
+func configuredLaunchEffort(agent *AgentProcess, backend string) string {
+	if backend == config.CopilotBackend && agent.Config.Backend != config.CopilotBackend {
+		return ""
+	}
+	return agent.Config.ReasoningEffort
 }
 
 // ResolveReasoningEffort is config.ResolveReasoningEffort: the effort the

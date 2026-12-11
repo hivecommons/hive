@@ -121,7 +121,7 @@ func TestResolveReasoningEffort(t *testing.T) {
 		{"omp", "m", "high", "high"},
 		{ClaudeBackend, "opus", ClaudeEffortHigh, ClaudeEffortHigh},
 		{ClaudeBackend, "opus", "bogus", ""},
-		{"copilot", "gpt", "high", ""},
+		{"copilot", "gpt", "high", "high"},
 	}
 	for _, tc := range cases {
 		if got := ResolveReasoningEffort(tc.backend, tc.model, tc.configured); got != tc.want {
