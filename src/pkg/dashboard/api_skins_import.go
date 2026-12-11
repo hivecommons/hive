@@ -9,6 +9,12 @@ import (
 	"net/http"
 	"strconv"
 
+	// Stdlib decoders for the formats the palette route accepts; registered
+	// here so image.DecodeConfig and image.Decode can dispatch to them.
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+
 	"github.com/hivecommons/hive/pkg/dashboard/skin"
 )
 
