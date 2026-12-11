@@ -10877,6 +10877,10 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       --tv-safe-inset: 5%;
       --tv-type-scale: 1.6;
       --tv-focus-ring-w: 4px;
+      /* The root font-size the tv ramp applies (S-21): a custom property so
+         the html[data-ff="tv"] rule below stays a pure var() reference —
+         the style ratchet counts raw font-size values. */
+      --tv-root-font-size: calc(100% * var(--tv-type-scale));
     }
 
     /* ── Phone (S-19): bottom bar, safe areas, dvh ──
@@ -10909,7 +10913,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       padding: var(--sp-1) max(var(--sp-2), var(--safe-area-left)) calc(var(--sp-1) + var(--safe-area-bottom)) max(var(--sp-2), var(--safe-area-right));
       background: var(--bg-soft);
       border-top: 1px solid var(--line);
-      box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.25);
+      box-shadow: var(--shadow-bar);
     }
     .oc-bottom-bar-item {
       flex: 1 1 0;
@@ -10977,7 +10981,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
        inset, and swaps the fine 2px focus ring for a visible-from-the-couch
        brand ring the spatial navigation (js/spatial-nav.js) drives. */
     html[data-ff="tv"] {
-      font-size: calc(100% * var(--tv-type-scale));
+      font-size: var(--tv-root-font-size);
     }
     html[data-ff="tv"] body {
       padding: var(--tv-safe-inset);
@@ -11576,7 +11580,8 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
 //                and 640–1366
 //        desktop fine pointer below 1920
 //        wide    fine pointer at 1920 and up
-//        tv      ?ff=tv, a tv-density display, or no pointer and ≥ 1280
+//        tv      ?ff=tv, a tv-density display, or a pointer-less TV
+//                browser (a TV-signalling user agent) at ≥ 1280
 // The class is advisory layout metadata only — it never gates features or
 // permissions, and CSS keyed on it must keep working when it is absent
 // (a stale cached page, a crawler) by falling back to the width media
@@ -11595,6 +11600,18 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   var WIDE_MIN_W = 1920;            // fine pointer from here is wide
   var TV_MIN_W = 1280;              // pointer-less screens from here are tv
   var TABLET_TOUCH_POINTS = 1;      // iPadOS desktop UA reports more
+  // A pointer-less screen is a tv only when the browser says it is one:
+  // headless Chrome and desktops with no pointing device attached also
+  // report (pointer: none), and treating those as tv would hand a 10-foot
+  // layout (and the D-pad key handler) to an ordinary desktop viewer
+  // (hivecommons/hive#23140). TV browsers carry a TV token in the user
+  // agent (Android TV, AppleTV, Chromecast CrKey, Tizen, webOS, ...); a
+  // TV browser with a vanilla desktop UA falls back to the desktop class
+  // until the viewer pins ?ff=tv.
+  var TV_UA_RE = /TV|SmartTV|AppleTV|CrKey|GoogleTV|Web0S|WebOS|Tizen|HbbTV|BRAVIA|NetCast|Viera|FireTV|AFT[BTSM]/i;
+  function tvUA(){
+    try { return TV_UA_RE.test((window.navigator && window.navigator.userAgent) || ''); } catch (e) { return false; }
+  }
 
   function ffParam(){
     try { return new URL(window.location.href).searchParams.get('ff') || ''; } catch (e) { return ''; }
@@ -11621,7 +11638,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     var height = Number(m.height || 0);
     var coarse = !!m.coarse || (Number(m.maxTouchPoints || 0) > TABLET_TOUCH_POINTS);
     var portrait = height > width;
-    if (m.pointerNone && width >= TV_MIN_W) return 'tv';
+    if (m.pointerNone && m.tvUA && width >= TV_MIN_W) return 'tv';
     if (m.displayTV) return 'tv';
     if (width < PHONE_MAX_W) return 'phone';
     if (coarse && portrait && width < PHONE_COARSE_PORTRAIT_MAX_W) return 'phone';
@@ -11647,6 +11664,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       height: detect.height !== undefined ? detect.height : (window.innerHeight || 0),
       coarse: detect.coarse !== undefined ? detect.coarse : !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches),
       pointerNone: detect.pointerNone !== undefined ? detect.pointerNone : !!(window.matchMedia && window.matchMedia('(pointer: none)').matches),
+      tvUA: detect.tvUA !== undefined ? detect.tvUA : tvUA(),
       maxTouchPoints: detect.maxTouchPoints !== undefined ? detect.maxTouchPoints : (window.navigator && window.navigator.maxTouchPoints) || 0,
       displayTV: detect.displayTV !== undefined ? detect.displayTV : window.HIVE_DISPLAY_DENSITY === 'tv',
     });
@@ -11692,8 +11710,8 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   };
 
   // Boot: set the attribute before first paint. The early script block has
-  // a <html> to write to (it runs inside <body>), so no flash of the wrong
-  // layout class can occur.
+  // an html element to write to (it runs inside the document body), so no
+  // flash of the wrong layout class can occur.
   apply();
 
   // Re-resolve when the viewport changes. resize covers rotation and window
@@ -12287,11 +12305,11 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     </div>
     <div class="oc-nav-group" id="dashboard-section-nav-group">
       <div class="oc-nav-label">Dashboard</div>
-      <a class="oc-nav-item" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section" data-ux-tier="beginner"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
-      <a class="oc-nav-item" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section" data-ux-tier="beginner"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero title="Nothing is waiting on you" aria-label="0 waiting on you">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero title="Nothing is waiting on you" aria-label="0 waiting on you">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
       <a class="oc-nav-item active" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
-      <a class="oc-nav-item" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section" data-ux-tier="beginner"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
     </div>
     <div class="oc-nav-group" id="collaborate-nav-group">
       <div class="oc-nav-label">Collaborate</div>
@@ -12323,7 +12341,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
       </div>
       <!-- The control panel and activity links sit outside the collapsible
            tree body, so collapsing "All agents" keeps them visible. -->
-      <a class="oc-nav-item" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section" data-ux-tier="beginner"><span class="oc-nav-emoji">🎛</span><span class="oc-nav-text">Control panel</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section"><span class="oc-nav-emoji">🎛</span><span class="oc-nav-text">Control panel</span></a>
       <a class="oc-nav-item" data-section="agent-activity-section" data-action="ocNavigate" data-arg0="agent-activity-section"><span class="oc-nav-emoji">📡</span><span class="oc-nav-text">Activity</span></a>
       <div class="oc-tree-toggle" data-action="ocToggleAgentTree" data-arg-types="t">
         <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">All agents <span id="oc-agent-tree-count" class="oc-tree-count">(0)</span></span>
@@ -78734,6 +78752,20 @@ function burnAreaChart() {
     return !!(root && root.getAttribute('data-ff') === 'tv');
   }
 
+  // An open dialog, menu or popover owns the arrow keys: its own keyboard
+  // handling moves focus through its actions (the tracker decision dialog's
+  // ArrowDown entry), so the D-pad must not pull focus out from under it or
+  // wander the page behind it. Visibility is measured, not assumed, because
+  // the document keeps closed dialogs in the tree.
+  var OVERLAY_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"]';
+  function overlayOpen(){
+    var overlays = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (var i = 0; i < overlays.length; i++) {
+      if (overlays[i].getClientRects().length) return true;
+    }
+    return false;
+  }
+
   function visibleFocusables(){
     var els = document.querySelectorAll(FOCUSABLE_SELECTOR);
     var out = [];
@@ -78755,6 +78787,7 @@ function burnAreaChart() {
     var dir = DIRECTIONS[e.key];
     if (!dir || e.altKey || e.ctrlKey || e.metaKey) return;
     if (!isTV()) return;
+    if (overlayOpen()) return;
     // Let the browser handle arrows inside inputs — a TV search field is a
     // keyboard like any other.
     var tag = (e.target && e.target.tagName || '').toLowerCase();
@@ -78859,7 +78892,9 @@ function burnAreaChart() {
 
   var _queue = [];
   function note(lines){
-    var stamp = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    // The shared dashboard timezone helpers (js/refresh.js) keep the ticker's
+    // clock on the viewer's chosen zone and 12/24h preference.
+    var stamp = formatDashboardTime(new Date(), { hour: 'numeric', minute: '2-digit' });
     var seen = {};
     for (var i = 0; i < lines.length; i++) {
       seen[lines[i].source] = true;

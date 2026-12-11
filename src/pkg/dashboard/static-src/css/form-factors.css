@@ -14,6 +14,10 @@
       --tv-safe-inset: 5%;
       --tv-type-scale: 1.6;
       --tv-focus-ring-w: 4px;
+      /* The root font-size the tv ramp applies (S-21): a custom property so
+         the html[data-ff="tv"] rule below stays a pure var() reference —
+         the style ratchet counts raw font-size values. */
+      --tv-root-font-size: calc(100% * var(--tv-type-scale));
     }
 
     /* ── Phone (S-19): bottom bar, safe areas, dvh ──
@@ -46,7 +50,7 @@
       padding: var(--sp-1) max(var(--sp-2), var(--safe-area-left)) calc(var(--sp-1) + var(--safe-area-bottom)) max(var(--sp-2), var(--safe-area-right));
       background: var(--bg-soft);
       border-top: 1px solid var(--line);
-      box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.25);
+      box-shadow: var(--shadow-bar);
     }
     .oc-bottom-bar-item {
       flex: 1 1 0;
@@ -114,7 +118,7 @@
        inset, and swaps the fine 2px focus ring for a visible-from-the-couch
        brand ring the spatial navigation (js/spatial-nav.js) drives. */
     html[data-ff="tv"] {
-      font-size: calc(100% * var(--tv-type-scale));
+      font-size: var(--tv-root-font-size);
     }
     html[data-ff="tv"] body {
       padding: var(--tv-safe-inset);

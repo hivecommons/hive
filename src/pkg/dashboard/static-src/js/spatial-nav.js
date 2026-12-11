@@ -64,6 +64,20 @@
     return !!(root && root.getAttribute('data-ff') === 'tv');
   }
 
+  // An open dialog, menu or popover owns the arrow keys: its own keyboard
+  // handling moves focus through its actions (the tracker decision dialog's
+  // ArrowDown entry), so the D-pad must not pull focus out from under it or
+  // wander the page behind it. Visibility is measured, not assumed, because
+  // the document keeps closed dialogs in the tree.
+  var OVERLAY_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"]';
+  function overlayOpen(){
+    var overlays = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (var i = 0; i < overlays.length; i++) {
+      if (overlays[i].getClientRects().length) return true;
+    }
+    return false;
+  }
+
   function visibleFocusables(){
     var els = document.querySelectorAll(FOCUSABLE_SELECTOR);
     var out = [];
@@ -85,6 +99,7 @@
     var dir = DIRECTIONS[e.key];
     if (!dir || e.altKey || e.ctrlKey || e.metaKey) return;
     if (!isTV()) return;
+    if (overlayOpen()) return;
     // Let the browser handle arrows inside inputs — a TV search field is a
     // keyboard like any other.
     var tag = (e.target && e.target.tagName || '').toLowerCase();

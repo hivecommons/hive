@@ -71,11 +71,18 @@ test('detection table: the RFC §5 rows', () => {
   // wide: fine pointer at 1920 and up
   assert.equal(detect({ width: 1920, height: 1080, coarse: false }), 'wide');
   assert.equal(detect({ width: 3440, height: 1440, coarse: false }), 'wide');
-  // tv: pointer-less and at least 1280
-  assert.equal(detect({ width: 1920, height: 1080, pointerNone: true }), 'tv');
-  assert.equal(detect({ width: 1280, height: 720, pointerNone: true }), 'tv');
+  // tv: pointer-less and at least 1280, on a TV-signalling user agent
+  assert.equal(detect({ width: 1920, height: 1080, pointerNone: true, tvUA: true }), 'tv');
+  assert.equal(detect({ width: 1280, height: 720, pointerNone: true, tvUA: true }), 'tv');
   // tv: a pointer-less screen under 1280 is not a tv
-  assert.equal(detect({ width: 1024, height: 768, pointerNone: true }), 'desktop');
+  assert.equal(detect({ width: 1024, height: 768, pointerNone: true, tvUA: true }), 'desktop');
+  // tv: pointer-less alone is not a tv — headless Chrome and desktops with
+  // no pointing device attached also report (pointer: none), and handing
+  // them the 10-foot layout (and the D-pad key handler) breaks desktop
+  // keyboard UI (hivecommons/hive#23140). A TV browser with a vanilla
+  // desktop UA pins ?ff=tv instead.
+  assert.equal(detect({ width: 1440, height: 900, pointerNone: true, tvUA: false }), 'desktop');
+  assert.equal(detect({ width: 1920, height: 1080, pointerNone: true, tvUA: false }), 'wide');
   // tv: tv-density display mode
   assert.equal(detect({ width: 1920, height: 1080, coarse: false, displayTV: true }), 'tv');
 });

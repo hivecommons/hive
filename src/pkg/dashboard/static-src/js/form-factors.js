@@ -17,7 +17,8 @@
 //                and 640–1366
 //        desktop fine pointer below 1920
 //        wide    fine pointer at 1920 and up
-//        tv      ?ff=tv, a tv-density display, or no pointer and ≥ 1280
+//        tv      ?ff=tv, a tv-density display, or a pointer-less TV
+//                browser (a TV-signalling user agent) at ≥ 1280
 // The class is advisory layout metadata only — it never gates features or
 // permissions, and CSS keyed on it must keep working when it is absent
 // (a stale cached page, a crawler) by falling back to the width media
@@ -36,6 +37,18 @@
   var WIDE_MIN_W = 1920;            // fine pointer from here is wide
   var TV_MIN_W = 1280;              // pointer-less screens from here are tv
   var TABLET_TOUCH_POINTS = 1;      // iPadOS desktop UA reports more
+  // A pointer-less screen is a tv only when the browser says it is one:
+  // headless Chrome and desktops with no pointing device attached also
+  // report (pointer: none), and treating those as tv would hand a 10-foot
+  // layout (and the D-pad key handler) to an ordinary desktop viewer
+  // (hivecommons/hive#23140). TV browsers carry a TV token in the user
+  // agent (Android TV, AppleTV, Chromecast CrKey, Tizen, webOS, ...); a
+  // TV browser with a vanilla desktop UA falls back to the desktop class
+  // until the viewer pins ?ff=tv.
+  var TV_UA_RE = /TV|SmartTV|AppleTV|CrKey|GoogleTV|Web0S|WebOS|Tizen|HbbTV|BRAVIA|NetCast|Viera|FireTV|AFT[BTSM]/i;
+  function tvUA(){
+    try { return TV_UA_RE.test((window.navigator && window.navigator.userAgent) || ''); } catch (e) { return false; }
+  }
 
   function ffParam(){
     try { return new URL(window.location.href).searchParams.get('ff') || ''; } catch (e) { return ''; }
@@ -62,7 +75,7 @@
     var height = Number(m.height || 0);
     var coarse = !!m.coarse || (Number(m.maxTouchPoints || 0) > TABLET_TOUCH_POINTS);
     var portrait = height > width;
-    if (m.pointerNone && width >= TV_MIN_W) return 'tv';
+    if (m.pointerNone && m.tvUA && width >= TV_MIN_W) return 'tv';
     if (m.displayTV) return 'tv';
     if (width < PHONE_MAX_W) return 'phone';
     if (coarse && portrait && width < PHONE_COARSE_PORTRAIT_MAX_W) return 'phone';
@@ -88,6 +101,7 @@
       height: detect.height !== undefined ? detect.height : (window.innerHeight || 0),
       coarse: detect.coarse !== undefined ? detect.coarse : !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches),
       pointerNone: detect.pointerNone !== undefined ? detect.pointerNone : !!(window.matchMedia && window.matchMedia('(pointer: none)').matches),
+      tvUA: detect.tvUA !== undefined ? detect.tvUA : tvUA(),
       maxTouchPoints: detect.maxTouchPoints !== undefined ? detect.maxTouchPoints : (window.navigator && window.navigator.maxTouchPoints) || 0,
       displayTV: detect.displayTV !== undefined ? detect.displayTV : window.HIVE_DISPLAY_DENSITY === 'tv',
     });
@@ -133,8 +147,8 @@
   };
 
   // Boot: set the attribute before first paint. The early script block has
-  // a <html> to write to (it runs inside <body>), so no flash of the wrong
-  // layout class can occur.
+  // an html element to write to (it runs inside the document body), so no
+  // flash of the wrong layout class can occur.
   apply();
 
   // Re-resolve when the viewport changes. resize covers rotation and window

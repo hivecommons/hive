@@ -79,7 +79,9 @@
 
   var _queue = [];
   function note(lines){
-    var stamp = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    // The shared dashboard timezone helpers (js/refresh.js) keep the ticker's
+    // clock on the viewer's chosen zone and 12/24h preference.
+    var stamp = formatDashboardTime(new Date(), { hour: 'numeric', minute: '2-digit' });
     var seen = {};
     for (var i = 0; i < lines.length; i++) {
       seen[lines[i].source] = true;

@@ -71,6 +71,83 @@ test('spatial nav: left and up mirror right and down', () => {
   assert.equal(pick(current, [north], 'up'), 0);
 });
 
+// The keydown wiring, not just the pure scoring core: an open dialog, menu
+// or popover owns the arrow keys, so the D-pad never pulls focus out from
+// under it (the tracker decision dialog's ArrowDown entry,
+// hivecommons/hive#23140).
+function loadSpatialNavPage(ff, overlays, focusables) {
+  const listeners = {};
+  const rect = (left, top) => ({
+    left, top, width: 50, height: 50, right: left + 50, bottom: top + 50,
+  });
+  const elements = (list) => list.map((r) => ({
+    tagName: 'BUTTON',
+    _rect: rect(r[0], r[1]),
+    getBoundingClientRect() { return this._rect; },
+    getClientRects() { return this._hidden ? [] : [this._rect]; },
+    focus() { this._page.focused = this; },
+  }));
+  const page = { focused: null, prevented: false };
+  const overlayEls = elements(overlays).map((el) => { el._page = page; return el; });
+  const focusableEls = elements(focusables).map((el) => { el._page = page; return el; });
+  const document = {
+    documentElement: {
+      attrs: { 'data-ff': ff },
+      setAttribute(k, v) { this.attrs[k] = v; },
+      getAttribute(k) { return this.attrs[k]; },
+    },
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    // The script's overlay probe selects on [role=…]; its focusable scan
+    // selects on tag/universal selectors.
+    querySelectorAll: (sel) => (sel.indexOf('[role=') === 0 ? overlayEls : focusableEls),
+  };
+  const ctx = loadScript('spatial-nav.js', {
+    document,
+    window: {
+      addEventListener: () => {},
+      dispatchEvent: () => {},
+      innerWidth: 1920,
+      innerHeight: 1080,
+      getComputedStyle: () => ({ visibility: 'visible', display: 'block' }),
+    },
+  });
+  page.listeners = listeners;
+  return page;
+}
+
+test('spatial nav: an open overlay keeps the arrows', () => {
+  const page = loadSpatialNavPage('tv', [[100, 200]], [[100, 400], [100, 700]]);
+  page.listeners.keydown({
+    key: 'ArrowDown',
+    target: { tagName: 'BUTTON' },
+    preventDefault() { page.prevented = true; },
+  });
+  assert.equal(page.focused, null, 'the D-pad must not move focus while a dialog owns the keys');
+  assert.equal(page.prevented, false, 'the key is left for the overlay handler');
+});
+
+test('spatial nav: with no overlay the D-pad moves focus', () => {
+  const page = loadSpatialNavPage('tv', [], [[100, 400], [100, 700]]);
+  page.listeners.keydown({
+    key: 'ArrowDown',
+    target: { tagName: 'BUTTON' },
+    preventDefault() { page.prevented = true; },
+  });
+  assert.ok(page.focused, 'focus moved to a candidate');
+  assert.equal(page.prevented, true);
+});
+
+test('spatial nav: outside the tv form factor the arrows are untouched', () => {
+  const page = loadSpatialNavPage('desktop', [], [[100, 400], [100, 700]]);
+  page.listeners.keydown({
+    key: 'ArrowDown',
+    target: { tagName: 'BUTTON' },
+    preventDefault() { page.prevented = true; },
+  });
+  assert.equal(page.focused, null);
+  assert.equal(page.prevented, false);
+});
+
 test('tv ticker: a status frame maps to one line per source', () => {
   const { tickerLines } = loadTvTicker();
   const lines = tickerLines({
