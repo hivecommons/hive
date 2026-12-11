@@ -101,8 +101,10 @@ func TestCommittedSidecarsAreGenerated(t *testing.T) {
 }
 
 // TestCommittedSidecarsMatchThemeCSS is gate G1 at the point of use: every
-// sidecar the screenshot matrix loads is byte-identical to the theme
-// preset's own CSS, so a skin screenshot is the preset's screenshot.
+// sidecar the screenshot matrix loads is byte-identical to the skin's own
+// compiled CSS. For a wrapped preset that is the theme's CSS, so a skin
+// screenshot is the preset's screenshot; for an authored launch skin it is
+// the compiled CSS of its document.
 func TestCommittedSidecarsMatchThemeCSS(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(committedSidecarDir, "index.json"))
 	if err != nil {
@@ -125,17 +127,27 @@ func TestCommittedSidecarsMatchThemeCSS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", row.ID, err)
 		}
-		th, ok := theme.Builtin(strings.TrimPrefix(row.ID, skin.BuiltinOwner+"/"))
+		sk, ok := skin.Builtin(row.ID)
 		if !ok {
-			t.Fatalf("%s is not a wrapped theme preset", row.ID)
+			t.Fatalf("%s is not a built-in skin", row.ID)
 		}
-		want, err := theme.CSS(th)
+		want, err := skin.CSS(sk)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Gate G1 for the presets: a wrapped skin's CSS is its theme's CSS.
+		if th, ok := theme.Builtin(strings.TrimPrefix(row.ID, skin.BuiltinOwner+"/")); ok {
+			themeCSS, err := theme.CSS(th)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want != themeCSS {
+				t.Fatalf("%s skin CSS differs from theme %s CSS (gate G1)", row.ID, th.ID)
+			}
+		}
 		if string(css) != want {
-			t.Fatalf("%s sidecar CSS differs from theme %s CSS (gate G1): committed sha256 %x / %d bytes, computed sha256 %x / %d bytes",
-				row.ID, th.ID, sha256.Sum256(css), len(css), sha256.Sum256([]byte(want)), len(want))
+			t.Fatalf("%s sidecar CSS differs from its skin CSS: committed sha256 %x / %d bytes, computed sha256 %x / %d bytes",
+				row.ID, sha256.Sum256(css), len(css), sha256.Sum256([]byte(want)), len(want))
 		}
 	}
 }

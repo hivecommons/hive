@@ -1,0 +1,95 @@
+# Honeybee Junior - a friendly honey-and-sky palette with big rounded type
+# for beginners and classrooms. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/honeybee-junior
+  name: Honeybee Junior
+  version: "1.0.0"
+  description: Friendly honey-and-sky palette with big rounded type, for beginners and classrooms.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [beginner, classroom, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: honeybee-junior
+    name: Honeybee Junior
+    description: Honey cream and sky blue with big friendly shapes.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: false
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+      --surface-0: '#fdf6e3'
+      --surface-1: '#fffbef'
+      --surface-2: '#fffdf6'
+      --surface-3: '#f9ebc8'
+      --surface-terminal: '#332708'
+      --line-subtle: '#efd9a0'
+      --line-strong: '#d9b95e'
+      --text: '#4a3610'
+      --text-muted: '#75612f'
+      --text-faint: '#a8925f'
+      --brand: '#a87900'
+      --accent: '#3fa9e0'
+      --status-ok: '#3d8a2e'
+      --status-warn: '#9c6f12'
+      --status-attention: '#b35c14'
+      --status-error: '#e05252'
+      --status-info: '#2b7fb8'
+      --acmm-level-2: '#3fa9e0'
+      --acmm-level-5: '#9c6fd9'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+    custom_css: |
+      /* Rounded friendly cards with a honey rim. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        border: 2px solid var(--line-strong);
+        border-radius: 18px;
+      }
+      /* Pill buttons, easy to hit and hard to miss. */
+      .hv-btn {
+        border-radius: 999px;
+        font-weight: 600;
+      }
+      .section-label {
+        color: var(--brand);
+        letter-spacing: 0.04em;
+      }
+      .overview-header {
+        font-weight: 700;
+      }
+  feel:
+    density: roomy
+    corners: round
+    shadows: soft
+    motion: full
+    type_scale: 1.15
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, agents-section, runs-section, review-queue-section, repos-section, inbox-section, meetings-section, calendar-section, faq-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+          review-queue-section: half
+          repos-section: half
+      phone:
+        order: [overview-section, agents-section, runs-section, review-queue-section, inbox-section]
+        collapse: [audit-section, logs-section, debug-section]
+      tv:
+        order: [overview-section, agents-section, runs-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+  charts:
+    defaults:
+      series: bars
+      share: donut
+    gridlines: none
+    curve: monotone

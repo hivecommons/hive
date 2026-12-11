@@ -53,7 +53,9 @@ css/kiosk.css
 css/popout.css
 css/reader.css
 css/variables.css
+css/skins.css
 glue/style-close-body-open.html
+js/skin-boot.js
 js/auth-headers.js
 js/reader.js
 js/boot.js
@@ -64,6 +66,7 @@ html/root-notices.html
 html/onboarding-gate.html
 html/chat.html
 html/dialogs.html
+html/skins.html
 html/sidebar.html
 html/topbar.html
 html/overview-governor.html
@@ -88,6 +91,8 @@ js/progressive.js
 js/feedback.js
 js/sections.js
 js/layout.js
+js/skins.js
+js/skin-studio.js
 js/kick-outcomes.js
 js/agent-detail.js
 js/agent-queue-effect.js

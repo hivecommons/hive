@@ -1,0 +1,90 @@
+# Calm Hive - quiet focus: sage and linen, generous space, soft corners and
+# no motion at all, for long stretches of deep work. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/calm-hive
+  name: Calm Hive
+  version: "1.0.0"
+  description: Quiet focus. Sage and linen, generous space, soft corners and no motion, for long stretches of deep work.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [focus, calm, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: calm-hive
+    name: Calm Hive
+    description: Sage green and linen with muted status inks.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: false
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+      --surface-0: '#ecefe6'
+      --surface-1: '#f3f5ee'
+      --surface-2: '#f9faf5'
+      --surface-3: '#e3e7da'
+      --surface-terminal: '#2a2e24'
+      --line-subtle: '#d7dccb'
+      --line-strong: '#b9c0a8'
+      --text: '#33382b'
+      --text-muted: '#6b7160'
+      --text-faint: '#939884'
+      --brand: '#6f8f5e'
+      --accent: '#8a9b78'
+      --status-ok: '#6f8f5e'
+      --status-warn: '#8a7140'
+      --status-attention: '#b0835e'
+      --status-error: '#a96b6b'
+      --status-info: '#5f7a90'
+      --acmm-level-2: '#7b93a8'
+      --acmm-level-5: '#9a86ad'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+    custom_css: |
+      /* Quiet cards: no borders to catch the eye, just a shade step. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        border: 1px solid var(--line-subtle);
+      }
+      .section-label {
+        letter-spacing: 0.06em;
+        color: var(--text-muted);
+      }
+      .hv-btn {
+        border-radius: 10px;
+      }
+  feel:
+    density: roomy
+    corners: soft
+    shadows: soft
+    motion: none
+    sound: off
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, agents-section, runs-section, review-queue-section, repos-section, inbox-section, meetings-section, calendar-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+          review-queue-section: half
+          repos-section: half
+      phone:
+        order: [overview-section, agents-section, runs-section, review-queue-section, inbox-section]
+        collapse: [faq-section, audit-section, logs-section, debug-section]
+      wide:
+        regions:
+          aside: [repos-section, review-queue-section]
+        spans:
+          overview-section: full
+          agents-section: half
+          runs-section: half
+  charts:
+    defaults:
+      series: line
+      share: donut
+    gridlines: none
+    curve: monotone

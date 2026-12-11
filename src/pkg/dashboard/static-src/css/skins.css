@@ -1,0 +1,549 @@
+/* Skins look layer (RFC #22969, issues #22993 and #23000-#23003).
+   Application, the topbar quick switcher and Skin Studio. Every value here
+   is a token: the style ratchet counts raw colours, font sizes, padding and
+   radii, and a skin must never add raw styling to the dashboard. */
+
+:root {
+  --hive-skin-menu-w: 296px;
+  --hive-skin-menu-max-h: 420px;
+  --hive-skin-row-gap: var(--sp-2);
+  --hive-skin-preview-phone-w: 390px;
+  --hive-skin-preview-phone-h: 844px;
+  --hive-skin-preview-desktop-w: 720px;
+  --hive-skin-preview-desktop-h: 405px;
+  --hive-skin-swatch-h: 26px;
+  --hive-skin-guard-action-h: 26px;
+  --hive-skin-guard-tap: 44px;
+  --hive-skin-guard-text: 11px;
+}
+
+/* Sections a skin hides stay hidden on every render until the skin changes.
+   The class is applied by js/skins.js; it is never written to the viewer's
+   saved dashboard layout. */
+.hive-skin-hidden {
+  display: none !important;
+}
+
+.skin-menu {
+  position: fixed;
+  right: var(--sp-5);
+  top: calc(var(--oc-topbar-h, 48px) + var(--sp-3));
+  width: var(--hive-skin-menu-w);
+  max-height: var(--hive-skin-menu-max-h);
+  overflow: auto;
+  z-index: var(--z-sticky);
+  padding: var(--sp-3);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel-strong);
+  box-shadow: var(--shadow-raised);
+}
+
+.skin-menu-title {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--tracking-eyebrow);
+  margin: var(--sp-2) var(--sp-2) var(--sp-3);
+}
+
+.skin-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-2);
+  border: var(--line-width) solid transparent;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.skin-menu-row:hover,
+.skin-menu-row:focus-visible {
+  border-color: var(--line);
+  background: var(--surface-2);
+}
+
+.skin-menu-row.is-selected {
+  border-color: var(--brand);
+  background: var(--surface-3);
+}
+
+.skin-menu-swatches,
+.skin-card-swatches {
+  display: flex;
+  flex: 0 0 auto;
+  width: var(--hive-skin-swatch-h);
+  height: var(--hive-skin-swatch-h);
+  overflow: hidden;
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r-sm);
+}
+
+.skin-swatch {
+  flex: 1 1 0;
+}
+
+.skin-menu-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+}
+
+.skin-menu-meta {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
+
+.skin-menu-empty {
+  padding: var(--sp-3);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.skin-menu-footer {
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-2);
+  margin-top: var(--sp-2);
+  border-top: var(--line-width) solid var(--line-subtle);
+}
+
+/* Skin Studio inside Settings -> Appearance. */
+.skin-studio-root {
+  margin-top: var(--sp-7);
+  padding-top: var(--sp-6);
+  border-top: var(--line-width) solid var(--line-subtle);
+}
+
+.skin-studio-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--sp-5);
+}
+
+.skin-studio-title {
+  color: var(--text);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+
+.skin-studio-sub {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.skin-deck {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--infra-logo-card-max-w), 1fr));
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-6);
+}
+
+.skin-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.skin-card.is-selected {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 var(--line-width) var(--brand);
+}
+
+.skin-card-head {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+}
+
+.skin-card-name {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.skin-card-version {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
+
+.skin-card-desc {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  min-height: var(--sp-7);
+}
+
+.skin-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.skin-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-6);
+  align-items: start;
+}
+
+.skin-studio-panel {
+  min-width: 0;
+}
+
+.skin-studio-section {
+  margin-bottom: var(--sp-5);
+  padding: var(--sp-4);
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.skin-studio-section h4 {
+  margin: 0 0 var(--sp-3);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.skin-field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--infra-copy-max), 1fr));
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+
+.skin-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.skin-field label {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
+
+.skin-field input[type="text"],
+.skin-field input[type="color"],
+.skin-field select {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--tap-target);
+  padding: var(--sp-1) var(--sp-2);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+.skin-token-list {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.skin-token-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.skin-token-name {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.skin-device-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.skin-device-tab {
+  min-height: var(--tap-target);
+  padding: var(--sp-1) var(--sp-3);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface-1);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.skin-device-tab.is-active {
+  border-color: var(--brand);
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.skin-order-list {
+  display: grid;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-3);
+}
+
+.skin-order-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--sp-2);
+  align-items: center;
+  padding: var(--sp-1) var(--sp-2);
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+}
+
+.skin-order-name {
+  color: var(--text);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skin-order-btn {
+  min-width: var(--tap-target);
+  min-height: var(--tap-target);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.skin-order-btn:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+.skin-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  margin-bottom: var(--sp-2);
+}
+
+.skin-preview-wrap {
+  position: sticky;
+  top: var(--sp-5);
+}
+
+.skin-preview-frame {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-3);
+  margin-bottom: var(--sp-4);
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r);
+  background: var(--surface-1);
+  overflow: auto;
+}
+
+.skin-preview-frame iframe {
+  display: block;
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-0);
+}
+
+.skin-preview-frame.is-phone iframe {
+  width: var(--hive-skin-preview-phone-w);
+  height: var(--hive-skin-preview-phone-h);
+  max-width: 100%;
+}
+
+.skin-preview-frame.is-desktop iframe {
+  width: var(--hive-skin-preview-desktop-w);
+  height: var(--hive-skin-preview-desktop-h);
+  max-width: 100%;
+}
+
+.skin-preview-label {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  margin-bottom: var(--sp-2);
+}
+
+.skin-problems {
+  display: grid;
+  gap: var(--sp-2);
+  margin: var(--sp-3) 0;
+}
+
+.skin-problem {
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--status-error);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.skin-problem-code {
+  color: var(--status-error);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+}
+
+.skin-problem-message {
+  color: var(--text);
+  font-size: var(--fs-xs);
+}
+
+.skin-problem-fix {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  margin-top: var(--sp-1);
+}
+
+.skin-ok {
+  color: var(--status-ok);
+  font-size: var(--fs-xs);
+  margin: var(--sp-3) 0;
+}
+
+.skin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin: var(--sp-4) 0;
+}
+
+.skin-diff {
+  max-height: var(--hive-skin-menu-max-h);
+  overflow: auto;
+  padding: var(--sp-3);
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+
+.skin-diff-row {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.skin-diff-add {
+  color: var(--status-ok);
+}
+
+.skin-diff-del {
+  color: var(--status-error);
+}
+
+.skin-diff-chg {
+  color: var(--status-warn);
+}
+
+.skin-agent-panel textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: calc(var(--tap-target) * 6);
+  padding: var(--sp-2);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+
+.skin-agent-prompt {
+  min-height: calc(var(--tap-target) * 4);
+}
+
+.skin-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  margin: var(--sp-2) 0;
+}
+
+.skin-hint {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
+
+.skin-inline-error {
+  color: var(--status-error);
+  font-size: var(--fs-xs);
+  margin: var(--sp-2) 0;
+}
+
+/* The activity monitor's phone geometry is an invariant of the product, not
+   a skin choice. A skin may recolour it and may change section order, but the
+   26px painted action row, its 44px tap target and the 11px text floor stay.
+   This block is deliberately separate from tracker.css so the phone redesign
+   (#22950) can move there without a merge conflict. */
+@media (max-width: 480px) {
+  html[data-skin-active] #activity-monitor-section {
+    --ham-phone-action-h: var(--hive-skin-guard-action-h) !important;
+    --ham-phone-tap-target: var(--hive-skin-guard-tap) !important;
+    --ham-phone-text-floor: var(--hive-skin-guard-text) !important;
+    --tap-target: var(--hive-skin-guard-tap) !important;
+    --tap-target-touch: var(--hive-skin-guard-tap) !important;
+    --fs-2xs: var(--hive-skin-guard-text) !important;
+    --fs-xs: var(--hive-skin-guard-text) !important;
+  }
+
+  html[data-skin-active] #activity-monitor-section .ham-phone-actions {
+    min-height: var(--ham-phone-tap-target);
+  }
+
+  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act {
+    min-height: var(--ham-phone-action-h);
+  }
+
+  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
+    bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
+  }
+}
+
+@media (max-width: 768px) {
+  .skin-studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .skin-preview-wrap {
+    position: static;
+  }
+
+  .skin-menu {
+    left: var(--sp-3);
+    right: var(--sp-3);
+    width: auto;
+  }
+}

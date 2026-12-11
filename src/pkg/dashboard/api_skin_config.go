@@ -77,12 +77,24 @@ func (s *Server) handleDashboardSkinPut(w http.ResponseWriter, r *http.Request) 
 	next := s.deps.Config.Dashboard
 	next.Skin = skinRef
 	if body.Skins != nil {
+		// The policy PUT replaces the policy fields only; the look layer
+		// (saved documents and the hive, per-person and per-device
+		// selections) lives in the same block and is preserved.
+		look := next.Skins
 		next.Skins = *body.Skins
+		next.Skins.Selection = look.Selection
+		next.Skins.ByUser = look.ByUser
+		next.Skins.ByDevice = look.ByDevice
+		next.Skins.Documents = look.Documents
 	}
 	if body.Onboarding != nil {
 		next.Onboarding = *body.Onboarding
 	}
 	if err := config.ValidateDashboardSkinsPolicy(next.Skins); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := next.Skins.Validate(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}

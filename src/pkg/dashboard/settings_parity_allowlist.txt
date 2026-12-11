@@ -10,7 +10,6 @@ dashboard.skins.lock_layout # TODO #23011 (Settings -> Skins tab, RFC #22969 UI 
 dashboard.skins.marketplace_url # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.skins.min_tier # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.skins.report_usage # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.viewer_choice # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].key # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].operator # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].values[] # TODO #18809
@@ -420,6 +419,7 @@ governor.labels.decision_needed # label-name override; yaml-only (#18468)
 governor.labels.exempt[] # TODO #11854
 governor.labels.ready_for_review # label-name override; yaml-only (#18468)
 governor.labels.stage.dco.required.<key> # TODO #12542
+governor.labels.stage.debounce # yaml-only (#22942)
 governor.litellm.api_key_env # TODO #11854
 governor.litellm.api_key_file # TODO #11854
 governor.litellm.ca_bundle # TODO #11854

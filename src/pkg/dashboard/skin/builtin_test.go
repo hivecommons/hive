@@ -8,15 +8,20 @@ import (
 )
 
 // Every theme preset must wrap into a valid hive/<id> skin whose CSS is
-// byte-identical to the theme's own (gate G1: zero visual change).
+// byte-identical to the theme's own (gate G1: zero visual change), and the
+// authored launch collection rides along behind it.
 func TestBuiltinsWrapEveryPresetByteIdentical(t *testing.T) {
 	skins, err := Builtins()
 	if err != nil {
 		t.Fatalf("Builtins: %v", err)
 	}
 	cat := theme.Catalog()
-	if len(skins) != len(cat) {
-		t.Fatalf("Builtins returned %d skins for %d presets", len(skins), len(cat))
+	launch, err := Launchskins()
+	if err != nil {
+		t.Fatalf("Launchskins: %v", err)
+	}
+	if len(skins) != len(cat)+len(launch) {
+		t.Fatalf("Builtins returned %d skins for %d presets and %d launch skins", len(skins), len(cat), len(launch))
 	}
 	for _, th := range cat {
 		id := BuiltinOwner + "/" + th.ID

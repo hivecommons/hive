@@ -70,7 +70,7 @@ var ruleCases = map[string]func(s *Skin){
 	CodeSurface:         func(s *Skin) { s.Metadata.Surfaces = append(s.Metadata.Surfaces, "watch") },
 	CodeRemixOf:         func(s *Skin) { s.Metadata.RemixOf = "cyberpunk" },
 	CodeThemeToken:      func(s *Skin) { s.Spec.Theme.Tokens["--not-a-token"] = "red" },
-	CodeThemeTokenValue: func(s *Skin) { s.Spec.Theme.Tokens["--brand"] = "<b>" },
+	CodeThemeTokenValue: func(s *Skin) { s.Spec.Theme.Tokens["--brand"] = "red;}body{display:none" },
 	CodeThemeBackground: func(s *Skin) { s.Spec.Theme.Background.Opacity = 2 },
 	CodeThemeBase:       func(s *Skin) { s.Spec.Theme.Base = "no-such-theme" },
 	CodeCSSSize:         func(s *Skin) { s.Spec.Theme.CustomCSS = strings.Repeat("a", MaxCustomCSSBytes+1) },
@@ -102,6 +102,18 @@ var ruleCases = map[string]func(s *Skin){
 		}
 	},
 	CodeDigest: func(s *Skin) { s.Digest = "sha256:" + strings.Repeat("0", 64) },
+	CodeWidget: func(s *Skin) {
+		setBase(s, func(l *Layout) { l.Widgets = map[string]Widget{"Not A Key": {}} })
+	},
+	CodeWidgetChoice: func(s *Skin) {
+		setBase(s, func(l *Layout) { l.Widgets = map[string]Widget{"overview.kpis": {Chart: "pie"}} })
+	},
+	CodeChart: func(s *Skin) {
+		s.Spec.Charts = &Charts{Defaults: map[string]string{"mood": "bars"}}
+	},
+	CodeChartPalette: func(s *Skin) {
+		s.Spec.Charts = &Charts{Palette: []string{"--not-a-chart-token"}}
+	},
 }
 
 func setBase(s *Skin, edit func(*Layout)) {

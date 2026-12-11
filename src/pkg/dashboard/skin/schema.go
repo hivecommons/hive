@@ -48,6 +48,13 @@ var fieldRules = map[string]fieldRule{
 	"Feel.TypeScale":    {minimum: bound(MinTypeScale), maximum: bound(MaxTypeScale)},
 	"Layout.Spans":      {enum: spans},
 	"Layout.Regions":    {keys: regions},
+	"Widget.Tiles":      {pattern: `^[a-z0-9][a-z0-9-]{0,39}$`},
+	"Widget.Chart":      {enum: chartKinds},
+	"Widget.Range":      {enum: chartRanges},
+	"Charts.Defaults":   {enum: chartKinds},
+	"Charts.Palette":    {pattern: `^--chart-[0-9]+$`},
+	"Charts.Gridlines":  {enum: chartGridlines},
+	"Charts.Curve":      {enum: chartCurves},
 }
 
 // typeKeys constrains the keys of named map types.
