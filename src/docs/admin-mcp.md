@@ -454,8 +454,9 @@ capped at 256 KiB.
    - To change the queue, see [Contributor queue](#contributor-queue).
 7. **`github_api_usage`:** reads `GET /api/gh-rate-limits`, the endpoint
    behind the dashboard's GitHub API card: the core bucket, the API budget
-   mode, the calls that cost the most, the same hour summed per caller, the
-   per-agent caps and the ETag cache.
+   mode and its last day of conserve and critical stretches, the burn rate and
+   when it runs the budget down, the calls that cost the most, the same hour
+   summed per caller, the per-agent caps and the ETag cache.
    - It needs what the endpoint needs: a signed-in caller, with no role floor.
    - Reading it spends no core API call.
    - See [GitHub API usage](#github-api-usage) for how to read the answer.
@@ -580,8 +581,10 @@ and `refuse_operation` with `operation: "access.update"` returns the same reason
 ### GitHub API usage
 
 `github_api_usage` answers "why does this hive keep running out of GitHub API
-calls?". It returns what the dashboard shows on the GitHub API card and under
-Debug → GitHub API budget, plus the last hour summed per caller.
+calls?", "when will it run out at this pace?" and "did it run low in the last
+day?". It returns what the dashboard shows on the GitHub API card, the top-bar
+GitHub API chip and under Debug → GitHub API budget, plus the last hour summed
+per caller.
 
 The tool reads `GET /api/gh-rate-limits?usage=1`, the dashboard's own endpoint,
 as the caller. That endpoint asks for a signed-in caller and nothing more, and
@@ -594,7 +597,8 @@ hive's own in-memory count of the requests it made in the last hour.
 | Field                 | What it holds                                                                                                                                 |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `core`                | The core REST bucket: `limit`, `remaining`, `reset`, `observed_at` (when the hive last saw that reading) and `reset_in_seconds`               |
-| `api_budget`          | `mode`, `since` (when the mode last changed), `skipped_steps`, and the configured `reserve`, `critical` and `agent_reserve_floor` thresholds  |
+| `api_budget`          | `mode`, `since`, `skipped_steps`, `recent` (the last day's stretches), and the `reserve`, `critical` and `agent_reserve_floor` thresholds     |
+| `projection`          | The burn, and when it reaches each threshold before the reset (see **Reading the projection**). `null` with `projection_reason`               |
 | `top_consumers`       | The most charged rows, one per caller, method and endpoint: `requests`, `charged`, `not_modified`, `rate_limited`, `last_status`, `last_seen` |
 | `top_consumers_total` | How many such rows the hour holds. When it is more than `limit`, `top_consumers_truncated` is `true`                                          |
 | `by_caller`           | The same hour summed per caller: `requests`, `charged`, `not_modified`, `rate_limited`. Never cut by `limit`                                  |
@@ -628,6 +632,36 @@ It does not cut `by_caller` or `window_totals`.
 Start with `by_caller`. A caller that spreads its calls over many endpoints
 can be small in `top_consumers` and still be the biggest spender.
 
+**Reading the projection**
+
+`projection` carries `core.remaining` forward at the current pace
+([#23151](https://github.com/hivecommons/hive/issues/23151)):
+
+- `burn_per_min` is the charged core calls per minute over `burn_span_s` (the
+  last 10 minutes), from every caller that spends the hive's own bucket,
+  `agent:*` proxy calls included. `basis` says so in words. Pacing's own
+  `burn_per_min` leaves agent calls out, so the two can differ.
+- `calls_to_conserve` and `calls_to_critical` are the calls left before
+  `remaining` drops below `reserve` and `critical`.
+- `conserve_at`, `critical_at` and `exhausted_at` are set only when the pace
+  reaches that point **before** `core.reset`. `lasts_until_reset` is `true`
+  when none of them does and calls are left.
+- `top_burners` names up to five callers spending the most in the same span,
+  each with `per_min`.
+
+It works whether or not API budget pacing is on. While there is nothing to
+project from (no rate-limit reading, a window that has already reset, or
+under 5 minutes of recorded calls after a start), `projection` is `null` and
+`projection_reason` says why.
+
+`api_budget.recent` answers "did we run low in the last day?": one entry per
+conserve or critical stretch in the last 24 hours, newest first, with
+`entered`, `left` (`null` while it is still the mode), `duration_s` and
+`remaining` when it began. It is held in memory, so it is empty after a
+restart.
+
+See [Burn rate and projected run-out](operator-reference/runtime-and-quota.md#burn-rate-and-projected-run-out).
+
 **The budget modes**
 
 | Mode       | When                                                    | What the hive does                                                                  |
@@ -649,8 +683,10 @@ for the modes.
 
 **An older hive.** A hive built before this tool answers with `usage_view`
 `false`, its fixed ten `top_consumers`, and a `note` saying that `by_caller`,
-`window_totals`, `agent_caps` and `window_seconds` are missing. Upgrade the
-hive for the full answer.
+`window_totals`, `agent_caps` and `window_seconds` are missing. A hive built
+before the projection answers `projection: null` with a `projection_reason`
+asking to upgrade it, and no `api_budget.recent`. Upgrade the hive for the
+full answer.
 
 ### Cost by work item
 

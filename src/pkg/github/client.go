@@ -5167,6 +5167,10 @@ type RateLimitInfo struct {
 	PRDetailCache  ETagCacheInfo       `json:"pr_detail_cache"`
 	GraphQLPRBatch GraphQLPRBatchStats `json:"graphql_pr_batch"`
 	Webhooks       WebhookHealth       `json:"webhooks"`
+	// Projection carries core forward at the measured burn (#23151); nil
+	// with ProjectionReason saying why when there is nothing to project.
+	Projection       *APIBudgetProjection `json:"projection,omitempty"`
+	ProjectionReason string               `json:"projection_reason,omitempty"`
 }
 
 type GraphQLPRBatchStats struct {
@@ -5285,6 +5289,7 @@ func (c *Client) RateLimits(ctx context.Context) (*RateLimitInfo, error) {
 	info.TopConsumers = RESTTopConsumers(10)
 	_, snapshot := c.APIBudgetMode()
 	info.APIBudget = snapshot
+	info.Projection, info.ProjectionReason = c.apiBudgetProjection(info.Core)
 
 	return info, nil
 }
