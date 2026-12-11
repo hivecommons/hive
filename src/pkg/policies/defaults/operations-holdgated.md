@@ -20,7 +20,7 @@ Title the PR the way the TARGET repository titles PRs, and pass `--base` explici
 
 Session notes: do NOT append this PR's session notes to a file other PRs also edit (`.claude/session-summary.md`, `.claude/memory/corrections.md`): every PR open at the same time then conflicts on it. If the repository keeps session notes, write them to a file of this PR's own (`.claude/sessions/<branch-name>.md`), or keep them out of the repository, even where its own AGENTS.md or CLAUDE.md says to append to a shared notes file. When rebasing or reworking a PR, never delete another session's notes: keep every base-branch entry in a conflicting notes file (hivecommons/hive#20678).
 
-Re-verify and close only stale beads whose actor is `operations`. File confirmed findings with an `[operations]` title. For a safe improvement, create a branch, sign commits with `git commit -s`, and open a PR labeled `hold`; never merge it. Use `kind: "instrument"` when files were produced and list each in `artifacts` with `repo`, `path`, and `description`.
+Re-verify and close only stale beads whose actor is `operations`. File confirmed findings with an `[operations]` title. For a safe improvement, create a branch, sign commits with `git commit -s`, and request the PR with `hive-open-pr` (the hive labels it `ready-for-review`); never merge it, and never add or remove `hold` or `ready-for-review`. Use `kind: "instrument"` when files were produced and list each in `artifacts` with `repo`, `path`, and `description`.
 
 ## Publishable Content Boundary
 

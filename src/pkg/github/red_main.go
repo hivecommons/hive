@@ -8,6 +8,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/redmain"
 )
 
@@ -406,13 +407,17 @@ func RedMainFixPR(fact *redmain.Fact, pr PullRequest, paths []string) (redmain.F
 	if !ok {
 		return redmain.FixPR{}, false
 	}
-	return redmain.FixPR{
+	fix := redmain.FixPR{
 		Number:    pr.Number,
 		URL:       pr.URL,
 		Via:       via,
 		Confirmed: redmain.Confirmed(fact, in),
 		WaitingOn: redMainWaitingOn(pr),
-	}, true
+	}
+	if !pr.FromFork && pr.AppAuthored {
+		fix.HeadRef = strings.TrimSpace(pr.HeadRef)
+	}
+	return fix, true
 }
 
 // redMainWaitingOn names who a fix PR is waiting on, for the repo card.
@@ -571,7 +576,31 @@ func (c *Client) redMainPRRequestRefusal(ctx context.Context, req PRRequest, now
 	if c.redMainLiveTrackingIssue(ctx, fact, named) > 0 {
 		return ""
 	}
+	if c.redMainStackedOnFix(fact, req) {
+		return ""
+	}
 	return fact.PauseReason()
+}
+
+// redMainStackedOnFix reports whether req opens a native-stack layer on the
+// hive's own fix-main PR under active stacking (hivecommons/hive#22889): its
+// base is the head branch of a detected, uncarried, App-authored same-repo
+// fix PR, and governor.stacked_prs.mode is dependent or family. Such a PR
+// tests on the fixed base and lands after the fix, so it is not refused.
+func (c *Client) redMainStackedOnFix(fact *redmain.Fact, req PRRequest) bool {
+	base := strings.TrimSpace(req.Base)
+	if fact == nil || base == "" {
+		return false
+	}
+	if mode := c.stackedPRsPolicy(fact.Repo).Mode; mode != config.StackModeDependent && mode != config.StackModeFamily {
+		return false
+	}
+	for _, fix := range fact.FixPRs {
+		if fix.CarriedBy == 0 && fix.HeadRef != "" && fix.HeadRef == base {
+			return true
+		}
+	}
+	return false
 }
 
 // redMainRequestIssues returns the same-repo issues a PR request names in
