@@ -240,6 +240,8 @@ The **Hub settings** block at the bottom of the tab sets explicit task acceptanc
 
 **Settings → Appearance** sets the dashboard's look, stored under `dashboard.theme_overrides`: a background image (URL, opacity, position, size, attachment), the UI and monospace fonts, CSS token overrides, light-mode token overrides and custom CSS. See [Appearance themes](dashboard.md#appearance-themes).
 
+## Skins
+
 **Settings → Skins** (RFC #22969, moved from Appearance) is the look layer's
 tab: the **Gallery** (every built-in, installed and saved skin, with hover
 preview and one-click apply), per-device **Layouts**, the owner-only **Policy**
