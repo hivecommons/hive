@@ -26,7 +26,7 @@ const (
 	ExperienceAdvanced     ExperienceTier = "advanced"
 )
 
-// Experience APIVersion is the only experience payload version this hive emits.
+// ExperienceAPIVersion is the only experience payload version this hive emits.
 const ExperienceAPIVersion = "experience.hivecommons.dev/v1"
 
 // experienceLevels is the ACMM range a bundle exists for.
