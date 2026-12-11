@@ -1004,7 +1004,12 @@ type StatusPayload struct {
 	// permissions / credentials, repo target, no projects, no agents). The
 	// SPA appends an "open the 🧭 Guide → step …" tip wherever these are
 	// rendered and keeps the Guide chip visible while any is active.
-	OnboardingIssues  []OnboardingIssue  `json:"onboardingIssues,omitempty"`
+	OnboardingIssues []OnboardingIssue `json:"onboardingIssues,omitempty"`
+	// Onboarding is the getting-started gate state (#22979): the required
+	// setup steps (github-app, logins) with done and a one-line reason, the
+	// same body GET /api/onboarding/status serves, so a client sees a step
+	// finish on the status stream without polling.
+	Onboarding        *OnboardingStatus  `json:"onboarding,omitempty"`
 	InferenceBackends []InferenceBackend `json:"inferenceBackends,omitempty"`
 	SystemAlerts      []SystemAlert      `json:"systemAlerts,omitempty"`
 	HubBanner         *HubBannerState    `json:"hubBanner,omitempty"`
@@ -2138,6 +2143,7 @@ func (s *Server) registerCoreRoutes() {
 	}
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)
 	s.mux.HandleFunc("GET /api/status/summary", s.handleStatusSummary)
+	s.mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
 	s.mux.HandleFunc("GET /api/classifier/stats", s.handleClassifierStats)
 	s.mux.HandleFunc("POST "+adminMCPEndpointPath, s.handleAdminMCP)
 	s.mux.HandleFunc("GET /api/overview/issues.csv", s.handleOverviewIssuesCSV)
@@ -3538,6 +3544,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 		onboardingCfg = s.deps.Config
 	}
 	status.OnboardingIssues = onboardingIssuesFor(status, onboardingCfg)
+	status.Onboarding = onboardingStatusFor(status)
 
 	status.InferenceBackends = s.buildInferenceBackends()
 	status.Spektacular = s.SpektacularStatus()

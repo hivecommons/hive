@@ -132,7 +132,9 @@ func TestContributorLaneVerdictFuncReviewSwarmOff(t *testing.T) {
 		wantOff                 bool
 	}{
 		{"fan_out alone", false, true, true},
-		{"require_approval alone", true, false, true},
+		// require_approval implies fan_out (hivecommons/hive#22933), so this
+		// is no longer review-off and a verdict is on its way.
+		{"require_approval alone", true, false, false},
 		{"both on", true, true, false},
 	} {
 		cfg.Review.RequireApproval, cfg.Review.FanOut = tc.requireApproval, tc.fanOut

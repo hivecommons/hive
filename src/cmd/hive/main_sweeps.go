@@ -3145,7 +3145,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	// and the PR sits at 070-fixing waiting for it (Danathar/dns-failover#155
 	// waited with no fix kick on a hive without review.require_approval).
 	// Only answered heads are planned; with none, nothing is loaded.
-	answeredOnly := !cfg.Review.RequireApproval || !cfg.Review.FanOut
+	answeredOnly := !cfg.Review.ReviewDispatchEnabled()
 	changeRequests := reviewPlanChangeRequests()
 	answered := func(fullRepo string, pr github.PullRequest) bool {
 		return review.HumanChangeRequestFor(changeRequests, fullRepo, pr.Number, pr.HeadSHA) != nil
@@ -3340,7 +3340,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	plan := review.PlanDispatch(prs, artifact, state, review.DispatchOptions{
 		RecordedReports:      review.RecordedReportsFor("", recordedTargets),
 		RequireApproval:      cfg.Review.RequireApproval,
-		FanOut:               cfg.Review.FanOut,
+		FanOut:               cfg.Review.EffectiveFanOut(),
 		AnsweredHeadsOnly:    answeredOnly,
 		MaxParallelReviews:   cfg.Review.EffectiveMaxParallelReviews(),
 		MaxPerspectivesPerPR: cfg.Review.MaxPerspectivesPerPR,

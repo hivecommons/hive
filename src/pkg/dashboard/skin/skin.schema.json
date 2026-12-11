@@ -1,0 +1,330 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "enum": [
+        "skins.hivecommons.dev/v1"
+      ],
+      "type": "string"
+    },
+    "digest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "Skin",
+        "SkinLayer"
+      ],
+      "type": "string"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[a-z0-9-]{1,39}/[a-z0-9-]{2,48}$",
+          "type": "string"
+        },
+        "layer": {
+          "enum": [
+            "gate",
+            "experience"
+          ],
+          "type": "string"
+        },
+        "license": {
+          "enum": [
+            "CC-BY-4.0",
+            "CC-BY-SA-4.0",
+            "CC0-1.0",
+            "MIT",
+            "Apache-2.0"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "remix_of": {
+          "pattern": "^[a-z0-9-]{1,39}/[a-z0-9-]{2,48}@(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?$",
+          "type": "string"
+        },
+        "requires": {
+          "additionalProperties": false,
+          "properties": {
+            "hive": {
+              "type": "string"
+            },
+            "skin_api": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "surfaces": {
+          "items": {
+            "enum": [
+              "spoke",
+              "hub",
+              "contributor",
+              "widget"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "pattern": "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "assets": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "feel": {
+          "additionalProperties": false,
+          "properties": {
+            "corners": {
+              "enum": [
+                "sharp",
+                "soft",
+                "round"
+              ],
+              "type": "string"
+            },
+            "density": {
+              "enum": [
+                "compact",
+                "cozy",
+                "roomy"
+              ],
+              "type": "string"
+            },
+            "motion": {
+              "enum": [
+                "none",
+                "subtle",
+                "full"
+              ],
+              "type": "string"
+            },
+            "shadows": {
+              "enum": [
+                "flat",
+                "soft",
+                "deep"
+              ],
+              "type": "string"
+            },
+            "sound": {
+              "enum": [
+                "off",
+                "default"
+              ],
+              "type": "string"
+            },
+            "type_scale": {
+              "maximum": 1.4,
+              "minimum": 0.85,
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "layouts": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "collapse": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "hide": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "only": {
+                  "type": "boolean"
+                },
+                "order": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "regions": {
+                  "additionalProperties": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "propertyNames": {
+                    "enum": [
+                      "main",
+                      "aside",
+                      "ticker"
+                    ]
+                  },
+                  "type": "object"
+                },
+                "spans": {
+                  "additionalProperties": {
+                    "enum": [
+                      "full",
+                      "half",
+                      "third"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "propertyNames": {
+              "enum": [
+                "base",
+                "phone",
+                "tablet",
+                "desktop",
+                "wide",
+                "tv"
+              ]
+            },
+            "type": "object"
+          },
+          "propertyNames": {
+            "enum": [
+              "spoke",
+              "hub",
+              "contributor"
+            ]
+          },
+          "type": "object"
+        },
+        "theme": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "background": {
+              "additionalProperties": false,
+              "properties": {
+                "attachment": {
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "opacity": {
+                  "type": "number"
+                },
+                "position": {
+                  "type": "string"
+                },
+                "scope": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "base": {
+              "type": "string"
+            },
+            "custom_css": {
+              "type": "string"
+            },
+            "dark": {
+              "type": "boolean"
+            },
+            "description": {
+              "type": "string"
+            },
+            "fonts": {
+              "additionalProperties": false,
+              "properties": {
+                "mono": {
+                  "type": "string"
+                },
+                "ui": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "id": {
+              "type": "string"
+            },
+            "light_tokens": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "name": {
+              "type": "string"
+            },
+            "scopes": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "tokens": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata",
+    "spec"
+  ],
+  "title": "Hive skin",
+  "type": "object"
+}

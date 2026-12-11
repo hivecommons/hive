@@ -64,7 +64,15 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 		if res.FailReason == sandbox.FailReasonJobNeverStarted {
 			why = "never started its pod (job_never_started)"
 		}
-		fmt.Fprintf(&earlier, "hive: attempt %d on node %s %s; retrying on another node\n%s\n\n", attempt+1, res.Node, why, res.Stdout)
+		fmt.Fprintf(&earlier, "hive: attempt %d on node %s %s; retrying on another node\n%s\n", attempt+1, res.Node, why, res.Stdout)
+		if res.FailReason == sandbox.FailReasonJobNeverStarted && res.Stderr != "" {
+			// The hung pod's start diagnostics (node, volumes, events) live
+			// in this attempt's Stderr, and only the last attempt's Result is
+			// returned: keep them with the retry note so the archived kick log
+			// still shows the pod that never started (#22929).
+			fmt.Fprintf(&earlier, "%s\n", res.Stderr)
+		}
+		earlier.WriteString("\n")
 		l.emit(Event{Kind: EventNodeRetry, Node: res.Node, Detail: detail})
 		if res.FailReason == sandbox.FailReasonJobNeverStarted {
 			// The retry may succeed and its Result name the healthy node, so
@@ -247,24 +255,45 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		// Job goes, as a kick timeout would, so the agent's slot is free for
 		// the next governor pass.
 		res.Stdout = l.podLogTail(live(), ns, name)
+		// The pod's node, volumes and events go with it when the Job is
+		// deleted, and they are what tells "the kubelet never touched it"
+		// from "pulling for 31m" or a volume-shape regression; keep them in
+		// the archived log and the failure message (#22929). FailDetail
+		// stays the stable phase/waiting detail the self-report keys on.
+		diag := l.startDiagnostics(live(), ns, name)
 		_ = l.delete(live(), jobPath)
 		cleanup(live())
 		res.ExitCode = exitCodeUnknown
 		res.FailReason = done.failReason
 		res.FailDetail = done.reason
-		res.Stderr = done.reason
+		res.Stderr = done.reason + "\n" + diag.Render()
 		where := ""
 		if done.node != "" {
 			res.Node = done.node
 			where = " on node " + done.node
 		}
+		// The message says whether the images were pulled (and for how
+		// long) or already present, so a slow pull is not read as a sick
+		// node and a sick node is not blamed on the pull (#22915).
 		msg := fmt.Sprintf("the kick pod%s did not start its sandbox within %s and showed no image pull: %s", where, l.Options.startGrace(), done.reason)
+		if done.imagesCached {
+			msg = fmt.Sprintf("the kick pod%s did not start its sandbox within %s with its images already present on the node (no image pull, so the node's container runtime or volume mounts are the suspect): %s", where, l.Options.startGrace(), done.reason)
+		}
 		if done.pulledFor > 0 {
-			msg = fmt.Sprintf("the kick pod%s pulled its images but did not start its sandbox within %s of the last pull (%s in all): %s", where, l.Options.startGrace(), done.pulledFor.Round(time.Second), done.reason)
+			pulling := ""
+			if done.pullingFor > 0 {
+				pulling = fmt.Sprintf(", %s of it pulling", done.pullingFor.Round(time.Second))
+			}
+			msg = fmt.Sprintf("the kick pod%s pulled its images but did not start its sandbox within %s of the last pull (%s in all%s): %s", where, l.Options.startGrace(), done.pulledFor.Round(time.Second), pulling, done.reason)
 		}
 		if done.failReason == sandbox.FailReasonJobStartStalled {
-			msg = fmt.Sprintf("the kick pod%s was still pulling its images and had not started its sandbox within %s (%dx the start grace): %s", where, l.Options.startGraceCap(), startGraceCapFactor, done.reason)
+			pulling := ""
+			if done.pullingFor > 0 {
+				pulling = fmt.Sprintf(" (pulling for %s, not already present on the node: pin the image by digest and pre-pull it on the sandbox nodes, see docs/sandbox-isolation.md)", done.pullingFor.Round(time.Second))
+			}
+			msg = fmt.Sprintf("the kick pod%s was still pulling its images%s and had not started its sandbox within %s (%dx the start grace): %s", where, pulling, l.Options.startGraceCap(), startGraceCapFactor, done.reason)
 		}
+		msg += " [pod " + diag.Summary() + "]"
 		return res, &sandbox.FailError{Reason: done.failReason, Node: done.node, Message: msg}
 	}
 	pod, podErr := l.findPod(live(), ns, name)

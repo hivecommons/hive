@@ -1,0 +1,1 @@
+- Image builds compile with Go 1.27.5: the `golang:1.27-alpine` builder digest now resolves to `1.27.5-alpine` and the contributor image toolchain moves to Go 1.27.5, so the shipped binaries carry the standard library fixes for GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052 ([#22984](https://github.com/hivecommons/hive/issues/22984)).

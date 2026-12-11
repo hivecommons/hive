@@ -319,16 +319,16 @@ The failure also self-reports under the class **`sandbox_job_never_started`** (o
 | `node_unhealthy` | `preflight`, or a `setup.health_commands` check, failed on the node, and again on the retry node | The command's output in the kick log; the node named in the run record; cordon or fix the node |
 | `setup_failed` | a `setup.commands` command failed or timed out; no retry | The command's output in the kick log; the setup script and the package mirror it installs from |
 | `waiting_for_node` | the pod stayed Unschedulable past `schedule_timeout_s` | The scheduler's message in the kick log: `node_selector`, `affinity`, `tolerations`, device `resources` and `scheduler_name` against the cluster's nodes; a retry excluding the only fitting node ends here |
-| `job_never_started` | the pod was placed on a node but its sandbox or containers did not start within `start_grace_s`, with no image pull; retried once immediately on another node (the preflight `retry_delay_s` does not apply), and two in an hour avoid the node for 30 minutes | The node and the pod-start detail in the run record and audit log: the node's container runtime (sandbox creation) and the volume mounts behind the workspace and extra claims, typically the NFS/PVC backend; drain the node or fix the storage backend |
+| `job_never_started` | the pod was placed on a node but its sandbox or containers did not start within `start_grace_s`, with no image pull (the message says when its images were already present on the node, and how long a finished pull took); retried once immediately on another node (the preflight `retry_delay_s` does not apply), and two in an hour avoid the node for 30 minutes | The node and the pod-start detail in the run record and audit log: the node's container runtime (sandbox creation) and the volume mounts behind the workspace and extra claims, typically the NFS/PVC backend; drain the node or fix the storage backend |
 | `job_start_stalled` | the pod was pulling its images but had not started at 4 × `start_grace_s`; no retry | The images and the node in the report: pre-pull them ([Pre-pulling the kick images on sandbox nodes](#pre-pulling-the-kick-images-on-sandbox-nodes)), check `job.image_pull_secrets` against the backend registry, or raise `start_grace_s` |
 
 ### Pre-pulling the kick images on sandbox nodes
 
-A kick pod pulls two images before the agent starts: the hive image, for the `hive-relays` init container, and the agent's backend image (`sandbox.image`). Both count against `start_grace_s`. On a cold node the hive image (7.28 GB) alone took about 1m46s to pull, and with a 17.87 GB backend image from a private registry a kick on a fresh node spent 6 to 8 minutes pulling under a 5 minute grace, so it failed as `job_never_started` ([#22511](https://github.com/hivecommons/hive/issues/22511), part of [#22507](https://github.com/hivecommons/hive/issues/22507)). From the node's cache the same backend image was ready in 1.4 s; pulled without the Job's `imagePullSecrets` it failed `unauthorized` and retried in backoff. Keep the images warm on every sandbox node, so the cold pull is the exception rather than every new node's first kick.
+A kick pod pulls two images before the agent starts: the relay image, for the `hive-relays` init container, and the agent's backend image (`sandbox.image`). Since [#22883](https://github.com/hivecommons/hive/issues/22883) the relay image is the few-MB `hive-relays` image when the running hive image was published with one (see [Hive's relays inside the sandbox](#hives-relays-inside-the-sandbox)); otherwise it is the hive image itself. Both count against `start_grace_s`. On a cold node the hive image (7.28 GB) alone took about 1m46s to pull, and with a 17.87 GB backend image from a private registry a kick on a fresh node spent 6 to 8 minutes pulling under a 5 minute grace, so it failed as `job_never_started` ([#22511](https://github.com/hivecommons/hive/issues/22511), part of [#22507](https://github.com/hivecommons/hive/issues/22507)). From the node's cache the same backend image was ready in 1.4 s; pulled without the Job's `imagePullSecrets` it failed `unauthorized` and retried in backoff. Keep the images warm on every sandbox node, so the cold pull is the exception rather than every new node's first kick.
 
 The example DaemonSet [`src/deploy/k8s/node-prep/hive-sandbox-image-prepull.yaml`](../deploy/k8s/node-prep/hive-sandbox-image-prepull.yaml) does this with the classic pattern: one init container per image that only runs `true` (or `sh -c "exit 0"`), which makes the kubelet pull the image, then a tiny `registry.k8s.io/pause` main container that keeps the pod on the node. It is not part of the kustomization; copy it and fill in the placeholders:
 
-- **The images, pinned by digest.** `<hive-image>` is the image the hive Deployment runs (the `hive-relays` init container pulls the running hive image by digest), and `<backend-image>` is each `sandbox.image` your agents use; add an init container per extra image. `imagePullPolicy: IfNotPresent` keeps a warm node from pulling again.
+- **The images, pinned by digest.** `<hive-image>` is the image the `hive-relays` init container pulls: the `hive-relays` image the hive image names in its `HIVE_RELAY_IMAGE` variable when that is set (`kubectl exec <hive-pod> -- printenv HIVE_RELAY_IMAGE`), else the running hive image by digest, and `<backend-image>` is each `sandbox.image` your agents use; add an init container per extra image. `imagePullPolicy: IfNotPresent` keeps a warm node from pulling again.
 - **The kick's pull secrets.** The pre-pull pod must carry the same `imagePullSecrets` the kick pod gets: hive's own pod secrets, the Job service account's, and `sandbox.job.image_pull_secrets` (see [Private-registry images](#running-sandboxed-kicks-as-kubernetes-jobs)). Without them a private backend pull fails `unauthorized` and sits in `ImagePullBackOff`, so nothing gets cached. Secrets are namespaced, so run the DaemonSet in the namespace the kick Jobs run in.
 - **The sandbox nodes.** Set `nodeSelector` and `tolerations` to the same values as `sandbox.job.node_selector` and `sandbox.job.tolerations`, so the images land on the nodes kicks are placed on and nowhere else.
 
@@ -340,6 +340,52 @@ kubectl -n hive rollout status ds/hive-sandbox-image-prepull
 **Re-pull when a tag moves.** `IfNotPresent` never refreshes an image the node already has under the same reference. Pin each image by digest and update the digests on every hive upgrade or backend image change; the changed pod template rolls the DaemonSet, which pulls the new images ahead of the next kick. If you keep a moving tag instead, set `imagePullPolicy: Always` in the pre-pull pod and run `kubectl -n hive rollout restart ds/hive-sandbox-image-prepull` after each upgrade. A node that joins later gets a pre-pull pod as soon as it matches the selector; a kick placed on it before the pull finishes still pulls cold, which `start_grace_s` covers or fails fast on.
 
 A scheduled pull works too when a long-running pod per node is not wanted: a `CronJob` whose pod has the same init containers, pull secrets, selector and tolerations warms one node per run, so it suits a small, fixed pool better than an autoscaled one. The DaemonSet is the simpler default because it follows the node set.
+
+### Pin the hive image by digest and pre-pull it on every upgrade
+
+**Run the hive Deployment from a digest, not a moving tag (#22915).** The `hive-relays` init container pulls the *running* hive image by digest, and kick pods pull with `IfNotPresent`. A Deployment that follows a moving tag (`:candidate`, `:edge`, `:latest`) therefore gets a new digest on every build it picks up, and each new digest is a cold pull of the full hive image (about 7 GB) on every node a kick can land on. On one production cluster that pull took 31m30s for 7.29 GB against a 300 s start grace, and every agent failed the same way on every node, which read as a node fault. A digest reference keeps each node's cache valid until you upgrade on purpose, and makes the upgrade a step you can prepare for. The recommended mode is:
+
+```yaml
+# deployment.yaml, the hive container
+image: ghcr.io/hivecommons/hive@sha256:<digest>
+```
+
+Resolve the digest of the build you mean to run once, with a tool you already have:
+
+```bash
+# Any of these prints the digest of a tag; pick one.
+crane digest ghcr.io/hivecommons/hive:stable
+skopeo inspect --format '{{.Digest}}' docker://ghcr.io/hivecommons/hive:stable
+docker buildx imagetools inspect ghcr.io/hivecommons/hive:stable --format '{{json .Manifest.Digest}}'
+```
+
+To pin the build a hive already runs, read it off the pod:
+
+```bash
+kubectl -n hive get pod -l app.kubernetes.io/name=hive \
+  -o jsonpath='{.items[0].status.containerStatuses[?(@.name=="hive")].imageID}'
+```
+
+Pin each `sandbox.image` the same way (`registry/backend@sha256:...`): the backend image is the larger pull on most clusters.
+
+**Upgrade procedure.** Pre-pull the new digest on the sandbox nodes before the hive Deployment moves to it, so the first kick after the upgrade starts from the cache:
+
+1. Resolve the new digest (above).
+2. Set it as `<hive-image>` (and any new backend digest as `<backend-image>`) in your copy of [`hive-sandbox-image-prepull.yaml`](../deploy/k8s/node-prep/hive-sandbox-image-prepull.yaml) and apply it. The changed pod template rolls the DaemonSet, which pulls the new images on every node that can host a kick.
+3. Wait for the rollout with a long deadline: a 7 GB pull on a slow registry link takes tens of minutes, and `rollout status` gives up after its own timeout, not the pull's.
+
+   ```bash
+   kubectl -n hive apply -f hive-sandbox-image-prepull.yaml
+   kubectl -n hive rollout status ds/hive-sandbox-image-prepull --timeout=90m
+   ```
+
+4. Only then set the same digest on the hive Deployment (`kubectl -n hive set image deploy/hive hive=ghcr.io/hivecommons/hive@sha256:<digest>`, or your GitOps change) and let it roll.
+
+Run steps 2 and 3 once per new digest. A node whose pre-pull pod is still in `Init` has not finished pulling; a kick placed there in the meantime pulls cold. Raising `start_grace_s` is the fallback for a cluster that cannot pre-pull, not the fix: the grace is per kick, the pull is per node and digest.
+
+**Reading the failure.** The `job_never_started` and `job_start_stalled` messages say which of the two the pod did: "with its images already present on the node (no image pull ...)" means the node had the images and still did not start the pod, so look at the node's container runtime and mounts; "pulled its images ... (N in all, M of it pulling)" and "was still pulling its images (pulling for M, not already present on the node ...)" mean the pod spent its start on a pull, so pre-pull the digest instead of draining the node.
+
+**The pod's own record is archived with the failure (#22929).** Before the Job is deleted, hive reads the pod's node, its volume list (each volume's name and source, with the claim a `persistentVolumeClaim` binds) and its event list, and keeps them in the archived kick log under `--- kick pod start diagnostics ---`. The failure message the dashboard shows ends with a one-line summary: `[pod node=...; events=...; volumes=...]`, plus `shared_claims=<claim> xN` when more than one volume binds the same claim. `events=none` means the kubelet reported nothing at all for the pod (it never got as far as pulling or mounting); `events=unreadable` means hive lacks the `events` grant, not that there were none. The self-report key is unchanged: it stays the stable phase and waiting detail.
 
 ### Workspace setup before the agent
 
@@ -642,8 +688,9 @@ Out of scope: the quality and deps lanes are unchanged, and nothing inside a Job
 
 The project image does not need to carry `hive-review` or any other hive script ([#18512](https://github.com/hivecommons/hive/issues/18512)). On every sandboxed agent kick, hive supplies its **sandbox-safe relays** itself, read-only at `/opt/hive/relays`, and runs the kick command through a short `/bin/sh` preflight that prepends that directory to `PATH`. The relays are `hive-review`, `hive-open-issue`, `hive-topic` and `hive-step-done`, which work from a sandbox through the spool above. Relays that need the pod-local drop boxes (`hive-open-pr`, `hive-merge`, `hive-push-branch`) are left out until they have a spool of their own.
 
-- **Job runtime.** The Job gets an init container, `hive-relays`, from the **running hive image by digest**. Hive reads its own pod (`$POD_NAME`, else `$HOSTNAME`) through the `pods` get grant the launcher already has, and takes the hive container's `imageID`. When the runtime reports no pullable digest, hive falls back to the image as written. Hive's own `imagePullSecrets` are copied onto the Job so the node can pull it. The init container runs `cp /usr/local/bin/hive-review /usr/local/bin/hive-open-issue /usr/local/bin/hive-topic /usr/local/bin/hive-step-done /opt/hive/relays/` into a 16Mi `emptyDir`, and the kick container mounts that `emptyDir` read-only. The init container passes OpenShift's restricted SCC and the Kubernetes `restricted` Pod Security Standard: `runAsNonRoot`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, every capability dropped, `RuntimeDefault` seccomp. On OpenShift (hive's pod carries the `openshift.io/scc` annotation) it sets no uid, and the SCC assigns one from the namespace range. Elsewhere the hive image's default user is root, which `runAsNonRoot` refuses, so it runs as uid 65534. Two `job` fields override this:
-  - `relay_image` pins the init container's image, for example a mirror on an internal registry. `none` turns the relays off.
+- **Job runtime.** The Job gets an init container, `hive-relays`, from the **small relay image** when one is known, else the **running hive image by digest**. Hive reads its own pod (`$POD_NAME`, else `$HOSTNAME`) through the `pods` get grant the launcher already has, and takes the hive container's `imageID`. When the runtime reports no pullable digest, hive falls back to the image as written. Hive's own `imagePullSecrets` are copied onto the Job so the node can pull it. The init container runs `cp /usr/local/bin/hive-review /usr/local/bin/hive-open-issue /usr/local/bin/hive-topic /usr/local/bin/hive-step-done /opt/hive/relays/` into a 16Mi `emptyDir`, and the kick container mounts that `emptyDir` read-only. The init container passes OpenShift's restricted SCC and the Kubernetes `restricted` Pod Security Standard: `runAsNonRoot`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, every capability dropped, `RuntimeDefault` seccomp. On OpenShift (hive's pod carries the `openshift.io/scc` annotation) it sets no uid, and the SCC assigns one from the namespace range. Elsewhere the hive image's default user is root, which `runAsNonRoot` refuses, so it runs as uid 65534. Two `job` fields override this:
+  - `relay_image` pins the init container's image, for example a mirror on an internal registry. `none` turns the relays off. `hive` always uses the running hive image, as before #22883.
+  - **The small relay image ([#22883](https://github.com/hivecommons/hive/issues/22883)).** The hive image is several GB, and on a spoke with slow registry egress a cold pull of it could not finish within `start_grace_s`, so kicks never started. The release workflow therefore also publishes `ghcr.io/<owner>/hive-relays` ([`src/Dockerfile.relays`](../Dockerfile.relays): the four relays on a pinned Alpine, a few MB) with the same tags as the hive image, and bakes its digest into the hive image as `HIVE_RELAY_IMAGE`. With `relay_image` unset, hive uses that image only when `HIVE_RELAY_IMAGE` is a `repo@sha256:` reference whose repository is the running hive image's plus `-relays` (`ghcr.io/hivecommons/hive` gives `ghcr.io/hivecommons/hive-relays`). A hive image built elsewhere (no variable) or pulled from a mirror (another repository) keeps using the hive image, so an unpublished relay image is never pulled. The workflow sets the variable only after it has checked that the relay image is published and pullable without credentials. Hive's own `imagePullSecrets` are copied onto the Job for it too, since it sits in the same registry. To mirror it, copy `hive-relays` next to your hive mirror and set `relay_image` to it. The copy transport below still uses the hive image, because it needs `crux`.
   - `relay_run_as_user` pins its uid. It must be positive.
 
   The first kick on a node pulls the hive image, which is large. Later kicks reuse it (`imagePullPolicy: IfNotPresent`). If hive cannot read its own pod, the kick fails with a message that names both fields, and no Job is created.

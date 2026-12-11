@@ -863,7 +863,7 @@ func ReviewGateStage(reason string, fixing stagelabels.Stage) (stageVerdict, boo
 	}
 	outcome := strings.TrimPrefix(reason, autoMergeReasonReviewGatePrefix)
 	switch {
-	case outcome == ReviewGateOutcomeNoBundle, outcome == ReviewGateOutcomeAwaiting:
+	case outcome == ReviewGateOutcomeNoBundle, outcome == ReviewGateOutcomeAwaiting, outcome == prstage.ReviewGateOutcomeDispatchDisabled:
 		return stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}, true
 	case strings.HasPrefix(outcome, ReviewGateOutcomeChangesRequested):
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stagelabels.LaneReasonChangesRequested}, true

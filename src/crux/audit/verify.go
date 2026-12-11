@@ -30,6 +30,10 @@ type Report struct {
 	Rows int `json:"rows"`
 	// FirstSeq is the Seq of the first record.
 	FirstSeq uint64 `json:"first_seq,omitempty"`
+	// Anchor is the prev_hash of the first record when WithAnchoredStart
+	// accepted a chain whose oldest rows are no longer present: the hash of
+	// a record outside the input, taken on trust. It is empty otherwise.
+	Anchor string `json:"anchor,omitempty"`
 	// HeadSeq and HeadHash name the newest record.
 	HeadSeq  uint64 `json:"head_seq,omitempty"`
 	HeadHash string `json:"head_hash,omitempty"`
@@ -54,6 +58,10 @@ func Verify(path string) (Report, error) {
 
 // VerifyReader checks a chain read from r. name only labels problems.
 func VerifyReader(name string, r io.Reader) (Report, error) {
+	return verifyReader(name, r, newOptions(nil))
+}
+
+func verifyReader(_ string, r io.Reader, opts options) (Report, error) {
 	var report Report
 	var prevSeq uint64
 	var prevHash string
@@ -62,12 +70,12 @@ func VerifyReader(name string, r io.Reader) (Report, error) {
 	err := readLines(r, func(line []byte) error {
 		lineNo++
 		report.Rows++
-		obj, seq, prev, stored, err := decodeRow(line)
+		obj, seq, prev, stored, err := decodeRow(line, opts.hashField)
 		if err != nil {
 			report.Problems = append(report.Problems, Problem{Line: lineNo, Reason: err.Error()})
 			return nil
 		}
-		if got, herr := hashObject(cloneObject(obj)); herr != nil {
+		if got, herr := hashObjectField(cloneObject(obj), opts.hashField); herr != nil {
 			report.Problems = append(report.Problems, Problem{Line: lineNo, Seq: seq, Reason: "cannot hash record: " + herr.Error()})
 		} else if got != stored {
 			report.Problems = append(report.Problems, Problem{Line: lineNo, Seq: seq, Reason: "hash mismatch: record was edited after it was written"})
@@ -76,6 +84,12 @@ func VerifyReader(name string, r io.Reader) (Report, error) {
 		case !started:
 			started = true
 			report.FirstSeq = seq
+			if opts.anchored && prev != "" {
+				// The oldest rows were rotated or pruned away: the row this
+				// one links to is taken on trust and reported.
+				report.Anchor = prev
+				break
+			}
 			if seq != 1 {
 				report.Problems = append(report.Problems, Problem{Line: lineNo, Seq: seq, Reason: "chain does not start at seq 1"})
 			}
@@ -102,7 +116,7 @@ func VerifyReader(name string, r io.Reader) (Report, error) {
 	return report, nil
 }
 
-func decodeRow(line []byte) (obj map[string]any, seq uint64, prev, stored string, err error) {
+func decodeRow(line []byte, hashField string) (obj map[string]any, seq uint64, prev, stored string, err error) {
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.UseNumber()
 	if derr := dec.Decode(&obj); derr != nil {
@@ -120,9 +134,9 @@ func decodeRow(line []byte) (obj map[string]any, seq uint64, prev, stored string
 		return nil, 0, "", "", fmt.Errorf("record seq %q is not a positive integer", n)
 	}
 	prev, _ = obj[fieldPrevHash].(string)
-	stored, _ = obj[fieldHash].(string)
+	stored, _ = obj[hashField].(string)
 	if stored == "" {
-		return nil, seq, prev, "", errors.New("record has no hash")
+		return nil, seq, prev, "", errors.New("record has no " + hashField)
 	}
 	return obj, seq, prev, stored, nil
 }

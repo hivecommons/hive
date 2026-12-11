@@ -239,6 +239,17 @@ type CreatePRResult = crux.PRResult
 // returned with AlreadyExisted and DuplicateTree set. Same-branch idempotency
 // cannot see this case, because the duplicate arrives on a fresh branch.
 func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body string) (CreatePRResult, error) {
+	return c.createPR(ctx, repo, head, base, title, body, false)
+}
+
+// CreateDraftPR is CreatePR opening the PR as a draft, for a repository on
+// draft-first (hivecommons/hive#22937). Every gate and dedupe of CreatePR
+// applies unchanged; a reused PR is returned as it is, draft or not.
+func (c *Client) CreateDraftPR(ctx context.Context, repo, head, base, title, body string) (CreatePRResult, error) {
+	return c.createPR(ctx, repo, head, base, title, body, true)
+}
+
+func (c *Client) createPR(ctx context.Context, repo, head, base, title, body string, draft bool) (CreatePRResult, error) {
 	if c == nil || c.client == nil {
 		return CreatePRResult{}, ErrNoGitHubClient
 	}
@@ -344,6 +355,17 @@ func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body str
 	}
 
 	var pr *gh.PullRequest
+	inputs := map[string]string{"head": head, "base": base, "title": effects.StableDigest(title), "body": effects.StableDigest(body)}
+	newPR := &gh.NewPullRequest{
+		Title: gh.Ptr(title),
+		Head:  gh.Ptr(head),
+		Base:  gh.Ptr(base),
+		Body:  gh.Ptr(body),
+	}
+	if draft {
+		inputs["draft"] = "true"
+		newPR.Draft = gh.Ptr(true)
+	}
 	// ExecuteReconciling, not Execute: an ambiguous POST failure journals the
 	// op Unknown, and without an observation every later create for the same
 	// head was refused forever (hivecommons/hive#14366).
@@ -351,17 +373,12 @@ func (c *Client) CreatePR(ctx context.Context, repo, head, base, title, body str
 		Repo:   owner + "/" + repo,
 		Kind:   effects.KindPullRequestCreate,
 		Target: head,
-		Inputs: map[string]string{"head": head, "base": base, "title": effects.StableDigest(title), "body": effects.StableDigest(body)},
+		Inputs: inputs,
 	}, func(ctx context.Context) (effects.ExternalState, error) {
 		return c.observePullRequestCreate(ctx, owner, repo, head)
 	}, effects.DefaultUnresolvedTTL, func(ctx context.Context) (effects.Result, error) {
 		var apiErr error
-		pr, _, apiErr = c.client.PullRequests.Create(ctx, owner, repo, &gh.NewPullRequest{
-			Title: gh.Ptr(title),
-			Head:  gh.Ptr(head),
-			Base:  gh.Ptr(base),
-			Body:  gh.Ptr(body),
-		})
+		pr, _, apiErr = c.client.PullRequests.Create(ctx, owner, repo, newPR)
 		if apiErr != nil {
 			if isDefiniteIssueRefusal(apiErr) {
 				// The PR was not opened; recording Unknown would fence retries.
