@@ -919,7 +919,14 @@
     function stageTrackerOpenMenu(items, at) {
       stageTrackerCloseMenu(false);
       if (!items.length) return;
-      const actions = items.length === 1 ? stageTrackerRowActions(items[0], stageTrackerActionCtx(items[0].repo)) : stageTrackerSelectionActions(items, stageTrackerActionCtx);
+      let actions = items.length === 1 ? stageTrackerRowActions(items[0], stageTrackerActionCtx(items[0].repo)) : stageTrackerSelectionActions(items, stageTrackerActionCtx);
+      // Phone rows fold the gate verbs into this one kebab menu: every
+      // reason-bound verb stays visible with its reason, and bulk selection
+      // enters through "Select multiple rows" rather than a permanent
+      // checkbox on every card.
+      if (items.length === 1 && typeof stageTrackerPhoneMenuExtras === 'function' && stageTrackerPhoneLayout()) {
+        actions = stageTrackerPhoneMenuExtras(items[0], stageTrackerActionCtx(items[0].repo), actions);
+      }
       if (items.length === 1 && stageTrackerMenuOffersDelegate(actions)) stageTrackerPrefetchDelegatePlan(items[0]);
       const head = items.length === 1 ? stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + items[0].title : '') : items.length + ' selected';
       const tpl = document.createElement('template');
@@ -969,6 +976,11 @@
           const open = b.getAttribute('aria-expanded') === 'true';
           b.setAttribute('aria-expanded', open ? 'false' : 'true');
           if (!open) stageTrackerMenuFocus(el, 1, b);
+          return;
+        }
+        if (act === 'select-multiple') {
+          stageTrackerCloseMenu(true);
+          if (typeof stageTrackerEnterSelectMode === 'function') stageTrackerEnterSelectMode(m.items[0]);
           return;
         }
         stageTrackerCloseMenu(true);
@@ -1361,6 +1373,9 @@
       _stageTrackerSelAnchor = next.anchor;
       stageTrackerApplySelection(el, _stageTrackerSel);
       stageTrackerRenderSelBar();
+      // Selecting nothing leaves the phone's bulk-selection mode: the
+      // checkboxes fold away and the row kebab is the only tool again.
+      if (_stageTrackerSel.size === 0 && typeof stageTrackerSelectMode === 'function') stageTrackerSelectMode(false);
     }
     function hamSelectClick(e, btn) {
       const sub = btn && btn.closest ? btn.closest('[data-ham-sub-key]') : null;
@@ -1379,6 +1394,7 @@
       const el = document.getElementById('activity-monitor-panel');
       if (el) stageTrackerApplySelection(el, _stageTrackerSel);
       stageTrackerRenderSelBar();
+      if (typeof stageTrackerSelectMode === 'function') stageTrackerSelectMode(false);
     }
     function hamSelAction(id, btn) {
       if (btn && btn.getAttribute('aria-disabled') === 'true') return;
