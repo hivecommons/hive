@@ -1308,6 +1308,9 @@ type IssueClaimContext struct {
 	KeepReference bool      `json:"-"`
 	MergedPR      bool      `json:"merged_pr,omitempty"`
 	MergedAt      time.Time `json:"merged_at,omitempty"`
+	// UpstreamRef is IssueClaim.UpstreamRef: the PR covers the issue by
+	// naming the upstream PR its marker tracks (hivecommons/hive#23070).
+	UpstreamRef string `json:"upstream_ref,omitempty"`
 	// ReopenedAt is set with Decision ClaimDecisionReopenedAfterMerge: when a
 	// person reopened the issue after the PR named here merged.
 	ReopenedAt time.Time `json:"reopened_at,omitempty"`
