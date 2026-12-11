@@ -418,6 +418,7 @@ governor.labels.decision_needed # label-name override; yaml-only (#18468)
 governor.labels.exempt[] # TODO #11854
 governor.labels.ready_for_review # label-name override; yaml-only (#18468)
 governor.labels.stage.dco.required.<key> # TODO #12542
+governor.labels.stage.debounce # yaml-only (#22942)
 governor.litellm.api_key_env # TODO #11854
 governor.litellm.api_key_file # TODO #11854
 governor.litellm.ca_bundle # TODO #11854
