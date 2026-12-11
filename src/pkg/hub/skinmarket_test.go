@@ -847,7 +847,7 @@ func TestNoteHeartbeatSkinsAnswersUpdates(t *testing.T) {
 
 	updates := s.noteHeartbeatSkins(mktTestHive, []HeartbeatSkinReport{
 		{ID: "clubanderson/honey-amp", Version: "1.0.0", Channel: skinChannelStable},
-	}, now.Add(72*time.Hour).Add(time.Minute))
+	}, nil, now.Add(72*time.Hour).Add(time.Minute))
 	if len(updates) != 1 {
 		t.Fatalf("updates = %+v, want one", updates)
 	}
@@ -857,7 +857,7 @@ func TestNoteHeartbeatSkinsAnswersUpdates(t *testing.T) {
 	// A spoke already on 1.1.0 gets nothing.
 	updates = s.noteHeartbeatSkins(mktTestHive, []HeartbeatSkinReport{
 		{ID: "clubanderson/honey-amp", Version: "1.1.0", Channel: skinChannelStable},
-	}, now.Add(72*time.Hour).Add(time.Minute))
+	}, nil, now.Add(72*time.Hour).Add(time.Minute))
 	if len(updates) != 0 {
 		t.Fatalf("updates after catch-up = %+v, want none", updates)
 	}
@@ -867,7 +867,7 @@ func TestNoteHeartbeatSkinsAnswersUpdates(t *testing.T) {
 	}
 	updates = s.noteHeartbeatSkins(mktTestHive, []HeartbeatSkinReport{
 		{ID: "clubanderson/honey-amp", Version: "1.1.0", Channel: skinChannelStable},
-	}, now.Add(72*time.Hour).Add(time.Minute))
+	}, nil, now.Add(72*time.Hour).Add(time.Minute))
 	if len(updates) != 0 {
 		t.Fatalf("stable spoke offered edge version: %+v", updates)
 	}

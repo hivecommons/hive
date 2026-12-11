@@ -134,7 +134,7 @@ func TestInstallSelectAndRollback(t *testing.T) {
 	if sk.Metadata.Version != "1.0.0" || sk.Digest == "" {
 		t.Fatalf("stored bundle = %+v", sk.Metadata)
 	}
-	if _, err := splitID("../escape"); err == nil {
+	if _, _, err := splitID("../escape"); err == nil {
 		t.Error("path-traversal id accepted")
 	}
 
