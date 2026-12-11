@@ -63,8 +63,10 @@ type SandboxJobConfig struct {
 	StartGraceS int `yaml:"start_grace_s,omitempty" json:"start_grace_s,omitempty"`
 	// RelayImage is the image of the init container that copies hive's
 	// sandbox relays (hive-review) into the Job (#18512). Empty resolves the
-	// running hive image by digest from hive's own pod; "none" skips the
-	// relays entirely.
+	// small hive-relays image the running hive image was built with when it
+	// is known (#22883), else the running hive image by digest from hive's
+	// own pod; "hive" always takes the hive image; "none" skips the relays
+	// entirely.
 	RelayImage string `yaml:"relay_image,omitempty" json:"relay_image,omitempty"`
 	// RelayRunAsUser pins the relay init container's uid. Unset leaves it to
 	// the cluster on OpenShift (the SCC assigns one from the namespace range)

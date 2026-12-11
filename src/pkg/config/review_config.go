@@ -142,6 +142,11 @@ type ReviewConfig struct {
 	// blocks a merge and never weakens an enabled require_approval.
 	Shadow bool `yaml:"shadow,omitempty" json:"shadow,omitempty"`
 	FanOut bool `yaml:"fan_out,omitempty" json:"fan_out,omitempty"`
+	// fanOutImplied records that applyDefaults turned fan-out on because
+	// require_approval was on. It is process-local and never serialised: the
+	// resolved config carries FanOut=true, so every consumer agrees without
+	// changing the operator's saved YAML.
+	fanOutImplied bool
 	// EventDriven lets pull_request webhooks trigger review dispatches when
 	// the review swarm is otherwise enabled. Nil keeps the safe derived default.
 	EventDriven *bool `yaml:"event_driven,omitempty" json:"event_driven,omitempty"`
@@ -156,15 +161,15 @@ type ReviewConfig struct {
 	// AnalysisFactCheck is the independent fact-check pass for analysis and
 	// report PRs (hivecommons/hive#19074); see review_factcheck.go. Off by
 	// default.
-	AnalysisFactCheck  AnalysisFactCheckConfig `yaml:"analysis_factcheck,omitempty" json:"analysis_factcheck,omitempty"`
+	AnalysisFactCheck AnalysisFactCheckConfig `yaml:"analysis_factcheck,omitempty" json:"analysis_factcheck,omitempty"`
 	// FinalReview is the opt-in last pass before merge (review.final_review,
 	// hivecommons/hive#21582). The swarm holds it back until every other
 	// perspective has approved the head, and an aggregate is approve only
 	// once final_review has approved too.
-	FinalReview FinalReviewConfig `yaml:"final_review,omitempty" json:"final_review,omitzero"`
-	MaxParallelReviews int                     `yaml:"max_parallel_reviews,omitempty" json:"max_parallel_reviews,omitempty"`
-	ReviewerAgents     []string                `yaml:"reviewer_agents,omitempty" json:"reviewer_agents,omitempty"`
-	FixerAgent         string                  `yaml:"fixer_agent,omitempty" json:"fixer_agent,omitempty"`
+	FinalReview        FinalReviewConfig `yaml:"final_review,omitempty" json:"final_review,omitzero"`
+	MaxParallelReviews int               `yaml:"max_parallel_reviews,omitempty" json:"max_parallel_reviews,omitempty"`
+	ReviewerAgents     []string          `yaml:"reviewer_agents,omitempty" json:"reviewer_agents,omitempty"`
+	FixerAgent         string            `yaml:"fixer_agent,omitempty" json:"fixer_agent,omitempty"`
 	// FixerFallbackAgents opts into routing repairs around an undeliverable
 	// fixer, in list order. Empty preserves the historical delivery behavior.
 	FixerFallbackAgents []string `yaml:"fixer_fallback_agents,omitempty" json:"fixer_fallback_agents,omitempty"`
@@ -365,6 +370,12 @@ type ReviewConfig struct {
 	// may be re-sent when it posts no verdict (agents.<name>.review_heads,
 	// hivecommons/hive#13542). 0 means max_redispatch applies.
 	HeadMaxRetries int `yaml:"head_max_retries,omitempty" json:"head_max_retries,omitempty"`
+	// StallReportCycles is how many consecutive cycles a head may wait for a
+	// free reviewer before the hive files its own self-report. 0 means
+	// review.DefaultReviewStallSelfReportCycles. A head held with every
+	// reviewer busy is work with no visible path to clearing; the report is
+	// how it stops being silent (hivecommons/hive#22933).
+	StallReportCycles int `yaml:"stall_report_cycles,omitempty" json:"stall_report_cycles,omitempty"`
 	// BotAuthors lists PR author logins whose PRs are reviewed with
 	// BotAuthorModel instead of the reviewer's usual model. Entries match
 	// case-insensitively; a leading `*` matches any login with that suffix
@@ -1831,7 +1842,56 @@ const DefaultEscalationThreshold = 3
 // here to avoid a config→review import cycle.
 const DefaultMaxParallelReviews = 5
 
-// EffectiveMaxParallelReviews resolves the review fan-out width.
+// EffectiveFanOut resolves review fan-out: review.fan_out, or review.require_approval.
+//
+// The enforcing merge gate classifies a head as no-review-bundle whenever the
+// verdict artifact has no aggregate for the current head SHA. That reason is
+// only meaningful while something is dispatching reviewers for that head. An
+// operator who sets require_approval: true and leaves fan_out unset turns the
+// gate on and the producer off: the planner dispatches nothing, so no artifact
+// can ever be written and every green head is held forever (hivecommons/hive
+// #22933). Requiring an approval therefore implies fan-out; a hive that wants
+// neither simply leaves require_approval off.
+func (r ReviewConfig) EffectiveFanOut() bool {
+	return r.FanOut || r.RequireApproval
+}
+
+// ReviewDispatchEnabled reports whether the governor eval cycle should plan
+// review kicks. It mirrors review.PlanDispatch's own gate (both knobs on) with
+// EffectiveFanOut folded in, so the planner and the merge gate cannot disagree
+// about whether reviews are running.
+func (r ReviewConfig) ReviewDispatchEnabled() bool {
+	return r.RequireApproval && r.EffectiveFanOut()
+}
+
+// ImplyReviewFanOut turns fan-out on for a config that enforces review without
+// it and logs one prominent warning naming the keys to set. It returns true
+// when it changed the resolved config. The literal YAML is untouched, so Save
+// keeps the operator's intent; every consumer of the resolved config sees
+// FanOut=true for this process and every reload repeats the warning until the
+// operator writes fan_out: true (or turns require_approval off).
+func (c *Config) ImplyReviewFanOut() bool {
+	if c == nil || !c.Review.RequireApproval || c.Review.FanOut {
+		return false
+	}
+	c.Review.FanOut = true
+	c.Review.fanOutImplied = true
+	reviewFanOutImpliedLogOnce.Do(func() {
+		log.Printf("[config] review.require_approval is on but review.fan_out is off: the merge gate would enforce a verdict that nothing is dispatching reviewers to produce, so the swarm would hold every green head as no-review-bundle forever. Fan-out is implied for this process. Set review.fan_out: true in hive.yaml to make the intent explicit (or turn require_approval off to disable review).")
+	})
+	return true
+}
+
+// ReviewFanOutImplied reports whether this process implied fan-out because
+// require_approval was on. Display-only; the resolved FanOut already reads true.
+func (c *Config) ReviewFanOutImplied() bool {
+	return c != nil && c.Review.fanOutImplied
+}
+
+// reviewFanOutImpliedLogOnce keeps the warning to one line per process across
+// boot and every reload.
+var reviewFanOutImpliedLogOnce sync.Once
+
 func (r ReviewConfig) EffectiveMaxParallelReviews() int {
 	if r.MaxParallelReviews > 0 {
 		return r.MaxParallelReviews

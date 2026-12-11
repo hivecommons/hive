@@ -65,19 +65,19 @@
   // progress pill stands in for it, so the lane geometry below has nothing
   // to measure. The pill contract is asserted instead: every visible row
   // owns one pill, fully inside the row, at least the tap target tall, its
-  // text at least 12px, no strip-row scrolling sideways, no column header,
+  // text at least 11px, no strip-row scrolling sideways, no column header,
   // needs-human rows coloured apart from the rest.
   const phone = matchMedia('(max-width: 640px), ((pointer: coarse) and (max-width: 820px))').matches;
   if (phone) {
     const tapTarget = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap-target')) || 40;
-    const minFont = 12;
+    const minFont = 11;
     const fills = { human: new Set(), other: new Set() };
     let pills = 0;
     const cols = document.querySelector('#activity-monitor-section .ham-cols');
     assert(!visible(cols), 'phone: the sticky chevron column header is hidden (the pill names the stage)');
     for (const [index, row] of rows.entries()) {
       const name = 'row ' + index + ' ';
-      const stripRow = row.querySelector(':scope > .ham-strip-row');
+      const stripRow = row.querySelector(':scope > .ham-strip-row') || row.querySelector(':scope > .ham-phone-state > .ham-strip-row');
       if (!visible(row) || !visible(stripRow)) continue;
       const strip = stripRow.querySelector(':scope > ol[aria-label="Pipeline progress"]');
       const pill = stripRow.querySelector(':scope > .ham-pill');
@@ -91,7 +91,7 @@
       assert(box.left >= bounds.left - tolerance && box.right <= bounds.right + tolerance, name + 'phone: pill stays inside the row: ' + JSON.stringify({ pill: box.toJSON(), row: bounds.toJSON() }));
       const hitPad = Math.max(0, -parseFloat(getComputedStyle(pill, '::before').top) || 0);
       assert(box.height + 2 * hitPad >= tapTarget - tolerance, name + 'phone: pill hit area is at least the tap target tall: ' + (box.height + 2 * hitPad));
-      assert(parseFloat(getComputedStyle(pill).fontSize) >= minFont, name + 'phone: pill text is at least 12px');
+      assert(parseFloat(getComputedStyle(pill).fontSize) >= minFont, name + 'phone: pill text is at least 11px');
       assert(/^Step \d+\/\d+ · \S/.test(pill.textContent.replace(/\s+/g, ' ').trim()) || /^Step \d+\/\d+/.test(pill.querySelector('.ham-pill-step')?.textContent || ''), name + 'phone: pill reads "Step N/T · stage"');
       assert(pill.matches('[data-action="stageTrackerPillSheet"][data-arg0]'), name + 'phone: tapping the pill opens the strip sheet');
       (pill.dataset.motion === 'needs-human' ? fills.human : fills.other).add(getComputedStyle(pill).backgroundColor);

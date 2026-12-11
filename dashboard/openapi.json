@@ -30191,6 +30191,52 @@
         }
       }
     },
+    "/api/onboarding/status": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Get getting-started setup checks",
+        "description": "Returns the required getting-started steps (Forge App installed and reachable, logins) in guide order and whether all are done. The same body is carried in the `onboarding` block of every status stream frame. Presentation only: it gates nothing. Requires a signed-in caller (X-Hive-User or X-Hive-Role); responses are not cached.",
+        "responses": {
+          "200": {
+            "description": "Onboarding status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "done": {
+                      "type": "boolean"
+                    },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "done": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Caller is not signed in"
+          }
+        }
+      }
+    },
     "/api/openrouter/connect/start": {
       "get": {
         "tags": [
@@ -44163,6 +44209,150 @@
           },
           "304": {
             "description": "Theme CSS not modified"
+          }
+        }
+      }
+    },
+    "/api/skins": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin catalog",
+        "description": "Public. Lists the built-in skins (every embedded theme preset wrapped as hive/<id>@1.0.0) with swatches, surfaces and digest, for a one-click skin switcher. default names the hive's current look: hive/<dashboard.theme>, or local/overrides when the owner has customised it. safe names the safe-mode skin.",
+        "parameters": [
+          {
+            "name": "surface",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "spoke",
+                "contributor"
+              ]
+            },
+            "description": "Optional surface. Only skins that apply to it are listed or served."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skin catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "skins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "Skin id, hive/<theme id> for a built-in."
+                          },
+                          "version": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "author": {
+                            "type": "string"
+                          },
+                          "license": {
+                            "type": "string"
+                          },
+                          "dark": {
+                            "type": "boolean"
+                          },
+                          "swatches": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "surfaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "digest": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string",
+                            "description": "Where the skin comes from; \"built-in\" today."
+                          }
+                        }
+                      }
+                    },
+                    "default": {
+                      "type": "string"
+                    },
+                    "safe": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/skin.css": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Skin stylesheet",
+        "description": "Public. Returns compiled skin CSS with ETag and Cache-Control headers. With no ?skin= (or skin=local/overrides) it is the hive's current look, the same bytes and ETag as /api/theme.css. skin=off is safe mode. skin=hive/<id>[@version] or a bare theme id serves a built-in skin.",
+        "parameters": [
+          {
+            "name": "skin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional skin ref: hive/<id>[@version], a bare theme id, local/overrides or off."
+          },
+          {
+            "name": "surface",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "spoke",
+                "contributor"
+              ]
+            },
+            "description": "Optional surface. Only skins that apply to it are listed or served."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skin CSS",
+            "content": {
+              "text/css": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Skin CSS not modified"
+          },
+          "404": {
+            "description": "Unknown skin, a skin from another owner, or a skin that does not apply to the requested surface"
           }
         }
       }

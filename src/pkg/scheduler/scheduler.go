@@ -19,6 +19,15 @@ import (
 
 type Scheduler struct {
 	surgeDuration func() (time.Duration, bool)
+	// nativeStacks reports whether GitHub native stacks are available
+	// (SetNativeStacksAvailable); nil means unavailable, so dependent work
+	// is held as before (hivecommons/hive#22846).
+	nativeStacks func() bool
+	// relayOpened reports whether the relay's ownership record says the
+	// relay opened repo#number (SetRelayOpenedPRLookup); nil means no
+	// record, so only App-authored PRs are stack prerequisites
+	// (hivecommons/hive#22907).
+	relayOpened func(repo string, number int) bool
 	// issueWriting serves the contributor model list the filing kicks ask
 	// agents to write for when issues.write_for_floor_tier is on
 	// (SetIssueWritingResolver).
@@ -126,6 +135,10 @@ type Scheduler struct {
 	// bundleLedger holds the living work bundles renewed at each kick
 	// (workbundle_lease.go, #22411); it guards itself, never with mu.
 	bundleLedger bundleLedger
+	// familyStacks remembers the family sibling offered as the next stack
+	// layer until its PR is open (stack_family.go, #22848); it guards
+	// itself, never with mu.
+	familyStacks familyStackLedger
 }
 
 // SetRunTriageDeps attaches the narrow surfaces the scheduler needs for the

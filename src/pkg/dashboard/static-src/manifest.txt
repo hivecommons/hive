@@ -106,6 +106,7 @@ js/tracker-human-attention.js
 js/tracker-row-layout.js
 js/tracker-row-title.js
 js/tracker-row-render.js
+js/tracker-row-phone.js
 js/tracker-people.js
 js/tracker-motion.js
 js/tracker-filter.js

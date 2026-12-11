@@ -391,8 +391,39 @@ as a pill on the repo card and as `repos[].ciPressure` in `/api/status`.
   and no `parked` flag: its request file stays queued and is reconsidered
   every tick, and the watcher logs it only at debug level
   ([#22651](https://github.com/hivecommons/hive/issues/22651)).
+- **New work at busy:** in `enforce`, a repository at `busy` or worse also
+  pauses new implementation work there
+  ([#22936](https://github.com/hivecommons/hive/issues/22936)). The
+  contributor relay stops handing out new issue tasks for it: they count
+  under `ci_pressure` in `task_unavailable.filtered`, and the relay gets
+  `no_matching_work` with a message. Standby auto-dispatch skips such an
+  item as well. The hive's implementing kicks (any agent whose mode can
+  open PRs) no longer offer that repository's issues and carry a
+  `CI PRESSURE` notice that says to work open PRs and make no refresh-only
+  pushes. Unaffected: fix-pr tasks for existing PRs (at `saturated` they are
+  ordered by closeness, as above), reviews, eval tasks, manual standby
+  dispatch, and the scanner's filing kicks. Logs: `ci pressure: relay
+  admission paused` / `resumed` (once per change per repository, with the
+  level and queue numbers), and `ci pressure: issue claims deferred`.
+  `observe` logs `... would pause` / `... would be deferred in enforce
+  mode` and changes nothing.
 - **Scope:** `repo` (the default) judges each repository on its own queue;
   `org` sums the queues and gives every repository the org-wide level.
+- **Org-wide jobs (opt-in):** a GitHub-hosted runner cap is a per-org cap on
+  concurrent jobs, and the run counts of the hive's own repositories cannot
+  see it. Under `scope: org`, setting any of `queued_jobs_busy`,
+  `queued_jobs_saturated`, `running_jobs_busy` or `running_jobs_saturated`
+  (default `0`, off) turns on an org-wide jobs reading
+  ([#22936](https://github.com/hivecommons/hive/issues/22936)). Each reading
+  scans up to 25 repositories, the hive's active repositories first and then
+  the org's most recently pushed (the org repository list is cached for 1h).
+  For each one it reads the queued and in-progress run counts, and it lists
+  the jobs of up to 25 in-progress runs. That is at most 76 calls per
+  reading, and a reading is reused for 5 minutes. A queued run, and an
+  in-progress run whose jobs were not listed, each count as one job, so the
+  counts are lower bounds when a cap truncates. The counts appear as
+  `ciPressure.queuedJobs` / `runningJobs` in `/api/status` and in the
+  `ci pressure org jobs` log line.
 
 ```yaml
 governor:
@@ -403,8 +434,15 @@ governor:
     queued_saturated: 20
     oldest_queued_busy: 10m
     oldest_queued_saturated: 30m
+    # scope: org only; 0 (the default) is off
+    running_jobs_busy: 0     # e.g. 50 for a 60-job hosted-runner cap
+    running_jobs_saturated: 0
+    queued_jobs_busy: 0
+    queued_jobs_saturated: 0
 ```
 
 Implementation: `src/pkg/config/ci_pressure.go`,
 `src/cmd/hive/ci_pressure_decision.go`, `src/pkg/github/ci_pressure.go`,
-`src/pkg/cipressure/admission.go`.
+`src/pkg/github/ci_pressure_org_jobs.go`, `src/pkg/cipressure/admission.go`,
+`src/pkg/dashboard/contribute_ci_pressure.go`,
+`src/pkg/scheduler/ci_pressure_claims.go`.

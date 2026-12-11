@@ -93,6 +93,10 @@ type FixPR struct {
 	// fix is the bottom of that stack and lands with it, so the fix-main
 	// task targets the stack, not a second fix (hivecommons/hive#22656).
 	CarriedBy int `json:"carried_by,omitempty"`
+	// HeadRef is the fix PR's head branch when it is in the repository
+	// itself, empty for a fork or when unknown. Under active stacking
+	// (hivecommons/hive#22889) a new PR based on it opens while main is red.
+	HeadRef string `json:"head_ref,omitempty"`
 }
 
 // Fact is a repo whose default branch has had a required check red for

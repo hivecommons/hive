@@ -1,1 +1,0 @@
-- Claim scans that cannot reach GitHub at all (DNS lookup failure, connection refused, transport timeout) now log once per repo at Info as transient instead of repeating a Warn every tick, so a hive with a flaky network no longer files `merged-pr-claim scan failed for repo` as an `unclassified_error_repeated` self-report (#22832).

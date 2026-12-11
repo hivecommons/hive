@@ -1004,7 +1004,12 @@ type StatusPayload struct {
 	// permissions / credentials, repo target, no projects, no agents). The
 	// SPA appends an "open the 🧭 Guide → step …" tip wherever these are
 	// rendered and keeps the Guide chip visible while any is active.
-	OnboardingIssues  []OnboardingIssue  `json:"onboardingIssues,omitempty"`
+	OnboardingIssues []OnboardingIssue `json:"onboardingIssues,omitempty"`
+	// Onboarding is the getting-started gate state (#22979): the required
+	// setup steps (github-app, logins) with done and a one-line reason, the
+	// same body GET /api/onboarding/status serves, so a client sees a step
+	// finish on the status stream without polling.
+	Onboarding        *OnboardingStatus  `json:"onboarding,omitempty"`
 	InferenceBackends []InferenceBackend `json:"inferenceBackends,omitempty"`
 	SystemAlerts      []SystemAlert      `json:"systemAlerts,omitempty"`
 	HubBanner         *HubBannerState    `json:"hubBanner,omitempty"`
@@ -2138,6 +2143,7 @@ func (s *Server) registerCoreRoutes() {
 	}
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)
 	s.mux.HandleFunc("GET /api/status/summary", s.handleStatusSummary)
+	s.mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
 	s.mux.HandleFunc("GET /api/classifier/stats", s.handleClassifierStats)
 	s.mux.HandleFunc("POST "+adminMCPEndpointPath, s.handleAdminMCP)
 	s.mux.HandleFunc("GET /api/overview/issues.csv", s.handleOverviewIssuesCSV)
@@ -3022,6 +3028,11 @@ func (s *Server) isPublicPath(path string) bool {
 		// public, so its same-origin theme CSS and contributor-scoped picker data
 		// must be public too. The owner-only config API remains private.
 		return true
+	case path == "/api/skins" || path == "/api/skin.css":
+		// Built-in skin catalogue and compiled skin CSS (ADR-0102). Public for
+		// the same reason as /api/themes and /api/theme.css, which they wrap:
+		// they carry only presentation, never data or permissions.
+		return true
 	case path == "/tokens.css":
 		// Shared ADR-0018 design-token sheet. /contribute is public when a
 		// spoke uses dashboard auth, so its same-origin stylesheet must be public
@@ -3538,6 +3549,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 		onboardingCfg = s.deps.Config
 	}
 	status.OnboardingIssues = onboardingIssuesFor(status, onboardingCfg)
+	status.Onboarding = onboardingStatusFor(status)
 
 	status.InferenceBackends = s.buildInferenceBackends()
 	status.Spektacular = s.SpektacularStatus()

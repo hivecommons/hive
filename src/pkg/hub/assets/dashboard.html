@@ -13540,15 +13540,22 @@
       }
     }
 
+    /* #22976: no GitHub credential → stop polling for this page load; a failed
+       call → wait before asking again instead of retrying on every admin poll. */
+    var _hubGHRateLimitsUnavailable = false;
+    var _hubGHRateLimitsRetryAt = 0;
+    var HUB_GH_RATE_LIMITS_FAILURE_BACKOFF_MS = 10 * 60 * 1000;
     async function loadHubGHRateLimits() {
       if (!_isAdmin) return;
+      if (_hubGHRateLimitsUnavailable || Date.now() < _hubGHRateLimitsRetryAt) return;
       var panel = document.getElementById('hub-gh-rate-limits-panel');
       var summary = document.getElementById('hub-gh-rate-limits-summary');
       if (!panel || !summary) return;
       try {
         var resp = await fetch('/api/gh-rate-limits');
-        if (!resp.ok) return;
+        if (!resp.ok) { _hubGHRateLimitsRetryAt = Date.now() + HUB_GH_RATE_LIMITS_FAILURE_BACKOFF_MS; return; }
         var data = await resp.json();
+        if (data && data.available === false) { _hubGHRateLimitsUnavailable = true; panel.hidden = true; return; }
         var core = data.core || {};
         var search = data.search || {};
         var gql = data.graphql || {};
@@ -13558,7 +13565,7 @@
           ' · search ' + esc(String(search.remaining ?? '?')) + '/' + esc(String(search.limit ?? '?')) +
           ' · graphql ' + esc(String(gql.remaining ?? '?')) + '/' + esc(String(gql.limit ?? '?')) + top;
         panel.hidden = false;
-      } catch(e) {}
+      } catch(e) { _hubGHRateLimitsRetryAt = Date.now() + HUB_GH_RATE_LIMITS_FAILURE_BACKOFF_MS; }
     }
 
 

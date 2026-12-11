@@ -239,6 +239,10 @@ work. The workflow is default-off: with the selected planning engine's
 engine; `runs.openspec.enabled` / `runs.speckit.enabled` for the optional
 engines, see [Selecting a planning engine](spektacular.md#selecting-a-planning-engine)),
 Hive does not create the first stage lease and does not start the poll loop.
+Settings -> Features -> Long-running runs carries both the **Planning engine**
+select and the optional engines' enable switches, binary paths and poll
+intervals, so the workflow can be turned on from the dashboard as well as from
+hive.yaml.
 
 ## How a run starts
 

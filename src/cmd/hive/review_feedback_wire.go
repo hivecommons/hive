@@ -264,6 +264,13 @@ type reviewRerequester interface {
 	RerequestReview(ctx context.Context, repo string, number int, reviewer, head string) error
 }
 
+// staleApprovalRerequester is the write the sweep needs to re-request a
+// reviewer whose approval predates the head (hivecommons/hive#22901). A
+// source without it skips the step.
+type staleApprovalRerequester interface {
+	RerequestStaleApproval(ctx context.Context, repo string, number int, reviewer, head string) error
+}
+
 // reviewRerequestMemory is the set of (PR, reviewer, head) keys the sweep
 // already re-requested in this process.
 type reviewRerequestMemory struct {
@@ -338,6 +345,41 @@ func (s reviewFeedbackSweep) rerequestAddressedReviews(ctx context.Context, repo
 	}
 }
 
+// rerequestStaleApprovals re-requests the review of each person whose
+// approval predates the head (github.StaleApprovals: a review on an earlier
+// commit, or an lgtm a later push took away), once per (reviewer, head), and
+// posts one short note saying so (hivecommons/hive#22901). A push after
+// approval otherwise could leave the PR stripped of Prow's lgtm and stalled
+// with nobody told. The hive never approves or re-labels on a person's behalf.
+func (s reviewFeedbackSweep) rerequestStaleApprovals(ctx context.Context, repo string, number int, fb github.PRFeedback, res *reviewFeedbackResult) {
+	head := strings.TrimSpace(fb.HeadSHA)
+	if head == "" || len(fb.StaleApprovals) == 0 {
+		return
+	}
+	rr, ok := s.Source.(staleApprovalRerequester)
+	if !ok {
+		return
+	}
+	for _, sa := range fb.StaleApprovals {
+		key := reviewRerequestKey(repo, number, sa.Reviewer, head)
+		if sa.Rerequested || s.Rerequests.has(key) {
+			continue
+		}
+		if err := rr.RerequestStaleApproval(ctx, repo, number, sa.Reviewer, head); err != nil {
+			res.Errors++
+			s.Logger.Warn("review feedback: could not re-request a stale approver, retrying next pass", "repo", repo, "pr", number, "reviewer", sa.Reviewer, "head", head, "error", err)
+			continue
+		}
+		if err := s.Source.CreateIssueComment(ctx, repo, number, github.StaleApprovalNote(sa, head)); err != nil { // writeback:solicited the reviewer's own approval on this hive-authored PR, now stale on a new head
+			s.Logger.Warn("review feedback: re-requested a stale approver but the note was not posted, retrying next pass", "repo", repo, "pr", number, "reviewer", sa.Reviewer, "head", head, "error", err)
+			continue
+		}
+		s.Rerequests.add(key)
+		res.Rerequested++
+		s.Logger.Info("review feedback: approval predates the head, reviewer re-requested", "repo", repo, "pr", number, "reviewer", sa.Reviewer, "head", head, "via", sa.Via, "approved", sa.ApprovedSHA, "review", sa.ReviewID)
+	}
+}
+
 // reviewFeedbackResult counts one pass, for tests and the summary line.
 type reviewFeedbackResult struct {
 	Checked, Kicked, Debounced, CapReached, NeedsHuman, Errors int
@@ -386,6 +428,7 @@ func (s reviewFeedbackSweep) run(ctx context.Context, parse func(key string) (re
 			continue
 		}
 		s.rerequestAddressedReviews(ctx, repo, number, fb, &res)
+		s.rerequestStaleApprovals(ctx, repo, number, fb, &res)
 		s.answerCommandRequests(ctx, repo, number, fb.CommandRequests)
 		if s.Rules != nil {
 			s.applyRuleReplies(repo, number, fb.HiveReplies)

@@ -160,7 +160,7 @@ func (l *Launcher) resolveCopy(ctx context.Context, ns string, spec sandbox.Laun
 	if len(spec.Command) == 0 {
 		return nil, errors.New("kubejob: workspace_transport: copy needs an explicit command to run behind the job bridge; this launch has none")
 	}
-	image, err := l.resolveRelays(ctx, ns)
+	image, err := l.resolveHiveImagePlan(ctx, ns)
 	if err != nil {
 		return nil, err
 	}

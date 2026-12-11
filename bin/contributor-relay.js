@@ -5399,10 +5399,12 @@ function ompEffortValue(v) {
 }
 
 // observedOmpEffort: the thinkingLevel of the last thinking_level_change in
-// the newest omp session record - what omp actually switched to mid-session.
+// the newest omp session record this relay's process wrote - what omp
+// actually switched to mid-session. A previous process's session is not
+// consulted (#22887); with nothing current, no effort is observed.
 function observedOmpEffort() {
   let newest = null;
-  try { newest = newestByMtime(ompSessionFiles()); } catch (_) { return ''; }
+  try { newest = newestOmpSession(); } catch (_) { return ''; }
   if (!newest) return '';
   try {
     return lastJsonlMatch(newest, OMP_SESSION_MAX_BYTES, (line) => {
@@ -5471,7 +5473,10 @@ function detectBobModel() {
 // model_change or assistant record, wherever it is in the file (#22029) (the
 // model ACTUALLY running, so a mid-task /model switch is reflected) with
 // config.yml's modelRoles.default as the fallback; its effort comes from the
-// config spelling, since the session record carries none. The advisor comes
+// config spelling, since the session record carries none. Only a session the
+// process this relay launched has written counts (#22887, bounded like
+// newestCodexRollout #21736): an older transcript describes an earlier omp
+// process, not this one. The advisor comes
 // from config.yml's modelRoles.advisor when the advisor is enabled, or from a
 // __advisor.jsonl sidecar next to the newest session when one exists; an
 // assistant turn in that sidecar counts even when config.yml says the advisor
@@ -5599,6 +5604,28 @@ function ompSessionFiles() {
     }
   }
   return files;
+}
+
+// newestOmpSession: the newest omp session file modified since this relay
+// started, or null. The sessions directory also holds the PREVIOUS omp
+// process's transcripts, and nothing ties a file to the process this relay
+// launched: between the relay's start and the new process's first written
+// record, the newest file by mtime alone is the old process's, so at
+// authentication the hub was told the previous model and put it in
+// attribution lines (#22887). Bounded like newestCodexRollout (#21736) —
+// before the new process writes anything, config.yml is the better answer,
+// and the pane's startup-fallback warning still overrides it.
+function newestOmpSession() {
+  const startedMs = Date.parse(relayStartedAt);
+  let best = null;
+  let bestMtime = -1;
+  for (const f of ompSessionFiles()) {
+    try {
+      const m = fs.statSync(f).mtimeMs;
+      if (m >= startedMs && m > bestMtime) { bestMtime = m; best = f; }
+    } catch (_) {}
+  }
+  return best;
 }
 
 // ompProviderCredentialState reads the credential store omp runs against —
@@ -5761,7 +5788,7 @@ function detectOmpSelection() {
   const out = { model: configured.model, effort: configured.effort, advisorModel: '', advisorEffort: '', source: configured.model ? 'config' : '' };
 
   let newest = null;
-  try { newest = newestByMtime(ompSessionFiles()); } catch (_) {}
+  try { newest = newestOmpSession(); } catch (_) {}
   if (newest) {
     // The newest model_change, or the newest assistant turn (omp stamps the
     // model on every one), is what omp is running now. Either can be far
@@ -6041,11 +6068,13 @@ function claudeUsageSince(sinceMs) {
 // ompUsageSince sums omp's per-role token usage since the task began: the
 // main session's assistant turns (the planner's turns are prewalk when
 // prewalk is on, everything else is the executor) and the __advisor.jsonl
-// sidecar's turns for the advisor (#22349). omp records carry usage when the
+// sidecar's turns for the advisor (#22349). Only a session written since this
+// relay started is read (#22887), so a task's usage never comes from the
+// previous process's records. omp records carry usage when the
 // version writes it; one that does not reports no usage at all.
 function ompUsageSince(sinceMs) {
   let newest = null;
-  try { newest = newestByMtime(ompSessionFiles()); } catch (_) { return null; }
+  try { newest = newestOmpSession(); } catch (_) { return null; }
   if (!newest) return null;
   const planner = detectedPrewalk.plannerModel;
   const out = sumUsageSince(newest, sinceMs, (obj) => {
@@ -7890,10 +7919,16 @@ function blockingPromptKey(text) {
 // The last disabled-credential cause the omp gate below logged, so a poll
 // that finds the same one every CLI_READY_POLL_MS says it once.
 let ompBlockedCauseLogged = '';
+// The pane text getCLIState() last classified ('' when the capture failed),
+// so waitForCLI() can ask a second question of the same frame without
+// capturing it again.
+let lastCLIStateText = '';
 
 function getCLIState() {
+  lastCLIStateText = '';
   try {
     const text = capturePaneText();
+    lastCLIStateText = text;
     const state = classifyReadiness(text, BACKEND);
     if (state === 'quota-exhausted') enterQuotaHold(paneQuotaExhaustion(text));
     // omp could not use its configured default and said what it runs
@@ -8127,6 +8162,18 @@ function setCLINotReadyReason(reason) {
   writeRelayStatus();
 }
 
+// A pane that stays at 'starting' while paneLooksBlockedOnHuman() sees a menu
+// or question is a CLI dialog the readiness classifier does not know
+// (hivecommons/hive#22725: Claude's fullscreen-renderer upsell sat there
+// silently, cli_reason null, until a human happened to attach). After this
+// many consecutive such polls the wait gets a reason naming the attach
+// command, so the status file and log say why. No keys are sent: answering an
+// unknown dialog blind could pick anything.
+const UNRECOGNISED_DIALOG_CONFIRM_TICKS = 3;
+function unrecognisedDialogReason() {
+  return `${BACKEND} is showing a dialog the relay does not recognise; attach and answer it: ${ATTACH_COMMAND}`;
+}
+
 // answerClaudeBypassConsent answers the consent dialog if it is on screen.
 // Returns true when the dialog was present (whatever came of the answer), so
 // the caller skips the rest of this poll.
@@ -8192,6 +8239,7 @@ function waitForCLI() {
   let dismissAttempts = 0;
   let relaunchedAfterExit = false;
   let needsLoginTicks = 0;
+  let unrecognisedDialogTicks = 0;
   return new Promise((resolve, reject) => {
     const start = Date.now();
     const check = () => {
@@ -8285,9 +8333,17 @@ function waitForCLI() {
         }
         setTimeout(check, CLI_READY_POLL_MS);
       } else if (Date.now() - start > CLI_READY_TIMEOUT_MS) {
-        reject(new Error('CLI did not become ready within timeout'));
+        reject(new Error(`CLI did not become ready within timeout${cliNotReadySuffix()}`));
       } else {
         needsLoginTicks = 0;
+        const blockedOnHuman = paneLooksBlockedOnHuman(lastCLIStateText);
+        unrecognisedDialogTicks = blockedOnHuman ? unrecognisedDialogTicks + 1 : 0;
+        if (unrecognisedDialogTicks === UNRECOGNISED_DIALOG_CONFIRM_TICKS) {
+          setCLINotReadyReason(unrecognisedDialogReason());
+          console.log(`CLI not ready yet${cliNotReadySuffix()}`);
+        } else if (!blockedOnHuman && cliNotReadyReason === unrecognisedDialogReason()) {
+          setCLINotReadyReason(null);
+        }
         setTimeout(check, CLI_READY_POLL_MS);
       }
     };
@@ -14312,6 +14368,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     tailLinesReversed,
     readFileTail,
     newestByMtime,
+    newestOmpSession,
     nextSeq,
     modelFlagFor,
     sleepMs,

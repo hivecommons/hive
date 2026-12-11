@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 func TestHiveGateLabelsBlockExactlyLikeHold(t *testing.T) {
@@ -118,6 +120,8 @@ type migrationFake struct {
 type migrationItem struct {
 	holdActor string
 	comments  []map[string]any
+	// author, when set, is the item's opener as a Bot account (the App).
+	author string
 }
 
 func appComment(body string) map[string]any {
@@ -142,7 +146,12 @@ func (f *migrationFake) serve(t *testing.T) *httptest.Server {
 			}
 			out := []map[string]any{}
 			for n := range f.items {
-				out = append(out, map[string]any{"number": n, "labels": []map[string]string{{"name": "hold"}}})
+				entry := map[string]any{"number": n, "labels": []map[string]string{{"name": "hold"}}}
+				if item := f.items[n]; item.author != "" {
+					entry["user"] = map[string]string{"login": item.author, "type": "Bot"}
+					entry["pull_request"] = map[string]string{"url": "x"}
+				}
+				out = append(out, entry)
 			}
 			_ = json.NewEncoder(w).Encode(out)
 			return
@@ -249,5 +258,46 @@ func TestMigrateHiveAppliedHoldsWithoutAppLoginTouchesNothing(t *testing.T) {
 	c.SetRepos([]string{"acme/widget"})
 	if res, err := c.MigrateHiveAppliedHolds(context.Background()); err != nil || res.Relabeled != 0 {
 		t.Fatalf("(%+v, %v), want a no-op", res, err)
+	}
+}
+
+// hivecommons/hive#22879: KindHoldGateNotice is own-only, so the migration
+// must tell the write-back gate that an App-opened PR is the hive's own.
+// Under a default gate (no writeback block) the level-held `hold` on the
+// hive's own PR is swapped; on a person's PR the gate refuses, the refusal
+// is counted as refused (not skipped) and the `hold` stays.
+func TestMigrateHiveAppliedHoldsUnderDefaultWritebackGate(t *testing.T) {
+	const (
+		hiveOwnPR = 1
+		personsPR = 2
+	)
+	notice := []map[string]any{appComment(levelHoldNotice("operations"))}
+	f := &migrationFake{items: map[int]migrationItem{
+		hiveOwnPR: {holdActor: testHiveAppBotLogin, author: testHiveAppBotLogin, comments: notice},
+		personsPR: {holdActor: testHiveAppBotLogin, comments: notice},
+	}}
+	srv := f.serve(t)
+	c := NewClientForTest(srv.URL, "acme", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c.SetAppBotLogin(testHiveAppBotLogin)
+	c.SetRepos([]string{"acme/widget"})
+	gate := writeback.New(writeback.Config{}.WithRepoOwner("acme"), writeback.Deps{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, "")
+	gate.ObserveRepo("acme/widget")
+	c.SetWritebackGate(gate)
+
+	res, err := c.MigrateHiveAppliedHolds(context.Background())
+	if err != nil {
+		t.Fatalf("MigrateHiveAppliedHolds: %v", err)
+	}
+	if res.Relabeled != 1 || res.Refused != 1 || res.Skipped != 0 {
+		t.Fatalf("result = %+v, want 1 relabeled, 1 refused, 0 skipped", res)
+	}
+	if got := f.added[hiveOwnPR]; len(got) != 1 || got[0] != DefaultReadyForReviewLabel {
+		t.Errorf("hive's own PR added %v, want [ready-for-review]", got)
+	}
+	if got := f.removed[hiveOwnPR]; len(got) != 1 || got[0] != "hold" {
+		t.Errorf("hive's own PR removed %v, want [hold]", got)
+	}
+	if len(f.added[personsPR]) != 0 || len(f.removed[personsPR]) != 0 || len(f.comments[personsPR]) != 0 {
+		t.Errorf("person's PR was touched (added=%v removed=%v comments=%v); the gate refused it", f.added[personsPR], f.removed[personsPR], f.comments[personsPR])
 	}
 }

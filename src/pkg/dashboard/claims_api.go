@@ -197,6 +197,14 @@ func (h *ContributeWSHub) recordContributorClaim(c *ContributorConnection, repoF
 	}
 	if res.Outcome.Changed() {
 		h.forgetContributorClaimRelease(identityOf(c), claims.Key(repoFull, number))
+	} else if _, human := claims.ParseHumanClaimReason(res.Reason); human {
+		// hivecommons/hive#23019: a person's claim on the forge (assignee,
+		// /claim comment, claimed-by-human label) is the admission check
+		// working as designed, not a runtime fault. Logged at Warn it fed the
+		// unclassified_error_repeated self-report every time selection offered
+		// the issue again.
+		h.logger.Info("[claims] contributor claim refused: a person holds the issue",
+			"repo", repoFull, "number", number, "holder", holder, "reason", res.Reason)
 	} else {
 		// Another holder or the live admission check refused the claim.
 		h.logger.Warn("[claims] contributor claim refused",

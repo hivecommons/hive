@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/scheduler"
@@ -1070,6 +1071,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				continue
 			}
 		}
+		// #22936: CI busy or worse in enforce mode pauses new issue tasks here.
+		if h.ciPressureRelayPaused(repo.Full) {
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[filterCIPressure] += len(repo.ActionableIssues)
+			continue
+		}
 		if h.repoUnmintable(repo.Full, time.Now()) {
 			unmintableRepoSeen = true
 			// #7869: the App could not mint a token scoped to this repo moments ago
@@ -1532,7 +1539,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		}
 		if repoScope.restricts() {
 			msg := h.taskUnavailable(taskUnavailableNoSelectedWork)
-			for _, reason := range []string{filterUnsupportedForge, filterMissingForgejoCredential, filterForgejoCapabilityRequired, filterForgejoTierIneligible, filterForgejoExternalUnsupported} {
+			for _, reason := range []string{filterUnsupportedForge, filterMissingForgejoCredential, filterForgejoCapabilityRequired, filterForgejoTierIneligible, filterForgejoExternalUnsupported, filterCIPressure} {
 				if count := filtered[reason]; count > 0 {
 					if msg.Filtered == nil {
 						msg.Filtered = make(map[string]int)
@@ -1551,6 +1558,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 		}
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 		msg.Message = contributorRepoPushHoldIdleMessage(pushHeldRepos)
+		if msg.Message == "" && filtered[filterCIPressure] > 0 {
+			msg.Message = ciPressureRelayIdleMessage
+		}
 		msg.Filtered = filtered
 		return msg
 	}
@@ -1808,6 +1818,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 			h.rollbackAssignmentClaim(c, taskID, result.Outcome.Changed())
 			if result.Outcome.Changed() {
 				ledger.ReleaseByHolderID(identityOf(c), "claim admission failed", chosen.ref.Key())
+			}
+			// hivecommons/hive#23019: a person's claim outlasts this pass, so
+			// without a cooldown the next poll picks the same issue, is refused
+			// again, and repeats every minute. Keep the pair apart for the
+			// reclaim window; other contributors are judged on their own.
+			if _, human := claims.ParseHumanClaimReason(result.Reason); human && err == nil {
+				h.bookReclaimCooldown(identityOf(c), chosen.ref.Key())
 			}
 			msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 			msg.Filtered = map[string]int{filterAdmission: 1}

@@ -227,7 +227,7 @@ var requiredCalls = []struct{ file, fn, call string }{
 	{"crux/proxy/github_proxy_mitm.go", "proxy.(*GitHubProxy).proxyHTTPHostFor", "sanitizeAgentWriteProse"},
 	{"crux/pushbroker/pushbroker.go", "pushbroker.(*Broker).Run", "sanitizeHeadCommitMessage"},
 	{"pkg/github/write_surface.go", "github.(*Client).relayBody", "Sanitize"},
-	{"pkg/github/pullrequest.go", "github.(*Client).CreatePR", "Sanitize"},
+	{"pkg/github/pullrequest.go", "github.(*Client).createPR", "Sanitize"},
 	{"pkg/github/pullrequest.go", "github.(*Client).MergePRVia", "Sanitize"},
 	{"pkg/notify/notify.go", "notify.(*Notifier).Send", "Sanitize"},
 }

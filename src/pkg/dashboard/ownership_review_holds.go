@@ -169,6 +169,24 @@ func reviewAnsweredWaiting(o *Ownership) bool {
 	return o != nil && o.WaitingElsewhere && !o.YourTurn && strings.HasSuffix(o.Reason, reviewAnsweredWaitTail)
 }
 
+// answeredFixCapReason says the answer is recorded but no fix kick will
+// carry it out: the fix cycle cap is spent on this head.
+func answeredFixCapReason(req review.HumanChangeRequest) string {
+	who := "You"
+	if a := strings.TrimSpace(req.Actor); a != "" {
+		who = "@" + a
+	}
+	return who + " answered Hive's review on this head, but the fix cycle cap is reached on this head and no fix kick will be sent. Push the fix yourself, /hive decision approve, or close it"
+}
+
+// headFixCapReached reports whether the verdict on pr's current head is a
+// requires_human hold the fix cycle cap placed (review.FixCycleCapReached):
+// the fix dispatcher sends no further kick for this head, answered or not.
+func (e ownershipEnv) headFixCapReached(pr github.PullRequest) bool {
+	current, _ := pipeline.HeadVerdict(e.reviewVerdicts, github.ReviewQueueEntry{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA})
+	return pipeline.RequiresHuman(current) && review.FixCycleCapReached(*current)
+}
+
 // answeredPushRefusedReason says the answer is recorded but cannot be
 // carried out: the hive cannot push the branch.
 func answeredPushRefusedReason(req review.HumanChangeRequest, why string) string {
@@ -248,7 +266,8 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 	// swarm asks again. Danathar/dns-failover#155 stayed "Hive's review needs
 	// a human decision" for over an hour after the hive moved it to
 	// 070-fixing on the owner's answer. A dispatcher hold (fix cap, no
-	// fixer) or the loop cap is still the owner's.
+	// fixer), the loop cap, or a requires_human verdict the fix cycle cap
+	// placed on this head is still the owner's.
 	if req, ok := e.answeredChangeRequest(pr, holds); ok {
 		// An answer only the hive's fixer could carry out, on a branch the
 		// hive cannot push, leaves the PR with the person who answered
@@ -257,6 +276,12 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 			if why := e.adoptedPushRefused(pr); why != "" {
 				return yourTurn(OwnershipReasonAdoptedPushRefused, answeredPushRefusedReason(req, why)), true
 			}
+		}
+		// The fix cycle cap made the head's verdict requires_human: no fix
+		// kick follows the answer, so nobody else has the ball
+		// (projectbluefin/common#1855).
+		if e.headFixCapReached(pr) {
+			return yourTurn(OwnershipReasonReviewLoopCap, answeredFixCapReason(req)), true
 		}
 		var rest []pipeline.ReviewHold
 		for _, h := range holds {
