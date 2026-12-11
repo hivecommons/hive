@@ -1,1 +1,0 @@
-- When review feedback on a hive-opened PR is routed to a fallback agent because the agent that opened it is not available, the proxy's review-thread gate now lets that routed agent reply in the PR's review threads (on that PR only, for 24 hours after the kick), instead of refusing every reply and handing it to a person (#22880).

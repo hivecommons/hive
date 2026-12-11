@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.153.0)
+
+### Added
+
+- Skins: a `?skin=` try-on bar (preview banner with Copy skin link, Apply and Dismiss, no bar for `?skin=off` safe mode) and a Settings → Skins tab with a Gallery (hover preview and one-click apply over the built-in, installed and saved catalogue), owner-only Layouts (per-device skin picks), Policy (viewer_choice, allowed_sources, min_tier, channel, auto_update) and Advanced (library import, hub install, export, document management, authoring contract) sections, with the Skin Studio moved into the tab (#23020, #23021; umbrella #22969).
+- **Active stacking re-targets the next layer when a layer closes unmerged.** With `governor.stacked_prs.mode` set to `dependent` or `family`, when a hive-built stack layer is closed without merging the hive re-targets the next hive layer to the closed layer's base, labels it `hive/stack-retargeted` and leaves a note; every automerge lane refuses it until each check on its head has run again at the new base and passed, so a green from the old base never merges it. Merged layers and stacks a person built are left alone (#22847).
+
+### Fixed
+
+- When review feedback on a hive-opened PR is routed to a fallback agent because the agent that opened it is not available, the proxy's review-thread gate now lets that routed agent reply in the PR's review threads (on that PR only, for 24 hours after the kick), instead of refusing every reply and handing it to a person (#22880).
+- **A stale `--force-with-lease` push now actually refreshes.** When an agent's rework push was refused with `(stale info)` or `(fetch first)`, the push relay's recovery fetched the remote branch into a hive-owned scratch repository that git refused to open (it had no `HEAD` and no `refs/`), so every refresh failed with `lease rejected: could not refresh the remote branch: fatal: not a git repository` until the request ran out of attempts and raised a `push_branch_lease_rejected` fleet report. The scratch repository is now complete, and it carries the checkout's shallow list, so the fetched head is compared correctly from a shallow clone as well. A rework whose remote moved only by a fast-forward or by the lane's own commits is pushed again with the refreshed lease, as the documented recovery always intended. ([#23108](https://github.com/hivecommons/hive/issues/23108))
+- The adjudicator (reviewer lane) is no longer kicked again and again for an escalated PR its contract tells it to skip. The lane's work list offered every escalated PR, including another bot's, such as a `github-actions[bot]` workflow PR that the bot-PR fix-loop sweep had escalated. The adjudicator skipped it on every kick and nothing changed. `ci-failing.json` rows now carry `hive_bot_authored`, which is set only when one of the hive's own identities authored the PR (the GitHub App bot, `project.ai_author`, or a `github.additional_bot_logins` entry). The lane lists only marked rows, so a lane whose only escalations belong to other bots is idle and its scheduled kick is not sent ([#23127](https://github.com/hivecommons/hive/issues/23127)).
+- The "review dispatch is disabled" self-report no longer fires on a hive that simply has review off: it now files only when a merge gate still requires a swarm verdict (`governor.review_gate.mode: enforce`, or the contributor lane's `require_reviewer_verdict` with a reviewer agent configured), names that knob, and advises `review.require_approval: true` instead of `review.fan_out: true`, which on its own dispatches no reviewer (#23165).
+
 ## 2026-12-11 (v6.152.0)
 
 ### Added
