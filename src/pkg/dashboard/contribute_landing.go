@@ -3486,10 +3486,10 @@ function renderEffectiveVerdicts(d){
     var group=rows.filter(function(r){return r.verdict===v[0];});
     if(!group.length)return;
     html+='<div class="effective-verdict-group verdict-'+v[0]+'"><div class="effective-verdict-head">'+esc(v[1])+' &middot; '+group.length+'</div>'+group.map(function(r){
-      // #23154: the server folds spelling variants and puts the CLI in the
-      // heading, so two rows of one model never read alike; merged spellings
-      // stay in the hover text.
-      var heading=r.heading||(r.model||'unknown');
+      // #23154/#23109: the server folds spelling variants and puts the effort
+      // label and CLI in the heading, so two rows of one model never read
+      // alike; merged spellings stay in the hover text.
+      var heading=r.heading||((r.model||'unknown')+' ('+(r.effort_label||r.effort||'unknown')+')');
       var seen=(r.model_spellings&&r.model_spellings.length>1)?('seen as: '+r.model_spellings.join(', ')):'';
       var tip=(r.configuration||'configuration unknown')+(seen?'\n'+seen:'');
       return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span><div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div><div class="effective-sub">'+esc(r.reason||'')+'</div></div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
@@ -3592,11 +3592,11 @@ function renderEffectiveModels(data){
         }).join('<br>');
         var splitLabel=x.configuration?(' · '+esc(x.configuration)):(x.effort?(' · effort '+esc(x.effort)):'');
         var seenSpellings=(x.model_spellings&&x.model_spellings.length>1)?(' · seen as '+esc(x.model_spellings.join(', '))):'';
-        var heading=x.heading||((x.model||'unknown')+(x.effort?' ('+x.effort+')':''));
+        var heading=x.heading||((x.model||'unknown')+(x.config_id||x.effort?' ('+(x.effort_label||x.effort||'unknown')+')':''));
         var versionLabel=(x.model_versions&&x.model_versions.length)?(' · v '+esc(x.model_versions.join(', '))):'';
         var tierRow='';
         if(showTiers&&x.tier&&x.tier!==lastTier){lastTier=x.tier;tierRow='<tr class="effective-tier-row"><td colspan="13">Tier '+Number(x.tier)+' · differences within a tier are not significant</td></tr>';}
-        return tierRow+'<tr><td><div class="effective-model">'+(x.effectiveness_rank?'#'+Number(x.effectiveness_rank)+' ':'')+esc(heading)+'</div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+seenSpellings+versionLabel+(x.tier?' · tier '+Number(x.tier):'')+'</div></td>'+
+        return tierRow+'<tr><td><div class="effective-model"><b>'+(x.effectiveness_rank?'#'+Number(x.effectiveness_rank)+' ':'')+esc(heading)+'</b></div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+seenSpellings+versionLabel+(x.tier?' · tier '+Number(x.tier):'')+'</div></td>'+
           '<td>'+effectiveScoreCell(x)+'</td>'+
           '<td>'+effectiveBreadthCell(x)+'</td>'+
           '<td>'+effectiveDifficultyCell(x)+'</td>'+

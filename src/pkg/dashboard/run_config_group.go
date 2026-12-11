@@ -111,13 +111,21 @@ func groupedRunConfig(rc RunConfig) RunConfig {
 // executor model, its effort, and the CLI backend, e.g.
 // "claude-sonnet-5.5 (medium) · claude". Every surface uses it so two
 // configurations of one model cannot share a heading just because their
-// names happen to fold to the same model.
+// names happen to fold to the same model. The effort is always explicit
+// (hivecommons/hive#23109): a missing one reads "unknown" and an unresolved
+// default "default (unverified)".
 func (rc RunConfig) Heading() string {
+	return rc.headingWithEffort(modelStatsEffortLabel(rc.ExecutorEffort, 0))
+}
+
+// headingWithEffort is Heading with effortLabel in the parentheses, so a row
+// that folds in verified-default runs reads "(medium · default)".
+func (rc RunConfig) headingWithEffort(effortLabel string) string {
 	model := modelfamily.Canonical(rc.ExecutorModel)
 	if model == "" {
 		model = modelfamily.Unknown
 	}
-	if effort := strings.TrimSpace(rc.ExecutorEffort); effort != "" {
+	if effort := strings.TrimSpace(effortLabel); effort != "" {
 		model += " (" + effort + ")"
 	}
 	if cli := strings.TrimSpace(rc.Backend); cli != "" {

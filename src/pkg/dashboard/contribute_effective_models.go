@@ -313,6 +313,9 @@ type contributeEffectiveModelRow struct {
 	// with no run configuration lands in the explicit "configuration
 	// unknown" bucket and is never merged into solo.
 	Effort        string `json:"effort,omitempty"`
+	EffortLabel   string `json:"effort_label,omitempty"`
+	InferredRuns  int    `json:"inferred_runs,omitempty"`
+	UnknownRuns   int    `json:"unknown_runs,omitempty"`
 	ConfigID      string `json:"config_id,omitempty"`
 	Configuration string `json:"configuration,omitempty"`
 	// ModelVersions is the distinct provider-reported model versions
@@ -355,6 +358,8 @@ type contributeEffectiveModelRow struct {
 
 type effectiveRunStats struct {
 	Runs                  int
+	InferredRuns          int
+	UnknownRuns           int
 	VerifiedPRRuns        int
 	FailedRuns            int
 	TaskFailedRuns        int
@@ -415,6 +420,7 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
 	applyAttributedPRHistoryCoverage(&cov, history, prs, windowDur, now)
 	runs = clampRunsToPRHistory(runs, &cov, now)
+	prs, runs = s.modelStatsEfforts(prs, runs)
 	resp := aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs, actionable.PRs.Items), now, attribution, opts)
 	resp.Coverage = cov
 	annotateEffectiveModelRateIntervals(&resp)
@@ -708,6 +714,12 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 			continue
 		}
 		st.Runs++
+		switch effortSourceOfClass(rec) {
+		case effortSourceInferredDefault:
+			st.InferredRuns++
+		case effortSourceUnknown:
+			st.UnknownRuns++
+		}
 		// Per-role token usage (#22331 family): folded in after the run
 		// counts so a usage-known run is exactly a run the row already
 		// counts, and an environment failure never reports model work.
@@ -829,6 +841,7 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 		return
 	}
 	row.RunCount = st.Runs
+	row.InferredRuns, row.UnknownRuns = st.InferredRuns, st.UnknownRuns
 	row.VerifiedPRRuns = st.VerifiedPRRuns
 	row.FailedRuns = st.FailedRuns
 	row.TaskFailedRuns = st.TaskFailedRuns
