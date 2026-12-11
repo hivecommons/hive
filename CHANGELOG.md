@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.142.0)
+
+### Added
+
+- **CI pressure now pauses new implementation work at busy, and can read the org-wide hosted-runner job load.** With `governor.ci_pressure.mode: enforce` and a repository at `busy` or worse, the contributor relay stops admitting new issue tasks there (`ci_pressure` in `task_unavailable.filtered`, logged as `ci pressure: relay admission paused` with the level and queue numbers), standby auto-dispatch skips such an item, and the hive's implementing kicks no longer offer that repository's issues and carry a `CI PRESSURE` notice. Fix-pr tasks, reviews and eval tasks continue. `observe` only logs what would pause, and `off` changes nothing. Under `scope: org` the new optional thresholds `queued_jobs_busy`, `queued_jobs_saturated`, `running_jobs_busy` and `running_jobs_saturated` (default off) turn on a cached, bounded org-wide reading of queued and running jobs, so a per-org concurrent-job cap shows up in the level. The counts appear in `/api/status` as `ciPressure.queuedJobs` / `runningJobs`. (hivecommons/hive#22936)
+- **Relay-opened PRs can be the bottom layer of an active stack.** With `governor.stacked_prs.mode` set to `dependent` or `family`, a same-repo, non-fork prerequisite PR that the relay's ownership record says the relay opened now counts as the hive's own for dependent and fix-main stacking, like an App-authored PR; a person's PR without a record and a fork are still held, and `mode: off` is unchanged (#22907).
+
+### Changed
+
+- The reviewer queue policy now defines a breadth review for small docs-only or test-only PRs with no trust, security, verify, workflow or policy surface (a verdict plus one short comment) and tells the reviewer to cover several of those before spending the rest of a kick on one full review, so a single XL/XXL PR no longer consumes the whole 40-call budget (#22902).
+
+### Fixed
+
+- **A maintainer's change request on a PR whose fix cycle cap is spent no longer reads as "the hive is fixing it".** When the cap made the head's review verdict `requires_human` (`fixer-exhausted:N`), the dashboard row moved to Not yours after a `CHANGES_REQUESTED` review or `/hive decision <instruction>`, though no fix kick is sent for that head, so the PR sat with nobody. The row now stays Yours (`review_loop_cap`), says the cap is reached and no fix kick will be sent, and names the ways out: push the fix yourself, `/hive decision approve`, or close it. (hivecommons/hive#22831)
+- fix: pass the relay lookup to the remaining stacking callers (#22957)
+- The `hive-relays` init container of sandboxed kick Jobs now pulls a few-MB `hive-relays` image published beside the hive image instead of the multi-GB hive image, so bandwidth-limited spokes can start kicks within the start grace; hive falls back to its own image when no published relay image is known, and `relay_image: hive` keeps the old behaviour (#22883).
+
 ## 2026-12-11 (v6.141.0)
 
 ### Added

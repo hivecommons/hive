@@ -327,9 +327,12 @@ func selfUpgradeBoundedRetry(r slog.Record) bool {
 // fails (src/cmd/hive/selfreport_publish.go). Keep the two strings in sync.
 const selfReportWriteFailedMessage = "fleet report: upstream write failed"
 
-// selfReportUpstreamTransientSubstrings are the transport-level failures that
-// mean the upstream was briefly unreachable rather than rejecting the report.
-// Lower-case; matched against the record's error attribute.
+// selfReportUpstreamTransientSubstrings are the failures that mean the
+// upstream was briefly unreachable rather than rejecting the report: transport
+// errors, plus the hub answering 502, 503 or 504 (a restarting hub or hive
+// answers 502 "hive unavailable ... retry shortly" and did not apply the
+// request). A 500 or any 4xx stays reportable. Lower-case; matched against
+// the record's error attribute.
 var selfReportUpstreamTransientSubstrings = []string{
 	"connection refused",
 	"connection reset by peer",
@@ -344,11 +347,15 @@ var selfReportUpstreamTransientSubstrings = []string{
 	"temporary failure in name resolution",
 	"server misbehaving",
 	"broken pipe",
+	"hub answered 502",
+	"hub answered 503",
+	"hub answered 504",
 }
 
 // selfReportUpstreamUnavailable reports whether r is the self-report
 // publisher failing to deliver a report because the upstream (the hub relay
-// or the report repo) was briefly unreachable. The publisher retries with
+// or the report repo) was briefly unreachable, including a restarting hub
+// answering 502, 503 or 504 (hivecommons/hive#22968). The publisher retries with
 // exponential backoff and the report itself stays pending, so this is
 // delivery noise, not a hive defect; filing it upstream is impossible while
 // the upstream is down and useless once it is back.
@@ -357,7 +364,7 @@ var selfReportUpstreamTransientSubstrings = []string{
 // across every report, and the feed keys on the message alone, so six
 // fingerprint-distinct reports failing in one governor cycle became one
 // unclassified_error_repeated issue (hivecommons/hive#21807). Non-transient
-// failures (a hub that rejects the credential or answers 4xx) are not
+// failures (a hub that rejects the credential, answers 4xx or 500) are not
 // filtered here and are reported under ClassSelfReportWriteFailed. The WARN
 // stays in local logs.
 func selfReportUpstreamUnavailable(r slog.Record) bool {
