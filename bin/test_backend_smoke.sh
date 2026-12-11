@@ -134,6 +134,7 @@ else
   # The complement is a decision, not an accident: aider and bob drive an
   # interactive TUI with no one-shot entry point; OMP remains interactive-only
   # until its one-shot argv and exit semantics are separately demonstrated.
+  # freebuff is a TUI with no one-shot mode at all (`-p` is rejected).
   NON_HEADLESS=""
   for k in $KNOWN_BACKENDS; do
     case "
@@ -146,7 +147,7 @@ $k
     esac
   done
   check "backends without a headless mode are exactly the documented set" \
-        "aider bob omnigent omp" "$(echo "$NON_HEADLESS" | tr ' ' '\n' | grep -v '^$' | sort | tr '\n' ' ' | sed 's/ $//')"
+        "aider bob freebuff omnigent omp" "$(echo "$NON_HEADLESS" | tr ' ' '\n' | grep -v '^$' | sort | tr '\n' ' ' | sed 's/ $//')"
 fi
 
 echo ""

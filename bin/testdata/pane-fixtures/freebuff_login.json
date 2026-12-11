@@ -1,0 +1,8 @@
+{
+  "backend": "freebuff",
+  "tailLines": 15,
+  "expect": {
+    "getCLIState": "needs-login"
+  },
+  "note": "Real tmux capture-pane -p dump (freebuff 0.2.38, tmux -x 200 -y 50) with an empty HOME (no ~/.config/manicode/credentials.json): only the logo and 'Press ENTER to login...'. Enter starts a browser login the relay cannot complete, so this must be needs-login, never onboarding (which the relay would auto-dismiss with Enter)."
+}

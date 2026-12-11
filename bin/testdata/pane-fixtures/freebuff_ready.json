@@ -1,0 +1,9 @@
+{
+  "backend": "freebuff",
+  "tailLines": 15,
+  "expect": {
+    "getCLIState": "ready",
+    "classifyTmuxPane": "PANE_STATE_IDLE_COMPLETE"
+  },
+  "note": "Real tmux capture-pane -p dump (freebuff 0.2.38, tmux -x 200 -y 50) of a signed-in Freebuff TUI just after launch, before any prompt: logo, sponsor/referral boxes, then the input box with its idle placeholder 'Enter a coding task or / for commands' and the model/cwd footer. The cwd in the footer was rewritten to /home/dev/workspace; nothing else was edited."
+}
