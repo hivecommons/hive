@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.150.0)
+
+### Added
+
+- **Skins launch collection** ([#23050](https://github.com/hivecommons/hive/issues/23050), [#23051](https://github.com/hivecommons/hive/issues/23051), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): twelve original first-party skins — Mixtape 2000, Boomstick '96, Neon Coast, Laserdisc Quest, Insert Coin, Cartridge, Mission Control, Blueprint, Broadsheet, Honeybee Junior, Calm Hive and the Wallboard TV default — embedded as validated skin documents under `src/pkg/dashboard/skin/launch/` and registered as built-ins beside the theme presets (own palettes, typography, feel, per-device layouts including TV tickers, and look-layer chart and widget choices), with the built-in screenshot-matrix sidecars regenerated to cover them.
+- **Optional stage-label debounce.** `governor.labels.stage.debounce` (off by default, at most `1h`) holds a PR's stage-label move until the stage the hive wants has held that long. A PR that bounces between two stages, such as `070-fixing` and `050-review-pending`, no longer restarts the repository's labeled/unlabeled workflows on every bounce. The stage record still moves at once. Terminal moves, moves into the merge queue, moves away from `080`/`095`/`100` (an approval label must not stay on an unreviewed head) and a PR's first stage label are never held. Role, author-kind, `stage/stalled`, DCO, merge-method and model labels are written as before; while a stage move is held, only the stage label waits. (hivecommons/hive#22942)
+
 ## 2026-12-11 (v6.149.0)
 
 ### Added
