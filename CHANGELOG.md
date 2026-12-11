@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.149.0)
+
+### Added
+
+- 📖 skins: document the skin format, first-skin tutorial, agent authoring contract, experience layers and review policy (S-49) (#23052)
+- **A hive can release a filed-for-help issue back to its filer** ([#23105](https://github.com/hivecommons/hive/issues/23105)). New `project.filed_for_help_release_after`: a duration such as `24h` admits the filing agent's own claim of an issue it filed without `--claim` once the issue is that old, and `off` stops the `hive:filed-for-help` marker being written, so self-filed issues are the filer's at once. Empty (the default) keeps today's behaviour, where only a maintainer removing the marker lets the filer take it. Hives with no outside contributors no longer collect stranded issues that need an owner to clear the marker by hand.
+- **Skins: the hub and spoke marketplace machinery.** The hub gains a skin catalogue under the workflow marketplace dir: immutable signed `name@version` bundles, a signed `skins-index.json` with ETag, ratings (Bayesian mean), votes (one per account, no self-votes), reports (three distinct accounts hide a skin pending review), deduped download counts, distinct-hive install counts and a 14-day trending rank, plus release channels (`edge` → `candidate` → `stable` via an hourly soak-promotion job with an admin pause), a heartbeat `skin_updates` callback with spoke apply-failure reports, and admin moderation (review queue, approve, feature, unlist, restore, yank, takedown). The spoke gains `GET /api/marketplace/skins` (ETag-cached hub proxy), verified install (digest + document + Ed25519 signature against the hub's SSO public key before anything is stored), publish, rollback (re-apply and pin the previous version; the last three versions are kept), pin, and patch-only auto-update driven by the heartbeat callback. Signature contract: `pkg/spoke` skinsig.go, bundle wire form `skin.CanonicalBundle` ([#23042](https://github.com/hivecommons/hive/issues/23042), [#23043](https://github.com/hivecommons/hive/issues/23043), [#23044](https://github.com/hivecommons/hive/issues/23044), [#23046](https://github.com/hivecommons/hive/issues/23046), [#23047](https://github.com/hivecommons/hive/issues/23047), part of [#22969](https://github.com/hivecommons/hive/issues/22969)).
+
+### Fixed
+
+- The "Your move" box on a PR that only waits on a standing change request now names the reviewer and says to re-review or dismiss, instead of offering `/hive decision approve`, which is refused (#23111).
+
 ## 2026-12-11 (v6.148.0)
 
 ### Added
