@@ -325,7 +325,10 @@ agent once per head with the review/decision text quoted verbatim plus the
 swarm's outstanding findings; the swarm verdict for that head is superseded,
 and the new head the agent pushes gets the normal swarm re-review. One kick per
 (head, review/comment): a second sweep over the same head does not re-kick, a
-dismissed review or a later approval by the same reviewer clears it, and a
+dismissed review or a later approval by the same reviewer clears it — for a
+`/hive decision <text>`, a GitHub **Approve** of that head or a
+`/hive decision approve` from the person who typed it, after it
+([#22855](https://github.com/hivecommons/hive/issues/22855)) — and a
 changes-requested review left on an older head is outdated. The fix kick is
 delivered ahead of the governor's own kick to the same agent in that eval
 cycle, so it does not time out behind routine queue work; a kick that still

@@ -1,1 +1,0 @@
-- The CI pressure level no longer stays `saturated` forever because of runs GitHub reports as `queued` for more than 24h: queued runs whose current attempt started more than 24h ago are left out of the queued count and the oldest queued age (#22974).
