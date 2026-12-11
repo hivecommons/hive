@@ -437,9 +437,23 @@ func (c *Client) parentAutoClosePolicy(repo string) string {
 // "false" exempts every parent; unless the policy is "epics_too" or
 // "trackers_too" (which implies it), an issue
 // labelled epic (any case) or hold is left for a person to close.
+// Additionally, a parent wearing hive/partially-addressed or an RFC/proposal
+// umbrella (proposal, kind/proposal, rfc, kind/design labels) is never
+// auto-closed by child completion, regardless of policy (hivecommons/hive#22998).
 func parentAutoCloseExempt(policy string, labels []string) string {
 	if policy == config.ParentAutoCloseOff {
 		return "repo parent_autoclose is false"
+	}
+	// Labels that exempt a parent from auto-close under ANY policy.
+	for _, l := range labels {
+		norm := strings.ToLower(strings.TrimSpace(l))
+		if norm == strings.ToLower(stagelabels.PartiallyAddressedLabel) {
+			return "labelled partially-addressed"
+		}
+		// RFC/proposal umbrella labels — never auto-close an umbrella parent.
+		if norm == "proposal" || norm == "kind/proposal" || norm == "rfc" || norm == "kind/design" {
+			return "labelled " + norm
+		}
 	}
 	if policy == config.ParentAutoCloseEpicsToo || policy == config.ParentAutoCloseTrackersToo {
 		return ""
