@@ -127,7 +127,10 @@
         <div class="wh-card-title wh-card-head">App installation allowlist</div>
         ${a.enabled
           ? row('Allowed accounts', accounts)
-          : '<div class="wh-muted wh-intro">Off: any account that installs this hive\u2019s App is accepted. For a public App, list the accounts allowed to install it under <code>github.allowed_installation_accounts</code> in hive.yaml (numeric account IDs); every other installation is refused, its webhooks dropped, and it is removed.</div>'}
+          : '<div class="wh-muted wh-intro">Off: any account that installs this hive\u2019s App is accepted. For a public App, list the accounts allowed to install it under <code>github.allowed_installation_accounts</code> in hive.yaml (numeric account IDs); every other installation is refused and its webhooks dropped. It is also uninstalled only if you opt in with <code>github.remove_off_list_installations: true</code>.</div>'}
+        ${a.enabled ? row('Off-list installs', a.remove_off_list
+          ? 'uninstalled <span class="wh-muted">(<code>github.remove_off_list_installations</code> is on)</span>'
+          : 'report-only <span class="wh-muted">(left installed; set <code>github.remove_off_list_installations: true</code> to uninstall)</span>') : ''}
         ${a.enabled ? row('Rejected installs', rejected || '<span class="wh-muted">none</span>') : ''}
       </div>`;
     }

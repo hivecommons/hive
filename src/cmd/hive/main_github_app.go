@@ -266,8 +266,9 @@ func initGitHubAuth(ctx context.Context, cfg *config.Config, logger *slog.Logger
 
 	if out.AppAuth != nil {
 		logger.Info("using GitHub App authentication", "app_id", cfg.GitHub.AppID)
-		// hivecommons/hive#22836: remove installations from accounts off
-		// github.allowed_installation_accounts that predate this boot.
+		// hivecommons/hive#22836: report installations from accounts off
+		// github.allowed_installation_accounts that predate this boot, and
+		// remove them when github.remove_off_list_installations opts in.
 		github.StartInstallationAllowlistSweep(ctx, out.AppAuth, logger)
 		if cfg.GitHub.InstallationID == 0 {
 			out.Failure = "The GitHub App is configured but has no installation. Install the app on your org; this hive will discover the installation automatically."
@@ -723,16 +724,19 @@ func (b *boot) adoptDiscoveryAppAuth(newAppAuth *github.AppAuth) {
 }
 
 // applyInstallationAllowlist installs github.allowed_installation_accounts
-// (hivecommons/hive#22836) before any token is minted. The hive's own
-// configured installations are protected from removal: an allowlist typo
-// refuses their tokens but never uninstalls the App from the operator's org.
+// (hivecommons/hive#22836) before any token is minted. Off-list
+// installations are only deleted when github.remove_off_list_installations
+// opts in, and the hive's own configured installations never are: an
+// allowlist typo refuses their tokens but never uninstalls the App from the
+// operator's org.
 func applyInstallationAllowlist(cfg *config.Config, logger *slog.Logger) {
 	protected := []int64{cfg.GitHub.InstallationID, cfg.GitHub.DocsInstallationID}
 	if cfg.GitHub.Identities != nil && cfg.GitHub.Identities.Reviewer != nil {
 		protected = append(protected, cfg.GitHub.Identities.Reviewer.InstallationID)
 	}
-	github.SetInstallationAllowlist(cfg.GitHub.AllowedInstallationAccounts, protected...)
+	github.SetInstallationAllowlist(cfg.GitHub.AllowedInstallationAccounts, cfg.GitHub.RemoveOffListInstallations, protected...)
 	if n := len(cfg.GitHub.AllowedInstallationAccounts); n > 0 {
-		logger.Info("github app installation allowlist active", "accounts", n)
+		logger.Info("github app installation allowlist active", "accounts", n,
+			"remove_off_list_installations", cfg.GitHub.RemoveOffListInstallations)
 	}
 }

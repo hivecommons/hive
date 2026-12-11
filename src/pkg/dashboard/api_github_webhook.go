@@ -102,7 +102,8 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// hivecommons/hive#22836: a validly signed delivery from an installation
 	// on an account off github.allowed_installation_accounts reaches no
-	// handler; its own installation event also removes it.
+	// handler; its own installation event also rejects it (and removes it
+	// when github.remove_off_list_installations opts in).
 	if verdict := github.CheckWebhookInstallation(event, body); !verdict.Allowed {
 		s.rejectWebhookInstallation(r.Context(), event, verdict)
 		resp := map[string]any{"status": "ignored", "reason": verdict.Reason, "event": event}
@@ -196,8 +197,9 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 
 // rejectWebhookInstallation logs a delivery the installation allowlist
 // dropped and, when the delivery announces the off-list installation itself,
-// removes it with the App JWT before answering GitHub, so the installation is
-// gone within that one delivery.
+// rejects it before answering GitHub. With
+// github.remove_off_list_installations on, that removes it with the App JWT,
+// so the installation is gone within that one delivery.
 func (s *Server) rejectWebhookInstallation(ctx context.Context, event string, v github.WebhookInstallationVerdict) {
 	s.webhookLogger().Warn("github webhook dropped by installation allowlist",
 		"event", event, "installation_id", v.InstallationID, "account", v.AccountLogin,

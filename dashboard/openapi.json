@@ -33299,6 +33299,10 @@
                         "enabled": {
                           "type": "boolean"
                         },
+                        "remove_off_list": {
+                          "type": "boolean",
+                          "description": "github.remove_off_list_installations. false means report-only: refused installations are never deleted."
+                        },
                         "accounts": {
                           "type": "array",
                           "items": {

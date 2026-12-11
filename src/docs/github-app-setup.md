@@ -453,10 +453,16 @@ Find an account's ID with `gh api /orgs/<org> --jq .id` (or `/users/<login>`). I
 
 - is never used to mint a token: every mint looks up the installation's account with the App JWT first, and refuses when that lookup fails;
 - has its webhooks dropped at `/api/webhook/github` before any handler runs (the account comes from `installation.account`, `organization` or `repository.owner` of the signed payload; a delivery naming an installation but no account is dropped too);
-- is deleted with `DELETE /app/installations/{id}` while its `installation` webhook is answered, and by a sweep of `GET /app/installations` at startup;
-- is listed under **Settings → Forge App → GitHub webhooks → App installation allowlist**, with the account login and ID and whether it was removed.
+- is listed under **Settings → Forge App → GitHub webhooks → App installation allowlist**, with the account login and ID and whether it was removed. The hive records it when its `installation` webhook arrives and in a sweep of `GET /app/installations` at startup.
 
-Two installations are refused but never deleted. The hive's own configured `installation_id` (and `docs_installation_id` and the reviewer App's installation) is protected, so a typo in the list cannot uninstall the App from your own org: fix the list or the ID instead. And a hive only deletes installations when the App's owner account is itself on the list, so a hive on a shared fleet App cannot uninstall other tenants; it still refuses their tokens and drops their webhooks. An empty list keeps today's behavior. The list is read at startup; restart the hive after changing it.
+By default the allowlist is report-only: refused installations stay installed, and the dashboard shows each one as *not removed* with the report-only reason. Uninstalling an App cannot be undone by the hive (only the installing account can reinstall it), so deleting off-list installations is a separate opt-in:
+
+```yaml
+github:
+  remove_off_list_installations: true  # default false
+```
+
+With it on, each refused installation is also deleted with `DELETE /app/installations/{id}`, both while its `installation` webhook is answered and in the startup sweep. Two installations are refused but never deleted, even then. The hive's own configured `installation_id` (and `docs_installation_id` and the reviewer App's installation) is protected, so a typo in the list cannot uninstall the App from your own org: fix the list or the ID instead. And a hive only deletes installations when the App's owner account is itself on the list, so a hive on a shared fleet App cannot uninstall other tenants; it still refuses their tokens and drops their webhooks. An empty list keeps today's behavior. Both settings are read at startup; restart the hive after changing them.
 
 If your organizations belong to a GitHub Enterprise Cloud enterprise, an enterprise-owned App can be installed across the enterprise's orgs while staying private. That is the stronger option when it is available, because GitHub itself then refuses outside installations; keep the allowlist as a second layer.
 

@@ -16,8 +16,8 @@ import (
 func TestGitHubWebhookDropsOffListInstallation(t *testing.T) {
 	const secret = "s3cr3t"
 	t.Setenv(githubWebhookSecretEnvVar, secret)
-	github.SetInstallationAllowlist([]config.AllowedInstallationAccount{{ID: 1, Login: "webhookorg"}})
-	t.Cleanup(func() { github.SetInstallationAllowlist(nil) })
+	github.SetInstallationAllowlist([]config.AllowedInstallationAccount{{ID: 1, Login: "webhookorg"}}, false)
+	t.Cleanup(func() { github.SetInstallationAllowlist(nil, false) })
 	s := newGitHubWebhookTestServer(t)
 
 	decode := func(body []byte) map[string]any {

@@ -73,20 +73,20 @@ func allowlistTestAuth(t *testing.T, srv *httptest.Server, installationID int64)
 	return &AppAuth{appID: 5686, installationID: installationID, key: discoveryTestKey(t), logger: discoveryTestLogger(), apiURL: srv.URL}
 }
 
-func setTestAllowlist(t *testing.T, protected []int64, ids ...int64) {
+func setTestAllowlist(t *testing.T, removeOffList bool, protected []int64, ids ...int64) {
 	t.Helper()
 	var accts []config.AllowedInstallationAccount
 	for _, id := range ids {
 		accts = append(accts, config.AllowedInstallationAccount{ID: id, Login: "ok"})
 	}
-	SetInstallationAllowlist(accts, protected...)
+	SetInstallationAllowlist(accts, removeOffList, protected...)
 	t.Cleanup(resetInstallationAllowlistForTest)
 }
 
 func TestMintRefusedForOffListInstallation(t *testing.T) {
 	f := &allowlistServer{ownerID: 1, installs: map[int64]int64{20: 999}}
 	srv := f.start(t)
-	setTestAllowlist(t, nil, 1)
+	setTestAllowlist(t, false, nil, 1)
 	auth := allowlistTestAuth(t, srv, 20)
 
 	_, _, err := auth.MintInstallationToken(context.Background(), nil)
@@ -108,7 +108,7 @@ func TestMintRefusedForOffListInstallation(t *testing.T) {
 func TestMintRefusedWhenAccountLookupFails(t *testing.T) {
 	f := &allowlistServer{ownerID: 1, installs: map[int64]int64{}}
 	srv := f.start(t)
-	setTestAllowlist(t, nil, 1)
+	setTestAllowlist(t, false, nil, 1)
 	auth := allowlistTestAuth(t, srv, 20)
 	if _, _, err := auth.MintInstallationToken(context.Background(), nil); !errors.Is(err, ErrInstallationNotAllowed) {
 		t.Fatalf("err = %v, want fail-closed ErrInstallationNotAllowed", err)
@@ -121,7 +121,7 @@ func TestMintRefusedWhenAccountLookupFails(t *testing.T) {
 func TestMintAllowedForListedInstallation(t *testing.T) {
 	f := &allowlistServer{ownerID: 1, installs: map[int64]int64{10: 1}}
 	srv := f.start(t)
-	setTestAllowlist(t, nil, 1)
+	setTestAllowlist(t, false, nil, 1)
 	auth := allowlistTestAuth(t, srv, 10)
 	tok, _, err := auth.MintInstallationToken(context.Background(), nil)
 	if err != nil || tok != "ghs_test" {
@@ -142,7 +142,7 @@ func TestMintUnaffectedWithoutAllowlist(t *testing.T) {
 func TestEnforceInstallationAllowlistRemovesOffListButNotProtected(t *testing.T) {
 	f := &allowlistServer{ownerID: 1, installs: map[int64]int64{10: 1, 20: 2, 30: 3}}
 	srv := f.start(t)
-	setTestAllowlist(t, []int64{30}, 1)
+	setTestAllowlist(t, true, []int64{30}, 1)
 	auth := allowlistTestAuth(t, srv, 30)
 
 	rejected, err := auth.EnforceInstallationAllowlist(context.Background())
@@ -165,13 +165,40 @@ func TestEnforceInstallationAllowlistRemovesOffListButNotProtected(t *testing.T)
 	}
 }
 
+func TestInstallationAllowlistReportOnlyByDefault(t *testing.T) {
+	// Without github.remove_off_list_installations the allowlist refuses and
+	// reports off-list installations but never calls DELETE, even when the
+	// App owner is listed and nothing else would block removal.
+	f := &allowlistServer{ownerID: 1, installs: map[int64]int64{10: 1, 20: 2}}
+	srv := f.start(t)
+	setTestAllowlist(t, false, nil, 1)
+	auth := allowlistTestAuth(t, srv, 10)
+
+	rejected, err := auth.EnforceInstallationAllowlist(context.Background())
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(rejected) != 1 || rejected[0].InstallationID != 20 || rejected[0].Removed {
+		t.Fatalf("rejected = %+v, want installation 20 reported, not removed", rejected)
+	}
+	if !strings.Contains(rejected[0].Detail, "report-only") {
+		t.Fatalf("detail = %q, want the report-only reason", rejected[0].Detail)
+	}
+	if len(f.deleted) != 0 {
+		t.Fatalf("report-only allowlist deleted installations: %v", f.deleted)
+	}
+	if snap := InstallationAllowlistState(); snap.RemoveOffList || len(snap.Rejected) != 1 {
+		t.Fatalf("snapshot = %+v, want report-only with installation 20 recorded", snap)
+	}
+}
+
 func TestRejectInstallationLeavesSharedAppInstallsAlone(t *testing.T) {
 	// The App is owned by account 77, which is not on this hive's list: the
 	// hive runs on someone else's (shared) App and must not uninstall other
 	// tenants.
 	f := &allowlistServer{ownerID: 77, installs: map[int64]int64{20: 2}}
 	srv := f.start(t)
-	setTestAllowlist(t, nil, 1)
+	setTestAllowlist(t, true, nil, 1)
 	auth := allowlistTestAuth(t, srv, 10)
 	r := auth.RejectInstallation(context.Background(), 20, 2, "stranger", "webhook")
 	if r.Removed || len(f.deleted) != 0 {
@@ -189,7 +216,7 @@ func TestRejectInstallationProtectsAdoptedInstallation(t *testing.T) {
 	// not delete it.
 	f := &allowlistServer{ownerID: 1, installs: map[int64]int64{10: 1, 20: 2}}
 	srv := f.start(t)
-	setTestAllowlist(t, []int64{10}, 1)
+	setTestAllowlist(t, true, []int64{10}, 1)
 	auth := allowlistTestAuth(t, srv, 10)
 	auth.AdoptInstallationID(20)
 	r := auth.RejectInstallation(context.Background(), 20, 2, "typo-org", "webhook")
@@ -208,7 +235,7 @@ func TestCheckWebhookInstallation(t *testing.T) {
 		t.Fatalf("no allowlist must allow every delivery: %+v", v)
 	}
 
-	setTestAllowlist(t, nil, 1)
+	setTestAllowlist(t, false, nil, 1)
 	cases := []struct {
 		name, event, body string
 		allowed, reject   bool

@@ -29,9 +29,11 @@ import (
 //     every mint path);
 //   - dropped at the webhook receiver before any handler runs
 //     (WebhookInstallationVerdict);
-//   - deleted through DELETE /app/installations/{id} with the App JWT, on its
-//     installation webhook and at startup (EnforceInstallationAllowlist);
-//   - recorded in a bounded history the dashboard shows.
+//   - recorded in a bounded history the dashboard shows, on its installation
+//     webhook and by a startup sweep (EnforceInstallationAllowlist);
+//   - only when github.remove_off_list_installations opts in, deleted through
+//     DELETE /app/installations/{id} with the App JWT at those same points.
+//     The uninstall cannot be undone by the hive, so it is off by default.
 //
 // The allowlist is process-wide rather than per AppAuth: AppAuth is rebuilt
 // on key rotation and installation adoption at many call sites, and a guard
@@ -63,9 +65,12 @@ type RejectedInstallation struct {
 
 // InstallationAllowlistSnapshot is the dashboard readout.
 type InstallationAllowlistSnapshot struct {
-	Enabled  bool                                `json:"enabled"`
-	Accounts []config.AllowedInstallationAccount `json:"accounts"`
-	Rejected []RejectedInstallation              `json:"rejected"`
+	Enabled bool `json:"enabled"`
+	// RemoveOffList mirrors github.remove_off_list_installations: false means
+	// report-only, and refused installations are never deleted.
+	RemoveOffList bool                                `json:"remove_off_list"`
+	Accounts      []config.AllowedInstallationAccount `json:"accounts"`
+	Rejected      []RejectedInstallation              `json:"rejected"`
 }
 
 type installationAccount struct {
@@ -84,7 +89,10 @@ type installationAllowlist struct {
 	// any other off-list installation but never deleted, so a typo in the
 	// allowlist cannot uninstall the App from the operator's own org.
 	protected map[int64]bool
-	rejected  []RejectedInstallation
+	// removeOffList is github.remove_off_list_installations. Without it the
+	// allowlist refuses and reports but never deletes an installation.
+	removeOffList bool
+	rejected      []RejectedInstallation
 }
 
 var installAllowlist = &installationAllowlist{
@@ -94,12 +102,15 @@ var installAllowlist = &installationAllowlist{
 }
 
 // SetInstallationAllowlist installs the allowlist from config. An empty list
-// turns enforcement off. protectedInstallationIDs are never deleted (the
-// hive's own configured installation_id values).
-func SetInstallationAllowlist(accounts []config.AllowedInstallationAccount, protectedInstallationIDs ...int64) {
+// turns enforcement off. removeOffList is github.remove_off_list_installations:
+// without it refused installations are reported but never deleted.
+// protectedInstallationIDs are never deleted either way (the hive's own
+// configured installation_id values).
+func SetInstallationAllowlist(accounts []config.AllowedInstallationAccount, removeOffList bool, protectedInstallationIDs ...int64) {
 	l := installAllowlist
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.removeOffList = removeOffList
 	l.accounts = nil
 	l.allowed = map[int64]bool{}
 	for _, a := range accounts {
@@ -153,9 +164,10 @@ func InstallationAllowlistState() InstallationAllowlistSnapshot {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := InstallationAllowlistSnapshot{
-		Enabled:  len(l.allowed) > 0,
-		Accounts: append([]config.AllowedInstallationAccount{}, l.accounts...),
-		Rejected: make([]RejectedInstallation, 0, len(l.rejected)),
+		Enabled:       len(l.allowed) > 0,
+		RemoveOffList: l.removeOffList,
+		Accounts:      append([]config.AllowedInstallationAccount{}, l.accounts...),
+		Rejected:      make([]RejectedInstallation, 0, len(l.rejected)),
 	}
 	for i := len(l.rejected) - 1; i >= 0; i-- {
 		out.Rejected = append(out.Rejected, l.rejected[i])
@@ -165,7 +177,7 @@ func InstallationAllowlistState() InstallationAllowlistSnapshot {
 
 // resetInstallationAllowlistForTest clears all allowlist state.
 func resetInstallationAllowlistForTest() {
-	SetInstallationAllowlist(nil)
+	SetInstallationAllowlist(nil, false)
 	l := installAllowlist
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -177,6 +189,12 @@ func (l *installationAllowlist) isProtected(installationID int64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.protected[installationID]
+}
+
+func (l *installationAllowlist) removalEnabled() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.removeOffList
 }
 
 func (l *installationAllowlist) cachedAccount(installationID int64) (installationAccount, bool) {
@@ -237,9 +255,10 @@ func (a *AppAuth) checkInstallationAllowed(ctx context.Context, jwtClient *gh.Cl
 	return fmt.Errorf("%w: installation %d belongs to %s (id %d)", ErrInstallationNotAllowed, installationID, acct.login, acct.id)
 }
 
-// RejectInstallation records installationID as refused and, unless it is the
-// hive's own configured installation or the one this auth is using right now
-// (which can differ after AdoptInstallationID), deletes it with the App JWT.
+// RejectInstallation records installationID as refused. Only when
+// github.remove_off_list_installations is on, and unless it is the hive's own
+// configured installation or the one this auth is using right now (which can
+// differ after AdoptInstallationID), it also deletes it with the App JWT.
 // It is safe to call for an installation that is already gone.
 func (a *AppAuth) RejectInstallation(ctx context.Context, installationID, accountID int64, login, source string) RejectedInstallation {
 	r := RejectedInstallation{InstallationID: installationID, AccountID: accountID, AccountLogin: login, Source: source}
@@ -252,6 +271,10 @@ func (a *AppAuth) RejectInstallation(ctx context.Context, installationID, accoun
 		r.Detail = "this is the hive's own configured installation; not removed. Add its account to github.allowed_installation_accounts or fix installation_id"
 		logger.Error("github app installation is not on the allowlist but is this hive's configured installation; refusing tokens, not removing it",
 			"installation_id", installationID, "account", login, "account_id", accountID)
+	case !installAllowlist.removalEnabled():
+		r.Detail = "not removed: report-only; set github.remove_off_list_installations: true to uninstall off-list installations"
+		logger.Warn("github app installation rejected by allowlist; report-only, not removing it",
+			"installation_id", installationID, "account", login, "account_id", accountID, "source", source)
 	case a == nil || !a.HasKey():
 		r.Detail = "not removed: no App private key on this hive"
 		logger.Warn("github app installation rejected by allowlist; cannot remove it without the App key",
@@ -316,9 +339,9 @@ func (a *AppAuth) deleteInstallation(ctx context.Context, installationID int64) 
 }
 
 // EnforceInstallationAllowlist lists every installation of this App and
-// rejects (and, except for the protected one, deletes) each whose account is
-// off the allowlist. It is the startup sweep; with no allowlist it does
-// nothing.
+// rejects each whose account is off the allowlist through RejectInstallation,
+// which records it and, only with github.remove_off_list_installations,
+// deletes it. It is the startup sweep; with no allowlist it does nothing.
 func (a *AppAuth) EnforceInstallationAllowlist(ctx context.Context) ([]RejectedInstallation, error) {
 	if a == nil || !a.HasKey() || !InstallationAllowlistEnabled() {
 		return nil, nil
@@ -389,7 +412,8 @@ func StartInstallationAllowlistSweep(ctx context.Context, a *AppAuth, logger *sl
 // owns), and the delivery is dropped when that account is off the list. A
 // delivery that names an installation but no account is dropped: the guard
 // fails closed. For an `installation` event on an off-list account the
-// returned RejectInstall is true and the caller should remove it.
+// returned RejectInstall is true and the caller should reject the
+// installation (RejectInstallation, which removes it only when opted in).
 type WebhookInstallationVerdict struct {
 	Allowed        bool
 	InstallationID int64
@@ -398,7 +422,7 @@ type WebhookInstallationVerdict struct {
 	Reason         string
 	// RejectInstall is set when the delivery itself announces an off-list
 	// installation (installation / installation_repositories events, any
-	// action but deleted), so the caller deletes it now.
+	// action but deleted), so the caller rejects it now.
 	RejectInstall bool
 }
 

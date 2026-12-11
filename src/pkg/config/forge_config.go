@@ -111,10 +111,16 @@ type GitHubConfig struct {
 	// (hivecommons/hive#22836). A public App can be installed by anyone; when
 	// this list is non-empty an installation on any other account is never
 	// used to mint a token, its webhooks are dropped before any handler runs,
-	// and it is deleted (DELETE /app/installations/{id}) on installation
-	// webhooks and at startup. Empty keeps today's behavior. See
-	// docs/github-app-setup.md#restricting-which-accounts-may-install-the-app.
+	// and it is reported on the dashboard. It is only uninstalled when
+	// RemoveOffListInstallations is also set. Empty keeps today's behavior.
+	// See docs/github-app-setup.md#restricting-which-accounts-may-install-the-app.
 	AllowedInstallationAccounts []AllowedInstallationAccount `yaml:"allowed_installation_accounts,omitempty" json:"allowed_installation_accounts,omitempty"`
+	// RemoveOffListInstallations opts in to deleting (DELETE
+	// /app/installations/{id}, which only the installing account can undo)
+	// every installation AllowedInstallationAccounts refuses, on its
+	// installation webhook and at startup. Off by default: the allowlist is
+	// report-only and refused installations stay installed.
+	RemoveOffListInstallations bool `yaml:"remove_off_list_installations,omitempty" json:"remove_off_list_installations,omitempty"`
 	// AgentReserveFloor reserves hourly GitHub REST calls for the hive itself
 	// before per-agent proxy budgets spend the remainder.
 	AgentReserveFloor int `yaml:"agent_reserve_floor,omitempty" json:"agent_reserve_floor,omitempty"`
