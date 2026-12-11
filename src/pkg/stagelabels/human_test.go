@@ -204,32 +204,35 @@ func TestRouteHumanApprovedFreshHeadIsReviewed(t *testing.T) {
 	}
 }
 
-// TestRouteHumanGates: a sentinel alert or a hold-class label is a gate,
-// not a stage (hivecommons/hive#17327). A green, reviewed head keeps 090
-// with the gate in Reasons and Gates so the entry comment and the
-// decision popover still explain the stop; the lanes refuse the merge on
-// the label itself.
+// TestRouteHumanGates: holds prevent 090, while a sentinel alone remains a
+// gate on the progress stage. Earlier author and pending stages are preserved.
 func TestRouteHumanGates(t *testing.T) {
 	cases := []struct {
 		name   string
 		mutate func(*Evidence)
 		want   string
+		stage  Stage
 	}{
-		{"sentinel", func(e *Evidence) { e.Sentinel = true }, "a sentinel alert is open on this PR"},
-		{"hold", func(e *Evidence) { e.Holds = Holds([]string{"Hold", "kind/bug"}) }, "the `hold` label is set"},
-		{"do-not-merge family", func(e *Evidence) { e.Holds = Holds([]string{"do-not-merge/work-in-progress"}) }, "the `do-not-merge/work-in-progress` label is set"},
-		{"needs-decision", func(e *Evidence) { e.Holds = Holds([]string{"needs-decision"}) }, "the `needs-decision` label is set"},
+		{"sentinel", func(e *Evidence) { e.Sentinel = true }, "a sentinel alert is open on this PR", ReadyForHumanMerge},
+		{"hold", func(e *Evidence) { e.Holds = Holds([]string{"Hold", "kind/bug"}) }, "the `hold` label is set", NeedsDecision},
+		{"do-not-merge family", func(e *Evidence) { e.Holds = Holds([]string{"do-not-merge/work-in-progress"}) }, "the `do-not-merge/work-in-progress` label is set", NeedsDecision},
+		{"needs-decision", func(e *Evidence) { e.Holds = Holds([]string{"needs-decision"}) }, "the `needs-decision` label is set", NeedsDecision},
+		{"ready-for-review", func(e *Evidence) { e.Holds = Holds([]string{"ready-for-review"}) }, "the `ready-for-review` label is set", ReadyForHumanMerge},
+		{"decision-needed", func(e *Evidence) { e.Holds = Holds([]string{"decision-needed"}) }, "the `decision-needed` label is set", NeedsDecision},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := readyEvidence()
 			tc.mutate(&e)
 			r := RouteHuman(e)
-			if r.Stage != ReadyForHumanMerge || !containsString(r.Reasons, tc.want) || !containsString(r.Gates, tc.want) {
+			if r.Stage != tc.stage || !containsString(r.Reasons, tc.want) || !containsString(r.Gates, tc.want) {
 				t.Fatalf("route = %+v", r)
 			}
-			got := ReadyComment(r, "`role/newcomer`")
-			if !strings.Contains(got, "Held: "+tc.want+". The hive never merges this head while the gate stands.") || strings.Contains(got, "Blocked only by") {
+			if tc.stage == NeedsDecision {
+				if got := DecisionActions(r); !strings.Contains(got, "remove that label") {
+					t.Fatalf("DecisionActions = %q", got)
+				}
+			} else if got := ReadyComment(r, "`role/newcomer`"); !strings.Contains(got, "Held: "+tc.want+". The hive never merges this head while the gate stands.") || strings.Contains(got, "Blocked only by") {
 				t.Fatalf("ReadyComment = %q", got)
 			}
 			// The gate rides every stage: CI pending keeps 060, no verdict
@@ -256,8 +259,8 @@ func TestRouteHumanGates(t *testing.T) {
 	e.Sentinel = true
 	e.Holds = []string{"hold"}
 	r := RouteHuman(e)
-	if len(r.Gates) != 2 || !strings.Contains(ReadyComment(r, ""), "Held: a sentinel alert is open on this PR; the `hold` label is set.") {
-		t.Fatalf("multi-gate route = %+v / %q", r, ReadyComment(r, ""))
+	if r.Stage != NeedsDecision || len(r.Gates) != 2 || !strings.Contains(DecisionActions(r), "remove that label") {
+		t.Fatalf("multi-gate route = %+v / %q", r, DecisionActions(r))
 	}
 	// A hive superseding PR's own hard stop already names the gate at 085.
 	hs := readyEvidence()
@@ -320,10 +323,9 @@ func TestRouteHumanDecision(t *testing.T) {
 // human decision (hivecommons/hive#14568, rationguard#401). It settles a
 // requires_human verdict, and with a manual-merge lane rule — the hive never
 // merges CI workflow edits itself — it moves the PR to 090 with the one
-// step left named: the merge click. Anything else still outstanding (the
-// sentinel label still on, a hold, a reviewer-less verdict, a fork guard)
-// keeps the 085 decision, and a rule the person has not approved stays
-// an open 085 as before.
+// step left named: the merge click. An outstanding hold, a reviewer-less
+// verdict, or a fork guard keeps the 085 decision. A sentinel alone remains
+// a gate on 090; a rule the person has not approved stays 085 as before.
 func TestRouteHumanApproved(t *testing.T) {
 	const workflow = "the PR edits CI workflow / action files, which the lane never merges unattended"
 	manual := func(e *Evidence) {
@@ -393,9 +395,8 @@ func TestRouteHumanApproved(t *testing.T) {
 				e.HumanApprover, e.Holds = "octocat", Holds([]string{"hold"})
 				manual(e)
 			},
-			wantStage: ReadyForHumanMerge, wantManual: true,
-			wantLaneReason: "contributor-lane:workflow-path" + HumanApprovedReasonSuffix + "octocat",
-			wantReason:     "the `hold` label is set",
+			wantStage:  NeedsDecision,
+			wantReason: "the `hold` label is set",
 		},
 		{
 			name:       "approved but no reviewer configured",
@@ -626,17 +627,15 @@ func TestDecisionCommentNamesActionsPerLane(t *testing.T) {
 		t.Fatalf("contributor-lane comment promises a hive push:\n%s", got)
 	}
 
-	// A hold-class label is a gate riding the head's real stage, not an 085
-	// park (hivecommons/hive#17327): the entry comment names each label a
-	// person must lift and never offers an approval as the way out.
+	// Holds on otherwise ready heads park at 085 until their labels are lifted.
 	held := readyEvidence()
 	held.SelfAuthored = true
 	held.Holds = Holds([]string{"hold", "do-not-merge/wip"})
 	r = RouteHuman(held)
-	if r.Stage != ReadyForHumanMerge || len(r.Gates) != 2 {
+	if r.Stage != NeedsDecision || len(r.Gates) != 2 {
 		t.Fatalf("hold route = %+v", r)
 	}
-	if got := ReadyComment(r, ""); !strings.Contains(got, "Held: the `do-not-merge/wip` label is set; the `hold` label is set.") || !strings.Contains(got, "lift the hold") {
+	if got := DecisionComment(r); !strings.Contains(got, "do-not-merge/wip") || !strings.Contains(got, "`hold`") {
 		t.Fatalf("held comment does not name the labels to clear:\n%s", got)
 	} else if strings.Contains(got, "approve this head") {
 		t.Fatalf("held comment offers an approval as the way out:\n%s", got)

@@ -361,6 +361,8 @@ type StageTracker struct {
 	// read for a head no lane noted one on (headTrustedApproval); created
 	// on first use. Like humanMergePathFence it survives drain.
 	approvals map[string]humanApprovalEntry
+	// humanReviews caches the human route's standing change requests per head.
+	humanReviews map[string]humanReviewsEntry
 	// trustedAuthorMerges remembers, per key, the head the trusted-author
 	// lane last admitted while its review gate did not enforce
 	// (noteStageTrustedAuthorMerges); created on first use. It survives

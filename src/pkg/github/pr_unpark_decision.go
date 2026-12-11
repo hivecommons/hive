@@ -119,6 +119,21 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 			return true, nil
 		}
 	}
+	// A reroute hands the follow-up work to another clanker
+	// (hivecommons/hive#23077): it changes no branch and records no
+	// decision against the head, so it is answered before the question's
+	// head is read, like a superseded close.
+	if to, reroute := rerouteDecision(command); reroute && opts.PRReroute != nil {
+		reply := opts.PRReroute(ctx, owner+"/"+repo, number, actor, to)
+		if c.logger != nil {
+			c.logger.Info("pr decision: reroute requested", "repo", displayRepo, "pr", number, "actor", actor, "to", to, "comment_id", candidate.GetID())
+		}
+		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), reply); err != nil {
+			return false, err
+		}
+		result.Replies++
+		return true, nil
+	}
 	if asked.head != "" && !prDecisionOpenOn(opts, owner, repo, number, asked.head, head) {
 		if command.Kind != unparkCommandDecision || head == "" || review.SameHeadSHA(asked.head, head) {
 			return false, nil

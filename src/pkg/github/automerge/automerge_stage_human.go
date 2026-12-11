@@ -121,6 +121,12 @@ type humanApprovalEntry struct {
 	login string
 }
 
+type humanReviewsEntry struct {
+	head     string
+	at       time.Time
+	requests []prstage.ChangeRequestRef
+}
+
 // headTrustedApproval is the trusted approval on obs's head for a route
 // that would ask for one when no lane noted it this pass: an APPROVED review
 // that reaches the head (on it, or carried over the hive's base merges) and,
@@ -768,6 +774,75 @@ func (c *Engine) routeHuman(ctx context.Context, tracker *StageTracker, key stri
 		cause = stagelabels.CauseDecision
 	}
 	e := c.humanEvidence(ctx, tracker, key, obs, cause, now)
+	route := stagelabels.RouteHuman(e)
+	if route.Stage != stagelabels.ReadyForHumanMerge {
+		return route, e
+	}
+
+	requests := obs.Detail.StandingChangeRequests
+	known := obs.Detail.ReviewsKnown
+	fresh := known
+	if !known {
+		tracker.mu.Lock()
+		detail := tracker.details[key]
+		entry, cached := tracker.humanReviews[key]
+		tracker.mu.Unlock()
+		if detail.ReviewsKnown {
+			requests, known, fresh = detail.StandingChangeRequests, true, true
+		} else if cached && entry.head == obs.HeadSHA && now.Sub(entry.at) < humanChecksTTL {
+			requests, known = entry.requests, true
+		}
+	}
+	if !known {
+		if c.gh == nil {
+			e.Cause = stagelabels.CauseDecision
+			e.CauseReason = "GitHub reviews could not be read; check for outstanding change requests before merging"
+			e.ManualMergeRule, e.CauseAwaitsApproval = false, false
+			return stagelabels.RouteHuman(e), e
+		}
+		opts := &gh.ListOptions{PerPage: 100}
+		var reviews []*gh.PullRequestReview
+		for {
+			page, resp, err := c.gh.PullRequests.ListReviews(ctx, obs.Owner, obs.Repo, obs.Number, opts)
+			if err != nil {
+				c.warn("stage labels: could not read PR reviews", "repo", obs.Display, "pr", obs.Number, "error", err)
+				e.Cause = stagelabels.CauseDecision
+				e.CauseReason = "GitHub reviews could not be read; check for outstanding change requests before merging"
+				e.ManualMergeRule, e.CauseAwaitsApproval = false, false
+				return stagelabels.RouteHuman(e), e
+			}
+			reviews = append(reviews, page...)
+			if resp == nil || resp.NextPage == 0 {
+				break
+			}
+			opts.Page = resp.NextPage
+		}
+		requests = c.standingChangeRequests(reviews)
+		fresh = true
+	}
+	if fresh {
+		tracker.mu.Lock()
+		if tracker.humanReviews == nil {
+			tracker.humanReviews = map[string]humanReviewsEntry{}
+		}
+		tracker.humanReviews[key] = humanReviewsEntry{head: obs.HeadSHA, at: now, requests: requests}
+		tracker.mu.Unlock()
+	}
+	var clauses []string
+	for _, request := range requests {
+		trusted, configured := c.isTrustedMerger(request.Login)
+		if request.CommitID == obs.HeadSHA && obs.HeadSHA != "" && configured && trusted {
+			e.HumanChangeRequester = request.Login
+			return stagelabels.RouteHuman(e), e
+		}
+		clauses = append(clauses, changeRequestClause(request, obs.HeadSHA, "the author"))
+	}
+	if len(clauses) == 0 {
+		return route, e
+	}
+	e.Cause = stagelabels.CauseDecision
+	e.CauseReason = "A change request still stands: " + strings.Join(clauses, "; ") + ". Ask the reviewer to re-review or a maintainer to dismiss the request before merging"
+	e.ManualMergeRule, e.CauseAwaitsApproval = false, false
 	return stagelabels.RouteHuman(e), e
 }
 

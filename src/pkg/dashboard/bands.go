@@ -163,10 +163,16 @@ const blockedNoReasonSignal = "labelled blocked — the label records no reason;
 // blockedReasonSignal names what a blocked row waits on from its enumeration
 // reason ("blocked on owner/repo#N", "blocked until <t>"); "" when the reason
 // is the bare label. projectbluefin/finpilot#624 and #390 carried markers and
-// still read "records no reason".
-func blockedReasonSignal(reason string) string {
+// still read "records no reason". A wait on a PR clears itself when the PR
+// merges or closes, so it reads as a wait, not as work for a person
+// (hivecommons/hive#23073); rowRepo shortens a same-repository PR to "#N".
+func blockedReasonSignal(reason, rowRepo string) string {
 	if repo, pr, ok := github.ParseBlockedOnReason(reason); ok {
-		return fmt.Sprintf("blocked on %s#%d — lifted when it merges or closes", repo, pr)
+		ref := fmt.Sprintf("%s#%d", repo, pr)
+		if strings.EqualFold(strings.TrimSpace(repo), strings.TrimSpace(rowRepo)) {
+			ref = fmt.Sprintf("#%d", pr)
+		}
+		return "waiting on " + ref + " (clears itself)"
 	}
 	if rest, ok := strings.CutPrefix(strings.TrimSpace(reason), "blocked until "); ok && rest != "" {
 		return "blocked until " + rest + " — re-checked then"

@@ -640,6 +640,9 @@ type Client struct {
 	// stageFamily memoises repos whose stage/author label family has been
 	// provisioned this process (hivecommons/hive#12436). Zero value is ready.
 	stageFamily coveredByPRLabelState
+	// waitingOnPRLabel memoises repos where the hive/waiting-on-pr label
+	// exists (hivecommons/hive#23076). Zero value is ready.
+	waitingOnPRLabel coveredByPRLabelState
 	// stageArchived memoises repos GitHub refused label writes on because
 	// they are archived (hivecommons/hive#14026); the sweep skips them.
 	stageArchived coveredByPRLabelState
@@ -1308,6 +1311,9 @@ type IssueClaimContext struct {
 	KeepReference bool      `json:"-"`
 	MergedPR      bool      `json:"merged_pr,omitempty"`
 	MergedAt      time.Time `json:"merged_at,omitempty"`
+	// UpstreamRef is IssueClaim.UpstreamRef: the PR covers the issue by
+	// naming the upstream PR its marker tracks (hivecommons/hive#23070).
+	UpstreamRef string `json:"upstream_ref,omitempty"`
 	// ReopenedAt is set with Decision ClaimDecisionReopenedAfterMerge: when a
 	// person reopened the issue after the PR named here merged.
 	ReopenedAt time.Time `json:"reopened_at,omitempty"`
