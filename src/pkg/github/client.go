@@ -3266,7 +3266,12 @@ func (c *Client) EnrichCIStatus(ctx context.Context, prs []PullRequest) {
 		// approve-workflows gate (dependabot, forks); only a head that may
 		// be held pays for the extra listing (hivecommons/hive#16599).
 		if workflowApprovalProbeWanted(prs[i]) {
-			prs[i].CIActivity.WorkflowApproval = c.workflowApprovalWithLedger(prs[i].Repo, prs[i].Number, prs[i].HeadSHA, c.workflowRunsAwaitingApproval(ctx, prs[i].Repo, prs[i].HeadSHA))
+			approval, startup := c.headWorkflowRunsProbe(ctx, prs[i].Repo, prs[i].HeadSHA)
+			prs[i].CIActivity.WorkflowApproval = c.workflowApprovalWithLedger(prs[i].Repo, prs[i].Number, prs[i].HeadSHA, approval)
+			// A workflow that failed to load (startup_failure) creates no
+			// check runs: the same listing is the only evidence that its
+			// required check will never report (hivecommons/hive#22916).
+			prs[i].CIActivity.WorkflowStartupFailures = startup
 		}
 		// The listing is the head's complete observation; checks delivered
 		// by webhook since then are laid over it (hivecommons/hive#16521).
