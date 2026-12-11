@@ -65,7 +65,7 @@ function harness() {
     'data-experience-control': 'repo-auto-merge',
     'data-acmm-min': '6',
   });
-  const debugControl = element('debug-control', { 'data-ux-tier': 'advanced' });
+  const debugControl = element('debug-control', { 'data-ux-tier': 'advanced', 'data-acmm-min': '3' });
   const controls = [autoMerge, debugControl];
   const navOverview = element('nav-overview', { 'data-section': 'overview-section' });
   navOverview.classList.add('active');
