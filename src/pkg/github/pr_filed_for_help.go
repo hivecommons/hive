@@ -39,8 +39,9 @@ func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text
 		if issue.IsPullRequest() {
 			continue
 		}
+		// agent() can read the relay audit log: only ask once a marker is seen.
 		by := ParseFiledForHelpMarker(issue.GetBody())
-		if FiledForHelpRefusal(by, agent(), false, 0, time.Time{}, time.Time{}) != "" && (released == nil || !released(issue.GetCreatedAt().Time)) {
+		if by != "" && FiledForHelpRefusal(by, agent(), false, 0, time.Time{}, time.Time{}) != "" && (released == nil || !released(issue.GetCreatedAt().Time)) {
 			return fmt.Sprintf("%s#%d", ref.Repo, ref.Issue), by, nil
 		}
 	}

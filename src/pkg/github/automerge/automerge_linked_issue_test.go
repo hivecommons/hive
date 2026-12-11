@@ -27,11 +27,12 @@ import (
 
 // linkedIssue is one issue the front serves; status non-zero fails the read.
 type linkedIssue struct {
-	state  string
-	body   string
-	labels []string
-	pr     bool
-	status int
+	state   string
+	body    string
+	created time.Time
+	labels  []string
+	pr      bool
+	status  int
 }
 
 // linkedIssueFront fronts a lane fixture: it rewrites PR 7's body (when
@@ -200,6 +201,9 @@ func newLinkedIssueFront(t *testing.T, backend string, f *linkedIssueFront) *htt
 					}
 					n, _ := strconv.Atoi(parts[3])
 					out := map[string]any{"number": n, "state": issue.state, "labels": labels, "body": issue.body}
+					if !issue.created.IsZero() {
+						out["created_at"] = issue.created.UTC().Format(time.RFC3339)
+					}
 					if issue.pr {
 						out["pull_request"] = map[string]any{"url": "https://api.example/pr/" + parts[3]}
 					}
@@ -400,6 +404,22 @@ func TestFiledForHelpParksOnlyTheFilingAgentsPR(t *testing.T) {
 	front.set("acme/widget#42", linkedIssue{state: "open"})
 	if reason, err := sweep(); err != nil || reason != "" || merges != 1 {
 		t.Fatalf("marker removed: reason=%q err=%v merges=%d", reason, err, merges)
+	}
+}
+
+// project.filed_for_help_release_after (hivecommons/hive#23105) hands the
+// issue back to its filer once it is that old, so the filer's PR merges.
+func TestFiledForHelpReleaseLetsTheFilersPRMerge(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: hgithub.FiledForHelpMarker("scanner"), created: time.Now().Add(-48 * time.Hour)})
+	defer srv.Close()
+	front.setBody("Closes #42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	c.transport.(*hgithub.Client).SetFiledForHelpRelease(false, 24*time.Hour)
+	if _, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true); err != nil || reason != "" || merges != 1 {
+		t.Fatalf("released marker: reason=%q err=%v merges=%d", reason, err, merges)
 	}
 }
 
