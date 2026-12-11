@@ -117,6 +117,7 @@ Open **⚙ Settings** in the top bar. The tabs, in the order the dialog shows th
 |---|---|
 | **General** | [Settings: General](settings.md#general) |
 | **Appearance** | [Settings: Appearance](settings.md#appearance) |
+| **Skins** | [Settings: Skins](settings.md#skins) |
 | **Dashboard** | [Settings: Dashboard](settings.md#dashboard) |
 | **Agents** | [Settings: Agents](settings.md#agents) |
 | **Thresholds** | [Settings: Thresholds](settings.md#thresholds) |

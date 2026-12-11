@@ -1619,7 +1619,13 @@ Skins are the look layer above themes (RFC #22969, `dashboard.skins`). A skin
 document carries a theme (a built-in base plus tokens and fonts), a feel
 (density, corners, shadows, motion, text scale), per-device layouts and
 widget/chart choices. The topbar palette button swaps skins in one click;
-**Settings → Appearance → Skin Studio** creates and edits them.
+**Settings → Skins** is the look layer's tab: a Gallery (every built-in,
+installed and saved skin, with hover preview and one-click apply), and for the
+owner Layouts (per-device picks), Policy (`viewer_choice`, `allowed_sources`,
+`min_tier`, `channel`, `auto_update`), Advanced (library import, export, saved
+document management, the authoring contract) and **Skin Studio**, which creates
+and edits them. A `?skin=<ref>` URL parameter tries a skin on for that tab
+only; a slim bar offers **Copy skin link**, **Apply** and **Dismiss**.
 
 ```yaml
 dashboard:

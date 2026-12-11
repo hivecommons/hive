@@ -35,6 +35,20 @@ func TestSkinStaticSourcesRegenerated(t *testing.T) {
 		"--ham-phone-action-h: var(--hive-skin-guard-action-h) !important",
 		".skin-studio-grid",
 		".skin-menu-row",
+		// The ?skin= try-on bar (S-10, #23020) and the Settings Skins tab
+		// (S-11, #23021) ship in the same generated document.
+		"hiveSkinTryOnBarHTML",
+		"skin-tryon-bar",
+		"hiveSkinTryOnCopy",
+		"hiveSkinTryOnApply",
+		"hiveSkinTryOnDismiss",
+		`id="skins-tab-root"`,
+		"hiveSkinGalleryPreview",
+		"saveSkinsPolicy",
+		"skins_policy",
+		"hiveSkinTabDeviceSkin",
+		".skin-tryon-bar",
+		".skin-tab-table",
 	} {
 		if !strings.Contains(index, want) {
 			t.Errorf("static/index.html is missing %q; run make dashboard-gen", want)

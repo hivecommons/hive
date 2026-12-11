@@ -171,7 +171,7 @@ The person copies the prompt from `/api/skins/authoring` into their agent. The a
 ## Testing your agent's output
 
 1. Start a local hive (or use a hosted one)
-2. Open **Settings → Appearance → Skin Studio**
+2. Open **Settings → Skins → Skin Studio**
 3. Paste your agent's JSON into the **JSON** tab
 4. Click **Preview** — the studio shows coded problems or the compiled CSS/layouts
 5. Iterate until `ok: true`
