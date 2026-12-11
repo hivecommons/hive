@@ -172,7 +172,7 @@ func TestDashboardAdminMCPSkinsValidateAnswersProblems(t *testing.T) {
 	if m["valid"] != false {
 		t.Fatalf("invalid answer = %#v", m)
 	}
-	if problems, _ := m["problems"].([]any); len(problems) == 0 {
+	if problems, _ := m["problems"].([]map[string]string); len(problems) == 0 {
 		t.Fatalf("no problems: %#v", m)
 	}
 }

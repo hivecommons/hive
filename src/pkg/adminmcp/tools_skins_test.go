@@ -186,13 +186,12 @@ func TestSkinsValidateDocument(t *testing.T) {
 	if m["ok"] != false || m["valid"] != false {
 		t.Fatalf("invalid answer = %#v", m)
 	}
-	problems, _ := m["problems"].([]any)
+	problems, _ := m["problems"].([]map[string]string)
 	if len(problems) == 0 {
 		t.Fatalf("no problems: %#v", m)
 	}
-	first, _ := problems[0].(map[string]any)
-	if first["code"] == "" || first["fix"] == "" {
-		t.Fatalf("problem carries no code or fix: %#v", first)
+	if problems[0]["code"] == "" || problems[0]["fix"] == "" {
+		t.Fatalf("problem carries no code or fix: %#v", problems[0])
 	}
 
 	if _, err := SkinsValidateDocument(map[string]any{}); err == nil || !strings.Contains(err.Error(), "document is required") {
