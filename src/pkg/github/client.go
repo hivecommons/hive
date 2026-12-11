@@ -640,6 +640,9 @@ type Client struct {
 	// stageFamily memoises repos whose stage/author label family has been
 	// provisioned this process (hivecommons/hive#12436). Zero value is ready.
 	stageFamily coveredByPRLabelState
+	// waitingOnPRLabel memoises repos where the hive/waiting-on-pr label
+	// exists (hivecommons/hive#23076). Zero value is ready.
+	waitingOnPRLabel coveredByPRLabelState
 	// stageArchived memoises repos GitHub refused label writes on because
 	// they are archived (hivecommons/hive#14026); the sweep skips them.
 	stageArchived coveredByPRLabelState

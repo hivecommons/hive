@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.144.0)
+
+### Added
+
+- feature: redesign the activity monitor for phones (#22950)
+- **Built-in skins and the skin CSS endpoint** ([#22993](https://github.com/hivecommons/hive/issues/22993), ADR-0102): every dashboard theme preset is now also a built-in skin `hive/<theme>@1.0.0` whose CSS is byte-identical to the theme's, so nothing changes on screen. `GET /api/skins` lists them with swatches, surfaces and digest plus the hive's default look, and `GET /api/skin.css?skin=` serves any of them (`?skin=off` is safe mode; no `?skin=` is the current look, the same bytes as `/api/theme.css`). These are the endpoints the one-click skin switcher and Skin Studio build on; both are public, like `/api/themes` and `/api/theme.css`.
+- **Dashboard: getting-started gate, ACMM experience layers and the Skin Coach.** Until the Forge App is configured and a model provider is signed in, the dashboard shows only the setup path, driven by `GET /api/onboarding/status` and the `onboarding` block every status frame already carries, so the gate opens without a reload. Beginner, intermediate and advanced experience layers now match the hive's ACMM level (L1-L6): each is a bundle of section visibility and starting defaults from `GET /api/experience/layers`, applied under the look skin and persisted per person, with the full console available only as an explicit L6 opt-in. The Skin Coach runs a short interview plus a local signal collector (sections used, device classes, density changes) and proposes a look and layer, explaining why; nothing applies without confirmation, and the signals never leave the spoke. Part of the adaptive experience skins RFC ([#22994](https://github.com/hivecommons/hive/issues/22994), [#23004](https://github.com/hivecommons/hive/issues/23004), [#23005](https://github.com/hivecommons/hive/issues/23005), [#22995](https://github.com/hivecommons/hive/issues/22995), [#23006](https://github.com/hivecommons/hive/issues/23006), umbrella [#22969](https://github.com/hivecommons/hive/issues/22969)).
+
+### Fixed
+
+- fix: publish the DCO verdict on PRs the stage-label gate suppresses (#22843)
+- A maintainer's GitHub **Approve** of a PR head now replaces their own earlier `/hive decision <text>` on that same head, on every lane: the PR leaves `stage/070-fixing` for the merge path and no fix is kicked for the head. Before, a free-text decision such as "Accept as is" was recorded as changes requested and the same person's approval a minute later did not lift it, so the PR waited on a fix nobody asked for ([#22855](https://github.com/hivecommons/hive/issues/22855)).
+- The contributor relay no longer reports the previous omp process's model after a restart (#22887). Until the relaunched process writes its first session record, the newest transcript by modification time alone was the earlier process's leftover, so `auth_response` carried that stale model to every hub at authentication and public AI-disclosure lines named a model that never wrote them; the omp transcript lookup is now bounded by the relay's start time like the codex one (#21736), so config.yml answers until the new process's own session exists.
+- Fix parent-autoclose to never auto-close a parent wearing `hive/partially-addressed` or an RFC/proposal umbrella (labels: `proposal`, `kind/proposal`, `rfc`, `kind/design`), regardless of the `parent_autoclose` policy setting (hivecommons/hive#22998).
+- fix: a contributor refused because a person holds the issue is no longer re-offered it every poll or logged as a runtime error (#23019)
+- fix: parent-autoclose exempts partially-addressed and RFC/proposal umbrellas (#23066)
+
 ## 2026-12-11 (v6.143.0)
 
 ### Added
