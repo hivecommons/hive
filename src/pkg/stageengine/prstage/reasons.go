@@ -26,9 +26,14 @@ const (
 
 // Lane reasons are shared by the producers and the stage classifier.
 const (
-	ReviewGateOutcomeAwaiting             = "awaiting-review-approval"
-	ReviewGateOutcomeChangesRequested     = "changes-requested"
-	ReviewGateOutcomeNoBundle             = "no-review-bundle"
+	ReviewGateOutcomeAwaiting         = "awaiting-review-approval"
+	ReviewGateOutcomeChangesRequested = "changes-requested"
+	ReviewGateOutcomeNoBundle         = "no-review-bundle"
+	// ReviewGateOutcomeDispatchDisabled: the gate is enforcing a head with no
+	// verdict while the review planner is not dispatching at all. Reporting
+	// it as no-review-bundle would read as "waiting for a review that is on
+	// its way" when nothing will ever arrive (hivecommons/hive#22933).
+	ReviewGateOutcomeDispatchDisabled     = "review-dispatch-disabled"
 	AutoMergeReasonBehindBudgetExhausted  = "behind-update-budget-exhausted"
 	AutoMergeReasonForkNotEditable        = "fork-not-editable"
 	AutoMergeReasonForkWorkflowUpdate     = "fork-workflow-update"

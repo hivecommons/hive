@@ -2244,9 +2244,18 @@ func buildLaneQueueDepths(cfg *config.Config, actionable *github.ActionableResul
 		return nil
 	}
 	depths := make(map[string]int, len(cfg.Agents))
+	// Reviewer lanes work on PULL REQUESTS, not issues: counting issue.Lane
+	// left every reviewer depth at 0 while green PRs waited for review
+	// (hivecommons/hive#<issue>). The review-pending stage is the queue the
+	// planner and the merge gate both key on, so it is the honest depth.
+	reviewBacklog := reviewPendingPRs(actionable)
 	for lane := range cfg.Agents {
 		if lane == "scanner" {
 			depths[lane] = len(actionable.Issues.Items)
+			continue
+		}
+		if reviewerLane(cfg, lane) {
+			depths[lane] = reviewBacklog
 			continue
 		}
 		count := 0
@@ -2258,6 +2267,38 @@ func buildLaneQueueDepths(cfg *config.Config, actionable *github.ActionableResul
 		depths[lane] = count
 	}
 	return depths
+}
+
+// reviewerLane reports whether lane is one of the configured review agents
+// (review.reviewer_agents), plus the historical "reviewer" name so a hive that
+// leaves the list empty still reports its one reviewer lane.
+func reviewerLane(cfg *config.Config, lane string) bool {
+	if lane == "reviewer" {
+		return true
+	}
+	for _, r := range cfg.Review.ReviewerAgents {
+		if r == lane {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewPendingPRs counts open PRs wearing the review-pending stage label, the
+// work a reviewer lane owes. It is the PR analogue of the issue-lane count
+// buildLaneQueueDepths uses for every other lane.
+func reviewPendingPRs(actionable *github.ActionableResult) int {
+	want := stagelabels.ReviewPending.Label()
+	count := 0
+	for _, pr := range actionable.PRs.Items {
+		for _, label := range pr.Labels {
+			if label == want {
+				count++
+				break
+			}
+		}
+	}
+	return count
 }
 
 func cloneStringSlice(in []string) []string {
