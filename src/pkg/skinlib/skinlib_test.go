@@ -382,3 +382,32 @@ func TestSaveFailuresEmptyRemovesFile(t *testing.T) {
 		t.Errorf("apply-failures file still present after take: %v", err)
 	}
 }
+
+func TestInstallRefusesInvalidDocumentAndBadID(t *testing.T) {
+	seedHex, _ := testSeed(t)
+	st := Open(t.TempDir())
+	// A skin that fails validation is refused before anything is written.
+	bad := testSkin("1.0.0")
+	bad.Metadata.Name = ""
+	raw, sig := signBundle(t, bad, seedHex)
+	if _, err := st.Install(bad, raw, sig, "stable", "community", "a", time.Now().UTC()); err == nil {
+		t.Error("invalid skin accepted")
+	}
+	// A malformed id is refused outright.
+	worse := testSkin("1.0.0")
+	worse.Metadata.ID = "../escape"
+	raw, sig = signBundle(t, worse, seedHex)
+	if _, err := st.Install(worse, raw, sig, "stable", "community", "a", time.Now().UTC()); err == nil {
+		t.Error("path-traversal id accepted")
+	}
+	if list := st.List(); len(list) != 0 {
+		t.Fatalf("refused installs left records: %+v", list)
+	}
+}
+
+func TestTakeApplyFailuresWithoutFileIsEmpty(t *testing.T) {
+	st := Open(t.TempDir())
+	if got := st.TakeApplyFailures(); got != nil {
+		t.Errorf("failures without a file = %+v, want nil", got)
+	}
+}
