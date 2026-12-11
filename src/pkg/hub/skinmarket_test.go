@@ -528,10 +528,11 @@ func TestSkinMarketplacePublishViaSpokeAndSession(t *testing.T) {
 		t.Fatalf("no-CSRF publish status = %d, want 403", rec.Code)
 	}
 
-	// Anonymous publish is refused.
+	// Anonymous publish is refused: the Origin check fails first, exactly
+	// like the workflow marketplace's session lane.
 	rec = skinDo(s, skinReq(http.MethodPost, "/api/marketplace/skins", mktSkinJSON(t, "2.0.0")))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("anonymous publish status = %d, want 401", rec.Code)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("anonymous publish status = %d, want 403", rec.Code)
 	}
 }
 
@@ -739,9 +740,9 @@ func TestSkinMarketplaceInstallsRoute(t *testing.T) {
 	if rec := skinDo(s, req); rec.Code != http.StatusOK {
 		t.Fatalf("installs status = %d %s", rec.Code, rec.Body)
 	}
-	// Without the bearer: refused.
-	if rec := skinDo(s, skinReq(http.MethodPost, "/api/marketplace/skins/installs", body)); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("anonymous installs status = %d, want 401", rec.Code)
+	// Without the bearer: refused (the Origin check fails first).
+	if rec := skinDo(s, skinReq(http.MethodPost, "/api/marketplace/skins/installs", body)); rec.Code != http.StatusForbidden {
+		t.Fatalf("anonymous installs status = %d, want 403", rec.Code)
 	}
 	_, entry, err := s.skinMarketplace().Get("clubanderson", "honey-amp", "1.0.0")
 	if err != nil {
