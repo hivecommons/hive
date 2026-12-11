@@ -1,0 +1,184 @@
+{
+  "skins": [
+    {
+      "id": "hive/contributor-amber-rank",
+      "version": "1.0.0",
+      "digest": "sha256:fb0d26b032fe2831ca9cfa65d3ef0346bbff3f3dec2fd5a90f69c8c322c486c2",
+      "file": "hive__contributor-amber-rank.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-minimal",
+      "version": "1.0.0",
+      "digest": "sha256:ebceba66b78f45b7a8496c1692df02b8b1ad7b966b427febd67b755ce9628b26",
+      "file": "hive__contributor-minimal.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-rank-metal",
+      "version": "1.0.0",
+      "digest": "sha256:63e05d3f88e19664de8528968ac1c8a3797396351edb599881f97d0d7d15f794",
+      "file": "hive__contributor-rank-metal.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-roomy-ranked",
+      "version": "1.0.0",
+      "digest": "sha256:c98a2f300eecfd66f5bc529c15640262dff1f17b5c00220dff85cb4a3c8f2f4d",
+      "file": "hive__contributor-roomy-ranked.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-rose",
+      "version": "1.0.0",
+      "digest": "sha256:6b403c54bce6bce1b84d70494b3251682b458b50498190d595ea5f12e487917f",
+      "file": "hive__contributor-rose.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-verdant",
+      "version": "1.0.0",
+      "digest": "sha256:797fba13e3203f162b45b61d48719500c394db889015d0157c97a1fcca9b173c",
+      "file": "hive__contributor-verdant.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-violet-advisor",
+      "version": "1.0.0",
+      "digest": "sha256:b38fcc57d08a53eae11f41c70460ad4d7100d26e6cbc52c0513e8190c84b4a98",
+      "file": "hive__contributor-violet-advisor.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/cyberpunk",
+      "version": "1.0.0",
+      "digest": "sha256:a5507190a9d28ab5946031a44aeac183551df3ab25644ce5edf6544f6807fd3b",
+      "file": "hive__cyberpunk.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/dungeons-and-dragons",
+      "version": "1.0.0",
+      "digest": "sha256:092adaa690edba224783034d5d8b39a84730aace046c2e6c18ff811714b6159c",
+      "file": "hive__dungeons-and-dragons.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/hive",
+      "version": "1.0.0",
+      "digest": "sha256:9a67a9b4216d5e6a2d037d76925a6f2688b82edb217ab6d9b8e298a1d67fbf89",
+      "file": "hive__hive.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/hive-dark",
+      "version": "1.0.0",
+      "digest": "sha256:bf26fafffaa4f3fa325662caad58f6ae6b738c2b32d463faae242238e828931b",
+      "file": "hive__hive-dark.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/hive-light",
+      "version": "1.0.0",
+      "digest": "sha256:594fbd7f385ac94bfe045b2813be25581f3d1643a9408bab875748b8774204bd",
+      "file": "hive__hive-light.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/nord",
+      "version": "1.0.0",
+      "digest": "sha256:3226275abab3a3b4cb1c9a559295d2c43acc1735a0693b006c44d89496a7acfa",
+      "file": "hive__nord.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/sandstone",
+      "version": "1.0.0",
+      "digest": "sha256:6103d3f95f75a9236ab0d6968fd8ce6c0794836ab6528f66471a9b69127dd238",
+      "file": "hive__sandstone.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/solarized-dark",
+      "version": "1.0.0",
+      "digest": "sha256:3452d8a2e83900b0ae41104ef4b7a3b585d068ab397bc187669c45749469383a",
+      "file": "hive__solarized-dark.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/star-trek",
+      "version": "1.0.0",
+      "digest": "sha256:4869c6eac9b11f79e5b9e52ead8fe7e506b3ffbf2e4f9bb4aec86f55fc864207",
+      "file": "hive__star-trek.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/star-wars",
+      "version": "1.0.0",
+      "digest": "sha256:14ea17313ef16545dcff8e9f4ef5f613a1a02275065f4d73cb8c464a84e126b1",
+      "file": "hive__star-wars.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/terminal",
+      "version": "1.0.0",
+      "digest": "sha256:ffe9c13551602b1f699923c1cea414c9043d0cee2b690f0eeb0c979f725938fa",
+      "file": "hive__terminal.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    }
+  ]
+}

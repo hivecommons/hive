@@ -516,6 +516,8 @@
         "mono": ""
       }
     },
+    "skins": {},
+    "onboarding": {},
     "issue_bands": {},
     "stage_tracker": {},
     "sessions": {},
@@ -696,7 +698,6 @@
     "StandbyModelTiers": null,
     "StandbyItemTiers": null,
     "StandbyAllowPrivateRepos": false,
-    "contribute_umbrella": {},
     "contribute_announcement": {},
     "DisabledRepos": null,
     "DisabledTiers": null,
@@ -843,14 +844,14 @@
   "swarm": {},
   "autonomy": {},
   "review": {
+    "analysis_factcheck": {},
     "severity": {},
     "backlog": {},
-    "analysis_factcheck": {},
     "contributor_prs": {},
     "own_threads": {},
+    "preflight": {},
     "recommendations": {},
-    "plan_match": {},
-    "preflight": {}
+    "plan_match": {}
   },
   "auto_merge": {
     "bot_takeover": {},

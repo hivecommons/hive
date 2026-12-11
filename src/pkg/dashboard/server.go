@@ -2576,7 +2576,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		// A hook path is public only as written: an escaped form (%2F) is
 		// decoded here but routed by the mux to some other handler.
 		escapedHook := r.URL.RawPath != "" && isTaskWorkflowHookPath(r.URL.Path)
-		if s.isPublicPath(r.URL.Path) && !escapedHook {
+		if s.isPublicRequest(r) && !escapedHook {
 			// Public endpoints remain reachable anonymously, but identity headers are
 			// visible to handlers only when backed by the hub's proxy proof.
 			// With no proxy proof (self-hosted hive, no hub in front), resolve the
@@ -2974,6 +2974,24 @@ func (s *Server) hubProxied() bool {
 	return s.deps != nil && s.deps.Config != nil && s.deps.Config.Dashboard.HubProxied
 }
 
+// isPublicRequest is isPublicPath with the method in hand. The /api/skins
+// subtree is public for READS (catalogue, manifests, compiled CSS) but its
+// library mutations — POST /api/skins/import and
+// DELETE /api/skins/{owner}/{slug}/{version} — share the prefix and must
+// stay behind full authentication: the public branch resolves only proxy
+// and session identities, so routing the shared-token operator
+// (X-Hive-Internal) through it would lock the owner out of their own
+// library (#4134 class). Everything else is method-blind as before.
+func (s *Server) isPublicRequest(r *http.Request) bool {
+	if !s.isPublicPath(r.URL.Path) {
+		return false
+	}
+	if r.Method != http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/skins/") {
+		return false
+	}
+	return true
+}
+
 // isPublicPath returns true for paths that should be accessible without
 // authentication even when DASHBOARD_AUTH_TOKEN is set. This covers health
 // checks, the snapshot preview, the contribute flow, and auth negotiation.
@@ -3040,6 +3058,14 @@ func (s *Server) isPublicPath(path string) bool {
 		// Built-in skin catalogue and compiled skin CSS (ADR-0102). Public for
 		// the same reason as /api/themes and /api/theme.css, which they wrap:
 		// they carry only presentation, never data or permissions.
+		return true
+	case strings.HasPrefix(path, "/api/skins/"):
+		// Skin manifests (GET /api/skins/{owner}/{slug}/{version}, ADR-0102):
+		// metadata of a library skin, presentation only, so public like the
+		// catalogue. READS ONLY — the library mutations under the same prefix
+		// (POST /api/skins/import, DELETE /api/skins/{owner}/{slug}/{version})
+		// are pulled back behind full authentication, method-aware, in
+		// isPublicRequest so the shared-token operator path keeps working.
 		return true
 	case path == "/tokens.css":
 		// Shared ADR-0018 design-token sheet. /contribute is public when a
