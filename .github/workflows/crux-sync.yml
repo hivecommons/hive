@@ -55,19 +55,46 @@ on:
         description: 'Build the publish tree and upload it, but do not push'
         type: boolean
         default: false
+  # The self-test runs on PRs that touch the sync machinery; the sync job
+  # never runs on pull_request.
+  pull_request:
+    paths:
+      - '.github/workflows/crux-sync.yml'
+      - 'src/scripts/crux-publish.sh'
+      - 'src/scripts/crux-tag-target.sh'
+      - 'src/scripts/test-crux-tag-target.sh'
+      - 'src/scripts/test-crux-publish-keep.sh'
 
 permissions:
   contents: read
 
 concurrency:
-  group: crux-sync
+  group: crux-sync${{ github.event_name == 'pull_request' && format('-pr-{0}', github.event.pull_request.number) || '' }}
   cancel-in-progress: false
 
 env:
   CRUX_REPO: hivecommons/crux
 
 jobs:
+  selftest:
+    name: self-test crux-publish.sh
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Syntax and self-test (no network)
+        run: |
+          set -euo pipefail
+          bash -n src/scripts/crux-publish.sh
+          bash -n src/scripts/crux-tag-target.sh
+          bash src/scripts/test-crux-publish-keep.sh
+          bash src/scripts/test-crux-tag-target.sh
+
   sync:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -134,7 +161,9 @@ jobs:
           # push token is configured, so dry runs and the artifact still work.
           token: ${{ steps.token.outputs.token || github.token }}
           persist-credentials: true
-          fetch-depth: 1
+          # The tag run looks back up to 200 commits for the one synced from
+          # the tagged tree (crux-tag-target.sh).
+          fetch-depth: 200
 
       - name: Build the publish tree
         run: src/scripts/crux-publish.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/crux-publish"
@@ -176,11 +205,7 @@ jobs:
             # at a hive commit older than what the push trigger has already
             # synced, and a commit here would roll main back). Tag the commit
             # already on main whose tree matches this hive commit instead.
-            target=""
-            for c in $(git rev-list -n 200 HEAD); do
-              if git diff --cached --quiet "$c" -- . ':!.hive-sync'; then target="$c"; break; fi
-            done
-            if [ -z "$target" ]; then
+            if ! target="$(bash "$GITHUB_WORKSPACE/src/scripts/crux-tag-target.sh" "$HIVE_SHA")"; then
               echo "::error::no commit on $CRUX_REPO main matches the publish tree of hive@${HIVE_SHA:0:12}; sync it first (push to v6 or workflow_dispatch without a tag), then re-run the tag." >&2
               exit 1
             fi
