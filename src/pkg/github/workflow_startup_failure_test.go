@@ -41,6 +41,23 @@ func TestWorkflowStartupFailuresFromRuns(t *testing.T) {
 	if workflowStartupFailuresFromRuns(runs[3:4]) != nil {
 		t.Fatal("no startup failures must yield nil")
 	}
+
+	// A run still queued on the head may yet report the missing required
+	// check: an unrelated startup failure must not mark it as never reporting.
+	for _, status := range []string{"queued", "waiting", "in_progress", "pending", "requested"} {
+		active := run(8, 50, "e2e", "pull_request", "", t0)
+		active.Status = gh.Ptr(status)
+		if got := workflowStartupFailuresFromRuns(append(slices.Clone(runs), active)); got != nil {
+			t.Fatalf("%s run on head: got %+v, want nil", status, got)
+		}
+	}
+	// A run held behind the approve-workflows gate is not still on its way
+	// by itself; it does not hide the startup failure.
+	held := run(9, 60, "fork", "pull_request", "", t0)
+	held.Status = gh.Ptr(WorkflowApprovalStatus)
+	if got := workflowStartupFailuresFromRuns(append(slices.Clone(runs), held)); len(got) != 1 {
+		t.Fatalf("approval-held run: got %+v, want the canary failure", got)
+	}
 }
 
 func TestCloneCIActivityCopiesWorkflowStartupFailures(t *testing.T) {

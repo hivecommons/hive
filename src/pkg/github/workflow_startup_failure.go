@@ -33,8 +33,19 @@ type PRWorkflowStartupFailure struct {
 // pull_request_target run is GitHub's default block on public repositories,
 // not a broken workflow file, and is left out, as the merge gate treats it
 // neutral too. A workflow whose latest run on the head did start is not
-// reported: its own checks carry the verdict.
+// reported: its own checks carry the verdict. While any run on the head is
+// still queued, waiting or in progress (other than one held behind the
+// approve-workflows gate, which has its own verdict), nothing is reported:
+// that run may yet produce the missing required check, and a later probe
+// sees the startup failure once the head has settled.
 func workflowStartupFailuresFromRuns(runs []*gh.WorkflowRun) []PRWorkflowStartupFailure {
+	for _, run := range runs {
+		if run == nil || strings.EqualFold(run.GetStatus(), "completed") ||
+			run.GetStatus() == WorkflowApprovalStatus || run.GetConclusion() == WorkflowApprovalStatus {
+			continue
+		}
+		return nil
+	}
 	type latest struct {
 		run *gh.WorkflowRun
 		at  time.Time
@@ -94,7 +105,9 @@ func workflowStartupFailuresFromRuns(runs []*gh.WorkflowRun) []PRWorkflowStartup
 // agent reads. Checks still running on the head keep the verdict pending,
 // and runs held behind the approve-workflows gate keep it waiting: a
 // person's click, not a fix, moves those. The pull_request_target zero-job
-// block never reaches here (workflowStartupFailuresFromRuns leaves it out).
+// block never reaches here, nor does a head with a run still queued or in
+// progress that may yet report the check (workflowStartupFailuresFromRuns
+// leaves both out).
 func applyWorkflowStartupFailureCI(pr *PullRequest) {
 	a, p := pr.CIActivity, pr.Protection
 	if a == nil || len(a.WorkflowStartupFailures) == 0 || (a.WorkflowApproval != nil && a.WorkflowApproval.Pending > 0) {
