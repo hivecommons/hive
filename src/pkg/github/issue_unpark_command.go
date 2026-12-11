@@ -518,6 +518,12 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				c.logger.Warn("unpark sweep skipped attention commands", "repo", repo, "item", issue.GetNumber(), "error", err)
 			}
 			labels := issueLabelNames(issue.Labels)
+			// The blocked sweep only visits blocked issues, so a
+			// hive/waiting-on-pr left behind when something else took
+			// `blocked` off comes off here (hivecommons/hive#23076).
+			if !issue.IsPullRequest() && issueHasLabel(labels, WaitingOnPRLabel) && !hasBlockedLabel(labels) {
+				c.dropWaitingOnPRLabel(ctx, repo, issue.GetNumber(), c.logger)
+			}
 			// A bound model's reply verbs follow the item's current model
 			// state (hivecommons/hive#18357): on a PR or an issue that is not
 			// parked, a `/hive <verb>` the state offers is answered here.
@@ -1475,6 +1481,8 @@ func hasIssueParkingLabel(labels []string) bool {
 func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string, number int, labels []string, actor string, liftNeedsHuman bool) ([]string, error) {
 	var removed, stageLabels []string
 	toClear := append(c.parkingLabelsPresent(labels), c.unparkDoneVerdictLabels()...)
+	// A lifted park no longer waits on anything (hivecommons/hive#23076).
+	toClear = append(toClear, WaitingOnPRLabel)
 	for _, label := range toClear {
 		if !labelPresent(labels, label) {
 			continue
