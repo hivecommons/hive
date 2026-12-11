@@ -59,8 +59,9 @@ func (c *Client) sweepStackRetargets(ctx context.Context, owner, name string, pr
 		return
 	}
 	// A layer the CI re-trigger closed and could not reopen yet is not in
-	// the open list: reopen it first (stacked_prs_retarget_reopen.go).
-	c.reopenPendingLayers(ctx, owner, name, pol)
+	// the open list: reopen it first (stacked_prs_retarget_reopen.go),
+	// whatever the stacking mode, so a restart never leaves it closed.
+	c.reopenPendingLayers(ctx, owner, name)
 	openHeads := make(map[string]bool, len(prs))
 	for _, pr := range prs {
 		if pr == nil {

@@ -140,18 +140,21 @@ func TestStackRetargetReopen_FailedReopenIsRetriedEveryPass(t *testing.T) {
 func TestStackRetargetReopen_RestartFindsALayerLeftClosed(t *testing.T) {
 	closedPR := map[string]any{"number": 11, "state": "closed", "user": map[string]any{"login": retargetAppLogin},
 		"pull_request": map[string]any{"url": "https://api.github.com/repos/acme/widget/pulls/11"}}
+	// A restart must reopen the layer whatever the stacking mode: with
+	// `mode: off` the re-trigger never runs, but a layer an earlier process
+	// closed still has to be reopened.
 	for _, mode := range []string{config.StackModeDependent, config.StackModeOff} {
 		f := &fakeRetargetGitHub{
-			pulls:    map[int]map[string]any{11: {"number": 11, "state": "closed", "merged": false}},
+			pulls: map[int]map[string]any{11: {"number": 11, "state": "closed", "merged": false,
+				"user": map[string]any{"login": retargetAppLogin}}},
 			comments: retargetNote("pending"),
 			closed:   []map[string]any{closedPR},
 		}
 		c := newRetargetClient(t, f)
 		withRetargetClock(t, retargetEditAt.Add(time.Hour))
 		c.sweepStackRetargets(t.Context(), "acme", "widget", nil, retargetPolicy(mode))
-		reopened := writesMatching(f.writes, `PATCH /pulls/11 {"state":"open"}`) == 1
-		if reopened != (mode == config.StackModeDependent) {
-			t.Errorf("mode %s: reopened = %v (writes %v)", mode, reopened, f.writes)
+		if got := writesMatching(f.writes, `PATCH /pulls/11 {"state":"open"}`); got != 1 {
+			t.Errorf("mode %s: reopens = %d, want 1 (writes %v)", mode, got, f.writes)
 		}
 		if writesMatching(f.writes, `"state":"closed"`) != 0 {
 			t.Errorf("mode %s: closed something: %v", mode, f.writes)

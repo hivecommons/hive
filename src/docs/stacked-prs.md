@@ -218,10 +218,14 @@ at the new base. It first marks its re-target note `reopen=pending` (no mark,
 no close), and it leaves alone a draft or locked PR, or one whose head or base
 branch it cannot read. A reopen that fails is retried three times at once and
 then on every pass, logged as an error, and is never held by the write-back
-gate; after a restart the hive looks once for a recently closed, labelled
-layer whose note is still pending. Once the PR is open again the note is
-edited in place to `reopen=done` with one sentence saying so. If CI still does
-not run, the next push to the PR, or a person removing the label, releases it.
+gate. After a restart the hive looks once for a closed, labelled layer whose
+note is still pending, bounded to those closed within the last 24 hours: a
+layer left closed by an outage longer than that is not found by the sweep and
+has to be reopened by a person. This recovery runs whatever the stacking mode,
+so turning `mode` off after a re-trigger does not strand a layer. Once the PR
+is open again the note is edited in place to `reopen=done` with one sentence
+saying so. If CI still does not run, the next push to the PR, or a person
+removing the label, releases it.
 
 A merged layer is left to GitHub, which re-stacks the next layer itself. A
 stack a person built (either PR not opened by the App) is left to its author,

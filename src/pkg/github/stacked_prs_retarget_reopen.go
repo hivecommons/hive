@@ -10,7 +10,6 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
-	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -99,7 +98,7 @@ func (c *Client) kickRetargetedLayerCI(ctx context.Context, owner, name string, 
 	case "pending":
 		// The PR is open: the reopen happened, or the close never did.
 		c.markRetargetKicked(key)
-		c.finishRetargetReopen(ctx, owner, name, number, comment, false)
+		c.finishRetargetReopen(ctx, owner, name, pr, comment, false)
 		return
 	}
 	item := c.sentinelWritebackItem(pr)
@@ -143,7 +142,7 @@ func (c *Client) kickRetargetedLayerCI(ctx context.Context, owner, name string, 
 	}
 	c.stacked.reopenPending[key] = number
 	c.stacked.mu.Unlock()
-	c.reopenLayer(ctx, owner, name, number, 3)
+	c.reopenLayer(ctx, owner, name, pr, 3)
 }
 
 func (c *Client) markRetargetKicked(key string) {
@@ -156,8 +155,9 @@ func (c *Client) markRetargetKicked(key string) {
 }
 
 // reopenLayer reopens a layer the re-trigger closed, up to tries times.
-func (c *Client) reopenLayer(ctx context.Context, owner, name string, number, tries int) bool {
+func (c *Client) reopenLayer(ctx context.Context, owner, name string, pr *gh.PullRequest, tries int) bool {
 	repo := owner + "/" + name
+	number := pr.GetNumber()
 	var err error
 	for i := 0; i < tries; i++ {
 		// Not gated: it undoes the close the gate admitted, and a refusal
@@ -180,15 +180,17 @@ func (c *Client) reopenLayer(ctx context.Context, owner, name string, number, tr
 		c.logger.Info("stack re-target: closed and reopened the layer to start CI at its new base", slog.String("repo", repo), slog.Int("pr", number))
 	}
 	if comment, found, ferr := c.findOwnMarkerComment(ctx, owner, name, number, stackRetargetMarkerPrefix); ferr == nil && found {
-		c.finishRetargetReopen(ctx, owner, name, number, comment, true)
+		c.finishRetargetReopen(ctx, owner, name, pr, comment, true)
 	}
 	return true
 }
 
 // finishRetargetReopen marks the note `reopen=done` and, when the hive knows
 // it closed and reopened the PR, says so. A pending mark on a PR found open
-// without that knowledge (the close may have failed) only becomes done.
-func (c *Client) finishRetargetReopen(ctx context.Context, owner, name string, number int, comment *gh.IssueComment, reopened bool) {
+// without that knowledge (the close may have failed) only becomes done. The
+// write-back item is built from the fetched pr, so HiveAuthored is derived
+// from its real author instead of assumed.
+func (c *Client) finishRetargetReopen(ctx context.Context, owner, name string, pr *gh.PullRequest, comment *gh.IssueComment, reopened bool) {
 	body, ok := withRetargetReopenState(comment.GetBody(), "done")
 	if !ok {
 		return
@@ -198,7 +200,8 @@ func (c *Client) finishRetargetReopen(ctx context.Context, owner, name string, n
 			stackRetargetKickAfter, stackRetargetNow().UTC().Format(time.RFC3339))
 	}
 	repo := owner + "/" + name
-	item := writeback.Item{Number: number, IsPR: true, Author: c.appBotLogin, HiveAuthored: true}
+	number := pr.GetNumber()
+	item := c.sentinelWritebackItem(pr)
 	if d := c.WritebackAllowed(repo, item, writeback.KindStackRetarget, "note the CI re-trigger"); !d.Allowed {
 		return
 	}
@@ -208,17 +211,19 @@ func (c *Client) finishRetargetReopen(ctx context.Context, owner, name string, n
 }
 
 // reopenPendingLayers retries the reopen of every layer of this repository
-// the re-trigger closed and could not reopen. Once per process (with active
-// stacking on) it first looks for such a layer left by an earlier process:
-// a closed hive PR updated in the last day that carries the re-target label
-// and a `reopen=pending` note.
-func (c *Client) reopenPendingLayers(ctx context.Context, owner, name string, pol config.StackedPRsPolicy) {
+// the re-trigger closed and could not reopen. Once per process it first looks
+// for such a layer left by an earlier process: a closed hive PR that carries
+// the re-target label and a `reopen=pending` note. It runs whatever the
+// stacking mode, because a restart must never leave the hive's own PR closed:
+// with `mode: off` the re-trigger never runs, but a layer a previous process
+// closed still has to be reopened.
+func (c *Client) reopenPendingLayers(ctx context.Context, owner, name string) {
 	repoKey := c.stackRepoKey(owner + "/" + name)
 	ctx = WithRESTCaller(ctx, "hive:stacked_prs")
 	c.stacked.mu.Lock()
 	recovered := c.stacked.reopenRecovered[repoKey]
 	c.stacked.mu.Unlock()
-	if pol.ActiveStacking() && !recovered {
+	if !recovered {
 		c.recoverPendingReopens(ctx, owner, name, repoKey)
 	}
 	c.stacked.mu.Lock()
@@ -243,20 +248,26 @@ func (c *Client) reopenPendingLayers(ctx context.Context, owner, name string, po
 			c.stacked.mu.Unlock()
 			if !pr.GetMerged() {
 				if comment, found, ferr := c.findOwnMarkerComment(ctx, owner, name, n, stackRetargetMarkerPrefix); ferr == nil && found && retargetReopenState(comment.GetBody()) == "pending" {
-					c.finishRetargetReopen(ctx, owner, name, n, comment, true)
+					c.finishRetargetReopen(ctx, owner, name, pr, comment, true)
 				}
 			}
 			continue
 		}
-		c.reopenLayer(ctx, owner, name, n, 1)
+		c.reopenLayer(ctx, owner, name, pr, 1)
 	}
 }
+
+// stackRetargetRecoverWindow bounds the restart recovery sweep: a layer the
+// re-trigger closed more than this long ago is no longer looked for, so a
+// person must reopen it. It keeps the closed-issue listing small; the bound
+// is documented in src/docs/stacked-prs.md.
+const stackRetargetRecoverWindow = 24 * time.Hour
 
 func (c *Client) recoverPendingReopens(ctx context.Context, owner, name, repoKey string) {
 	issues, _, err := c.client.Issues.ListByRepo(ctx, owner, name, &gh.IssueListByRepoOptions{
 		State:       "closed",
 		Labels:      []string{StackRetargetedLabel},
-		Since:       stackRetargetNow().Add(-24 * time.Hour),
+		Since:       stackRetargetNow().Add(-stackRetargetRecoverWindow),
 		ListOptions: gh.ListOptions{PerPage: 100},
 	})
 	if err != nil {
