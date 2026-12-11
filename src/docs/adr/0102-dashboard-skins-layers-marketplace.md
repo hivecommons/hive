@@ -90,8 +90,9 @@ valid skin and compiles to byte-identical CSS. The rest of `spec` adds `feel`
   re-validate in Go.
 - Every validation result carries a code, one plain sentence and a suggested
   fix, so people who do not write code can act on it.
-- Limits reuse today's theme limits: `custom_css` 32 KiB, assets of at most
-  256 KiB (16 per skin), a 1 MiB bundle and a selector depth of 4.
+- Limits: `custom_css` 32 KiB and assets of at most 256 KiB, reusing today's
+  `MaxCustomCSSBytes` and `MaxBackgroundBytes`; new caps of 16 assets per
+  skin, a 1 MiB bundle and a selector depth of 4.
 
 ### 3. One engine, same-origin CSS, no skin JavaScript
 
