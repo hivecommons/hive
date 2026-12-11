@@ -2,7 +2,9 @@
 // sidecars the Dashboard Mobile Shots workflow loads over file:// (RFC
 // #22969 S-08, gate G1). Each theme preset's skin CSS is byte-identical to
 // the theme's own, so a screenshot taken with a sidecar applied is a
-// screenshot of the theme preset exactly as it rendered before skins existed.
+// screenshot of the theme preset exactly as it rendered before skins existed;
+// the authored launch skins carry their own looks, and their sidecars are the
+// compiled CSS of their documents.
 //
 // It is wired to `make skin-shots-css`; with -check it writes nothing and
 // exits non-zero when a committed sidecar (or the index) is stale.

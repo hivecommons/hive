@@ -1,6 +1,51 @@
 {
   "skins": [
     {
+      "id": "hive/blueprint",
+      "version": "1.0.0",
+      "digest": "sha256:9385f3e1e193da13c0e08fcf44fd194ec356ccee9a663e7966e911de1084c3b9",
+      "file": "hive__blueprint.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/boomstick-96",
+      "version": "1.0.0",
+      "digest": "sha256:fa6316fc18d291a628416e8bc76dd0896ff777f54311504abd6e61ee0aba9700",
+      "file": "hive__boomstick-96.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/broadsheet",
+      "version": "1.0.0",
+      "digest": "sha256:25d25b97525ea562f92abe49cf0feff42ca2093cec335f9f6b68d712d9a62574",
+      "file": "hive__broadsheet.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/calm-hive",
+      "version": "1.0.0",
+      "digest": "sha256:afcdc6083a5694479d55f7587344295dce418ff7d73c180f90ee9bc2881f3469",
+      "file": "hive__calm-hive.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/cartridge",
+      "version": "1.0.0",
+      "digest": "sha256:8cf48f6eef88a69b5ab076fd83a71e81b614206fc1b9dc2e60a792afa99194b0",
+      "file": "hive__cartridge.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
       "id": "hive/contributor-amber-rank",
       "version": "1.0.0",
       "digest": "sha256:fb0d26b032fe2831ca9cfa65d3ef0346bbff3f3dec2fd5a90f69c8c322c486c2",
@@ -121,6 +166,60 @@
       ]
     },
     {
+      "id": "hive/honeybee-junior",
+      "version": "1.0.0",
+      "digest": "sha256:1e1daf1b59f2e67c90f59c9073e0635d808d2ad7809bae686a41f9302525bb6a",
+      "file": "hive__honeybee-junior.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/insert-coin",
+      "version": "1.0.0",
+      "digest": "sha256:d3cabbf58bdb7e7c189917ed9f1306f2dc14a5cb0391d65f8af38d6a08559c3a",
+      "file": "hive__insert-coin.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/laserdisc-quest",
+      "version": "1.0.0",
+      "digest": "sha256:77dc97d064cf2d3ead2a1bd5cf9c79d0c5d8be5d99348445ca3b4dff2cb5d776",
+      "file": "hive__laserdisc-quest.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/mission-control",
+      "version": "1.0.0",
+      "digest": "sha256:c0deab00b2ad6741b97be47d54fe01562f9ae0137dfed04aa19d16f6121384c2",
+      "file": "hive__mission-control.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/mixtape-2000",
+      "version": "1.0.0",
+      "digest": "sha256:29f406519e6acbf9b43b0ea56126e307d7f84d92593f70547077d376b2b01b92",
+      "file": "hive__mixtape-2000.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/neon-coast",
+      "version": "1.0.0",
+      "digest": "sha256:b959fff9d3b23cde17ba5968fa143617dcfd5e0e2a8af131c36b6e5fb7a530ee",
+      "file": "hive__neon-coast.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
       "id": "hive/nord",
       "version": "1.0.0",
       "digest": "sha256:3226275abab3a3b4cb1c9a559295d2c43acc1735a0693b006c44d89496a7acfa",
@@ -178,6 +277,15 @@
       "surfaces": [
         "spoke",
         "contributor"
+      ]
+    },
+    {
+      "id": "hive/wallboard",
+      "version": "1.0.0",
+      "digest": "sha256:16f11deb9b6b2feaee694d7759b31a8ff8e917b49fe163dab984f2f806250182",
+      "file": "hive__wallboard.css",
+      "surfaces": [
+        "spoke"
       ]
     }
   ]

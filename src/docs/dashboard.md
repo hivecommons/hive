@@ -1620,6 +1620,16 @@ only permits `https:` or bounded `data:` URLs; inlined backgrounds are capped at
 256 KiB. `/api/theme.css` serves the effective theme with an ETag and is linked
 from the document head so the themed stylesheet is available before first paint.
 
+Skins build on that catalog: every theme preset is a built-in skin
+`hive/<id>@1.0.0`, and the authored launch collection (RFC #22969 S-47/S-48)
+ships beside it — one YAML document per skin under
+`src/pkg/dashboard/skin/launch/` (Mixtape 2000, Boomstick '96, Neon Coast,
+Laserdisc Quest, Insert Coin, Cartridge, Mission Control, Blueprint,
+Broadsheet, Honeybee Junior, Calm Hive and the Wallboard TV default). Each
+document carries its own palette, typography, feel, per-device layouts and
+chart choices, loads through the same `Validate` an imported skin passes,
+and resolves through `?skin=hive/<slug>` like a preset.
+
 A dark preset (and `custom`) without its own `light_tokens` derives its
 light-mode surfaces, lines, text, scrim and shadows rather than reusing its
 dark values, so a `tokens` override of one of those changes dark mode only,
