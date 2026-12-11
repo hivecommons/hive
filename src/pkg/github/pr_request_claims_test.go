@@ -517,6 +517,56 @@ func TestValidatePRRequestTargets_RefusesSameNamedContributorAndOtherHiveClaims(
 	}
 }
 
+// filedForHelpTargetServer answers an open issue #7 whose body carries body,
+// with no comments and no assignees; every other path 404s.
+func filedForHelpTargetServer(t *testing.T, body string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues/7/comments"):
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues/7"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "state": "open", "body": body})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+}
+
+// hivecommons/hive#23098: the claim gate refused the scanner's claim on an
+// issue it filed for outside help, and the scanner opened the PR anyway; the
+// PR-backed start signal then recorded the claim the gate had just refused.
+func TestValidatePRRequestTargets_RefusesOwnFiledForHelpTarget(t *testing.T) {
+	srv := filedForHelpTargetServer(t, "Set the topics so the repo is discoverable.\n\n"+FiledForHelpMarker("scanner"))
+	defer srv.Close()
+	c := claimValidationClient(t, srv)
+	c.SetIssueClaims(func() (bool, time.Duration) { return true, time.Hour })
+
+	refused, err := c.validatePRRequestTargets(context.Background(), claimTargetRequest, time.Now())
+	reason, ok := prRequestPolicyReason(err)
+	if !ok || !strings.Contains(reason, "filed for outside help by scanner") {
+		t.Fatalf("error = %v (%q, policy=%v), want a filed-for-help refusal", err, reason, ok)
+	}
+	if len(refused) != 1 || refused[0].Issue != 7 || refused[0].FiledForHelpBy != "scanner" {
+		t.Fatalf("refused = %+v, want #7 refused as filed for help by scanner", refused)
+	}
+}
+
+// The same PR request against an issue filed for help by ANOTHER agent is
+// not the filer's: the marker binds only the agent it names.
+func TestValidatePRRequestTargets_AllowsTargetFiledForHelpByAnotherAgent(t *testing.T) {
+	srv := filedForHelpTargetServer(t, "Set the topics.\n\n"+FiledForHelpMarker("relay"))
+	defer srv.Close()
+	c := claimValidationClient(t, srv)
+	c.SetIssueClaims(func() (bool, time.Duration) { return true, time.Hour })
+
+	refused, err := c.validatePRRequestTargets(context.Background(), claimTargetRequest, time.Now())
+	if err != nil || len(refused) != 0 {
+		t.Fatalf("validatePRRequestTargets = %+v, %v; want another agent's marker to leave the target alone", refused, err)
+	}
+}
+
 func TestValidatePRRequestTargets_LookupErrorRefuses(t *testing.T) {
 	srv := claimTargetServer(t, "")
 	defer srv.Close()

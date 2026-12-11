@@ -587,15 +587,19 @@ const prRequestClaimTargetMarker = "<!-- hive:pr-request-claim-target -->"
 // marks a claim an owner or maintainer holds; Reference marks a target the
 // PR only references without a closing keyword (hivecommons/hive#22153).
 type prRequestTargetRefusal struct {
-	Repo       string
-	Issue      int
-	Holder     string
-	CoveringPR string
-	HumanClaim bool
-	Reference  bool
+	Repo           string
+	Issue          int
+	Holder         string
+	CoveringPR     string
+	FiledForHelpBy string
+	HumanClaim     bool
+	Reference      bool
 }
 
 func (r prRequestTargetRefusal) why() string {
+	if r.FiledForHelpBy != "" {
+		return ClaimBlockReasonFiledForHelpPrefix + r.FiledForHelpBy + "; it was filed without --claim, so it is open for others — leave it to them unless a maintainer removes the filed-for-help marker"
+	}
 	if r.Holder != "" {
 		return "already claimed by " + r.Holder
 	}
@@ -759,6 +763,17 @@ func (c *Client) prRequestTargetBlock(ctx context.Context, agent, owner, repo st
 		refusal.Holder = claim.Identity
 		return refusal, true, nil
 	}
+	// An issue the requesting agent filed without --claim is open for
+	// outside help, and the claim gate refuses the filer's own claim on it
+	// (#17299). A PR request closes the same door: without this the filer
+	// opens the PR anyway and the PR-backed start signal records the claim
+	// the gate had just refused (hivecommons/hive#23098). A read failure is
+	// not a verdict: the claim checks above already fail closed on the
+	// paths that matter.
+	if by, ok := c.filedForHelpTarget(ctx, agent, owner, repo, number); ok {
+		refusal.FiledForHelpBy = by
+		return refusal, true, nil
+	}
 	issueRef := c.IssueStageRef(owner+"/"+repo, number)
 	cover, ok := c.ledgerClaim(issueRef)
 	if !ok || !cover.CoversOpenIssue() || !cover.ExternalAuthor {
@@ -783,6 +798,27 @@ func (c *Client) prRequestTargetBlock(ctx context.Context, agent, owner, repo st
 		refusal.CoveringPR += " (@" + author + ")"
 	}
 	return refusal, true, nil
+}
+
+// filedForHelpTarget reports whether owner/repo#number carries the
+// filed-for-help marker naming agent, the flag the claim gate reads as
+// ClaimBlockReasonFiledForHelpPrefix (hivecommons/hive#17299). It is the
+// PR-request half of that gate (hivecommons/hive#23098): a filer may not
+// turn a refused claim into a PR. An unreadable issue, or a request that
+// names no agent, reports false; the caller's other checks then decide.
+func (c *Client) filedForHelpTarget(ctx context.Context, agent, owner, repo string, number int) (string, bool) {
+	agent = strings.TrimSpace(agent)
+	if c == nil || c.client == nil || agent == "" {
+		return "", false
+	}
+	issue, _, err := c.client.Issues.Get(ctx, owner, repo, number)
+	if err != nil {
+		return "", false
+	}
+	if by := ParseFiledForHelpMarker(issue.GetBody()); strings.EqualFold(by, agent) {
+		return by, true
+	}
+	return "", false
 }
 
 // IssueReauthorBlockReason reports why the hive could not open a fresh PR
