@@ -125,7 +125,7 @@ func TestPlanRelayStacks_RedMainStacksOnRelayFix(t *testing.T) {
 func TestPlanRelayStacks_FamilyInFlightSiblingHolds(t *testing.T) {
 	root := 100
 	sib := func(n int) github.Issue {
-		return github.Issue{Repo: "test-org/console", Number: n, Title: "child", Body: "Part of #100"}
+		return github.Issue{Repo: "test-org/console", Number: n, Title: "child", Body: github.ParentMarker(100)}
 	}
 	cands := []RelayStackCandidate{{Issue: sib(101)}, {Issue: sib(102)}}
 	v := relayView(config.StackModeFamily, nil, relayRecordOwns, nil)
