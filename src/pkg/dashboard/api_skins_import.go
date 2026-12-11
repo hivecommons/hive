@@ -155,10 +155,10 @@ func (s *Server) handleSkinDTCGImport(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
 	}
-	limit := skin.MaxDTCGBytes + dtcgUploadOverheadBytes
+	limit := int64(skin.MaxDTCGBytes) + dtcgUploadOverheadBytes
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
-	if err != nil || len(raw) > limit {
+	if err != nil || int64(len(raw)) > limit {
 		jsonCodedError(w, http.StatusRequestEntityTooLarge, skinCodeImportTooLarge,
 			"the tokens file is larger than the import accepts")
 		return
