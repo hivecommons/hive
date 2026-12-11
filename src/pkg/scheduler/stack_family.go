@@ -372,7 +372,7 @@ func (s *Scheduler) baseFamilyBottomsOnFixMain(ready []github.Issue, plans map[s
 		if !probed {
 			native, probed = s.nativeStacksAvailable(), true
 		}
-		red, reason := planRedMainLayer(issue, fact, s.cfg.Governor.StackedPRsPolicyFor(issue.Repo), lease.prs, native)
+		red, reason := planRedMainLayer(issue, fact, s.cfg.Governor.StackedPRsPolicyFor(issue.Repo), lease.prs, native, s.relayOpenedLookup())
 		if reason != "" {
 			if s.logger != nil {
 				s.logger.Debug("active stacking: family bottom not stacked on the fix-main PR", "issue", issueDisplayRef(issue), "reason", reason)
