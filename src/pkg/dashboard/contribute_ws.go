@@ -1882,7 +1882,10 @@ type ContributeWSHub struct {
 	// mutation seam for the invalid/unverifiable fallback (repo, number, the
 	// note's marker, the note).
 	wrongBaseBranchChecker func(context.Context, string, string) (bool, error)
-	wrongBaseParker        func(context.Context, string, int, string, string) error
+	// relayNativeStacks overrides the native-stack probe relay stacking asks
+	// (contribute_stacking.go, #22903); nil asks the GitHub client.
+	relayNativeStacks func() bool
+	wrongBaseParker   func(context.Context, string, int, string, string) error
 
 	// recentlyFinished records, by task id, when a completed/failed run row was
 	// written (#7838). Consulted by the deferred disconnect booking so a task
