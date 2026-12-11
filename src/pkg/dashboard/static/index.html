@@ -10116,11 +10116,621 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     .var-badge-warn{color:var(--amber)}
     .var-intro{font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-4);line-height:1.5}
     .var-upper{text-transform:uppercase}
+/* Skins look layer (RFC #22969, issues #22993 and #23000-#23003).
+   Application, the topbar quick switcher and Skin Studio. Every value here
+   is a token: the style ratchet counts raw colours, font sizes, padding and
+   radii, and a skin must never add raw styling to the dashboard. */
+
+:root {
+  --hive-skin-menu-w: 296px;
+  --hive-skin-menu-max-h: 420px;
+  --hive-skin-row-gap: var(--sp-2);
+  --hive-skin-preview-phone-w: 390px;
+  --hive-skin-preview-phone-h: 844px;
+  --hive-skin-preview-desktop-w: 720px;
+  --hive-skin-preview-desktop-h: 405px;
+  --hive-skin-swatch-h: 26px;
+  --hive-skin-guard-action-h: 26px;
+  --hive-skin-guard-tap: 44px;
+  --hive-skin-guard-text: 11px;
+}
+
+/* Sections a skin hides stay hidden on every render until the skin changes.
+   The class is applied by js/skins.js; it is never written to the viewer's
+   saved dashboard layout. */
+.hive-skin-hidden {
+  display: none !important;
+}
+
+.skin-menu {
+  position: fixed;
+  right: var(--sp-5);
+  top: calc(var(--oc-topbar-h, 48px) + var(--sp-3));
+  width: var(--hive-skin-menu-w);
+  max-height: var(--hive-skin-menu-max-h);
+  overflow: auto;
+  z-index: var(--z-sticky);
+  padding: var(--sp-3);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel-strong);
+  box-shadow: var(--shadow-raised);
+}
+
+.skin-menu-title {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--tracking-eyebrow);
+  margin: var(--sp-2) var(--sp-2) var(--sp-3);
+}
+
+.skin-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-2);
+  border: var(--line-width) solid transparent;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.skin-menu-row:hover,
+.skin-menu-row:focus-visible {
+  border-color: var(--line);
+  background: var(--surface-2);
+}
+
+.skin-menu-row.is-selected {
+  border-color: var(--brand);
+  background: var(--surface-3);
+}
+
+.skin-menu-swatches,
+.skin-card-swatches {
+  display: flex;
+  flex: 0 0 auto;
+  width: var(--hive-skin-swatch-h);
+  height: var(--hive-skin-swatch-h);
+  overflow: hidden;
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r-sm);
+}
+
+.skin-swatch {
+  flex: 1 1 0;
+}
+
+.skin-menu-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+}
+
+.skin-menu-meta {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
+
+.skin-menu-empty {
+  padding: var(--sp-3);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.skin-menu-footer {
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-2);
+  margin-top: var(--sp-2);
+  border-top: var(--line-width) solid var(--line-subtle);
+}
+
+/* Skin Studio inside Settings -> Appearance. */
+.skin-studio-root {
+  margin-top: var(--sp-7);
+  padding-top: var(--sp-6);
+  border-top: var(--line-width) solid var(--line-subtle);
+}
+
+.skin-studio-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--sp-5);
+}
+
+.skin-studio-title {
+  color: var(--text);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+
+.skin-studio-sub {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.skin-deck {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--infra-logo-card-max-w), 1fr));
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-6);
+}
+
+.skin-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.skin-card.is-selected {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 var(--line-width) var(--brand);
+}
+
+.skin-card-head {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+}
+
+.skin-card-name {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.skin-card-version {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
+
+.skin-card-desc {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  min-height: var(--sp-7);
+}
+
+.skin-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.skin-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-6);
+  align-items: start;
+}
+
+.skin-studio-panel {
+  min-width: 0;
+}
+
+.skin-studio-section {
+  margin-bottom: var(--sp-5);
+  padding: var(--sp-4);
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r);
+  background: var(--surface-2);
+}
+
+.skin-studio-section h4 {
+  margin: 0 0 var(--sp-3);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.skin-field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--infra-copy-max), 1fr));
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+
+.skin-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.skin-field label {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
+
+.skin-field input[type="text"],
+.skin-field input[type="color"],
+.skin-field select {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--tap-target);
+  padding: var(--sp-1) var(--sp-2);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+.skin-token-list {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.skin-token-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.skin-token-name {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.skin-device-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.skin-device-tab {
+  min-height: var(--tap-target);
+  padding: var(--sp-1) var(--sp-3);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface-1);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.skin-device-tab.is-active {
+  border-color: var(--brand);
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.skin-order-list {
+  display: grid;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-3);
+}
+
+.skin-order-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--sp-2);
+  align-items: center;
+  padding: var(--sp-1) var(--sp-2);
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+}
+
+.skin-order-name {
+  color: var(--text);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skin-order-btn {
+  min-width: var(--tap-target);
+  min-height: var(--tap-target);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.skin-order-btn:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+.skin-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  margin-bottom: var(--sp-2);
+}
+
+.skin-preview-wrap {
+  position: sticky;
+  top: var(--sp-5);
+}
+
+.skin-preview-frame {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-3);
+  margin-bottom: var(--sp-4);
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r);
+  background: var(--surface-1);
+  overflow: auto;
+}
+
+.skin-preview-frame iframe {
+  display: block;
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface-0);
+}
+
+.skin-preview-frame.is-phone iframe {
+  width: var(--hive-skin-preview-phone-w);
+  height: var(--hive-skin-preview-phone-h);
+  max-width: 100%;
+}
+
+.skin-preview-frame.is-desktop iframe {
+  width: var(--hive-skin-preview-desktop-w);
+  height: var(--hive-skin-preview-desktop-h);
+  max-width: 100%;
+}
+
+.skin-preview-label {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  margin-bottom: var(--sp-2);
+}
+
+.skin-problems {
+  display: grid;
+  gap: var(--sp-2);
+  margin: var(--sp-3) 0;
+}
+
+.skin-problem {
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--status-error);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.skin-problem-code {
+  color: var(--status-error);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+}
+
+.skin-problem-message {
+  color: var(--text);
+  font-size: var(--fs-xs);
+}
+
+.skin-problem-fix {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+  margin-top: var(--sp-1);
+}
+
+.skin-ok {
+  color: var(--status-ok);
+  font-size: var(--fs-xs);
+  margin: var(--sp-3) 0;
+}
+
+.skin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin: var(--sp-4) 0;
+}
+
+.skin-diff {
+  max-height: var(--hive-skin-menu-max-h);
+  overflow: auto;
+  padding: var(--sp-3);
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+
+.skin-diff-row {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.skin-diff-add {
+  color: var(--status-ok);
+}
+
+.skin-diff-del {
+  color: var(--status-error);
+}
+
+.skin-diff-chg {
+  color: var(--status-warn);
+}
+
+.skin-agent-panel textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: calc(var(--tap-target) * 6);
+  padding: var(--sp-2);
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-1);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+}
+
+.skin-agent-prompt {
+  min-height: calc(var(--tap-target) * 4);
+}
+
+.skin-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  margin: var(--sp-2) 0;
+}
+
+.skin-hint {
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
+
+.skin-inline-error {
+  color: var(--status-error);
+  font-size: var(--fs-xs);
+  margin: var(--sp-2) 0;
+}
+
+/* The activity monitor's phone geometry is an invariant of the product, not
+   a skin choice. A skin may recolour it and may change section order, but the
+   26px painted action row, its 44px tap target and the 11px text floor stay.
+   This block is deliberately separate from tracker.css so the phone redesign
+   (#22950) can move there without a merge conflict. */
+@media (max-width: 480px) {
+  html[data-skin-active] #activity-monitor-section {
+    --ham-phone-action-h: var(--hive-skin-guard-action-h) !important;
+    --ham-phone-tap-target: var(--hive-skin-guard-tap) !important;
+    --ham-phone-text-floor: var(--hive-skin-guard-text) !important;
+    --tap-target: var(--hive-skin-guard-tap) !important;
+    --tap-target-touch: var(--hive-skin-guard-tap) !important;
+    --fs-2xs: var(--hive-skin-guard-text) !important;
+    --fs-xs: var(--hive-skin-guard-text) !important;
+  }
+
+  html[data-skin-active] #activity-monitor-section .ham-phone-actions {
+    min-height: var(--ham-phone-tap-target);
+  }
+
+  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act {
+    min-height: var(--ham-phone-action-h);
+  }
+
+  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
+    bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
+  }
+}
+
+@media (max-width: 768px) {
+  .skin-studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .skin-preview-wrap {
+    position: static;
+  }
+
+  .skin-menu {
+    left: var(--sp-3);
+    right: var(--sp-3);
+    width: auto;
+  }
+}
   </style>
   <link rel="stylesheet" href="/api/theme.css" id="hive-theme-css">
 </head>
 <body>
 <script>
+// Skins pre-paint step (RFC #22969, issue #23000). Runs synchronously at the
+// top of the document body, before any dashboard markup is parsed, so a stored skin is
+// already on the document when the first frame paints. The cache is written
+// by js/skins.js after the server resolves the selection; the server remains
+// authoritative and js/skins.js reconciles on load.
+(function () {
+  var CACHE_KEY = 'hive.skin.cache.v1';
+  var DEVICE_KEY = 'hive.skin.device.v1';
+  var STYLE_ID = 'hive-skin-boot-css';
+
+  function deviceClass() {
+    if (window.innerWidth <= 480) return 'phone';
+    if (window.innerWidth <= 1024) return 'tablet';
+    if (window.innerWidth >= 1800) return 'wide';
+    return 'desktop';
+  }
+
+  function clearStyle() {
+    var old = document.getElementById(STYLE_ID);
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    document.documentElement.removeAttribute('data-skin-active');
+    document.documentElement.removeAttribute('data-skin-id');
+    window.__hiveSkinBoot = null;
+  }
+
+  try {
+    var safe = false;
+    try { safe = new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) {}
+    if (safe) { clearStyle(); return; }
+    var device = deviceClass();
+    document.documentElement.setAttribute('data-skin-device', device);
+    try { localStorage.setItem(DEVICE_KEY, device); } catch (e) {}
+    var raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) { clearStyle(); return; }
+    var cached = JSON.parse(raw);
+    if (!cached || cached.v !== 1 || typeof cached.css !== 'string' || !cached.css) {
+      clearStyle();
+      return;
+    }
+    var style = document.getElementById(STYLE_ID);
+    if (!style) {
+      style = document.createElement('style');
+      style.id = STYLE_ID;
+      document.head.appendChild(style);
+    }
+    style.textContent = cached.css;
+    document.documentElement.setAttribute('data-skin-active', 'on');
+    if (cached.id) document.documentElement.setAttribute('data-skin-id', cached.id);
+    window.__hiveSkinBoot = {
+      id: cached.id || '',
+      digest: cached.digest || '',
+      device: device,
+      layouts: cached.layouts || null
+    };
+  } catch (e) {
+    // A corrupt or oversized cache must never block the dashboard; the
+    // server-resolved selection replaces it after load.
+    try { localStorage.removeItem(CACHE_KEY); } catch (e2) {}
+    clearStyle();
+  }
+})();
     // ── Shared dashboard auth headers ──
     // Bearer-token header helper used across the dashboard. It lived in
     // inception.js; the name is kept so existing callers do not change.
@@ -11056,6 +11666,11 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     </div>
   </div>
 </div>
+<!-- Skins quick switcher (RFC #22969, issue #23000). js/skins.js fills the
+     rows from GET /api/skins: the built-in default and every valid saved
+     skin. One click applies a skin; Settings, Appearance, Skin Studio is the
+     full editor. -->
+<div id="oc-skin-menu" class="skin-menu" role="menu" aria-label="Skins" hidden></div>
   <!-- Light sidebar (hidden by default) -->
   <div class="oc-sidebar-resize" id="ocSidebarResize"></div>
   <nav id="oc-sidebar" class="oc-sidebar">
@@ -11242,6 +11857,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
     </div>
     <div class="oc-topbar-right">
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
+      <button type="button" class="nav-chip nav-chip--icon nav-chip--action" id="oc-skin-btn" data-ux-tier="beginner" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Appearance" aria-label="Skins">🎨</button>
       <button class="nav-chip nav-chip--icon nav-chip--action layout-toggle" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode">☾</button>
       <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--action" id="oc-xp-tier" data-action="cycleExperienceTier" hidden title="Experience layer for this hive. Layers change what you see, never what you may do."><span class="nav-chip__label">View: Beginner</span></button>
       <button type="button" data-ux-tier="beginner" class="nav-chip nav-chip--action" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span><span class="nav-chip__label">Coach</span></button>
@@ -15299,6 +15915,1110 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     })();
 
     const OC_TOPBAR_HEIGHT = 64;
+// Skins runtime (RFC #22969, issues #22993 and #23000-#23003).
+//
+// The server resolves a selection per person and per device and returns CSS
+// it rendered from a validated document plus every per-device layout. This
+// file applies that payload, caches it for the pre-paint step in
+// js/skin-boot.js, and powers the topbar quick switcher and the Settings
+// deck. Section order and hidden sections are applied to the DOM only; they
+// are never folded into the viewer's saved dashboard layout.
+(function () {
+  var CACHE_KEY = 'hive.skin.cache.v1';
+  var DEVICE_KEY = 'hive.skin.device.v1';
+  var STYLE_ID = 'hive-skin-css';
+  var RESIZE_DEBOUNCE_MS = 300;
+
+  var state = {
+    loaded: false,
+    payload: null,
+    device: '',
+    originalOrder: null,
+    collapsedBefore: null,
+    resizeTimer: null,
+    error: ''
+  };
+
+  function safeMode() {
+    try { return new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) { return false; }
+  }
+
+  function deviceClass() {
+    if (window.innerWidth <= 480) return 'phone';
+    if (window.innerWidth <= 1024) return 'tablet';
+    if (window.innerWidth >= 1800) return 'wide';
+    return 'desktop';
+  }
+
+  function skinEsc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function toast(message, kind) {
+    if (typeof showToast === 'function') showToast(message, kind || 'info');
+  }
+
+  function styleEl() {
+    var el = document.getElementById(STYLE_ID);
+    if (!el) {
+      el = document.createElement('style');
+      el.id = STYLE_ID;
+      document.head.appendChild(el);
+    }
+    return el;
+  }
+
+  function cacheEffective(effective, device) {
+    try {
+      var payload = {
+        v: 1,
+        id: effective.id || '',
+        digest: effective.digest || '',
+        device: device,
+        layouts: effective.layouts || null,
+        css: effective.css || ''
+      };
+      if (!payload.id || !payload.css) localStorage.removeItem(CACHE_KEY);
+      else localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
+    } catch (e) {
+      // A large skin can exceed the quota; the live document still applies
+      // and the next load falls back to the server before first paint.
+    }
+  }
+
+  // ── Layout application ────────────────────────────────────────────────
+  function root() {
+    return document.getElementById('hive-dashboard-root');
+  }
+
+  function sectionEls() {
+    var el = root();
+    if (!el) return [];
+    return Array.prototype.slice.call(el.querySelectorAll(':scope > [data-dashboard-section]'));
+  }
+
+  function snapshotOrder() {
+    if (state.originalOrder) return;
+    var sections = sectionEls();
+    state.originalOrder = sections.map(function (s) { return s.id; }).filter(Boolean);
+    state.collapsedBefore = sections.filter(function (s) {
+      return typeof isSectionCollapsed === 'function' && isSectionCollapsed(s.id);
+    }).map(function (s) { return s.id; });
+  }
+
+  function restoreLayout() {
+    var el = root();
+    if (!el) return;
+    var sections = sectionEls();
+    sections.forEach(function (s) { s.classList.remove('hive-skin-hidden'); });
+    if (state.originalOrder) {
+      state.originalOrder.forEach(function (id) {
+        var section = document.getElementById(id);
+        if (section && section.parentNode === el) el.appendChild(section);
+      });
+    }
+    if (typeof toggleSection === 'function' && state.collapsedBefore) {
+      sections.forEach(function (s) {
+        if (state.collapsedBefore.indexOf(s.id) < 0 && isSectionCollapsed(s.id)) {
+          try { toggleSection(s.id, { collapsed: false, persist: false }); } catch (e) {}
+        }
+      });
+    }
+  }
+
+  function applySkinLayout(layout) {
+    var el = root();
+    if (!el) return;
+    snapshotOrder();
+    restoreLayout();
+    var byId = {};
+    var sections = sectionEls();
+    sections.forEach(function (s) { byId[s.id] = s; });
+    if (!layout || (!layout.order && !layout.hide && !layout.collapse && !layout.only)) return;
+    var order = Array.isArray(layout.order) ? layout.order : [];
+    var hide = Array.isArray(layout.hide) ? layout.hide : [];
+    var collapse = Array.isArray(layout.collapse) ? layout.collapse : [];
+    var only = layout.only === true;
+    var ordered = [];
+    order.forEach(function (id) {
+      if (byId[id] && ordered.indexOf(byId[id]) < 0) ordered.push(byId[id]);
+    });
+    var rest = sections.filter(function (s) { return ordered.indexOf(s) < 0; });
+    // overview-section and the always-visible banners can never be hidden,
+    // even if a hand-edited document slipped past validation.
+    var neverHide = { 'overview-section': true, 'dash-notices': true, 'system-alerts-banner': true, 'gh-auth-banner': true, 'gh-app-install-banner': true, 'writeback-banners': true, 'repos-needs-human': true, 'spoke-upgrade-btn': true, 'oc-navbar-upgrade': true, 'oc-help-menu': true };
+    hide.forEach(function (id) {
+      if (byId[id] && !neverHide[id]) byId[id].classList.add('hive-skin-hidden');
+    });
+    if (only) {
+      rest.forEach(function (s) {
+        if (!neverHide[s.id]) s.classList.add('hive-skin-hidden');
+      });
+    }
+    if (typeof toggleSection === 'function') {
+      collapse.forEach(function (id) {
+        if (!byId[id] || neverHide[id]) return;
+        try { toggleSection(id, { collapsed: true, persist: false }); } catch (e) {}
+      });
+    }
+    ordered.concat(rest).forEach(function (s) { el.appendChild(s); });
+  }
+
+  function layoutForDevice(effective, device) {
+    if (!effective || !effective.layouts) return null;
+    return effective.layouts[device] || effective.layouts.desktop || effective.layouts.base || null;
+  }
+
+  // ── Applying a server payload ─────────────────────────────────────────
+  function applyPayload(payload) {
+    state.payload = payload || null;
+    state.loaded = true;
+    state.error = '';
+    var effective = (payload && payload.effective) || {};
+    if (safeMode()) effective = {};
+    state.device = (payload && payload.device) || deviceClass();
+    document.documentElement.setAttribute('data-skin-device', state.device);
+    if (effective.css) {
+      styleEl().textContent = effective.css;
+      document.documentElement.setAttribute('data-skin-active', 'on');
+      document.documentElement.setAttribute('data-skin-id', effective.id || '');
+    } else {
+      var old = document.getElementById(STYLE_ID);
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      document.documentElement.removeAttribute('data-skin-active');
+      document.documentElement.removeAttribute('data-skin-id');
+    }
+    cacheEffective(effective, state.device);
+    try { localStorage.setItem(DEVICE_KEY, state.device); } catch (e) {}
+    applySkinLayout(layoutForDevice(effective, state.device));
+    renderMenu();
+    document.dispatchEvent(new CustomEvent('hive-skin-applied', { detail: payload }));
+  }
+
+  async function fetchSkins(device) {
+    var res = await fetch('/api/skins?device=' + encodeURIComponent(device || deviceClass()), { headers: { 'Accept': 'application/json' } });
+    var data = await res.json().catch(function () { return null; });
+    if (!res.ok || !data) throw new Error((data && data.error) || 'could not load skins');
+    return data;
+  }
+
+  async function refresh() {
+    try {
+      applyPayload(await fetchSkins(state.device || deviceClass()));
+    } catch (e) {
+      state.error = e.message || String(e);
+      renderMenu();
+    }
+  }
+
+  async function choose(skinID, scope) {
+    var device = deviceClass();
+    var res = await fetch('/api/skins/selection', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ skin_id: skinID || '', scope: scope || 'person', device: device })
+    });
+    var data = await res.json().catch(function () { return null; });
+    if (!res.ok) throw new Error((data && data.error) || 'could not change the skin');
+    await refresh();
+    toast(skinID ? 'Skin applied' : 'Default look restored', 'success');
+    return data;
+  }
+
+  // ── Topbar quick switcher ─────────────────────────────────────────────
+  function swatchHTML(swatches) {
+    if (!swatches || !swatches.length) return '';
+    return '<span class="skin-menu-swatches" aria-hidden="true">' + swatches.map(function (c) {
+      return '<span class="skin-swatch" data-skin-swatch="' + skinEsc(c) + '"></span>';
+    }).join('') + '</span>';
+  }
+
+  function paintSwatches(container) {
+    if (!container) return;
+    Array.prototype.forEach.call(container.querySelectorAll('[data-skin-swatch]'), function (el) {
+      var color = el.getAttribute('data-skin-swatch') || '';
+      if (/^#([0-9a-f]{3,8})$/i.test(color) || /^(rgb|hsl)a?\(/i.test(color)) el.style.backgroundColor = color;
+    });
+  }
+
+  function renderMenu() {
+    var menu = document.getElementById('oc-skin-menu');
+    if (!menu) return;
+    var payload = state.payload || {};
+    var selected = (payload.selection && payload.selection.id) || '';
+    var rows = ['<div class="skin-menu-title">Skins</div>'];
+    rows.push('<button type="button" class="skin-menu-row' + (selected ? '' : ' is-selected') + '" role="menuitem" data-ux-tier="beginner" data-action="hiveSkinChoose" data-skin-id=""><span class="skin-menu-name">Hive default</span><span class="skin-menu-meta">' + (selected ? 'Use default' : 'Current') + '</span></button>');
+    var skins = (payload.skins || []).filter(function (s) { return s.valid !== false; });
+    skins.forEach(function (s) {
+      rows.push('<button type="button" class="skin-menu-row' + (s.id === selected ? ' is-selected' : '') + '" role="menuitem" data-ux-tier="beginner" data-action="hiveSkinChoose" data-skin-id="' + skinEsc(s.id) + '">' + swatchHTML(s.swatches) + '<span class="skin-menu-name">' + skinEsc(s.name || s.id) + '</span><span class="skin-menu-meta">' + skinEsc(s.version || '') + '</span></button>');
+    });
+    if (!skins.length) {
+      rows.push('<div class="skin-menu-empty">No skins saved yet. Make one in Settings, Appearance, Skin Studio.</div>');
+    }
+    rows.push('<div class="skin-menu-footer"><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="hiveSkinOpenStudio">Skin Studio</button></div>');
+    menu.innerHTML = rows.join('');
+    paintSwatches(menu);
+  }
+
+  function toggleMenu() {
+    var menu = document.getElementById('oc-skin-menu');
+    var btn = document.getElementById('oc-skin-btn');
+    if (!menu || !btn) return;
+    var open = menu.hasAttribute('hidden');
+    if (open) {
+      renderMenu();
+      menu.removeAttribute('hidden');
+    } else {
+      menu.setAttribute('hidden', '');
+    }
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function closeMenu() {
+    var menu = document.getElementById('oc-skin-menu');
+    var btn = document.getElementById('oc-skin-btn');
+    if (menu) menu.setAttribute('hidden', '');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  async function chooseFromMenu(el) {
+    closeMenu();
+    try {
+      await choose(el.getAttribute('data-skin-id') || '', 'person');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
+  function openStudio() {
+    closeMenu();
+    if (typeof openConfigDialog === 'function') openConfigDialog('governor', null, 'Appearance');
+  }
+
+  // ── Device changes ────────────────────────────────────────────────────
+  function onResize() {
+    var next = deviceClass();
+    if (next === state.device) return;
+    if (state.resizeTimer) clearTimeout(state.resizeTimer);
+    state.resizeTimer = setTimeout(function () {
+      state.resizeTimer = null;
+      if (next !== state.device) refresh();
+    }, RESIZE_DEBOUNCE_MS);
+  }
+
+  // Skin Coach (a sibling AES layer) records its confirmed choice under
+  // hive.skin.selected.<hive>; take it once so the promise "saved as your
+  // look" survives the reload and becomes a real per-person selection.
+  function takeCoachSelection() {
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var key = localStorage.key(i) || '';
+        if (key.indexOf('hive.skin.selected.') !== 0) continue;
+        var value = localStorage.getItem(key) || '';
+        localStorage.removeItem(key);
+        return value;
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function init() {
+    state.device = deviceClass();
+    document.documentElement.setAttribute('data-skin-device', state.device);
+    if (window.__hiveSkinBoot && window.__hiveSkinBoot.layouts) {
+      applySkinLayout(layoutForDevice({ layouts: window.__hiveSkinBoot.layouts }, state.device));
+    }
+    var coachChoice = takeCoachSelection();
+    if (coachChoice) {
+      choose(coachChoice, 'person').catch(function () { refresh(); });
+    } else {
+      refresh();
+    }
+    window.addEventListener('resize', onResize);
+    document.addEventListener('click', function (e) {
+      var menu = document.getElementById('oc-skin-menu');
+      var btn = document.getElementById('oc-skin-btn');
+      if (!menu || menu.hasAttribute('hidden')) return;
+      if ((btn && btn.contains(e.target)) || menu.contains(e.target)) return;
+      closeMenu();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeMenu();
+    });
+  }
+
+  window.HIVE_SKIN_CACHE_KEY = CACHE_KEY;
+  window.hiveSkinDeviceClass = deviceClass;
+  window.hiveSkinState = state;
+  window.hiveSkinChooseSkin = choose;
+  window.hiveSkinRefresh = refresh;
+  window.hiveSkinRenderMenu = renderMenu;
+  window.hiveSkinApplyLayout = applySkinLayout;
+  window.hiveSkinEsc = skinEsc;
+
+  // Data-action handlers (dispatched through window[action] by core.js).
+  window.toggleSkinMenu = toggleMenu;
+  window.hiveSkinChoose = chooseFromMenu;
+  window.hiveSkinOpenStudio = openStudio;
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+// Skin Studio (RFC #22969, issues #22993 and #23001-#23003).
+//
+// A no-code editor for a skin document: colours, fonts, density, section
+// order and hidden sections per device, widget and chart choices, live phone
+// and desktop preview, save, duplicate, reset, export, and an agent-assisted
+// flow that hands a bounded prompt to a person's own agent, accepts pasted
+// or file-loaded JSON, validates it server side, shows a diff and applies it
+// on confirmation. Everything is validated by POST /api/skins/preview; the
+// browser never decides whether a skin is valid.
+(function () {
+  var ESC = function (v) { return window.hiveSkinEsc ? window.hiveSkinEsc(v) : String(v == null ? '' : v); };
+  var PREVIEW_DEBOUNCE_MS = 250;
+  var TOKEN_FIELDS = ['--brand', '--surface-0', '--surface-1', '--surface-2', '--text', '--text-muted', '--status-ok', '--status-error'];
+  var DEVICES = ['phone', 'tablet', 'desktop'];
+  var CHART_KINDS = ['sparkline', 'bars', 'line', 'donut', 'table'];
+  var CHART_RANGES = ['24h', '7d', '14d', '30d'];
+  var CHART_SLOTS = ['series', 'share', 'gauge', 'distribution'];
+  var SKINS_CONFIG_NOTE = 'Saved in hive.yaml under dashboard.skins.selection, dashboard.skins.viewer_choice, '
+    + 'dashboard.skins.by_user.<key>, dashboard.skins.by_device.<key> and dashboard.skins.documents[].';
+
+  var studio = {
+    mounted: false,
+    root: null,
+    draft: null,
+    currentDoc: null,
+    problems: [],
+    valid: false,
+    css: '',
+    layouts: null,
+    digest: '',
+    canonical: '',
+    device: 'phone',
+    agent: { prompt: '', schema: null, json: '', validated: false, label: '' },
+    timer: null,
+    busy: false
+  };
+
+  function payload() { return (window.hiveSkinState && window.hiveSkinState.payload) || {}; }
+  function userID() {
+    var user = String((payload().user) || 'local').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
+    if (!user) user = 'local';
+    if (user.length > 39) user = user.slice(0, 39);
+    return user;
+  }
+
+  function sectionIDs() {
+    var ids = [];
+    Array.prototype.forEach.call(document.querySelectorAll('[data-dashboard-section]'), function (el) {
+      if (el.id && ids.indexOf(el.id) < 0) ids.push(el.id);
+    });
+    if (!ids.length) {
+      ids = ['overview-section', 'governor', 'pr-throughput-section', 'repos-section', 'activity-monitor-section', 'inventory-section', 'cost-panel', 'faq-section'];
+    }
+    return ids;
+  }
+
+  function blankDoc() {
+    return {
+      apiVersion: 'skins.hivecommons.dev/v1',
+      kind: 'Skin',
+      metadata: {
+        id: userID() + '/my-skin',
+        name: 'My skin',
+        version: '1.0.0',
+        license: 'CC-BY-4.0',
+        surfaces: ['spoke'],
+        author: payload().user || ''
+      },
+      spec: {
+        theme: { base: 'hive', tokens: {}, light_tokens: {}, fonts: { ui: '', mono: '' } },
+        feel: { density: 'cozy', corners: 'soft', shadows: 'soft', motion: 'subtle', type_scale: 1 },
+        layouts: {
+          spoke: {
+            base: { order: sectionIDs().slice(0, 6) },
+            phone: { order: sectionIDs().slice(0, 4), only: true },
+            tablet: {},
+            desktop: {}
+          }
+        },
+        charts: { defaults: { series: 'line' }, palette: ['--chart-1', '--chart-2'], gridlines: 'subtle', curve: 'monotone' }
+      }
+    };
+  }
+
+  function clone(value) { return JSON.parse(JSON.stringify(value)); }
+
+  function ensurePath(obj, path, fallback) {
+    var parts = path.split('.');
+    var at = obj;
+    for (var i = 0; i < parts.length - 1; i++) {
+      if (at[parts[i]] == null || typeof at[parts[i]] !== 'object') at[parts[i]] = {};
+      at = at[parts[i]];
+    }
+    if (at[parts[parts.length - 1]] == null) at[parts[parts.length - 1]] = fallback;
+    return at[parts[parts.length - 1]];
+  }
+
+  function layoutFor(device) {
+    var layouts = ensurePath(studio.draft, 'spec.layouts.spoke', {});
+    if (!layouts[device] || typeof layouts[device] !== 'object') layouts[device] = {};
+    return layouts[device];
+  }
+
+  function draftToken(name) {
+    return (studio.draft.spec.theme.tokens || {})[name] || '';
+  }
+
+  // ── Server validation and preview ─────────────────────────────────────
+  function schedulePreview() {
+    if (studio.timer) clearTimeout(studio.timer);
+    studio.timer = setTimeout(validateDraft, PREVIEW_DEBOUNCE_MS);
+  }
+
+  async function postPreview(doc) {
+    var res = await fetch('/api/skins/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ document: doc })
+    });
+    var data = await res.json().catch(function () { return null; });
+    if (!data) throw new Error('the preview request failed');
+    return data;
+  }
+
+  async function validateDraft() {
+    if (!studio.draft) return;
+    studio.timer = null;
+    try {
+      var data = await postPreview(studio.draft);
+      studio.problems = data.problems || [];
+      studio.valid = data.ok === true;
+      studio.css = data.css || '';
+      studio.layouts = data.layouts || null;
+      studio.digest = data.digest || '';
+      studio.canonical = data.canonical || '';
+      renderProblems();
+      renderPreview();
+      renderDiff();
+    } catch (e) {
+      studio.problems = [{ code: 'SKIN-PREVIEW-001', field: '', message: e.message || String(e), fix: 'Check the dashboard connection and try again.' }];
+      studio.valid = false;
+      renderProblems();
+    }
+  }
+
+  function renderProblems() {
+    var box = document.getElementById('skin-problems');
+    if (!box) return;
+    if (!studio.problems.length) {
+      box.innerHTML = studio.valid ? '<div class="skin-ok">Valid skin. Nothing to fix.</div>' : '';
+      return;
+    }
+    box.innerHTML = '<div class="skin-problems">' + studio.problems.map(function (p) {
+      return '<div class="skin-problem"><div class="skin-problem-code">' + ESC(p.code || '') + (p.field ? ' · ' + ESC(p.field) : '') + '</div>'
+        + '<div class="skin-problem-message">' + ESC(p.message || '') + '</div>'
+        + (p.fix ? '<div class="skin-problem-fix">Fix: ' + ESC(p.fix) + '</div>' : '') + '</div>';
+    }).join('') + '</div>';
+  }
+
+  // Preview CSS uses only dashboard tokens, so the style ratchet and the
+  // runtime share one vocabulary.
+  var SAMPLE_CSS = '.skin-preview-body{margin:0;padding:var(--sp-4);background:var(--surface-0);color:var(--text);font-family:var(--font-ui);font-size:var(--fs-sm)}'
+    + '.skin-preview-card{padding:var(--sp-4);margin-bottom:var(--sp-4);border:var(--line-width) solid var(--line);border-radius:var(--r);background:var(--surface-2)}'
+    + '.skin-preview-title{font-size:var(--fs-md);font-weight:var(--fw-bold);margin-bottom:var(--sp-2)}'
+    + '.skin-preview-muted{color:var(--muted);font-size:var(--fs-2xs)}'
+    + '.skin-preview-row{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);padding:var(--sp-2);border-bottom:var(--line-width) solid var(--line-subtle)}'
+    + '.skin-preview-pill{padding:var(--sp-1) var(--sp-2);border-radius:var(--r-pill);background:var(--brand);color:var(--surface-0);font-size:var(--fs-2xs)}'
+    + '.skin-preview-am-action{min-height:26px;display:flex;align-items:center;padding:var(--sp-1) var(--sp-2);border-radius:var(--r-sm);background:var(--surface-3)}'
+    + '.skin-preview-am-tap{min-height:44px;display:flex;align-items:center}'
+    + '.skin-preview-am{font-size:var(--hive-skin-guard-text)}';
+
+  function previewMarkup(device, layout) {
+    var order = (layout && layout.order && layout.order.length) ? layout.order : sectionIDs().slice(0, 6);
+    var hide = (layout && layout.hide) || [];
+    var only = !!(layout && layout.only);
+    var shown = only ? order : order.concat(sectionIDs().filter(function (id) { return order.indexOf(id) < 0; }));
+    shown = shown.filter(function (id, i) { return shown.indexOf(id) === i && hide.indexOf(id) < 0; }).slice(0, 8);
+    var rows = shown.map(function (id) {
+      return '<div class="skin-preview-card"><div class="skin-preview-title">' + ESC(id.replace(/-section$/, '').replace(/-/g, ' ')) + '</div>'
+        + '<div class="skin-preview-muted">section preview</div></div>';
+    }).join('');
+    var am = device === 'phone'
+      ? '<div class="skin-preview-card skin-preview-am"><div class="skin-preview-title">activity monitor</div>'
+        + '<div class="skin-preview-row"><span>row</span><span class="skin-preview-pill">needs you</span></div>'
+        + '<div class="skin-preview-am-action">26px action row</div>'
+        + '<div class="skin-preview-am-tap skin-preview-muted">44px tap target</div></div>'
+      : '<div class="skin-preview-card"><div class="skin-preview-title">activity monitor</div><div class="skin-preview-row"><span>row</span><span class="skin-preview-pill">running</span></div></div>';
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' + SAMPLE_CSS + '</style></head><bo' + 'dy class="skin-preview-body">' + am + rows + '</bo' + 'dy></html>';
+  }
+
+  function renderPreview() {
+    var phone = document.getElementById('skin-preview-phone');
+    var desktop = document.getElementById('skin-preview-desktop');
+    var handmade = studio.css ? '<style>' + studio.css + '</style>' : '';
+    var layouts = studio.layouts || {};
+    var phoneLayout = layouts.phone || layouts.desktop || null;
+    var desktopLayout = layouts.desktop || null;
+    if (phone) phone.srcdoc = previewMarkup('phone', phoneLayout).replace('<head>', '<head>' + handmade);
+    if (desktop) desktop.srcdoc = previewMarkup('desktop', desktopLayout).replace('<head>', '<head>' + handmade);
+  }
+
+  // ── Diff ──────────────────────────────────────────────────────────────
+  function flatten(value, prefix, out) {
+    out = out || {};
+    prefix = prefix || '';
+    if (value == null) return out;
+    if (typeof value !== 'object') {
+      out[prefix] = JSON.stringify(value);
+      return out;
+    }
+    if (Array.isArray(value)) {
+      out[prefix] = JSON.stringify(value);
+      return out;
+    }
+    Object.keys(value).forEach(function (k) { flatten(value[k], prefix ? prefix + '.' + k : k, out); });
+    return out;
+  }
+
+  function diffLines(before, after) {
+    var a = flatten(before);
+    var b = flatten(after);
+    var keys = Object.keys(a).concat(Object.keys(b)).filter(function (k, i, all) { return all.indexOf(k) === i; }).sort();
+    var lines = [];
+    keys.forEach(function (k) {
+      if (!(k in a)) lines.push({ kind: 'add', text: '+ ' + k + ' = ' + b[k] });
+      else if (!(k in b)) lines.push({ kind: 'del', text: '- ' + k + ' = ' + a[k] });
+      else if (a[k] !== b[k]) lines.push({ kind: 'chg', text: '~ ' + k + ': ' + a[k] + ' -> ' + b[k] });
+    });
+    return lines;
+  }
+
+  function renderDiff() {
+    var box = document.getElementById('skin-diff');
+    if (!box) return;
+    var before = studio.currentDoc || blankDoc();
+    var lines = diffLines(before, studio.draft);
+    if (!lines.length) {
+      box.innerHTML = '<div class="skin-diff-row">No differences from the saved skin.</div>';
+      return;
+    }
+    box.innerHTML = lines.slice(0, 400).map(function (line) {
+      var cls = line.kind === 'add' ? 'skin-diff-add' : line.kind === 'del' ? 'skin-diff-del' : 'skin-diff-chg';
+      return '<div class="skin-diff-row ' + cls + '">' + ESC(line.text) + '</div>';
+    }).join('');
+  }
+
+  // ── Rendering ─────────────────────────────────────────────────────────
+  function option(value, current) {
+    return '<option value="' + ESC(value) + '"' + (String(value) === String(current) ? ' selected' : '') + '>' + ESC(value) + '</option>';
+  }
+
+  function deckHTML() {
+    var skins = (payload().skins || []);
+    var selected = (payload().selection && payload().selection.id) || '';
+    var cards = skins.map(function (s) {
+      return '<div class="skin-card' + (s.id === selected ? ' is-selected' : '') + '">'
+        + '<div class="skin-card-head"><span class="skin-card-swatches">' + (s.swatches || []).map(function (c) {
+          return '<span class="skin-swatch" data-skin-swatch="' + ESC(c) + '"></span>';
+        }).join('') + '</span><span class="skin-card-name">' + ESC(s.name || s.id) + '</span></div>'
+        + '<div class="skin-card-version">' + ESC(s.id) + ' · v' + ESC(s.version || '') + (s.valid ? '' : ' · invalid') + '</div>'
+        + '<div class="skin-card-desc">' + ESC(s.description || '') + '</div>'
+        + '<div class="skin-card-actions">'
+        + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="apply" data-skin-id="' + ESC(s.id) + '">Apply</button>'
+        + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="edit" data-skin-id="' + ESC(s.id) + '">Edit</button>'
+        + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="duplicate" data-skin-id="' + ESC(s.id) + '">Duplicate</button>'
+        + '</div></div>';
+    }).join('');
+    return '<div class="skin-deck">' + cards + '<div class="skin-card"><div class="skin-card-name">Start a new skin</div>'
+      + '<div class="skin-card-desc">Begin from the built-in theme and change only what you want.</div>'
+      + '<div class="skin-card-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="new">New skin</button></div></div></div>';
+  }
+
+  function layoutEditorHTML() {
+    var layout = layoutFor(studio.device);
+    var order = Array.isArray(layout.order) && layout.order.length ? layout.order : sectionIDs();
+    var hide = Array.isArray(layout.hide) ? layout.hide : [];
+    var rows = order.map(function (id, index) {
+      return '<div class="skin-order-row"><span class="skin-order-name">' + ESC(id) + '</span>'
+        + '<button type="button" class="skin-order-btn" data-skin-act="move" data-skin-index="' + index + '" data-skin-dir="-1"' + (index === 0 ? ' disabled' : '') + ' aria-label="Move up">↑</button>'
+        + '<button type="button" class="skin-order-btn" data-skin-act="move" data-skin-index="' + index + '" data-skin-dir="1"' + (index === order.length - 1 ? ' disabled' : '') + ' aria-label="Move down">↓</button>'
+        + '<label class="skin-toggle-row"><input type="checkbox" data-skin-act="hide" data-skin-id="' + ESC(id) + '"' + (hide.indexOf(id) >= 0 ? ' checked' : '') + '> hide</label></div>';
+    }).join('');
+    return '<div class="skin-device-tabs">' + DEVICES.map(function (d) {
+      return '<button type="button" class="skin-device-tab' + (studio.device === d ? ' is-active' : '') + '" data-skin-act="device" data-skin-device="' + d + '">' + d + '</button>';
+    }).join('') + '</div>'
+      + '<div class="skin-order-list">' + rows + '</div>'
+      + '<label class="skin-toggle-row"><input type="checkbox" data-skin-act="only"' + (layout.only ? ' checked' : '') + '> show only these sections on ' + ESC(studio.device) + '</label>'
+      + '<div class="skin-hint">Order and hidden sections apply to ' + ESC(studio.device) + ' only. Colours and fonts stay shared.</div>';
+  }
+
+  function widgetEditorHTML() {
+    var layout = layoutFor(studio.device);
+    var widgets = layout.widgets || {};
+    var sections = sectionIDs().slice(0, 12);
+    return sections.map(function (id) {
+      var w = widgets[id] || {};
+      return '<div class="skin-field-row"><div class="skin-field"><label>' + ESC(id) + '</label>'
+        + '<select data-skin-act="widget-chart" data-skin-id="' + ESC(id) + '"><option value="">no chart</option>'
+        + CHART_KINDS.map(function (k) { return option(k, w.chart || ''); }).join('') + '</select></div>'
+        + '<div class="skin-field"><label>range</label><select data-skin-act="widget-range" data-skin-id="' + ESC(id) + '">'
+        + option('', w.range || '') + CHART_RANGES.map(function (r) { return option(r, w.range || ''); }).join('') + '</select></div></div>';
+    }).join('');
+  }
+
+  function chartsHTML() {
+    var charts = studio.draft.spec.charts || (studio.draft.spec.charts = {});
+    var defaults = charts.defaults || (charts.defaults = {});
+    return CHART_SLOTS.map(function (slot) {
+      return '<div class="skin-field"><label>' + ESC(slot) + '</label><select data-skin-act="chart-slot" data-skin-id="' + ESC(slot) + '">'
+        + CHART_KINDS.map(function (k) { return option(k, defaults[slot] || ''); }).join('') + '</select></div>';
+    }).join('')
+      + '<div class="skin-field-row"><div class="skin-field"><label>gridlines</label><select data-skin-act="chart-gridlines">'
+      + ['none', 'subtle', 'strong'].map(function (v) { return option(v, charts.gridlines || 'subtle'); }).join('') + '</select></div>'
+      + '<div class="skin-field"><label>curve</label><select data-skin-act="chart-curve">'
+      + ['linear', 'monotone', 'step'].map(function (v) { return option(v, charts.curve || 'monotone'); }).join('') + '</select></div></div>';
+  }
+
+  function studioHTML() {
+    var m = studio.draft.metadata;
+    var feel = studio.draft.spec.feel || {};
+    var fonts = (studio.draft.spec.theme.fonts) || {};
+    return '<div class="skin-studio-grid"><div class="skin-studio-panel">'
+      + '<div class="skin-studio-section"><h4>Identity</h4><div class="skin-field-row">'
+      + '<div class="skin-field"><label>Skin id (owner/name)</label><input type="text" data-skin-act="meta" data-skin-id="id" value="' + ESC(m.id) + '"></div>'
+      + '<div class="skin-field"><label>Name</label><input type="text" data-skin-act="meta" data-skin-id="name" value="' + ESC(m.name) + '"></div>'
+      + '<div class="skin-field"><label>Version</label><input type="text" data-skin-act="meta" data-skin-id="version" value="' + ESC(m.version) + '"></div>'
+      + '</div><div class="skin-hint">' + ESC(SKINS_CONFIG_NOTE) + '</div></div>'
+      + '<div class="skin-studio-section"><h4>Colours</h4><div class="skin-token-list">'
+      + TOKEN_FIELDS.map(function (token) {
+        return '<div class="skin-token-row"><span class="skin-token-name">' + ESC(token) + '</span>'
+          + '<input type="text" data-skin-act="token" data-skin-id="' + ESC(token) + '" value="' + ESC(draftToken(token)) + '" placeholder="#f4c75f">'
+          + '<input type="color" data-skin-act="token-color" data-skin-id="' + ESC(token) + '" value="' + ESC(draftToken(token) || '#000000') + '" aria-label="' + ESC(token) + '"></div>';
+      }).join('') + '</div></div>'
+      + '<div class="skin-studio-section"><h4>Fonts and feel</h4><div class="skin-field-row">'
+      + '<div class="skin-field"><label>UI font</label><input type="text" data-skin-act="font" data-skin-id="ui" value="' + ESC(fonts.ui || '') + '"></div>'
+      + '<div class="skin-field"><label>Mono font</label><input type="text" data-skin-act="font" data-skin-id="mono" value="' + ESC(fonts.mono || '') + '"></div></div>'
+      + '<div class="skin-field-row">'
+      + '<div class="skin-field"><label>Density</label><select data-skin-act="feel" data-skin-id="density">' + ['compact', 'cozy', 'roomy'].map(function (v) { return option(v, feel.density || 'cozy'); }).join('') + '</select></div>'
+      + '<div class="skin-field"><label>Corners</label><select data-skin-act="feel" data-skin-id="corners">' + ['sharp', 'soft', 'round'].map(function (v) { return option(v, feel.corners || 'soft'); }).join('') + '</select></div>'
+      + '<div class="skin-field"><label>Shadows</label><select data-skin-act="feel" data-skin-id="shadows">' + ['flat', 'soft', 'deep'].map(function (v) { return option(v, feel.shadows || 'soft'); }).join('') + '</select></div>'
+      + '<div class="skin-field"><label>Motion</label><select data-skin-act="feel" data-skin-id="motion">' + ['none', 'subtle', 'full'].map(function (v) { return option(v, feel.motion || 'subtle'); }).join('') + '</select></div>'
+      + '</div><div class="skin-field"><label>Text size scale: ' + ESC(String(feel.type_scale || 1)) + '</label><input type="range" min="0.85" max="1.4" step="0.05" data-skin-act="type-scale" value="' + ESC(String(feel.type_scale || 1)) + '"></div>'
+      + '</div>'
+      + '<div class="skin-studio-section"><h4>Layout, widgets and charts</h4>' + layoutEditorHTML()
+      + '<h4>Widget and chart choices for ' + ESC(studio.device) + '</h4>' + widgetEditorHTML()
+      + '<h4>Chart style</h4><div class="skin-field-row">' + chartsHTML() + '</div></div>'
+      + '</div><div class="skin-studio-panel skin-preview-wrap">'
+      + '<div class="skin-preview-frame is-phone"><iframe id="skin-preview-phone" title="Phone preview" sandbox=""></iframe></div>'
+      + '<div class="skin-preview-label">Phone 390 × 844</div>'
+      + '<div class="skin-preview-frame is-desktop"><iframe id="skin-preview-desktop" title="Desktop preview" sandbox=""></iframe></div>'
+      + '<div class="skin-preview-label">Desktop preview</div>'
+      + '<div id="skin-problems"></div>'
+      + '<div class="skin-studio-section"><h4>Diff from the saved skin</h4><div id="skin-diff" class="skin-diff"></div></div>'
+      + '</div></div>';
+  }
+
+  function agentHTML() {
+    return '<div class="skin-studio-section skin-agent-panel"><h4>Author with your own agent</h4>'
+      + '<div class="skin-hint">Copy the prompt contract into Bob, Claude, Copilot or Antigravity. Paste the JSON it returns, or load the file. Hive validates it before anything changes; no network service is called.</div>'
+      + '<div class="skin-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="agent-prompt">Load prompt</button>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="agent-copy">Copy prompt</button></div>'
+      + '<textarea id="skin-agent-prompt" class="skin-agent-prompt" readonly aria-label="Prompt contract"></textarea>'
+      + '<div class="skin-file-row"><input type="file" id="skin-agent-file" accept=".json,.hiveskin.json,application/json" aria-label="Load a skin JSON file"><span class="skin-hint">Pasted or loaded JSON only.</span></div>'
+      + '<textarea id="skin-agent-json" aria-label="Skin JSON from your agent" placeholder="{ &quot;apiVersion&quot;: &quot;skins.hivecommons.dev/v1&quot;, ... }"></textarea>'
+      + '<div class="skin-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="agent-validate">Validate and preview</button>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="agent-diff">Show diff</button>'
+      + '<button type="button" class="hv-btn btn-primary btn-sm" data-skin-act="agent-apply" disabled>Apply on confirmation</button></div>'
+      + '<div class="skin-hint">Applying asks Hive to validate the document again server side before saving and selecting it.</div></div>';
+  }
+
+  function renderStudio() {
+    if (!studio.root || !studio.draft) return;
+    studio.root.innerHTML = '<div class="skin-studio-head"><div><div class="skin-studio-title">Skin Studio</div>'
+      + '<div class="skin-studio-sub">Change colours, fonts, density, layout, widgets and charts. Saved skins follow you across devices; section layout can differ by device.</div></div>'
+      + '<div class="skin-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="new">New</button>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="duplicate">Duplicate</button>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="reset">Reset</button>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="export">Export</button></div></div>'
+      + deckHTML() + studioHTML() + agentHTML()
+      + '<div class="skin-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="save">Save</button>'
+      + '<button type="button" class="hv-btn btn-primary btn-sm" data-skin-act="save-apply">Save and apply</button>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-skin-act="apply-device">Apply to this device only</button>'
+      + '<span class="skin-hint">Saved skins are validated server side; a digest records the exact document.</span></div>';
+    paintSwatches();
+    renderProblems();
+    renderPreview();
+    renderDiff();
+  }
+
+  function paintSwatches() {
+    if (!studio.root) return;
+    Array.prototype.forEach.call(studio.root.querySelectorAll('[data-skin-swatch]'), function (el) {
+      var color = el.getAttribute('data-skin-swatch') || '';
+      if (/^#([0-9a-f]{3,8})$/i.test(color) || /^(rgb|hsl)a?\(/i.test(color)) el.style.backgroundColor = color;
+    });
+  }
+
+  // ── Actions ───────────────────────────────────────────────────────────
+  async function loadDocument(id) {
+    var res = await fetch('/api/skins/document?id=' + encodeURIComponent(id), { headers: { 'Accept': 'application/json' } });
+    var data = await res.json().catch(function () { return null; });
+    if (!res.ok || !data || !data.document) throw new Error((data && data.error) || 'could not load the skin');
+    return data.document;
+  }
+
+  async function edit(id) {
+    if (String(id || '').indexOf('hive/') === 0) {
+      // Built-ins are read-only; changing one starts a personal copy.
+      duplicate(id);
+      return;
+    }
+    try {
+      studio.currentDoc = clone(await loadDocument(id));
+      studio.draft = clone(studio.currentDoc);
+      renderStudio();
+      validateDraft();
+    } catch (e) { studioError(e.message); }
+  }
+
+  function newSkin() {
+    studio.currentDoc = null;
+    studio.draft = blankDoc();
+    renderStudio();
+    validateDraft();
+  }
+
+  function duplicate(id) {
+    var source = id ? (payload().skins || []).filter(function (s) { return s.id === id; })[0] : null;
+    var work = source ? loadDocument(id) : Promise.resolve(studio.draft || blankDoc());
+    work.then(function (doc) {
+      var copy = clone(doc);
+      var base = String(copy.metadata.id || '').split('/').pop() || 'skin';
+      copy.metadata.name = (copy.metadata.name || 'Skin') + ' copy';
+      copy.metadata.id = userID() + '/' + base.slice(0, 40) + '-copy';
+      copy.metadata.version = '1.0.0';
+      delete copy.digest;
+      studio.currentDoc = null;
+      studio.draft = copy;
+      renderStudio();
+      validateDraft();
+    }).catch(function (e) { studioError(e.message); });
+  }
+
+  function reset() {
+    if (studio.currentDoc) studio.draft = clone(studio.currentDoc);
+    else studio.draft = blankDoc();
+    renderStudio();
+    validateDraft();
+  }
+
+  function exportSkin() {
+    if (!studio.draft) return;
+    var body = studio.canonical || JSON.stringify(studio.draft, null, 2);
+    var box = document.getElementById('skin-agent-json');
+    if (box) {
+      box.value = body;
+      try { box.scrollIntoView({ block: 'center' }); } catch (e) {}
+    }
+    var done = function () { if (typeof showToast === 'function') showToast('Skin JSON ready to copy', 'success'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(body).then(done).catch(function () { done(); });
+    else done();
+  }
+
+  async function save(select, scope) {
+    if (!studio.draft || studio.busy) return;
+    studio.busy = true;
+    try {
+      var res = await fetch('/api/skins', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ document: studio.draft, select: select === true, scope: scope || 'person', device: window.hiveSkinDeviceClass ? window.hiveSkinDeviceClass() : 'desktop' })
+      });
+      var data = await res.json().catch(function () { return null; });
+      if (!res.ok || !data || !data.ok) {
+        studio.problems = (data && data.problems) || [];
+        renderProblems();
+        studioError((data && data.error) || 'the skin was not saved');
+        return;
+      }
+      studio.currentDoc = clone(studio.draft);
+      if (data.digest) studio.draft.digest = data.digest;
+      if (window.hiveSkinRefresh) await window.hiveSkinRefresh();
+      renderStudio();
+      validateDraft();
+    } catch (e) {
+      studioError(e.message);
+    } finally {
+      studio.busy = false;
+    }
+  }
+
+  async function applySkin(id, scope) {
+    try {
+      if (window.hiveSkinChooseSkin) await window.hiveSkinChooseSkin(id, scope || 'person');
+    } catch (e) { studioError(e.message); }
+  }
+
+  function studioError(message) {
+    if (typeof showToast === 'function') showToast(message, 'error');
+    var box = document.getElementById('skin-problems');
+    if (box) box.innerHTML = '<div class="skin-inline-error">' + ESC(message) + '</div>';
+  }
+
+  // ── Agent-assisted authoring ──────────────────────────────────────────
+  async function loadContract() {
+    try {
+      var res = await fetch('/api/skins/authoring', { headers: { 'Accept': 'application/json' } });
+      var data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'could not load the authoring contract');
+      studio.agent.prompt = data.prompt || '';
+      studio.agent.schema = data.schema || null;
+      var box = document.getElementById('skin-agent-prompt');
+      if (box) box.value = studio.agent.prompt;
+    } catch (e) { studioError(e.message); }
+  }
+
+  function agentJSON() {
+    var box = document.getElementById('skin-agent-json');
+    return box ? box.value : '';
+  }
+
+  async function agentValidate() {
+    var raw = agentJSON();
+    var doc;
+    try { doc = JSON.parse(raw); } catch (e) { studioError('The pasted JSON is not valid: ' + e.message); return; }
+    try {
+      var data = await postPreview(doc);
+      studio.problems = data.problems || [];
+      studio.valid = data.ok === true;
+      studio.css = data.css || studio.css;
+      studio.layouts = data.layouts || studio.layouts;
+      studio.digest = data.digest || '';
+      studio.canonical = data.canonical || '';
+      studio.agent.validated = data.ok === true;
+      studio.agent.doc = doc;
+      renderProblems();
+      renderPreview();
+      var applyBtn = studio.root && studio.root.querySelector('[data-skin-act="agent-apply"]');
+      if (applyBtn) applyBtn.disabled = !studio.agent.validated;
+      showAgentDiff(doc);
+    } catch (e) { studioError(e.message); }
+  }
+
+  function showAgentDiff(doc) {
+    if (!doc) {
+      try { doc = JSON.parse(agentJSON()); } catch (e) { studioError('The pasted JSON is not valid: ' + e.message); return; }
+    }
+    var box = document.getElementById('skin-diff');
+    if (!box) return;
+    var lines = diffLines(studio.currentDoc || blankDoc(), doc);
+    box.innerHTML = lines.length
+      ? lines.slice(0, 400).map(function (line) {
+        var cls = line.kind === 'add' ? 'skin-diff-add' : line.kind === 'del' ? 'skin-diff-del' : 'skin-diff-chg';
+        return '<div class="skin-diff-row ' + cls + '">' + ESC(line.text) + '</div>';
+      }).join('')
+      : '<div class="skin-diff-row">The agent document matches the saved skin.</div>';
+  }
+
+  async function agentApply() {
+    if (!studio.agent.validated || !studio.agent.doc) {
+      studioError('Validate the agent document first.');
+      return;
+    }
+    try {
+      var res = await fetch('/api/skins', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ document: studio.agent.doc, select: true, scope: 'person', device: window.hiveSkinDeviceClass ? window.hiveSkinDeviceClass() : 'desktop' })
+      });
+      var data = await res.json().catch(function () { return null; });
+      if (!res.ok || !data || !data.ok) {
+        studio.problems = (data && data.problems) || [];
+        studio.agent.validated = false;
+        renderProblems();
+        studioError((data && data.error) || 'the agent skin was not applied');
+        return;
+      }
+      studio.agent.validated = false;
+      studio.currentDoc = clone(studio.agent.doc);
+      studio.draft = clone(studio.agent.doc);
+      if (window.hiveSkinRefresh) await window.hiveSkinRefresh();
+      renderStudio();
+      validateDraft();
+    } catch (e) { studioError(e.message); }
+  }
+
+  function readAgentFile(input) {
+    var file = input && input.files && input.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var box = document.getElementById('skin-agent-json');
+      if (box) box.value = String(reader.result || '');
+      studio.agent.validated = false;
+    };
+    reader.onerror = function () { studioError('Could not read that file.'); };
+    reader.readAsText(file);
+  }
+
+  // ── Field binding ─────────────────────────────────────────────────────
+  function setToken(name, value) {
+    var tokens = ensurePath(studio.draft, 'spec.theme.tokens', {});
+    if (String(value || '').trim() === '') delete tokens[name];
+    else tokens[name] = value;
+  }
+
+  function onInput(e) {
+    var el = e.target.closest('[data-skin-act]');
+    if (!el) return;
+    var act = el.getAttribute('data-skin-act');
+    if (act === 'meta') {
+      var field = el.getAttribute('data-skin-id');
+      if (field) studio.draft.metadata[field] = el.value;
+    } else if (act === 'token' || act === 'token-color') {
+      setToken(el.getAttribute('data-skin-id'), el.value);
+    } else if (act === 'font') {
+      ensurePath(studio.draft, 'spec.theme.fonts', {})[el.getAttribute('data-skin-id')] = el.value;
+    } else if (act === 'feel') {
+      ensurePath(studio.draft, 'spec.feel', {})[el.getAttribute('data-skin-id')] = el.value;
+    } else if (act === 'type-scale') {
+      ensurePath(studio.draft, 'spec.feel', {}).type_scale = parseFloat(el.value) || 1;
+    } else if (act === 'widget-chart' || act === 'widget-range') {
+      var widgets = ensurePath(layoutFor(studio.device), 'widgets', {});
+      var key = el.getAttribute('data-skin-id');
+      var widget = widgets[key] || (widgets[key] = {});
+      var prop = act === 'widget-chart' ? 'chart' : 'range';
+      if (el.value) widget[prop] = el.value;
+      else delete widget[prop];
+      if (!Object.keys(widget).length) delete widgets[key];
+    } else if (act === 'chart-slot') {
+      var defaults = ensurePath(studio.draft, 'spec.charts', {}).defaults || (studio.draft.spec.charts.defaults = {});
+      if (el.value) defaults[el.getAttribute('data-skin-id')] = el.value;
+    } else if (act === 'chart-gridlines') {
+      ensurePath(studio.draft, 'spec.charts', {}).gridlines = el.value;
+    } else if (act === 'chart-curve') {
+      ensurePath(studio.draft, 'spec.charts', {}).curve = el.value;
+    } else {
+      return;
+    }
+    schedulePreview();
+  }
+
+  function onClick(e) {
+    var el = e.target.closest('[data-skin-act]');
+    if (!el) return;
+    var act = el.getAttribute('data-skin-act');
+    var id = el.getAttribute('data-skin-id');
+    switch (act) {
+      case 'apply': applySkin(id, 'person'); break;
+      case 'edit': edit(id); break;
+      case 'duplicate': duplicate(id); break;
+      case 'new': newSkin(); break;
+      case 'reset': reset(); break;
+      case 'export': exportSkin(); break;
+      case 'save': save(false); break;
+      case 'save-apply': save(true); break;
+      case 'apply-device': save(true, 'device'); break;
+      case 'device': studio.device = el.getAttribute('data-skin-device'); renderStudio(); break;
+      case 'move': moveSection(parseInt(el.getAttribute('data-skin-index'), 10), parseInt(el.getAttribute('data-skin-dir'), 10)); break;
+      case 'hide': toggleHide(id, el.checked); break;
+      case 'only': layoutFor(studio.device).only = el.checked; schedulePreview(); break;
+      case 'agent-prompt': loadContract(); break;
+      case 'agent-copy': copyPrompt(); break;
+      case 'agent-validate': agentValidate(); break;
+      case 'agent-diff': showAgentDiff(null); break;
+      case 'agent-apply': agentApply(); break;
+      default: break;
+    }
+  }
+
+  function onChange(e) {
+    var el = e.target.closest('[data-skin-act]');
+    if (!el) return;
+    if (el.getAttribute('data-skin-act') === 'hide') {
+      toggleHide(el.getAttribute('data-skin-id'), el.checked);
+    } else if (el.getAttribute('data-skin-act') === 'only') {
+      layoutFor(studio.device).only = el.checked;
+      renderStudio();
+      schedulePreview();
+    } else {
+      onInput(e);
+    }
+  }
+
+  function moveSection(index, dir) {
+    var layout = layoutFor(studio.device);
+    var order = Array.isArray(layout.order) && layout.order.length ? layout.order.slice() : sectionIDs();
+    var next = index + dir;
+    if (index < 0 || next < 0 || index >= order.length || next >= order.length) return;
+    var tmp = order[index];
+    order[index] = order[next];
+    order[next] = tmp;
+    layout.order = order;
+    renderStudio();
+    schedulePreview();
+  }
+
+  function toggleHide(id, hidden) {
+    var layout = layoutFor(studio.device);
+    var hide = Array.isArray(layout.hide) ? layout.hide.slice() : [];
+    var at = hide.indexOf(id);
+    if (hidden && at < 0) hide.push(id);
+    if (!hidden && at >= 0) hide.splice(at, 1);
+    layout.hide = hide;
+    schedulePreview();
+  }
+
+  function copyPrompt() {
+    if (!studio.agent.prompt) { loadContract().then(copyPrompt); return; }
+    var done = function () { if (typeof showToast === 'function') showToast('Prompt copied', 'success'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(studio.agent.prompt).then(done).catch(function () {});
+  }
+
+  // ── Mount ─────────────────────────────────────────────────────────────
+  function mount() {
+    var root = document.getElementById('skin-studio-root');
+    if (!root) return;
+    studio.root = root;
+    studio.mounted = true;
+    studio.device = window.hiveSkinDeviceClass ? window.hiveSkinDeviceClass() : 'phone';
+    if (studio.device !== 'phone' && studio.device !== 'tablet' && studio.device !== 'desktop') studio.device = 'desktop';
+    if (!studio.draft) {
+      var selected = payload().selection && payload().selection.id;
+      if (selected) {
+        edit(selected);
+      } else {
+        newSkin();
+      }
+    } else {
+      renderStudio();
+      validateDraft();
+    }
+    if (!root.getAttribute('data-skin-bound')) {
+      root.setAttribute('data-skin-bound', '1');
+      root.addEventListener('input', onInput);
+      root.addEventListener('change', onChange);
+      root.addEventListener('click', onClick);
+      root.addEventListener('change', function (e) {
+        if (e.target && e.target.id === 'skin-agent-file') readAgentFile(e.target);
+      });
+    }
+    if (!window.__hiveSkinStudioListening) {
+      window.__hiveSkinStudioListening = true;
+      document.addEventListener('hive-skin-applied', function () {
+        if (studio.mounted && studio.root) renderStudio();
+      });
+    }
+  }
+
+  window.hiveSkinStudioMount = mount;
+  window.hiveSkinStudioState = studio;
+  window.hiveSkinStudioValidate = validateDraft;
+})();
     // The API, not the browser's role hint, decides whether evidence is visible.
     function kickOutcomesHtml(data) {
       const labels = { opened_pr: 'Opened PR', pushed_commit: 'Pushed commit', commented: 'Commented', recorded_beads: 'Recorded beads', stood_down: 'Stood down', refused: 'Refused', still_running: 'Still running', ended_no_visible_action: 'Ended — no visible action' };
@@ -78246,7 +79966,8 @@ function burnAreaChart() {
         + '<div class="config-field"><label>CSS token overrides ' + yamlHint('dashboard.theme_overrides.tokens.<key>') + '</label><textarea id="theme-token-overrides" rows="5" placeholder="--accent=#e0a33a">' + esc(settingsMapText(tokens)) + '</textarea><div class="config-help">One allowlisted CSS token per line as <code>--token=value</code>.</div></div>'
         + '<div class="config-field"><label>Light-mode token overrides ' + yamlHint('dashboard.theme_overrides.light_tokens.<key>') + '</label><textarea id="theme-light-token-overrides" rows="5" placeholder="--surface-0=#fdfaf3">' + esc(settingsMapText(lightTokens)) + '</textarea><div class="config-help">Applied in light mode only, on top of the light palette of the selected preset. Dark presets derive light-mode surfaces, lines and text, so set those here.</div></div>'
         + '<div class="config-field"><label>Custom CSS ' + yamlHint('dashboard.theme_overrides.custom_css') + '</label><textarea id="theme-custom-css" rows="10" data-input-action="updateThemeByteCount" placeholder=".panel { border-radius: 2px; }">' + esc(customCSS) + '</textarea><div class="theme-byte-count"><span id="theme-css-bytes">' + utf8Bytes(customCSS) + '</span> / 32768 bytes</div></div>'
-        + '<div id="theme-save-status" style="font-size:.76rem;color:var(--muted)"></div></div>';
+        + '<div id="theme-save-status" style="font-size:.76rem;color:var(--muted)"></div>'
+        + '<div id="skin-studio-root" class="skin-studio-root"></div></div>';
     }
 
     async function loadThemeConfig() {
@@ -78259,6 +79980,7 @@ function burnAreaChart() {
         const listData = listRes.ok ? await listRes.json() : { themes: data.catalog || [] };
         _themeState = Object.assign({loaded:true}, data, { catalog: listData.themes || data.catalog || [] });
         if (_configState.tab === 'Appearance') document.getElementById('config-body').innerHTML = renderGovAppearance();
+        if (_configState.tab === 'Appearance' && typeof hiveSkinStudioMount === 'function') hiveSkinStudioMount();
       } catch (err) {
         if (root) root.innerHTML = '<div style="color:var(--red);padding:var(--sp-7)">Failed to load appearance: ' + esc(err.message) + '</div>';
       }
@@ -78295,7 +80017,10 @@ function burnAreaChart() {
         _themeBaseHref = '/api/theme.css?v=' + Date.now();
         link.href = _themeBaseHref;
       }
-      if (_configState.tab === 'Appearance') document.getElementById('config-body').innerHTML = renderGovAppearance();
+      if (_configState.tab === 'Appearance') {
+        document.getElementById('config-body').innerHTML = renderGovAppearance();
+        if (typeof hiveSkinStudioMount === 'function') hiveSkinStudioMount();
+      }
       return data;
     }
     async function applyThemePreset(event) { const id=(this && this.dataset && this.dataset.themeId) || (event && event.currentTarget && event.currentTarget.dataset.themeId); try { await putTheme(id, _themeState.theme_overrides || {}); showToast('Theme applied', 'success'); } catch(e) { showToast(e.message, 'error'); } }

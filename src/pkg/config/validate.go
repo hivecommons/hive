@@ -385,6 +385,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := ValidateDashboardSkinsPolicy(c.Dashboard.Skins); err != nil {
 		return err
 	}
+	if err := c.Dashboard.Skins.Validate(); err != nil {
+		return err
+	}
 	if err := ValidateDashboardOnboarding(c.Dashboard.Onboarding); err != nil {
 		return err
 	}

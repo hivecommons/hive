@@ -49,6 +49,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerApprovalRoutes()
 	s.registerSwarmRoutes()
 	s.registerLogReadRoutes()
+	// Skins look layer (RFC #22969). Routes register unconditionally; with
+	// no saved documents they resolve to the built-in theme.
+	s.registerSkinRoutes()
 
 	s.mux.HandleFunc("GET /api/version", s.handleVersion)
 	s.mux.HandleFunc("GET /api/version/release-notes", s.handleVersionReleaseNotes)

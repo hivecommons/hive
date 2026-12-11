@@ -3,7 +3,7 @@
     {
       "id": "hive/blueprint",
       "version": "1.0.0",
-      "digest": "sha256:9385f3e1e193da13c0e08fcf44fd194ec356ccee9a663e7966e911de1084c3b9",
+      "digest": "sha256:a05f2c3b9fa2803addcbaa67802842e96b3d4831ee612f36cb090b7e5f53195c",
       "file": "hive__blueprint.css",
       "surfaces": [
         "spoke"
@@ -12,7 +12,7 @@
     {
       "id": "hive/boomstick-96",
       "version": "1.0.0",
-      "digest": "sha256:fa6316fc18d291a628416e8bc76dd0896ff777f54311504abd6e61ee0aba9700",
+      "digest": "sha256:7c8c2728bd61516a94c51eaab1583e238b0fe7a7f382ea85c39cccabefbabf36",
       "file": "hive__boomstick-96.css",
       "surfaces": [
         "spoke"
@@ -21,7 +21,7 @@
     {
       "id": "hive/broadsheet",
       "version": "1.0.0",
-      "digest": "sha256:25d25b97525ea562f92abe49cf0feff42ca2093cec335f9f6b68d712d9a62574",
+      "digest": "sha256:9fd8713acafb6f6a6871851064aaee07d307e521bf0110ab6fe417d9007a1a51",
       "file": "hive__broadsheet.css",
       "surfaces": [
         "spoke"
@@ -30,7 +30,7 @@
     {
       "id": "hive/calm-hive",
       "version": "1.0.0",
-      "digest": "sha256:afcdc6083a5694479d55f7587344295dce418ff7d73c180f90ee9bc2881f3469",
+      "digest": "sha256:fe6efa5e19737f5c1c23c00f86d9bd0df677074ba470e549dc899d52f175a290",
       "file": "hive__calm-hive.css",
       "surfaces": [
         "spoke"
@@ -39,7 +39,7 @@
     {
       "id": "hive/cartridge",
       "version": "1.0.0",
-      "digest": "sha256:8cf48f6eef88a69b5ab076fd83a71e81b614206fc1b9dc2e60a792afa99194b0",
+      "digest": "sha256:f60de7cd8173027da41d33f7efd99480fd21bc5c9f5e63464547861aba882f6c",
       "file": "hive__cartridge.css",
       "surfaces": [
         "spoke"
@@ -168,7 +168,7 @@
     {
       "id": "hive/honeybee-junior",
       "version": "1.0.0",
-      "digest": "sha256:1e1daf1b59f2e67c90f59c9073e0635d808d2ad7809bae686a41f9302525bb6a",
+      "digest": "sha256:1dcd1f5d0a6f5fe79a72a013aa37da5437750efa35961c7010a80a0d4bfaf21a",
       "file": "hive__honeybee-junior.css",
       "surfaces": [
         "spoke"
@@ -177,7 +177,7 @@
     {
       "id": "hive/insert-coin",
       "version": "1.0.0",
-      "digest": "sha256:d3cabbf58bdb7e7c189917ed9f1306f2dc14a5cb0391d65f8af38d6a08559c3a",
+      "digest": "sha256:a5d3306756f7f568893c28f81cec0f943f550e853d9c32f8671124b2a6ed3753",
       "file": "hive__insert-coin.css",
       "surfaces": [
         "spoke"
@@ -186,7 +186,7 @@
     {
       "id": "hive/laserdisc-quest",
       "version": "1.0.0",
-      "digest": "sha256:77dc97d064cf2d3ead2a1bd5cf9c79d0c5d8be5d99348445ca3b4dff2cb5d776",
+      "digest": "sha256:f9d7703def7876abced5a205091c58de82c0baff07ae18b4e7fc05faa3936310",
       "file": "hive__laserdisc-quest.css",
       "surfaces": [
         "spoke"
@@ -195,7 +195,7 @@
     {
       "id": "hive/mission-control",
       "version": "1.0.0",
-      "digest": "sha256:c0deab00b2ad6741b97be47d54fe01562f9ae0137dfed04aa19d16f6121384c2",
+      "digest": "sha256:5932611bcfd32dd2370b03297faaa97ee1d46674759980fe69e62a967e17ccb8",
       "file": "hive__mission-control.css",
       "surfaces": [
         "spoke"
@@ -204,7 +204,7 @@
     {
       "id": "hive/mixtape-2000",
       "version": "1.0.0",
-      "digest": "sha256:29f406519e6acbf9b43b0ea56126e307d7f84d92593f70547077d376b2b01b92",
+      "digest": "sha256:78f7c23cbd024acd0e0157119a9173d2a0eea00be698387cc4e3458a770bc618",
       "file": "hive__mixtape-2000.css",
       "surfaces": [
         "spoke"
@@ -213,7 +213,7 @@
     {
       "id": "hive/neon-coast",
       "version": "1.0.0",
-      "digest": "sha256:b959fff9d3b23cde17ba5968fa143617dcfd5e0e2a8af131c36b6e5fb7a530ee",
+      "digest": "sha256:7856fa7a0f91691c9b8f406bfe3e9fcdcef9f45469d58f2295cd0e50d5869cb1",
       "file": "hive__neon-coast.css",
       "surfaces": [
         "spoke"
@@ -282,7 +282,7 @@
     {
       "id": "hive/wallboard",
       "version": "1.0.0",
-      "digest": "sha256:16f11deb9b6b2feaee694d7759b31a8ff8e917b49fe163dab984f2f806250182",
+      "digest": "sha256:0f62c5c88d33377b44f8559a84a3b655678492f19bca04123c1aeeef915b4568",
       "file": "hive__wallboard.css",
       "surfaces": [
         "spoke"
