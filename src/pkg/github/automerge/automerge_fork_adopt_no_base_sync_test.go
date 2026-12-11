@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	gh "github.com/google/go-github/v72/github"
 )
 
 // setMergeable makes GET pulls/n report mergeable (nil: unknown) and
@@ -44,6 +46,11 @@ func TestForkAdoptedInPlaceWithoutBaseSync(t *testing.T) {
 		prFiles       []map[string]any
 		maintainerOff bool
 		wantInPlace   bool
+		// headGreenApproved stands up the same green-checks, approved-verdict
+		// head SplitByAuthorKind needs to park a fork-workflow-update head
+		// at 072 instead of 085, so this table can drive the adopt decision
+		// through h.observe like every other case.
+		headGreenApproved bool
 	}{
 		{name: "review fix on a mergeable fork, no current base required", reason: contributorLaneReasonChangesRequested, mergeable: &yes, state: "clean", wantInPlace: true},
 		{name: "repository requires a current base", reason: contributorLaneReasonChangesRequested, mergeable: &yes, state: "clean", requireBase: true},
@@ -58,8 +65,7 @@ func TestForkAdoptedInPlaceWithoutBaseSync(t *testing.T) {
 		// base sync the App cannot push is the only outstanding work. The
 		// lane reason naming that refusal must still keep it with its
 		// author.
-		{name: "lane reason is the fork workflow refusal GitHub gave the lane", reason: autoMergeReasonForkWorkflowUpdate, mergeable: &yes, state: "clean"},
-		{name: "contributor lane's own refusal reads behind", reason: "behind", mergeable: &yes, state: "clean"},
+		{name: "lane reason is the fork workflow refusal GitHub gave the lane", reason: autoMergeReasonForkWorkflowUpdate, mergeable: &yes, state: "clean", headGreenApproved: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,6 +74,14 @@ func TestForkAdoptedInPlaceWithoutBaseSync(t *testing.T) {
 			h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, p)
 			defer done()
 			h.e.requireCurrentBase = func(string) bool { return tc.requireBase }
+			if tc.headGreenApproved {
+				// Both reasons park at 085 by default; only a green,
+				// approved head earns the clanker exception back to 072
+				// (SplitByAuthorKind/forkWorkflowUpdateToAuthor), which is
+				// where this test's adopt decision lives.
+				h.e.checkSummary = greenChecks
+				h.e.noteStageVerdict("acme", "widget", 7, fwuApprove)
+			}
 			h.adopt.allowMaintainerEdits(7, !tc.maintainerOff)
 			h.adopt.setMergeable(7, tc.mergeable, tc.state)
 			h.adopt.compareFiles = []string{"docs/quality.md", ".github/workflows/actions-security.yml"}
@@ -99,6 +113,39 @@ func TestForkAdoptedInPlaceWithoutBaseSync(t *testing.T) {
 			}
 			if len(h.adopt.pulls) != 0 || len(h.adopt.refs) != 0 {
 				t.Fatalf("fork code copied into the base repository: pulls=%v refs=%v", h.adopt.pulls, h.adopt.refs)
+			}
+		})
+	}
+}
+
+// TestForkBaseSyncNeededLaneReason is forkBaseSyncNeeded's lane-reason gate
+// (hivecommons/hive#22988) directly: a merge-queue base never reports
+// mergeable_state "behind" (requireCurrentBaseFor is false, so GitHub's own
+// mergeable/mergeable_state already read clean), so the lane reason is the
+// only signal left that the fix a fork PR needs *is* the base sync the App
+// cannot push to it — whichever of Reason or LaneReason carries it, GitHub's
+// own refusal (fork-workflow-update) or the contributor lane's own
+// queue-aware check reading the head as behind.
+func TestForkBaseSyncNeededLaneReason(t *testing.T) {
+	p := adoptPolicy()
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, p)
+	defer done()
+	pr := &gh.PullRequest{Mergeable: gh.Ptr(true), MergeableState: gh.Ptr("clean")}
+	cases := []struct {
+		name string
+		obs  stageObservation
+		want string
+	}{
+		{"reason names the fork workflow refusal", stageObservation{Owner: "acme", Repo: "widget", Reason: autoMergeReasonForkWorkflowUpdate}, "lane-needs-base-sync"},
+		{"lane reason names the fork workflow refusal", stageObservation{Owner: "acme", Repo: "widget", LaneReason: autoMergeReasonForkWorkflowUpdate}, "lane-needs-base-sync"},
+		{"reason reads behind", stageObservation{Owner: "acme", Repo: "widget", Reason: "behind"}, "lane-needs-base-sync"},
+		{"lane reason reads behind", stageObservation{Owner: "acme", Repo: "widget", LaneReason: "behind"}, "lane-needs-base-sync"},
+		{"neither reason set", stageObservation{Owner: "acme", Repo: "widget", Reason: contributorLaneReasonChangesRequested}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := h.e.forkBaseSyncNeeded(tc.obs, pr); got != tc.want {
+				t.Fatalf("forkBaseSyncNeeded = %q, want %q", got, tc.want)
 			}
 		})
 	}
