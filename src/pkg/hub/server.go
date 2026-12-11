@@ -1908,6 +1908,9 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	// and compiled skin CSS the My Hives dashboard links, plus the /skins
 	// redirect to the marketplace storefront in hivecommons/docs.
 	s.registerSkinRoutes()
+	// Public, read-only skins MCP (RFC #22969, S-52) over the marketplace
+	// catalogue: any person's agent can browse and verify skins.
+	s.registerSkinMCPRoutes()
 	s.mux.HandleFunc("GET /api/reading-list", s.handleReadingList)
 	s.mux.HandleFunc("GET /reading", s.serveStatic("static/reading.html"))
 	s.mux.HandleFunc("GET /robots.txt", s.handleRobotsTxt)
