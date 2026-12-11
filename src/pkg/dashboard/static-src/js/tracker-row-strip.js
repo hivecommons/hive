@@ -774,17 +774,18 @@
     // scrolling sideways when eight chevrons outgrow the sheet.
     function stageTrackerPillSheet(key) {
       const panel = document.getElementById('activity-monitor-panel');
-      const row = panel && [...panel.querySelectorAll('.ham-row, .ham-sub')].find(r => (r.dataset.hamKey || r.dataset.hamSubKey || '') === String(key) || !!r.querySelector(`:scope > .ham-strip-row > .ham-pill[data-arg0="${CSS.escape(String(key))}"]`));
+      const row = panel && [...panel.querySelectorAll('.ham-row, .ham-sub')].find(r => (r.dataset.hamKey || r.dataset.hamSubKey || '') === String(key) || !!r.querySelector(`.ham-strip-row > .ham-pill[data-arg0="${CSS.escape(String(key))}"]`));
       if (!row) return;
-      const stripRow = row.querySelector(':scope > .ham-strip-row');
-      const pill = stripRow && stripRow.querySelector(':scope > .ham-pill');
+      const stripRow = row.querySelector('.ham-strip-row');
+      const pill = stripRow && stripRow.querySelector('.ham-pill');
       const caption = row.querySelector(':scope > .ham-current-stage');
-      const head = row.querySelector(':scope > .ham-row-head .ham-ref, :scope > .ham-row-head .ham-pr-ref .ham-pr-num');
+      const head = row.querySelector(':scope > .ham-row-head .ham-ref, :scope > .ham-row-head .ham-pr-ref .ham-pr-num, .ham-phone-line .ham-ref');
       const active = stripRow && stripRow.querySelector('.ham-seg.active');
       const title = (head ? head.textContent.trim() + ' · ' : '') + (pill ? pill.querySelector('.ham-pill-label').textContent : 'Pipeline progress');
       // The phone card clamps the head to two lines and the needs-human note
       // to one (hivecommons/hive#17161); the sheet carries them in full.
-      const fullTitle = [...row.querySelectorAll(':scope > .ham-row-head .ham-title:not(.ham-no-issue-t), :scope > .ham-row-head .ham-pr-title')].map(n => n.textContent.trim()).filter(Boolean).join(' · ');
+      const fullTitle = ([...row.querySelectorAll(':scope > .ham-row-head .ham-title:not(.ham-no-issue-t), :scope > .ham-row-head .ham-pr-title')].map(n => n.textContent.trim()).filter(Boolean)
+        .concat([...row.querySelectorAll(':scope > .ham-phone-title .ham-phone-title-text')].map(n => n.textContent.trim()).filter(Boolean))).join(' · ');
       const note = row.querySelector(':scope > .ham-human-context .cue-event-text') || row.querySelector(':scope > .ham-human-context > span');
       const overlay = document.createElement('div');
       overlay.className = 'hive-dialog-overlay';
