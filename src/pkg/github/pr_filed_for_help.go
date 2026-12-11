@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 )
 
 // PRFiledForHelpTarget finds a work target that the PR's agent filed for
 // someone else. Read live bodies: removing the marker is the maintainer's
-// release.
-func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text string, agent func() string, origins ...int) (target, filer string, err error) {
+// release. released, when set, is project.filed_for_help_release_after
+// (FiledForHelpReleased): an issue it hands back to its filer is no target.
+func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text string, agent func() string, released func(createdAt time.Time) bool, origins ...int) (target, filer string, err error) {
 	refs := append(ParseClaimedIssues(text, fullRepo), ParseReferencedIssues(stripMarkdownCode(text), fullRepo)...)
 	for _, n := range origins {
 		refs = append(refs, ClaimedRef{Repo: fullRepo, Issue: n})
@@ -37,7 +39,8 @@ func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text
 		if issue.IsPullRequest() {
 			continue
 		}
-		if by := ParseFiledForHelpMarker(issue.GetBody()); by != "" && filedForHelpBlockReason(by, agent()) != "" {
+		by := ParseFiledForHelpMarker(issue.GetBody())
+		if FiledForHelpRefusal(by, agent(), false, 0, time.Time{}, time.Time{}) != "" && (released == nil || !released(issue.GetCreatedAt().Time)) {
 			return fmt.Sprintf("%s#%d", ref.Repo, ref.Issue), by, nil
 		}
 	}

@@ -54,6 +54,22 @@ func TestFiledForHelpRelease_DefaultKeepsBinding(t *testing.T) {
 	}
 }
 
+// The PR-backed start (IssueAgentClaimBlockReason) honors the same release.
+func TestFiledForHelpRelease_AgentClaimGate(t *testing.T) {
+	f := &createClaimFake{issueBody: FiledForHelpMarker("scanner"), issueCreated: time.Now().Add(-48 * time.Hour)}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+
+	if reason, err := c.IssueAgentClaimBlockReason(context.Background(), "o/r", 99, "scanner"); err != nil || !strings.HasPrefix(reason, ClaimBlockReasonFiledForHelpPrefix+"scanner") {
+		t.Fatalf("unset release: agent claim = %q, %v; want refused", reason, err)
+	}
+	c.SetFiledForHelpRelease(false, 24*time.Hour)
+	if reason, err := c.IssueAgentClaimBlockReason(context.Background(), "o/r", 99, "scanner"); err != nil || reason != "" {
+		t.Fatalf("released after 24h: agent claim = %q, %v; want admitted", reason, err)
+	}
+}
+
 func TestFiledForHelpRefusal(t *testing.T) {
 	filed := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 	marker := "scanner"

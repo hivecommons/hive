@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/config"
@@ -45,7 +46,8 @@ var linkedIssueParkLabels = append([]string{
 }, config.LegacyNeedsDecisionLabels...)
 
 // filedForHelpGate runs before merge admission, not only once CI is green.
-// Neither approval on the PR nor a new head removes the marker on the issue.
+// Neither approval on the PR nor a new head removes the marker on the issue;
+// project.filed_for_help_release_after releases it as the claim gate does.
 func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
 	app := c.transport.AppBotLogin()
 	text := pr.GetTitle() + "\n" + pr.GetBody()
@@ -62,7 +64,15 @@ func (c *Engine) filedForHelpGate(ctx context.Context, owner, repo string, pr *g
 	if meta, _ := hgithub.ParseAttributionTrailer(pr.GetBody()); meta.Agent == "" && agent() == "" {
 		return "", nil
 	}
-	target, filer, err := hgithub.PRFiledForHelpTarget(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), c.gh, fullRepo, text, agent)
+	var released func(time.Time) bool
+	if t, ok := c.transport.(interface {
+		FiledForHelpRelease() (bool, time.Duration)
+	}); ok {
+		off, after := t.FiledForHelpRelease()
+		now := time.Now()
+		released = func(createdAt time.Time) bool { return hgithub.FiledForHelpReleased(off, after, createdAt, now) }
+	}
+	target, filer, err := hgithub.PRFiledForHelpTarget(hgithub.WithRESTCaller(ctx, "hive:automerge_linked_issue"), c.gh, fullRepo, text, agent, released)
 	if err != nil {
 		return linkedIssueReasonCheck, err
 	}

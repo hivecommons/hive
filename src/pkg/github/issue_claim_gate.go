@@ -40,13 +40,6 @@ const (
 // The prefix is followed by the filing agent's name.
 const ClaimBlockReasonFiledForHelpPrefix = "filed for outside help by "
 
-func filedForHelpBlockReason(filedBy, agent string) string {
-	if filedBy != "" && strings.EqualFold(filedBy, strings.TrimSpace(agent)) {
-		return ClaimBlockReasonFiledForHelpPrefix + filedBy + "; it was filed without --claim, so it is open for others — leave it to them unless a maintainer removes the filed-for-help marker"
-	}
-	return ""
-}
-
 const filedForHelpMarkerPrefix = "<!-- hive:filed-for-help "
 
 // FiledForHelpMarker is the hidden body marker the issue-request watcher puts
@@ -120,6 +113,19 @@ func (c *Client) SetFiledForHelpRelease(off bool, after time.Duration) {
 	default:
 		c.filedForHelpReleaseNanos.Store(0)
 	}
+}
+
+// FiledForHelpRelease is filedForHelpRelease for the auto-merge engine's
+// filed-for-help park, which reads it through its transport.
+func (c *Client) FiledForHelpRelease() (off bool, after time.Duration) {
+	return c.filedForHelpRelease()
+}
+
+// filedForHelpReleased is FiledForHelpReleased under the installed setting,
+// for PRFiledForHelpTarget.
+func (c *Client) filedForHelpReleased(now time.Time) func(createdAt time.Time) bool {
+	off, after := c.filedForHelpRelease()
+	return func(createdAt time.Time) bool { return FiledForHelpReleased(off, after, createdAt, now) }
 }
 
 // filedForHelpRelease returns what SetFiledForHelpRelease installed.
@@ -258,7 +264,8 @@ func (c *Client) IssueAgentClaimBlockReason(ctx context.Context, repo string, nu
 	if err != nil || gate.reason != "" {
 		return gate.reason, err
 	}
-	return filedForHelpBlockReason(gate.filedForHelpBy, agent), nil
+	off, after := c.filedForHelpRelease()
+	return FiledForHelpRefusal(gate.filedForHelpBy, agent, off, after, gate.createdAt, time.Now()), nil
 }
 
 // issueClaimGateResult is what one issue read told the claim gate: the

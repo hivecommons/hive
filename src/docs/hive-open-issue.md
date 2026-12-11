@@ -658,7 +658,7 @@ agents and contributors may still claim it; a maintainer who wants the filer to 
 after all removes the marker from the issue body. A hive can also hand such issues
 back on its own with `project.filed_for_help_release_after`
 ([#23105](https://github.com/hivecommons/hive/issues/23105)): a duration
-such as `24h` admits the filer's claim once the issue is that old, and `off`
+such as `24h` admits the filer's claim, its PR and that PR's merge once the issue is that old, and `off`
 writes no marker at all, for a hive with no outside contributors (see
 [agent configuration](agent-configuration.md#releasing-a-filed-for-help-issue-to-its-filer-projectfiled_for_help_release_after)). Children filed with
 `--parent` are not marked: they are the hive's own decomposition output, and
