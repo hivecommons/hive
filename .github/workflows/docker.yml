@@ -148,9 +148,9 @@ jobs:
           # v5 added (RFC #4000/#4001/#4002 implementation line, branched from v4
           # HEAD): without it here the '**' trigger above still BUILDS v5 as a CI
           # gate, but never PUSHES, so v5-latest would never exist on GHCR. This
-          # Channel ownership (#7721 Phase 1): v5 publishes candidate + :latest
-          # (stable moves only via promote-stable.yml after soak), v6 publishes
-          # edge, v4 is maintenance and publishes no channel — see the
+          # Channel ownership (#7721): v6 now publishes edge + candidate
+          # (stable moves only via promote-stable.yml after soak), v5 keeps :latest
+          # only, v4 is maintenance and publishes no channel — see the
           # RELEASE_BRANCH/CHANNELS args on each publish step below.
           LONG_LIVED: "v4 v5 mk dd v6"
           EVENT: ${{ github.event_name }}
@@ -668,7 +668,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive /tmp/digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge
+            v6 false edge,candidate
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -721,7 +721,7 @@ jobs:
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
           RELEASE_BRANCH: "v6"
-          CHANNELS: "edge"
+          CHANNELS: "edge,candidate"
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -939,7 +939,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-contributor /tmp/contrib-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge
+            v6 false edge,candidate
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -992,7 +992,7 @@ jobs:
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
           RELEASE_BRANCH: "v6"
-          CHANNELS: "edge"
+          CHANNELS: "edge,candidate"
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1226,7 +1226,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-hub /tmp/hub-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge
+            v6 false edge,candidate
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1279,7 +1279,7 @@ jobs:
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
           RELEASE_BRANCH: "v6"
-          CHANNELS: "edge"
+          CHANNELS: "edge,candidate"
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -1515,7 +1515,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-mx /tmp/mx-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v6 false edge
+            v6 false edge,candidate
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1568,7 +1568,7 @@ jobs:
           # above — keep in lockstep with that call.
           SIGN_LATEST_TAG: "false"
           RELEASE_BRANCH: "v6"
-          CHANNELS: "edge"
+          CHANNELS: "edge,candidate"
         run: |
           set -euo pipefail
           shopt -s nullglob
