@@ -6,7 +6,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/skin"
-	dashboardtheme "github.com/hivecommons/hive/pkg/dashboard/theme"
 )
 
 // skinSafeMode is the ?skin= value that forces the default built-in skin
@@ -76,7 +75,7 @@ func (s *Server) defaultSkinID() string {
 		cfg = s.deps.Config.Dashboard
 	}
 	id := defaultDashboardThemeID(cfg.Theme)
-	if id == dashboardtheme.CustomID || themeOverridesSet(cfg.ThemeOverrides) {
+	if id == config.DashboardThemeCustomID || themeOverridesSet(cfg.ThemeOverrides) {
 		return localOverridesSkinID
 	}
 	return skin.BuiltinOwner + "/" + id
@@ -94,7 +93,7 @@ func themeOverridesSet(o config.DashboardThemeOverrides) bool {
 func (s *Server) handleSkinCSS(w http.ResponseWriter, r *http.Request) {
 	ref := strings.TrimSpace(r.URL.Query().Get("skin"))
 	surface := strings.TrimSpace(r.URL.Query().Get("surface"))
-	var th dashboardtheme.Theme
+	var th config.DashboardTheme
 	switch ref {
 	case "", localOverridesSkinID:
 		cur, err := s.currentDashboardTheme()
@@ -123,12 +122,12 @@ func (s *Server) handleSkinCSS(w http.ResponseWriter, r *http.Request) {
 		}
 		th = resolved
 	}
-	css, err := dashboardtheme.CSS(th)
+	css, err := config.DashboardThemeCSS(th)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	etag, err := dashboardtheme.ETag(th)
+	etag, err := config.DashboardThemeETag(th)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
