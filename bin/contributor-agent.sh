@@ -494,6 +494,11 @@ GOOSECFG
       ln -sf "$agent_md" "${HOME}/AGENTS.md"
       ln -sf "$agent_md" "${HOME}/CLAUDE.md"
       ;;
+    freebuff)
+      # Freebuff (Codebuff) reads AGENTS.md / CLAUDE.md project instructions.
+      ln -sf "$agent_md" "${HOME}/AGENTS.md"
+      ln -sf "$agent_md" "${HOME}/CLAUDE.md"
+      ;;
     *)
       ln -sf "$agent_md" "${HOME}/CLAUDE.md"
       ;;
@@ -782,6 +787,19 @@ detect_cli() {
       if ! omnigent --version &>/dev/null; then
         echo "NOT_AUTHED"
       elif [[ -n "${ANTHROPIC_API_KEY:-}" || -n "${OPENAI_API_KEY:-}" || -n "${GEMINI_API_KEY:-}" || -n "${DATABRICKS_TOKEN:-}" || -n "${OMNIGENT_API_KEY:-}" || -s "${HOME}/.omnigent/auth_tokens.json" || -s "${HOME}/.omnigent/config.yaml" || -s "${HOME}/.databrickscfg" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
+    freebuff)
+      # `freebuff --version` exits 0 with no credential at all (verified
+      # against 0.2.38 with an empty HOME), so the binary alone proves
+      # nothing. Probe the sign-in Freebuff writes after its browser login:
+      # ~/.config/manicode/credentials.json (Codebuff's historical name).
+      if ! freebuff --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -s "${HOME}/.config/manicode/credentials.json" ]]; then
         echo "OK"
       else
         echo "NOT_AUTHED"
