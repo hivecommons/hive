@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.142.1)
+
+### Fixed
+
+- **Activity monitor filter strip and phone chrome are easier to use on a phone** (hivecommons/hive#22814). On phones the Merged chip drops its word label (the bee and count stay), so the compact filter strip has room for "PRs" and "Issues", and the strip now fades the edge that has more chips beyond it. The top bar "idle" label and the usage gauges' percentage, reset line and account email now meet the 12px phone text floor.
+
 ## 2026-12-11 (v6.142.0)
 
 ### Added
