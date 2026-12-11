@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/dashboard/skin"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/skinlib"
@@ -262,21 +263,17 @@ func TestSkinMarketplaceInstallVerified(t *testing.T) {
 		t.Fatalf("installed = %+v", list.Skins)
 	}
 	// The install was reported to the hub with the spoke credential.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	testutil.Eventually(t, 2*time.Second, func() bool {
 		fh.mu.Lock()
-		n := fh.installs
-		auth := fh.lastAuth
-		fh.mu.Unlock()
-		if n > 0 {
-			if auth == "" {
-				t.Error("install report carried no bearer")
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+		defer fh.mu.Unlock()
+		return fh.installs > 0
+	}, "install was never reported to the hub")
+	fh.mu.Lock()
+	auth := fh.lastAuth
+	fh.mu.Unlock()
+	if auth == "" {
+		t.Error("install report carried no bearer")
 	}
-	t.Fatal("install was never reported to the hub")
 }
 
 // skinTestSeedPairFor derives the public key for a hub seed.

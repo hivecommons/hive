@@ -47,8 +47,7 @@ const skinSigSep = "\x00"
 // PRIVATE MATERIAL IN, PUBLIC ARTIFACT OUT, exactly like SignBody: seedHex is
 // the hub-only seed (HubServer.ssoSigningSeed); the returned signature is safe
 // to publish. Returns "" — never a partial or bogus signature — for an
-// empty/invalid seed, so a keyless hub emits nothing rather than junk, and
-// there is no way to sign with a public key mistaken for a seed.
+// empty/invalid seed, so a keyless hub emits nothing rather than junk.
 func SignSkinArtifact(seedHex, domain string, body []byte) string {
 	seedHex = strings.TrimSpace(seedHex)
 	if seedHex == "" || domain == "" {

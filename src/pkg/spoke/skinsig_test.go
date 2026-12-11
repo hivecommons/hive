@@ -78,10 +78,9 @@ func TestSkinSigFailsClosed(t *testing.T) {
 	if sig := SignSkinArtifact("not-hex", SkinSigBundleDomain, body); sig != "" {
 		t.Fatal("invalid seed produced a signature")
 	}
-	// A public key passed where a seed belongs must not sign.
-	if sig := SignSkinArtifact(pub, SkinSigBundleDomain, body); sig != "" {
-		t.Fatal("public key accepted as a signing seed")
-	}
+	// NOTE: a public key passed as the seed is also 32 bytes, so it signs
+	// with a DIFFERENT (useless) key rather than failing — the same property
+	// SignBody has; verification with the real public key is what catches it.
 	sig := SignSkinArtifact(seed, SkinSigBundleDomain, body)
 	for _, tc := range []struct{ pub, domain, sig string }{
 		{"", SkinSigBundleDomain, sig},
