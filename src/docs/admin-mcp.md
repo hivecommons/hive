@@ -388,6 +388,14 @@ capped at 256 KiB.
 | `audit_log`               | Audit entries; optional `repo`, `number`, `action`, `since`, `contributor`, `sensitive`, which search every retained audit file before the cap (see [Audit filters and item history](#audit-filters-and-item-history))  |
 | `item_history_read`       | Everything the hive recorded about one issue or PR, open or closed; needs `repo`, `number` (see [Item history](#item-history))                                                                                          |
 
+**Skins**
+
+| Tool             | Returns                                                                                                                                                                    |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `skins_list`     | The skin catalogue through the public `GET /api/skins`: built-in and installed skins with swatches, digests, the hive's default look and the viewer-choice policy; optional `surface` |
+| `skins_get`      | One full skin document (built-in `hive/<id>` or installed `owner/slug[@version]`) as canonical JSON with its digest, so it can be inspected, remixed or exported; needs `skin`; over HTTP only |
+| `skins_validate` | Validates one skin document without storing it: coded plain-language problems with fixes, or ok plus the digest; needs `document` (see [Skins](#skins))                     |
+
 **Logs**
 
 | Tool          | Returns                                                                                     |
@@ -807,6 +815,49 @@ Not recorded today:
   lack it. Then the issue's rows (an agent's claim) are not included; ask for
   the issue's history separately.
 
+### Skins
+
+The three skin read tools and the `skins.import`, `skins.delete` and
+`skins.select` write operations cover the skin library (RFC #22969 S-52):
+
+- **`skins_list`** pages the same catalogue the dashboard's skin switcher
+  reads (`GET /api/skins`, public): every built-in skin plus the
+  owner-imported library skins, each with id, version, swatches and digest,
+  beside the hive's `default` look and the viewer-choice policy. `surface`
+  filters to one surface (`spoke`, `hub`, `contributor`, `widget`);
+  `offset` pages past the row cap.
+- **`skins_get`** returns one full skin document — a built-in `hive/<id>`
+  (a bare theme id works too, as `?skin=` accepts) or an installed
+  `owner/slug[@version]`, unpinned resolving to the highest stored version —
+  as canonical JSON with its digest, so what an agent reads is exactly what
+  the digest is computed over and a saved file re-validates unchanged. There
+  is deliberately no spoke HTTP endpoint that serves a full document (the
+  public manifest serves metadata only), so this tool reads the library
+  directly and the stdio binary cannot serve it: over stdio it answers
+  "unsupported admin MCP read tool"; use the HTTP endpoint.
+- **`skins_validate`** runs the same Validate the import endpoint runs, on a
+  document passed as `arguments.document`, without storing anything. An
+  invalid document is a normal answer (`valid: false`) carrying each
+  problem's `code`, `field`, `message` and `fix`, not a tool error, so the
+  agent can read the fixes and try again; a valid one answers with the
+  `digest` it hashes to.
+- The write operations follow the two-step contract onto the owner-only,
+  audited library endpoints: `skins.import` (POST `/api/skins/import`,
+  audited `skin_import`) validates the document at preview time and refuses
+  one whose id and version is already stored with a different digest;
+  `skins.delete` (DELETE `/api/skins/{owner}/{slug}/{version}`, audited
+  `skin_delete`) needs a pinned version and names the safe built-in fallback
+  when the version is the current default; `skins.select`
+  (PUT `/api/config/dashboard/skin`, audited `config_dashboard_skin`) sets
+  the hive-wide default — empty derives it from the theme keys,
+  `local/overrides` is the operator palette — and a ref the catalogue does
+  not list is refused at preview. A viewer's own choice still wins over the
+  default.
+
+The public hub serves a separate, read-only skins MCP at
+`POST /api/skins/mcp` for browsing and verifying the marketplace catalogue
+(see [hub-server.md](api-reference/hub-server.md)).
+
 ### What a read masks
 
 Every read result is scrubbed in two ways.
@@ -1091,6 +1142,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | GitHub                       | `github.agent_api_hourly_cap`, `github.settings`                                                                                                                                                                                        |
 | Fleet                        | `fleet.autonomy_level`                                                                                                                                                                                                                  |
 | Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
+| Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
 | Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                                           |
 | Issue filter                 | `project.issue_filter`                                                                                                                                                                                                                  |
