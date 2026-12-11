@@ -1,4 +1,4 @@
-.PHONY: quota-report dashboard-gen dashboard-gen-check
+.PHONY: quota-report dashboard-gen dashboard-gen-check skin-schema skin-schema-check
 
 quota-report:
 	bash src/scripts/gh-quota-report.sh
@@ -11,3 +11,12 @@ dashboard-gen:
 # Fail if the committed index.html is stale relative to static-src/.
 dashboard-gen-check:
 	cd src && go run ./pkg/dashboard/webstatic/gen -src pkg/dashboard/static-src -out pkg/dashboard/static/index.html -check
+
+# Regenerate src/pkg/dashboard/skin/skin.schema.json from the skin Go types.
+skin-schema:
+	cd src && go generate ./pkg/dashboard/skin/
+
+# Fail if the committed skin.schema.json is stale (TestSchemaFileIsGenerated
+# runs the same check in CI).
+skin-schema-check:
+	cd src/pkg/dashboard/skin && go run ./gen -check
