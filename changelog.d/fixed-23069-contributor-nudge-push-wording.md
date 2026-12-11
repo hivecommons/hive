@@ -1,1 +1,0 @@
-- fix: contributor nudge tells the author to push the fix for a maintainer changes request or decision answer, instead of claiming the hive is pushing it (#23069)

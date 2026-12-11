@@ -1,1 +1,0 @@
-- Upstream watch: an open fork issue whose `upstream-ref` marker names an upstream PR is now treated as covered by any open PR in the fork that names that upstream PR, so a port PR that carries two upstream changes but closes only one issue no longer leaves the other to be ported again ([#23070](https://github.com/hivecommons/hive/issues/23070)).
