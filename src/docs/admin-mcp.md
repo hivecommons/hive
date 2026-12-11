@@ -851,11 +851,40 @@ shell for.
 | `agent_log_read`        | `GET /api/agents/{name}/log`                         | Any authenticated role                              | The agent's live terminal log: the newest `max_bytes` (default 64 KiB, max 128 KiB); needs `agent`, optional `explain` (`only`/`hide`) |
 | `agent_kicks_list`      | `GET /api/agents/{name}/kicks`                       | Any authenticated role                              | The agent's archived kick logs, newest first; needs `agent`                                                                            |
 | `agent_kick_read`       | `GET /api/agents/{name}/kicks/{id}`                  | Any authenticated role                              | One archived kick log, same bounds as `agent_log_read`; needs `agent`, `kick_id`                                                       |
+| `kick_outcomes_read`    | `GET /api/kick-outcomes`                             | Any authenticated role; detail for owner/read-write | What each kick came to (see [Kick outcomes](#kick-outcomes)); optional `agent`, `role`, `outcome`, `since`                             |
 | `run_log_read`          | `GET /api/runs/{key}/log`                            | Read                                                | A run's stage log, same bounds; needs `run`, optional `stage`, `gen`, `tail`                                                           |
 | `run_detail_read`       | `GET /api/runs/{key}/detail`                         | Any authenticated role (pane tails need read-write) | A run's detail; the oldest events, stages, PRs and notes and the oldest raw log bytes are dropped first; needs `run`                   |
 | `health_deep_read`      | `GET /api/health/deep`                               | None (public)                                       | The deep health check, whole                                                                                                           |
 | `prompt_history_read`   | `GET /api/prompt-history`                            | Read-write                                          | Delivered prompts, newest first; each prompt cut at 8 KiB (`cut`, `full_bytes`); optional `agent`, `window_hours`                      |
 | `config_effective_read` | `GET /api/diag/config` (as `/api/config/provenance`) | Owner, verified by the hive                         | Every configuration key and environment name, with the layer that set it; optional `offset`                                            |
+
+### Kick outcomes
+
+`kick_outcomes_read` (#23122) reports what a kick came to, without reading a
+terminal transcript. It wraps `GET /api/kick-outcomes` as the caller, so that
+endpoint's role rule applies: any authenticated role gets the one-line
+summary, and only owner and read-write get the detail (trigger, start/end
+times, PR, branch, sha, refusal code and the quoted stand-down/refusal text).
+A read-only role keeps the one-line summary only.
+
+- No filter: every agent's latest kick under `agents`, as `{kind, summary,
+  at}`, exactly as the endpoint returns it.
+- `agent`: that agent's last kicks (the endpoint's limit) under `kicks`,
+  newest first, with the detail fields a read-only role may not see.
+- `role`: the same per-agent list for every configured agent in that agent
+  role (for example `reviewer` or `scanner`), under `agents[]`, so a
+  fleet-wide pattern like “all reviewers end with no visible action” is one
+  call. It is not combined with `agent`.
+- Optional `outcome` (one of `opened_pr`, `pushed_commit`, `commented`,
+  `recorded_beads`, `stood_down`, `refused`, `still_running`,
+  `ended_no_visible_action`) and `since` (RFC3339, or a duration such as
+  `24h` or `7d`) filter the selection. A role read lists only agents with a
+  matching kick when a filter is set.
+- `counts` holds a count per outcome kind for the selection (zero included),
+  with `total` entries, so the share of unproductive kicks needs no paging.
+- The quoted text is untrusted agent text: the endpoint stores it redacted
+  and capped, the wrapper scrubs it again, and the result carries
+  `untrusted_content`. No raw terminal text is returned.
 
 **Plain-text logs** come back as `{text, content_type, truncated, bytes_total,
 bytes_returned, max_bytes, redactions}`. The dashboard's own plain-text

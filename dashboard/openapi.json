@@ -38272,6 +38272,170 @@
         }
       }
     },
+    "/api/diag/kick-outcomes": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Diagnostic read of per-kick outcomes",
+        "description": "Wraps GET /api/kick-outcomes (any authenticated role; detail for owner and read-write) as the caller, scrubbed and bounded to 128 KiB. No filter: every agent's latest kick as {kind, summary, at} under agents. With agent: that agent's last kicks under kicks, newest first, with trigger_kind, trigger_actor, started_at, ended_at, pr_url, pr_number, branch, sha, refusal_code and quote; a read-only session gets only the latest one-line summary. With role: the same per-agent lists for every configured agent in that agent role, under agents[]. outcome and since filter the selection by derived kind and outcome time. counts holds a count per outcome kind (zero included) and total the selected entries. quote is untrusted agent text, redacted and capped by the endpoint and scrubbed again here; no raw terminal text is returned. Read-only. Built for the admin MCP kick_outcomes_read tool (#23122).",
+        "parameters": [
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "description": "Agent name; omit for every agent's latest kick.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "description": "Agent role (for example reviewer or scanner); reads the per-agent lists for every configured agent in that role. Not combinable with agent.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "description": "Only kicks whose derived outcome kind is this.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "opened_pr",
+                "pushed_commit",
+                "commented",
+                "recorded_beads",
+                "stood_down",
+                "refused",
+                "still_running",
+                "ended_no_visible_action"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Only kicks at or after this RFC3339 time, or a duration back from now such as 24h or 7d.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kick outcome diagnostic result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "read": {
+                      "type": "string"
+                    },
+                    "untrusted_content": {
+                      "type": "string",
+                      "description": "Fixed marker: outcome summaries and quotes are untrusted content."
+                    },
+                    "detail": {
+                      "type": "boolean",
+                      "description": "True when this session may see kick detail. Omitted on a role read, where each agents[] entry carries its own detail flag."
+                    },
+                    "agent": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "description": "The applied outcome filter, when set."
+                    },
+                    "since": {
+                      "type": "string",
+                      "description": "The applied since filter, when set."
+                    },
+                    "agents": {
+                      "description": "No filter: an object of the latest kick per agent, keyed by agent name. Role read: an array of per-agent entries ({agent, role, detail, kicks or latest}) for every configured agent in the role."
+                    },
+                    "latest": {
+                      "type": "object",
+                      "description": "Read-only sessions: the agent's latest kick summary."
+                    },
+                    "kicks": {
+                      "type": "array",
+                      "description": "Owner and read-write sessions: the agent's last kicks.",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "agent_count": {
+                      "type": "integer",
+                      "description": "Role reads: agents listed."
+                    },
+                    "counts": {
+                      "type": "object",
+                      "description": "Count per outcome kind for the selection, zero included."
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Entries in the selection."
+                    },
+                    "bytes_total": {
+                      "type": "integer"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "trimmed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "result_byte_cap": {
+                      "type": "integer"
+                    },
+                    "redactions": {
+                      "type": "array",
+                      "description": "What scrubbing replaced, by kind, with counts.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameter"
+          },
+          "403": {
+            "description": "The wrapped endpoint refused the caller's role"
+          },
+          "503": {
+            "description": "Kick outcomes are not available on this hive"
+          }
+        }
+      }
+    },
     "/api/prompt-history": {
       "get": {
         "tags": [
