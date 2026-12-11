@@ -150,6 +150,11 @@ type Client struct {
 	// contributorGraceNanos is governor.claims.contributor_grace_s as a
 	// duration in nanoseconds (0 = off; see SetContributorGrace).
 	contributorGraceNanos atomic.Int64
+	// filedForHelpReleaseNanos is project.filed_for_help_release_after
+	// (hivecommons/hive#23105): 0 keeps the filed-for-help binding, > 0 is
+	// the age after which the filer may claim, < 0 is "off" (see
+	// SetFiledForHelpRelease).
+	filedForHelpReleaseNanos atomic.Int64
 	// humanClaims caches the out-of-ledger human-claim verdicts and the
 	// maintainer lookups behind them (IssueHumanClaimReason).
 	humanClaims humanClaimState
