@@ -33,7 +33,10 @@ type createPRFunc func(ctx context.Context, repo, head, base, title, body string
 // CreateAgentPR opens a PR for a sandboxed kick by agent and credits it to
 // agent (crux.AgentPRCreator).
 func (c *Client) CreateAgentPR(ctx context.Context, agent, repo, head, base, title, body string) (CreatePRResult, error) {
-	return c.createAgentPR(ctx, agent, repo, head, base, title, body, c.CreatePR)
+	// Draft-first (hivecommons/hive#22937), the sandbox twin of the
+	// watcher's choice. Off, this is CreatePR with the body unchanged.
+	create, body := c.draftFirstCreate(repo, body)
+	return c.createAgentPR(ctx, agent, repo, head, base, title, body, create)
 }
 
 func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, title, body string, create createPRFunc) (CreatePRResult, error) {

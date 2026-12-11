@@ -64,7 +64,15 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 		if res.FailReason == sandbox.FailReasonJobNeverStarted {
 			why = "never started its pod (job_never_started)"
 		}
-		fmt.Fprintf(&earlier, "hive: attempt %d on node %s %s; retrying on another node\n%s\n\n", attempt+1, res.Node, why, res.Stdout)
+		fmt.Fprintf(&earlier, "hive: attempt %d on node %s %s; retrying on another node\n%s\n", attempt+1, res.Node, why, res.Stdout)
+		if res.FailReason == sandbox.FailReasonJobNeverStarted && res.Stderr != "" {
+			// The hung pod's start diagnostics (node, volumes, events) live
+			// in this attempt's Stderr, and only the last attempt's Result is
+			// returned: keep them with the retry note so the archived kick log
+			// still shows the pod that never started (#22929).
+			fmt.Fprintf(&earlier, "%s\n", res.Stderr)
+		}
+		earlier.WriteString("\n")
 		l.emit(Event{Kind: EventNodeRetry, Node: res.Node, Detail: detail})
 		if res.FailReason == sandbox.FailReasonJobNeverStarted {
 			// The retry may succeed and its Result name the healthy node, so
@@ -247,12 +255,18 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		// Job goes, as a kick timeout would, so the agent's slot is free for
 		// the next governor pass.
 		res.Stdout = l.podLogTail(live(), ns, name)
+		// The pod's node, volumes and events go with it when the Job is
+		// deleted, and they are what tells "the kubelet never touched it"
+		// from "pulling for 31m" or a volume-shape regression; keep them in
+		// the archived log and the failure message (#22929). FailDetail
+		// stays the stable phase/waiting detail the self-report keys on.
+		diag := l.startDiagnostics(live(), ns, name)
 		_ = l.delete(live(), jobPath)
 		cleanup(live())
 		res.ExitCode = exitCodeUnknown
 		res.FailReason = done.failReason
 		res.FailDetail = done.reason
-		res.Stderr = done.reason
+		res.Stderr = done.reason + "\n" + diag.Render()
 		where := ""
 		if done.node != "" {
 			res.Node = done.node
@@ -279,6 +293,7 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 			}
 			msg = fmt.Sprintf("the kick pod%s was still pulling its images%s and had not started its sandbox within %s (%dx the start grace): %s", where, pulling, l.Options.startGraceCap(), startGraceCapFactor, done.reason)
 		}
+		msg += " [pod " + diag.Summary() + "]"
 		return res, &sandbox.FailError{Reason: done.failReason, Node: done.node, Message: msg}
 	}
 	pod, podErr := l.findPod(live(), ns, name)

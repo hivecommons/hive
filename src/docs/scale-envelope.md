@@ -35,7 +35,7 @@ ones to:
    This holds today and is easy to assume backwards:
    - Issues are sorted by actionable rank tier, then (inside tier 0) by `governor.labels.priority_order`, then
      **oldest first**, before any cap is applied
-     (`RankActionableIssues`, `src/pkg/github/client.go:6384-6402`, descending `AgeMinutes` as the final key).
+     (`RankActionableIssues`, `src/pkg/github/client.go:6440-6458`, descending `AgeMinutes` as the final key).
    - PRs are sorted by **review class then oldest-first within class**
      (`SortPullRequestsForReview`, `src/pkg/github/review_priority.go:334`;
      fixes → refactors/docs → tests).

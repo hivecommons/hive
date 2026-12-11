@@ -1,0 +1,97 @@
+package review
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func stallCandidate(n int, sha string) StallCandidate {
+	return StallCandidate{Repo: "acme/widget", Number: n, HeadSHA: sha, CIState: "success", Green: true}
+}
+
+func TestPlanReviewStallsDispatchDisabled(t *testing.T) {
+	prs := []StallCandidate{stallCandidate(1, "a"), stallCandidate(2, "b")}
+	stalls := PlanReviewStalls(false, prs, DispatchPlan{}, DefaultReviewStallSelfReportCycles)
+	if len(stalls) != 1 {
+		t.Fatalf("stalls = %+v, want one per repository", stalls)
+	}
+	s := stalls[0]
+	if s.Cause != ReviewStallCauseDispatchDisabled || s.Repo != "acme/widget" || len(s.PRs) != 2 {
+		t.Fatalf("stall = %+v", s)
+	}
+	if got, want := s.Fingerprint(), "review-stall:review-dispatch-disabled:acme/widget"; got != want {
+		t.Fatalf("fingerprint = %q, want %q", got, want)
+	}
+	// Stable across cycles: same cause and repo, same fingerprint, so the
+	// publisher joins one issue instead of filing another.
+	again := PlanReviewStalls(false, prs, DispatchPlan{}, DefaultReviewStallSelfReportCycles)
+	if again[0].Fingerprint() != s.Fingerprint() {
+		t.Fatalf("fingerprint changed between cycles: %q vs %q", again[0].Fingerprint(), s.Fingerprint())
+	}
+}
+
+func TestPlanReviewStallsDispatchDisabledIgnoresNonGreen(t *testing.T) {
+	prs := []StallCandidate{
+		{Repo: "acme/widget", Number: 1, HeadSHA: "a", CIState: "pending"},
+		{Repo: "acme/widget", Number: 2, HeadSHA: "b", CIState: "failure"},
+	}
+	if stalls := PlanReviewStalls(false, prs, DispatchPlan{}, 6); len(stalls) != 0 {
+		t.Fatalf("stalls = %+v, want none for non-green PRs", stalls)
+	}
+}
+
+func TestPlanReviewStallsNoFreeReviewerThreshold(t *testing.T) {
+	head := "abc123"
+	wait := ReviewWait{Repo: "acme/widget", Number: 7, HeadSHA: head, Reason: ReviewWaitNoFreeReviewer}
+	plan := DispatchPlan{
+		Waiting: []ReviewWait{wait},
+		State: DispatchState{Waits: []ReviewWaitRecord{{
+			Repo: "acme/widget", Number: 7, HeadSHA: head,
+			Reason: ReviewWaitNoFreeReviewer, Cycles: 5, FirstAt: time.Now(),
+		}}},
+	}
+	if stalls := PlanReviewStalls(true, nil, plan, 6); len(stalls) != 0 {
+		t.Fatalf("stalls = %+v, want none below the threshold", stalls)
+	}
+	plan.State.Waits[0].Cycles = 6
+	stalls := PlanReviewStalls(true, nil, plan, 6)
+	if len(stalls) != 1 || stalls[0].Cause != ReviewStallCauseNoReviewer || len(stalls[0].PRs) != 1 {
+		t.Fatalf("stalls = %+v, want one no-free-reviewer stall at threshold", stalls)
+	}
+	if got, want := stalls[0].Fingerprint(), "review-stall:no-free-reviewer:acme/widget"; got != want {
+		t.Fatalf("fingerprint = %q, want %q", got, want)
+	}
+	// A head with a different wait reason is not a capacity stall.
+	plan.Waiting[0].Reason = ReviewWaitNoParallelSlot
+	if stalls := PlanReviewStalls(true, nil, plan, 6); len(stalls) != 0 {
+		t.Fatalf("stalls = %+v, want none for a parallel-slot wait", stalls)
+	}
+}
+
+func TestPlanReviewStallsRecovery(t *testing.T) {
+	// The condition clearing means plan.Waiting is empty, so no stall is
+	// returned and the observation ledger reclaims the issue.
+	plan := DispatchPlan{State: DispatchState{Waits: []ReviewWaitRecord{{
+		Repo: "acme/widget", Number: 7, HeadSHA: "abc", Cycles: 9,
+	}}}}
+	if stalls := PlanReviewStalls(true, nil, plan, 6); len(stalls) != 0 {
+		t.Fatalf("stalls = %+v, want none when nothing is waiting", stalls)
+	}
+}
+
+func TestReviewStallEvidenceNamesAction(t *testing.T) {
+	disp := ReviewStall{Cause: ReviewStallCauseDispatchDisabled, Repo: "acme/widget", DispatchOff: true,
+		PRs: []ReviewStallPR{{Number: 1, HeadSHA: "abcdef1234567890", CIState: "success"}}}
+	ev := disp.ReviewStallEvidence(false, 3)
+	for _, want := range []string{"review-dispatch-disabled", "dispatch enabled: false", "review queue depth: 3", "#1", "review.fan_out", "action:"} {
+		if !strings.Contains(ev, want) {
+			t.Fatalf("evidence missing %q:\n%s", want, ev)
+		}
+	}
+	starved := ReviewStall{Cause: ReviewStallCauseNoReviewer, Repo: "acme/widget",
+		PRs: []ReviewStallPR{{Number: 2, HeadSHA: "beef", WaitReason: ReviewWaitNoFreeReviewer, WaitCycles: 7}}}
+	if ev := starved.ReviewStallEvidence(true, 5); !strings.Contains(ev, "no-review-bundle") || !strings.Contains(ev, "cycles=7") {
+		t.Fatalf("starved evidence = %s", ev)
+	}
+}

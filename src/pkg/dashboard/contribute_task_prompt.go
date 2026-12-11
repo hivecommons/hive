@@ -146,6 +146,7 @@ func (h *ContributeWSHub) taskPromptRepoHints(repo string) taskPromptRepoHints {
 		Companions: cfg.CompanionReposFor(repo),
 		Host:       host,
 		Forge:      forge,
+		DraftFirst: cfg.RepoDraftFirst(repo),
 	}
 }
 
@@ -450,6 +451,9 @@ type taskPromptRepoHints struct {
 	Companions []string
 	Host       string
 	Forge      string
+	// DraftFirst asks for the PR as a draft (hivecommons/hive#22937): the
+	// hub marks it ready on the verified task_complete.
+	DraftFirst bool
 }
 
 // Forgejo credentials are delivered asynchronously to a separate private
@@ -735,9 +739,9 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			// hand ("don't make them draft. Make sure they are submitted and
 			// ready for review") to get it marked ready.
 			"%s"+
-			"Open it ready for review, not as a draft (do not pass --draft): a draft "+
-			"is auto-labelled do-not-merge/work-in-progress and cannot merge. If a PR "+
-			"is already open as a draft, mark it ready for review. "+
+			// #22937: on a draft_first repo the PR opens as a draft and the
+			// hub marks it ready on the verified task_complete.
+			"%s"+
 			"Use the GH_TOKEN env var for all gh commands (do NOT use 'unset GITHUB_TOKEN'). "+
 			// hivecommons/hive#13146: the wrong_base outcome, offered only
 			// where it can succeed (wrongBaseHint above).
@@ -869,7 +873,7 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			"appear after your verdict, you may be asked once to address the "+
 			"ones that apply and print the HIVE_VERDICT line again — do so; that "+
 			"second line is expected, and it is final.",
-		repoFull, issueRef, title, sourceHint, checkoutHint, readIssue, baseHint, guideHint, pushHint, wrongBaseHint,
+		repoFull, issueRef, title, sourceHint, checkoutHint, readIssue, baseHint, guideHint, pushHint, taskPromptReadyHint(hints.DraftFirst), wrongBaseHint,
 	)
 }
 
@@ -962,4 +966,21 @@ func bundleTaskPromptSection(repoFull string, root int, w scheduler.WorkBundle) 
 		" Read every child with its comments (%s) and implement them together in this order, dependencies first: %s."+
 		" Open ONE PR for the whole bundle; its body must carry a closing keyword for EVERY child: %s.",
 		root, len(w.Children), w.Reason, root, strings.Join(reads, ", "), strings.Join(order, " -> "), w.FixesKeywords())
+}
+
+// taskPromptReadyHint is the prompt's instruction on draft versus ready. Off
+// draft-first it is the long-standing "open it ready" rule; on a draft_first
+// repo (hivecommons/hive#22937) the PR opens as a draft and the hub marks it
+// ready when the task completes, so the repository's full PR suite runs once
+// on the finished head.
+func taskPromptReadyHint(draftFirst bool) string {
+	if draftFirst {
+		return "This repository uses draft-first PRs: open the PR as a draft ('gh pr create --draft') " +
+			"and do not mark it ready yourself. Push all of your finished work before you report done; " +
+			"hive marks the PR ready for review when you report the task complete, which starts the " +
+			"repository's full CI once on the finished head. "
+	}
+	return "Open it ready for review, not as a draft (do not pass --draft): a draft " +
+		"is auto-labelled do-not-merge/work-in-progress and cannot merge. If a PR " +
+		"is already open as a draft, mark it ready for review. "
 }

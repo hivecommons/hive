@@ -12,24 +12,23 @@ func emptyDispatchPlan(p review.DispatchPlan) bool {
 	return len(p.ReviewKicks) == 0 && len(p.FixKicks) == 0 && p.State.GeneratedAt.IsZero()
 }
 
-// planReviewDispatch is the review-swarm entry gate: unless BOTH
-// review.require_approval and review.fan_out are enabled, it must plan
-// nothing at all — a kick escaping this gate would dispatch reviewer agents
-// on a hive whose operator never opted into the review swarm.
+// planReviewDispatch is the review-swarm entry gate: without require_approval
+// and a producer it must plan nothing at all. require_approval now implies
+// fan_out (hivecommons/hive#22933), so the enforcing+no-producer combination
+// can no longer occur: a hive that requires approval dispatches reviewers.
 func TestPlanReviewDispatchRequiresBothToggles(t *testing.T) {
 	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{
 		{Repo: "hive", Number: 1, Title: "feat: thing", Author: "hive-bee", HeadSHA: "aaa"},
 	}}}
-	cases := []struct {
+	off := []struct {
 		name            string
 		requireApproval bool
 		fanOut          bool
 	}{
 		{"neither toggle", false, false},
 		{"fan_out without require_approval", false, true},
-		{"require_approval without fan_out", true, false},
 	}
-	for _, tc := range cases {
+	for _, tc := range off {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{
 				Review: config.ReviewConfig{RequireApproval: tc.requireApproval, FanOut: tc.fanOut},
@@ -41,6 +40,20 @@ func TestPlanReviewDispatchRequiresBothToggles(t *testing.T) {
 			}
 		})
 	}
+	// require_approval without an explicit fan_out is NOT review-off: the
+	// enforcing gate needs a producer, so fan-out is implied and a reviewer is
+	// dispatched for the green head.
+	t.Run("require_approval without fan_out dispatches", func(t *testing.T) {
+		cfg := reviewSwarmConfig()
+		cfg.Review.FanOut = false
+		if !cfg.Review.ReviewDispatchEnabled() {
+			t.Fatal("require_approval did not imply fan-out")
+		}
+		plan := planReviewDispatch(cfg, actionable, nil, nil, restoreTestLogger())
+		if len(plan.ReviewKicks) == 0 {
+			t.Fatalf("plan = %+v, want a review kick for the new head", plan)
+		}
+	})
 }
 
 // A nil config or nil enumeration must yield an empty plan, never a panic —

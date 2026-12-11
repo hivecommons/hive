@@ -33,8 +33,19 @@ type PRWorkflowStartupFailure struct {
 // pull_request_target run is GitHub's default block on public repositories,
 // not a broken workflow file, and is left out, as the merge gate treats it
 // neutral too. A workflow whose latest run on the head did start is not
-// reported: its own checks carry the verdict.
+// reported: its own checks carry the verdict. While any run on the head is
+// still queued, waiting or in progress (other than one held behind the
+// approve-workflows gate, which has its own verdict), nothing is reported:
+// that run may yet produce the missing required check, and a later probe
+// sees the startup failure once the head has settled.
 func workflowStartupFailuresFromRuns(runs []*gh.WorkflowRun) []PRWorkflowStartupFailure {
+	for _, run := range runs {
+		if run == nil || strings.EqualFold(run.GetStatus(), "completed") ||
+			run.GetStatus() == WorkflowApprovalStatus || run.GetConclusion() == WorkflowApprovalStatus {
+			continue
+		}
+		return nil
+	}
 	type latest struct {
 		run *gh.WorkflowRun
 		at  time.Time
@@ -81,4 +92,51 @@ func workflowStartupFailuresFromRuns(runs []*gh.WorkflowRun) []PRWorkflowStartup
 		out = append(out, f)
 	}
 	return out
+}
+
+// applyWorkflowStartupFailureCI turns a PR whose required checks are absent
+// on the head into a red one when a workflow run on that head ended
+// startup_failure (hivecommons/hive#22916). Such a run creates no check
+// runs, so the missing required check will never report: left "pending",
+// or "success" with a missing required check, the PR sat in the merge
+// skip bucket as CI running and no fixer or contributor ever heard of it.
+// As "failure" it lands in ci-failing.json and the CI_FAILING work list
+// like any other red PR, with the workflow named in the excerpt the fix
+// agent reads. Checks still running on the head keep the verdict pending,
+// and runs held behind the approve-workflows gate keep it waiting: a
+// person's click, not a fix, moves those. The pull_request_target zero-job
+// block never reaches here, nor does a head with a run still queued or in
+// progress that may yet report the check (workflowStartupFailuresFromRuns
+// leaves both out).
+func applyWorkflowStartupFailureCI(pr *PullRequest) {
+	a, p := pr.CIActivity, pr.Protection
+	if a == nil || len(a.WorkflowStartupFailures) == 0 || (a.WorkflowApproval != nil && a.WorkflowApproval.Pending > 0) {
+		return
+	}
+	if p == nil || !p.RequiredChecksKnown || len(p.MissingRequiredChecks) == 0 {
+		return
+	}
+	if pr.CIStatus != "success" && (pr.CIStatus != "pending" || pr.CIRealCheckRuns > 0) {
+		return
+	}
+	absent := p.MissingRequiredChecks
+	p.FailingRequiredChecks = append(p.FailingRequiredChecks, absent...)
+	p.MissingRequiredChecks = nil
+	pr.CIStatus = "failure"
+	pr.CIChecksRunning = false
+	pr.FailingChecks = append(pr.FailingChecks, absent...)
+	names := make([]string, 0, len(a.WorkflowStartupFailures))
+	for _, f := range a.WorkflowStartupFailures {
+		name := strings.TrimSpace(f.Name)
+		if path := strings.TrimSpace(f.Path); path != "" && path != name {
+			name = strings.TrimSpace(name + " (" + path + ")")
+		}
+		if f.URL != "" {
+			name += " " + f.URL
+		}
+		names = append(names, name)
+	}
+	pr.CIFailureExcerpt = "GitHub refused to start workflow " + strings.Join(names, ", ") +
+		" on this head (startup_failure: the workflow file, or a workflow it calls, is not valid), so required check " +
+		strings.Join(absent, ", ") + " will never report. Fix the workflow file and push; the run's page shows the error."
 }
