@@ -180,6 +180,48 @@ type styleRatchetSurface struct {
 	contents string
 }
 
+// rawMaxWidthMediaRE matches an @media prelude gated on max-width — a raw
+// breakpoint, the styling debt the form-factor system (RFC #22969 S-18)
+// replaces: <html data-ff="…"> classes keyed by js/form-factors.js instead
+// of per-sheet width cutoffs.
+var rawMaxWidthMediaRE = regexp.MustCompile(`(?s)@media[^{]*max-width[^{]*`)
+
+// rawMaxWidthMediaBaseline is the count of raw max-width @media rules across
+// static-src/css/ when the form-factor wave landed (RFC #22969 S-22). A
+// ratchet, not a target: the count may go DOWN freely — lower the constant
+// in the same PR that removes raw breakpoints — but never up. New
+// per-device styling belongs in css/form-factors.css keyed on data-ff.
+const rawMaxWidthMediaBaseline = 75
+
+// TestStyleRatchetRawBreakpoints fails when a new raw max-width breakpoint
+// appears outside the form-factor system. The count is per @media rule
+// (a comma-joined media list counts once), comments stripped so a
+// commented-out rule is not debt.
+func TestStyleRatchetRawBreakpoints(t *testing.T) {
+	files, err := filepath.Glob("../static-src/css/*.css")
+	if err != nil {
+		t.Fatalf("globbing static-src/css: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("no css sources found under static-src/css")
+	}
+	total := 0
+	for _, path := range files {
+		css := cssCommentRE.ReplaceAllString(readStyleRatchetFile(t, path), "")
+		total += len(rawMaxWidthMediaRE.FindAllString(css, -1))
+	}
+	switch {
+	case total > rawMaxWidthMediaBaseline:
+		t.Errorf("static-src/css has %d raw @media max-width rules, above the baseline of %d.\n"+
+			"Breakpoint debt may only go down: key the new rule on <html data-ff=\"…\"> in css/form-factors.css (written by js/form-factors.js) instead of a width cutoff, or remove an existing raw breakpoint so the count stays at or below the baseline. "+
+			"When cleanup makes this count lower, lower rawMaxWidthMediaBaseline in pkg/dashboard/webstatic/style_ratchet_test.go to the new value in the same PR.",
+			total, rawMaxWidthMediaBaseline)
+	case total < rawMaxWidthMediaBaseline:
+		t.Logf("static-src/css has %d raw @media max-width rules, below the baseline of %d — lower rawMaxWidthMediaBaseline to %d so the ratchet keeps biting",
+			total, rawMaxWidthMediaBaseline, total)
+	}
+}
+
 func loadStyleRatchetSurfaces(t *testing.T) []styleRatchetSurface {
 	t.Helper()
 	return []styleRatchetSurface{

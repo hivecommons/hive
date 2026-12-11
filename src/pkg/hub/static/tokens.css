@@ -216,6 +216,12 @@
   --ham-phone-warn-ink: var(--text);
   --ham-phone-meta-ink: var(--text-muted);
   --ham-phone-age-ink: var(--text-faint);
+  /* Form factors (RFC #22969 S-18..S-21): the neutral defaults. The phone
+     bottom bar and the tv safe inset remap these under <html data-ff="…">
+     in css/form-factors.css; skins may scale them through the token
+     allowlist. */
+  --bottom-bar-h: 0px;
+  --tv-safe-inset: 5%;
   --opacity-disabled: 0.55;
   --component-status: var(--status-neutral);
   --component-tint-soft: 8%;

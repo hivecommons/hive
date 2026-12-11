@@ -721,6 +721,15 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// (#22797, api_config_skills.go). Registered last so the api-reference
 	// citations stay put.
 	s.registerSkillsRoutes()
+	// Widget surface (RFC #22969 S-51) and the PWA manifest (S-19).
+	// Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/widget/skin", s.handleWidgetSkin)
+	s.mux.HandleFunc("GET /api/widget/export", s.handleWidgetExport)
+	// The manifest is served with the display member resolved from
+	// dashboard.pwa_display; the exact path wins over the static "GET /"
+	// file server, and it is not an /api/ path, so the OpenAPI parity scan
+	// ignores it like the other page routes.
+	s.mux.HandleFunc("GET /manifest.webmanifest", s.handleManifestWebmanifest)
 }
 
 var (

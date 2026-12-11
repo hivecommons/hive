@@ -1,0 +1,138 @@
+// Form-factor detection (RFC #22969 S-18): the RFC §5 detection table, the
+// resolve order (?ff= override, viewer pin, detection) and the pin
+// persistence, exercised without a browser the same way
+// skin_engine.test.js loads its subject.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = (f) => fs.readFileSync(path.join(__dirname, 'static-src/js', f), 'utf8');
+
+function loadFormFactors(globals) {
+  const html = {
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k]; },
+  };
+  const defaults = {
+    window: {
+      innerWidth: 1440,
+      innerHeight: 900,
+      location: { href: 'https://hive.test/dashboard' },
+      addEventListener: () => {},
+      dispatchEvent: () => {},
+      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+      requestAnimationFrame: () => {},
+    },
+    document: {
+      documentElement: html,
+      getElementById: () => null,
+      addEventListener: () => {},
+    },
+    localStorage: {
+      _s: {},
+      getItem(k) { return Object.prototype.hasOwnProperty.call(this._s, k) ? this._s[k] : null; },
+      setItem(k, v) { this._s[k] = String(v); },
+      removeItem(k) { delete this._s[k]; },
+    },
+    CustomEvent: class CustomEvent {
+      constructor(type, opts) { this.type = type; this.detail = opts && opts.detail; }
+    },
+    navigator: { maxTouchPoints: 0 },
+  };
+  const ctx = vm.createContext(Object.assign(defaults, globals || {}));
+  vm.runInContext(read('form-factors.js') +
+    '\nthis.detect = window.hiveFormFactorDetect; this.resolve = window.hiveFormFactor;' +
+    '\nthis.current = window.hiveFormFactorCurrent; this.pin = window.hiveFormFactorPin;', ctx);
+  ctx.html = html;
+  return ctx;
+}
+
+test('detection table: the RFC §5 rows', () => {
+  const ctx = loadFormFactors();
+  const detect = ctx.detect;
+  // phone: width < 640
+  assert.equal(detect({ width: 390, height: 844, coarse: true }), 'phone');
+  assert.equal(detect({ width: 360, height: 780, coarse: false }), 'phone');
+  // phone: coarse pointer, portrait, under 820
+  assert.equal(detect({ width: 768, height: 1024, coarse: true }), 'phone');
+  // …but the same width in landscape is a tablet
+  assert.equal(detect({ width: 1024, height: 768, coarse: true }), 'tablet');
+  // tablet: coarse pointer 640–1366 (820×1180 and 1180×820 reference sizes)
+  assert.equal(detect({ width: 820, height: 1180, coarse: true }), 'tablet');
+  assert.equal(detect({ width: 1366, height: 1024, coarse: true }), 'tablet');
+  // iPadOS desktop UA: fine pointer reported, but maxTouchPoints > 1
+  assert.equal(detect({ width: 1180, height: 820, coarse: false, maxTouchPoints: 5 }), 'tablet');
+  // desktop: fine pointer below 1920
+  assert.equal(detect({ width: 1440, height: 900, coarse: false }), 'desktop');
+  assert.equal(detect({ width: 1280, height: 800, coarse: false }), 'desktop');
+  // wide: fine pointer at 1920 and up
+  assert.equal(detect({ width: 1920, height: 1080, coarse: false }), 'wide');
+  assert.equal(detect({ width: 3440, height: 1440, coarse: false }), 'wide');
+  // tv: pointer-less and at least 1280
+  assert.equal(detect({ width: 1920, height: 1080, pointerNone: true }), 'tv');
+  assert.equal(detect({ width: 1280, height: 720, pointerNone: true }), 'tv');
+  // tv: a pointer-less screen under 1280 is not a tv
+  assert.equal(detect({ width: 1024, height: 768, pointerNone: true }), 'desktop');
+  // tv: tv-density display mode
+  assert.equal(detect({ width: 1920, height: 1080, coarse: false, displayTV: true }), 'tv');
+});
+
+test('resolve order: ?ff= override beats the pin and detection', () => {
+  const ctx = loadFormFactors();
+  assert.equal(ctx.resolve({ param: 'tv', stored: 'phone', detect: { width: 1440 } }), 'tv');
+  assert.equal(ctx.resolve({ param: 'bogus', stored: 'phone', detect: { width: 1440 } }), 'phone');
+  assert.equal(ctx.resolve({ param: '', stored: 'wide', detect: { width: 1440 } }), 'wide');
+  assert.equal(ctx.resolve({ param: '', stored: '', detect: { width: 1440, coarse: false } }), 'desktop');
+});
+
+test('resolve order: a shared surface never inherits the viewer pin', () => {
+  const ctx = loadFormFactors();
+  assert.equal(ctx.resolve({ param: '', stored: 'phone', sharedSurface: true, detect: { width: 1440 } }), 'desktop');
+});
+
+test('boot writes data-ff and data-orient on the html element', () => {
+  const ctx = loadFormFactors();
+  assert.equal(ctx.html.attrs['data-ff'], 'desktop');
+  assert.equal(ctx.html.attrs['data-orient'], 'landscape');
+});
+
+test('pin persists per hive and re-resolves', () => {
+  const ctx = loadFormFactors();
+  assert.equal(ctx.pin('phone'), true);
+  assert.equal(ctx.current(), 'phone');
+  assert.equal(ctx.localStorage._s['hive.skin.ff.local'], 'phone');
+  // An invalid class is refused, not stored.
+  assert.equal(ctx.pin('watch'), false);
+  assert.equal(ctx.current(), 'phone');
+  // Clearing returns to detection.
+  assert.equal(ctx.pin(''), true);
+  assert.equal(ctx.current(), 'desktop');
+});
+
+test('the ff change event fires only when the class changes', () => {
+  const events = [];
+  const ctx = loadFormFactors({
+    window: {
+      innerWidth: 1440,
+      innerHeight: 900,
+      location: { href: 'https://hive.test/' },
+      addEventListener: () => {},
+      dispatchEvent: (e) => events.push(e),
+      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+      requestAnimationFrame: (fn) => fn(),
+    },
+  });
+  // apply() is invoked by the pin path; the boot already fired once for the
+  // initial class, so a second identical resolve is silent and a new class
+  // fires exactly one event.
+  ctx.pin('tv');
+  const before = events.length;
+  ctx.pin('tv');
+  assert.equal(events.length, before);
+  ctx.pin('wide');
+  assert.equal(events.length, before + 1);
+  assert.equal(events[events.length - 1].detail.formFactor, 'wide');
+});

@@ -1,0 +1,183 @@
+    /* ── Form factors (RFC #22969 S-18..S-21) ──
+       Everything here keys on <html data-ff="…">, written before first paint
+       by js/form-factors.js, never on a raw max-width media query — the
+       breakpoint ratchet in webstatic/style_ratchet_test.go keeps raw
+       max-width rules from coming back. The width media queries elsewhere
+       keep working when data-ff is absent, so this sheet only adds
+       form-factor refinements on top of them. */
+
+    /* Defaults: no bottom bar, no tv inset. --tv-type-scale is the 10-foot
+       multiplier (RFC §5: tv derives from desktop with type ×1.6, which
+       lands body text at ≥ 24px on a 1080p screen). */
+    :root {
+      --bottom-bar-h: 0px;
+      --tv-safe-inset: 5%;
+      --tv-type-scale: 1.6;
+      --tv-focus-ring-w: 4px;
+    }
+
+    /* ── Phone (S-19): bottom bar, safe areas, dvh ──
+       The sidebar drawer keeps the full navigation; the bottom bar carries
+       the four primary destinations plus More (the drawer), the RFC's
+       "4 + More". --bottom-bar-h reserves its space (plus the home-indicator
+       inset) for page padding and the chat FAB. */
+    html[data-ff="phone"] {
+      --bottom-bar-h: calc(var(--tap-target-touch) + var(--sp-2) + var(--safe-area-bottom));
+    }
+    html[data-ff="phone"] body {
+      padding-bottom: calc(var(--bottom-bar-h) + var(--sp-5));
+      min-height: 100vh;
+      min-height: 100dvh;
+    }
+    .oc-bottom-bar {
+      display: none;
+    }
+    html[data-ff="phone"] .oc-bottom-bar {
+      display: flex;
+      position: fixed;
+      left: var(--sp-0);
+      right: var(--sp-0);
+      bottom: var(--sp-0);
+      z-index: calc(var(--navbar-sticky-z) + 2);
+      align-items: stretch;
+      justify-content: space-around;
+      gap: var(--sp-0);
+      height: var(--bottom-bar-h);
+      padding: var(--sp-1) max(var(--sp-2), var(--safe-area-left)) calc(var(--sp-1) + var(--safe-area-bottom)) max(var(--sp-2), var(--safe-area-right));
+      background: var(--bg-soft);
+      border-top: 1px solid var(--line);
+      box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.25);
+    }
+    .oc-bottom-bar-item {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: var(--sp-1);
+      min-height: var(--tap-target-touch);
+      padding: var(--sp-1) var(--sp-2);
+      background: none;
+      border: var(--sp-0);
+      border-radius: var(--r-sm);
+      color: var(--muted);
+      font-size: var(--fs-2xs);
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .oc-bottom-bar-item .oc-nav-emoji {
+      font-size: var(--tap-glyph);
+      line-height: 1;
+    }
+    .oc-bottom-bar-item.active,
+    .oc-bottom-bar-item:active {
+      color: var(--text);
+      background: var(--panel-strong);
+    }
+    /* The chat FAB sits clear of the bar, not on it. */
+    html[data-ff="phone"] .hive-chat-fab {
+      bottom: calc(var(--bottom-bar-h) + var(--sp-5));
+    }
+
+    /* ── Tablet (S-20): touch-first even with a trackpad ──
+       iPadOS reports a fine pointer once a trackpad pairs, so hover-only
+       reveals stay off and every control keeps the coarse-pointer tap
+       floor. Landscape gets section halves; Split View and Slide Over
+       widths resolve to phone or tablet by the detection widths, so
+       nothing here needs a width query. */
+    html[data-ff="tablet"] {
+      --tap-target: var(--tap-target-touch);
+    }
+    html[data-ff="tablet"] .oc-nav-item .oc-nav-actions,
+    html[data-ff="tablet"] .oc-sidebar-group-header .oc-group-actions {
+      display: flex;
+    }
+    html[data-ff="tablet"] .oc-sidebar-resize {
+      display: none;
+    }
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--sp-5);
+      align-items: start;
+    }
+    /* Sections that read as one strip keep the full width. */
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > #overview-section,
+    html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > #activity-monitor-section {
+      grid-column: 1 / -1;
+    }
+
+    /* ── TV (S-21): 10-foot type, safe inset, focus ring, ticker ──
+       ?ff=tv (or a pointer-less screen) scales the type ramp by rem so every
+       sized piece grows together, pads the viewport by the overscan-safe
+       inset, and swaps the fine 2px focus ring for a visible-from-the-couch
+       brand ring the spatial navigation (js/spatial-nav.js) drives. */
+    html[data-ff="tv"] {
+      font-size: calc(100% * var(--tv-type-scale));
+    }
+    html[data-ff="tv"] body {
+      padding: var(--tv-safe-inset);
+      min-height: 100vh;
+      min-height: 100dvh;
+    }
+    html[data-ff="tv"] :focus-visible {
+      outline: var(--tv-focus-ring-w) solid var(--brand);
+      outline-offset: 2px;
+    }
+    /* No nav rail on a TV (D-pad focus replaces it). applyLayout() sets an
+       inline display:flex on the sidebar, which beats any stylesheet rule,
+       so the rail moves offscreen the way the phone drawer does instead of
+       being display:none'd. */
+    html[data-ff="tv"] .oc-sidebar {
+      transform: translateX(-100%);
+      visibility: hidden;
+    }
+    html[data-ff="tv"] .oc-sidebar-resize,
+    html[data-ff="tv"] .oc-bottom-bar {
+      display: none;
+    }
+    html[data-ff="tv"] body {
+      padding: var(--tv-safe-inset);
+      padding-left: calc(var(--sp-7) + var(--tv-safe-inset));
+      padding-bottom: calc(var(--tv-safe-inset) + 3em);
+    }
+    /* The ticker: a bottom strip fed by the event stream (js/tv-ticker.js).
+       Static (no marquee) under reduced motion; hidden entirely outside the
+       tv form factor. */
+    .hive-tv-ticker {
+      display: none;
+    }
+    html[data-ff="tv"] .hive-tv-ticker {
+      display: flex;
+      position: fixed;
+      left: var(--sp-0);
+      right: var(--sp-0);
+      bottom: var(--sp-0);
+      z-index: calc(var(--navbar-sticky-z) + 2);
+      align-items: center;
+      gap: var(--sp-6);
+      min-height: calc(var(--tv-safe-inset) * 2 + 2em);
+      padding: var(--sp-2) var(--tv-safe-inset) var(--sp-2) var(--tv-safe-inset);
+      background: color-mix(in srgb, var(--bg-soft) 92%, transparent);
+      border-top: 1px solid var(--line);
+      font-size: var(--fs-md);
+      color: var(--muted);
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .hive-tv-ticker-item {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: var(--sp-3);
+    }
+    .hive-tv-ticker-item .hive-tv-ticker-time {
+      color: var(--text-faint);
+      font-family: var(--font-mono);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html[data-ff="tv"] .hive-tv-ticker {
+        justify-content: flex-start;
+      }
+    }

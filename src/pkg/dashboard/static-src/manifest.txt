@@ -55,11 +55,13 @@ css/reader.css
 css/skin-layout.css
 css/variables.css
 css/skins.css
+css/form-factors.css
 glue/style-close-body-open.html
 js/skin-boot.js
 js/auth-headers.js
 js/reader.js
 js/boot.js
+js/form-factors.js
 js/skin-engine.js
 glue/boot-script-close.html
 html/auth.html
@@ -196,6 +198,8 @@ js/acmm.js
 js/version.js
 js/version-restart.js
 js/sse-bootstrap.js
+js/spatial-nav.js
+js/tv-ticker.js
 js/ask.js
 js/ask-needs-hub.js
 js/config-state.js
