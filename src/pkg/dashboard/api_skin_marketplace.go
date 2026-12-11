@@ -61,7 +61,7 @@ func (s *Server) registerSkinMarketplaceRoutes() {
 }
 
 // skinHubBase is the hub base URL for skin marketplace calls:
-// dashboard.skins.marketplace_url, else the workflow marketplace resolution
+// the skins policy's marketplace_url, else the workflow marketplace resolution
 // (workflow.marketplace.url, else hub.url).
 func (s *Server) skinHubBase() string {
 	if s.deps == nil || s.deps.Config == nil {
@@ -222,7 +222,7 @@ func (s *Server) handleSkinMarketplaceInstall(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if !s.skinTierAllowed(meta.Tier) {
-		jsonError(w, fmt.Sprintf("the skin's tier %q is below this hive's dashboard.skins.min_tier %q", meta.Tier, s.skinMinTier()), http.StatusForbidden)
+		jsonError(w, fmt.Sprintf("the skin's tier %q is below this hive's minimum skin tier %q", meta.Tier, s.skinMinTier()), http.StatusForbidden)
 		return
 	}
 	if meta.Channel == "" {
@@ -502,7 +502,7 @@ func (s *Server) handleSkinMarketplacePin(w http.ResponseWriter, r *http.Request
 
 // --- heartbeat: report and auto-update ---
 
-// skinMinTier is the effective dashboard.skins.min_tier.
+// skinMinTier is the effective minimum catalogue tier from the skins policy.
 func (s *Server) skinMinTier() string {
 	if s.deps == nil || s.deps.Config == nil {
 		return config.SkinTierCommunity
@@ -510,7 +510,7 @@ func (s *Server) skinMinTier() string {
 	return s.deps.Config.Dashboard.Skins.MinTierOrDefault()
 }
 
-// skinChannelDefault is the effective dashboard.skins.channel.
+// skinChannelDefault is the effective release channel from the skins policy.
 func (s *Server) skinChannelDefault() string {
 	if s.deps == nil || s.deps.Config == nil {
 		return config.SkinChannelStable
@@ -518,7 +518,7 @@ func (s *Server) skinChannelDefault() string {
 	return s.deps.Config.Dashboard.Skins.ChannelOrDefault()
 }
 
-// skinTierAllowed reports whether tier meets dashboard.skins.min_tier.
+// skinTierAllowed reports whether tier meets the skins policy's minimum tier.
 // Higher is more trusted: built-in > featured > curated > community.
 func (s *Server) skinTierAllowed(tier string) bool {
 	rank := map[string]int{
@@ -531,8 +531,8 @@ func (s *Server) skinTierAllowed(tier string) bool {
 // HeartbeatSkinReport builds the installed-skin report for the heartbeat:
 // every installed marketplace skin with its applied version and channel, plus
 // the apply failures waiting to ride this beat. Reading the failures clears
-// the queue, so each is reported once. dashboard.skins.report_usage=false
-// opts the hive out entirely: no installed-skin list (and so no
+// the queue, so each is reported once. A skins policy with report_usage
+// off opts the hive out entirely: no installed-skin list (and so no
 // skin_updates answers) and no apply reports ride the beat.
 func (s *Server) HeartbeatSkinReport() ([]spoke.HeartbeatSkinReport, []spoke.HeartbeatSkinApply) {
 	if s.deps == nil || s.deps.SkinLibrary == nil {
@@ -621,7 +621,7 @@ func (s *Server) ApplySkinUpdates(ctx context.Context, updates []spoke.Heartbeat
 	}
 }
 
-// skinAutoUpdateAllows reports whether dashboard.skins.auto_update permits
+// skinAutoUpdateAllows reports whether the skins policy's auto_update permits
 // moving from current to next: none never updates, patch allows same
 // major.minor, minor allows same major; majors always ask the owner
 // (RFC #22969 §12).
