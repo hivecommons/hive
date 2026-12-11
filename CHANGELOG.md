@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.146.1)
+
+### Fixed
+
+- fix: contributor relay delivers a primary task prompt that was still waiting for the CLI when a preempting fix-pr interrupt arrived, instead of telling the agent to resume work it never received (#22997)
+- fix: a finished fix-pr task now shows in contributor activity as a fix attempt and writes a `relay_fix_task_finished` audit row naming the task and PR(s), without counting as a completed task, a reward or proof of CI or merge (#23086)
+
 ## 2026-12-11 (v6.146.0)
 
 ### Added
