@@ -3398,6 +3398,7 @@ test('#22390 omp observed effort: a mid-session change reaches task_progress on 
     assert.strictEqual(relay.refreshObservedEffort(), 'low');
     // The session switches its thinking level mid-run.
     fs.appendFileSync(fx.sessionFile, JSON.stringify(OMP_THINKING_CHANGE('xhigh')) + '\n');
+    touchOmpSession(fx.sessionFile);
     assert.strictEqual(relay.refreshObservedEffort(), 'xhigh');
     const fields = relay.progressModelFields();
     assert.strictEqual(fields.reasoning_effort, 'xhigh');
@@ -7468,9 +7469,21 @@ test('#4117: synthetic placeholder turns are skipped in favor of the last real m
 // model_change record, and the advisor's __advisor.jsonl sidecar.
 // ---------------------------------------------------------------------------
 
+// #22887: the relayStartedAt bound needs a session file to stat newer than
+// the relay. A just-written file's mtime can round down below the relay's
+// millisecond-precision start on the runner's filesystem, so every session
+// file a test writes — at fixture build or mid-test — is stamped a minute
+// into the future, the same trick the codex rollout fixtures use for their
+// bound (#21736).
+const OMP_SESSION_FUTURE_MS = 60000;
+const touchOmpSession = (file) => {
+  const later = new Date(Date.now() + OMP_SESSION_FUTURE_MS);
+  fs.utimesSync(file, later, later);
+};
+
 // Builds an omp agent dir: config.yml plus, optionally, one session transcript
 // and its advisor sidecar. Returns the dir and the paths a test may append to.
-function makeOmpFixture({ config, session, advisor } = {}) {
+function makeOmpFixture({ config, session, advisor, mtime = new Date(Date.now() + OMP_SESSION_FUTURE_MS) } = {}) {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratchRoot, 'omp-detect-'));
@@ -7483,15 +7496,22 @@ function makeOmpFixture({ config, session, advisor } = {}) {
     fs.mkdirSync(sessDir, { recursive: true });
     out.sessionFile = path.join(sessDir, '2026-09-19T14-00-00_abc123.jsonl');
     fs.writeFileSync(out.sessionFile, session.map(t => JSON.stringify(t)).join('\n') + '\n');
+    fs.utimesSync(out.sessionFile, mtime, mtime);
     if (advisor) {
       const sidecarDir = path.join(sessDir, '2026-09-19T14-00-00_abc123');
       fs.mkdirSync(sidecarDir, { recursive: true });
       out.advisorFile = path.join(sidecarDir, '__advisor.jsonl');
       fs.writeFileSync(out.advisorFile, advisor.map(t => JSON.stringify(t)).join('\n') + '\n');
+      fs.utimesSync(out.advisorFile, mtime, mtime);
     }
   }
   return out;
 }
+
+// #22887: an mtime an hour in the past, so any relay loaded after the fixture
+// was built sees the session as a previous process's leftover — the shape the
+// unbounded mtime lookup misread at restart.
+const ompPreviousProcessMtime = () => new Date(Date.now() - 60 * 60 * 1000);
 
 const OMP_CONFIG_WITH_ADVISOR = [
   'modelRoles:',
@@ -7572,6 +7592,62 @@ test('#7760: a bare omp with no advisor and no session reports config default an
     assert.strictEqual(auth.advisor_model, undefined, 'no advisor configured: the field is omitted, not empty');
     assert.strictEqual(auth.advisor_reasoning_effort, undefined);
     assert.deepStrictEqual(relay.advisorFields(), {});
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------------------
+// hivecommons/hive#22887: after a relay restart, the newest omp session file
+// by mtime alone is the PREVIOUS process's transcript until the relaunched
+// process writes its first record. The relay read that stale transcript
+// before either hive authenticated, so auth_response carried the old model
+// and the hub put it in public attribution lines, while the new process ran
+// the model config.yml now names. Like codex (#21736, newestCodexRollout),
+// only a session modified since this relay started is consulted.
+// ---------------------------------------------------------------------------
+
+test('#22887: a transcript older than the relay start does not outrank config.yml', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-6.1-terra:medium\n',
+    session: [{ type: 'model_change', model: 'anthropic/claude-opus-5-5', timestamp: '2026-12-11T00:08:31Z' }],
+    mtime: ompPreviousProcessMtime(), // the previous process's leftover
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'openai-codex/gpt-6.1-terra', effort: 'medium',
+      advisorModel: '', advisorEffort: '',
+      source: 'config', // the stale transcript is not consulted at all
+    }, 'config.yml answers until the new process writes its own session');
+    assert.strictEqual(relay.refreshDetectedModel(), 'openai-codex/gpt-6.1-terra');
+    relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }));
+    const auth = relay.__sent.find(m => m.type === 'auth_response');
+    assert.strictEqual(auth.model, 'openai-codex/gpt-6.1-terra',
+      'auth_response must not carry the previous process\'s model to the hub');
+    assert.strictEqual(auth.reasoning_effort, 'medium');
+    assert.strictEqual(auth.reasoning_effort_source, 'inferred_default',
+      'the previous process\'s thinking level is not observed either');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22887: once the relaunched omp writes its own session, the transcript wins again', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-6.1-terra:medium\n',
+    session: [{ type: 'model_change', model: 'anthropic/claude-opus-5-5', timestamp: '2026-12-11T00:08:31Z' }],
+    mtime: ompPreviousProcessMtime(),
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    // Written after the relay (and so the new omp process) started, like the
+    // process's first own record landing at 00:20:55Z in the incident. The
+    // touch stamps it past the bound the way a real write's mtime would.
+    const newFile = path.join(fx.agentDir, 'sessions', '--home-dev-work--', '2026-12-11T00-11-12_569Z_def456.jsonl');
+    fs.writeFileSync(newFile, JSON.stringify({ type: 'model_change', model: 'openai-codex/gpt-6.1-terra', timestamp: '2026-12-11T00:20:55Z' }) + '\n');
+    touchOmpSession(newFile);
+    assert.deepStrictEqual(relay.detectOmpSelection(), {
+      model: 'openai-codex/gpt-6.1-terra', effort: 'medium',
+      advisorModel: '', advisorEffort: '',
+      source: 'transcript',
+    }, 'the current process\'s record wins over both the stale transcript and config.yml');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -7898,6 +7974,7 @@ test('#7760: a mid-task /model switch in omp reaches task_progress, with the adv
   try {
     assert.strictEqual(relay.refreshDetectedModel(), 'openai-codex/gpt-5.6-terra');
     fs.appendFileSync(fx.sessionFile, JSON.stringify({ type: 'model_change', model: 'anthropic/claude-sonnet-5:high' }) + '\n');
+    touchOmpSession(fx.sessionFile);
     relay.setCurrentTask({ task_id: 'mt-omp', task_gen: 3, kind: 'issue', repo: 'foo/bar', number: 1, title: 'x' });
     relay.__stallTick();
     const prog = relay.__sent.filter(m => m.type === 'task_progress').pop();
@@ -8042,6 +8119,23 @@ test('#22349: an omp whose records carry no usage reports no usage', () => {
   try {
     relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
     assert.deepStrictEqual(relay.usageFields(), {}, 'records without usage blocks are skipped, not zeroed');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#22887: usage is never summed from a previous process\'s session', () => {
+  const fx = makeOmpFixture({
+    config: 'modelRoles:\n  default: openai-codex/gpt-5.6-terra:medium\n',
+    // Records stamped inside the task window, but in a file the relay's own
+    // process never wrote: without the restart bound the mtime winner would
+    // be this leftover and its turns would be counted.
+    session: [OMP_USAGE_TURN('openai-codex', 'gpt-5.6-terra', { input_tokens: 1000, output_tokens: 100 }, '2026-12-08T10:05:00Z')],
+    mtime: ompPreviousProcessMtime(),
+  });
+  const relay = loadRelay({ backend: 'omp', model: '', reasoningEffort: '', env: { HIVE_OMP_AGENT_DIR: fx.agentDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {},
+      'a session the relay\'s process did not write contributes no usage');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -8228,6 +8322,7 @@ test('#7922: the detected-model log names config.yml as its source when no sessi
     assert.ok(logged.some((l) => l === 'Detected running model from omp config.yml (no session transcript yet): openai-codex/gpt-5.6-terra'), JSON.stringify(logged));
     fs.mkdirSync(path.join(fx.agentDir, 'sessions', 'x'), { recursive: true });
     fs.writeFileSync(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'), JSON.stringify({ type: 'model_change', model: 'anthropic/claude-opus-5' }) + '\n');
+    touchOmpSession(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'));
     assert.strictEqual(relay.refreshDetectedModel(), 'anthropic/claude-opus-5');
     assert.ok(logged.some((l) => l === 'Detected running model from omp session transcript: anthropic/claude-opus-5'), JSON.stringify(logged));
   } finally { console.log = origLog; teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
@@ -8325,6 +8420,7 @@ test('omp fallback: a sighting for some other default is ignored, and a session 
     relay.getCLIState();
     fs.mkdirSync(path.join(fx.agentDir, 'sessions', 'x'), { recursive: true });
     fs.writeFileSync(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'), JSON.stringify({ type: 'model_change', model: 'anthropic/claude-opus-5' }) + '\n');
+    touchOmpSession(path.join(fx.agentDir, 'sessions', 'x', 's.jsonl'));
     assert.deepStrictEqual(relay.detectOmpSelection().source, 'transcript', 'what omp resolved, once recorded, outranks the startup warning');
     assert.strictEqual(relay.detectOmpSelection().model, 'anthropic/claude-opus-5');
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }

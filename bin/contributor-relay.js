@@ -5399,10 +5399,12 @@ function ompEffortValue(v) {
 }
 
 // observedOmpEffort: the thinkingLevel of the last thinking_level_change in
-// the newest omp session record - what omp actually switched to mid-session.
+// the newest omp session record this relay's process wrote - what omp
+// actually switched to mid-session. A previous process's session is not
+// consulted (#22887); with nothing current, no effort is observed.
 function observedOmpEffort() {
   let newest = null;
-  try { newest = newestByMtime(ompSessionFiles()); } catch (_) { return ''; }
+  try { newest = newestOmpSession(); } catch (_) { return ''; }
   if (!newest) return '';
   try {
     return lastJsonlMatch(newest, OMP_SESSION_MAX_BYTES, (line) => {
@@ -5471,7 +5473,10 @@ function detectBobModel() {
 // model_change or assistant record, wherever it is in the file (#22029) (the
 // model ACTUALLY running, so a mid-task /model switch is reflected) with
 // config.yml's modelRoles.default as the fallback; its effort comes from the
-// config spelling, since the session record carries none. The advisor comes
+// config spelling, since the session record carries none. Only a session the
+// process this relay launched has written counts (#22887, bounded like
+// newestCodexRollout #21736): an older transcript describes an earlier omp
+// process, not this one. The advisor comes
 // from config.yml's modelRoles.advisor when the advisor is enabled, or from a
 // __advisor.jsonl sidecar next to the newest session when one exists; an
 // assistant turn in that sidecar counts even when config.yml says the advisor
@@ -5599,6 +5604,28 @@ function ompSessionFiles() {
     }
   }
   return files;
+}
+
+// newestOmpSession: the newest omp session file modified since this relay
+// started, or null. The sessions directory also holds the PREVIOUS omp
+// process's transcripts, and nothing ties a file to the process this relay
+// launched: between the relay's start and the new process's first written
+// record, the newest file by mtime alone is the old process's, so at
+// authentication the hub was told the previous model and put it in
+// attribution lines (#22887). Bounded like newestCodexRollout (#21736) —
+// before the new process writes anything, config.yml is the better answer,
+// and the pane's startup-fallback warning still overrides it.
+function newestOmpSession() {
+  const startedMs = Date.parse(relayStartedAt);
+  let best = null;
+  let bestMtime = -1;
+  for (const f of ompSessionFiles()) {
+    try {
+      const m = fs.statSync(f).mtimeMs;
+      if (m >= startedMs && m > bestMtime) { bestMtime = m; best = f; }
+    } catch (_) {}
+  }
+  return best;
 }
 
 // ompProviderCredentialState reads the credential store omp runs against —
@@ -5761,7 +5788,7 @@ function detectOmpSelection() {
   const out = { model: configured.model, effort: configured.effort, advisorModel: '', advisorEffort: '', source: configured.model ? 'config' : '' };
 
   let newest = null;
-  try { newest = newestByMtime(ompSessionFiles()); } catch (_) {}
+  try { newest = newestOmpSession(); } catch (_) {}
   if (newest) {
     // The newest model_change, or the newest assistant turn (omp stamps the
     // model on every one), is what omp is running now. Either can be far
@@ -6041,11 +6068,13 @@ function claudeUsageSince(sinceMs) {
 // ompUsageSince sums omp's per-role token usage since the task began: the
 // main session's assistant turns (the planner's turns are prewalk when
 // prewalk is on, everything else is the executor) and the __advisor.jsonl
-// sidecar's turns for the advisor (#22349). omp records carry usage when the
+// sidecar's turns for the advisor (#22349). Only a session written since this
+// relay started is read (#22887), so a task's usage never comes from the
+// previous process's records. omp records carry usage when the
 // version writes it; one that does not reports no usage at all.
 function ompUsageSince(sinceMs) {
   let newest = null;
-  try { newest = newestByMtime(ompSessionFiles()); } catch (_) { return null; }
+  try { newest = newestOmpSession(); } catch (_) { return null; }
   if (!newest) return null;
   const planner = detectedPrewalk.plannerModel;
   const out = sumUsageSince(newest, sinceMs, (obj) => {
@@ -14339,6 +14368,7 @@ if (process.env.HIVE_RELAY_TEST_MODE === '1') {
     tailLinesReversed,
     readFileTail,
     newestByMtime,
+    newestOmpSession,
     nextSeq,
     modelFlagFor,
     sleepMs,
