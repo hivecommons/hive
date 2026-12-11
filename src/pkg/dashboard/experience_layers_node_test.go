@@ -42,12 +42,14 @@ func TestExperienceStaticWiring(t *testing.T) {
 		// Experience layers.
 		`function hiveApplyExperienceLayer(status)`,
 		`function hiveExperienceResolve(level, tier)`,
+		`function hiveExperienceNoteLevel(level, tier, layer, hiveID)`,
 		`/api/experience/layers`,
 		`id="oc-xp-tier"`,
 		`data-experience-control="repo-auto-merge"`,
 		`data-acmm-min="6"`,
 		`xp-section-hidden`,
 		`xp-control-hidden`,
+		`xp-levelup`,
 		// Skin Coach.
 		`id="skin-coach-overlay"`,
 		`function hiveSkinCoachPropose(answers, signals)`,

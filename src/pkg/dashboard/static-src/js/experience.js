@@ -11,6 +11,10 @@
     var EXPERIENCE_TIERS = ['beginner', 'intermediate', 'advanced'];
     var EXPERIENCE_LEVELS = [1, 2, 3, 4, 5, 6];
     var EXPERIENCE_TIER_LABELS = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' };
+    // How long the level-up reveal keeps its highlight on the newly visible
+    // sections (RFC #22969 section 6). Reduced motion skips the highlight;
+    // the toast always fires.
+    var EXPERIENCE_LEVELUP_MS = 4000;
     var _experienceMatrix = null;
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
@@ -182,6 +186,48 @@
         button.setAttribute('data-tier', tier);
       }
     }
+    // "New at L4" (RFC #22969 section 6): raising the ACMM level plays a
+    // one-time reveal - a toast naming the new level and a brief highlight on
+    // the sections the rise made visible. A first visit records the level
+    // quietly (no fanfare for a level the viewer never saw lower), and a drop
+    // stores quietly too. The reveal fires once per rise per hive.
+    function hiveExperienceNewlyVisible(previousLevel, level, tier) {
+      var fresh = hiveExperienceResolve(level, tier);
+      var old = hiveExperienceResolve(previousLevel, tier);
+      if (!fresh || !old) return [];
+      return (fresh.visibleSections || []).filter(function (id) {
+        return (old.visibleSections || []).indexOf(id) < 0;
+      });
+    }
+    function hiveExperienceNoteLevel(level, tier, layer, hiveID) {
+      var key = hiveExperienceKey('experience.level', hiveID);
+      var stored = hiveExperienceStorageGet(key);
+      var previous = stored === null || stored === undefined ? NaN : parseInt(stored, 10);
+      if (isNaN(previous)) {
+        hiveExperienceStorageSet(key, String(level));
+        return;
+      }
+      if (level > previous) {
+        var newly = layer ? hiveExperienceNewlyVisible(previous, level, tier) : [];
+        if (typeof showToast === 'function') {
+          showToast('New at L' + level + (newly.length ? ': ' + newly.length +
+            (newly.length === 1 ? ' new section' : ' new sections') : ' now in view'), 'success');
+        }
+        var reduceMotion = typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!reduceMotion) {
+          newly.forEach(function (id) {
+            var el = document.getElementById(id) ||
+              document.querySelector('[data-dashboard-section="' + id + '"]');
+            if (el && el.classList) {
+              el.classList.add('xp-levelup');
+              setTimeout(function () { el.classList.remove('xp-levelup'); }, EXPERIENCE_LEVELUP_MS);
+            }
+          });
+        }
+      }
+      if (level !== previous) hiveExperienceStorageSet(key, String(level));
+    }
     function hiveApplyExperienceLayer(status) {
       if (status) _experienceLastStatus = status;
       var source = _experienceLastStatus || window._lastStatus || {};
@@ -194,6 +240,7 @@
       hiveExperienceApplyControls(level, tier, layer);
       hiveExperienceApplyCollapsed(layer, level, tier, hiveID);
       hiveExperienceUpdateChrome(level, tier);
+      hiveExperienceNoteLevel(level, tier, layer, hiveID);
       var fingerprint = level + ':' + tier + ':' + (layer ? 'm' : 'f');
       if (fingerprint !== _experienceFingerprint) {
         _experienceFingerprint = fingerprint;

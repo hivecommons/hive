@@ -359,3 +359,22 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
   .onboarding-gate { margin-top: var(--sp-5, 1.25rem); padding-left: var(--sp-3, 0.5rem); padding-right: var(--sp-3, 0.5rem); }
   .onboarding-gate-card { padding: var(--sp-5, 1.25rem); }
 }
+
+/* Level-up reveal (RFC #22969 section 6): the sections a higher ACMM level
+   just made visible carry a fading brand outline for a few seconds after the
+   "New at L4" toast. prefers-reduced-motion skips the outline; the toast
+   still fires. */
+.xp-levelup {
+  outline: 2px solid var(--brand);
+  outline-offset: var(--sp-2, 0.35rem);
+  animation: xp-levelup-fade 2.4s ease-out 1;
+}
+
+@keyframes xp-levelup-fade {
+  from { outline-color: var(--brand); }
+  to { outline-color: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xp-levelup { animation: none; outline: none; }
+}

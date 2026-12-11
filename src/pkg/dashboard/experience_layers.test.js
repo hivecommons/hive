@@ -301,3 +301,57 @@ test('section opens and density changes are counts stored locally', () => {
   assert.equal(signals.densityChanges, 1);
   assert.equal(Object.prototype.hasOwnProperty.call(signals, 'titles'), false);
 });
+
+test('raising the ACMM level plays the New-at-L reveal once, and only upward', () => {
+  const h = harness();
+  h.ctx.hiveSetExperienceMatrix(matrixFixture());
+  h.window._lastStatus = { hiveId: 'h1', acmmLevel: 1 };
+  // A first visit records the level without fanfare.
+  h.ctx.hiveApplyExperienceLayer(h.window._lastStatus);
+  assert.equal(h.toasts.length, 0);
+  assert.equal(h.store.get('hive.experience.level.h1'), '1');
+  // The same level stays quiet.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 1 });
+  assert.equal(h.toasts.length, 0);
+  // A rise toasts and highlights the sections the level made visible.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 6 });
+  assert.ok(h.toasts.some(([kind, message]) => kind === 'success' && /^New at L6/.test(message)));
+  assert.equal(h.sections[0].classList.contains('xp-levelup'), false);
+  assert.equal(h.sections[1].classList.contains('xp-levelup'), true);
+  assert.equal(h.sections[2].classList.contains('xp-levelup'), true);
+  // Re-applying the same level does not repeat the reveal.
+  const toastsBefore = h.toasts.length;
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 6 });
+  assert.equal(h.toasts.length, toastsBefore);
+  // A drop stores the level quietly.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h1', acmmLevel: 2 });
+  assert.equal(h.toasts.length, toastsBefore);
+  assert.equal(h.store.get('hive.experience.level.h1'), '2');
+  // Another hive keeps its own level record.
+  h.ctx.hiveApplyExperienceLayer({ hiveId: 'h2', acmmLevel: 3 });
+  assert.equal(h.store.get('hive.experience.level.h2'), '3');
+});
+
+// S-27 (#23036): the untagged-control ratchet. A dashboard control is an
+// element wired with data-action / data-change-action; RFC #22969 section 6
+// defaults untagged controls to the intermediate tier, so the count may only
+// fall. Tag new controls with data-ux-tier (plus data-acmm-min where the
+// ACMM level matters) or lower this baseline in the same PR.
+const UNTAGGED_CONTROL_BASELINE = 1986;
+
+test('untagged-control ratchet: the shipped dashboard controls carry an experience tag', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'static', 'index.html'), 'utf8');
+  const controlAttribute = /data-(?:change-)?action="[^"]*"/g;
+  let untagged = 0;
+  let match;
+  while ((match = controlAttribute.exec(html))) {
+    const tagStart = html.lastIndexOf('<', match.index);
+    const tagEnd = html.indexOf('>', match.index);
+    const tag = html.slice(tagStart, tagEnd < 0 ? match.index + match[0].length : tagEnd + 1);
+    if (!/data-(?:ux-tier|acmm-min|experience-control)=/.test(tag)) untagged += 1;
+  }
+  assert.ok(untagged <= UNTAGGED_CONTROL_BASELINE,
+    'untagged dashboard controls rose to ' + untagged + ' (baseline ' + UNTAGGED_CONTROL_BASELINE + '): ' +
+    'tag the new control with data-ux-tier, and data-acmm-min where the ACMM level matters, ' +
+    'or lower the baseline in the same PR that removes untagged controls');
+});
