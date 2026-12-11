@@ -68,10 +68,20 @@ type Boundary struct {
 // never posted and reported stuck forever (hivecommons/hive#22440). Listing
 // the kind also holds the stuck report until that TTL, so a comment the
 // caller's own reconciliation resolves on its next attempt is not reported.
+//
+// Label mutations are listed because they are idempotent: adding a label the
+// item already carries, or removing one it does not, leaves the same end
+// state, so the worst a retry after expiry can do is repeat a no-op. The
+// Client label paths already expire through reconcileLabelMutation, but only
+// after the boundary had refused the retry and reported it stuck at
+// DefaultStuckAfter, and the automerge fork ok-to-test label calls plain
+// Execute with no expiry of its own, so its Unknown op stayed refused and
+// reported forever (hivecommons/hive#22958).
 func DefaultUnresolvedTTLs() map[string]time.Duration {
 	return map[string]time.Duration{
-		effects.KindIssueCreate:  effects.DefaultUnresolvedTTL,
-		effects.KindIssueComment: effects.DefaultUnresolvedTTL,
+		effects.KindIssueCreate:   effects.DefaultUnresolvedTTL,
+		effects.KindIssueComment:  effects.DefaultUnresolvedTTL,
+		effects.KindLabelMutation: effects.DefaultUnresolvedTTL,
 	}
 }
 

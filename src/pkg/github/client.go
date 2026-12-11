@@ -4533,6 +4533,10 @@ func (c *Client) reconcileLabelMutation(ctx context.Context, claim effects.Claim
 		if expErr != nil {
 			return effects.Result{}, fmt.Errorf("%w (label read for reconciliation failed: %v; expiry failed: %v)", journalErr, lookupErr, expErr)
 		}
+		// The boundary may already have expired the op on the refused
+		// Execute (label mutations carry a default unresolved TTL), in
+		// which case this second expiry finds nothing left to expire.
+		expired = expired || errors.Is(journalErr, effects.ErrUnresolvedExpired)
 		if !expired {
 			return effects.Result{}, fmt.Errorf("%w (label read for reconciliation failed: %v)", journalErr, lookupErr)
 		}
