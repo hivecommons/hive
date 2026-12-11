@@ -1,0 +1,1 @@
+- `hive-open-pr` now refuses a PR request that would close an issue another agent filed for help (the `filed-for-help` marker without `--claim`): the request is rejected before the branch is pushed, with a message that names the agent and says the issue is open for others unless a maintainer removes the marker (#23104).

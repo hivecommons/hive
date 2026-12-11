@@ -598,7 +598,7 @@ type prRequestTargetRefusal struct {
 
 func (r prRequestTargetRefusal) why() string {
 	if r.FiledForHelpBy != "" {
-		return ClaimBlockReasonFiledForHelpPrefix + r.FiledForHelpBy + "; it was filed without --claim, so it is open for others — leave it to them unless a maintainer removes the filed-for-help marker"
+		return ClaimBlockReasonFiledForHelpPrefix + r.FiledForHelpBy + "; it was filed without --claim, so it is open for others; leave it to them unless a maintainer removes the filed-for-help marker"
 	}
 	if r.Holder != "" {
 		return "already claimed by " + r.Holder
