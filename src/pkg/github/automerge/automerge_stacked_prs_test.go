@@ -106,3 +106,21 @@ func TestStackedPRsRefusedByEveryMergeLane(t *testing.T) {
 		t.Errorf("plain client skip = %q, want none", got)
 	}
 }
+
+// hivecommons/hive#22847: the re-target label refuses the layer on its own,
+// so the wait survives a restart that empties the in-memory record.
+func TestStackRetargetLabelRefusedWithoutMemory(t *testing.T) {
+	c := newStackedPrefilterEngine(t)
+	pr := selfAuthoredListPR(func(p *gh.PullRequest) {
+		p.Number = gh.Ptr(206)
+		p.User = &gh.User{Login: gh.Ptr(testHiveAppBotLogin)}
+		p.AuthorAssociation = gh.Ptr("CONTRIBUTOR")
+		p.Labels = append(p.Labels, &gh.Label{Name: gh.Ptr(hgithub.StackRetargetLabel)})
+	})
+	if got := c.stackedSkipReason("acme", "widget", pr); got != "stack-retargeted-awaiting-ci" {
+		t.Fatalf("labelled layer: skip = %q, want stack-retargeted-awaiting-ci", got)
+	}
+	if got := c.prefilterSelfAuthoredPRIn("acme", "widget", pr); got != "stack-retargeted-awaiting-ci" {
+		t.Fatalf("labelled layer: prefilter = %q, want stack-retargeted-awaiting-ci", got)
+	}
+}

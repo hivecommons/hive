@@ -205,12 +205,20 @@ comes from a workflow that runs on a base change (`pull_request` type
 
 Only a stack the hive built qualifies: the closed layer and the next one were
 both opened by the hive's App, the next one from a branch in the repository.
-A stack a person built is left to its author. The base change is the
-write-back kind `stack_retarget`, which only ever acts on the hive's own PRs
-and posts nothing. A merged bottom layer is left to GitHub, which re-stacks
-the next layer, and the bottom-up flow above goes on unchanged. The wait for a
-fresh green run is kept in memory: after a restart the layer is treated like
-any other bottom layer.
+A stack a person built is left to its author. The base change and its label
+are the write-back kind `stack_retarget`, which only ever acts on the hive's
+own PRs and posts no comment. A merged bottom layer is left to GitHub, which
+re-stacks the next layer, and the bottom-up flow above goes on unchanged.
+
+The wait survives a restart. Before it moves the base, the hive labels the
+layer `hive/stack-retargeted`; if the label cannot be added, the base is not
+moved. Every automerge lane refuses a PR carrying the label, whether or not
+the running hive remembers the move. After a restart the hive rebuilds the
+wait from the PR's last `base_ref_changed` event (or, failing that, from when
+the label went on), and it takes the label off once the layer is green on the
+new base. A bottom layer that closed while the hive was down is found on the
+first pass after start: a hive layer whose base is the branch of a hive PR
+that closed without merging is re-targeted the same way.
 
 ## Trust
 

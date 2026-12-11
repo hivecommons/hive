@@ -619,7 +619,7 @@ func (c *Client) detectStackedPRs(ctx context.Context, owner, name string, prs [
 		heads[pr.GetNumber()] = prHeadSHA(pr)
 	}
 	fp := stackFingerprint(cands, pol)
-	c.refreshStackRetargets(ctx, owner, name, heads)
+	c.refreshStackRetargets(ctx, owner, name, prs)
 
 	c.stacked.mu.Lock()
 	prev := c.stacked.repos[key]

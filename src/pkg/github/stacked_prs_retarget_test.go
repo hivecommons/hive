@@ -166,3 +166,107 @@ func TestStackRetarget_PendingUntilGreenOnNewBase(t *testing.T) {
 		t.Fatalf("PATCH count = %d, want the single re-target", n)
 	}
 }
+
+func (f *fakeStackGitHub) issueWrites() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, w := range f.writes {
+		if strings.Contains(w, " /issues/") || strings.HasPrefix(w, "PATCH /pulls/") {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func TestStackRetarget_LabelsTheLayerBeforeMovingItsBase(t *testing.T) {
+	f := retargetFixture(retargetTestApp)
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	c := retargetClient(t, srv, config.StackModeDependent)
+	retargetPass(t, c)
+	f.closeBottom(false)
+	retargetPass(t, c)
+
+	w := f.issueWrites()
+	if len(w) != 2 || !strings.HasPrefix(w[0], "POST /issues/302/labels ") || !strings.Contains(w[0], StackRetargetLabel) || !strings.HasPrefix(w[1], "PATCH /pulls/302 ") {
+		t.Fatalf("writes = %v, want the %s label on #302 and then its base change", w, StackRetargetLabel)
+	}
+}
+
+// After a restart the in-memory wait is gone; the label brings it back, timed
+// from the PR's base_ref_changed event, and comes off once the layer is green
+// on its new base.
+func TestStackRetarget_LabelRestoresTheWaitAfterARestart(t *testing.T) {
+	f := retargetFixture(retargetTestApp)
+	f.closeBottom(false)
+	f.mu.Lock()
+	f.prs[0].Base.Ref = "main"
+	f.prs[0].Labels = []wireLabel{{Name: StackRetargetLabel}}
+	f.events = map[int]string{302: `[{"event":"labeled","label":{"name":"hive/stack-retargeted"},"created_at":"2026-12-10T11:59:59Z"},{"event":"base_ref_changed","created_at":"2026-12-10T12:00:00Z"}]`}
+	f.checks["L2"] = `[{"id":1,"name":"ci","status":"completed","conclusion":"success","started_at":"2026-12-10T11:00:00Z"}]`
+	f.mu.Unlock()
+	srv := httptest.NewServer(f.handler())
+	defer srv.Close()
+	c := retargetClient(t, srv, config.StackModeDependent)
+	retargetPass(t, c)
+
+	r, pending := c.StackRetargetPending("acme/widget", 302)
+	if !pending {
+		t.Fatal("a labelled layer must wait again after a restart")
+	}
+	if want := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC); !r.At.Equal(want) {
+		t.Fatalf("rebuilt re-target time = %v, want the base_ref_changed event %v", r.At, want)
+	}
+	if w := f.issueWrites(); len(w) != 0 {
+		t.Fatalf("writes = %v, want none while the old-base green is all there is", w)
+	}
+
+	f.mu.Lock()
+	f.checks["L2"] = `[{"id":2,"name":"ci","status":"completed","conclusion":"success","started_at":"2026-12-10T12:05:00Z"}]`
+	f.mu.Unlock()
+	retargetPass(t, c)
+	if _, pending := c.StackRetargetPending("acme/widget", 302); pending {
+		t.Fatal("#302 is green on its new base and must be released")
+	}
+	w := f.issueWrites()
+	if len(w) != 1 || !strings.HasPrefix(w[0], "DELETE /issues/302/labels/") {
+		t.Fatalf("writes = %v, want the label removed from #302", w)
+	}
+}
+
+// A bottom layer that closed while the hive was down is re-targeted on the
+// first pass after start.
+func TestStackRetarget_BottomClosedWhileDownIsFoundAtStart(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		merged bool
+		want   bool
+	}{
+		{"closed unmerged", false, true},
+		{"merged", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := retargetFixture(retargetTestApp)
+			f.closeBottom(tc.merged)
+			srv := httptest.NewServer(f.handler())
+			defer srv.Close()
+			c := retargetClient(t, srv, config.StackModeDependent)
+			retargetPass(t, c)
+
+			patches := f.pullPatches()
+			if !tc.want {
+				if len(patches) != 0 {
+					t.Fatalf("patches = %v, want none", patches)
+				}
+				return
+			}
+			if len(patches) != 1 || !strings.HasPrefix(patches[0], "PATCH /pulls/302 ") || !strings.Contains(patches[0], `"base":"main"`) {
+				t.Fatalf("patches = %v, want only #302 re-targeted to main", patches)
+			}
+			if r, pending := c.StackRetargetPending("acme/widget", 302); !pending || r.ClosedLayer != 301 {
+				t.Fatalf("StackRetargetPending(#302) = %+v, %v", r, pending)
+			}
+		})
+	}
+}

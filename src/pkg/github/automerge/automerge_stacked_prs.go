@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"fmt"
+	"strings"
 
 	gh "github.com/google/go-github/v72/github"
 
@@ -48,7 +49,17 @@ func (c *Engine) stackedSkipReason(owner, repo string, pr *gh.PullRequest) strin
 	full := owner + "/" + repo
 	if rt, ok := c.transport.(stackRetargetTransport); ok && rt != nil {
 		if r, pending := rt.StackRetargetPending(full, pr.GetNumber()); pending {
-			return fmt.Sprintf("%s-from-#%d", stackRetargetSkipReason, r.ClosedLayer)
+			if r.ClosedLayer > 0 {
+				return fmt.Sprintf("%s-from-#%d", stackRetargetSkipReason, r.ClosedLayer)
+			}
+			return stackRetargetSkipReason
+		}
+	}
+	// The label is the wait's durable half: it refuses the layer even when
+	// this process does not remember the re-target (a restart).
+	for _, l := range pr.Labels {
+		if strings.EqualFold(l.GetName(), hgithub.StackRetargetLabel) {
+			return stackRetargetSkipReason
 		}
 	}
 	t, ok := c.transport.(stackedPRTransport)

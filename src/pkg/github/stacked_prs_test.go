@@ -345,6 +345,8 @@ type fakeStackGitHub struct {
 	// and /commits/{sha}/status from these JSON arrays (per head SHA).
 	checks   map[string]string
 	statuses map[string]string
+	// events answers GET /issues/N/events with this JSON array.
+	events map[int]string
 }
 
 func (f *fakeStackGitHub) setPRs(prs []wirePR) {
@@ -356,10 +358,29 @@ func (f *fakeStackGitHub) setPRs(prs []wirePR) {
 func (f *fakeStackGitHub) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/acme/widget/pulls", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if q := r.URL.Query(); q.Get("state") == "closed" {
+			// The closed PRs whose head is the branch asked for.
+			_, branch, _ := strings.Cut(q.Get("head"), ":")
+			f.mu.Lock()
+			out := []map[string]any{}
+			for n, p := range f.closedGets {
+				if p.Head == nil || p.Head.Ref != branch {
+					continue
+				}
+				pr := map[string]any{"number": n, "state": "closed", "head": p.Head, "base": p.Base, "user": p.User}
+				if f.merged[n] {
+					pr["merged_at"] = "2026-12-10T11:00:00Z"
+				}
+				out = append(out, pr)
+			}
+			f.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(out)
+			return
+		}
 		f.mu.Lock()
 		prs := f.prs
 		f.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(prs)
 	})
 	mux.HandleFunc("/repos/acme/widget/pulls/", func(w http.ResponseWriter, r *http.Request) {
@@ -437,6 +458,12 @@ func (f *fakeStackGitHub) handler() http.Handler {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if r.Method == http.MethodGet {
+			var n int
+			fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/issues/"), "%d", &n)
+			if ev, ok := f.events[n]; ok && strings.HasSuffix(r.URL.Path, "/events") {
+				fmt.Fprint(w, ev)
+				return
+			}
 			fmt.Fprint(w, `[]`)
 			return
 		}
