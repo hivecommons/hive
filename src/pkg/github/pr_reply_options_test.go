@@ -359,3 +359,30 @@ func TestRenderPRReplyOptionsAdoptedInPlace(t *testing.T) {
 		t.Fatalf("un-adopted contributor PR section changed:\n%s", plain)
 	}
 }
+
+// A PR that only waits on a standing change request is not offered an
+// approval, which every approve path refuses.
+func TestRenderPRReplyOptionsStandingChangeRequest(t *testing.T) {
+	cr := []ChangeRequestBlock{{Reviewer: "castrojo", ReviewID: 6302177382, CommitID: "8959806abcdef", URL: "https://github.com/o/r/pull/1#pullrequestreview-6302177382"}}
+
+	for name, w := range map[string]prWait{
+		"parked": {Parked: true, ChangeRequests: cr},
+		"held":   {Held: true, Verdict: "requires_human", HeadSHA: "b361fb5abcdef", ChangeRequests: cr},
+	} {
+		got := renderPRReplyOptions(w)
+		for _, want := range []string{"@castrojo", "`" + shortSHA("8959806abcdef") + "`", "pullrequestreview-6302177382", "re-reviews", "dismisses"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: section misses %q:\n%s", name, want, got)
+			}
+		}
+		for _, bad := range []string{"/hive decision approve", "`" + ReviewHoldReleaseCommand + "`", "does the same"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("%s: section offers %q while a change request stands:\n%s", name, bad, got)
+			}
+		}
+	}
+
+	if got := renderPRReplyOptions(prWait{Parked: true}); !strings.Contains(got, "`/hive decision approve <why>` approves the current head") || !strings.Contains(got, "does the same as approving here") {
+		t.Errorf("a parked PR with no change request lost its text:\n%s", got)
+	}
+}
