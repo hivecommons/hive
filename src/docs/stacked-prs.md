@@ -126,8 +126,39 @@ GitHub serving the hive has no `stackEntry`, when the blocker has no open PR
 or more than one, when that PR is from a fork or was not opened by the hive's
 App (a hive-attributed PR opened on a person's credentials does not count), when
 it is a native-stack layer other than the top one, or when the new layer
-would make the stack deeper than `max_layers`. Re-targeting after a closed
-bottom layer, `family` bundles and the comparison metrics are not built yet.
+would make the stack deeper than `max_layers`. `family` bundles and the
+comparison metrics are not built yet.
+
+### A layer closed without merging
+
+When a layer of a stack the hive built is closed without merging, the next
+layer is left targeting a branch nobody will merge
+([#22847](https://github.com/hivecommons/hive/issues/22847)). On each
+enumeration, for an open PR whose base is not the default branch and not the
+head of any open PR, and whose body says `Stacked on #N`, the hive reads #N.
+When #N was closed unmerged, its head branch is the PR's base, and both PRs
+are the hive App's own from branches in the repository, the hive:
+
+1. adds the `hive/stack-retargeted` label, before anything else, so every
+   automerge lane refuses the PR (`stack-retargeted`) from then on;
+2. edits the PR's base to #N's base (the stack's base branch, or the layer
+   below #N when #N was mid-stack);
+3. posts one note saying why, that the branch still contains #N's commits,
+   and when the base changed.
+
+On every later pass it removes the label only when every latest check run on
+the PR's head started after the base change and passed (success, neutral or
+skipped). A green run from the old base does not count, nor does a run still
+going, and a PR with no fresh run at all stays refused: when the repository's
+workflows do not run on a base change (`pull_request: edited`), the next push
+to the PR, or a person removing the label, releases it.
+
+A merged layer is left to GitHub, which re-stacks the next layer itself. A
+stack a person built (either PR not opened by the App) is left to its author,
+and with `mode: off` nothing is re-targeted; a PR that still carries the label
+after `mode` is turned off is released the same way. The writes go through the
+write-back gate as `stack_retarget` (hive PRs only, L≥4). A read or write that
+fails leaves the PR as it is and is retried on the next pass.
 
 ## Trust
 

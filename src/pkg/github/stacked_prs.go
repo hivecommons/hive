@@ -184,6 +184,11 @@ type stackedPRTracker struct {
 	// last asked (an error retries after an hour).
 	nativeSupport   int
 	nativeCheckedAt time.Time
+	// retargetSkip remembers orphaned layers the re-target sweep decided to
+	// leave alone (stacked_prs_retarget.go), keyed repo#n@base; retargetAt
+	// is when this process re-targeted a layer, keyed repo#n.
+	retargetSkip map[string]bool
+	retargetAt   map[string]time.Time
 }
 
 // SetStackedPRsPolicy installs governor.stacked_prs. Nil (the default)
@@ -577,6 +582,11 @@ func (c *Client) detectStackedPRs(ctx context.Context, owner, name string, prs [
 	repo := owner + "/" + name
 	key := canonicalPRDetailRepo(repo)
 	pol := c.stackedPRsPolicy(repo)
+	// Active stacking: re-target a layer whose lower layer closed unmerged,
+	// and release it once CI is green at the new base (#22847). It runs
+	// every pass, outside the fingerprint cache, and costs no call when no
+	// open PR is an orphaned hive layer or carries the re-target label.
+	c.sweepStackRetargets(ctx, owner, name, prs, pol)
 	cands := make([]stackCandidate, 0, len(prs))
 	heads := make(map[int]string, len(prs))
 	for _, pr := range prs {
