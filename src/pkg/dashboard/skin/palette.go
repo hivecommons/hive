@@ -138,9 +138,11 @@ func hexColour(r, g, b uint64) string {
 // ── Palette-to-token mapping ──────────────────────────────────────────
 
 const (
-	// paletteDarkThreshold decides light or dark mode from the mean
-	// relative luminance of the palette.
-	paletteDarkThreshold = 0.5
+	// paletteDarkThreshold decides light or dark mode from the relative
+	// luminance of the palette's dominant colour. The boundary is mid-grey
+	// (#808080), whose WCAG relative luminance is 0.216: the sRGB curve's
+	// perceptual midpoint, not its numeric 0.5.
+	paletteDarkThreshold = 0.216
 
 	// minPaletteTextContrast is the contrast a mapped --text must reach on
 	// --surface-0; below it the mapper falls back to plain white or black
@@ -155,7 +157,10 @@ const (
 // lightness and colourfulness: the extreme-luminance colours become
 // surfaces, the most colourful mid-tone becomes the brand, and text is the
 // colour furthest from the deepest surface, checked for contrast. The
-// second return value reports the dark-mode reading of the palette.
+// palette's first colour is treated as the dominant one — Palette returns
+// most frequent first, and a screenshot's most frequent colour is its
+// background — and its luminance picks light or dark mode. The second
+// return value reports the dark-mode reading.
 func PaletteTokens(palette []string) (map[string]string, bool, error) {
 	colours := make([]rgb, 0, len(palette))
 	for _, raw := range palette {
@@ -170,8 +175,7 @@ func PaletteTokens(palette []string) (map[string]string, bool, error) {
 	}
 	allow := theme.TokenAllowList()
 	tokens := map[string]string{}
-	mean := meanLuminance(colours)
-	dark := mean < paletteDarkThreshold
+	dark := relativeLuminance(colours[0]) < paletteDarkThreshold
 	byLum := append([]rgb(nil), colours...)
 	sort.Slice(byLum, func(i, j int) bool {
 		if li, lj := relativeLuminance(byLum[i]), relativeLuminance(byLum[j]); li != lj {
@@ -324,14 +328,6 @@ func relativeLuminance(c rgb) float64 {
 		return math.Pow((x+0.055)/1.055, 2.4)
 	}
 	return 0.2126*ch(c.r) + 0.7152*ch(c.g) + 0.0722*ch(c.b)
-}
-
-func meanLuminance(colours []rgb) float64 {
-	sum := 0.0
-	for _, c := range colours {
-		sum += relativeLuminance(c)
-	}
-	return sum / float64(len(colours))
 }
 
 func midpointLuminance(a, b rgb) float64 {
