@@ -469,6 +469,12 @@ func (f *fakeStackGitHub) handler() http.Handler {
 		}
 		body, _ := io.ReadAll(r.Body)
 		f.writes = append(f.writes, r.Method+" "+strings.TrimPrefix(r.URL.Path, "/repos/acme/widget")+" "+string(body))
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/labels") {
+			// GitHub answers an add-labels call with the issue's labels,
+			// a JSON array; go-github fails to decode an object there.
+			fmt.Fprint(w, `[]`)
+			return
+		}
 		fmt.Fprint(w, `{}`)
 	})
 	mux.HandleFunc("/repos/acme/widget/labels", func(w http.ResponseWriter, r *http.Request) {
