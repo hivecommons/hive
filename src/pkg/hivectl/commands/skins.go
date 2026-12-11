@@ -220,7 +220,7 @@ func skinsRollbackCommand(env *commandEnv) *cobra.Command {
 			// The derived default skin (from theme) is in the response
 			// We need to set skin to empty string to roll back to derived default
 			body := map[string]any{"skin": ""}
-			_, err = client.Do(cmd.Context(), http.MethodPut, "/api/config/dashboard/skin", nil, body)
+			result, err := client.Do(cmd.Context(), http.MethodPut, "/api/config/dashboard/skin", nil, body)
 			if err != nil {
 				return err
 			}
