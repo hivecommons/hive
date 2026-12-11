@@ -809,23 +809,16 @@ func (s *HubServer) handleSkinMarketplaceReport(w http.ResponseWriter, r *http.R
 // --- spoke batches ---
 
 // handleSkinMarketplaceInstalls folds one spoke's batched install, active and
-// apply reports into the catalogue (spoke bearer + X-Hive-ID).
+// apply reports into the catalogue. Spoke bearer + X-Hive-ID only: a session
+// publisher identity (who.login set) is not a hive.
 func (s *HubServer) handleSkinMarketplaceInstalls(w http.ResponseWriter, r *http.Request) {
-	if auth := r.Header.Get("Authorization"); !strings.HasPrefix(auth, "Bearer ") || s.hubSecret == "" {
+	who, code, msg := s.skinPublishAuth(w, r)
+	if code != 0 {
+		writeJSONError(w, code, msg)
+		return
+	}
+	if who.login != "" {
 		writeJSONError(w, http.StatusUnauthorized, "spoke bearer required")
-		return
-	}
-	hiveID := sanitizeHeartbeatField(r.Header.Get(marketplaceHiveIDHeader))
-	if hiveID == "" || hiveID != r.Header.Get(marketplaceHiveIDHeader) || !isValidName(hiveID) {
-		writeJSONError(w, http.StatusBadRequest, "invalid "+marketplaceHiveIDHeader)
-		return
-	}
-	if !s.verifyHeartbeatBearer(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), hiveID) {
-		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
-	if !s.npsHiveRegistered(hiveID) {
-		writeJSONError(w, http.StatusForbidden, "unknown hive - heartbeat first")
 		return
 	}
 	var body struct {

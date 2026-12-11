@@ -35,13 +35,14 @@ import (
 // with the same key and digest is a no-op, a different digest is a 409.
 // Every write takes the store mutex and lands through marketplaceWriteAtomic.
 
-// Marketplace skin tiers, most to least trusted.
+// Marketplace skin tiers, most to least trusted: featured (staff pick),
+// curated (maintainer-reviewed), community (validated and auto-screened,
+// live at once). built-in skins live in the binary and local skins on one
+// spoke, so the hub catalogue never assigns either tier.
 const (
-	skinTierBuiltIn   = "built-in"
 	skinTierFeatured  = "featured"
 	skinTierCurated   = "curated"
 	skinTierCommunity = "community"
-	skinTierLocal     = "local"
 )
 
 // Release channels a skin version may travel (RFC #22969 §12).
@@ -95,7 +96,6 @@ var (
 	errSkinConflict = errors.New("skin marketplace: id@version already published with a different digest")
 	errSkinBadKey   = errors.New("skin marketplace: invalid owner, slug or version")
 	errSkinReserved = errors.New("skin marketplace: id prefix is reserved")
-	errSkinTier     = errors.New("skin marketplace: tier requires a hub admin")
 
 	skinSlugRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
 	skinVersionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.-]{0,30}$`)

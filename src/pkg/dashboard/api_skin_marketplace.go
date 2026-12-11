@@ -31,10 +31,6 @@ const (
 	skinHubTimeout = 20 * time.Second
 	// skinMaxBody caps bundle, index and publish payloads.
 	skinMaxBody = skin.MaxBundleBytes
-	// skinAutoUpdatePatch is the default auto-update policy until S-05 wires
-	// dashboard.skins.auto_update: patch versions apply on their own, minor
-	// and major versions wait for the owner.
-	skinAutoUpdatePatch = "patch"
 	// skinProxyTTL is how long the cached catalogue stays fresh between
 	// ETag revalidations.
 	skinProxyTTL = time.Minute
@@ -584,9 +580,10 @@ func (s *Server) ApplySkinUpdates(ctx context.Context, updates []spoke.Heartbeat
 	}
 }
 
-// skinAutoUpdateAllows reports whether the default patch-only policy permits
-// moving from current to next: same major and minor, higher patch. Major and
-// minor updates always ask the owner (RFC #22969 §12).
+// skinAutoUpdateAllows reports whether the default patch-only auto-update
+// policy permits moving from current to next: same major and minor, higher
+// patch. Major and minor updates always ask the owner (RFC #22969 §12);
+// S-05 wires the dashboard.skins.auto_update override on top.
 func skinAutoUpdateAllows(current, next string) bool {
 	cMajor, cMinor, _ := skinVersionTriple(current)
 	nMajor, nMinor, _ := skinVersionTriple(next)
