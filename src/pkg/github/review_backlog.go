@@ -233,12 +233,6 @@ func (c *Client) fileOutOfScopeReviewBacklog(ctx context.Context, req ReviewRequ
 // step's, and the items filed (or found already tracked) are listed in it,
 // edited in place, instead of in a once-per-PR summary comment.
 func (c *Client) fileReviewBacklog(ctx context.Context, req ReviewRequest, now time.Time, posted *gh.PullRequestReview) error {
-	outOfScopeEnabled, outOfScopeCap := c.reviewBacklogConfig()
-	routing, routed := c.reviewBacklogRoutingConfig()
-	belowLine := routing.belowLineBacklogEnabled()
-	if (!outOfScopeEnabled || outOfScopeCap <= 0) && !belowLine {
-		return nil
-	}
 	if strings.TrimSpace(req.Report) == "" {
 		return nil
 	}
@@ -248,6 +242,15 @@ func (c *Client) fileReviewBacklog(ctx context.Context, req ReviewRequest, now t
 	}
 	reports, decided := c.acceptedReviewBacklogReports(req, reports)
 	if len(reports) == 0 {
+		return nil
+	}
+	// Items already blocked on this PR are re-checked whether or not
+	// filing new ones is still on (hivecommons/hive#23071).
+	c.recordReviewBacklogRechecks(ctx, req, reports, now)
+	outOfScopeEnabled, outOfScopeCap := c.reviewBacklogConfig()
+	routing, routed := c.reviewBacklogRoutingConfig()
+	belowLine := routing.belowLineBacklogEnabled()
+	if (!outOfScopeEnabled || outOfScopeCap <= 0) && !belowLine {
 		return nil
 	}
 	reviewBacklogLedgerMu.Lock()

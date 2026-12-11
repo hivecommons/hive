@@ -18,7 +18,9 @@ import (
 // the block. ReconcileReviewBacklogBlocks resolves parked items in their own
 // destination (GitHub issue, Linear, Jira, GitHub Projects):
 //
-//   - the PR merged: the hive checks the finding itself first
+//   - the PR merged: an item a re-review of the PR reported fixed at some
+//     head (FixedAtHead, review_backlog_recheck.go, hivecommons/hive#23071)
+//     is closed as completed. Otherwise the hive checks the finding itself
 //     (reviewBacklogSelfVerify): if its file is gone from the base, or none
 //     of the symbols its title names is in that file any more, the item is
 //     closed as completed with a one-line note; otherwise the block is
@@ -69,7 +71,7 @@ type ReviewBacklogBlockResolver interface {
 func blockedOnReviewedPRNote(repo string, pr int) string {
 	var b strings.Builder
 	b.WriteString(BlockedOnMarker(repo, pr))
-	fmt.Fprintf(&b, "\n**No action needed: waiting on PR #%d.** This finding came from reviewing PR #%d and is about code that PR is changing. Fix it in the PR, or leave it: when the PR merges the hive checks whether the finding is still on the base branch — closing this item as completed if its file or symbol is gone, lifting the block otherwise — and unblocks this item for re-triage if the PR is closed without merging. Once it is unblocked, check the finding still applies on the base branch; if it is already fixed, close this item without a PR.\n\n", pr, pr)
+	fmt.Fprintf(&b, "\n**No action needed: waiting on PR #%d.** This finding came from reviewing PR #%d and is about code that PR is changing. Fix it in the PR, or leave it: when the PR merges the hive closes this item as completed if the PR's review reported it fixed or its file or symbol is gone from the base branch, and lifts the block otherwise; it unblocks this item for re-triage if the PR is closed without merging. Once it is unblocked, check the finding still applies on the base branch; if it is already fixed, close this item without a PR.\n\n", pr, pr)
 	return b.String()
 }
 
@@ -300,7 +302,13 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 			switch outcome {
 			case reviewBacklogPRMerged:
 				var closed bool
-				closed, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, bases[prKey], logger)
+				// A finding the PR's own review reported fixed closes
+				// whatever the file-or-symbol check would say
+				// (hivecommons/hive#23071).
+				closed, actErr = c.reviewBacklogCloseReportedFixed(ctx, sink, repo, rec, logger)
+				if actErr == nil && !closed {
+					closed, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, bases[prKey], logger)
+				}
 				if actErr == nil && closed {
 					rec.BlockState = reviewBacklogBlockClosed
 					res.Closed++
@@ -325,7 +333,10 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 					if yErr == nil {
 						switch yOutcome {
 						case reviewBacklogPRMerged:
+							// A fix reported on the closed PR is not
+							// evidence about the PR that merged.
 							rec.BlockedOnPR = supersededBy
+							rec.FixedAtHead, rec.FixedNote = "", ""
 							var closed bool
 							closed, actErr = c.reviewBacklogSelfVerify(ctx, sink, repo, rec, yBase, logger)
 							if actErr == nil && closed {
@@ -361,6 +372,7 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 						case reviewBacklogPROpen:
 							oldPR := rec.BlockedOnPR
 							rec.BlockedOnPR = supersededBy
+							rec.FixedAtHead, rec.FixedNote = "", ""
 							retargetNote := fmt.Sprintf("%s\nRe-targeted: blocker #%d was superseded by #%d.", BlockedOnMarker(repo, supersededBy), oldPR, supersededBy)
 							actErr = sink.AppendToItem(ctx, repo, ref, retargetNote)
 						}
