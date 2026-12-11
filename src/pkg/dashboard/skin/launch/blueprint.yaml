@@ -1,0 +1,107 @@
+# Blueprint - a drafting table: deep cyan paper, white line work, a faint
+# grid and dashed construction lines. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/blueprint
+  name: Blueprint
+  version: "1.0.0"
+  description: Drafting-table blueprint. Deep cyan paper, white line work and a faint repeating grid.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [technical, focus, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: blueprint
+    name: Blueprint
+    description: Deep cyan paper with drafting-white line work.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: true
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+      --surface-0: '#0f2a43'
+      --surface-1: '#143355'
+      --surface-2: '#1a3f66'
+      --surface-3: '#214a75'
+      --surface-terminal: '#0a1c2e'
+      --line-subtle: '#2f5d8e'
+      --line-strong: '#7fb3d9'
+      --text: '#eaf3fb'
+      --text-muted: '#9dbdd6'
+      --text-faint: '#6f93af'
+      --brand: '#ffb020'
+      --accent: '#7fb3d9'
+      --status-ok: '#58c98e'
+      --status-warn: '#ffd23f'
+      --status-attention: '#ff9e64'
+      --status-error: '#ff6b6b'
+      --status-info: '#7fb3d9'
+      --acmm-level-2: '#7fb3d9'
+      --acmm-level-5: '#b18cff'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+    background:
+      image: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='64'%20height='64'%3E%3Cpath%20d='M32%200V64M0%2032H64'%20stroke='%237fb3d9'%20stroke-width='0.6'%20opacity='0.4'/%3E%3Cpath%20d='M0%2016H64M0%2048H64M16%200V64M48%200V64'%20stroke='%237fb3d9'%20stroke-width='0.3'%20opacity='0.22'/%3E%3C/svg%3E"
+      scope: page
+      size: 64px 64px
+      opacity: 0.25
+      attachment: fixed
+    custom_css: |
+      /* Construction lines: dashed rims like an unresolved drawing. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        border: 1px dashed var(--line-strong);
+      }
+      /* Title-block lettering: the block label in every drawing corner. */
+      .section-label, .dash-card-subtitle {
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+        color: var(--line-strong);
+      }
+      .overview-header {
+        font-family: var(--font-mono);
+      }
+      .hv-btn {
+        border: 1px solid var(--line-strong);
+        font-family: var(--font-mono);
+      }
+  feel:
+    density: compact
+    corners: sharp
+    shadows: flat
+    motion: none
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, runs-section, pr-throughput-section, agents-section, review-queue-section, repos-section, inbox-section, advisory-section, search-section, activity-monitor-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          pr-throughput-section: half
+          agents-section: half
+          review-queue-section: half
+      phone:
+        order: [overview-section, runs-section, agents-section, review-queue-section, inbox-section]
+        collapse: [faq-section, audit-section, logs-section, debug-section]
+      wide:
+        regions:
+          aside: [repos-section, search-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          agents-section: half
+      tv:
+        order: [overview-section, runs-section, agents-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          agents-section: half
+  charts:
+    defaults:
+      series: line
+    gridlines: strong
+    curve: linear

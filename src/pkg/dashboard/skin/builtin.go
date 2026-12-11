@@ -71,15 +71,20 @@ func themeSurfaces(scopes []string) []string {
 	return out
 }
 
-// Builtins returns every theme preset wrapped as a skin, sorted by id. A
-// preset that cannot be wrapped is reported, not skipped, so the catalogue
-// test fails loudly.
+// Builtins returns every first-party skin sorted by id: the theme presets
+// wrapped as skins plus the authored launch collection. A preset or document
+// that cannot be wrapped is reported, not skipped, so the catalogue test
+// fails loudly.
 func Builtins() ([]Skin, error) {
 	if err := theme.CatalogError(); err != nil {
 		return nil, err
 	}
 	cat := theme.Catalog()
-	out := make([]Skin, 0, len(cat))
+	launch, err := Launchskins()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Skin, 0, len(cat)+len(launch))
 	for _, th := range cat {
 		s, err := FromTheme(th)
 		if err != nil {
@@ -87,6 +92,7 @@ func Builtins() ([]Skin, error) {
 		}
 		out = append(out, s)
 	}
+	out = append(out, launch...)
 	slices.SortFunc(out, func(a, b Skin) int { return strings.Compare(a.Metadata.ID, b.Metadata.ID) })
 	return out, nil
 }
@@ -94,6 +100,8 @@ func Builtins() ([]Skin, error) {
 // Builtin resolves a built-in skin by id. It accepts hive/<theme>,
 // hive/<theme>@1.0.0 and, as the theme alias, a bare theme id (including
 // legacy theme aliases), so ?skin=nord and ?theme=nord mean the same thing.
+// The authored launch skins (hive/mixtape-2000, hive/wallboard, ...) resolve
+// the same way, as a full id, a pinned version or a bare slug.
 func Builtin(ref string) (Skin, bool) {
 	id, version, _ := strings.Cut(strings.TrimSpace(ref), "@")
 	if version != "" && version != BuiltinVersion {
@@ -105,15 +113,14 @@ func Builtin(ref string) (Skin, bool) {
 	} else if owner != BuiltinOwner {
 		return Skin{}, false
 	}
-	th, ok := theme.Builtin(slug)
-	if !ok {
-		return Skin{}, false
+	if th, ok := theme.Builtin(slug); ok {
+		s, err := FromTheme(th)
+		if err != nil {
+			return Skin{}, false
+		}
+		return s, true
 	}
-	s, err := FromTheme(th)
-	if err != nil {
-		return Skin{}, false
-	}
-	return s, true
+	return launchBuiltin(slug)
 }
 
 // HasSurface reports whether s applies to surface; an empty surface matches.

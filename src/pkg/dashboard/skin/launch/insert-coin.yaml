@@ -1,0 +1,110 @@
+# Insert Coin - an arcade cabinet CRT: phosphor glow on near-black, coin-slot
+# amber, a ticker for streams. Built for the TV form factor. Original art
+# only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/insert-coin
+  name: Insert Coin
+  version: "1.0.0"
+  description: Arcade cabinet CRT. Phosphor glow on near-black, coin-slot amber, ticker-friendly for streams and TVs.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [retro, arcade, tv, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: insert-coin
+    name: Insert Coin
+    description: Phosphor teal and coin amber CRT palette.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: true
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+      --surface-0: '#0a0c0e'
+      --surface-1: '#101418'
+      --surface-2: '#161b21'
+      --surface-3: '#1d232b'
+      --surface-terminal: '#071009'
+      --line-subtle: '#232b34'
+      --line-strong: '#31414d'
+      --text: '#e6f7f9'
+      --text-muted: '#8fb4ba'
+      --text-faint: '#5f7d84'
+      --brand: '#ffb00a'
+      --accent: '#3ee6d8'
+      --status-ok: '#3ee6a0'
+      --status-warn: '#ffd23f'
+      --status-attention: '#ff9e2c'
+      --status-error: '#ff4d6d'
+      --status-info: '#54c6ff'
+      --acmm-level-2: '#54c6ff'
+      --acmm-level-5: '#b18cff'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+    custom_css: |
+      /* CRT vignette: the tube darkens towards the bezel. */
+      body::after {
+        content: "";
+        position: fixed;
+        inset: 0;
+        z-index: 1;
+        pointer-events: none;
+        background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.5) 100%);
+      }
+      /* Phosphor headings: teal glow like lit tube letters. */
+      .section-label, .overview-header, .dash-card-subtitle {
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+      }
+      .section-label {
+        color: var(--accent);
+        text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
+      }
+      .overview-card, .prt-card, .advisory-subsection-card {
+        border: 1px solid var(--line-strong);
+        box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.55);
+      }
+      .hv-btn {
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+      }
+  feel:
+    density: compact
+    corners: sharp
+    shadows: flat
+    motion: full
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, runs-section, pr-throughput-section, agents-section, review-queue-section, repos-section, inbox-section, activity-monitor-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          pr-throughput-section: half
+          agents-section: half
+        widgets:
+          runs-section:
+            chart: bars
+            range: 24h
+      phone:
+        order: [overview-section, runs-section, agents-section, review-queue-section, inbox-section]
+        collapse: [faq-section, audit-section, logs-section, debug-section]
+      tv:
+        order: [overview-section, runs-section, pr-throughput-section, agents-section]
+        regions:
+          ticker: [pr-throughput-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          agents-section: half
+  charts:
+    defaults:
+      series: bars
+      share: donut
+    gridlines: none
+    curve: step

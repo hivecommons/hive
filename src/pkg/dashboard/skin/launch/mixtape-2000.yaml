@@ -1,0 +1,117 @@
+# Mixtape 2000 - a year-2000 desktop media player: gunmetal faceplate, lime
+# LCD readouts, bevelled edges, monospaced numerals. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/mixtape-2000
+  name: Mixtape 2000
+  version: "1.0.0"
+  description: Year-2000 desktop media player. Gunmetal faceplate, lime LCD readouts and bevelled edges.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [retro, music, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: mixtape-2000
+    name: Mixtape 2000
+    description: Gunmetal and lime LCD media-player palette.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: true
+    tokens:
+      --font-ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      --font-mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+      --surface-0: '#191c1f'
+      --surface-1: '#23272b'
+      --surface-2: '#2a2f34'
+      --surface-3: '#33393f'
+      --surface-terminal: '#0e1a10'
+      --line-subtle: '#3a4147'
+      --line-strong: '#4d565e'
+      --text: '#e8eef0'
+      --text-muted: '#9aa7ae'
+      --text-faint: '#6d7a82'
+      --brand: '#b6e34b'
+      --accent: '#7fd72e'
+      --status-ok: '#8fd450'
+      --status-warn: '#d9c34a'
+      --status-attention: '#e0953a'
+      --status-error: '#e0564a'
+      --status-info: '#56b8d9'
+      --acmm-level-2: '#56b8d9'
+      --acmm-level-5: '#a48fd9'
+    fonts:
+      ui: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif
+      mono: '''SF Mono'', ''Cascadia Code'', ui-monospace, Menlo, monospace'
+    custom_css: |
+      /* Bevelled faceplate cards: one light edge top-left, one dark edge
+         bottom-right, the way pressed metal and plastic read. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        border: 2px solid var(--line-strong);
+        box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.09), inset -1px -1px 0 rgba(0, 0, 0, 0.55);
+      }
+      /* LCD readout: recessed green-black panel behind the gauges. */
+      .overview-usage-gauge {
+        background: var(--surface-terminal);
+        border: 1px solid var(--line-subtle);
+        box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.6);
+      }
+      /* Numerals and section labels render like a player's segment display. */
+      .section-label, .dash-card-subtitle, .overview-header {
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      .section-label { color: var(--brand); }
+      .hv-btn {
+        border-width: 2px;
+        border-color: var(--line-strong);
+        box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.09), inset -1px -1px 0 rgba(0, 0, 0, 0.45);
+      }
+  feel:
+    density: compact
+    corners: sharp
+    shadows: flat
+    motion: subtle
+    type_scale: 0.95
+  layouts:
+    spoke:
+      base:
+        order: [overview-section, runs-section, pr-throughput-section, agents-section, review-queue-section, repos-section, inbox-section, advisory-section, meetings-section, calendar-section, activity-monitor-section, contributors-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          pr-throughput-section: half
+          agents-section: half
+          review-queue-section: half
+        widgets:
+          pr-throughput-section:
+            chart: bars
+            range: 7d
+          agents-section:
+            chart: sparkline
+            range: 24h
+      phone:
+        order: [overview-section, agents-section, runs-section, review-queue-section, repos-section, inbox-section]
+        collapse: [faq-section, audit-section, logs-section]
+      wide:
+        regions:
+          aside: [repos-section, review-queue-section]
+          ticker: [pr-throughput-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          agents-section: half
+      tv:
+        order: [overview-section, runs-section, agents-section, review-queue-section]
+        spans:
+          overview-section: full
+          runs-section: half
+          agents-section: half
+  charts:
+    defaults:
+      series: bars
+      share: donut
+    gridlines: none
+    curve: linear
