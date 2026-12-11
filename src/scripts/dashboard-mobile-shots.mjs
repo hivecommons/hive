@@ -51,6 +51,9 @@ const STARTUP_RETRIES = 80;
 const STARTUP_DELAY_MS = 250;
 const PAGE_SETTLE_MS = 1500;
 const STATE_SETTLE_MS = 250;
+// How long a skin sidecar stylesheet may take to load over file:// before
+// the matrix row is marked failed.
+const SKIN_LOAD_TIMEOUT_MS = 5000;
 const PROFILE_DIR = path.join(process.cwd(), '.chrome-dashboard-mobile-shots');
 const IOS_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
 const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
@@ -75,6 +78,13 @@ const THEMES = ['light', 'dark'];
 // Desktop widths for the top-bar chip overlap probe (#20787). The breaker chip
 // was clipped somewhere in this range; the operator's width was not recorded.
 const TOPBAR_WIDTHS = [700, 800, 900, 1024, 1110, 1280, 1366, 1440, 1600];
+// Built-in skin screenshot matrix (RFC #22969 S-08, gate G1): every built-in
+// skin at the reference phone and tablet sizes, in light and dark. The
+// sidecar CSS each row loads is byte-identical to the theme preset's own
+// (TestCommittedSidecarsMatchThemeCSS in pkg/dashboard/skin/gencss), so a
+// skin shot is the preset's shot — the zero-visual-change proof.
+const SKIN_SIDECAR_DIR = path.join(process.cwd(), 'src/pkg/dashboard/webstatic/testdata/skins');
+const SKIN_MATRIX_VIEWPORT_NAMES = ['390x844@3', '768x1024@2'];
 
 function parseArgs(argv) {
   const opts = { out: path.join(process.cwd(), 'dashboard-mobile-shots-out'), viewport: '', theme: '' };
@@ -618,6 +628,67 @@ async function main() {
         await screenshot(`topbar-${width}.png`, true);
         console.log(`topbar ${width}px: ${result.failures.length} failure(s)`);
       }
+    }
+
+    // Built-in skin screenshot matrix: swap #hive-skin-css to each sidecar
+    // the way js/skin-engine.js swaps it over http, one page load per
+    // viewport and theme, and capture a viewport shot per skin. A sidecar
+    // that fails to load or a blank capture is a matrix failure: the row is
+    // evidence only when it actually rendered.
+    if (!opts.viewport) {
+      const skinIndex = JSON.parse(fs.readFileSync(path.join(SKIN_SIDECAR_DIR, 'index.json'), 'utf8'));
+      const skins = (skinIndex.skins || []).filter(s => (s.surfaces || []).includes('spoke'));
+      const matrixViewports = VIEWPORTS.filter(v => SKIN_MATRIX_VIEWPORT_NAMES.includes(v.name));
+      if (!skins.length || !matrixViewports.length) throw new Error('Skin matrix found no spoke skins or no reference viewports');
+      const skinMatrix = [];
+      const skinMatrixFailures = [];
+      for (const vp of matrixViewports) {
+        const landscape = vp.width > vp.height;
+        await send('Emulation.setDeviceMetricsOverride', {
+          width: vp.width, height: vp.height, deviceScaleFactor: vp.dpr, mobile: vp.mobile,
+          screenOrientation: { type: landscape ? 'landscapePrimary' : 'portraitPrimary', angle: landscape ? 90 : 0 },
+        });
+        await send('Emulation.setUserAgentOverride', { userAgent: vp.ua });
+        await send('Emulation.setTouchEmulationEnabled', { enabled: vp.mobile });
+        for (const theme of themes) {
+          await loadDashboard();
+          await evaluate(setThemeJS(theme));
+          await evaluate(collapseAllJS);
+          for (const skin of skins) {
+            const applied = await evaluate(`(() => {
+              const href = ${JSON.stringify('file://' + path.join(SKIN_SIDECAR_DIR, skin.file))};
+              let link = document.getElementById('hive-skin-css');
+              if (!link) {
+                link = document.createElement('link');
+                link.id = 'hive-skin-css';
+                link.rel = 'stylesheet';
+                (document.head || document.documentElement).appendChild(link);
+                const themeLink = document.getElementById('hive-theme-css');
+                if (themeLink) themeLink.disabled = true;
+              }
+              return new Promise((resolve) => {
+                const giveUp = setTimeout(() => resolve(false), ${SKIN_LOAD_TIMEOUT_MS});
+                link.onload = () => { clearTimeout(giveUp); resolve(true); };
+                link.onerror = () => { clearTimeout(giveUp); resolve(false); };
+                link.setAttribute('href', href);
+              });
+            })()`);
+            await sleep(STATE_SETTLE_MS);
+            const file = `skin-${skin.id}-${vp.name}-${theme}.png`.replace(/[^A-Za-z0-9._@-]/g, '_');
+            const capture = await screenshot(file, true);
+            const row = {
+              skin: skin.id, version: skin.version, digest: skin.digest,
+              viewport: vp.name, theme, css: skin.file, applied, painted: capture.painted, file,
+            };
+            skinMatrix.push(row);
+            if (!applied) skinMatrixFailures.push(`${skin.id} ${vp.name} ${theme}: sidecar CSS did not load`);
+            if (!capture.painted) skinMatrixFailures.push(`${skin.id} ${vp.name} ${theme}: blank viewport capture`);
+            console.log(`skin ${skin.id} ${vp.name} ${theme}: applied=${applied} painted=${capture.painted}`);
+          }
+        }
+      }
+      fs.writeFileSync(path.join(opts.out, 'skin-matrix.json'), JSON.stringify({ provenance, skins: skinMatrix }, null, 2) + '\n');
+      if (skinMatrixFailures.length) throw new Error('Skin screenshot matrix failed: ' + skinMatrixFailures.join('; '));
     }
   } finally {
     if (socket) socket.close();

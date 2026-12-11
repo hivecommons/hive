@@ -22,11 +22,13 @@ import (
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // linkedIssue is one issue the front serves; status non-zero fails the read.
 type linkedIssue struct {
 	state  string
+	body   string
 	labels []string
 	pr     bool
 	status int
@@ -197,7 +199,7 @@ func newLinkedIssueFront(t *testing.T, backend string, f *linkedIssueFront) *htt
 						labels = append(labels, map[string]string{"name": l})
 					}
 					n, _ := strconv.Atoi(parts[3])
-					out := map[string]any{"number": n, "state": issue.state, "labels": labels}
+					out := map[string]any{"number": n, "state": issue.state, "labels": labels, "body": issue.body}
 					if issue.pr {
 						out["pull_request"] = map[string]any{"url": "https://api.example/pr/" + parts[3]}
 					}
@@ -367,6 +369,37 @@ func TestLinkedIssueGateReleasesWhenLabelRemoved(t *testing.T) {
 	event, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true)
 	if err != nil || reason != "" || merges != 1 || event.MergeSHA != "merge7" {
 		t.Fatalf("released tick: reason = %q, err = %v, merges = %d, event = %+v; want a merge", reason, err, merges, event)
+	}
+}
+
+func TestFiledForHelpParksOnlyTheFilingAgentsPR(t *testing.T) {
+	marker := hgithub.FiledForHelpMarker("scanner")
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", body: marker})
+	defer srv.Close()
+	front.setBody("Closes #42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	ctx := context.Background()
+	sweep := func() (string, error) {
+		_, reason, err := c.trySweepSelfAuthoredPR(ctx, "acme/widget", "acme", "widget", 7, true)
+		return reason, err
+	}
+	reason, err := sweep()
+	if err != nil || merges != 0 || reason != "filed-for-help:acme/widget#42:scanner" {
+		t.Fatalf("marked issue: reason=%q err=%v merges=%d", reason, err, merges)
+	}
+	obs := stageObservation{Lane: stageLaneSelf, Reason: reason, HeadSHA: "sha7"}
+	verdict := classifyStage(obs)
+	route, _ := c.routeHuman(ctx, NewStageTracker(), "acme/widget#7", obs, verdict.Stage, time.Now())
+	if verdict.Stage != stagelabels.NeedsDecision || route.Stage != stagelabels.NeedsDecision ||
+		!strings.Contains(strings.Join(route.Reasons, " "), marker) {
+		t.Fatalf("want 085 naming %s: verdict=%+v route=%+v", marker, verdict, route)
+	}
+	front.set("acme/widget#42", linkedIssue{state: "open"})
+	if reason, err := sweep(); err != nil || reason != "" || merges != 1 {
+		t.Fatalf("marker removed: reason=%q err=%v merges=%d", reason, err, merges)
 	}
 }
 

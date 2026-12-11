@@ -539,6 +539,13 @@ type reviewBacklogFingerprintRecord struct {
 	// applies on the base once BlockedOnPR merges (hivecommons/hive#15627).
 	File  string `json:"file,omitempty"`
 	Title string `json:"title,omitempty"`
+	// FixedAtHead is the BlockedOnPR head a re-review reported the finding
+	// fixed at, and FixedNote the reviewer's line saying so
+	// (hivecommons/hive#23071). When the PR merges the item is closed as
+	// completed even if its file is still on the base. A later re-review
+	// reporting it still present clears both.
+	FixedAtHead string `json:"fixed_at_head,omitempty"`
+	FixedNote   string `json:"fixed_note,omitempty"`
 }
 
 func (r reviewBacklogFingerprintRecord) ref() ReviewBacklogRef {

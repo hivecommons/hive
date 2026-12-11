@@ -24,8 +24,13 @@ type PullRequest struct {
 	// prior verdict is re-stamped instead of asked again on every
 	// merge-from-base (hivecommons/hive#15499).
 	BaseDiffEmpty bool
-	HeadSHA       string
-	UpdatedAt     time.Time
+	// BlockedBacklog are the open review-backlog items blocked on this PR,
+	// read from the backlog ledger by the caller; the prompt asks the
+	// reviewer to report each fixed or still present at this head
+	// (hivecommons/hive#23071).
+	BlockedBacklog []BacklogItem
+	HeadSHA        string
+	UpdatedAt      time.Time
 	// BodyDigest fingerprints the PR title/body that the reviewer judged.
 	// The body itself deliberately stays out of review.PullRequest (see
 	// grounding tests); this opaque digest lets a body-only remediation make
@@ -384,6 +389,7 @@ func BuildPerspectivePromptWith(p Perspective, pr PullRequest, opts PromptOption
 	b.WriteString(scopeContractSection(pr))
 	b.WriteString(buildReadInstruction(pr))
 	b.WriteString(deltaSection(pr, opts.Delta))
+	b.WriteString(backlogRecheckSection(pr))
 	b.WriteString(buildReviewBotFindingsInstruction(pr, opts.ReviewBotLogins, opts.ReviewBotMinPriority))
 	b.WriteString(buildOwnBlockingNotesInstruction(pr, opts.VerifyOwnBlockingNotes))
 	b.WriteString(groundingSection(pr))

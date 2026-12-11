@@ -1849,7 +1849,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			pass.SquashUnsafeHive = stats.squashUnsafeHive
 			// The label is written everywhere; the 072 override only where
 			// the repo actually enforces DCO (config, else detected gate).
-			if want.DCO == stagelabels.DCONo && dcoRequired(policy, obs) {
+			if want.DCO == stagelabels.DCONo && dcoRequired(policy, obs) && !strings.HasPrefix(verdict.Reason, prstage.FiledForHelpReasonPrefix) {
 				verdict.Stage = fixingStage(obs)
 				verdict.Rank = stageRankOwned
 				obs.Reason = stagelabels.LaneReasonDCOMissing

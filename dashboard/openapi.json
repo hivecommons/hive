@@ -44277,7 +44277,7 @@
           "System"
         ],
         "summary": "Skin catalog",
-        "description": "Public. Lists the built-in skins (every embedded theme preset wrapped as hive/<id>@1.0.0) with swatches, surfaces and digest, for a one-click skin switcher. default names the hive's current look: hive/<dashboard.theme>, or local/overrides when the owner has customised it. safe names the safe-mode skin.",
+        "description": "Public. Lists the built-in skins (every embedded theme preset wrapped as hive/<id>@1.0.0) plus the skins installed in the local library, with swatches, surfaces and digest, for a one-click skin switcher. default names the hive's current look: dashboard.skin, else hive/<dashboard.theme>, or local/overrides when the owner has customised it. safe names the safe-mode skin, viewer_choice the dashboard.skins.viewer_choice policy and allowed_sources the dashboard.skins.allowed_sources policy.",
         "parameters": [
           {
             "name": "surface",
@@ -44370,7 +44370,7 @@
           "System"
         ],
         "summary": "Skin stylesheet",
-        "description": "Public. Returns compiled skin CSS with ETag and Cache-Control headers. With no ?skin= (or skin=local/overrides) it is the hive's current look, the same bytes and ETag as /api/theme.css. skin=off is safe mode. skin=hive/<id>[@version] or a bare theme id serves a built-in skin.",
+        "description": "Public. Returns compiled skin CSS with ETag and Cache-Control headers. With no ?skin= (or skin=local/overrides) it is the hive's current look, the same bytes and ETag as /api/theme.css. skin=off is safe mode. skin=hive/<id>[@version] or a bare theme id serves a built-in skin; skin=<owner>/<slug>[@version] serves an installed library skin (immutable caching when the version is pinned). A default that no longer resolves falls back to the safe built-in skin.",
         "parameters": [
           {
             "name": "skin",
@@ -44411,6 +44411,136 @@
           },
           "404": {
             "description": "Unknown skin, a skin from another owner, or a skin that does not apply to the requested surface"
+          }
+        }
+      }
+    },
+    "/api/skins/import": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Import a skin into the local library",
+        "description": "Owner-only, audited (skin_import). The body is one skin document (JSON, at most 1 MiB): apiVersion skins.hivecommons.dev/v1, kind Skin, metadata.id owner/name under a non-reserved owner (hive/, local/ and me/ are reserved), a semver metadata.version and spec.theme. An invalid document is refused with coded, plain-language problems. A stored id and version is immutable: the same digest is an idempotent 200, a different digest is 409.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Skin already imported with the same contents (idempotent); {ok, skin, digest}"
+          },
+          "201": {
+            "description": "Skin imported; {ok, skin, digest}"
+          },
+          "400": {
+            "description": "Invalid skin document (coded problems) or reserved owner"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "409": {
+            "description": "Same id and version already imported with different contents"
+          }
+        }
+      }
+    },
+    "/api/skins/{owner}/{slug}/{version}": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Installed skin manifest",
+        "description": "Public. Metadata and digest of a library skin, never its spec. Presentation only, like the catalogue.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Skin id owner (the login prefix)."
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Skin id name."
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Pinned semantic version."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skin manifest: id, version, name, description, author, license, tags, surfaces, remix_of, digest, source"
+          },
+          "404": {
+            "description": "Unknown skin"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Delete a skin from the local library",
+        "description": "Owner-only, audited (skin_delete). Removes one pinned version from the library and the catalogue.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Pinned semantic version."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skin deleted; {ok, deleted}"
+          },
+          "400": {
+            "description": "Malformed skin reference"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "404": {
+            "description": "Skin not found in the library"
           }
         }
       }
@@ -44496,6 +44626,62 @@
           },
           "400": {
             "description": "Invalid dashboard settings"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/config/dashboard/skin": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Dashboard skin config",
+        "description": "Owner-only read of the default skin (dashboard.skin, else the skin the dashboard.theme selection maps onto), the dashboard.skins policy, the dashboard.onboarding gate policy, and the catalog of acceptable skin ids.",
+        "responses": {
+          "200": {
+            "description": "Skin configuration"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Update dashboard skin config",
+        "description": "Owner-only update of dashboard.skin (empty, local/overrides, a built-in hive/<id>[@1.0.0] or an installed <owner>/<slug>[@version]) with optional wholesale replacement of the dashboard.skins and dashboard.onboarding policy blocks. A built-in or operator-palette skin syncs the dashboard.theme alias; using the theme API hands the default back to the theme keys. Persists through hive.yaml and audit-logs the change as config_dashboard_skin.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "skin": {
+                    "type": "string"
+                  },
+                  "skins": {
+                    "type": "object"
+                  },
+                  "onboarding": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated skin configuration"
+          },
+          "400": {
+            "description": "Unknown skin or invalid policy"
           },
           "403": {
             "description": "Owner access required"
