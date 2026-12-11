@@ -346,11 +346,11 @@ func (s reviewFeedbackSweep) rerequestAddressedReviews(ctx context.Context, repo
 }
 
 // rerequestStaleApprovals re-requests the review of each person whose
-// approval was given on an earlier head (github.StaleApprovals), once per
-// (reviewer, head), and posts one short note saying the approval no longer
-// covers the head (hivecommons/hive#22901). A push after approval otherwise
-// left the PR approved in name, stripped of Prow's lgtm, and stalled with
-// nobody told. The hive never approves or re-labels on a person's behalf.
+// approval predates the head (github.StaleApprovals: a review on an earlier
+// commit, or an lgtm a later push took away), once per (reviewer, head), and
+// posts one short note saying so (hivecommons/hive#22901). A push after
+// approval otherwise could leave the PR stripped of Prow's lgtm and stalled
+// with nobody told. The hive never approves or re-labels on a person's behalf.
 func (s reviewFeedbackSweep) rerequestStaleApprovals(ctx context.Context, repo string, number int, fb github.PRFeedback, res *reviewFeedbackResult) {
 	head := strings.TrimSpace(fb.HeadSHA)
 	if head == "" || len(fb.StaleApprovals) == 0 {
@@ -376,7 +376,7 @@ func (s reviewFeedbackSweep) rerequestStaleApprovals(ctx context.Context, repo s
 		}
 		s.Rerequests.add(key)
 		res.Rerequested++
-		s.Logger.Info("review feedback: approval predates the head, reviewer re-requested", "repo", repo, "pr", number, "reviewer", sa.Reviewer, "head", head, "approved", sa.ApprovedSHA, "review", sa.ReviewID)
+		s.Logger.Info("review feedback: approval predates the head, reviewer re-requested", "repo", repo, "pr", number, "reviewer", sa.Reviewer, "head", head, "via", sa.Via, "approved", sa.ApprovedSHA, "review", sa.ReviewID)
 	}
 }
 
