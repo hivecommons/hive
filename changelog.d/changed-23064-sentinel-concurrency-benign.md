@@ -1,1 +1,0 @@
-- Sentinel no longer raises `sensitive_path` for a workflow change that only edits `concurrency:` blocks (top-level or job-level `group` / `cancel-in-progress`) or YAML comments; a hunk that also touches permissions, triggers, `env`, `uses`, runners or secrets still alerts ([#23064](https://github.com/hivecommons/hive/issues/23064)).

@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.152.0)
+
+### Added
+
+- **Skin tools in the admin MCP and a public hub skins MCP** ([#23055](https://github.com/hivecommons/hive/issues/23055), RFC [#22969](https://github.com/hivecommons/hive/issues/22969)): the admin MCP gains `skins_list` (the catalogue behind `GET /api/skins`, paged, with a `surface` filter), `skins_get` (one full skin document as canonical JSON with its digest, from the built-ins or the local library) and `skins_validate` (the same coded plain-language validation the import runs, without storing), plus two-step confirmed write operations `skins.import`, `skins.delete` and `skins.select` onto the owner-only, audited library endpoints; and the hub serves a public, read-only skins MCP at `POST /api/skins/mcp` whose four tools (`skins_catalogue`, `skins_detail`, `skins_reviews`, `skins_get`) browse and verify the marketplace catalogue, with no mutations, no credentials and results marked untrusted content.
+
+### Changed
+
+- Sentinel no longer raises `sensitive_path` for a workflow change that only edits `concurrency:` blocks (top-level or job-level `group` / `cancel-in-progress`) or YAML comments; a hunk that also touches permissions, triggers, `env`, `uses`, runners or secrets still alerts ([#23064](https://github.com/hivecommons/hive/issues/23064)).
+
+### Fixed
+
+- A fork PR whose base changed a `.github/workflows/` file, in a repository that does not require a current base, is no longer adopted in place when the lane reason names the base sync (`fork-workflow-update`) or the contributor lane's own refusal reads `behind`: the App cannot push that sync to a fork, so adopting could never finish it. Such a PR now stays with its author instead, and a head already stuck in that adoption escalates to `needs-decision` at once instead of waiting out the 074 idle dwell (#22988).
+- **Kick outcomes count every relay write.** A kick whose agent filed an issue, closed or claimed an item, requested a review, edited a pull request or changed labels through the relay no longer ends as "Ended — no visible action". Each write has its own outcome (`filed_issue`, `closed`, `claimed`, `requested_review`, `edited_pr`, `labelled`), ranked after a pull request and a push and around a comment, and `GET /api/kick-outcomes` plus the agent detail panel name the item it touched. A write that failed or changed nothing (a reused or folded issue, an already-posted verification comment, reviewers already pending, an empty label or edit request) is still not counted as an action. (hivecommons/hive#23125)
+
 ## 2026-12-11 (v6.151.0)
 
 ### Added
