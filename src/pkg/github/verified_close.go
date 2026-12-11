@@ -405,7 +405,8 @@ func isUnparkAcceptedReply(body string) bool {
 	_, reply, ok := strings.Cut(body, "\n")
 	reply = strings.TrimPrefix(reply, unparkAcceptedMarker+"\n")
 	return ok && (strings.HasPrefix(reply, unparkAcceptedReplyLead) ||
-		strings.HasPrefix(reply, unparkLabelDrivenAcceptedReplyLead))
+		strings.HasPrefix(reply, unparkLabelDrivenAcceptedReplyLead) ||
+		strings.HasPrefix(reply, unparkLiftedDecisionReplyLead))
 }
 
 // verifyCloseEvidenceHash fingerprints the decision and the PR states so

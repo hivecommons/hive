@@ -92,7 +92,9 @@ const unparkNoticeMarker = "<!-- hive:unpark-notice:9879 -->"
 // whose answer is already on the timeline is never acted on twice.
 const unparkReplyMarkerPrefix = "<!-- hive:unpark-reply:9879 id="
 
-// The opening words of the two replies that accept an approval or decision.
+// The opening words of the two replies that accept an approval or decision
+// (and unparkLiftedDecisionReplyLead, for a decision on an issue no longer
+// parked).
 // Verified close reads them back (isUnparkAcceptedReply).
 const (
 	unparkAcceptedReplyLead            = "Un-parked by @"
@@ -636,6 +638,23 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				}
 				if acted {
 					continue
+				}
+				// A park the hive lifted itself leaves its notice offering
+				// `/hive decision`; answer one posted after the lift
+				// (hivecommons/hive#23115).
+				if !labelDriven {
+					acted, err := c.tryLiftedParkDecision(ctx, repo, owner, repoName, issue, cutoff, result, opts.Audit)
+					if acted || err != nil {
+						c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
+					}
+					if err != nil {
+						c.logUnparkSweepSkip("unpark sweep skipped decision on an un-parked issue", repo, "issue", issue.GetNumber(), err)
+						result.Skipped++
+						continue
+					}
+					if acted {
+						continue
+					}
 				}
 			}
 			if !parked && !(labelApproval && hasLabelApprovalCandidate(labels, policy)) {
