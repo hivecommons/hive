@@ -305,8 +305,6 @@ func parseBrief(content, filename string) (Brief, error) {
 				inWidgets = true
 			} else if subsection == "Assets" {
 				inAssets = true
-			} else if subsection == "Description" {
-				// Description section - will be handled by key-value
 			}
 			continue
 		}
