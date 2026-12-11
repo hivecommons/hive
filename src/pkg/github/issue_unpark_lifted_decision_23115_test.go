@@ -85,6 +85,19 @@ func TestDecisionAfterUnblockFromReaderIsIgnored(t *testing.T) {
 	}
 }
 
+// A close request takes the parked path's dispatch (answerDecisionVerb): the
+// close refusal once, and no direction recorded.
+func TestCloseDecisionAfterUnblockIsRefused(t *testing.T) {
+	issue := unblockedIssueWithNotice(478, humanComment(4780, "maintainer", "/hive decision close this"))
+	rec, audited, _ := sweepLiftedDecision(t, issue, 2)
+	if len(rec.posted[478]) != 1 || !strings.Contains(rec.posted[478][0], unparkCloseDecisionReply) {
+		t.Fatalf("expected the close refusal once, got %v", rec.posted[478])
+	}
+	if strings.Contains(rec.posted[478][0], unparkLiftedDecisionReplyLead) || len(rec.added[478]) != 0 || len(audited) != 0 {
+		t.Fatalf("a refused close records no direction: posted %v added %v audited %+v", rec.posted[478], rec.added[478], audited)
+	}
+}
+
 // A parked issue keeps the parked path: the decision un-parks it.
 func TestDecisionOnParkedIssueStillUnparks(t *testing.T) {
 	issue := blockedOnPRIssue(477, 0, []string{"blocked"}, humanComment(4770, "maintainer", "/hive decision go ahead with B"))
