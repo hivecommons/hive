@@ -80462,7 +80462,7 @@ function burnAreaChart() {
         + '<p class="text-muted fs-base">The owner-facing rules of dashboard.skins — who may pick a skin and where skins may come from.</p>'
         + '<div class="config-field"><label class="config-toggle"><input type="checkbox" id="skins-policy-viewer-choice"' + (viewerChoice ? ' checked' : '') + '> Let each viewer pick their own skin (viewer_choice)</label>'
         + '<div class="config-help">Off pins every viewer to the hive default skin.</div></div>'
-        + '<div class="config-field"><label>Where viewers may pick skins from ' + yamlHint('dashboard.skins.allowed_sources') + '</label>'
+        + '<div class="config-field"><label>Where viewers may pick skins from ' + yamlHint('dashboard.skins.allowed_sources[]') + '</label>'
         + '<div>' + sourcesRow + '</div><div class="config-help">An empty selection restores the default: every source.</div></div>'
         + '<div class="config-field-row">'
         + '<div class="config-field"><label>Lowest allowed tier ' + yamlHint('dashboard.skins.min_tier') + '</label>' + select('skins-policy-min-tier', SKIN_TIERS, p.min_tier) + '</div>'

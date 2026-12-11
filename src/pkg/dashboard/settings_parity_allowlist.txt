@@ -3,12 +3,8 @@
 # TODO #11854
 dashboard.onboarding.gate # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.onboarding.required_steps[] # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.allowed_sources[] # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.auto_update # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.channel # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.lock_layout # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
+dashboard.skins.lock_layout # Layouts tab disables per-device picks when set; no control to set it yet (#23021 follow-up)
 dashboard.skins.marketplace_url # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
-dashboard.skins.min_tier # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.skins.report_usage # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].key # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].operator # TODO #18809
