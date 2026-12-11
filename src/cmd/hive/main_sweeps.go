@@ -2796,7 +2796,7 @@ func reviewCIPending(pr github.PullRequest) bool {
 }
 
 func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, logger *slog.Logger) review.DispatchPlan {
-	if cfg == nil || actionable == nil || !cfg.Review.RequireApproval || !cfg.Review.FanOut {
+	if cfg == nil || actionable == nil || !cfg.Review.ReviewDispatchEnabled() {
 		return review.DispatchPlan{}
 	}
 	botRoute := reviewBotAuthorRoute(cfg)
@@ -2951,7 +2951,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	withholdCIPendingSpare := !cfg.Review.SpareCIPending.AllowsSpareReview(providerHeadroomPct)
 	plan := review.PlanDispatch(prs, artifact, state, review.DispatchOptions{
 		RequireApproval:      cfg.Review.RequireApproval,
-		FanOut:               cfg.Review.FanOut,
+		FanOut:               cfg.Review.EffectiveFanOut(),
 		MaxParallelReviews:   cfg.Review.EffectiveMaxParallelReviews(),
 		MaxPerspectivesPerPR: cfg.Review.MaxPerspectivesPerPR,
 		Perspectives:         reviewPerspectiveSet(cfg, logger),
