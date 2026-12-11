@@ -72,7 +72,8 @@ func IsContentReason(reason string) bool {
 // content layer may dedupe. Kinds that re-run their gate check every tick
 // with a constant preview and keep their own idempotence (hold_gate_notice,
 // review_conversation_notice, the closes, parent_issue_edit, ci_rerun,
-// base_refresh, bot_rebase_request, human_merge_path_release), the label
+// base_refresh, bot_rebase_request, human_merge_path_release,
+// stack_retarget), the label
 // kinds and issue_file (no existing item) are deliberately absent.
 var ContentDedupeKinds = map[Kind]bool{
 	KindSentinel:             true,
@@ -92,7 +93,7 @@ var ContentDedupeKinds = map[Kind]bool{
 
 // RateCapExemptKinds are never held by the hourly cap: everything on the
 // merge path (verdict labels, decision replies, adoption, hold-gate upkeep,
-// CI re-runs, close-on-merge) plus every label kind, where a missed write
+// CI re-runs, close-on-merge, stack re-targets) plus every label kind, where a missed write
 // stalls a merge rather than annoys a reader.
 var RateCapExemptKinds = map[Kind]bool{
 	KindHoldGateNotice:       true,
@@ -106,6 +107,7 @@ var RateCapExemptKinds = map[Kind]bool{
 	KindSupersessionClose:    true,
 	KindIssueFile:            true,
 	KindSelfSatisfyApproval:  true,
+	KindStackRetarget:        true,
 }
 
 // ContentDeduped reports whether the content layer applies to kind.

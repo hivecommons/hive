@@ -184,6 +184,10 @@ type stackedPRTracker struct {
 	// last asked (an error retries after an hour).
 	nativeSupport   int
 	nativeCheckedAt time.Time
+	// retargeted is, per repository, the layers the hive moved to the
+	// stack's base after the layer below closed unmerged and that have not
+	// been green on the new base yet (stacked_prs_retarget.go).
+	retargeted map[string]map[int]StackRetarget
 }
 
 // SetStackedPRsPolicy installs governor.stacked_prs. Nil (the default)
@@ -615,6 +619,7 @@ func (c *Client) detectStackedPRs(ctx context.Context, owner, name string, prs [
 		heads[pr.GetNumber()] = prHeadSHA(pr)
 	}
 	fp := stackFingerprint(cands, pol)
+	c.refreshStackRetargets(ctx, owner, name, heads)
 
 	c.stacked.mu.Lock()
 	prev := c.stacked.repos[key]
@@ -655,6 +660,7 @@ func (c *Client) detectStackedPRs(ctx context.Context, owner, name string, prs [
 	if prev != nil && pol.Enabled && pol.OnStackMerged != config.StackMergedOff && pol.OnStackMerged != "" {
 		c.handleLandedStacks(ctx, owner, name, prev, heads, pol.OnStackMerged)
 	}
+	c.handleClosedBottomLayers(ctx, owner, name, prev, prs, pol)
 	if c.logger != nil && len(carried) > 0 {
 		c.logger.Debug("stacked PRs: carried constituents", slog.String("repo", repo), slog.Int("carried", len(carried)), slog.Int("stacks", len(carries)))
 	}

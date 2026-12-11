@@ -132,6 +132,11 @@ const (
 	// clean PR the hive authored or a trusted author owns, so Tide merges it
 	// without an operator tab (automerge_self_satisfy.go). It never merges.
 	KindSelfSatisfyApproval Kind = "self_satisfy_approval"
+	// KindStackRetarget moves the base of the hive's own native-stack layer
+	// to the stack's base branch after the layer below it closed without
+	// merging (governor.stacked_prs.mode dependent or family). It edits only
+	// the PR's base and posts nothing; it never acts on a foreign PR.
+	KindStackRetarget Kind = "stack_retarget"
 )
 
 // KindPolicy is the per-kind rule. A write of this kind on an item the hive
@@ -206,6 +211,7 @@ func DefaultKinds() map[Kind]KindPolicy {
 		// caller that forgets the fact is held like any other gated kind.
 		KindBlockedRepair:       {MinLevel: 1, RequireLabel: true},
 		KindSelfSatisfyApproval: {MinLevel: 6},
+		KindStackRetarget:       {MinLevel: 4, OwnOnly: true},
 	}
 }
 

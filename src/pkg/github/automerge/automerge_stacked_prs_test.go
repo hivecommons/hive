@@ -13,8 +13,14 @@ import (
 // stackedTestTransport is a real client whose stacked-PR answers are fixed.
 type stackedTestTransport struct {
 	*hgithub.Client
-	carried map[int]int
-	native  map[int]hgithub.NativeStackEntry
+	carried    map[int]int
+	native     map[int]hgithub.NativeStackEntry
+	retargeted map[int]hgithub.StackRetarget
+}
+
+func (s stackedTestTransport) StackRetargetPending(repo string, number int) (hgithub.StackRetarget, bool) {
+	r, ok := s.retargeted[number]
+	return r, ok && repo == "acme/widget"
 }
 
 func (s stackedTestTransport) CarriedIn(repo string, number int, head string) (hgithub.CarriedPR, bool) {
@@ -43,7 +49,11 @@ func newStackedPrefilterEngine(t *testing.T) *Engine {
 			// The last open layer of a stack whose lower layers merged:
 			// GitHub's position 9, but next to merge.
 			1521: {Stack: 1580, Position: 9, Size: 9, OpenPosition: 1, OpenSize: 1},
+			// Re-targeted to main after #204 closed unmerged: now the
+			// bottom, but not yet green on the new base (#22847).
+			205: {Stack: 4, Position: 1, Size: 1, OpenPosition: 1, OpenSize: 1},
 		},
+		retargeted: map[int]hgithub.StackRetarget{205: {ClosedLayer: 204, From: "b204", Base: "main"}},
 	}
 	return New(tr, Options{
 		TrustedAuthorizer: func(login, requireRole string) TrustedAuthorDecision {
@@ -70,6 +80,7 @@ func TestStackedPRsRefusedByEveryMergeLane(t *testing.T) {
 	}{
 		{1601, "carried-in-#1660"},
 		{202, "native-stack-layer-2-of-3"},
+		{205, "stack-retargeted-awaiting-ci-from-#204"},
 	}
 	for _, tc := range cases {
 		if got := c.prefilterSelfAuthoredPRIn("acme", "widget", pr(tc.n, testHiveAppBotLogin)); got != tc.want {

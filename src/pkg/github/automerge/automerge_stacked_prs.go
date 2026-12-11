@@ -17,27 +17,44 @@ type stackedPRTransport interface {
 	NativeStackEntry(repo string, number int) (hgithub.NativeStackEntry, bool)
 }
 
+// stackRetargetTransport is the optional hook that knows which layers the
+// hive re-targeted after the layer below closed unmerged and that have not
+// been green on the new base yet (hgithub.Client.StackRetargetPending,
+// hivecommons/hive#22847).
+type stackRetargetTransport interface {
+	StackRetargetPending(repo string, number int) (hgithub.StackRetarget, bool)
+}
+
 // Skip reasons of the stacked-PR gate.
 const (
 	stackCarriedSkipReason     = "carried"
 	nativeStackLayerSkipReason = "native-stack-layer"
+	stackRetargetSkipReason    = "stack-retargeted-awaiting-ci"
 )
 
 // stackedSkipReason refuses a PR the merge lanes must not merge on its own:
 // one an open stack PR carries (the stack lands it), and a GitHub native
 // stack layer above the lowest open layer (GitHub merges a stack bottom-up;
 // the hive merges only the lowest open layer, after which GitHub re-targets
-// the next one). Merged layers do not count.
-// "" when neither applies.
+// the next one). Merged layers do not count. A layer the hive re-targeted to
+// the stack's base after the layer below closed unmerged is refused until its
+// checks are green on the new base: a green result from the old base does
+// not count.
+// "" when none applies.
 func (c *Engine) stackedSkipReason(owner, repo string, pr *gh.PullRequest) string {
 	if c == nil || pr == nil {
 		return ""
+	}
+	full := owner + "/" + repo
+	if rt, ok := c.transport.(stackRetargetTransport); ok && rt != nil {
+		if r, pending := rt.StackRetargetPending(full, pr.GetNumber()); pending {
+			return fmt.Sprintf("%s-from-#%d", stackRetargetSkipReason, r.ClosedLayer)
+		}
 	}
 	t, ok := c.transport.(stackedPRTransport)
 	if !ok || t == nil {
 		return ""
 	}
-	full := owner + "/" + repo
 	if cp, carried := t.CarriedIn(full, pr.GetNumber(), pr.GetHead().GetSHA()); carried {
 		return fmt.Sprintf("%s-in-#%d", stackCarriedSkipReason, cp.Stack)
 	}

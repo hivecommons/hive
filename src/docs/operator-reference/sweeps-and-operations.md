@@ -921,7 +921,8 @@ Holds are suppressions, not a queue: nothing is replayed later, the next
 sweep simply asks again. Merge-path kinds are exempt from the hourly cap
 (`hold_gate_notice`, `verdict_label`, `needs_decision_comment`,
 `contributor_adopt`, `ci_rerun`, `issue_close`, `supersession_close`,
-`issue_file` and every label kind; `writeback.RateCapExemptKinds`). The
+`issue_file`, `self_satisfy_approval`, `stack_retarget` and every label
+kind; `writeback.RateCapExemptKinds`). The
 hash table is persisted beside the repo records in `writeback.json` so a
 restart does not re-fire a notice, pruned by TTL and bounded to 5000
 same-item entries. Suppressions appear in the drill-down with the reasons

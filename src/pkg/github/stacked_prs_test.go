@@ -336,6 +336,15 @@ type fakeStackGitHub struct {
 	writes       []string
 	merged       map[int]bool
 	prGets       map[int]wirePR
+	// closedGets answers GET /pulls/N for a closed PR with its branches
+	// and author; merged[N] says whether it merged.
+	closedGets map[int]wirePR
+	// patchedAt is the updated_at a PATCH /pulls/N answers with.
+	patchedAt string
+	// checks, when set before handler(), serves /commits/{sha}/check-runs
+	// and /commits/{sha}/status from these JSON arrays (per head SHA).
+	checks   map[string]string
+	statuses map[string]string
 }
 
 func (f *fakeStackGitHub) setPRs(prs []wirePR) {
@@ -356,19 +365,55 @@ func (f *fakeStackGitHub) handler() http.Handler {
 	mux.HandleFunc("/repos/acme/widget/pulls/", func(w http.ResponseWriter, r *http.Request) {
 		var n int
 		fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/pulls/"), "%d", &n)
+		if r.Method == http.MethodPatch {
+			body, _ := io.ReadAll(r.Body)
+			f.mu.Lock()
+			f.writes = append(f.writes, fmt.Sprintf("PATCH /pulls/%d %s", n, strings.TrimSpace(string(body))))
+			at := f.patchedAt
+			f.mu.Unlock()
+			fmt.Fprintf(w, `{"number":%d,"state":"open","updated_at":%q}`, n, at)
+			return
+		}
 		f.mu.Lock()
 		merged := f.merged[n]
 		pr, ok := f.prGets[n]
+		closedPR, closed := f.closedGets[n]
 		f.mu.Unlock()
 		if !ok {
 			pr = wirePR{Number: n}
 		}
 		out := map[string]any{"number": n, "state": "closed", "merged": merged}
+		if closed {
+			out = map[string]any{"number": n, "state": "closed", "merged": merged, "head": closedPR.Head, "base": closedPR.Base, "user": closedPR.User}
+		}
 		if ok {
 			out = map[string]any{"number": n, "state": "open", "head": pr.Head, "user": pr.User, "labels": pr.Labels}
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	})
+	if f.checks != nil {
+		mux.HandleFunc("/repos/acme/widget/commits/", func(w http.ResponseWriter, r *http.Request) {
+			rest := strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/commits/")
+			sha, what, _ := strings.Cut(rest, "/")
+			f.mu.Lock()
+			runs, sts := f.checks[sha], f.statuses[sha]
+			f.mu.Unlock()
+			if runs == "" {
+				runs = "[]"
+			}
+			if sts == "" {
+				sts = "[]"
+			}
+			switch what {
+			case "check-runs":
+				fmt.Fprintf(w, `{"total_count":1,"check_runs":%s}`, runs)
+			case "status":
+				fmt.Fprintf(w, `{"state":"success","statuses":%s}`, sts)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+	}
 	mux.HandleFunc("/repos/acme/widget/actions/runs", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("status") == "queued" {
 			f.queuedHits.Add(1)

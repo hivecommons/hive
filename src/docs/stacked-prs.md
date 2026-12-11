@@ -156,8 +156,7 @@ blocked by an issue outside the family keeps the `dependent` rules. Without
 place in its family's stack takes precedence over stacking on the fix-main PR
 below, with one exception: while main is red and the fix-main PR qualifies, a
 family's bottom layer opens as the layer above that fix instead of on the red
-default branch, and the family's upper layers stack on it as usual. Re-targeting after a closed bottom layer and the comparison metrics are
-not built yet.
+default branch, and the family's upper layers stack on it as usual. The comparison metrics are not built yet.
 
 ### Stacking on the fix-main PR
 
@@ -185,6 +184,33 @@ exactly as with `mode: off`. PRs already held by the pause are not restacked
 (that would be a force-push); they keep the single re-run of their failed jobs
 once main is green. Once main is green, new work branches off the default
 branch again.
+
+### A bottom layer that closes without merging
+
+With `mode: dependent` or `family`, when the lowest open layer of a native
+stack closes without merging, the layer above it still targets the closed
+layer's branch and could never land. On its next pass the hive moves that
+layer's base to the stack's base branch (the closed layer's own base)
+([#22847](https://github.com/hivecommons/hive/issues/22847)). The layers
+above it keep targeting the layer below them, as before.
+
+Checks that were green on the layer's head ran against the old base, so they
+do not count. Every automerge lane refuses the layer with
+`stack-retargeted-awaiting-ci-from-#N` until each latest check run and
+commit status on its head started after the move and succeeded. A push to
+the layer counts the same way: its runs start after the move. The hive does
+not re-run CI itself: a re-run repeats the old merge commit, so the fresh run
+comes from a workflow that runs on a base change (`pull_request` type
+`edited`), from GitHub re-stacking, or from the next push.
+
+Only a stack the hive built qualifies: the closed layer and the next one were
+both opened by the hive's App, the next one from a branch in the repository.
+A stack a person built is left to its author. The base change is the
+write-back kind `stack_retarget`, which only ever acts on the hive's own PRs
+and posts nothing. A merged bottom layer is left to GitHub, which re-stacks
+the next layer, and the bottom-up flow above goes on unchanged. The wait for a
+fresh green run is kept in memory: after a restart the layer is treated like
+any other bottom layer.
 
 ## Trust
 
