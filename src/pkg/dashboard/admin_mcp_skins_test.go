@@ -71,7 +71,7 @@ func TestDashboardAdminMCPSkinsListServesCatalogue(t *testing.T) {
 		}
 	}
 	if !builtin || !installed {
-		t.Fatalf("catalogue misses built-in or installed skins: %v %v", builtin, installed)
+		t.Fatalf("catalogue misses built-in or installed skins: %v %v; catalogue: %#v", builtin, installed, m)
 	}
 	if _, has := m["default"]; !has {
 		t.Fatalf("catalogue carries no default: %#v", m)
