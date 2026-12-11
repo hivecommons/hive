@@ -96,6 +96,12 @@ func (p StackedPRsPolicy) Detects() bool {
 	return p.Enabled && (p.HeadContainment || p.BodyConvention)
 }
 
+// ActiveStacking reports whether Mode asks the hive to build stacks itself
+// (dependent or family).
+func (p StackedPRsPolicy) ActiveStacking() bool {
+	return p.Mode == StackModeDependent || p.Mode == StackModeFamily
+}
+
 // StackedPRsPolicyFor resolves governor.stacked_prs for repo (full
 // owner/name or bare name): defaults, then the hive-wide block, then the
 // repo's per_repo override.
