@@ -1,0 +1,1 @@
+- A sandbox kick that fails as `job_never_started` or `job_start_stalled` now archives the pod's node, volume list (with the claim each binds, flagging a claim bound twice) and event list in the kick log, and its failure message names the node, the event reasons or that there were none, and the volumes, so the failure can be diagnosed after the pod is gone (#22929).
