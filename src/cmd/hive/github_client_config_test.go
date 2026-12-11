@@ -98,6 +98,7 @@ var clientResyncSetters = map[string]bool{
 	"SetHoldLabels":           true,
 	"SetNeverClaimLabels":     true,
 	"SetContributorGrace":     true,
+	"SetFiledForHelpRelease":  true,
 	"SetSkipIssuesWithOpenPR": true,
 	"SetSentinelAlertLabel":   true,
 	"SetExemptLabels":         true,
