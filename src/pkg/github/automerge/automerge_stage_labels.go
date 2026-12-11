@@ -234,6 +234,14 @@ type StageLabelPolicy struct {
 	// maintainer at 085 with reason `workflow-approval-required:held-runs:<ids>`.
 	// nil = unknown (no park).
 	HeldWorkflowRuns func(repo string, number int, head string) []int64
+	// TransientCITriaged reports whether the hive's own `hive-ci-transient`
+	// triage covers every failing check run on the PR head (repo
+	// "owner/name", number, head SHA) — hgithub.PullRequest.TransientCITriaged.
+	// The stage-072 nudge then answers the head with a failed-jobs re-run
+	// (or holds while one is in flight or the runner queue is saturated)
+	// instead of a fix-pr task, once per head (hivecommons/hive#22886).
+	// nil = unknown (not triaged).
+	TransientCITriaged func(repo string, number int, head string) bool
 	// QuietNotifications is github.notifications.mode != normal (default
 	// quiet): the stall note, the regression note and the trusted-human
 	// 071 note are folded into the PR's one hive status comment and edited

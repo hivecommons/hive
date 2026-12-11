@@ -1062,7 +1062,21 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    within `governor.labels.stage.contributor_nudge.ci_failure_cooldown`
    (default 6h) is folded into the comment too; after the cooldown it
    counts as a fresh nudge. The ledger lives in the stage-label store, so
-   a restart does not re-nudge.
+   a restart does not re-nudge. The CI gate's bare tokens (`check-failure`,
+   `status-error` and the like, emitted when the base's required-check set
+   is unknown) are the same class (hivecommons/hive#22886): a reason
+   flipping between `check-failure` and `check-failing:<name>` on one head
+   is a flap, not a new nudge and not a new `fix-pr` task.
+   A red head that is not the author's to fix is re-run instead of nudged:
+   when every red Actions run on it was cancelled (a runner shutdown,
+   hivecommons/hive#22622, at most twice per head), or the hive's own scanner
+   triaged every failing check as transient (`hive-ci-transient`,
+   hivecommons/hive#22886, once per head, whatever the runs concluded), the
+   hub re-runs the failed jobs through the Actions API and the nudge is held
+   while that re-run is in flight or the runner queue is saturated. The
+   re-run is a `ci_rerun` write-back on the contributor's PR: where the gate
+   refuses it (by default a contributor PR needs the review opt-in label),
+   or the head's budget is spent, the nudge proceeds.
    One outcome per head (hivecommons/hive#18872): a head the hive adopts
    anyway gets **no** "back in your court" comment. When the author's relay
    is offline or not registered here (live presence is known), adoption is
