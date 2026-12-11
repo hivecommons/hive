@@ -441,6 +441,33 @@ func liveLedgerClaim(identity string, now time.Time) func(string, int) (issuecla
 
 var claimTargetRequest = PRRequest{Repo: "o/r", Head: "scanner/fix-7", Title: "fix: thing", Body: "Fixes #7", Agent: "scanner"}
 
+func TestPRFiledForHelpWorkTargets(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/7":
+			_, _ = io.WriteString(w, `{"number":7,"state":"open"}`)
+		case "/repos/o/other/issues/7":
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "body": FiledForHelpMarker("scanner")})
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer api.Close()
+	c := claimValidationClient(t, api)
+	for _, tt := range []struct {
+		agent, text, target string
+	}{
+		{"scanner", "Fixes #7\nPart of o/other#7", "o/other#7"},
+		{"reviewer", "Closes o/other#7", ""},
+		{"scanner", "Fixes #7\nSee o/other#7 for context", ""},
+	} {
+		target, _, err := PRFiledForHelpTarget(context.Background(), c.client, "o/r", tt.text, func() string { return tt.agent })
+		if err != nil || target != tt.target {
+			t.Errorf("%s %q: target=%q err=%v, want %q", tt.agent, tt.text, target, err, tt.target)
+		}
+	}
+}
+
 // hivecommons/hive#17298: #17243 was claimed by a contributor and the
 // agent's PR closing it was opened anyway.
 func TestValidatePRRequestTargets_RefusesContributorClaimedTarget(t *testing.T) {
