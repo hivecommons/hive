@@ -22584,10 +22584,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // scrolling sideways when eight chevrons outgrow the sheet.
     function stageTrackerPillSheet(key) {
       const panel = document.getElementById('activity-monitor-panel');
-      const row = panel && [...panel.querySelectorAll('.ham-row, .ham-sub')].find(r => (r.dataset.hamKey || r.dataset.hamSubKey || '') === String(key) || !!r.querySelector(`.ham-strip-row > .ham-pill[data-arg0="${CSS.escape(String(key))}"]`));
+      const row = panel && [...panel.querySelectorAll('.ham-row, .ham-sub')].find(r => (r.dataset.hamKey || r.dataset.hamSubKey || '') === String(key) || !!r.querySelector(`:scope > .ham-strip-row > .ham-pill[data-arg0="${CSS.escape(String(key))}"], :scope > .ham-phone-state > .ham-strip-row > .ham-pill[data-arg0="${CSS.escape(String(key))}"]`));
       if (!row) return;
-      const stripRow = row.querySelector('.ham-strip-row');
-      const pill = stripRow && stripRow.querySelector('.ham-pill');
+      const stripRow = row.querySelector(':scope > .ham-strip-row') || row.querySelector(':scope > .ham-phone-state > .ham-strip-row');
+      const pill = stripRow && stripRow.querySelector(':scope > .ham-pill');
       const caption = row.querySelector(':scope > .ham-current-stage');
       const head = row.querySelector(':scope > .ham-row-head .ham-ref, :scope > .ham-row-head .ham-pr-ref .ham-pr-num, .ham-phone-line .ham-ref');
       const active = stripRow && stripRow.querySelector('.ham-seg.active');
