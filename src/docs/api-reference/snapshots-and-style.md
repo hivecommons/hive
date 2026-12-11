@@ -7,6 +7,6 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 |---|---|---|---|---|
 | `GET` | `/api/style` | Public | Sanitized custom dashboard CSS | `pkg/dashboard/api.go:55` |
 | `GET` | `/branding/custom.css` | Dashboard auth/session | Operator branding stylesheet override, read per request (see [branding](../branding.md)) | `pkg/dashboard/server.go:2228` |
-| `GET` | `/api/snapshot/frame-ancestors` | Public | Snapshot framing allowlist | `pkg/dashboard/api.go:109` |
-| `GET` | `/api/snapshot` | Public | Snapshot data | `pkg/dashboard/api.go:110` |
-| `GET` | `/snapshot` | Public | Public read-only snapshot page | `pkg/dashboard/api.go:111` |
+| `GET` | `/api/snapshot/frame-ancestors` | Public | Snapshot framing allowlist | `pkg/dashboard/api.go:114` |
+| `GET` | `/api/snapshot` | Public | Snapshot data | `pkg/dashboard/api.go:115` |
+| `GET` | `/snapshot` | Public | Public read-only snapshot page | `pkg/dashboard/api.go:116` |

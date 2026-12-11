@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/internal/testutil"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/skin"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/skinlib"
@@ -427,6 +428,7 @@ func TestApplySkinUpdatesPatchOnlyAndPinned(t *testing.T) {
 
 	// A patch update applies.
 	fh.publish(skinTestDoc("1.0.1"), testSkinChannelStable)
+	s.deps.Config.Dashboard.Skins.AutoUpdate = config.SkinAutoUpdatePatch
 	s.ApplySkinUpdates(context.Background(), []spoke.HeartbeatSkinUpdate{
 		{ID: "clubanderson/honey-amp", Version: "1.0.1", Channel: testSkinChannelStable, Digest: ""},
 	})
@@ -484,6 +486,7 @@ func TestApplySkinUpdatesRecordsFailures(t *testing.T) {
 	fh.bundles[key] = tampered
 	fh.mu.Unlock()
 
+	s.deps.Config.Dashboard.Skins.AutoUpdate = config.SkinAutoUpdatePatch
 	s.ApplySkinUpdates(context.Background(), []spoke.HeartbeatSkinUpdate{
 		{ID: "clubanderson/honey-amp", Version: "1.0.1", Channel: testSkinChannelStable},
 	})
@@ -545,20 +548,48 @@ func TestSkinMarketplaceNoHubConfigured(t *testing.T) {
 }
 
 func TestSkinAutoUpdateAllows(t *testing.T) {
+	s := workflowTestServer(t, false)
 	cases := []struct {
-		current, next string
-		want          bool
+		current, next, policy string
+		want                  bool
 	}{
-		{"1.0.0", "1.0.1", true},
-		{"1.0.0", "1.1.0", false},
-		{"1.0.0", "2.0.0", false},
-		{"1.0.1", "1.0.0", false},
-		{"1.0.0", "1.0.0", false},
-		{"junk", "1.0.1", false},
+		{"1.0.0", "1.0.1", config.SkinAutoUpdatePatch, true},
+		{"1.0.0", "1.0.1", config.SkinAutoUpdateNone, false},
+		{"1.0.0", "1.0.1", "bogus", false},
+		{"1.0.0", "1.0.1", "", false},
+		{"1.0.0", "1.1.0", config.SkinAutoUpdatePatch, false},
+		{"1.0.0", "1.1.0", config.SkinAutoUpdateMinor, true},
+		{"1.0.0", "2.0.0", config.SkinAutoUpdateMinor, false},
+		{"1.0.1", "1.0.0", config.SkinAutoUpdatePatch, false},
+		{"1.0.0", "1.0.0", config.SkinAutoUpdatePatch, false},
+		{"junk", "1.0.1", config.SkinAutoUpdatePatch, false},
 	}
 	for _, tc := range cases {
-		if got := skinAutoUpdateAllows(tc.current, tc.next); got != tc.want {
-			t.Errorf("skinAutoUpdateAllows(%q, %q) = %v, want %v", tc.current, tc.next, got, tc.want)
+		s.deps.Config.Dashboard.Skins.AutoUpdate = tc.policy
+		if got := s.skinAutoUpdateAllows(tc.current, tc.next); got != tc.want {
+			t.Errorf("skinAutoUpdateAllows(%q, %q) with policy %q = %v, want %v", tc.current, tc.next, tc.policy, got, tc.want)
 		}
+	}
+}
+
+func TestSkinMarketplaceInstallMinTier(t *testing.T) {
+	fh, hub := newFakeSkinHub(t)
+	_, pubHex := skinTestSeedPairFor(t, fh.seedHex)
+	s := skinMarketplaceServer(t, hub.URL, pubHex)
+	s.deps.Config.Dashboard.Skins.MinTier = config.SkinTierFeatured
+
+	rec := skinOwnerReq(s, http.MethodPost, "/api/marketplace/skins/clubanderson/honey-amp/1.0.0/install", nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("below-min-tier install status = %d, want 403: %s", rec.Code, rec.Body)
+	}
+	// Nothing was installed.
+	var installed struct {
+		Skins []skinlib.SkinRecord `json:"skins"`
+	}
+	if err := json.Unmarshal(doGet(s, "/api/marketplace/skins/installed").Body.Bytes(), &installed); err != nil {
+		t.Fatal(err)
+	}
+	if len(installed.Skins) != 0 {
+		t.Fatalf("below-min-tier install left records: %+v", installed.Skins)
 	}
 }

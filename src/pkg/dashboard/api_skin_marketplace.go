@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/skin"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/skinlib"
@@ -59,15 +60,17 @@ func (s *Server) registerSkinMarketplaceRoutes() {
 	s.mux.HandleFunc("POST /api/marketplace/skins/{owner}/{slug}/pin", s.handleSkinMarketplacePin)
 }
 
-// skinHubBase is the hub base URL for skin marketplace calls. It reuses the
-// workflow marketplace URL resolution (workflow.marketplace.url, else
-// hub.url); S-05 wires the dedicated dashboard.skins.marketplace_url override
-// on top of this.
+// skinHubBase is the hub base URL for skin marketplace calls:
+// dashboard.skins.marketplace_url, else the workflow marketplace resolution
+// (workflow.marketplace.url, else hub.url).
 func (s *Server) skinHubBase() string {
 	if s.deps == nil || s.deps.Config == nil {
 		return ""
 	}
-	base := s.deps.Config.MarketplaceURL()
+	base := strings.TrimSpace(s.deps.Config.Dashboard.Skins.MarketplaceURL)
+	if base == "" {
+		base = s.deps.Config.MarketplaceURL()
+	}
 	if u, err := url.Parse(base); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return ""
 	}
@@ -217,6 +220,13 @@ func (s *Server) handleSkinMarketplaceInstall(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		jsonError(w, err.Error(), code)
 		return
+	}
+	if !s.skinTierAllowed(meta.Tier) {
+		jsonError(w, fmt.Sprintf("the skin's tier %q is below this hive's dashboard.skins.min_tier %q", meta.Tier, s.skinMinTier()), http.StatusForbidden)
+		return
+	}
+	if meta.Channel == "" {
+		meta.Channel = s.skinChannelDefault()
 	}
 	rec, err := s.installVerifiedSkin(st, raw, meta, requestUser(r))
 	if err != nil {
@@ -492,12 +502,43 @@ func (s *Server) handleSkinMarketplacePin(w http.ResponseWriter, r *http.Request
 
 // --- heartbeat: report and auto-update ---
 
+// skinMinTier is the effective dashboard.skins.min_tier.
+func (s *Server) skinMinTier() string {
+	if s.deps == nil || s.deps.Config == nil {
+		return config.SkinTierCommunity
+	}
+	return s.deps.Config.Dashboard.Skins.MinTierOrDefault()
+}
+
+// skinChannelDefault is the effective dashboard.skins.channel.
+func (s *Server) skinChannelDefault() string {
+	if s.deps == nil || s.deps.Config == nil {
+		return config.SkinChannelStable
+	}
+	return s.deps.Config.Dashboard.Skins.ChannelOrDefault()
+}
+
+// skinTierAllowed reports whether tier meets dashboard.skins.min_tier.
+// Higher is more trusted: built-in > featured > curated > community.
+func (s *Server) skinTierAllowed(tier string) bool {
+	rank := map[string]int{
+		config.SkinTierBuiltin: 3, config.SkinTierFeatured: 2,
+		config.SkinTierCurated: 1, config.SkinTierCommunity: 0,
+	}
+	return rank[tier] >= rank[s.skinMinTier()]
+}
+
 // HeartbeatSkinReport builds the installed-skin report for the heartbeat:
 // every installed marketplace skin with its applied version and channel, plus
 // the apply failures waiting to ride this beat. Reading the failures clears
-// the queue, so each is reported once.
+// the queue, so each is reported once. dashboard.skins.report_usage=false
+// opts the hive out entirely: no installed-skin list (and so no
+// skin_updates answers) and no apply reports ride the beat.
 func (s *Server) HeartbeatSkinReport() ([]spoke.HeartbeatSkinReport, []spoke.HeartbeatSkinApply) {
 	if s.deps == nil || s.deps.SkinLibrary == nil {
+		return nil, nil
+	}
+	if s.deps.Config != nil && !s.deps.Config.Dashboard.Skins.ReportUsageEnabled() {
 		return nil, nil
 	}
 	st := s.deps.SkinLibrary
@@ -547,7 +588,7 @@ func (s *Server) ApplySkinUpdates(ctx context.Context, updates []spoke.Heartbeat
 		if rec.Selected == u.Version {
 			continue
 		}
-		if !skinAutoUpdateAllows(rec.Selected, u.Version) {
+		if !s.skinAutoUpdateAllows(rec.Selected, u.Version) {
 			continue
 		}
 		owner, slug, ok := strings.Cut(u.ID, "/")
@@ -580,14 +621,28 @@ func (s *Server) ApplySkinUpdates(ctx context.Context, updates []spoke.Heartbeat
 	}
 }
 
-// skinAutoUpdateAllows reports whether the default patch-only auto-update
-// policy permits moving from current to next: same major and minor, higher
-// patch. Major and minor updates always ask the owner (RFC #22969 §12);
-// S-05 wires the dashboard.skins.auto_update override on top.
-func skinAutoUpdateAllows(current, next string) bool {
+// skinAutoUpdateAllows reports whether dashboard.skins.auto_update permits
+// moving from current to next: none never updates, patch allows same
+// major.minor, minor allows same major; majors always ask the owner
+// (RFC #22969 §12).
+func (s *Server) skinAutoUpdateAllows(current, next string) bool {
+	policy := config.SkinAutoUpdateNone
+	if s.deps != nil && s.deps.Config != nil {
+		policy = s.deps.Config.Dashboard.Skins.AutoUpdateOrDefault()
+	}
+	if policy == config.SkinAutoUpdateNone || skin.CompareVersions(current, next) >= 0 {
+		return false
+	}
 	cMajor, cMinor, _ := skinVersionTriple(current)
 	nMajor, nMinor, _ := skinVersionTriple(next)
-	return cMajor == nMajor && cMinor == nMinor && skin.CompareVersions(current, next) < 0
+	switch policy {
+	case config.SkinAutoUpdatePatch:
+		return cMajor == nMajor && cMinor == nMinor
+	case config.SkinAutoUpdateMinor:
+		return cMajor == nMajor
+	default:
+		return false
+	}
 }
 
 // skinVersionTriple splits a version into major, minor and patch; malformed
