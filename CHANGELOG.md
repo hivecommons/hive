@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.155.0)
+
+### Added
+
+- Upstream watch can now follow upstreams that push straight to a branch instead of merging pull requests ([#23141](https://github.com/hivecommons/hive/issues/23141)). Add `commits` to `upstream_watch.repos.<repo>.sources` and set `branch` (default: the upstream's default branch); the watch files one rolling `upstream: sync <owner/repo>@<branch>` issue listing the new commits with their subjects and touched files, appends later commits to that same issue, drops commits the `prs` source already handles, fork-origin commits and commits the fork already carries, and closes the issue once the fork's default branch contains the listed range. The dashboard's Upstream Watch editor and the `upstream_watch` admin MCP tool expose the new source and branch.
+- **Active stacking now reaches contributor-relay work.** With `governor.stacked_prs.mode` set to `dependent` or `family`, contributor sessions are offered dependency-blocked issues, family siblings and new work on a red main as native-stack layers, with the same planners and guards as the hive's own agents. A relay-opened PR counts as the hive's own prerequisite through the same relay ownership record hive-open-pr already trusts, and a family sibling already being worked holds the other siblings until its layer PR is open. A planned task's prompt carries the stacked base, `Stacked on #N`, and never-push-to-the-prerequisite instruction; `mode: off` leaves the relay offer unchanged (#22903).
+
+### Fixed
+
+- Governor → PRs by model, Operations → Most effective models and MCP `pr_models_read` now group one model's spelling variants into a single row instead of splitting its PRs across look-alike rows ([#23154](https://github.com/hivecommons/hive/issues/23154)). A dash between version segments and letter case no longer split `claude-sonnet-5-5` from `claude-sonnet-5.5`, while a provider prefix or `:128k`-style tag still names a distinct configuration; a legacy record from a CLI that never reports prewalk/advisor joins that CLI's current `roles not reported` rows, and legacy omp rows stay separate. The bold heading now names the CLI and effort (for example **claude-sonnet-5.5 (medium) · claude**), and the tooltip lists the merged spellings (`seen as: …`) so remaining rows of one model are distinguishable without hovering over the configuration line.
+- A delta re-review no longer charges the PR for the base branch's changes when the new head is only the hive's own merge of the base. The `DELTA RE-REVIEW` prompt used to hand the reviewer the compare from the previous head, which for such a head lists the base's files, so the security perspective read a Tier 1 or Tier 2 policy change already reviewed and merged on the base as the PR's own and returned `requires_human`: the hive parked a PR for its owner over a commit the hive itself pushed (Danathar/openaudible-autoupdate#284). The prompt now names the base's files, says they are the base's own changes and not the PR's, keeps them out of the delta's file list, and tells the reviewer to judge only the PR's own hunks in a file both sides changed; a base merge alone never changes the verdict for the PR's own change. The base-sync re-stamp of an approve is unchanged ([#23185](https://github.com/hivecommons/hive/issues/23185)).
+
 ## 2026-12-11 (v6.154.0)
 
 ### Added
