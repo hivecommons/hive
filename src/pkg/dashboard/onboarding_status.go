@@ -94,7 +94,8 @@ func ghAppStateOperatorSide(state string) bool {
 
 // onboardingLoginsStep: at least one model provider is signed in, judged
 // from the per-agent auth probe already carried on the status payload
-// (authKnown / authAvailable) and the pane login prompt (needsLogin).
+// (authKnown / authAvailable), the agent's run state and the pane login
+// prompt (needsLogin).
 func onboardingLoginsStep(status *StatusPayload) OnboardingStep {
 	st := OnboardingStep{ID: OnboardingStepLogins}
 	switch {
@@ -121,10 +122,19 @@ func onboardingLoginsStep(status *StatusPayload) OnboardingStep {
 }
 
 // agentProviderSignedIn reports whether the agent's backend has working
-// credentials: the auth probe confirmed them and the pane shows no login
-// prompt.
+// credentials. The pane login prompt (needsLogin) always means no. Otherwise
+// either the auth probe confirmed credentials, or the agent is running: the
+// probe deliberately reports "no opinion" (authKnown=false) for a running
+// interactive agent with no login prompt, because a running agent is itself
+// the positive evidence that it is signed in (crux AgentAuthState rule 2).
 func agentProviderSignedIn(a FrontendAgent) bool {
-	return a.AuthKnown && a.AuthAvailable && !a.NeedsLogin
+	if a.NeedsLogin {
+		return false
+	}
+	if a.AuthKnown {
+		return a.AuthAvailable
+	}
+	return a.State == "running"
 }
 
 // handleOnboardingStatus serves GET /api/onboarding/status: the required

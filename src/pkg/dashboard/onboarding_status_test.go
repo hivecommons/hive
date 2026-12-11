@@ -29,8 +29,11 @@ func onboardingStep(t *testing.T, st *OnboardingStatus, id string) OnboardingSte
 	return OnboardingStep{}
 }
 
+// signedInAgent is what the auth probe really emits for a healthy running
+// claude agent: AgentAuthState reports no opinion (AuthKnown=false) for a
+// running interactive agent without a login prompt.
 func signedInAgent() FrontendAgent {
-	return FrontendAgent{Name: "scanner", CLI: "claude", State: "running", AuthKnown: true, AuthAvailable: true}
+	return FrontendAgent{Name: "scanner", CLI: "claude", State: "running"}
 }
 
 func TestOnboardingStatus_StepOrderAndIDs(t *testing.T) {
@@ -76,7 +79,10 @@ func TestOnboardingStatus_GitHubAppStep(t *testing.T) {
 func TestOnboardingStatus_LoginsStep(t *testing.T) {
 	needsLogin := FrontendAgent{Name: "reviewer", CLI: "copilot", AuthKnown: true, AuthAvailable: false}
 	promptShown := FrontendAgent{Name: "fixer", CLI: "claude", AuthKnown: true, AuthAvailable: true, NeedsLogin: true}
-	unknown := FrontendAgent{Name: "triage", CLI: "codex"}
+	unknown := FrontendAgent{Name: "triage", CLI: "codex", State: "stopped"}
+	runningPrompt := FrontendAgent{Name: "outreach", CLI: "claude", State: "running", NeedsLogin: true}
+	runningNoCreds := FrontendAgent{Name: "architect", CLI: "copilot", State: "running", AuthKnown: true, AuthAvailable: false}
+	fileProven := FrontendAgent{Name: "supervisor", CLI: "codex", State: "stopped", AuthKnown: true, AuthAvailable: true}
 	cases := []struct {
 		name   string
 		agents []FrontendAgent
@@ -85,7 +91,9 @@ func TestOnboardingStatus_LoginsStep(t *testing.T) {
 	}{
 		{"no agents", nil, false, "No agents"},
 		{"none signed in", []FrontendAgent{needsLogin, promptShown, unknown}, false, "No model provider is signed in"},
-		{"one signed in", []FrontendAgent{needsLogin, signedInAgent()}, true, "claude"},
+		{"running prompt or known-missing creds", []FrontendAgent{runningPrompt, runningNoCreds}, false, "No model provider is signed in"},
+		{"running interactive agent, probe has no opinion", []FrontendAgent{needsLogin, signedInAgent()}, true, "claude"},
+		{"stopped agent with credentials file proven", []FrontendAgent{unknown, fileProven}, true, "codex"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,7 +158,7 @@ func TestHandleOnboardingStatus_SignedIn(t *testing.T) {
 
 func TestHandleOnboardingStatus_NotDoneSteps(t *testing.T) {
 	s := newFullServer(t)
-	s.UpdateStatus(&StatusPayload{Agents: []FrontendAgent{{Name: "scanner", CLI: "claude", AuthKnown: true}}})
+	s.UpdateStatus(&StatusPayload{Agents: []FrontendAgent{{Name: "scanner", CLI: "claude", State: "running", AuthKnown: true, NeedsLogin: true}}})
 	s.statusMu.Lock()
 	s.status.Onboarding = nil // force the handler's own derivation path
 	s.status.GitHubAppRequired = true
