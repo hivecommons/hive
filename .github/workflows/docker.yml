@@ -331,15 +331,46 @@ jobs:
           sbom: false
           outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-relays,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
 
+      # #20622, as for every other image: a mirror.gcr.io 429 during the build
+      # retries once against docker.io/library (same @sha256 pins). Unlike
+      # `build`, any other failure must not fail this job, so the decision is
+      # continue-on-error too.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        continue-on-error: true
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push relay image by digest (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.relays
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-relays,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
       - name: Publish relay image tags
         id: publish
-        if: needs.gate.outputs.push == 'true' && steps.build.outcome == 'success'
+        if: >-
+          needs.gate.outputs.push == 'true' &&
+          (steps.build.outcome == 'success' || steps.build_retry.outcome == 'success')
         continue-on-error: true
         env:
           REF_NAME: ${{ needs.gate.outputs.ref_name }}
           GATE_SHA: ${{ needs.gate.outputs.sha }}
           RUN_NUMBER: ${{ github.run_number }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/relay-digests
