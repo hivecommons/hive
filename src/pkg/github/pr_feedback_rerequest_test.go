@@ -153,3 +153,63 @@ func TestReviewRerequestedNote(t *testing.T) {
 		t.Fatalf("note must open with the marker:\n%s", note)
 	}
 }
+
+// hivecommons/hive#22901: a maintainer approved, then the hive pushed. The
+// approval is stale on the new head, so its reviewer is reported once per
+// head; a current approval from anyone, or the marker on the head, stops it.
+func TestStaleApprovals(t *testing.T) {
+	c := humanCommentTestClient(t, "http://127.0.0.1:1")
+	at := time.Date(2026, 12, 10, 18, 0, 55, 0, time.UTC)
+	approval := func(id int64, login, sha string, when time.Time) rawPRComment {
+		rv := rawComment(id, login, "User", "MEMBER", "", when)
+		rv.State = "APPROVED"
+		rv.Commit = &rawPRReviewCommit{OID: sha}
+		return rv
+	}
+	stale := func(raw rawPRConversation, head string) []StaleApproval {
+		return StaleApprovals(raw, head, c.isHumanFeedbackAuthor, c.isHiveIdentityComment)
+	}
+
+	var raw rawPRConversation
+	raw.Reviews.Nodes = []rawPRComment{approval(900, "Danathar", "aaa1111", at)}
+	if got := stale(raw, "aaa1111"); len(got) != 0 {
+		t.Fatalf("approval on the head is current: got %+v", got)
+	}
+	got := stale(raw, "bbb2222")
+	if len(got) != 1 || got[0].Reviewer != "Danathar" || got[0].ApprovedSHA != "aaa1111" || got[0].ReviewID != "review:900" || got[0].Rerequested {
+		t.Fatalf("got %+v, want Danathar's approval stale on the new head", got)
+	}
+	note := StaleApprovalNote(got[0], "bbb2222")
+	for _, want := range []string{ReviewRerequestedMarker("Danathar", "bbb2222"), "aaa1111", "bbb2222", "never re-applies"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note missing %q:\n%s", want, note)
+		}
+	}
+
+	raw.Comments.Nodes = []rawPRComment{rawComment(1000, "hive[bot]", "Bot", "NONE", note, at.Add(time.Hour))}
+	if got := stale(raw, "bbb2222"); len(got) != 1 || !got[0].Rerequested {
+		t.Fatalf("marker on the head: got %+v, want Rerequested", got)
+	}
+	if got := stale(raw, "ccc3333"); len(got) != 1 || got[0].Rerequested {
+		t.Fatalf("a newer head acts again: got %+v", got)
+	}
+
+	raw.Comments.Nodes = nil
+	raw.Reviews.Nodes = append(raw.Reviews.Nodes, approval(901, "alice", "bbb2222", at.Add(time.Hour)))
+	if got := stale(raw, "bbb2222"); len(got) != 0 {
+		t.Fatalf("a current approval stands: got %+v", got)
+	}
+
+	raw.Reviews.Nodes = []rawPRComment{approval(900, "Danathar", "aaa1111", at)}
+	cr := rawComment(902, "Danathar", "User", "MEMBER", "wait", at.Add(time.Minute))
+	cr.State = "CHANGES_REQUESTED"
+	raw.Reviews.Nodes = append(raw.Reviews.Nodes, cr)
+	if got := stale(raw, "bbb2222"); len(got) != 0 {
+		t.Fatalf("a later change request replaces the approval: got %+v", got)
+	}
+
+	raw.Reviews.Nodes = []rawPRComment{approval(900, "Danathar", "", at)}
+	if got := stale(raw, "bbb2222"); len(got) != 0 {
+		t.Fatalf("an approval with no commit is not judged: got %+v", got)
+	}
+}

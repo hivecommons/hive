@@ -135,6 +135,11 @@ type PRFeedback struct {
 	// reviews whose every point the hive has handled
 	// (hivecommons/hive#19538): the sweep re-requests those reviewers.
 	AddressedChangeRequests []AddressedChangeRequest
+	// StaleApprovals are the people's standing APPROVED reviews submitted on
+	// an earlier head (hivecommons/hive#22901): a later push left the PR
+	// without a current approval (Prow strips lgtm), so the sweep re-requests
+	// those reviewers.
+	StaleApprovals []StaleApproval
 }
 
 // Open reports whether the PR can still take a revision.
@@ -179,7 +184,7 @@ var prFeedbackQuery = fmt.Sprintf(`query($owner: String!, $repo: String!, $numbe
       commits(last: 1) { nodes { commit { committedDate } } }
       labels(first: 50) { nodes { name } }
       comments(last: %d) { nodes { databaseId url body createdAt authorAssociation author { __typename login } } }
-      reviews(last: %d) { nodes { databaseId url body createdAt authorAssociation state author { __typename login } } }
+      reviews(last: %d) { nodes { databaseId url body createdAt authorAssociation state author { __typename login } commit { oid } } }
       reviewThreads(last: %d) {
         nodes {
           id isResolved isOutdated path line
@@ -254,6 +259,7 @@ func (c *Client) FetchPRFeedback(ctx context.Context, repo string, number int) (
 		AgentReplies:            HiveFeedbackReplies(raw.rawPRConversation, c.isHiveAuthor),
 		RuleCandidates:          RuleCandidates(raw.rawPRConversation, c.isHumanFeedbackAuthor),
 		AddressedChangeRequests: AddressedChangeRequests(raw.rawPRConversation, raw.HeadRefOid, c.isHumanFeedbackAuthor, c.isHiveIdentityComment),
+		StaleApprovals:          StaleApprovals(raw.rawPRConversation, raw.HeadRefOid, c.isHumanFeedbackAuthor, c.isHiveIdentityComment),
 	}, nil
 }
 
@@ -604,7 +610,8 @@ func (c *Client) fetchPRFeedbackREST(ctx context.Context, owner, repo string, nu
 		}
 		for _, r := range rs {
 			raw.Reviews.Nodes = append(raw.Reviews.Nodes, rawPRComment{DatabaseID: r.GetID(), URL: r.GetHTMLURL(), Body: r.GetBody(),
-				CreatedAt: r.GetSubmittedAt().Time, AuthorAssociation: r.GetAuthorAssociation(), State: r.GetState(), Author: author(r.User)})
+				CreatedAt: r.GetSubmittedAt().Time, AuthorAssociation: r.GetAuthorAssociation(), State: r.GetState(), Author: author(r.User),
+				Commit: &rawPRReviewCommit{OID: r.GetCommitID()}})
 		}
 		page = resp.NextPage
 	}

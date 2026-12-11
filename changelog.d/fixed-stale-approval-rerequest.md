@@ -1,0 +1,1 @@
+- The review-feedback sweep now re-requests the review of a person whose approval was given on an earlier head of a hive-authored PR, once per head, and posts a short note saying the approval no longer covers the head, so a push after approval (which makes Prow drop `lgtm`) no longer leaves a green approved PR stalled with nobody told (#22901).
