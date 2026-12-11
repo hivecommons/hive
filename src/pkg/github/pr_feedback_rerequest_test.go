@@ -123,6 +123,30 @@ func TestAddressedChangeRequests(t *testing.T) {
 			}
 		}
 	})
+	t.Run("hive review of the current head confirming the fix answers it", func(t *testing.T) {
+		hiveReview := func(state, body, oid string) rawPRComment {
+			rc := rawComment(1100, "hive[bot]", "Bot", "NONE", body, at.Add(time.Hour))
+			rc.State, rc.Commit = state, &rawPRReviewCommit{OID: oid}
+			return rc
+		}
+		raw := changeRequestConversation(at)
+		raw.Reviews.Nodes = append(raw.Reviews.Nodes, hiveReview("COMMENTED", "@danathar, your requested change is fixed at this head", "ABC"))
+		got := addressed(c, raw, "abc")
+		if reviewerNames(got) != "Danathar" || len(got[0].Points) != 2 || got[0].Points[1].ReplyURL == "" {
+			t.Fatalf("got %+v", got)
+		}
+		for name, rv := range map[string]rawPRComment{
+			"does not name the reviewer": hiveReview("COMMENTED", "looks fine", "abc"),
+			"older head":                 hiveReview("COMMENTED", "@danathar fixed", "def"),
+			"requests changes":           hiveReview("CHANGES_REQUESTED", "@danathar fixed but a new bug", "abc"),
+		} {
+			raw := changeRequestConversation(at)
+			raw.Reviews.Nodes = append(raw.Reviews.Nodes, rv)
+			if got := addressed(c, raw, "abc"); len(got) != 0 {
+				t.Fatalf("%s: got %v, want none", name, reviewerNames(got))
+			}
+		}
+	})
 	t.Run("marker for the current head marks it re-requested; another head does not", func(t *testing.T) {
 		raw := changeRequestConversation(at)
 		raw.Comments.Nodes = []rawPRComment{handled("review:900", "inline:901"), rawComment(1001, "hive[bot]", "Bot", "NONE", ReviewRerequestedMarker("Danathar", "ABC")+"\nnote", at.Add(2*time.Hour))}
