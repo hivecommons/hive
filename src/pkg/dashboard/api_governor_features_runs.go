@@ -10,16 +10,27 @@ import (
 )
 
 // featuresRunsBody is the part of the Features PUT that covers the long-running
-// runs block: runs.checkpoints.*, runs.wait_*, the scalar runs.triage keys, the
-// scalar runs.spektacular.recheck keys and the runs.external bindings' endpoint,
-// workflow versions and the vibe-kanban host. Every field is a pointer so an
-// absent key leaves the config untouched.
+// runs block: the runs.engine selector, the optional engines' runs.openspec and
+// runs.speckit scalars, runs.checkpoints.*, runs.wait_*, the scalar runs.triage
+// keys and the runs.external bindings' endpoint, workflow versions and the
+// vibe-kanban host (#22712 added the selector and the two engine blocks). Every
+// field is a pointer so an absent key leaves the config untouched.
 //
 // runs.external.vibe_kanban.mcp_command is deliberately read-only (returned by
 // GET, never accepted on PUT): it names a local command the hive executes. List
 // keys (triage labels, recheck sources and egress allow-list) stay yaml-only.
 type featuresRunsBody struct {
-	RunsEngine              *string `json:"runsEngine"`
+	RunsEngine *string `json:"runsEngine"`
+	// The optional planning engines' own blocks (#22712). Selecting an engine
+	// with runsEngine does not turn it on; each block's enabled switch decides
+	// whether its stage observer is installed (PlanningEngineEnabled).
+	OpenSpecEnabled       *bool   `json:"openspecEnabled"`
+	OpenSpecBinary        *string `json:"openspecBinary"`
+	OpenSpecPollIntervalS *int    `json:"openspecPollIntervalS"`
+	SpecKitEnabled        *bool   `json:"speckitEnabled"`
+	SpecKitBinary         *string `json:"speckitBinary"`
+	SpecKitPollIntervalS  *int    `json:"speckitPollIntervalS"`
+
 	RunsCheckpointSpec      *bool   `json:"runsCheckpointSpec"`
 	RunsCheckpointPlan      *bool   `json:"runsCheckpointPlan"`
 	RunsCheckpointImplement *bool   `json:"runsCheckpointImplement"`
@@ -73,6 +84,11 @@ func knownRunsEngines() []string {
 // the vibe-kanban project id).
 const maxRunsSettingLen = 200
 
+// minRunsEnginePollIntervalS is the shortest poll cadence the Features dialog
+// accepts for an optional planning engine. hive.yaml reads zero or negative as
+// "use the default", but an explicit control value must name a real cadence.
+const minRunsEnginePollIntervalS = 1
+
 // prepare validates every field the request carried and returns the mutation
 // to apply. Nothing is changed when an error is returned. The current config
 // is accepted for symmetry with the other features bodies; no runs field
@@ -87,6 +103,66 @@ func (b featuresRunsBody) prepare(_ *config.Config) (func(*config.Config), error
 			return nil, fmt.Errorf("runs engine must be empty (default %s) or one of %s", config.DefaultRunsEngine, strings.Join(known, ", "))
 		}
 		steps = append(steps, func(c *config.Config) { c.Runs.Engine = v })
+	}
+
+	// The optional engines mirror the Spektacular enable path: turning one on
+	// also turns on the run-stage work source, which every planning engine
+	// needs before a lease is offered (stage_leases.go) and which the
+	// Spektacular toggle already sets.
+	for _, f := range []struct {
+		v   *bool
+		dst func(*config.Config) *bool
+	}{
+		{b.OpenSpecEnabled, func(c *config.Config) *bool { return &c.Runs.OpenSpec.Enabled }},
+		{b.SpecKitEnabled, func(c *config.Config) *bool { return &c.Runs.SpecKit.Enabled }},
+	} {
+		if f.v == nil {
+			continue
+		}
+		v := *f.v
+		dst := f.dst
+		steps = append(steps, func(c *config.Config) {
+			*dst(c) = v
+			if v {
+				c.Governor.WorkSource.RunStages = true
+			}
+		})
+	}
+	for _, f := range []struct {
+		raw  *string
+		name string
+		dst  func(*config.Config) *string
+	}{
+		{b.OpenSpecBinary, "runs openspec binary", func(c *config.Config) *string { return &c.Runs.OpenSpec.Binary }},
+		{b.SpecKitBinary, "runs speckit binary", func(c *config.Config) *string { return &c.Runs.SpecKit.Binary }},
+	} {
+		if f.raw == nil {
+			continue
+		}
+		v := sanitizeString(strings.TrimSpace(*f.raw))
+		if strings.ContainsAny(v, "\r\n") {
+			return nil, fmt.Errorf("%s must be a single line", f.name)
+		}
+		dst := f.dst
+		steps = append(steps, func(c *config.Config) { *dst(c) = v })
+	}
+	for _, f := range []struct {
+		v    *int
+		name string
+		dst  func(*config.Config) *int
+	}{
+		{b.OpenSpecPollIntervalS, "runs openspec poll_interval_s", func(c *config.Config) *int { return &c.Runs.OpenSpec.PollIntervalS }},
+		{b.SpecKitPollIntervalS, "runs speckit poll_interval_s", func(c *config.Config) *int { return &c.Runs.SpecKit.PollIntervalS }},
+	} {
+		if f.v == nil {
+			continue
+		}
+		if *f.v < minRunsEnginePollIntervalS {
+			return nil, fmt.Errorf("%s must be at least %d", f.name, minRunsEnginePollIntervalS)
+		}
+		v := *f.v
+		dst := f.dst
+		steps = append(steps, func(c *config.Config) { *dst(c) = v })
 	}
 
 	for _, f := range []struct {
@@ -261,6 +337,12 @@ func featuresRunsResponse(cfg *config.Config) map[string]interface{} {
 	return map[string]interface{}{
 		"runsEngine":              r.EngineOrDefault(),
 		"runsEngines":             knownRunsEngines(),
+		"openspecEnabled":         r.OpenSpec.Enabled,
+		"openspecBinary":          r.OpenSpec.Binary,
+		"openspecPollIntervalS":   int(r.OpenSpec.PollInterval().Seconds()),
+		"speckitEnabled":          r.SpecKit.Enabled,
+		"speckitBinary":           r.SpecKit.Binary,
+		"speckitPollIntervalS":    int(r.SpecKit.PollInterval().Seconds()),
 		"runsCheckpointSpec":      r.CheckpointBlocks("spec"),
 		"runsCheckpointPlan":      r.CheckpointBlocks("plan"),
 		"runsCheckpointImplement": r.CheckpointBlocks("implement"),
@@ -299,6 +381,10 @@ func featuresRunsResponse(cfg *config.Config) map[string]interface{} {
 
 		"runsDefaults": map[string]interface{}{
 			"runsEngine":                         config.DefaultRunsEngine,
+			"openspecBinary":                     config.DefaultOpenSpecBinary,
+			"openspecPollIntervalS":              config.DefaultOpenSpecPollS,
+			"speckitBinary":                      config.DefaultSpecKitBinary,
+			"speckitPollIntervalS":               config.DefaultSpecKitPollS,
 			"runsWaitTimeoutSeconds":             config.DefaultRunsWaitTimeoutSeconds,
 			"runsWaitSeverity":                   config.DefaultRunsWaitSeverity,
 			"runsTriageMinBodyChars":             config.DefaultTriageMinBodyChars,
