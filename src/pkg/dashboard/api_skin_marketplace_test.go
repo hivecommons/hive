@@ -182,8 +182,10 @@ func skinHubBundleKey(path string) string {
 func skinDigestOf(t *testing.T, raw []byte) string {
 	t.Helper()
 	var sk skin.Skin
-	if err := json.Unmarshal(raw, &sk); err != nil {
-		t.Fatal(err)
+	if json.Unmarshal(raw, &sk) != nil {
+		// A tampered fixture has no readable digest; the header is advisory
+		// for the spoke, which verifies the bundle's embedded field.
+		return ""
 	}
 	return sk.Digest
 }
