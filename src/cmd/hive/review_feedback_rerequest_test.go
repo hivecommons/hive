@@ -224,3 +224,51 @@ func TestReviewFeedbackSweep_GraphQLBotReplyAddressesChangeRequest(t *testing.T)
 		t.Fatalf("comments = %q, want only the re-request note", src.comments)
 	}
 }
+
+// staleApprovalFeedbackSource is a fakeFeedbackSource that can re-request a
+// stale approver, recording each (reviewer, head).
+type staleApprovalFeedbackSource struct {
+	fakeFeedbackSource
+	rerequests []string
+}
+
+func (f *staleApprovalFeedbackSource) RerequestStaleApproval(_ context.Context, _ string, _ int, reviewer, head string) error {
+	f.rerequests = append(f.rerequests, reviewer+"@"+head)
+	return nil
+}
+
+func staleApprovalFeedback(head string, rerequested bool) github.PRFeedback {
+	return github.PRFeedback{State: "open", HeadSHA: head, Source: "graphql", StaleApprovals: []github.StaleApproval{{
+		Reviewer: "Danathar", ReviewID: "review:900", ReviewURL: "https://github.com/acme/widget/pull/7#pullrequestreview-900",
+		ApprovedSHA: "aaa1111bbb", Rerequested: rerequested,
+	}}}
+}
+
+// hivecommons/hive#22901: the hive pushed after a person approved, Prow
+// stripped lgtm, and nothing told anyone. The approver is re-requested once
+// per head with a note; the marker on the head stops a repeat.
+func TestReviewFeedbackSweep_RerequestsStaleApproverOncePerHead(t *testing.T) {
+	src := &staleApprovalFeedbackSource{fakeFeedbackSource: fakeFeedbackSource{byKey: map[string]github.PRFeedback{feedbackTestKey: staleApprovalFeedback("ccc2222ddd", false)}}}
+	s := feedbackSweepFor(t, &src.fakeFeedbackSource, &recordingKicker{}, routeTo("quality"), time.Now())
+	s.Source = src
+	s.Rerequests = &reviewRerequestMemory{}
+
+	res := s.run(context.Background(), parseReviewFeedbackKey)
+	if res.Rerequested != 1 || len(src.rerequests) != 1 || src.rerequests[0] != "Danathar@ccc2222ddd" {
+		t.Fatalf("res=%+v rerequests=%v, want one re-request of Danathar on the new head", res, src.rerequests)
+	}
+	if len(src.comments) != 1 || !strings.Contains(src.comments[0], github.ReviewRerequestedMarker("Danathar", "ccc2222ddd")) {
+		t.Fatalf("comments = %q, want one stale-approval note with the head marker", src.comments)
+	}
+	if strings.Contains(src.comments[0], "@Danathar") {
+		t.Errorf("note must not @-mention the reviewer:\n%s", src.comments[0])
+	}
+	if res := s.run(context.Background(), parseReviewFeedbackKey); res.Rerequested != 0 || len(src.rerequests) != 1 {
+		t.Fatalf("second pass on the same head acted again: res=%+v rerequests=%v", res, src.rerequests)
+	}
+
+	src.byKey[feedbackTestKey] = staleApprovalFeedback("eee3333fff", true)
+	if res := s.run(context.Background(), parseReviewFeedbackKey); res.Rerequested != 0 || len(src.rerequests) != 1 {
+		t.Fatalf("marker on the head must stop the re-request: res=%+v rerequests=%v", res, src.rerequests)
+	}
+}

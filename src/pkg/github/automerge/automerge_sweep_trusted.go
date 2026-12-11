@@ -236,6 +236,13 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		}
 	}
 	if !green {
+		// The job producing the missing required check was skipped on this
+		// head: nothing the lane does brings it back (#22898).
+		if skipped := c.requiredCheckSkippedReason(displayRepo, number, evaluatedHeadSHA, ciState, reason); skipped != reason {
+			return reject(skipped)
+		}
+	}
+	if !green {
 		// A missing required check on a trusted-lane head may be a workflow
 		// run GitHub is holding for approval; post /ok-to-test and surface it
 		// distinctly rather than polling forever (automerge_held_runs.go).
@@ -887,12 +894,15 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 		baseBranch = pr.GetBase().GetRef()
 	}
 	headPushedAt := c.headPushedAt(ctx, owner, repo, number, headSHA, pr)
-	green, reason, err := c.commitGreenForPR(ctx, owner, repo, baseBranch, headSHA, number, headPushedAt, expectedCheckCacheFromContext(ctx))
+	ciState, _, err := c.commitCIForPRSkipping(ctx, owner, repo, baseBranch, headSHA, number, headPushedAt, expectedCheckCacheFromContext(ctx), nil)
+	green, reason := ciState.Green, ciState.Reason
 	if err != nil {
 		return AutoMergeSweepEvent{}, reason, err
 	}
 	if !green {
-		return AutoMergeSweepEvent{}, reason, nil
+		// A required check whose producing job was skipped never reports
+		// (#22898): name it so the PR parks for a person.
+		return AutoMergeSweepEvent{}, c.requiredCheckSkippedReason(displayRepo, number, headSHA, ciState, reason), nil
 	}
 	if held, reason, err := c.releaseHoldActive(ctx, owner, repo, baseBranch); err != nil {
 		return AutoMergeSweepEvent{}, reason, err

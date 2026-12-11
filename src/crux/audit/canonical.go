@@ -153,7 +153,12 @@ func canonicalNumber(n json.Number) (string, error) {
 // removed, so the hash covers every other member including ones this package
 // does not know about.
 func hashObject(obj map[string]any) (string, error) {
-	delete(obj, fieldHash)
+	return hashObjectField(obj, fieldHash)
+}
+
+// hashObjectField is hashObject with the hash member named field.
+func hashObjectField(obj map[string]any, field string) (string, error) {
+	delete(obj, field)
 	canon, err := appendCanonical(nil, obj)
 	if err != nil {
 		return "", err

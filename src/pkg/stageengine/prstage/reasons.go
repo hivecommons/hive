@@ -143,6 +143,14 @@ const (
 	// cannot gate on it and no other check vouches for the head. A person
 	// (or a per-repo required_checks override) resolves it.
 	RequiredCheckNeverReportedPrefix = "required-check-never-reported:"
+	// RequiredCheckSkippedPrefix: branch protection requires a context
+	// whose producing job concluded `skipped` on the head (a reusable
+	// workflow's caller job whose `if:` was false, such as a job a fork
+	// pull request is refused), so the context never reports and no push,
+	// re-run or label brings it back. A person decides: push the branch to
+	// the base repository, change the workflow, or merge by hand
+	// (hivecommons/hive#22898). The rest is the missing context.
+	RequiredCheckSkippedPrefix = "required-check-skipped:"
 )
 
 // AutoMergeReasonNativeQueueRejectedRepeatedly: GitHub's merge queue failed

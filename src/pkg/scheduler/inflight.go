@@ -3,6 +3,7 @@ package scheduler
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -87,8 +88,21 @@ func (s *Scheduler) freeOfInflight(issues []github.Issue) []github.Issue {
 // kickIssueRefs returns the issues a kick actually offers: not held by a
 // session and not dependency-blocked. The blocked footer tells the agent
 // "do NOT start these", so recording a claim for them (and posting the 🔒
-// comment on GitHub every kick) would contradict the kick itself.
-func (s *Scheduler) kickIssueRefs(issues []github.Issue) []github.Issue {
-	ready, _ := partitionBlockedIssues(s.freeOfInflight(issues))
+// comment on GitHub every kick) would contradict the kick itself. A blocked
+// issue the kick offers as the next layer of a native stack (#22846) is
+// offered, so it is claimed like any ready issue.
+//
+// In family mode (#22848) holder is the lane the kick goes to: the sibling
+// offered as its family's next stack layer is claimed, and the siblings
+// waiting for that layer are not.
+func (s *Scheduler) kickIssueRefs(issues []github.Issue, prs []github.PullRequest) []github.Issue {
+	return s.kickIssueRefsFor("", issues, prs)
+}
+
+// kickIssueRefsFor is kickIssueRefs for the kick to holder.
+func (s *Scheduler) kickIssueRefsFor(holder string, issues []github.Issue, prs []github.PullRequest) []github.Issue {
+	ready, blocked := partitionBlockedIssues(s.freeOfInflight(issues))
+	ready, blocked, _, _ = s.planFamilyStacks(ready, blocked, prs, holder, time.Now())
+	ready, _, _ = s.promoteStackableBlocked(ready, blocked, prs)
 	return ready
 }

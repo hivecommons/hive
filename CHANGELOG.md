@@ -11,6 +11,55 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.139.0)
+
+### Added
+
+- **`crux/audit` can verify and extend the chains `pkg/auditchain` writes.** New additive options: `WithHashField("row_hash")` reads the hash from another member name (the whole row as read is still hashed, so members `Record` does not know stay covered), and `WithAnchoredStart()` accepts a rotated or pruned file whose first row has seq > 1 with a `prev_hash`, reporting it as the new `Report.Anchor`. They are taken by the new `VerifyWith`, `VerifyReaderWith` and `NewFileSinkWith`; the existing functions and the default `hash` contract are unchanged. This lets Hive move onto `crux/audit` without rewriting tamper-evident history (#22904).
+- **A family stack's bottom layer now starts on the fix-main PR while main is red.** With `governor.stacked_prs.mode: family`, when a repository's default branch is red and its open hive fix-main PR qualifies for stacking, the first sibling of a decomposed family opens as the layer above that fix instead of on the red default branch, so the whole family stack runs CI on the fixed base and lands right after the fix; the next siblings stack on the family as before (#22848, #22889).
+- **Active stacking `family` mode now builds one native stack per decomposed family.** With `governor.stacked_prs.mode: family`, the siblings of one root that the work bundler did not group into one PR (different files, a `separate` directive, a child held behind a sibling) are offered one at a time as consecutive layers of one GitHub native stack, in dependency then issue-number order, instead of separate PRs racing on the default branch: the first opens the bottom layer, each next one stacks on the family's top open layer once its PR exists, a family past `max_layers` starts a new stack, and the waiting siblings are listed but not claimed. `off` and `dependent` are unchanged (#22848).
+
+### Fixed
+
+- A PR whose required check comes from a workflow GitHub refused to start (`startup_failure`, an invalid workflow file) now shows CI failing with the workflow's name and run link, instead of "required check hasn't reported for this head yet" forever, and its decision options are no longer held behind "CI running" (#22916).
+- **Job kicks no longer hang in PodInitializing when the venv cache shares the workspace claim.** Since the venv cache landed (#21499), every job kick mounted the workspace PVC twice — as the workspace volume and as `hive-venv-cache`. On some clusters (seen on OpenShift with an NFS-backed claim) a claim mounted as two volume entries wedges kubelet volume setup with no events at all, so every kick died as `job_never_started` once the start grace expired. kubejob now mounts each claim as one pod volume and turns repeat entries into extra mounts of that volume, subPath and per-mount readOnly preserved ([#22922](https://github.com/hivecommons/hive/issues/22922)).
+- Sandbox `job_never_started` and `job_start_stalled` messages now say whether the kick pod's images were already present on the node or being pulled, and for how long, and the docs recommend pinning the hive image by digest with a pre-pull step on every upgrade (#22915).
+- The review-feedback sweep now re-requests the review of a person whose approval predates the head of a hive-authored PR, once per head, with a short note: an APPROVED review given on an earlier commit (skipped while `lgtm` is still on the PR), or a Prow `lgtm` the person applied as a label or by `/lgtm` before the head, which a later push removed while `approved` stayed. A push after approval no longer leaves a green approved PR stalled with nobody told (#22901).
+
+## 2026-12-11 (v6.138.1)
+
+### Fixed
+
+- **A PR whose required check's producing job was skipped is handed to a person instead of waiting at 060 forever.** When a required context comes from a reusable workflow (`build_main / Check all testing builds successful`) and the caller job was skipped on the head — as workflows do for fork pull requests they refuse — GitHub never creates the context and a re-run repeats the skip. The contributor, trusted-author and self-authored lanes now see the skipped job's check run and report `required-check-skipped:<check>`, which parks the PR at `stage/085-needs-decision` with a caption naming the fix (push the branch to the repository, change the workflow, or merge by hand); the CI tracker's "a push, re-run, or label can start it" hint now says when none of those will (projectbluefin/utah#1836, [#22898](https://github.com/hivecommons/hive/issues/22898)).
+
+## 2026-12-11 (v6.138.0)
+
+### Added
+
+- **While main is red, new hive work stacks on the fix-main PR.** With `governor.stacked_prs.mode` set to `dependent` or `family`, an issue offered for a repository whose default branch is red is told to branch off the open, App-authored fix-main PR's head and open its PR as the next layer of that PR's GitHub native stack (within `max_layers`), so its CI runs on the fixed base and it lands right after the fix; hive-open-pr accepts such a layer while it keeps pausing every other new PR, and PRs already held are not restacked (#22889).
+
+### Fixed
+
+- The OSS-model proxy now logs a failed tool-result spill once per agent, with the cause (for example a workspace it cannot write to), instead of on every oversized result; the result is still truncated safely, and the repeated warning no longer files an `unclassified_error_repeated` self-report (#22885).
+
+## 2026-12-11 (v6.137.0)
+
+### Added
+
+- Active stacking: with `governor.stacked_prs.mode` set to `dependent` or `family`, an issue blocked only by an issue that an open hive PR in the same repository closes is dispatched at once as the next layer of that PR's GitHub native stack, within `max_layers`, instead of waiting for the PR to merge (#22846).
+
+## 2026-12-11 (v6.136.6)
+
+### Fixed
+
+- The boot migration now swaps the literal `hold` the hive's gates put on the hive's own PRs for `ready-for-review` under the default write-back config (it used to tell the write-back gate nothing about who opened the PR, so every swap was refused), logs and counts a gate refusal as `refused` instead of `skipped`, and the default `operations` hold-gated policy no longer tells the agent to label its PR `hold` (#22879).
+
+## 2026-12-11 (v6.136.5)
+
+### Security
+
+- Build with Go 1.26.12 and golang.org/x/net v0.64.0 to pick up fixes for GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
+
 ## 2026-12-10 (v6.136.4)
 
 ### Fixed

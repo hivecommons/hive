@@ -1727,11 +1727,18 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 		return eval, reason, nil
 	}
 	headPushedAt := c.headPushedAt(ctx, owner, repo, number, headSHA, pr)
-	green, reason, err := c.commitGreenForPR(ctx, owner, repo, baseBranch, headSHA, number, headPushedAt, expectedCheckCacheFromContext(ctx))
+	ciState, _, err := c.commitCIForPRSkipping(ctx, owner, repo, baseBranch, headSHA, number, headPushedAt, expectedCheckCacheFromContext(ctx), nil)
+	green, reason := ciState.Green, ciState.Reason
 	if err != nil {
 		return eval, reason, err
 	}
 	if !green {
+		// The job producing the missing required check was skipped on this
+		// head (a fork PR a workflow refuses, #22898): no approval, push or
+		// re-run the lane can make brings it back, so a person decides.
+		if skipped := c.requiredCheckSkippedReason(displayRepo, number, headSHA, ciState, reason); skipped != reason {
+			return eval, skipped, nil
+		}
 		if !relay {
 			// A non-member fork head on a Prow repo gets no presubmits until
 			// someone posts /ok-to-test (#17474); the relay stays read-only.

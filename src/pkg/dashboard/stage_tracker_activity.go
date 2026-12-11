@@ -286,6 +286,7 @@ func stageTrackerCIActivity(pr github.PullRequest, now time.Time) *StageTrackerA
 			out.Since = since
 		}
 	}
+	startup := stageTrackerApplyStartupFailures(out, a, unreported, noRunUnread)
 	check := stageTrackerCheckName(out.Blocker)
 	switch out.State {
 	case "passing":
@@ -295,6 +296,10 @@ func stageTrackerCIActivity(pr github.PullRequest, now time.Time) *StageTrackerA
 			out.Detail = "Every check that branch protection requires has finished on the PR's current commit. " + stageTrackerSkippedChecksSentence(out.ChecksSkipped)
 		}
 	case "failing":
+		if len(startup) > 0 {
+			stageTrackerStartupFailureWords(out, startup)
+			break
+		}
 		out.Caption = "CI failing · " + check + " red"
 		out.Detail = "Required check " + check + " finished without success (failed, timed out, was cancelled, or needs action) on the PR's current commit. A fix or a re-run has to turn it green before CI can pass."
 	case "running":
@@ -339,14 +344,14 @@ func stageTrackerCIActivity(pr github.PullRequest, now time.Time) *StageTrackerA
 			break
 		}
 		out.Caption = "CI waiting · required check " + check + " hasn't reported for this head yet"
-		out.Detail = "Branch protection requires a check named " + check + ", but no check run or commit status with that name exists for the PR's current commit. Usually the workflow that produces it has not been triggered; a push, re-run, or label can start it."
+		out.Detail = "Branch protection requires a check named " + check + ", but no check run or commit status with that name exists for the PR's current commit. Usually the workflow that produces it has not been triggered, and a push, re-run, or label can start it; if the workflow ran and skipped the job that produces it (as some workflows do for a fork pull request), none of those will, and the PR waits on a person."
 	case "unknown":
 		if statusesMissing {
 			out.Caption = "CI unknown · commit statuses not observed for this head"
 			out.Detail = "A required check is reported as a commit status rather than a check run, and hive has not yet fetched commit statuses for the PR's current commit."
 		} else if noRunUnread[out.Blocker] {
 			out.Caption = "CI waiting · required check " + check + " hasn't reported for this head yet"
-			out.Detail = "Branch protection requires a check named " + check + ", but no check run with that name exists for the PR's current commit, and hive has not yet read its commit statuses. Usually the workflow that produces it has not been triggered; a push, re-run, or label can start it."
+			out.Detail = "Branch protection requires a check named " + check + ", but no check run with that name exists for the PR's current commit, and hive has not yet read its commit statuses. Usually the workflow that produces it has not been triggered, and a push, re-run, or label can start it; if the workflow ran and skipped the job that produces it (as some workflows do for a fork pull request), none of those will, and the PR waits on a person."
 		} else {
 			out.Caption = "CI unknown · " + check + " reported but with no conclusion"
 			out.Detail = "Required check " + check + " exists for the PR's current commit but hive cannot read a clear result from it (several runs share the name, or the run ended with no conclusion)."
@@ -1144,4 +1149,68 @@ func trackerAggregateSignOffOnly(agg review.Aggregate) bool {
 		}
 	}
 	return true
+}
+
+// stageTrackerApplyStartupFailures turns a CI track that waits on required
+// checks with no run at all into a failing one when a workflow run on the
+// head ended startup_failure (hivecommons/hive#22916). Such a run creates no
+// check runs, so its required check is absent for good: "hasn't reported
+// yet" would hold the PR, and the decision on it, until CI finished — which
+// it never will without a fix to the workflow file. The unreported names
+// move from pending to failing. Runs held behind the approve-workflows gate
+// keep the waiting state: a person's click, not a fix, moves those. It
+// returns the startup failures it applied, nil when it changed nothing.
+func stageTrackerApplyStartupFailures(out *StageTrackerActivity, a *github.PRCIActivity, unreported []string, noRunUnread map[string]bool) []github.PRWorkflowStartupFailure {
+	if len(a.WorkflowStartupFailures) == 0 {
+		return nil
+	}
+	switch {
+	case out.State == "missing" && (a.WorkflowApproval == nil || a.WorkflowApproval.Pending <= 0):
+	case out.State == "unknown" && noRunUnread[out.Blocker]:
+	default:
+		return nil
+	}
+	absent := append([]string(nil), unreported...)
+	for _, name := range a.Required {
+		if noRunUnread[name] && !slices.Contains(absent, name) {
+			absent = append(absent, name)
+		}
+	}
+	if len(absent) == 0 {
+		return nil
+	}
+	out.ChecksPending = slices.DeleteFunc(out.ChecksPending, func(name string) bool { return slices.Contains(absent, name) })
+	out.ChecksFailing = append(out.ChecksFailing, absent...)
+	out.ChecksFailed += len(absent)
+	lead := a.WorkflowStartupFailures[0]
+	out.State, out.Blocker = "failing", absent[0]
+	if lead.URL != "" {
+		out.URL = lead.URL
+	}
+	if lead.At != nil {
+		out.Since = lead.At
+	}
+	return a.WorkflowStartupFailures
+}
+
+// stageTrackerStartupFailureWords writes the caption and detail of a CI
+// track failing because a workflow on the head failed to start.
+func stageTrackerStartupFailureWords(out *StageTrackerActivity, failures []github.PRWorkflowStartupFailure) {
+	names := make([]string, 0, len(failures))
+	for _, f := range failures {
+		name := strings.TrimSpace(f.Name)
+		if name == "" {
+			name = strings.TrimSpace(f.Path)
+		}
+		if name == "" {
+			name = "(unnamed workflow)"
+		}
+		if f.Path != "" && f.Path != name {
+			name += " (" + f.Path + ")"
+		}
+		names = append(names, name)
+	}
+	out.Caption = "CI failing · " + plural(len(failures), "workflow") + " failed to start (invalid workflow file)"
+	out.Detail = fmt.Sprintf("GitHub refused to start %s on the PR's current commit (startup_failure: the workflow file, or a workflow it calls, is not valid), so no check runs were created and required %s %s will never report on this head. Fix the workflow file and push; the run's page on GitHub shows the error.",
+		strings.Join(names, ", "), pluralVerb(len(out.ChecksFailing), "check", "checks"), strings.Join(out.ChecksFailing, ", "))
 }

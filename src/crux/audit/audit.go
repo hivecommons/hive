@@ -160,6 +160,8 @@ func (c *Chain) Head(ctx context.Context) (Record, error) {
 type FileSink struct {
 	path string
 	mu   chan struct{}
+	// hashField is the member the hash is stored under; "" means fieldHash.
+	hashField string
 }
 
 // NewFileSink returns a sink for path. The file and its parent directory are
@@ -178,7 +180,7 @@ func (s *FileSink) Append(_ context.Context, rec Record) error {
 	if s == nil || s.path == "" {
 		return errors.New("audit: file sink has no path")
 	}
-	line, err := json.Marshal(rec)
+	line, err := encodeRecord(rec, s.hashField)
 	if err != nil {
 		return fmt.Errorf("audit: encode record: %w", err)
 	}
@@ -209,6 +211,9 @@ func (s *FileSink) Head(_ context.Context) (Record, error) {
 	}
 	s.lock()
 	defer s.unlock()
+	if s.hashField != "" && s.hashField != fieldHash {
+		return headRecord(s.path, s.hashField)
+	}
 	recs, err := readRecords(s.path)
 	if err != nil {
 		return Record{}, err

@@ -85,6 +85,14 @@ type podWatch struct {
 	pulledMarker string
 	pulledAt     time.Time
 	extended     bool
+	// pullSince is when a pull (in flight or finished) was first seen;
+	// pullTook is the longest pull time a kubelet Pulled reported; cached is
+	// whether the kubelet reported an image already present. The failure
+	// message names which the pod did, so a slow pull is not read as a sick
+	// node (#22915).
+	pullSince time.Time
+	pullTook  time.Duration
+	cached    bool
 }
 
 func (w *podWatch) waiting() bool  { return !w.since.IsZero() }
@@ -188,13 +196,19 @@ func (l *Launcher) watchStart(ctx context.Context, ns string, st podState, w *po
 		// base grace. A pod whose images are in place and still has not
 		// started is a node problem, not a slow pull.
 		out := jobOutcome{failReason: sandbox.FailReasonJobNeverStarted, reason: st.detail, node: st.node}
+		out.imagesCached = w.cached && w.pullSince.IsZero()
 		if !w.pulledAt.IsZero() {
 			out.pulledFor = elapsed
+			out.pullingFor = max(w.pulledAt.Sub(w.pullSince), w.pullTook)
 		}
 		return out, true
 	}
 	if elapsed >= l.Options.startGraceCap() {
-		return jobOutcome{failReason: sandbox.FailReasonJobStartStalled, reason: st.detail, node: st.node}, true
+		out := jobOutcome{failReason: sandbox.FailReasonJobStartStalled, reason: st.detail, node: st.node}
+		if !w.pullSince.IsZero() {
+			out.pullingFor = now.Sub(w.pullSince)
+		}
+		return out, true
 	}
 	if !w.extended {
 		w.extended = true

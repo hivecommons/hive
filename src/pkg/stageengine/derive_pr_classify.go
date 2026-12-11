@@ -74,6 +74,7 @@ const (
 	promotionLaneSkipReason                = prstage.PromotionLaneSkipReason
 	workflowApprovalRequiredPrefix         = prstage.WorkflowApprovalRequiredPrefix
 	requiredCheckNeverReportedPrefix       = prstage.RequiredCheckNeverReportedPrefix
+	requiredCheckSkippedPrefix             = prstage.RequiredCheckSkippedPrefix
 	stageReasonUnauthorizedPrefix          = prstage.StageReasonUnauthorizedPrefix
 )
 
@@ -648,6 +649,12 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// The configured required check does not exist on this repo and no
 		// other check vouches for the head: the human gate names the check
 		// instead of a bare "needs a person".
+		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}
+	}
+	if strings.HasPrefix(reason, requiredCheckSkippedPrefix) {
+		// The job that produces a required check was skipped on this head,
+		// so the check never reports: polling, a re-run or a label cannot
+		// move it, and the PR waits on a person (hivecommons/hive#22898).
 		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}
 	}
 	if strings.HasPrefix(reason, stageReasonUnauthorizedPrefix) {

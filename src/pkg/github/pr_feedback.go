@@ -135,6 +135,10 @@ type PRFeedback struct {
 	// reviews whose every point the hive has handled
 	// (hivecommons/hive#19538): the sweep re-requests those reviewers.
 	AddressedChangeRequests []AddressedChangeRequest
+	// StaleApprovals are the people's approvals that predate the head
+	// (hivecommons/hive#22901): an APPROVED review on an earlier commit, or
+	// an lgtm a later push took away. The sweep re-requests those reviewers.
+	StaleApprovals []StaleApproval
 }
 
 // Open reports whether the PR can still take a revision.
@@ -160,6 +164,12 @@ type rawPRFeedback struct {
 			Name string `json:"name"`
 		} `json:"nodes"`
 	} `json:"labels"`
+	// TimelineItems are the PR's label events, for the lgtm path of
+	// StaleApprovals (hivecommons/hive#22901). The REST fallback leaves them
+	// empty.
+	TimelineItems struct {
+		Nodes []rawLabelEvent `json:"nodes"`
+	} `json:"timelineItems"`
 	rawPRConversation
 }
 
@@ -178,8 +188,15 @@ var prFeedbackQuery = fmt.Sprintf(`query($owner: String!, $repo: String!, $numbe
       author { __typename login }
       commits(last: 1) { nodes { commit { committedDate } } }
       labels(first: 50) { nodes { name } }
+      timelineItems(last: %d, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
+        nodes {
+          __typename
+          ... on LabeledEvent { createdAt actor { __typename login } label { name } }
+          ... on UnlabeledEvent { createdAt actor { __typename login } label { name } }
+        }
+      }
       comments(last: %d) { nodes { databaseId url body createdAt authorAssociation author { __typename login } } }
-      reviews(last: %d) { nodes { databaseId url body createdAt authorAssociation state author { __typename login } } }
+      reviews(last: %d) { nodes { databaseId url body createdAt authorAssociation state author { __typename login } commit { oid } } }
       reviewThreads(last: %d) {
         nodes {
           id isResolved isOutdated path line
@@ -188,7 +205,11 @@ var prFeedbackQuery = fmt.Sprintf(`query($owner: String!, $repo: String!, $numbe
       }
     }
   }
-}`, prCommentsConversationWindow, prCommentsReviewWindow, prCommentsThreadWindow, prCommentsPerThreadWindow)
+}`, prFeedbackLabelEventWindow, prCommentsConversationWindow, prCommentsReviewWindow, prCommentsThreadWindow, prCommentsPerThreadWindow)
+
+// prFeedbackLabelEventWindow bounds the label events the feedback read
+// fetches; stage labels churn, so it is GraphQL's page maximum.
+const prFeedbackLabelEventWindow = 100
 
 // FetchPRFeedback returns the unanswered human feedback on repo#number. It
 // reads through GraphQL first (one call, carries thread resolution, and has
@@ -254,6 +275,7 @@ func (c *Client) FetchPRFeedback(ctx context.Context, repo string, number int) (
 		AgentReplies:            HiveFeedbackReplies(raw.rawPRConversation, c.isHiveAuthor),
 		RuleCandidates:          RuleCandidates(raw.rawPRConversation, c.isHumanFeedbackAuthor),
 		AddressedChangeRequests: AddressedChangeRequests(raw.rawPRConversation, raw.HeadRefOid, c.isHumanFeedbackAuthor, c.isHiveIdentityComment),
+		StaleApprovals:          StaleApprovals(raw.rawPRConversation, staleApprovalInput{Head: raw.HeadRefOid, HeadCommittedAt: raw.headCommittedAt(), Labels: labels, LabelEvents: raw.TimelineItems.Nodes}, c.isHumanFeedbackAuthor, c.isHiveIdentityComment),
 	}, nil
 }
 
@@ -604,7 +626,8 @@ func (c *Client) fetchPRFeedbackREST(ctx context.Context, owner, repo string, nu
 		}
 		for _, r := range rs {
 			raw.Reviews.Nodes = append(raw.Reviews.Nodes, rawPRComment{DatabaseID: r.GetID(), URL: r.GetHTMLURL(), Body: r.GetBody(),
-				CreatedAt: r.GetSubmittedAt().Time, AuthorAssociation: r.GetAuthorAssociation(), State: r.GetState(), Author: author(r.User)})
+				CreatedAt: r.GetSubmittedAt().Time, AuthorAssociation: r.GetAuthorAssociation(), State: r.GetState(), Author: author(r.User),
+				Commit: &rawPRReviewCommit{OID: r.GetCommitID()}})
 		}
 		page = resp.NextPage
 	}
