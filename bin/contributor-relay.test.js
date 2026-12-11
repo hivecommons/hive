@@ -1347,13 +1347,35 @@ test('#23090 an agy mid-session switch is reported, and a vanished footer is unk
     assert.strictEqual(relay.progressModelFields().model_state, undefined, 'a footer model needs no model_state');
 
     footer = null;
-    assert.strictEqual(relay.refreshDetectedModel(), '', 'no footer: the last model seen is not kept');
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.1-pro', 'one missed capture holds the last footer');
+    assert.strictEqual(relay.refreshDetectedModel(), '', 'a second miss in a row: the last model seen is not kept');
     const fields = relay.progressModelFields();
     assert.strictEqual(fields.model, undefined);
     assert.strictEqual(fields.model_state, 'unknown', 'the hub is told to drop the last model, not left to keep it');
     assert.strictEqual(fields.reasoning_effort, 'default');
     assert.strictEqual(fields.reasoning_effort_source, 'unknown');
     assert.strictEqual(relay.effectiveSelectionFields().model_state, 'unknown', 'terminal frames say so too');
+  } finally { teardown(relay); }
+});
+
+test('#23090 a single missed agy footer capture keeps the model and effort', () => {
+  let footer = '                                        Gemini 3.7 Flash · high';
+  const relay = loadRelay({ backend: 'agy', paneText: () => (footer === null ? '' : agyFooterPane(footer)) });
+  try {
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a failed capture is not a vanished footer');
+    const held = relay.progressModelFields();
+    assert.strictEqual(held.model, 'gemini-3.7-flash');
+    assert.strictEqual(held.model_state, undefined, 'the hub is not told to drop the model');
+    assert.strictEqual(held.reasoning_effort, 'high', 'the observed effort is held with the model');
+    assert.strictEqual(held.reasoning_effort_source, 'observed');
+
+    footer = '                                        Gemini 3.7 Flash · high';
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash');
+    footer = null;
+    assert.strictEqual(relay.refreshDetectedModel(), 'gemini-3.7-flash', 'a footer in between restarts the count');
   } finally { teardown(relay); }
 });
 

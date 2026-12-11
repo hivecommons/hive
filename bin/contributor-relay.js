@@ -5946,10 +5946,32 @@ function parseAgyFooter(text) {
 const AGY_FOOTER_REUSE_MS = 2000;
 let agyFooterCache = { at: 0, value: null };
 
+// One capture without the footer (a picker drawn over it for a moment, a
+// failed tmux capture) is not yet evidence that the model is gone, so the last
+// footer is held until AGY_FOOTER_MISSES_TO_CLEAR captures in a row miss it.
+// Otherwise a single unlucky tick tells the hub to drop a model it knew, and
+// the run can finish recorded as unknown (#23090).
+const AGY_FOOTER_MISSES_TO_CLEAR = 2;
+let agyLastFooter = null;
+let agyFooterMisses = 0;
+
 function readAgyFooter() {
   const now = Date.now();
   if (agyFooterCache.at && now - agyFooterCache.at < AGY_FOOTER_REUSE_MS) return agyFooterCache.value;
-  const value = parseAgyFooter(capturePaneText());
+  let value = parseAgyFooter(capturePaneText());
+  if (value) {
+    agyLastFooter = value;
+    agyFooterMisses = 0;
+  } else if (agyLastFooter) {
+    agyFooterMisses += 1;
+    if (agyFooterMisses < AGY_FOOTER_MISSES_TO_CLEAR) {
+      console.log(`agy footer not found on this capture; keeping ${agyLastFooter.model} until ${AGY_FOOTER_MISSES_TO_CLEAR} captures in a row miss it`);
+      value = agyLastFooter;
+    } else {
+      agyLastFooter = null;
+      agyFooterMisses = 0;
+    }
+  }
   agyFooterCache = { at: now, value };
   return value;
 }
@@ -6298,9 +6320,10 @@ function refreshDetectedModel() {
   // AGENT_MODEL wins over detection for the primary exactly as before; the
   // advisor has no env var, so it is always what the CLI reports.
   const m = sel ? (MODEL ? '' : sel.model) : detectRunningModel();
-  // #23090: agy's footer is a live reading, not a record. When it is gone
-  // (a picker over it, an unknown format, a pane that could not be
-  // captured) the model is unknown again rather than the last one seen.
+  // #23090: agy's footer is a live reading, not a record. When it stays gone
+  // (a picker over it, an unknown format, a pane that could not be captured)
+  // for AGY_FOOTER_MISSES_TO_CLEAR captures in a row, the model is unknown
+  // again rather than the last one seen.
   if (BACKEND === 'agy' && !m && detectedModel) {
     console.log(`${BACKEND} footer no longer names a model; reporting it as unknown (was ${detectedModel})`);
     detectedModel = '';
