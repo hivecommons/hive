@@ -16,6 +16,9 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard/skin"
 )
 
+// schemaJSON is skin.SchemaJSON, a variable so the test can make it fail.
+var schemaJSON = skin.SchemaJSON
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
 }
@@ -30,7 +33,7 @@ func run(args []string, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	want, err := skin.SchemaJSON()
+	want, err := schemaJSON()
 	if err != nil {
 		fmt.Fprintln(stderr, "gen:", err)
 		return 2

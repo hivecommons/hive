@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,5 +61,18 @@ func TestRunErrors(t *testing.T) {
 				t.Fatalf("exit %d, want 2 (stderr %q)", code, stderr.String())
 			}
 		})
+	}
+}
+
+func TestRunReportsSchemaError(t *testing.T) {
+	orig := schemaJSON
+	t.Cleanup(func() { schemaJSON = orig })
+	schemaJSON = func() ([]byte, error) { return nil, errors.New("boom") }
+	var stderr bytes.Buffer
+	if code := run([]string{"-out", filepath.Join(t.TempDir(), "x.json")}, &stderr); code != 2 {
+		t.Fatalf("exit %d, want 2 (stderr %q)", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "boom") {
+		t.Fatalf("stderr %q does not carry the schema error", stderr.String())
 	}
 }
