@@ -593,7 +593,17 @@ func (s *Store) Sweep(obs []Observation, threshold int) map[string]Result {
 			// branch returned here unconditionally, BEFORE the green branch
 			// below, so a PR that had recovered stayed escalated in the ledger
 			// and on the forge until a human noticed (hivecommons/hive#9473).
-			if !o.Red && !o.Pending {
+			//
+			// Only an escalation this ledger raised (RaisedHere) is lifted,
+			// and never one on a PR parked for a person's decision
+			// (AwaitingDecision). A needs-human an agent or a person placed
+			// is not a CI escalation, so a green head does not answer it:
+			// it stays until a person removes it (hivecommons/hive#23096,
+			// where a governance "owner must approve" ask was lifted ten
+			// minutes after it was asked and the PR merged unanswered). An
+			// entry written before RaisedHere existed reads false and keeps
+			// its label for a person to lift.
+			if !o.Red && !o.Pending && e.RaisedHere && !o.AwaitingDecision {
 				s.unparkLocked(e)
 				results[key] = Result{
 					Unparked:     true,
@@ -609,7 +619,7 @@ func (s *Store) Sweep(obs []Observation, threshold int) map[string]Result {
 			// GitHub would merge the PR as it stands. Only an escalation the
 			// hive raised itself is lifted here: a person's needs-human, or
 			// one this ledger merely observed, waits for a fully green head.
-			if e.RaisedHere && o.RequiredGreen {
+			if e.RaisedHere && o.RequiredGreen && !o.AwaitingDecision {
 				s.unparkLocked(e)
 				results[key] = Result{
 					Unparked:     true,
@@ -1122,6 +1132,12 @@ func (s *Store) SetReporterTrustReason(repo string, number int, reason string) b
 	}
 	if e.ReporterTrustReason == reason {
 		return e.Escalated
+	}
+	if reason == "" && e.ReporterTrustReason != "" && !e.Escalated {
+		// The released gate's needs-human was the hive's own policy hold,
+		// not a person's ask: the green lift may take it off, as it did
+		// before that lift required RaisedHere (hivecommons/hive#23096).
+		e.RaisedHere = true
 	}
 	e.ReporterTrustReason = reason
 	e.UpdatedAt = s.now()

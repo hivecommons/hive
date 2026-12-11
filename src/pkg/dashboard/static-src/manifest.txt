@@ -57,6 +57,7 @@ glue/style-close-body-open.html
 js/auth-headers.js
 js/reader.js
 js/boot.js
+js/skin-engine.js
 glue/boot-script-close.html
 html/auth.html
 html/root-notices.html

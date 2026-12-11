@@ -37,8 +37,15 @@ const (
 // issue the requesting agent itself filed WITHOUT --claim
 // (hivecommons/hive#17299): filing it unclaimed asked for outside help, so
 // the filer does not start it later and race a contributor who took it up.
-// The reason ends with the filing agent's name.
+// The prefix is followed by the filing agent's name.
 const ClaimBlockReasonFiledForHelpPrefix = "filed for outside help by "
+
+func filedForHelpBlockReason(filedBy, agent string) string {
+	if filedBy != "" && strings.EqualFold(filedBy, strings.TrimSpace(agent)) {
+		return ClaimBlockReasonFiledForHelpPrefix + filedBy + "; it was filed without --claim, so it is open for others — leave it to them unless a maintainer removes the filed-for-help marker"
+	}
+	return ""
+}
 
 const filedForHelpMarkerPrefix = "<!-- hive:filed-for-help "
 
@@ -241,8 +248,17 @@ func issueUmbrellaLabel(labels []string, spekUmbrella bool) string {
 // to start fresh work uses IssueDispatchBlockReason, which adds the open-PR
 // guard (hivecommons/hive#14799).
 func (c *Client) IssueClaimBlockReason(ctx context.Context, repo string, number int) (string, error) {
+	return c.IssueAgentClaimBlockReason(ctx, repo, number, "")
+}
+
+// IssueAgentClaimBlockReason checks a PR-backed start without asking whether
+// an open PR covers the issue: that PR can be the agent's own.
+func (c *Client) IssueAgentClaimBlockReason(ctx context.Context, repo string, number int, agent string) (string, error) {
 	gate, err := c.issueClaimGate(ctx, repo, number)
-	return gate.reason, err
+	if err != nil || gate.reason != "" {
+		return gate.reason, err
+	}
+	return filedForHelpBlockReason(gate.filedForHelpBy, agent), nil
 }
 
 // issueClaimGateResult is what one issue read told the claim gate: the

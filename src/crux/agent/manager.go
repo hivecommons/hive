@@ -317,8 +317,11 @@ type AgentProcess struct {
 	// with m.mu HELD for the entire delivery, so a poller that had to take
 	// m.mu to read this would serialize behind the very delivery it is trying
 	// to observe.
-	kickDelivering   atomic.Bool
-	lastTokenRestart time.Time // cooldown for auto-restart after token detection
+	kickDelivering atomic.Bool
+	// Inference prompt dismissal single-flight and timeout-WARN dedupe; see dismissInferencePrompts.
+	promptDismissRunning       atomic.Bool
+	promptDismissTimeoutWarned atomic.Bool
+	lastTokenRestart           time.Time // cooldown for auto-restart after token detection
 	// Last prompt-timeout WARN pane dump (UnixNano) and dumps demoted to INFO
 	// since; atomics as concurrent kick waits run without m.mu (#19376).
 	promptTimeoutDumpAt          atomic.Int64
