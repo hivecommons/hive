@@ -38,16 +38,13 @@ const (
 	stackHoldIsTracking  = "issue is the red-main tracking issue"
 )
 
-// planRedMainLayer decides whether issue, offered while its repository's
+// planRedMainLayerOwned decides whether issue, offered while its repository's
 // default branch is red (fact), is dispatched as the next layer on the
 // fix-main PR. It returns the plan, or the reason the issue is offered as
 // before.
-func planRedMainLayer(issue github.Issue, fact *github.RedMainFact, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool) (stackLayerPlan, string) {
-	return planRedMainLayerOwned(issue, fact, pol, prs, native, nil)
-}
-
-// planRedMainLayerOwned is planRedMainLayer with the second ownership test
-// for the fix-main PR (prereqOwned, #22903).
+//
+// owned is the second ownership test for the fix-main PR (prereqOwned,
+// #22903).
 func planRedMainLayerOwned(issue github.Issue, fact *github.RedMainFact, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool, owned func(github.PullRequest) bool) (stackLayerPlan, string) {
 	if !stackActive(pol.Mode) {
 		return stackHoldPlan(stackHoldModeOff)

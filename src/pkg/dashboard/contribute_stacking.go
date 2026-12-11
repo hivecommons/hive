@@ -2,6 +2,8 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -15,7 +17,7 @@ import (
 // Active stacking in contributor-relay selection (hivecommons/hive#22903,
 // part of #22840).
 //
-// With governor.stacked_prs.mode dependent or family for a repository, the
+// With the stacked-PRs mode dependent or family for a repository, the
 // relay runs the scheduler's stack planners (scheduler.PlanRelayStacks) over
 // one selection pass, so contributor sessions get the same stacked offers the
 // hive's own agents get from a kick:
@@ -145,10 +147,39 @@ func (h *ContributeWSHub) relayStackView(repos []FrontendRepo, inFlight map[stri
 	}
 }
 
+// relayStackBranchRe is the branch-name shape a stacked base may have
+// before the relay prompt names it in git and gh commands: the prompt's
+// release-line guard (taskBaseBranchForIssue) never takes a PR head, so the
+// stack base is checked here instead.
+var relayStackBranchRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+
+// relayStackBaseSafe reports whether plan's base branch may be written into
+// a prompt: empty (a family bottom layer on the default branch) or a plain
+// branch name with no "..", no trailing "/" or ".lock".
+func relayStackBaseSafe(plan scheduler.StackLayerPlan) bool {
+	base := plan.BaseBranch()
+	if base == "" {
+		return true
+	}
+	return relayStackBranchRe.MatchString(base) && !strings.Contains(base, "..") &&
+		!strings.HasSuffix(base, "/") && !strings.HasSuffix(base, ".lock")
+}
+
 // relayStackPromptSection is the stacked-dispatch block appended to a
-// planned task's prompt.
+// planned task's prompt. For a layer on a prerequisite it replaces the
+// prompt's base-branch instruction with the prerequisite's head.
 func relayStackPromptSection(plan scheduler.StackLayerPlan) string {
-	return "\n\n" + plan.RelayInstruction() + "\n"
+	var b strings.Builder
+	b.WriteString("\n\n")
+	b.WriteString(plan.RelayInstruction())
+	if base := plan.BaseBranch(); base != "" {
+		fmt.Fprintf(&b, " This stacked base replaces the base-branch instruction above: run 'git fetch upstream', "+
+			"start your work branch with 'git checkout -b <your-branch> upstream/%s', open the PR with "+
+			"'gh pr create --base %s', and confirm before you report done that the PR's base is '%s'. "+
+			"Never push to '%s' itself.", base, base, base, base)
+	}
+	b.WriteString("\n")
+	return b.String()
 }
 
 // recordRelayBuiltPR writes a verified contributor PR to the relay stack

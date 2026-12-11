@@ -1593,12 +1593,19 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, skippedUnmint
 				filtered[filterAdmission]++
 				continue
 			}
+			if ok && !relayStackBaseSafe(plan) {
+				// A head branch the prompt cannot name safely: fail closed.
+				h.logger.Warn("[contribute-ws] active stacking: prerequisite head is not a plain branch name; not stacked",
+					"repo", cand.repoFull, "number", cand.number, "prereq", plan.Prereq)
+				if cand.stackBlocked {
+					filtered[filterAdmission]++
+					continue
+				}
+				ok = false
+			}
 			if ok {
 				p := plan
 				cand.stack = &p
-				if base := p.BaseBranch(); base != "" {
-					cand.targetBranch = base
-				}
 				h.logger.Info("[contribute-ws] active stacking: offered as a stack layer",
 					"repo", cand.repoFull, "number", cand.number, "prereq", p.Prereq,
 					"base", p.BaseRef, "layer", p.Layer, "family", p.Family, "fixes_main", p.FixesMain)
