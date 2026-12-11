@@ -1,0 +1,1 @@
+- fix: a finished fix-pr task now shows in contributor activity as a fix attempt and writes a `relay_fix_task_finished` audit row naming the task and PR(s), without counting as a completed task, a reward or proof of CI or merge (#23086)
