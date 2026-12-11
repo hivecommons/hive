@@ -823,6 +823,7 @@ func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage
 func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID string) bool {
 	c.mu.Lock()
 	assign, ok := c.fixTasks[taskID]
+	dispatchedAt := c.fixTasksAt[taskID]
 	if ok {
 		c.dropFixTaskLocked(taskID)
 	}
@@ -845,6 +846,7 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 				continue
 			}
 			ok = true
+			dispatchedAt = d.At
 			for _, it := range d.Items {
 				prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number})
 			}
@@ -853,6 +855,7 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 			return false
 		}
 	}
+	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
 	if sched.CompleteDispatch(user, taskID) {
 		now := time.Now()
 		for _, pr := range prs {
@@ -866,6 +869,43 @@ func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID strin
 	}
 	return true
 }
+
+// recordFixTaskFinished books a settled fix-pr task in the contributor
+// activity feed and the audit log (hivecommons/hive#23086). It runs once per
+// task: completeFixTask reaches it only after taking the task off the
+// connection or the scheduler. The feed action is deliberately not
+// "completed": that one reads as a merged PR on the battle log and feeds the
+// success streaks, while a finished fix attempt proves neither CI nor merge.
+// Nothing here touches currentTask, rewards or the run ledger.
+func (h *ContributeWSHub) recordFixTaskFinished(c *ContributorConnection, taskID string, prs []WSFixPR, dispatchedAt time.Time) {
+	if c == nil || c.profile == nil {
+		return
+	}
+	refs := make([]string, 0, len(prs))
+	for _, pr := range prs {
+		refs = append(refs, fmt.Sprintf("%s#%d", pr.Repo, pr.Number))
+	}
+	c.mu.Lock()
+	role, cli, model := c.role, c.cliBackend, c.model
+	effort, effortSource, adv := c.reasoningEffort, c.reasoningEffortSource, c.advisor()
+	c.mu.Unlock()
+	desc := fmt.Sprintf("%s %s (task %s)", taskKindFixPR, strings.Join(refs, ", "), taskID)
+	h.addActivity(c.profile.GitHubUsername, activityFixAttemptFinished, role, cli, model, effort, effortSource, desc, adv)
+	task := &WSTaskAssign{TaskID: taskID}
+	if len(prs) > 0 {
+		task.Repo, task.Number = prs[0].Repo, prs[0].Number
+	}
+	kv := []any{"kind", taskKindFixPR, "prs", strings.Join(refs, " "),
+		"backend", auditRelayText(cli), "model", auditRelayText(model)}
+	if d, ok := runDurationSeconds(dispatchedAt, time.Now()); ok {
+		kv = append(kv, "duration_s", int(d))
+	}
+	h.auditRelay(c, agentaudit.AuditRelayFixTaskFinished, task, kv...)
+}
+
+// activityFixAttemptFinished is the feed action for a fix-pr task the relay
+// reported done (hivecommons/hive#23086).
+const activityFixAttemptFinished = "finished fix attempt"
 
 // adoptInFlightFixTask records on c a fix-pr dispatch the scheduler still
 // books to c's contributor but that c never saw assigned (the relay
