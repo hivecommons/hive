@@ -174,6 +174,8 @@ A skin document may carry `digest: sha256:<hex>`, computed over the canonical JS
 
 Each embedded theme preset in `src/pkg/dashboard/theme/themes/` becomes a built-in skin with ID `hive/<theme-id>` (e.g., `hive/nord`, `hive/cyberpunk`). They are selectable but never editable in place; a person duplicates one to change it. The catalogue at `GET /api/skins` lists built-ins and installed documents together.
 
+Beside the presets, the authored launch collection (RFC #22969 S-47/S-48) ships in the binary: one YAML document per skin under `src/pkg/dashboard/skin/launch/` — Mixtape 2000, Boomstick '96, Neon Coast, Laserdisc Quest, Insert Coin, Cartridge, Mission Control, Blueprint, Broadsheet, Honeybee Junior, Calm Hive and the Wallboard TV default — each carrying its own palette, typography, feel, per-device layouts and chart choices. They resolve through the same `hive/<slug>` refs (`hive/wallboard`, `hive/mixtape-2000@1.0.0`, ...) and are never editable in place either.
+
 ## Cross-references
 
 - ADR-0102: `src/docs/adr/0102-dashboard-skins-layers-marketplace.md`
