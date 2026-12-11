@@ -19,7 +19,8 @@ type CIPressureProbe struct {
 	// OldestQueued is the age of the oldest queued run seen on the first page
 	// (0 when none is queued). Runs list newest-first, so with more than one
 	// page queued it is a lower bound; the count alone already marks that
-	// repo saturated.
+	// repo saturated. Runs older than ciPressureStaleQueuedAfter are left out
+	// of it and of Queued.
 	OldestQueued time.Duration
 	// QueuedJobs / RunningJobs are the org-wide job counts
 	// (ProbeCIPressureOrgJobs, hivecommons/hive#22936); zero when that probe
@@ -31,10 +32,18 @@ type CIPressureProbe struct {
 // CIPressureProbeCalls is the list-call budget per repo per probe.
 const CIPressureProbeCalls = 2
 
+// ciPressureStaleQueuedAfter is the age past which a queued run is not CI
+// demand. GitHub fails a run that waits more than 24h for a runner, so a run
+// still reported queued after that is a ghost (zero jobs, cannot be
+// cancelled or deleted) that would hold the level at saturated for good
+// (hivecommons/hive#22974).
+const ciPressureStaleQueuedAfter = 24 * time.Hour
+
 // ProbeCIPressure reads queued and in-progress run counts for repo with
 // exactly CIPressureProbeCalls list calls: one queued page (per_page=100, for
 // the total and the oldest age) and one in_progress page (per_page=1, total
-// only).
+// only). First-page queued runs older than ciPressureStaleQueuedAfter are
+// dropped from both the total and the oldest age.
 func (c *Client) ProbeCIPressure(ctx context.Context, repo string, now time.Time) (CIPressureProbe, error) {
 	var out CIPressureProbe
 	queued, _, err := c.client.Actions.ListRepositoryWorkflowRuns(ctx, c.org, repo, &gh.ListWorkflowRunsOptions{
@@ -46,7 +55,12 @@ func (c *Client) ProbeCIPressure(ctx context.Context, repo string, now time.Time
 	out.Queued = queued.GetTotalCount()
 	for _, run := range queued.WorkflowRuns {
 		if t := run.GetCreatedAt(); !t.IsZero() {
-			if age := now.Sub(t.Time); age > out.OldestQueued {
+			age := now.Sub(t.Time)
+			if age > ciPressureStaleQueuedAfter {
+				out.Queued--
+				continue
+			}
+			if age > out.OldestQueued {
 				out.OldestQueued = age
 			}
 		}
