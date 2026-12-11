@@ -2013,6 +2013,11 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 		// A PR whose verdict asks a person takes the answer whatever its
 		// stage label says.
 		PRDecisionAsked: prDecisionAskedFunc(cfg, logger),
+		// `/hive decision reroute` on a PR parked for a decision runs the
+		// dashboard's Reroute (hivecommons/hive#23077).
+		PRReroute: func(ctx context.Context, repo string, number int, actor, to string) string {
+			return dashSrv.RerouteFromDecision(ctx, repo, number, actor, to)
+		},
 		PRAudit: func(event github.PullRequestDecisionEvent) {
 			if dashSrv == nil {
 				return
