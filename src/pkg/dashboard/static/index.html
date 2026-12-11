@@ -4553,6 +4553,9 @@
     body.kiosk-mode .usage-mini, body.ham-chromeless .usage-mini { display: none; }
     @media (max-width: 600px) {
       .usage-mini { right: calc(var(--sp-4) + env(safe-area-inset-right, 0px)); }
+      /* 12px phone text floor (#22814): the percentage and the tooltip's
+         reset line and account email were --fs-xs (10.88px). */
+      .usage-mini__pct, .usage-mini__tip { font-size: var(--fs-sm); }
     }
     /* On a phone the corner block sat over the page's own header controls
        (the activity monitor's ⚙ ⧉ ⛶ 📺, hivecommons/hive#22815): it is
@@ -8021,6 +8024,26 @@
       .ham-compact .ham-chips { display: inline-flex; flex: 0 0 auto; }
       .ham-compact .ham-chip { flex: 0 0 auto; min-height: var(--tap-target); font-size: var(--fs-sm); white-space: nowrap; }
       .ham-compact-more[data-ham-active] { background: var(--panel-strong); color: var(--text); border-color: var(--line-strong); }
+      /* Reclaim the Merged chip's width for the filter strip (#22814): at
+         390px the chip left .ham-compact-scroll about 101px, so "PRs"
+         clipped and "Issues" was off screen. The bee stays as the chip's
+         label and the count keeps its odometer; the word "Merged" is
+         visually hidden but stays in the button's accessible name. */
+      #activity-monitor-section .ham-merged-count { gap: var(--sp-1); padding-left: var(--sp-2); padding-right: var(--sp-2); }
+      #activity-monitor-section .ham-merged-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+      /* Scroll affordance (#22814): the strip hides its scrollbar, so fade
+         the edge that has more chips beyond it. A scroll-driven animation
+         on the strip's own scroll position switches the fade: right edge at
+         the start, both edges mid-way, left edge at the end. A strip that
+         fits has an inactive timeline and so no fade. */
+      @keyframes ham-compact-edge {
+        from, 2% { -webkit-mask-image: linear-gradient(to left, transparent 0, black var(--sp-7)); mask-image: linear-gradient(to left, transparent 0, black var(--sp-7)); }
+        3%, 97% { -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--sp-7), black calc(100% - var(--sp-7)), transparent 100%); mask-image: linear-gradient(to right, transparent 0, black var(--sp-7), black calc(100% - var(--sp-7)), transparent 100%); }
+        98%, to { -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--sp-7)); mask-image: linear-gradient(to right, transparent 0, black var(--sp-7)); }
+      }
+      @supports (animation-timeline: scroll()) {
+        .ham-compact-scroll { animation-name: ham-compact-edge; animation-duration: auto; animation-timing-function: linear; animation-fill-mode: both; animation-timeline: scroll(self inline); }
+      }
       #activity-monitor-section { --fs-2xs: var(--fs-sm); --fs-xs: var(--fs-sm); --ham-odo-digit: var(--fs-sm); }
     }
     @media (max-width: 768px) {
@@ -9287,6 +9310,9 @@
     .run-live-last.stall { color: var(--red); }
     .background-activity { display: inline-flex; align-items: center; gap: var(--sp-2); padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--r-pill); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
     .background-activity.active { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
+    /* 12px phone text floor (#22814): the top bar's "idle" label was
+       --fs-xs (10.88px) in the phone top bar tier. */
+    @media (max-width: 768px) { .background-activity { font-size: var(--fs-sm); } }
     @keyframes run-live-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 45%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
     @media (prefers-reduced-motion: reduce) { .run-live-dot.active { animation: none; } }
     .run-detail-panel { grid-column: 1 / -1; margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--card-bg); padding: var(--sp-4); display: grid; gap: var(--sp-4); }
@@ -11161,7 +11187,7 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
           <button type="button" class="ham-chip ham-compact-more" id="activity-monitor-filters" data-action="openStageTrackerFilterSheet" aria-haspopup="dialog" aria-expanded="false" title="Repo, search, since, author, decisions, sort, group, per page and labels">⋯ Filters<span class="ham-chip-n" hidden>0</span></button>
         </div>
         <span class="ham-sticky-live" id="activity-monitor-merged-live" role="status" aria-live="polite"></span>
-        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg>Merged <span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span></button>
+        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span></button>
         <div class="ham-merged-pop" id="activity-monitor-merged-pop" role="dialog" aria-label="Recent merges" hidden></div>
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>

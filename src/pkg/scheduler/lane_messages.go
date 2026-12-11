@@ -19,6 +19,7 @@ func (s *Scheduler) buildScannerMessage(issues []github.Issue, actionable *githu
 	b.WriteString("[agent:scanner]\n")
 	b.WriteString("YOUR WORK LIST (pre-filtered — hold/ADOPTERS/drafts excluded, classified):\n")
 	b.WriteString(s.issueFilterNotice())
+	b.WriteString(s.ciPressureClaimNotice("scanner"))
 
 	scannerIssues := issues
 
@@ -297,6 +298,7 @@ func (s *Scheduler) buildGenericMessage(agentName string, issues []github.Issue,
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("[agent:%s]\n", agentName))
 	b.WriteString(s.issueFilterNotice())
+	b.WriteString(s.ciPressureClaimNotice(agentName))
 
 	agentIssues := filterByLane(issues, baseName)
 	if len(agentIssues) > 0 {

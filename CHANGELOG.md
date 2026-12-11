@@ -11,6 +11,51 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-11 (v6.142.2)
+
+### Changed
+
+- docs: CI health advisor design doc (#22952)
+
+### Fixed
+
+- An ambiguous label write no longer stays refused and reported as `effect_ledger_op_stuck` forever: label mutations now expire past the unresolved TTL like issue creates and comments, so the next attempt reapplies the label (#22958).
+- A hub answering 502, 503 or 504 while it restarts no longer files a selfreport_upstream_write_failed fleet issue; the publisher already retries it.
+
+## 2026-12-11 (v6.142.1)
+
+### Fixed
+
+- **Activity monitor filter strip and phone chrome are easier to use on a phone** (hivecommons/hive#22814). On phones the Merged chip drops its word label (the bee and count stay), so the compact filter strip has room for "PRs" and "Issues", and the strip now fades the edge that has more chips beyond it. The top bar "idle" label and the usage gauges' percentage, reset line and account email now meet the 12px phone text floor.
+
+## 2026-12-11 (v6.142.0)
+
+### Added
+
+- **CI pressure now pauses new implementation work at busy, and can read the org-wide hosted-runner job load.** With `governor.ci_pressure.mode: enforce` and a repository at `busy` or worse, the contributor relay stops admitting new issue tasks there (`ci_pressure` in `task_unavailable.filtered`, logged as `ci pressure: relay admission paused` with the level and queue numbers), standby auto-dispatch skips such an item, and the hive's implementing kicks no longer offer that repository's issues and carry a `CI PRESSURE` notice. Fix-pr tasks, reviews and eval tasks continue. `observe` only logs what would pause, and `off` changes nothing. Under `scope: org` the new optional thresholds `queued_jobs_busy`, `queued_jobs_saturated`, `running_jobs_busy` and `running_jobs_saturated` (default off) turn on a cached, bounded org-wide reading of queued and running jobs, so a per-org concurrent-job cap shows up in the level. The counts appear in `/api/status` as `ciPressure.queuedJobs` / `runningJobs`. (hivecommons/hive#22936)
+- **Relay-opened PRs can be the bottom layer of an active stack.** With `governor.stacked_prs.mode` set to `dependent` or `family`, a same-repo, non-fork prerequisite PR that the relay's ownership record says the relay opened now counts as the hive's own for dependent and fix-main stacking, like an App-authored PR; a person's PR without a record and a fork are still held, and `mode: off` is unchanged (#22907).
+
+### Changed
+
+- The reviewer queue policy now defines a breadth review for small docs-only or test-only PRs with no trust, security, verify, workflow or policy surface (a verdict plus one short comment) and tells the reviewer to cover several of those before spending the rest of a kick on one full review, so a single XL/XXL PR no longer consumes the whole 40-call budget (#22902).
+
+### Fixed
+
+- **A maintainer's change request on a PR whose fix cycle cap is spent no longer reads as "the hive is fixing it".** When the cap made the head's review verdict `requires_human` (`fixer-exhausted:N`), the dashboard row moved to Not yours after a `CHANGES_REQUESTED` review or `/hive decision <instruction>`, though no fix kick is sent for that head, so the PR sat with nobody. The row now stays Yours (`review_loop_cap`), says the cap is reached and no fix kick will be sent, and names the ways out: push the fix yourself, `/hive decision approve`, or close it. (hivecommons/hive#22831)
+- fix: pass the relay lookup to the remaining stacking callers (#22957)
+- The `hive-relays` init container of sandboxed kick Jobs now pulls a few-MB `hive-relays` image published beside the hive image instead of the multi-GB hive image, so bandwidth-limited spokes can start kicks within the start grace; hive falls back to its own image when no published relay image is known, and `relay_image: hive` keeps the old behaviour (#22883).
+
+## 2026-12-11 (v6.141.0)
+
+### Added
+
+- **Draft-first PRs, per-repo opt-in.** With `project.draft_first` or `project.repo_policies[].draft_first` on, `hive-open-pr` opens the agent's PR as a draft carrying a hidden marker, relay contributors are asked to open theirs with `--draft`, and the PR is marked ready for review when the work is complete: for hive agents once the head has not moved for `project.draft_first_settle` (default 15m), for relay contributors when the hub verifies the task's completion. The repository's full PR suite then runs once on the finished head instead of on every intermediate push. A PR someone moved between draft and ready is never touched. Draft-first drafts age from their last update for the stale-draft list and are still offered as stack prerequisites. Off by default, and off changes nothing. (hivecommons/hive#22937)
+- The hive and contributor images now ship the OpenSpec (`openspec` 2.3.0) and Spec Kit (`specify` 1.4.9) CLIs at the versions `src/pkg/openspec` and `src/pkg/speckit` are pinned to, each downloaded from its published release, SHA-256-verified before install, and installed exactly once on PATH. Selecting `runs.engine: openspec` or `runs.engine: speckit` no longer probes "binary not available".
+
+### Fixed
+
+- An enforcing review gate can no longer hold every green PR at `no-review-bundle` with nothing producing a verdict. Setting `review.require_approval: true` now implies `review.fan_out` (with one prominent warning naming both keys), the resolved value covers the event-driven derivation, and a head with no verdict while the planner is not dispatching reads the new gate outcome `review-dispatch-disabled` instead of implying a review is on its way. A head starved of a free reviewer past `review.stall_report_cycles` (default 6), or dispatch disabled while green PRs are open, files one deduped self-report through the existing fleet-report observation channel and closes it when the condition clears, and the reviewer lane's queue depth now counts PRs at `stage/050-review-pending` rather than issues (it read 0 while green PRs waited). `changes-requested:*` and the trusted-human approval override are unchanged ([#22933](https://github.com/hivecommons/hive/issues/22933)).
+
 ## 2026-12-11 (v6.140.1)
 
 ### Fixed

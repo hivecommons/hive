@@ -348,6 +348,10 @@ governor.ci_pressure.queued_saturated # CI pressure saturated threshold, queued 
 governor.ci_pressure.oldest_queued_busy # CI pressure busy threshold, oldest queued age (#22649); yaml-only
 governor.ci_pressure.oldest_queued_saturated # CI pressure saturated threshold, oldest queued age (#22649); yaml-only
 governor.ci_pressure.scope # CI pressure scope, repo or org (#22649); yaml-only
+governor.ci_pressure.queued_jobs_busy # CI pressure org-wide queued-jobs busy threshold (#22936); yaml-only
+governor.ci_pressure.queued_jobs_saturated # CI pressure org-wide queued-jobs saturated threshold (#22936); yaml-only
+governor.ci_pressure.running_jobs_busy # CI pressure org-wide running-jobs busy threshold (#22936); yaml-only
+governor.ci_pressure.running_jobs_saturated # CI pressure org-wide running-jobs saturated threshold (#22936); yaml-only
 governor.dependency_bot_rebase_after_s # stranded dependency-bot PR window (bot_rebase_request); yaml-only
 governor.inference_resilience.connect_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.idle_stream_timeout_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
