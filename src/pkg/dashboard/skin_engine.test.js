@@ -9,6 +9,12 @@ const vm = require('node:vm');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, 'static-src/js', f), 'utf8');
 
+// The engine runs in a vm realm, so its objects carry that realm's
+// Object.prototype and deepStrictEqual (which compares prototypes) can never
+// match a same-looking object from this realm. Compare the JSON instead; the
+// engine builds its result objects with a fixed key order.
+const sameJson = (a, b) => assert.equal(JSON.stringify(a), JSON.stringify(b));
+
 function loadEngine(globals) {
   const elements = {};
   const mk = (id) => {
@@ -39,7 +45,9 @@ function loadEngine(globals) {
     fetch: () => Promise.resolve({ ok: false, json: () => Promise.resolve(null) }),
   };
   const ctx = vm.createContext(Object.assign(defaults, globals || {}));
-  vm.runInContext(read('skin-engine.js') + '\nthis.resolve = hiveSkinResolve; this.select = hiveSkinSelect; this.selected = hiveSkinSelected; this.apply = hiveSkinApply; this.reset = hiveSkinReset;', ctx);
+  // The engine attaches its API to window (it runs inside the dashboard's
+  // shared script scope), so reach it through window, not bare identifiers.
+  vm.runInContext(read('skin-engine.js') + '\nthis.resolve = window.hiveSkinResolve; this.select = window.hiveSkinSelect; this.selected = window.hiveSkinSelected; this.apply = window.hiveSkinApply; this.reset = window.hiveSkinReset; this.current = window.hiveSkinCurrent;', ctx);
   ctx.elements = elements;
   return ctx;
 }
@@ -49,23 +57,23 @@ test('resolve order: safe mode, try-on, stored pick, default', () => {
   const resolve = ctx.resolve;
 
   // ?skin=off wins over everything and never persists.
-  assert.deepEqual(resolve({ param: 'off', stored: 'hive/nord' }), { ref: 'off', safe: true, persist: false });
+  sameJson(resolve({ param: 'off', stored: 'hive/nord' }), { ref: 'off', safe: true, persist: false });
   // ?skin=<ref> is a try-on for the tab.
-  assert.deepEqual(resolve({ param: 'hive/nord', stored: 'hive/cyberpunk' }), { ref: 'hive/nord', safe: false, persist: false });
+  sameJson(resolve({ param: 'hive/nord', stored: 'hive/cyberpunk' }), { ref: 'hive/nord', safe: false, persist: false });
   // The stored per-device pick applies when viewer choice is on.
-  assert.deepEqual(resolve({ param: '', stored: 'hive/nord' }), { ref: 'hive/nord', safe: false, persist: true });
-  assert.deepEqual(resolve({ param: '', stored: 'clubanderson/honey-amp@1.2.0' }), { ref: 'clubanderson/honey-amp@1.2.0', safe: false, persist: true });
+  sameJson(resolve({ param: '', stored: 'hive/nord' }), { ref: 'hive/nord', safe: false, persist: true });
+  sameJson(resolve({ param: '', stored: 'clubanderson/honey-amp@1.2.0' }), { ref: 'clubanderson/honey-amp@1.2.0', safe: false, persist: true });
   // No param and no pick: the server-rendered default, nothing to do.
-  assert.deepEqual(resolve({ param: '', stored: '' }), { ref: '', safe: false, persist: false });
+  sameJson(resolve({ param: '', stored: '' }), { ref: '', safe: false, persist: false });
   // viewer_choice off locks everyone to the hive default.
-  assert.deepEqual(resolve({ param: '', stored: 'hive/nord', viewerChoice: false }), { ref: '', safe: false, persist: false });
+  sameJson(resolve({ param: '', stored: 'hive/nord', viewerChoice: false }), { ref: '', safe: false, persist: false });
   // A shared surface (kiosk/display) never applies one person's pick.
-  assert.deepEqual(resolve({ param: '', stored: 'hive/nord', sharedSurface: true }), { ref: '', safe: false, persist: false });
+  sameJson(resolve({ param: '', stored: 'hive/nord', sharedSurface: true }), { ref: '', safe: false, persist: false });
   // An invalid stored ref falls back to the default rather than 404ing CSS.
-  assert.deepEqual(resolve({ param: '', stored: '../../etc/passwd' }), { ref: '', safe: false, persist: false });
-  assert.deepEqual(resolve({ param: '', stored: 'not a ref' }), { ref: '', safe: false, persist: false });
+  sameJson(resolve({ param: '', stored: '../../etc/passwd' }), { ref: '', safe: false, persist: false });
+  sameJson(resolve({ param: '', stored: 'not a ref' }), { ref: '', safe: false, persist: false });
   // A bare theme id (the ?theme= alias) is a valid ref.
-  assert.deepEqual(resolve({ param: '', stored: 'nord' }), { ref: 'nord', safe: false, persist: true });
+  sameJson(resolve({ param: '', stored: 'nord' }), { ref: 'nord', safe: false, persist: true });
 });
 
 test('pick persists per hive id and clears per device', () => {
