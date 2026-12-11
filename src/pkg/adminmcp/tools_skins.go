@@ -221,11 +221,11 @@ func skinsCatalogue(ctx context.Context, provider Provider) ([]skinsCatalogueRow
 		}
 	}
 	def, _ := m["default"].(string)
-	complete := len(out) >= len(rows) // paged by SkinsListReadResult only when over the cap
-	if total, ok := m["total"].(float64); ok {
-		complete = int(total) <= len(out)
-	}
-	return out, def, complete
+	// SkinsListReadResult sets next_offset only when more rows follow, so its
+	// absence proves the read saw the whole catalogue; a truncated list
+	// cannot prove a ref is absent, and the previews hedge instead.
+	_, more := m["next_offset"]
+	return out, def, !more
 }
 
 // skinsCatalogueFind locates one id (any version) in the catalogue rows.
@@ -371,15 +371,18 @@ func (skinsDeleteOp) PreviewWithProvider(ctx context.Context, args map[string]an
 		}
 		effects = append(effects, "The library could not be read to confirm the ref, so the delete fails with 404 if the version is not imported.")
 	} else {
-		found := false
-		for _, row := range matches {
+		var matched *skinsCatalogueRow
+		for i, row := range matches {
 			if row.Version == version {
-				found = true
+				matched = &matches[i]
 				break
 			}
 		}
-		if !found && complete {
+		if matched == nil && complete {
 			return WritePreview{}, fmt.Errorf("unknown skin %s: the library holds other versions of %s but not this one", ref, id)
+		}
+		if matched != nil && matched.Source == "built-in" {
+			return WritePreview{}, fmt.Errorf("%s is a built-in skin that ships with the binary; only imported library skins can be deleted", ref)
 		}
 		if skinsRefNamesDefault(current, id) {
 			effects = append(effects, "This skin is the hive's current default look; after the delete the dashboard falls back to the safe built-in skin "+skin.DefaultID+".")

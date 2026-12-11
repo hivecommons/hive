@@ -304,6 +304,44 @@ func TestSkinsDeletePreview(t *testing.T) {
 	if !found {
 		t.Fatalf("effects do not name the safe fallback: %#v", preview.Effects)
 	}
+
+	// A built-in skin cannot be deleted.
+	provider.rows = []any{map[string]any{"id": "hive/nord", "version": "1.0.0", "digest": "sha256:x", "source": "built-in"}}
+	if _, err := (skinsDeleteOp{}).PreviewWithProvider(context.Background(), map[string]any{"skin": "hive/nord@1.0.0"}, provider); err == nil ||
+		!strings.Contains(err.Error(), "built-in") {
+		t.Fatalf("built-in delete err = %v", err)
+	}
+
+	// A truncated catalogue cannot prove a ref absent, so the preview hedges
+	// instead of refusing.
+	preview, err = (skinsDeleteOp{}).PreviewWithProvider(context.Background(), map[string]any{"skin": "alice/honey@1.0.0"}, truncatedCatalogueProvider{})
+	if err != nil {
+		t.Fatalf("truncated catalogue refused the preview: %v", err)
+	}
+	found = false
+	for _, effect := range preview.Effects {
+		if strings.Contains(effect, "could not be read") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("effects do not hedge on a truncated catalogue: %#v", preview.Effects)
+	}
+}
+
+// truncatedCatalogueProvider answers a paged catalogue with more rows to
+// follow, which cannot prove a ref absent.
+type truncatedCatalogueProvider struct{}
+
+func (truncatedCatalogueProvider) Read(_ context.Context, tool string, _ map[string]any) (any, error) {
+	if tool != ToolSkinsList {
+		return nil, fmt.Errorf("unsupported tool %s", tool)
+	}
+	return map[string]any{
+		"skins":       []any{map[string]any{"id": "bob/other", "version": "2.0.0", "digest": "sha256:x", "source": "installed"}},
+		"default":     "",
+		"next_offset": float64(50),
+	}, nil
 }
 
 func TestSkinsSelectPreview(t *testing.T) {
