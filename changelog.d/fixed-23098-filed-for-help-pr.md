@@ -1,1 +1,0 @@
-- Hive refuses an agent's PR request for an issue it filed for outside help before recording a claim, and parks an existing PR by that agent at `stage/085-needs-decision` with a note naming the issue marker.

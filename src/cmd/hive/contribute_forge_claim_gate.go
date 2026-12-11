@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
@@ -37,8 +38,11 @@ func contributeForgeClaimGate(cfg *config.Config) func(context.Context, string, 
 			return "", fmt.Errorf("forge issue %s#%d no longer open", repo, number)
 		}
 		if fresh {
-			if !contributor && holder != "" && strings.EqualFold(github.ParseFiledForHelpMarker(issue.Body), holder) {
-				return github.ClaimBlockReasonFiledForHelpPrefix + holder, nil
+			if !contributor && holder != "" {
+				off, after := cfg.Project.EffectiveFiledForHelpRelease()
+				if github.FiledForHelpRefusal(github.ParseFiledForHelpMarker(issue.Body), holder, off, after, issue.CreatedAt, time.Now()) != "" {
+					return github.ClaimBlockReasonFiledForHelpPrefix + holder, nil
+				}
 			}
 			prs, err := adapter.ListOpenChangeRequests(ctx, repo)
 			if err != nil {
