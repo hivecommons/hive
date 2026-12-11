@@ -194,7 +194,7 @@ func hiveConfirmation(raw rawPRConversation, rv rawPRComment, login, head string
 }
 
 var (
-	sentenceSplit  = regexp.MustCompile(`[.!?;\n]+\s*`)
+	sentenceSplit  = regexp.MustCompile(`[^.!?;\n]+[.!?;\n]*`)
 	fixedWord      = regexp.MustCompile(`\b(fixed|resolved|addressed)\b`)
 	notFixedPhrase = regexp.MustCompile(`\b(not|never|no longer|still|unfixed|unresolved|unaddressed|remains?|cannot|can't|isn't|aren't|wasn't|doesn't|don't|didn't)\b|n't\b`)
 )
@@ -204,8 +204,8 @@ var (
 // ("not fixed", "still broken") and questions never confirm.
 func confirmsFixed(body, login string) bool {
 	mention := regexp.MustCompile(`(?i)@` + regexp.QuoteMeta(login) + `\b`)
-	for _, part := range sentenceSplit.Split(body, -1) {
-		if !mention.MatchString(part) {
+	for _, part := range sentenceSplit.FindAllString(body, -1) {
+		if strings.Contains(part, "?") || !mention.MatchString(part) {
 			continue
 		}
 		lower := strings.ToLower(part)
