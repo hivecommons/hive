@@ -1430,8 +1430,12 @@
       .ham-phone-claim b { font-family: var(--font-mono); font-weight: var(--fw-semibold); color: var(--text); }
       .ham-phone-claim .ham-claim-ico { width: var(--fs-xs); height: var(--fs-xs); flex: 0 0 auto; }
       .ham-phone-claim .ham-claim-age { opacity: 0.8; font-variant-numeric: tabular-nums; }
-      .ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-row-gap); min-height: var(--tap-target-touch); }
+      .ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-state-action-gap); min-height: var(--tap-target-touch); }
       .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; min-height: var(--ham-phone-action-h); justify-content: center; border-radius: var(--r-lg); padding: 0 var(--sp-3); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* The phone tier's generic tap-target floor sets .ham-lead-act to 44px;
+         the approved row paints at 26px and re-adds the 44px target with the
+         transparent slop below. */
+      #activity-monitor-section .ham-phone-actions .ham-lead-act { height: var(--ham-phone-action-h); min-height: var(--ham-phone-action-h); max-height: var(--ham-phone-action-h); min-width: 0; }
       .ham-phone-actions .ham-lead-act::after { content: none; }
       .ham-phone-actions .ham-lead-act.ham-act-primary { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
       .ham-phone-actions .ham-lead-act.ham-act-secondary { background: var(--panel); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }

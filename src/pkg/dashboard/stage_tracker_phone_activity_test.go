@@ -23,8 +23,11 @@ func TestStageTrackerPhoneActivityCSS(t *testing.T) {
 		"--ham-phone-action-h: 26px;",
 		"--ham-phone-action-h-comfortable: 34px;",
 		"--ham-phone-pill-scale: 0.8;",
-		"--ham-phone-row-gap: var(--sp-5);",
-		"--ham-phone-chip-fs: calc(var(--fs-sm) * var(--ham-phone-pill-scale));",
+		"--ham-phone-row-gap: calc(var(--sp-6) * var(--ham-phone-pill-scale));",
+		"--ham-phone-tap-target: 44px;",
+		"--ham-phone-state-action-gap: calc(var(--ham-phone-tap-target) - var(--ham-phone-action-h) + var(--sp-1));",
+		"--ham-phone-text-floor: 11px;",
+		"--ham-phone-chip-fs: max(var(--ham-phone-text-floor), calc(var(--fs-sm) * var(--ham-phone-pill-scale)));",
 		"--ham-phone-warn-bg:",
 	} {
 		if !strings.Contains(tokenCSS, want) {
@@ -52,7 +55,7 @@ func TestStageTrackerPhoneActivityCSS(t *testing.T) {
 		".ham-phone-person { display: inline-flex;",
 		"background: var(--ham-phone-soft-bg);",
 		".ham-phone-claim.ham-claim-stale { border-color: var(--ham-phone-warn-line); background: var(--ham-phone-warn-bg);",
-		".ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-row-gap);",
+		".ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-state-action-gap);",
 		".ham-phone-actions .ham-row-tools .ham-sel { display: none; }",
 		".ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }",
 		".ham-fresh { display: flex;",
