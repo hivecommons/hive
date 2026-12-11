@@ -287,8 +287,10 @@ async function main() {
   const PHONE_MEDIA = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px))';
   const STRIP_PROBES = new Set(['tracker-decision-interaction']);
   const PILL_REQUIRED_VIEWPORT = '390x844@3';
-  const CARD_MAX_MEDIAN_ROW_PX = 96;
-  const CARD_MIN_ROWS_IN_VIEW = 6;
+  // Approved phone geometry (hivecommons/hive#22814): the action bar paints
+  // at 26px and every action and stage badge carries a 44px hit area.
+  const CARD_ACTION_PAINT_PX = 26;
+  const CARD_HIT_MIN_PX = 44;
   const event = process.env.GITHUB_EVENT_PATH ? JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')) : {};
   const provenance = { head: event.pull_request?.head?.sha || process.env.GITHUB_SHA || 'unpublished-local',
     checkoutSHA: process.env.GITHUB_SHA || 'unpublished-local',
@@ -537,10 +539,11 @@ async function main() {
             if (probe.name === 'tracker-phone-pill' && vp.name === PILL_REQUIRED_VIEWPORT && !(result.ok && result.result && result.result.phone === true && result.result.pills > 0)) {
               activityFailures.push(vp.name + ' ' + theme + ' progress pill must replace the strip at 390x844');
             }
-            // 390×844 acceptance for the card layout (hivecommons/hive#17161):
-            // median row ≤ 96px and ≥ 6 rows in view with the density fixture.
-            if (probe.name === 'tracker-phone-card' && vp.name === PILL_REQUIRED_VIEWPORT && !(result.ok && result.result && result.result.phone === true && result.result.median <= CARD_MAX_MEDIAN_ROW_PX && result.result.inView >= CARD_MIN_ROWS_IN_VIEW)) {
-              activityFailures.push(vp.name + ' ' + theme + ' card rows must have median height ≤ ' + CARD_MAX_MEDIAN_ROW_PX + 'px with ≥ ' + CARD_MIN_ROWS_IN_VIEW + ' rows in view at 390x844');
+            // 390×844 acceptance for the stacked row (hivecommons/hive#22814):
+            // actions paint at 26px, action and badge hit areas are 44px, and
+            // the title clamps and expands as approved.
+            if (probe.name === 'tracker-phone-card' && vp.name === PILL_REQUIRED_VIEWPORT && !(result.ok && result.result && result.result.phone === true && result.result.approved === true && result.result.actionPaintMax <= CARD_ACTION_PAINT_PX + 1 && result.result.actionHitMin >= CARD_HIT_MIN_PX - 1 && result.result.badgeHitMin >= CARD_HIT_MIN_PX - 1)) {
+              activityFailures.push(vp.name + ' ' + theme + ' phone rows must paint actions at ' + CARD_ACTION_PAINT_PX + 'px with ' + CARD_HIT_MIN_PX + 'px action and badge hit areas');
             }
             // Likewise the attention-first order and the count line
             // (hivecommons/hive#17162): at 390×844 the probe must have found
