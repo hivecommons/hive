@@ -142,6 +142,14 @@ github.com/hivecommons/hive/pkg/rotation
 github.com/hivecommons/hive/pkg/runtimeobs
 github.com/hivecommons/hive/pkg/scheduler
 github.com/hivecommons/hive/pkg/search
+# skinlib: the verified-install store behind the marketplace install, rollback
+# and auto-update routes (RFC #22969 S-38); a leaf importing only the skin
+# document package and pkg/spoke, wired through Dependencies.SkinLibrary.
+github.com/hivecommons/hive/pkg/skinlib
+# spoke: the skin-signature contract (pkg/spoke) verified-install checks
+# bundle signatures against, shared with the hub so both sides cannot drift
+# (RFC #22969 S-33).
+github.com/hivecommons/hive/pkg/spoke
 github.com/hivecommons/hive/pkg/spokebackup
 github.com/hivecommons/hive/pkg/stageengine
 github.com/hivecommons/hive/pkg/stagelabels

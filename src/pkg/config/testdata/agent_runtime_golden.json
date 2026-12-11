@@ -532,6 +532,7 @@
     "AgentsDir": "/data/agent-configs",
     "NousDir": "/data/nous",
     "WorkflowsDir": "",
+    "SkinsDir": "",
     "SessionRetentionDays": null
   },
   "tokens": {
