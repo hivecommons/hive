@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"image"
 	"io"
@@ -168,8 +169,16 @@ func (s *Server) handleSkinDTCGImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(imported.Tokens) == 0 && len(imported.Fonts) == 0 {
-		jsonCodedError(w, http.StatusUnprocessableEntity, skinCodeImportNoMap,
-			"no token in the file maps onto a skin token; see the skipped list for what was tried")
+		// Refuse with the skipped list in the body, so the Studio can show
+		// which source tokens were tried rather than a bare refusal.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":      false,
+			"error":   "no token in the file maps onto a skin token",
+			"code":    skinCodeImportNoMap,
+			"skipped": imported.Skipped,
+		})
 		return
 	}
 	s.auditFromRequest(r, "skin_dtcg_imported", auditDetail("matched", strconv.Itoa(len(imported.Matched))), "")

@@ -220,10 +220,16 @@ func TestSkinsImport_DTCGRefusals(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid JSON = %d, want 422", rec.Code)
 	}
-	// Nothing mappable.
+	// Nothing mappable: the refusal carries the skipped list.
 	rec = skinOwnerJSONRequest(s, http.MethodPost, "/api/skins/dtcg", `{"motion":{"duration":{"$value":"200ms"}}}`)
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("unmappable tokens = %d, want 422: %s", rec.Code, rec.Body.String())
+	}
+	var refused struct {
+		Skipped []string `json:"skipped"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &refused); err != nil || len(refused.Skipped) == 0 {
+		t.Fatalf("refusal body = %s, want the skipped list", rec.Body.String())
 	}
 }
 
