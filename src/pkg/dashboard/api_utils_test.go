@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -73,7 +72,7 @@ func TestIsClientDisconnect(t *testing.T) {
 }
 
 func TestJSONResponseLogLevels(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	defer slog.SetDefault(prev)
@@ -93,7 +92,7 @@ func TestJSONResponseLogLevels(t *testing.T) {
 // TestStatusJSONResponseGzipDisconnectLogLevels covers #20544: a status client
 // hanging up before the gzip stream is closed is a disconnect, not a WARN.
 func TestStatusJSONResponseGzipDisconnectLogLevels(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	defer slog.SetDefault(prev)
