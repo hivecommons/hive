@@ -2452,6 +2452,16 @@ func (c *Engine) forkBaseSyncNeeded(obs stageObservation, pr *gh.PullRequest) st
 		return "conflicting"
 	case strings.EqualFold(pr.GetMergeableState(), "dirty"), strings.EqualFold(pr.GetMergeableState(), "behind"):
 		return "mergeable-state-" + strings.ToLower(pr.GetMergeableState())
+	case obs.Reason == autoMergeReasonForkWorkflowUpdate, obs.LaneReason == autoMergeReasonForkWorkflowUpdate,
+		obs.Reason == "behind", obs.LaneReason == "behind":
+		// A merge-queue base never reports mergeable_state "behind"
+		// (requireCurrentBaseFor is false), so the case above never fires
+		// here. The lane reason is the only signal that the fix this PR
+		// needs *is* the base sync: GitHub already refused to push it
+		// (fork-workflow-update), or the contributor lane's own queue-aware
+		// check already read the head as behind. Adopting in place cannot
+		// finish either (hivecommons/hive#22988).
+		return "lane-needs-base-sync"
 	case supersedeHeadConflicts(obs):
 		return "conflicting"
 	case obs.Detail.RedCheck(obs.HeadSHA) != "",
@@ -3120,6 +3130,17 @@ func adoptionStalledReasonWith(obs stageObservation, rec stagelabels.Record, pol
 	}
 	if adoptedHeadSignoffUnfixable(obs, rec) && !hiveAuthoredPR(obs, policy, "") {
 		return stagelabels.LaneReasonAdoptionStalledPrefix + stagelabels.LaneReasonHiveSignoffAttribution
+	}
+	if rec.AdoptedInPlace() && obs.HeadSHA == rec.AdoptedHead && nonEmpty(obs.Reason, obs.LaneReason) == autoMergeReasonForkWorkflowUpdate {
+		// An in-place adoption already pushed on top of this head: the only
+		// unmet need left is the base sync itself, which the App still
+		// cannot push to this fork. Waiting out the generic 074 idle dwell
+		// only re-hides a PR that was correctly parked at 085 before the
+		// adoption (hivecommons/hive#22988); escalate at once instead.
+		if adoptionDecisionHolds(decidedAt, policy, now) {
+			return ""
+		}
+		return stagelabels.LaneReasonAdoptionStalledPrefix + autoMergeReasonForkWorkflowUpdate
 	}
 	if adoptionOptionalCheckOnly(obs) || !adoptionStaleFrom(obs, rec, policy, now, decidedAt) {
 		return ""
