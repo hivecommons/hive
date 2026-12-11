@@ -203,6 +203,9 @@ func (s *Scheduler) formatIssueListLeased(agentName string, issues []github.Issu
 			}
 			stackPlans[k] = plan
 		}
+		// While main is red, a family's bottom layer opens on the fix-main
+		// PR (#22889); its upper layers stack on the family as before.
+		s.baseFamilyBottomsOnFixMain(ready, stackPlans, lease)
 		// While main is red (#22889), new work in that repository stacks on
 		// the open hive fix-main PR instead of the red default branch.
 		stackPlans = s.planRedMainStacks(ready, stackPlans, lease)

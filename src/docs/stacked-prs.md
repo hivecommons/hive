@@ -154,7 +154,9 @@ and names the root (or closes the sibling the hive is waiting on). A sibling
 blocked by an issue outside the family keeps the `dependent` rules. Without
 `stackEntry` the family is offered as with `mode: off`. A family sibling's
 place in its family's stack takes precedence over stacking on the fix-main PR
-below. Re-targeting after a closed bottom layer and the comparison metrics are
+below, with one exception: while main is red and the fix-main PR qualifies, a
+family's bottom layer opens as the layer above that fix instead of on the red
+default branch, and the family's upper layers stack on it as usual. Re-targeting after a closed bottom layer and the comparison metrics are
 not built yet.
 
 ### Stacking on the fix-main PR

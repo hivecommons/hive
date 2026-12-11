@@ -112,6 +112,10 @@ func (p stackLayerPlan) familyKickLine() string {
 		if p.FullStack > 0 {
 			why = fmt.Sprintf("the family's stack under #%d is at max_layers (%d), so it opens the bottom layer of a new stack", p.FullStack, p.MaxLayers)
 		}
+		if p.FixesMain {
+			return fmt.Sprintf("    ↳ family stack: sibling of #%d; %s. Main is red and open PR #%d fixes it, so the family's stack starts on that fix: branch off `%s` (not the default branch) and open your PR with base `%s`, as layer %d of #%d's GitHub native stack (`gh stack` when available); write `Part of #%d` and `Stacked on #%d` in the body. Do not push to #%d's branch. The next sibling is offered as the layer above your PR once it is open.\n",
+				p.Family, why, p.Prereq, p.BaseRef, p.BaseRef, p.Layer, p.Prereq, p.Family, p.Prereq, p.Prereq)
+		}
 		return fmt.Sprintf("    ↳ family stack: sibling of #%d; %s. Branch off the default branch as usual and write `Part of #%d` in the PR body; the next sibling is offered as the layer above your PR once it is open.\n",
 			p.Family, why, p.Family)
 	}
@@ -121,7 +125,7 @@ func (p stackLayerPlan) familyKickLine() string {
 
 // refsLine is the refs-only kick row for a stacked issue.
 func (p stackLayerPlan) refsLine(ref string) string {
-	if p.Family > 0 && p.Bottom {
+	if p.Family > 0 && p.Bottom && !p.FixesMain {
 		return fmt.Sprintf("  %s (family stack bottom, Part of #%d)\n", ref, p.Family)
 	}
 	return fmt.Sprintf("  %s (stack on #%d, base %s)\n", ref, p.Prereq, p.BaseRef)
@@ -272,7 +276,7 @@ func (s *Scheduler) planFamilyStacks(ready, blocked []github.Issue, prs []github
 			}
 		}
 		if on == "" {
-			plan := familyLayerPlan(f.root, layers, f.pol)
+			plan := familyLayerPlan(f.root, layers, openRepoPRs(prs, f.repo), f.pol)
 			plans[issueKey(next)] = plan
 			promote[issueKey(next)] = true
 			on = issueDisplayRef(next)
@@ -340,16 +344,60 @@ func (s *Scheduler) recordFamilyLayers(shown []workEntry, plans map[string]stack
 	}
 }
 
+// baseFamilyBottomsOnFixMain moves each family bottom-layer plan in plans
+// onto the open fix-main PR while the sibling's repository is red
+// (hivecommons/hive#22889): the bottom opens as the layer above the fix
+// instead of on the red default branch, so its CI runs on the fixed base.
+// The family plan stays the plan of record (Family, Bottom, the ledger
+// entry recordFamilyLayers writes); only Prereq, BaseRef and Layer come
+// from planRedMainLayer, with its guards. Upper family layers already
+// stack on a family layer and are left alone. With no red repository, or
+// no bottom plan, plans is unchanged and the native-stack probe is not
+// asked.
+func (s *Scheduler) baseFamilyBottomsOnFixMain(ready []github.Issue, plans map[string]stackLayerPlan, lease *bundleLease) {
+	if s == nil || s.cfg == nil || lease == nil || len(lease.redMain) == 0 || len(plans) == 0 {
+		return
+	}
+	native, probed := false, false
+	for _, issue := range ready {
+		key := issueKey(issue)
+		plan, ok := plans[key]
+		if !ok || plan.Family <= 0 || !plan.Bottom || plan.FixesMain {
+			continue
+		}
+		fact := github.RedMainFactFor(lease.redMain, issue.Repo)
+		if fact == nil {
+			continue
+		}
+		if !probed {
+			native, probed = s.nativeStacksAvailable(), true
+		}
+		red, reason := planRedMainLayer(issue, fact, s.cfg.Governor.StackedPRsPolicyFor(issue.Repo), lease.prs, native)
+		if reason != "" {
+			if s.logger != nil {
+				s.logger.Debug("active stacking: family bottom not stacked on the fix-main PR", "issue", issueDisplayRef(issue), "reason", reason)
+			}
+			continue
+		}
+		plan.Prereq, plan.BaseRef, plan.Layer, plan.FixesMain = red.Prereq, red.BaseRef, red.Layer, true
+		plans[key] = plan
+		if s.logger != nil {
+			s.logger.Info("active stacking: family bottom stacked on the fix-main PR",
+				"issue", issueDisplayRef(issue), "root", plan.Family, "fix", plan.Prereq, "base", plan.BaseRef, "layer", plan.Layer)
+		}
+	}
+}
+
 // familyLayerPlan is the plan for a family's next sibling given its open
 // layers: above the top layer, or the bottom of a new stack when there is
 // none or the top layer's stack is at max_layers.
-func familyLayerPlan(root int, layers []github.PullRequest, pol config.StackedPRsPolicy) stackLayerPlan {
+func familyLayerPlan(root int, layers, open []github.PullRequest, pol config.StackedPRsPolicy) stackLayerPlan {
 	maxLayers := pol.MaxLayers
 	if maxLayers < 1 {
 		maxLayers = config.DefaultStackMaxLayers
 	}
 	plan := stackLayerPlan{Family: root, MaxLayers: maxLayers}
-	top, depth, ok := familyTop(layers)
+	top, depth, ok := familyTop(layers, open)
 	if !ok {
 		plan.Bottom, plan.Layer = true, 1
 		return plan
@@ -420,8 +468,9 @@ func familyLayerPRs(prs []github.PullRequest, repo string, root int, extra map[i
 // open layer of that stack; the newest (highest number) when several
 // stacks qualify, so a family that started a new stack builds on it. depth
 // is the top's stack size: GitHub's open size when known, otherwise the
-// chain of family layers below it by base branch.
-func familyTop(layers []github.PullRequest) (github.PullRequest, int, bool) {
+// chain of open PRs below it by base branch (open), which counts a
+// fix-main PR the family's bottom stacked on (#22889).
+func familyTop(layers, open []github.PullRequest) (github.PullRequest, int, bool) {
 	based := map[string]bool{}
 	for _, l := range layers {
 		if b := strings.TrimSpace(l.BaseRef); b != "" {
@@ -448,10 +497,10 @@ func familyTop(layers []github.PullRequest) (github.PullRequest, int, bool) {
 		return top, ns.OpenSize, true
 	}
 	depth, cur := 1, top
-	for i := 0; i < len(layers); i++ {
+	for i := 0; i < len(open); i++ {
 		base := strings.TrimSpace(cur.BaseRef)
 		next := -1
-		for j, l := range layers {
+		for j, l := range open {
 			if base != "" && strings.TrimSpace(l.HeadRef) == base && l.Number != cur.Number {
 				next = j
 				break
@@ -461,7 +510,22 @@ func familyTop(layers []github.PullRequest) (github.PullRequest, int, bool) {
 			break
 		}
 		depth++
-		cur = layers[next]
+		cur = open[next]
 	}
 	return top, depth, true
+}
+
+// openRepoPRs is the open, same-repo, never-fork PRs in prs, each once.
+func openRepoPRs(prs []github.PullRequest, repo string) []github.PullRequest {
+	var out []github.PullRequest
+	seen := map[int]bool{}
+	for _, pr := range prs {
+		if seen[pr.Number] || !sameRepoSpelling(pr.Repo, repo) || pr.FromFork || !pr.MergedAt.IsZero() || !pr.ClosedAt.IsZero() ||
+			(pr.State != "" && !strings.EqualFold(pr.State, github.PRStateOpen)) {
+			continue
+		}
+		seen[pr.Number] = true
+		out = append(out, pr)
+	}
+	return out
 }
