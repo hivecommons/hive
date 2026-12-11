@@ -24,6 +24,8 @@ func TestStageTrackerIssueClaimant(t *testing.T) {
 	}{
 		{"ledger agent from another hive", stageTrackerClaimInputs{Ledger: &claims.Claim{Holder: "quality", Kind: claims.KindAgent, Hive: "hosted-ibm-alchemy", ClaimedAt: claimedAt}, HiveID: "hosted-ibm-main", Since: &since},
 			&StageTrackerClaimant{Kind: claimantKindHiveAgent, Agent: "quality", Hive: "hosted-ibm-alchemy", Since: &claimedAt, Source: claimantSourceClaimLedger}},
+		{"ledger claim carries its lease expiry", stageTrackerClaimInputs{Ledger: &claims.Claim{Holder: "alice", Kind: claims.KindHuman, ClaimedAt: claimedAt, ExpiresAt: claimedAt.Add(time.Hour)}, Since: &since},
+			&StageTrackerClaimant{Kind: claimantKindPerson, Login: "alice", Since: &claimedAt, ExpiresAt: timePtr(claimedAt.Add(time.Hour)), Source: claimantSourceClaimLedger}},
 		{"ledger agent from this hive drops the hive", stageTrackerClaimInputs{Ledger: &claims.Claim{Holder: "quality", Kind: claims.KindAgent, Hive: "hosted-ibm-main", ClaimedAt: claimedAt}, HiveID: "hosted-ibm-main"},
 			&StageTrackerClaimant{Kind: claimantKindHiveAgent, Agent: "quality", Since: &claimedAt, Source: claimantSourceClaimLedger}},
 		{"ledger contributor is a clanker", stageTrackerClaimInputs{Ledger: &claims.Claim{Holder: "bob", Kind: claims.KindContributor, ClaimedAt: claimedAt}},
@@ -123,7 +125,15 @@ func claimantEqual(a, b *StageTrackerClaimant) bool {
 	if a == nil {
 		return true
 	}
-	return a.Kind == b.Kind && a.Login == b.Login && a.Agent == b.Agent && a.Hive == b.Hive && a.Source == b.Source && claimantSince(a).Equal(claimantSince(b))
+	return a.Kind == b.Kind && a.Login == b.Login && a.Agent == b.Agent && a.Hive == b.Hive && a.Source == b.Source &&
+		claimantSince(a).Equal(claimantSince(b)) && claimantExpires(a).Equal(claimantExpires(b))
+}
+
+func claimantExpires(c *StageTrackerClaimant) time.Time {
+	if c == nil || c.ExpiresAt == nil {
+		return time.Time{}
+	}
+	return *c.ExpiresAt
 }
 
 // The chevron carries one short holder token after the stage word and the

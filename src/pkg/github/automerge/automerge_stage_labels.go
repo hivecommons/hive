@@ -782,14 +782,15 @@ func (c *Engine) noteStageHumanChangeRequest(owner, repo string, number int, hea
 // decision recorded on the previous head is carried onto this one first
 // when the hive's own base refresh is all that moved the head
 // (hivecommons/hive#15649). A direction the "Let hive decide" delegate
-// recorded gives way to a trusted approval of the head after it
-// (supersedeDelegatedDirection). It returns the heads whose approval it
-// took back this pass (dropRevokedApproval), for foldHeadApproval.
+// recorded gives way to a trusted approval of the head after it, and one a
+// person gave to that person's own later approval (supersedeDirection). It
+// returns the heads whose approval it took back this pass
+// (dropRevokedApproval), for foldHeadApproval.
 func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservation) map[string]bool {
 	if c == nil || c.humanChangeRequests == nil {
 		return nil
 	}
-	// The delegated-direction reads run once per head per pass, on the first
+	// The direction reads run once per head per pass, on the first
 	// observation that reaches it (tried). superseded is the direction an
 	// approval replaced on a head this pass, and revoked the approval a
 	// dismissal took back: the lanes read the store before either change,
@@ -806,7 +807,7 @@ func (c *Engine) foldRecordedDecision(ctx context.Context, list []stageObservati
 		req, ok := c.recordedDecisionFor(ctx, o.Owner, o.Repo, o.Number, o.BaseRef, o.HeadSHA)
 		if ok && !tried[o.HeadSHA] {
 			tried[o.HeadSHA] = true
-			req, ok = c.revalidateDelegatedDecision(ctx, *o, req, superseded, revoked)
+			req, ok = c.revalidateRecordedDecision(ctx, *o, req, superseded, revoked)
 		}
 		if approval, dropped := revoked[o.HeadSHA]; dropped && (!ok || !req.IsApproval()) {
 			dropRevokedApproval(o, approval)
@@ -889,18 +890,18 @@ func (c *Engine) foldHeadApproval(ctx context.Context, tracker *StageTracker, li
 	}
 }
 
-// revalidateDelegatedDecision is the decision standing on o's head once the
-// delegated-direction rule has run on req, the recorded one. An approval
-// this pass recorded over a delegated direction (SupersedesDelegated) is
-// checked against the live review first (reconcileReviewBackedApproval, which
-// drops it only on a definite read): a dismissed one is dropped and noted in
-// revoked, and the direction under it stands again. A delegated direction is
-// then superseded by a later trusted approval (supersedeDelegatedDirection,
-// noted in superseded). Any other decision is returned as it is, with no
-// read. False when nothing stands on the head any more.
-func (c *Engine) revalidateDelegatedDecision(ctx context.Context, o stageObservation, req review.HumanChangeRequest, superseded, revoked map[string]review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
+// revalidateRecordedDecision is the decision standing on o's head once the
+// superseding-approval rule has run on req, the recorded one. An approval
+// this pass recorded over a direction (SupersedesDirection) is checked
+// against the live review first (reconcileReviewBackedApproval, which drops
+// it only on a definite read): a dismissed one is dropped and noted in
+// revoked, and the direction under it stands again. A direction is then
+// superseded by a later trusted approval (supersedeDirection, noted in
+// superseded). Any other decision is returned as it is, with no read. False
+// when nothing stands on the head any more.
+func (c *Engine) revalidateRecordedDecision(ctx context.Context, o stageObservation, req review.HumanChangeRequest, superseded, revoked map[string]review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
 	var dropped review.HumanChangeRequest
-	if req.IsApproval() && req.SupersedesDelegated && req.Source == review.HumanChangeRequestSourceReview {
+	if req.IsApproval() && req.SupersedesDirection && req.Source == review.HumanChangeRequestSourceReview {
 		standing, found := c.reconcileReviewBackedApproval(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA)
 		if !found {
 			// A failed Forget still took the record out of memory: read
@@ -911,40 +912,69 @@ func (c *Engine) revalidateDelegatedDecision(ctx context.Context, o stageObserva
 			dropped = req
 			if !found {
 				revoked[o.HeadSHA] = dropped
-				c.info("stage labels: approval over a delegated direction was taken back; no decision stands on the head", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID)
+				c.info("stage labels: approval over a direction was taken back; no decision stands on the head", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID)
 				return review.HumanChangeRequest{}, false
 			}
 			req = standing
 		}
 	}
-	if req.Delegated && !req.IsApproval() {
-		if approval, ok := c.supersedeDelegatedDirection(ctx, o, req); ok {
+	if supersedableDirection(req) {
+		if approval, ok := c.supersedeDirection(ctx, o, req); ok {
 			superseded[o.HeadSHA], req = req, approval
 		}
 	}
 	if dropped.SourceID != 0 && !req.IsApproval() {
 		revoked[o.HeadSHA] = dropped
-		c.info("stage labels: approval over a delegated direction was taken back; the direction stands again", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID, "direction_by", req.Actor)
+		c.info("stage labels: approval over a direction was taken back; the direction stands again", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "approved_by", dropped.Actor, "review", dropped.SourceID, "direction_by", req.Actor)
 	}
 	return req, true
 }
 
-// supersedeDelegatedDirection records the trusted approval that supersedes
-// direction, a "Let hive decide" direction standing on o's head, and returns
-// it as the head's decision. The delegate wrote the direction for the
-// person who clicked, so it is the hive's own direction and never a
-// maintainer's change request (hivecommons/hive#15063): once a trusted
-// merger approves the head after it (laterTrustedApproval, the self lane's
-// rule for a body-only fix), the head is approved, not waiting on a commit
-// that a PR-body edit never brings. A person's standing CHANGES_REQUESTED
-// review is theirs, not the delegate's: one on the head, or carried onto it
-// over the hive's own base merge (carriedTrustedHumanChangesRequested),
-// keeps the head blocked, and the direction stands beside it as before; so
-// does a review list or base-refresh proof that could not be read. The
-// change-request reads run only once an approval qualifies. A direction a
-// person typed is never passed here.
-func (c *Engine) supersedeDelegatedDirection(ctx context.Context, o stageObservation, direction review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
-	approval, ok := c.laterTrustedApproval(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA, direction.RecordedAt)
+// supersedableDirection reports whether req is a `/hive decision`-sourced
+// direction a later approval of its head may supersede (supersedeDirection):
+// the "Let hive decide" delegate's, or one a person typed or gave from the
+// dashboard. A CHANGES_REQUESTED review and a hand-applied stage label are
+// the reviewer's own GitHub act and are never superseded here.
+func supersedableDirection(req review.HumanChangeRequest) bool {
+	return !req.IsApproval() && req.Source == review.HumanChangeRequestSourceDecision && strings.TrimSpace(req.Actor) != ""
+}
+
+// supersedeDirection records the trusted approval that supersedes
+// direction, a direction standing on o's head, and returns it as the head's
+// decision.
+//
+//   - A "Let hive decide" direction (Delegated) is the hive's own, never a
+//     maintainer's change request (hivecommons/hive#15063): any trusted
+//     merger's approval of the head after it was recorded supersedes it
+//     (laterTrustedApproval, the self lane's rule for a body-only fix), so
+//     the head is approved, not waiting on a commit that a PR-body edit
+//     never brings.
+//   - A direction a person gave is theirs: only that same person's later
+//     approval of the head supersedes it (laterTrustedApprovalBy), timed
+//     from when they typed it (CommentedAt) when that is known. Their latest
+//     answer on the head wins (hivecommons/hive#22855: an "Accept as is"
+//     decision read as changes requested, then the same maintainer's
+//     APPROVED review of that head, left the PR at fixing). Another
+//     merger's approval does not overrule it.
+//
+// A person's standing CHANGES_REQUESTED review is theirs, not the
+// direction's: one on the head, or carried onto it over the hive's own base
+// merge (carriedTrustedHumanChangesRequested), keeps the head blocked, and
+// the direction stands beside it as before; so does a review list or
+// base-refresh proof that could not be read. The change-request reads run
+// only once an approval qualifies.
+func (c *Engine) supersedeDirection(ctx context.Context, o stageObservation, direction review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
+	var approval *gh.PullRequestReview
+	var ok bool
+	if direction.Delegated {
+		approval, ok = c.laterTrustedApproval(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA, direction.RecordedAt)
+	} else {
+		after := direction.RecordedAt
+		if !direction.CommentedAt.IsZero() {
+			after = direction.CommentedAt
+		}
+		approval, ok = c.laterTrustedApprovalBy(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA, after, direction.Actor)
+	}
 	if !ok {
 		return review.HumanChangeRequest{}, false
 	}
@@ -955,9 +985,9 @@ func (c *Engine) supersedeDelegatedDirection(ctx context.Context, o stageObserva
 	if _, _, carried, definite := c.carriedTrustedHumanChangesRequested(ctx, o.Owner, o.Repo, o.Number, o.HeadSHA, reviews); carried || !definite {
 		return review.HumanChangeRequest{}, false
 	}
-	req, ok := c.recordTrustedApproval(o.Owner, o.Repo, o.Number, o.HeadSHA, approval, true)
+	req, ok := c.recordTrustedApproval(o.Owner, o.Repo, o.Number, o.HeadSHA, approval, &direction)
 	if ok {
-		c.info("stage labels: delegated direction superseded by a later trusted approval", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "direction_by", direction.Actor, "recorded_at", direction.RecordedAt, "approved_by", req.Actor, "approved_at", req.RecordedAt)
+		c.info("stage labels: direction superseded by a later trusted approval", "repo", o.Owner+"/"+o.Repo, "pr", o.Number, "head", o.HeadSHA, "delegated", direction.Delegated, "direction_by", direction.Actor, "recorded_at", direction.RecordedAt, "approved_by", req.Actor, "approved_at", req.RecordedAt)
 	}
 	return req, ok
 }

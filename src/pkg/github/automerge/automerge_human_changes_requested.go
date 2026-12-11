@@ -189,7 +189,7 @@ func (c *Engine) humanChangesRequestedForHeadRead(ctx context.Context, owner, re
 			// A later trusted approval on this same head can acknowledge a body-
 			// only fix. Persist it so the planner also stops scheduling a fix.
 			if approval, approved := c.laterTrustedApproval(ctx, owner, repo, number, head, standing.RecordedAt); approved {
-				if _, recorded := c.recordTrustedApproval(owner, repo, number, head, approval, false); recorded {
+				if _, recorded := c.recordTrustedApproval(owner, repo, number, head, approval, nil); recorded {
 					return false, readOK
 				}
 			}
@@ -495,6 +495,7 @@ func (c *Engine) reconcileReviewBackedApproval(ctx context.Context, owner, repo 
 		}
 	}
 	var live *gh.PullRequestReview
+	ownReaches := false
 	for _, rv := range reviews {
 		if !own || !strings.EqualFold(rv.GetState(), "APPROVED") {
 			continue
@@ -504,11 +505,18 @@ func (c *Engine) reconcileReviewBackedApproval(ctx context.Context, owner, repo 
 			definite = false
 			continue
 		}
+		if reach.ok && rv.GetID() == standing.SourceID {
+			ownReaches = true
+		}
 		if reach.ok && (live == nil || rv.GetSubmittedAt().After(live.GetSubmittedAt().Time)) {
 			live = rv
 		}
 	}
-	if live != nil && live.GetID() == standing.SourceID {
+	// An approval recorded over a direction stands on its own review: a
+	// newer approval by another merger does not revoke it, or every stage
+	// pass would forget it and supersedeDirection record it again
+	// (hivecommons/hive#22855).
+	if live != nil && (live.GetID() == standing.SourceID || (standing.SupersedesDirection && ownReaches)) {
 		return standing, true
 	}
 	if !definite {
@@ -533,6 +541,26 @@ func (c *Engine) laterTrustedApproval(ctx context.Context, owner, repo string, n
 	return approval, true
 }
 
+// laterTrustedApprovalBy is laterTrustedApproval restricted to login's own
+// standing review: their APPROVED review that reaches head, submitted after
+// after. Another merger's newer approval never hides it, and never stands in
+// for it.
+func (c *Engine) laterTrustedApprovalBy(ctx context.Context, owner, repo string, number int, head string, after time.Time, login string) (*gh.PullRequestReview, bool) {
+	login = strings.TrimPrefix(strings.TrimSpace(login), "@")
+	if c == nil || c.gh == nil || login == "" || strings.TrimSpace(head) == "" {
+		return nil, false
+	}
+	for _, rv := range c.standingTrustedHumanReviews(ctx, owner, repo, number) {
+		if !strings.EqualFold(hgithub.SafeGetLogin(rv.GetUser()), login) || !strings.EqualFold(rv.GetState(), "APPROVED") || !rv.GetSubmittedAt().After(after) {
+			continue
+		}
+		if c.reviewReachesHead(ctx, owner, repo, number, head, rv).ok {
+			return rv, true
+		}
+	}
+	return nil, false
+}
+
 // recordTrustedApproval records approval as an approval-kind decision on
 // head and returns the record. It is then the newest decision on head for
 // every reader: the stage reads the head as approved, and the planner kicks
@@ -540,9 +568,14 @@ func (c *Engine) laterTrustedApproval(ctx context.Context, owner, repo string, n
 // the record again wherever reconcileReviewBackedApproval runs: the self
 // lane's change-request read, the requires_human release
 // (trustedHumanApprovalForRequiresHuman) and, for a record made over a
-// delegated direction (supersedesDelegated), every stage pass that reads
-// it (foldRecordedDecision). False when the record could not be written.
-func (c *Engine) recordTrustedApproval(owner, repo string, number int, head string, approval *gh.PullRequestReview, supersedesDelegated bool) (review.HumanChangeRequest, bool) {
+// direction (over, SupersedesDirection), every stage pass that reads it
+// (foldRecordedDecision). False when the record could not be written.
+//
+// A record made over a direction is stamped after it: the store answers
+// with the newest RecordedAt, and a person's own approval may precede the
+// sweep's record of their typed direction (submitted after CommentedAt,
+// before RecordedAt).
+func (c *Engine) recordTrustedApproval(owner, repo string, number int, head string, approval *gh.PullRequestReview, over *review.HumanChangeRequest) (review.HumanChangeRequest, bool) {
 	if c == nil || c.humanChangeRequests == nil || approval == nil || strings.TrimSpace(head) == "" {
 		return review.HumanChangeRequest{}, false
 	}
@@ -551,7 +584,10 @@ func (c *Engine) recordTrustedApproval(owner, repo string, number int, head stri
 		Source: review.HumanChangeRequestSourceReview, SourceID: approval.GetID(),
 		Actor: hgithub.SafeGetLogin(approval.GetUser()), Body: approval.GetBody(), URL: approval.GetHTMLURL(),
 		Kind: review.HumanChangeRequestKindApprove, RecordedAt: approval.GetSubmittedAt().Time,
-		SupersedesDelegated: supersedesDelegated,
+		SupersedesDirection: over != nil,
+	}
+	if over != nil && !req.RecordedAt.After(over.RecordedAt) {
+		req.RecordedAt = over.RecordedAt.Add(time.Nanosecond)
 	}
 	if err := c.humanChangeRequests.Record(req); err != nil {
 		c.warn("could not record approval clearing human change request", "pr", number, "error", err)

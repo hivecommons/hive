@@ -1,0 +1,21 @@
+  <!-- Getting-started gate (#22994, #23004). Hidden until
+       /api/onboarding/status or a status frame reports an unfinished required
+       step; body.onboarding-gate-open hides the dashboard sections and
+       sidebar. Presentation only: agents, the CLI and every API keep working. -->
+  <section id="onboarding-gate" class="onboarding-gate" hidden aria-labelledby="onboarding-gate-title">
+    <div class="onboarding-gate-card">
+      <div class="onboarding-gate-eyebrow">Getting started</div>
+      <h2 id="onboarding-gate-title">Set up <span id="onboarding-gate-hive-name">your hive</span></h2>
+      <p id="onboarding-gate-role-note" class="onboarding-gate-note">Finish these steps to open the dashboard. Agents keep working while this gate is up.</p>
+      <div class="onboarding-gate-progress-row">
+        <progress id="onboarding-gate-progress-bar" max="2" value="0" aria-label="Setup progress"></progress>
+        <span id="onboarding-gate-progress-text">0 of 2 setup steps done</span>
+      </div>
+      <div id="onboarding-gate-steps" class="onboarding-gate-steps"></div>
+      <div class="onboarding-gate-footer">
+        <a href="https://docs.hivecommons.dev" target="_blank" rel="noopener noreferrer">Docs</a>
+        <a href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Ask for help</a>
+        <button type="button" data-ux-tier="beginner" class="onboarding-gate-signout" data-action="ghLogout">Sign out</button>
+      </div>
+    </div>
+  </section>

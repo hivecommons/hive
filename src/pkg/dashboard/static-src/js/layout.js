@@ -333,6 +333,9 @@
       const next = LAYOUT_MODES[(idx + 1) % LAYOUT_MODES.length];
       setLayout(next);
       applyLayout(next);
+      if (!(window.hiveDisplayMode && window.hiveDisplayMode()) && typeof hiveSkinCoachRecordDensityChange === 'function') {
+        hiveSkinCoachRecordDensityChange();
+      }
     }
     // Body scroll-lock while ANY modal overlay is open — otherwise wheel
     // scrolling leaks through the backdrop to the dashboard behind it. A

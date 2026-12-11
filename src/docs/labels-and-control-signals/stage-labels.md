@@ -634,6 +634,11 @@ the merge-eligible export) honour the Prow pair when neither hive label is
 present. GitHub cannot colour one label name two ways, which is why the red
 case is `no-dco` rather than a red `dco`.
 
+On a person's PR the write-back gate holds the stage and role labels until
+the author opts in, but the DCO pair is exempt: it is a factual
+commit-check verdict, so `dco` / `no-dco` is published even when the rest of
+the plan is held back ([#22842](https://github.com/hivecommons/hive/issues/22842)).
+
 
 ### `author/*` — who wrote this PR?
 
