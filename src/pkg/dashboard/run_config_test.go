@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 const (
@@ -537,19 +539,11 @@ func TestAgyVanishedFooterModelIsUnknownInFleetAndRuns(t *testing.T) {
 				ModelState: modelStateUnknown, ReasoningEffort: "default", ReasoningEffortSource: effortSourceUnknown,
 			})
 			holder := mustConn(t, s.contributeHub, reg["contributor_id"])
-			deadline := time.Now().Add(2 * time.Second)
-			for {
+			testutil.Eventually(t, 2*time.Second, func() bool {
 				holder.mu.Lock()
-				cleared := holder.model == "" && holder.profile.Model == ""
-				holder.mu.Unlock()
-				if cleared {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("model_state unknown did not drop the last footer model")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+				defer holder.mu.Unlock()
+				return holder.model == "" && holder.profile.Model == ""
+			}, "model_state unknown did not drop the last footer model")
 			if got := fleetModel(); got != "" {
 				t.Errorf("fleet still names %q after the footer disappeared", got)
 			}
@@ -567,17 +561,10 @@ func TestAgyVanishedFooterModelIsUnknownInFleetAndRuns(t *testing.T) {
 					CLIBackend: "agy", ModelState: modelStateUnknown,
 				})
 			}
-			deadline = time.Now().Add(5 * time.Second)
-			for {
+			testutil.Eventually(t, 5*time.Second, func() bool {
 				b, err := os.ReadFile(path)
-				if err == nil && bytes.Contains(b, []byte("\n")) {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("run log not written within 5s: err=%v", err)
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+				return err == nil && bytes.Contains(b, []byte("\n"))
+			}, "run log not written")
 			runs, err := readTaskRunsForUser(path, user, time.Hour, 10)
 			if err != nil || len(runs) != 1 {
 				t.Fatalf("runs=%+v err=%v", runs, err)
