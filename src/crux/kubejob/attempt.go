@@ -258,12 +258,26 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 			res.Node = done.node
 			where = " on node " + done.node
 		}
+		// The message says whether the images were pulled (and for how
+		// long) or already present, so a slow pull is not read as a sick
+		// node and a sick node is not blamed on the pull (#22915).
 		msg := fmt.Sprintf("the kick pod%s did not start its sandbox within %s and showed no image pull: %s", where, l.Options.startGrace(), done.reason)
+		if done.imagesCached {
+			msg = fmt.Sprintf("the kick pod%s did not start its sandbox within %s with its images already present on the node (no image pull, so the node's container runtime or volume mounts are the suspect): %s", where, l.Options.startGrace(), done.reason)
+		}
 		if done.pulledFor > 0 {
-			msg = fmt.Sprintf("the kick pod%s pulled its images but did not start its sandbox within %s of the last pull (%s in all): %s", where, l.Options.startGrace(), done.pulledFor.Round(time.Second), done.reason)
+			pulling := ""
+			if done.pullingFor > 0 {
+				pulling = fmt.Sprintf(", %s of it pulling", done.pullingFor.Round(time.Second))
+			}
+			msg = fmt.Sprintf("the kick pod%s pulled its images but did not start its sandbox within %s of the last pull (%s in all%s): %s", where, l.Options.startGrace(), done.pulledFor.Round(time.Second), pulling, done.reason)
 		}
 		if done.failReason == sandbox.FailReasonJobStartStalled {
-			msg = fmt.Sprintf("the kick pod%s was still pulling its images and had not started its sandbox within %s (%dx the start grace): %s", where, l.Options.startGraceCap(), startGraceCapFactor, done.reason)
+			pulling := ""
+			if done.pullingFor > 0 {
+				pulling = fmt.Sprintf(" (pulling for %s, not already present on the node: pin the image by digest and pre-pull it on the sandbox nodes, see docs/sandbox-isolation.md)", done.pullingFor.Round(time.Second))
+			}
+			msg = fmt.Sprintf("the kick pod%s was still pulling its images%s and had not started its sandbox within %s (%dx the start grace): %s", where, pulling, l.Options.startGraceCap(), startGraceCapFactor, done.reason)
 		}
 		return res, &sandbox.FailError{Reason: done.failReason, Node: done.node, Message: msg}
 	}
