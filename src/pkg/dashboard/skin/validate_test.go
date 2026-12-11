@@ -102,6 +102,18 @@ var ruleCases = map[string]func(s *Skin){
 		}
 	},
 	CodeDigest: func(s *Skin) { s.Digest = "sha256:" + strings.Repeat("0", 64) },
+	CodeWidget: func(s *Skin) {
+		setBase(s, func(l *Layout) { l.Widgets = map[string]Widget{"Not A Key": {}} })
+	},
+	CodeWidgetChoice: func(s *Skin) {
+		setBase(s, func(l *Layout) { l.Widgets = map[string]Widget{"overview.kpis": {Chart: "pie"}} })
+	},
+	CodeChart: func(s *Skin) {
+		s.Spec.Charts = &Charts{Defaults: map[string]string{"mood": "bars"}}
+	},
+	CodeChartPalette: func(s *Skin) {
+		s.Spec.Charts = &Charts{Palette: []string{"--not-a-chart-token"}}
+	},
 }
 
 func setBase(s *Skin, edit func(*Layout)) {

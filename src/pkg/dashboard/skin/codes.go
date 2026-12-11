@@ -33,6 +33,10 @@ const (
 	CodeLayoutSpan       = "SKIN-LAYOUT-005"
 	CodeLayoutOrderDup   = "SKIN-LAYOUT-006"
 	CodeLayoutRegion     = "SKIN-LAYOUT-007"
+	CodeWidget           = "SKIN-WIDGET-001"
+	CodeWidgetChoice     = "SKIN-WIDGET-002"
+	CodeChart            = "SKIN-CHART-001"
+	CodeChartPalette     = "SKIN-CHART-002"
 	CodeFeelChoice       = "SKIN-FEEL-001"
 	CodeFeelTypeScale    = "SKIN-FEEL-002"
 	CodeAssetCount       = "SKIN-ASSET-001"
@@ -77,6 +81,10 @@ var catalogue = []Rule{
 	{CodeLayoutSpan, "spec.layouts", "A span is " + list(spans, "or") + "."},
 	{CodeLayoutOrderDup, "spec.layouts", "A section appears in order at most once."},
 	{CodeLayoutRegion, "spec.layouts", "Regions are " + list(regions, "or") + "."},
+	{CodeWidget, "spec.layouts", "Widget choices name a widget key and at most " + fmt.Sprint(MaxWidgetsPerLayout) + " widgets."},
+	{CodeWidgetChoice, "spec.layouts", "Widget charts and ranges use the listed choices."},
+	{CodeChart, "spec.charts", "Chart defaults, gridlines and curve use the listed choices."},
+	{CodeChartPalette, "spec.charts.palette", "The chart palette names --chart-N tokens, at most 8."},
 	{CodeFeelChoice, "spec.feel", "Each feel setting uses one of its listed choices."},
 	{CodeFeelTypeScale, "spec.feel.type_scale", "type_scale is between 0.85 and 1.4."},
 	{CodeAssetCount, "spec.assets", "A skin carries at most 16 assets."},

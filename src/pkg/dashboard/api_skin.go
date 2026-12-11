@@ -29,12 +29,20 @@ type skinListItem struct {
 	Surfaces    []string `json:"surfaces"`
 	Digest      string   `json:"digest"`
 	Source      string   `json:"source"`
+	// Valid is false only for a saved document that no longer validates; a
+	// built-in is valid by definition.
+	Valid bool `json:"valid"`
+	// Selected is true for the skin the resolved selection names.
+	Selected bool `json:"selected,omitempty"`
+	// Problems carries the coded reasons a saved document is invalid.
+	Problems []skin.Problem `json:"problems,omitempty"`
 }
 
 // handleSkinsList serves the skin catalogue a one-click switcher renders:
-// every built-in skin (the theme presets wrapped by skin.Builtins) plus the
-// owner-imported library skins, with swatches, the id of the hive's default
-// look and the viewer-choice policy from dashboard.skins.
+// every built-in skin (the theme presets wrapped by skin.Builtins), the
+// owner-imported library skins and the saved skin documents, with swatches,
+// the id of the hive's default look, the viewer-choice policy from
+// dashboard.skins and the resolved look for this person and device.
 func (s *Server) handleSkinsList(w http.ResponseWriter, r *http.Request) {
 	surface := strings.TrimSpace(r.URL.Query().Get("surface"))
 	builtins, err := skin.Builtins()
@@ -60,6 +68,7 @@ func (s *Server) handleSkinsList(w http.ResponseWriter, r *http.Request) {
 			Surfaces:    sk.Metadata.Surfaces,
 			Digest:      sk.Digest,
 			Source:      "built-in",
+			Valid:       true,
 		})
 	}
 	installed, err := s.skins().List()
@@ -85,8 +94,14 @@ func (s *Server) handleSkinsList(w http.ResponseWriter, r *http.Request) {
 			Surfaces:    sk.Metadata.Surfaces,
 			Digest:      e.Digest,
 			Source:      "installed",
+			Valid:       true,
 		})
 	}
+	// Saved skins join the same catalogue, so one switcher renders built-ins,
+	// installed library skins and documents people made. The remaining fields
+	// are the resolved look for this person and device (issue #23000).
+	items = append(items, s.savedSkinItems(surface)...)
+	payload := s.skinsPayload(r, items)
 	cfg := config.DashboardConfig{}
 	if s.deps != nil && s.deps.Config != nil {
 		cfg = s.deps.Config.Dashboard
@@ -97,6 +112,14 @@ func (s *Server) handleSkinsList(w http.ResponseWriter, r *http.Request) {
 		"safe":            skin.DefaultID,
 		"viewer_choice":   cfg.Skins.ViewerChoiceEnabled(),
 		"allowed_sources": cfg.Skins.AllowedSourcesOrDefault(),
+		"api_version":     payload.APIVersion,
+		"surface":         payload.Surface,
+		"device":          payload.Device,
+		"user":            payload.User,
+		"selection":       payload.Selection,
+		"effective":       payload.Effective,
+		"schema_url":      payload.SchemaURL,
+		"authoring_url":   payload.AuthoringURL,
 	})
 }
 

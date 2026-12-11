@@ -1,0 +1,60 @@
+package dashboard
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// The skins look layer ships in the generated document. This guard keeps the
+// three pieces that make it work together from drifting apart: the pre-paint
+// boot step runs before the dashboard markup, the quick switcher and Studio
+// mounts are present, and the activity monitor phone geometry guard lives in
+// skins.css rather than tracker.css. The general static regen guard is
+// TestIndexHTMLIsGenerated (pkg/dashboard/webstatic).
+func TestSkinStaticSourcesRegenerated(t *testing.T) {
+	raw, err := os.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatalf("reading static/index.html: %v", err)
+	}
+	index := string(raw)
+
+	bootAt := strings.Index(index, "hive.skin.cache.v1")
+	rootAt := strings.Index(index, `id="hive-dashboard-root"`)
+	if bootAt < 0 || rootAt < 0 || bootAt > rootAt {
+		t.Fatalf("skin boot step (at %d) must run before the dashboard root (at %d); run make dashboard-gen", bootAt, rootAt)
+	}
+	for _, want := range []string{
+		`id="oc-skin-btn"`,
+		`id="oc-skin-menu"`,
+		`id="skin-studio-root"`,
+		"hiveSkinStudioMount",
+		"--hive-skin-guard-action-h",
+		"--hive-skin-guard-tap",
+		"--hive-skin-guard-text",
+		"--ham-phone-action-h: var(--hive-skin-guard-action-h) !important",
+		".skin-studio-grid",
+		".skin-menu-row",
+	} {
+		if !strings.Contains(index, want) {
+			t.Errorf("static/index.html is missing %q; run make dashboard-gen", want)
+		}
+	}
+
+	// The geometry guard is ours, in our own file, so the phone redesign can
+	// keep editing tracker.css without a merge conflict (#22950).
+	guard, err := os.ReadFile("static-src/css/skins.css")
+	if err != nil {
+		t.Fatalf("reading skins.css: %v", err)
+	}
+	if !strings.Contains(string(guard), "--ham-phone-action-h") {
+		t.Fatal("skins.css does not pin the phone action row")
+	}
+	tracker, err := os.ReadFile("static-src/css/tracker.css")
+	if err != nil {
+		t.Fatalf("reading tracker.css: %v", err)
+	}
+	if strings.Contains(string(tracker), "hive-skin-guard") {
+		t.Fatal("the skin geometry guard leaked into tracker.css; keep it in skins.css")
+	}
+}
