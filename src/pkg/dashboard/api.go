@@ -39,6 +39,10 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerClaimsRoutes()
 	s.registerWorkflowRoutes()
 	s.registerTaskWorkflowRoutes()
+	// Skin marketplace surface (RFC #22969 S-38): hub proxy, verified
+	// install, publish, rollback and pin. Routes register unconditionally;
+	// handlers answer "not enabled" when deps.SkinLibrary is nil.
+	s.registerSkinMarketplaceRoutes()
 	// Approval desk (RFC #4000). Routes register unconditionally; the handlers
 	// report "not enabled" when deps.ApprovalInbox is nil, so a disabled desk is
 	// an honest 200 the panel can render rather than a 404 that looks broken.

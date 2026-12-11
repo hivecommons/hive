@@ -1244,6 +1244,17 @@ type HeartbeatPayload struct {
 	// S-35): id, version and channel per skin, at most 32 entries. The hub
 	// folds it into install/active counts and answers skin_updates.
 	Skins []HeartbeatSkinReport `json:"skins,omitempty"`
+	// SkinApplies are skin apply results reported on this beat. Keep the
+	// JSON tags in step with hub.HeartbeatSkinApply.
+	SkinApplies []HeartbeatSkinApply `json:"skin_applies,omitempty"`
+}
+
+// HeartbeatSkinApply is one skin apply result this spoke reports.
+type HeartbeatSkinApply struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	OK      bool   `json:"ok"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // HeartbeatSkinReport is one installed marketplace skin this spoke reports.

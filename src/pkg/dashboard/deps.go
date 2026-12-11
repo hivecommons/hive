@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 	"log/slog"
 	"net/http"
 	"os"
@@ -37,11 +36,13 @@ import (
 	"github.com/hivecommons/hive/pkg/review/eventdispatch"
 	"github.com/hivecommons/hive/pkg/rotation"
 	"github.com/hivecommons/hive/pkg/scheduler"
+	"github.com/hivecommons/hive/pkg/skinlib"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/tokens"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
 	"github.com/hivecommons/hive/pkg/workflowmodel/checksfile"
 	"github.com/hivecommons/hive/pkg/workflowmodel/ingest/cluster"
+	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 )
 
 type ChatOutbound struct {
@@ -66,6 +67,9 @@ type Dependencies struct {
 	// WorkflowStore serves the workflow-model library (hivecommons/hive#17620).
 	// Nil disables the /api/workflows endpoints.
 	WorkflowStore *wfstore.Store
+	// SkinLibrary is the installed-skin store behind the marketplace install,
+	// rollback and auto-update routes (RFC #22969 S-38). Nil disables them.
+	SkinLibrary *skinlib.Store
 	// WorkflowRepoFiles fetches a repository's default-branch CI definition
 	// files (repo-relative slash path -> contents) and the ref read, for
 	// POST /api/workflows/ingest. Nil disables ingest from a repository.

@@ -3641,7 +3641,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 
 	// skin_updates callback (RFC #22969 S-35): fold the spoke's installed
 	// skin report into the catalogue and answer with available updates.
-	if updates := s.noteHeartbeatSkins(payload.HiveID, payload.Skins, time.Now().UTC()); len(updates) > 0 {
+	if updates := s.noteHeartbeatSkins(payload.HiveID, payload.Skins, payload.SkinApplies, time.Now().UTC()); len(updates) > 0 {
 		resp.SkinUpdates = updates
 	}
 

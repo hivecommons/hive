@@ -18,6 +18,10 @@ type DataConfig struct {
 	// (hivecommons/hive#17620); models live under <dir>/workflows. Empty
 	// means the hive data dir (/data); HIVE_WORKFLOWS_DATA_DIR overrides.
 	WorkflowsDir string `yaml:"workflows_dir,omitempty"`
+	// SkinsDir is the durable root for installed marketplace skins (RFC
+	// #22969 S-38); bundles live under <dir>/skins. Empty means the hive
+	// data dir (/data); HIVE_SKINS_DATA_DIR overrides.
+	SkinsDir string `yaml:"skins_dir,omitempty"`
 
 	// SessionRetentionDays is how many days of CLI session-state directories to
 	// keep. Session directories are created per CLI invocation and were never

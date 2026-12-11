@@ -24,6 +24,8 @@ const (
 	// skinHeartbeatMaxSkins caps how many installed skins one heartbeat may
 	// report (the RFC's ≤ 32 entries).
 	skinHeartbeatMaxSkins = 32
+	// skinApplyReasonMax bounds one apply-failure reason code.
+	skinApplyReasonMax = 128
 )
 
 // skinPromotionPaused reports the admin pause flag.
@@ -97,19 +99,23 @@ func sanitizeHeartbeatSkins(reports []HeartbeatSkinReport) []HeartbeatSkinReport
 // skin_updates callback: for every reported skin, the newest version
 // published on the spoke's channel or better that the spoke does not have
 // yet. Verification happens on the spoke; the hub only points at versions.
-func (s *HubServer) noteHeartbeatSkins(hiveID string, reports []HeartbeatSkinReport, now time.Time) []HeartbeatSkinUpdate {
+func (s *HubServer) noteHeartbeatSkins(hiveID string, reports []HeartbeatSkinReport, applies []HeartbeatSkinApply, now time.Time) []HeartbeatSkinUpdate {
 	reports = sanitizeHeartbeatSkins(reports)
-	if len(reports) == 0 {
+	if len(reports) == 0 && len(applies) == 0 {
 		return nil
 	}
 	active := make([]skinInstallReport, 0, len(reports))
 	for _, r := range reports {
 		active = append(active, skinInstallReport{ID: r.ID, Version: r.Version})
 	}
-	if err := s.skinMarketplace().RecordInstalls(hiveID, nil, active, nil, now); err != nil && s.logger != nil {
+	applyReports := sanitizeHeartbeatSkinApplies(applies)
+	if err := s.skinMarketplace().RecordInstalls(hiveID, nil, active, applyReports, now); err != nil && s.logger != nil {
 		// Recording usage is best-effort on the beat path; a failure must
 		// never break the heartbeat itself.
 		s.logger.Warn("skin marketplace: heartbeat usage record failed", "hive", hiveID, "error", err)
+	}
+	if len(reports) == 0 {
+		return nil
 	}
 	idx, _, _, err := s.skinMarketplace().Index()
 	if err != nil {
@@ -180,4 +186,27 @@ func skinMostStableChannel(channels []string) string {
 		}
 	}
 	return skinChannelEdge
+}
+
+// sanitizeHeartbeatSkinApplies re-validates apply reports: well-formed ids
+// and versions only, the reason clamped to a plain bounded code.
+func sanitizeHeartbeatSkinApplies(applies []HeartbeatSkinApply) []skinApplyReport {
+	if len(applies) == 0 {
+		return nil
+	}
+	if len(applies) > skinHeartbeatMaxSkins {
+		applies = applies[:skinHeartbeatMaxSkins]
+	}
+	out := make([]skinApplyReport, 0, len(applies))
+	for _, a := range applies {
+		if _, _, err := splitSkinID(a.ID); err != nil || !skinVersionRe.MatchString(a.Version) {
+			continue
+		}
+		reason := strings.TrimSpace(a.Reason)
+		if len(reason) > skinApplyReasonMax {
+			reason = reason[:skinApplyReasonMax]
+		}
+		out = append(out, skinApplyReport{ID: a.ID, Version: a.Version, OK: a.OK, Reason: reason})
+	}
+	return out
 }

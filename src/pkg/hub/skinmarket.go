@@ -197,7 +197,7 @@ func (s *HubServer) handleSkinMarketplaceList(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusBadRequest, "unknown sort "+sortMode)
 		return
 	}
-	idx, raw, etag, err := s.skinMarketplace().Index()
+	idx, _, etag, err := s.skinMarketplace().Index()
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "index unavailable: "+err.Error())
 		return
@@ -579,6 +579,10 @@ func (s *HubServer) handleSkinMarketplaceBundle(w http.ResponseWriter, r *http.R
 		w.Header().Set(spoke.SkinSigHeader, entry.Signature)
 	}
 	w.Header().Set("X-Hive-Skin-Digest", entry.Digest)
+	// Channel and tier travel as headers so an installing spoke can record
+	// them without a second catalogue round-trip.
+	w.Header().Set("X-Hive-Skin-Channel", skinMostStableChannel(entry.Channels))
+	w.Header().Set("X-Hive-Skin-Tier", entry.Tier)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	_, _ = w.Write(raw)
@@ -848,7 +852,7 @@ func (s *HubServer) handleSkinMarketplaceInstalls(w http.ResponseWriter, r *http
 // is only reached through the soak job.
 func (s *HubServer) handleSkinMarketplacePromote(w http.ResponseWriter, r *http.Request) {
 	skinCORS(w, true)
-	who, ok, code, msg := s.skinPublishAuth(w, r)
+	who, code, msg := s.skinPublishAuth(w, r)
 	if code != 0 {
 		writeJSONError(w, code, msg)
 		return
@@ -866,7 +870,7 @@ func (s *HubServer) handleSkinMarketplacePromote(w http.ResponseWriter, r *http.
 // author or a hub admin); existing installs keep working with a warning.
 func (s *HubServer) handleSkinMarketplaceYank(w http.ResponseWriter, r *http.Request) {
 	skinCORS(w, true)
-	who, ok, code, msg := s.skinPublishAuth(w, r)
+	who, code, msg := s.skinPublishAuth(w, r)
 	if code != 0 {
 		writeJSONError(w, code, msg)
 		return
@@ -883,7 +887,7 @@ func (s *HubServer) handleSkinMarketplaceYank(w http.ResponseWriter, r *http.Req
 // handleSkinMarketplaceModerate applies a moderation action (approve,
 // feature, unlist, restore) to one version. Hub admin only.
 func (s *HubServer) handleSkinMarketplaceModerate(w http.ResponseWriter, r *http.Request) {
-	who, ok, code, msg := s.skinPublishAuth(w, r)
+	who, code, msg := s.skinPublishAuth(w, r)
 	if code != 0 {
 		writeJSONError(w, code, msg)
 		return
@@ -906,7 +910,7 @@ func (s *HubServer) handleSkinMarketplaceModerate(w http.ResponseWriter, r *http
 // handleSkinMarketplaceTakeDown hides every version of a skin. Hub admin
 // only.
 func (s *HubServer) handleSkinMarketplaceTakeDown(w http.ResponseWriter, r *http.Request) {
-	who, ok, code, msg := s.skinPublishAuth(w, r)
+	who, code, msg := s.skinPublishAuth(w, r)
 	if code != 0 {
 		writeJSONError(w, code, msg)
 		return

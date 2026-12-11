@@ -373,9 +373,6 @@ func (st *skinStore) Publish(sk *skin.Skin, by string, now time.Time, tier strin
 		PublishedAt: now.UTC(),
 		PublishedBy: by,
 	}
-	if _, err := st.loadStatsLocked(owner, slug); err != nil {
-		return skinIndexEntry{}, false, err
-	}
 	if err := st.rebuildIndexLocked(now); err != nil {
 		return skinIndexEntry{}, false, err
 	}
@@ -783,7 +780,7 @@ func (st *skinStore) countReportsLocked(owner, slug string) int64 {
 // mutate is the store's write wrapper: load the skin's files, apply fn, then
 // rebuild the index so every read sees the change.
 func (st *skinStore) mutate(owner, slug string, now time.Time, fn func(meta *skinMeta, stats *skinStats) error) error {
-	if !skinValidKey(owner, slug, "0.0.0") {
+	if !skinSlugRe.MatchString(owner) || !skinSlugRe.MatchString(slug) {
 		return fmt.Errorf("%w: %s/%s", errSkinBadKey, owner, slug)
 	}
 	st.mu.Lock()

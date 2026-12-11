@@ -401,6 +401,18 @@ type HeartbeatPayload struct {
 	// hub can answer skin_updates on the same beat. Absent from older or
 	// skinless spokes; entries are re-sanitized here whatever the spoke sent.
 	Skins []HeartbeatSkinReport `json:"skins,omitempty"`
+	// SkinApplies are the skin apply results the spoke reports on this beat:
+	// {id@version, ok, reason}. Failures block channel promotion and notify
+	// authors; successes just confirm. Absent from older spokes.
+	SkinApplies []HeartbeatSkinApply `json:"skin_applies,omitempty"`
+}
+
+// HeartbeatSkinApply is one skin apply result a spoke reports.
+type HeartbeatSkinApply struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	OK      bool   `json:"ok"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // HeartbeatSkinReport is one installed marketplace skin a spoke reports.
