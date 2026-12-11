@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -256,6 +257,9 @@ func TestReadmitContributorClaimSkipsOpenPRDispatchGate(t *testing.T) {
 func TestKickClaimsRefuseFilerOfFiledForHelpIssue(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/repos/o/r/pulls" && r.Method == http.MethodPost:
+			t.Error("refused request attempted to open a PR")
+			w.WriteHeader(http.StatusForbidden)
 		case r.URL.Path == "/repos/o/r/issues/17243":
 			body, _ := json.Marshal(map[string]any{
 				"number": 17243, "state": "open", "labels": []map[string]string{{"name": "help wanted"}},
@@ -282,6 +286,35 @@ func TestKickClaimsRefuseFilerOfFiledForHelpIssue(t *testing.T) {
 	recordAgentStart(ledger, "o", "scanner", "r", 17243, github.AgentStartSignalClaim, logger)
 	if c, ok := ledger.Lookup("o/r", 17243); ok {
 		t.Fatalf("filer's start signal claimed its own filed-for-help issue: %+v", c)
+	}
+
+	client.SetAgentStartHook(func(agent, repo string, n int, signal string) {
+		t.Errorf("refused PR request emitted %q for #%d", signal, n)
+		recordAgentStart(ledger, "o", agent, repo, n, signal, logger)
+	})
+	dir := t.TempDir()
+	path, err := github.WritePRRequest(dir, github.PRRequest{
+		Agent: "scanner", Repo: "o/r", Head: "scanner/change", Base: "main",
+		Title: "Fix the problem", Body: "Closes #17243", IssueN: []int{17243},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.ProcessPRRequestDirOnce(context.Background(), dir, func(string, int) error { return nil }, time.Now)
+	result, err := os.ReadFile(strings.TrimSuffix(path, ".json") + ".result.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response github.PRResponse
+	if err := json.Unmarshal(result, &response); err != nil || response.OK || !strings.Contains(response.Error, res.Reason) {
+		t.Fatalf("PR request = %s, %v; want the same refusal as the claim: %s", result, err, res.Reason)
+	}
+	if c, ok := ledger.Lookup("o/r", 17243); ok {
+		t.Fatalf("refused PR request recorded a claim: %+v", c)
+	}
+	recordAgentStart(ledger, "o", "scanner", "r", 17243, github.AgentStartSignalPRRequest, logger)
+	if c, ok := ledger.Lookup("o/r", 17243); ok {
+		t.Fatalf("PR-backed admission recorded a claim for the filer: %+v", c)
 	}
 
 	res, err = ledger.Claim(claims.Request{Repo: "o/r", Issue: 17243, Holder: "reviewer", HolderID: "reviewer", Kind: claims.KindAgent})

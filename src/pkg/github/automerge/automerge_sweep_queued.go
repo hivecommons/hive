@@ -48,6 +48,11 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 	if !hasLabel(labels, label) {
 		return AutoMergeSweepEvent{}, "label-removed", nil
 	}
+	if reason, err := c.filedForHelpGate(ctx, owner, repo, pr); err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	} else if reason != "" {
+		return reject(reason)
+	}
 	if reason := c.humanMergeRequiredReason(pr.GetTitle(), labels); reason != "" {
 		return AutoMergeSweepEvent{}, reason, nil
 	}

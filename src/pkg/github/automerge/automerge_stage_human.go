@@ -538,6 +538,9 @@ func blockedGateClause(repo string, number int) string {
 
 // humanEvidence gathers the Evidence for one human-routed observation.
 func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key string, obs stageObservation, cause stagelabels.HumanCause, now time.Time) stagelabels.Evidence {
+	if strings.HasPrefix(obs.Reason, prstage.FiledForHelpReasonPrefix) {
+		return stagelabels.Evidence{Head: obs.HeadSHA, LaneReason: obs.Reason, Cause: cause, CauseReason: decisionCause(obs.Reason), SelfAuthored: obs.Lane == stageLaneSelf, AuthorKind: obs.AuthorKind}
+	}
 	contributorVerdict := normalizeContributorLaneVerdict(c.contributorLaneVerdictFor(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA))
 	if by := authorReplyApprovedBy(obs.Detail.Verdict); by != "" && obs.Detail.VerdictKnown {
 		// The pass read a maintainer's approval as the answer to the
@@ -946,6 +949,9 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 		return prstage.CauseWorkflowApprovalRequired()
 	case reason == "approval-desk-withheld":
 		return prstage.CauseApprovalDeskWithheld
+	case strings.HasPrefix(reason, prstage.FiledForHelpReasonPrefix):
+		target, filer, _ := strings.Cut(strings.TrimPrefix(reason, prstage.FiledForHelpReasonPrefix), ":")
+		return target + " carries `" + hgithub.FiledForHelpMarker(filer) + "`: this PR's agent filed the issue for outside help. Leave it to another contributor, or have a maintainer remove the marker from the issue to release this PR"
 	case strings.HasPrefix(reason, "linked-issue:"):
 		if kind, issue, label, ok := prstage.ParseLinkedIssueReason(reason); ok {
 			ref := "#" + strconv.Itoa(issue)

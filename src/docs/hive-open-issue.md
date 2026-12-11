@@ -649,7 +649,10 @@ that reused issue, the same outcome as an explicit `hive-open-issue claim` on it
 An issue filed **without** `--claim` carries a hidden
 `<!-- hive:filed-for-help <agent> -->` marker: the hive asked for outside
 help, so a later `claim` of it by the same agent — or the hub dispatching it
-back to that agent — is refused. A marker already in the request body is
+back to that agent — is refused. The GitHub PR relay also checks the marker
+before recording a start or opening a PR. If a PR from the filer already
+exists, Hive parks it at `stage/085-needs-decision` and names the marker on
+the linked issue. A marker already in the request body is
 replaced by the filer's own, so the body cannot name someone else. Other
 agents and contributors may still claim it; a maintainer who wants the filer to take it
 after all removes the marker from the issue body. Children filed with
