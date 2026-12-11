@@ -213,6 +213,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Skill registry](skills.md) — opt agents into reusable skills; covers registry/repository lookup, live reload, and whole-skill size limits.
 - [House style](house-style.md) — the short how-to-change section that opens every kick; repo `HIVE_STYLE.md` > `project.style` > built-in, size-capped and ioscan-checked.
 - [AGENTS.md repo instructions](agents-md.md) — add repository instructions and skills to kicks; requires a configured local checkout.
+- [Working alongside a hive](working-alongside-hive.md) - guidance for non-Hive agents (interactive Claude Code / Codex / Copilot sessions) so they feed Hive's pipeline instead of claiming its pool, flooding CI, or locking issues behind stale PRs.
 - [Agent peer-awareness logging (pluk)](agent-logging.md) — pluk log format, `hive-panes`, availability, and retention.
 - [Experiment Lab (Nous)](strategy-lab.md) — experiment lifecycle, dashboard/API configuration, fast-fail bounds, and the gate-decision flow. No `nous:` block in `hive.yaml`.
 - [Hive-self background experiments (Nous)](nous-hive-self-experiments.md) — background-only self-improvement experiment mode, outcome questions (including user satisfaction), cohorts, guardrails, and auto-revert. Hidden from spoke dashboards and Experiment Lab.
