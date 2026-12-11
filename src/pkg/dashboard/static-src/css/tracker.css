@@ -1444,7 +1444,7 @@
       .ham-phone-actions .ham-row-tools { position: static; left: auto; right: auto; top: auto; width: auto; flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: var(--ham-phone-action-gap); }
       .ham-phone-actions .ham-row-tools .ham-sel { display: none; }
       .ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }
-      .ham-phone-meta { margin-top: var(--ham-phone-row-gap); color: var(--ham-phone-meta-ink); font-size: var(--ham-phone-body-fs); line-height: var(--lh-control); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+      .ham-phone-meta { margin-top: var(--ham-phone-row-gap); color: var(--ham-phone-meta-ink); font-size: var(--ham-phone-body-fs); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       /* Comfortable density grows body text, row padding and the action bar
          together; Compact is the default and leaves the tokens above. */
       #activity-monitor-section[data-ham-density="comfortable"] { --ham-phone-action-h: var(--ham-phone-action-h-comfortable); --ham-phone-body-fs: var(--ham-phone-body-fs-comfortable); }
