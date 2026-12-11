@@ -1489,7 +1489,8 @@
         + '<div class="config-field"><label>CSS token overrides ' + yamlHint('dashboard.theme_overrides.tokens.<key>') + '</label><textarea id="theme-token-overrides" rows="5" placeholder="--accent=#e0a33a">' + esc(settingsMapText(tokens)) + '</textarea><div class="config-help">One allowlisted CSS token per line as <code>--token=value</code>.</div></div>'
         + '<div class="config-field"><label>Light-mode token overrides ' + yamlHint('dashboard.theme_overrides.light_tokens.<key>') + '</label><textarea id="theme-light-token-overrides" rows="5" placeholder="--surface-0=#fdfaf3">' + esc(settingsMapText(lightTokens)) + '</textarea><div class="config-help">Applied in light mode only, on top of the light palette of the selected preset. Dark presets derive light-mode surfaces, lines and text, so set those here.</div></div>'
         + '<div class="config-field"><label>Custom CSS ' + yamlHint('dashboard.theme_overrides.custom_css') + '</label><textarea id="theme-custom-css" rows="10" data-input-action="updateThemeByteCount" placeholder=".panel { border-radius: 2px; }">' + esc(customCSS) + '</textarea><div class="theme-byte-count"><span id="theme-css-bytes">' + utf8Bytes(customCSS) + '</span> / 32768 bytes</div></div>'
-        + '<div id="theme-save-status" style="font-size:.76rem;color:var(--muted)"></div></div>';
+        + '<div id="theme-save-status" style="font-size:.76rem;color:var(--muted)"></div>'
+        + '<div id="skin-studio-root" class="skin-studio-root"></div></div>';
     }
 
     async function loadThemeConfig() {
@@ -1502,6 +1503,7 @@
         const listData = listRes.ok ? await listRes.json() : { themes: data.catalog || [] };
         _themeState = Object.assign({loaded:true}, data, { catalog: listData.themes || data.catalog || [] });
         if (_configState.tab === 'Appearance') document.getElementById('config-body').innerHTML = renderGovAppearance();
+        if (_configState.tab === 'Appearance' && typeof hiveSkinStudioMount === 'function') hiveSkinStudioMount();
       } catch (err) {
         if (root) root.innerHTML = '<div style="color:var(--red);padding:var(--sp-7)">Failed to load appearance: ' + esc(err.message) + '</div>';
       }
@@ -1538,7 +1540,10 @@
         _themeBaseHref = '/api/theme.css?v=' + Date.now();
         link.href = _themeBaseHref;
       }
-      if (_configState.tab === 'Appearance') document.getElementById('config-body').innerHTML = renderGovAppearance();
+      if (_configState.tab === 'Appearance') {
+        document.getElementById('config-body').innerHTML = renderGovAppearance();
+        if (typeof hiveSkinStudioMount === 'function') hiveSkinStudioMount();
+      }
       return data;
     }
     async function applyThemePreset(event) { const id=(this && this.dataset && this.dataset.themeId) || (event && event.currentTarget && event.currentTarget.dataset.themeId); try { await putTheme(id, _themeState.theme_overrides || {}); showToast('Theme applied', 'success'); } catch(e) { showToast(e.message, 'error'); } }
