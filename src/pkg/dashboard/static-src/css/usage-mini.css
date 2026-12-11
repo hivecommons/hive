@@ -56,6 +56,9 @@
     body.kiosk-mode .usage-mini, body.ham-chromeless .usage-mini { display: none; }
     @media (max-width: 600px) {
       .usage-mini { right: calc(var(--sp-4) + env(safe-area-inset-right, 0px)); }
+      /* 12px phone text floor (#22814): the percentage and the tooltip's
+         reset line and account email were --fs-xs (10.88px). */
+      .usage-mini__pct, .usage-mini__tip { font-size: var(--fs-sm); }
     }
     /* On a phone the corner block sat over the page's own header controls
        (the activity monitor's ⚙ ⧉ ⛶ 📺, hivecommons/hive#22815): it is

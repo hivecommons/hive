@@ -21,6 +21,9 @@
     .run-live-last.stall { color: var(--red); }
     .background-activity { display: inline-flex; align-items: center; gap: var(--sp-2); padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--r-pill); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
     .background-activity.active { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
+    /* 12px phone text floor (#22814): the top bar's "idle" label was
+       --fs-xs (10.88px) in the phone top bar tier. */
+    @media (max-width: 768px) { .background-activity { font-size: var(--fs-sm); } }
     @keyframes run-live-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 45%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
     @media (prefers-reduced-motion: reduce) { .run-live-dot.active { animation: none; } }
     .run-detail-panel { grid-column: 1 / -1; margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--card-bg); padding: var(--sp-4); display: grid; gap: var(--sp-4); }
