@@ -233,10 +233,14 @@ func skinMCPToolDefs() []map[string]any {
 		if schema == nil {
 			schema = map[string]any{}
 		}
+		required := d.required
+		if required == nil {
+			required = []string{}
+		}
 		out = append(out, map[string]any{
 			"name":        d.name,
 			"description": d.desc,
-			"inputSchema": map[string]any{"type": "object", "properties": schema, "required": d.required, "additionalProperties": false},
+			"inputSchema": map[string]any{"type": "object", "properties": schema, "required": required, "additionalProperties": false},
 			"annotations": map[string]any{"readOnlyHint": true},
 		})
 	}
