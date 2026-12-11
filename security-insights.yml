@@ -73,8 +73,9 @@ project:
     - name: vexa
       url: https://github.com/hivecommons/vexa
       comment: |
-        Fork of Vexa-ai/vexa carrying unreleased patches; publishes the
-        vexa-bot images for the shared meeting service quorum drives.
+        Maintained fork of Vexa-ai/vexa carrying fork-only patches that
+        have not been sent upstream; publishes the vexa-bot images for the
+        shared meeting service quorum drives.
     - name: docs
       url: https://github.com/hivecommons/docs
       comment: Source for docs.hivecommons.dev. Project docs are synced from their repositories at build time.
