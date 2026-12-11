@@ -122,8 +122,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// is saturated (hivecommons/hive#22651), plus pkg/dashboard/skin, whose
 	// built-in skins (the theme presets wrapped as hive/<id>) the /api/skins
 	// and /api/skin.css handlers list and compile; theme types and CSS still
-	// reach the dashboard through pkg/config (hivecommons/hive#22993).
-	const maxDashboardInternalImports = 88
+	// reach the dashboard through pkg/config (hivecommons/hive#22993), plus
+	// pkg/skinlib for the verified-install store behind the marketplace
+	// install, rollback and auto-update routes, plus pkg/spoke for the
+	// Ed25519 skin-signature contract those installs verify (RFC #22969).
+	const maxDashboardInternalImports = 90
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
