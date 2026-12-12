@@ -175,8 +175,12 @@ loops, so the proxy enforces two safeguards:
 - **Replicas share their base lane's budget.** The budget bucket is the base
   agent name, not the replica name: `scanner`, `scanner-2` and `scanner-3`
   spend one `agents.scanner` allowance between them, and the same holds for
-  reviewer replicas. Autoscaling a lane therefore raises its concurrency
-  without multiplying the GitHub API allowance ([#21236](https://github.com/hivecommons/hive/issues/21236)).
+  reviewer replicas ([#21236](https://github.com/hivecommons/hive/issues/21236)).
+  That bucket's cap is the per-agent cap times the number of agents in the
+  lane (base, replicas and review heads), so each autoscaled replica brings
+  its own allowance: three reviewers at 300/h share a 900/h bucket
+  ([#23205](https://github.com/hivecommons/hive/issues/23205)). The
+  `agent_caps` rows show it as `budget_cap`.
   A `429` names the replica that hit the cap and the budget key it was charged
   to, so an operator can still see which pane spent it.
 - `github.agent_reserve_floor` (default `400`) protects the shared core bucket.
