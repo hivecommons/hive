@@ -394,6 +394,16 @@ type ClaudeProber struct {
 	Client *http.Client
 	// CredentialsPath overrides the default ~/.claude/.credentials.json.
 	CredentialsPath string
+	// RefreshExpired lets the probe redeem the refresh token itself when the
+	// access token has already expired, and write the new token set back to
+	// the credentials file. Only the standalone contributor publisher sets it
+	// (hivecommons/hive#23391): there no hive process refreshes the login and
+	// the relay holds the claude CLI while the reading is unknown, so waiting
+	// for the CLI to refresh on next use deadlocks. Server mode leaves it off
+	// because crux/agent is the one refresher of the shared grant (#18731).
+	RefreshExpired bool
+	// Refresh overrides claude.RefreshTokens (tests).
+	Refresh func(*claude.OAuthTokens) (*claude.OAuthTokens, error)
 }
 
 const claudeUsageBaseURL = "https://api.anthropic.com"
@@ -588,7 +598,13 @@ func (p ClaudeProber) Probe(ctx context.Context) Headroom {
 	}
 	oauth := creds.ClaudeAIOAuth
 	if oauth.ExpiresAt > 0 && oauth.ExpiresAt < time.Now().UnixMilli() {
-		if oauth.RefreshToken != "" {
+		if oauth.RefreshToken != "" && p.RefreshExpired {
+			fresh, err := p.refreshExpired(credPath, oauth)
+			if err != nil {
+				return failOpen(p.Provider(), fmt.Errorf("claude access token expired; refresh failed: %w", err))
+			}
+			oauth = fresh
+		} else if oauth.RefreshToken != "" {
 			// Claude access tokens are short-lived. The CLI silently redeems the
 			// refresh token on its next real request, so sending the stale access
 			// token to /usage would manufacture a 401 that the watchdog mistakes
@@ -596,10 +612,11 @@ func (p ClaudeProber) Probe(ctx context.Context) Headroom {
 			// exactly like every other failed headroom measurement; it is not
 			// evidence of exhaustion or a need for human re-authentication.
 			return failOpen(p.Provider(), errors.New("claude access token expired; refresh token present, CLI will refresh on next use"))
+		} else {
+			// With no refresh grant, expiry is conclusive and the watchdog should
+			// preserve its high-severity re-authentication alert.
+			return failOpen(p.Provider(), errors.New("claude credentials: login expired (no refresh token)"))
 		}
-		// With no refresh grant, expiry is conclusive and the watchdog should
-		// preserve its high-severity re-authentication alert.
-		return failOpen(p.Provider(), errors.New("claude credentials: login expired (no refresh token)"))
 	}
 	base := p.BaseURL
 	if base == "" {
@@ -639,6 +656,42 @@ func (p ClaudeProber) Probe(ctx context.Context) Headroom {
 		return failOpen(p.Provider(), err)
 	}
 	return h
+}
+
+// refreshExpired redeems prev's refresh token and stores the new token set at
+// credPath, for a standalone contributor whose access token expired while no
+// claude CLI ran (hivecommons/hive#23391). A credentials file reached through
+// a symlink is never refreshed: it may be a host login shared with other
+// CLIs, and Anthropic rotates the refresh token on use, so redeeming it here
+// would kill the copy everyone else holds (#7922, #22403). Before writing, the
+// file is read again and a token set that expires later (a CLI refreshed in
+// the meantime) wins, the same rule as the shared-login refresher.
+func (p ClaudeProber) refreshExpired(credPath string, prev *claude.OAuthTokens) (*claude.OAuthTokens, error) {
+	info, err := os.Lstat(credPath)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("credentials file is not a regular file; leaving the refresh to the claude CLI")
+	}
+	refresh := p.Refresh
+	if refresh == nil {
+		refresh = claude.RefreshTokens
+	}
+	fresh, err := refresh(prev)
+	if err != nil {
+		return nil, err
+	}
+	if fresh == nil || fresh.AccessToken == "" {
+		return nil, claude.ErrNoAccessToken
+	}
+	if cur := claude.LoadTokens(credPath); cur != nil && cur.AccessToken != "" && cur.ExpiresAt >= fresh.ExpiresAt {
+		return cur, nil
+	}
+	if err := claude.WriteCredentials(fresh, credPath); err != nil {
+		return nil, err
+	}
+	return fresh, nil
 }
 
 // claudeHeadroom builds a normalized reading from an `/api/oauth/usage` payload
