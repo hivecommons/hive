@@ -1104,17 +1104,18 @@ func (c SharedCIRerunConfig) IsEnabled() bool {
 const DefaultSharedCIIssuesMinPRs = 3
 
 // SharedCIIssuesConfig gates the shared-CI issue sweep
-// (github.SweepSharedCIIssues): when one check fails on min_prs or more open
-// PRs in a repository, or has tripped the red-main breaker, Hive files (or
-// keeps up to date) one `[shared-ci] <check> failing across <owner/repo>`
-// tracking issue instead of waiting for an agent to triage a red PR.
+// (github.SweepSharedCIIssues): when one check fails with the same failure
+// signature on min_prs or more open PRs in a repository, or has tripped the
+// red-main breaker, Hive files (or keeps up to date) one
+// `[shared-ci] <check> failing across <owner/repo>` tracking issue instead
+// of waiting for an agent to triage a red PR.
 type SharedCIIssuesConfig struct {
 	// Enabled is *bool so unset means on; set `shared_ci_issues.enabled:
 	// false` to disable.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	// MinPRs is the number of open PRs that must fail one check; 0 means
-	// DefaultSharedCIIssuesMinPRs. Values below 2 are raised to 2: one red
-	// PR is that PR's own business.
+	// MinPRs is the number of open PRs that must fail one check with the
+	// same failure signature; 0 means DefaultSharedCIIssuesMinPRs. Values
+	// below 2 are raised to 2: one red PR is that PR's own business.
 	MinPRs int `yaml:"min_prs,omitempty" json:"min_prs,omitempty"`
 }
 
