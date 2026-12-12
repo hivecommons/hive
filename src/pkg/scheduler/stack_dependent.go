@@ -85,6 +85,10 @@ func (p stackLayerPlan) kickLine() string {
 		return fmt.Sprintf("    ↳ stacked dispatch: main is red and open PR #%d fixes it. Branch off `%s` (not the default branch) and open your PR with base `%s`, as layer %d of #%d's GitHub native stack (`gh stack` when available), so its CI runs on the fixed base and it lands right after the fix; write `Stacked on #%d` in the body. Do not push to #%d's branch.\n",
 			p.Prereq, p.BaseRef, p.BaseRef, p.Layer, p.Prereq, p.Prereq, p.Prereq)
 	}
+	if p.Blocker == "" {
+		return fmt.Sprintf("    ↳ stacked dispatch: it depends on open PR #%d. Branch off `%s` (not the default branch) and open your PR with base `%s`, as layer %d of #%d's GitHub native stack (`gh stack` when available); write `Stacked on #%d` in the body. Do not push to #%d's branch.\n",
+			p.Prereq, p.BaseRef, p.BaseRef, p.Layer, p.Prereq, p.Prereq, p.Prereq)
+	}
 	return fmt.Sprintf("    ↳ stacked dispatch: its blocker %s is in open PR #%d. Branch off `%s` (not the default branch) and open your PR with base `%s`, as layer %d of #%d's GitHub native stack (`gh stack` when available); write `Stacked on #%d` in the body. Do not push to #%d's branch.\n",
 		p.Blocker, p.Prereq, p.BaseRef, p.BaseRef, p.Layer, p.Prereq, p.Prereq, p.Prereq)
 }
@@ -289,4 +293,87 @@ func (s *Scheduler) promoteStackableBlocked(ready, blocked []github.Issue, prs [
 		}
 	}
 	return ready, held, plans
+}
+
+// Reason planDependsOnLayer leaves an issue on the default branch when its
+// body names no single prerequisite.
+const stackSkipDependsOn = "not exactly one Depends-on prerequisite"
+
+// planDependsOnLayer is planDependentLayer for the other prerequisite
+// signal of #22846: a `Depends-on: #N` line in the issue body. No hold
+// reads that line, so the issue is already ready work; this only decides
+// whether it is dispatched on its prerequisite's head instead of the
+// default branch. N is either an open hive PR itself, or an issue exactly
+// one open hive PR closes. Every guard of planDependentLayer applies; when
+// one fails the issue is dispatched exactly as before.
+func planDependsOnLayer(issue github.Issue, pol config.StackedPRsPolicy, prs []github.PullRequest, native bool, relayOpened func(repo string, number int) bool) (stackLayerPlan, string) {
+	if !stackActive(pol.Mode) {
+		return stackLayerPlan{}, stackHoldModeOff
+	}
+	if !native {
+		return stackLayerPlan{}, stackHoldNoNativeStacks
+	}
+	refs := github.ParseDependsOn(issue.Body, issue.Repo)
+	if len(refs) != 1 {
+		return stackHoldPlan(stackSkipDependsOn)
+	}
+	ref := refs[0]
+	if !sameRepoSpelling(ref.Repo, issue.Repo) {
+		return stackHoldPlan(stackHoldCrossRepo)
+	}
+	// N names a pull request: it is the prerequisite itself, open or not.
+	for _, pr := range prs {
+		if pr.Number != ref.Number || !sameRepoSpelling(pr.Repo, issue.Repo) {
+			continue
+		}
+		if !pr.MergedAt.IsZero() || !pr.ClosedAt.IsZero() || (pr.State != "" && !strings.EqualFold(pr.State, github.PRStateOpen)) {
+			return stackHoldPlan(stackHoldNoPrereqPR)
+		}
+		return planLayerOn(pr, pol, relayOpened)
+	}
+	// N names an issue: stack on the one open PR that closes it.
+	asBlocked := issue
+	asBlocked.DependsOn = []github.IssueDependency{{Key: issue.Repo + "#" + strconv.Itoa(ref.Number)}}
+	return planDependentLayer(asBlocked, pol, prs, native, relayOpened)
+}
+
+// planDependsOnStacks adds a plan for each ready issue without one whose
+// body's `Depends-on:` prerequisite planDependsOnLayer can stack on. With
+// mode off for every repository it returns plans unchanged and never asks
+// the native-stack probe.
+func (s *Scheduler) planDependsOnStacks(ready []github.Issue, plans map[string]stackLayerPlan, prs []github.PullRequest) map[string]stackLayerPlan {
+	if s == nil || s.cfg == nil {
+		return plans
+	}
+	native, probed := false, false
+	relayOpened := s.relayOpenedLookup()
+	for _, issue := range ready {
+		key := issueKey(issue)
+		if _, ok := plans[key]; ok {
+			continue
+		}
+		pol := s.cfg.Governor.StackedPRsPolicyFor(issue.Repo)
+		if !stackActive(pol.Mode) || !strings.Contains(strings.ToLower(issue.Body), "depends") {
+			continue
+		}
+		if !probed {
+			native, probed = s.nativeStacksAvailable(), true
+		}
+		plan, reason := planDependsOnLayer(issue, pol, prs, native, relayOpened)
+		if reason != "" {
+			if s.logger != nil {
+				s.logger.Debug("active stacking: Depends-on issue not stacked", "issue", issueDisplayRef(issue), "reason", reason)
+			}
+			continue
+		}
+		if plans == nil {
+			plans = map[string]stackLayerPlan{}
+		}
+		plans[key] = plan
+		if s.logger != nil {
+			s.logger.Info("active stacking: Depends-on issue dispatched as the next stack layer",
+				"issue", issueDisplayRef(issue), "prereq", plan.Prereq, "base", plan.BaseRef, "layer", plan.Layer)
+		}
+	}
+	return plans
 }

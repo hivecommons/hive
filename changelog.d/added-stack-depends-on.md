@@ -1,0 +1,1 @@
+- **Active stacking reads `Depends-on: #N`** - with `governor.stacked_prs.mode` set to `dependent` or `family`, an issue whose body says `Depends-on: #N` is dispatched as the next native-stack layer on N's open hive PR (or on PR N itself), under the same guards as a "blocked by" prerequisite; `mode: off` is unchanged.

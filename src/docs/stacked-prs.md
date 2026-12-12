@@ -130,6 +130,14 @@ App (a hive-attributed PR opened on a person's credentials does not count), when
 it is a native-stack layer other than the top one, or when the new layer
 would make the stack deeper than `max_layers`.
 
+A `Depends-on: #N` line in an issue body is the other prerequisite signal.
+No hold reads that line, so such an issue is ready work; with `mode:
+dependent` or `family` it is offered on its prerequisite's head instead of
+the default branch when N is an open hive PR, or an issue exactly one open
+hive PR closes, under the same guards. An issue body with more than one
+`Depends-on` reference, a reference to another repository, or any failed
+guard leaves the issue dispatched on the default branch as with `mode: off`.
+
 With `mode: family` the siblings of one decomposed root that the work bundler
 ([#22364](https://github.com/hivecommons/hive/issues/22364)) did not group
 into one PR (children citing different files, a root marked `separate`, a
