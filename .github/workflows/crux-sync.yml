@@ -38,7 +38,7 @@ name: Crux sync
 
 on:
   push:
-    branches: [v6]
+    branches: [v6, v7]
     paths:
       - 'src/crux/**'
       - 'src/scripts/crux-publish.sh'

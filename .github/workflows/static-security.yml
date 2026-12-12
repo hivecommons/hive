@@ -43,9 +43,9 @@ name: Static security analysis
 
 on:
   pull_request:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
   push:
-    branches: [v5, v6]
+    branches: [v5, v6, v7]
   schedule:
     # Weekly, so the src/ CodeQL report and the full zizmor audit see a
     # newly-published zizmor audit or a drifted action even with no push.
