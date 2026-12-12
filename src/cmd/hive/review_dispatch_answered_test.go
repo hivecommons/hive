@@ -25,7 +25,10 @@ func swapReviewPlanChangeRequests(t *testing.T) *review.HumanChangeRequests {
 // read the owner's `/hive decision <instruction>`; the PR sat at 070-fixing
 // and no agent was kicked. Review stays off for everything else.
 func TestPlanReviewDispatchKicksAnsweredHeadWhileReviewIsOff(t *testing.T) {
-	for _, toggles := range []struct{ requireApproval, fanOut bool }{{false, true}, {true, false}, {false, false}} {
+	// Only genuinely review-off combinations: require_approval without an
+	// explicit fan_out is no longer off, because the enforcing gate implies
+	// fan-out (hivecommons/hive#22933).
+	for _, toggles := range []struct{ requireApproval, fanOut bool }{{false, true}, {false, false}} {
 		redirectReviewPaths(t)
 		store := swapReviewPlanChangeRequests(t)
 		cfg := reviewSwarmConfig()

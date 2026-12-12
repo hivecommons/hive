@@ -378,6 +378,7 @@ func cloneCIActivity(a *PRCIActivity) *PRCIActivity {
 		wa.RunIDs = append([]int64(nil), a.WorkflowApproval.RunIDs...)
 		out.WorkflowApproval = &wa
 	}
+	out.WorkflowStartupFailures = append([]PRWorkflowStartupFailure(nil), a.WorkflowStartupFailures...)
 	return &out
 }
 

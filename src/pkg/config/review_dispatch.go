@@ -20,7 +20,11 @@ const (
 	// here for the same reason.
 	DefaultPendingFixTTL = 2 * time.Hour
 	// DefaultMaxRedispatch matches review.DefaultMaxRedispatch.
-	DefaultMaxRedispatch               = 3
+	DefaultMaxRedispatch = 3
+	// DefaultReviewStallSelfReportCycles matches
+	// review.DefaultReviewStallSelfReportCycles; duplicated here for the same
+	// config→review import direction.
+	DefaultReviewStallSelfReportCycles = 6
 	ReviewSelfAuthoredDecisionResolve  = "resolve"
 	ReviewSelfAuthoredDecisionEscalate = "escalate"
 )
@@ -30,13 +34,22 @@ const (
 // hive receives signed webhooks (webhooksConfigured). It is always off while
 // the review swarm itself is off (require_approval and fan_out).
 func (r ReviewConfig) ReviewEventDrivenEnabled(webhooksConfigured bool) bool {
-	if !r.RequireApproval || !r.FanOut {
+	if !r.ReviewDispatchEnabled() {
 		return false
 	}
 	if r.EventDriven != nil {
 		return *r.EventDriven
 	}
 	return webhooksConfigured
+}
+
+// ReviewStallSelfReportCycles resolves review.stall_report_cycles, the
+// consecutive reviewer wait that files the hive's own stall report.
+func (r ReviewConfig) ReviewStallSelfReportCycles() int {
+	if r.StallReportCycles > 0 {
+		return r.StallReportCycles
+	}
+	return DefaultReviewStallSelfReportCycles
 }
 
 // ReviewEventDebounce is review.event_debounce_s as a duration, defaulting to

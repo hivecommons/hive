@@ -7,6 +7,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fixqueue"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -172,9 +173,15 @@ func (h *ContributeWSHub) requeueLostRework(user string, sched *fixqueue.Schedul
 		if !h.takeFixRecovery(user, ai.Key, head, now) {
 			continue
 		}
+		// The reason in words, as the nudge path lists it: the bare code
+		// ("fork-workflow-update") reached the prompt as a review ask
+		// (hivecommons/hive#22742). Title, URL and a missing head are filled
+		// at dispatch (sendFixTask).
+		checks, asks := automerge.ReasonDiagnosis(ai.Record.Reason)
 		item := fixqueue.Item{
 			Repo: h.canonicalRepoKey(repo), Number: number, HeadSHA: head, OpenedAt: ai.Record.EnteredAt,
-			Cause: fixqueue.Cause{Signature: ai.Record.Reason}, Summary: ai.Record.Reason,
+			Cause:   fixqueue.Cause{Check: firstOf(checks), Signature: ai.Record.Reason},
+			Summary: strings.Join(append(checks, asks...), "; "),
 		}
 		if !sched.Enqueue(user, item) {
 			continue

@@ -300,12 +300,18 @@ func TestRequeueFailedDispatchBacksOff(t *testing.T) {
 	if s.Dispatch("ida", Capacity{Max: 1}) != nil {
 		t.Fatal("interrupt re-dispatched inside the backoff")
 	}
+	if !s.BackingOff("ida") || s.BackingOff("zed") {
+		t.Fatal("BackingOff must report the queue head's backoff, and only for its owner")
+	}
 	// A refreshed nudge keeps the attempt count and the backoff.
 	s.Enqueue("ida", red(1, time.Hour, c))
 	if q := s.Queued("ida"); len(q) != 1 || q[0].Attempts != 1 || q[0].NotBefore.IsZero() {
 		t.Fatalf("refresh lost the retry state: %+v", q)
 	}
 	c.advance(time.Minute)
+	if s.BackingOff("ida") {
+		t.Fatal("BackingOff still true once the backoff ended")
+	}
 	d2 := s.Dispatch("ida", Capacity{Max: 1})
 	if d2 == nil || d2.ID == d.ID || d2.Items[0].Attempts != 1 {
 		t.Fatalf("retry after backoff = %+v", d2)

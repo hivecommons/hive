@@ -92,3 +92,29 @@ func (h *ContributeWSHub) fixPRBaseRef(ctx context.Context, repo string, number 
 	}
 	return strings.TrimSpace(pr.GetBase().GetRef())
 }
+
+// fixPRMeta is repo#number's title, web URL and current head SHA, for a
+// fix-pr task whose queued item lacks them (hivecommons/hive#22742): from
+// the forge-state cache when it holds the PR, else with one PR read. Empty
+// strings when it cannot be read; the task then goes out as before.
+func (h *ContributeWSHub) fixPRMeta(ctx context.Context, repo string, number int) (title, url, head string) {
+	repo = h.canonicalRepoKey(repo)
+	if h.fixPRReadHook == nil && h.server != nil && h.server.deps != nil && h.server.deps.GHClient != nil {
+		if view := h.server.deps.GHClient.ForgeStateView(); view != nil {
+			if snap, ok := view.Snapshot(repo); ok {
+				if item, ok := snap.PRs[number]; ok && strings.TrimSpace(item.HeadSHA) != "" {
+					return strings.TrimSpace(item.Title), strings.TrimSpace(item.HTMLURL), strings.TrimSpace(item.HeadSHA)
+				}
+			}
+		}
+	}
+	pr, err := h.fixPRRead(ctx, repo, number)
+	if err != nil {
+		h.logger.Warn("[contribute-ws] fix queue: could not read the PR's title, URL and head for the fix-pr task", "pr", fmt.Sprintf("%s#%d", repo, number), "error", err)
+		return "", "", ""
+	}
+	if pr == nil {
+		return "", "", ""
+	}
+	return strings.TrimSpace(pr.GetTitle()), strings.TrimSpace(pr.GetHTMLURL()), strings.TrimSpace(pr.GetHead().GetSHA())
+}

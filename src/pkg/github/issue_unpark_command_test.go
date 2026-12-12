@@ -95,6 +95,9 @@ type unparkServer struct {
 	timelineStatus int
 	// removeStatus, when non-zero, fails every label DELETE with that status.
 	removeStatus int
+	// removeFailures fails the next N label DELETEs with a 500 and lets the
+	// rest through, so a retry after one transient failure can be tested.
+	removeFailures int
 	// closedIssues is what GET /issues?state=closed answers; the plain
 	// listing answers the open issues the server was built with.
 	closedIssues []unparkWireIssue
@@ -310,6 +313,11 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			_ = json.NewEncoder(w).Encode([]wireLabel{})
 
 		case strings.Contains(path, "/labels/") && r.Method == http.MethodDelete:
+			if rec.removeFailures > 0 {
+				rec.removeFailures--
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			if rec.removeStatus != 0 {
 				w.WriteHeader(rec.removeStatus)
 				return

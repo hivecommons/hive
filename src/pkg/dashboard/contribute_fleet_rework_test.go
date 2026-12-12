@@ -136,8 +136,10 @@ func TestFleetReworkPendingDerivedFromStageStoreAndQueue(t *testing.T) {
 	hub, _, store := reworkHub(t)
 	got := captureFixDispatch(hub)
 	now := time.Now()
-	// Relay understands fix-pr, single session: capacity 1 / preempt.
+	// Relay understands fix-pr, single session: capacity 1 / preempt. It is
+	// running a primary task, so a fix interrupts it.
 	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+	c.currentTask = &WSTaskAssign{TaskID: "t-issue", Kind: "issue", Repo: "org/r", Number: 100}
 
 	// Three PRs returned to alice last cycle, remembered by the stage store
 	// (this is what survives a hub restart); one of them is also queued in
@@ -162,7 +164,7 @@ func TestFleetReworkPendingDerivedFromStageStoreAndQueue(t *testing.T) {
 	if fc.ParallelCapacity != 1 || fc.FixMode != "preempt" {
 		t.Fatalf("capacity: %+v", fc.FleetRework)
 	}
-	if len(fc.InFlight) != 1 || fc.InFlight[0].Number != 1 || fc.InFlight[0].Kind != FleetWorkKindRework || fc.InFlight[0].Mode != "preempt" {
+	if len(fc.InFlight) != 2 || fc.InFlight[0].Number != 100 || fc.InFlight[1].Number != 1 || fc.InFlight[1].Kind != FleetWorkKindRework || fc.InFlight[1].Mode != "preempt" {
 		t.Fatalf("in flight: %+v", fc.InFlight)
 	}
 	if fc.FixQueueDepth != 1 {
@@ -186,6 +188,11 @@ func TestFleetReworkPendingDerivedFromStageStoreAndQueue(t *testing.T) {
 	if !hub.completeFixTask(c, taskID) {
 		t.Fatal("completeFixTask should settle the dispatched fix")
 	}
+	// The resumed primary then ends too; nothing re-dispatches before the
+	// relay's next ready.
+	c.mu.Lock()
+	c.currentTask = nil
+	c.mu.Unlock()
 	store.Observe(stagelabels.Key("org/r", 1), stagelabels.ReviewPending, "")
 	fc = snapshotFor(t, hub, "alice")
 	if fc.PendingRework != 2 || len(fc.InFlight) != 0 || fc.FixQueueDepth != 1 || fc.PendingReworkPRs[0].Number != 2 || fc.PendingReworkPRs[1].Number != 3 {

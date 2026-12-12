@@ -192,6 +192,13 @@ func TestRunsSettingsRenderEveryKey(t *testing.T) {
 		{"runs.triage.prior_art.max_parks_per_cycle", `data-arg0="features" data-arg1="runsTriagePriorArtMaxParksPerCycle" data-arg-types="s,s,N"`},
 		{"runs.triage.prior_art.bot_close_ttl", `data-arg0="features" data-arg1="runsTriagePriorArtBotCloseTtl" data-arg-types="s,s,w"`},
 		{"runs.spektacular.binary", `data-arg0="features" data-arg1="spektacularBinary" data-arg-types="s,s,w"`},
+		{"runs.engine", `data-arg0="features" data-arg1="runsEngine" data-arg-types="s,s,v"`},
+		{"runs.openspec.enabled", `data-section="features" data-key="openspecEnabled"`},
+		{"runs.openspec.binary", `data-arg0="features" data-arg1="openspecBinary" data-arg-types="s,s,w"`},
+		{"runs.openspec.poll_interval_s", `data-arg0="features" data-arg1="openspecPollIntervalS" data-arg-types="s,s,N"`},
+		{"runs.speckit.enabled", `data-section="features" data-key="speckitEnabled"`},
+		{"runs.speckit.binary", `data-arg0="features" data-arg1="speckitBinary" data-arg-types="s,s,w"`},
+		{"runs.speckit.poll_interval_s", `data-arg0="features" data-arg1="speckitPollIntervalS" data-arg-types="s,s,N"`},
 		{"runs.external.flue.mode", `data-arg0="features" data-arg1="extFlueMode" data-arg-types="s,s,v"`},
 		{"runs.external.flue.endpoint", `data-arg0="features" data-arg1="extFlueEndpoint" data-arg-types="s,s,w"`},
 		{"runs.external.flue.workflow_version", `data-arg0="features" data-arg1="extFlueWorkflowVersion" data-arg-types="s,s,w"`},
@@ -258,4 +265,148 @@ func TestGovernorFeaturesRunsEngineRoundTrip(t *testing.T) {
 			t.Fatalf("governor payload missing %s", want)
 		}
 	}
+}
+
+// The optional planning engines' own blocks round-trip through the Features
+// PUT/GET (#22712). Each block is independent of runsEngine and of the other
+// engine, a selector-only PUT leaves both blocks untouched, and a poll
+// interval below the minimum is rejected without changing anything.
+func TestGovernorFeaturesOptionalPlanningEnginesRoundTrip(t *testing.T) {
+	s := covApiServer(t)
+	before := s.deps.Config.Runs
+	for _, bad := range []map[string]any{
+		{"openspecPollIntervalS": 0},
+		{"openspecPollIntervalS": -5},
+		{"speckitPollIntervalS": 0},
+		{"openspecBinary": "openspec\n--flag"},
+		{"speckitBinary": "specify\r\n--flag"},
+	} {
+		if rec := doPut(s, opsFeaturesPath, bad); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%v: expected 400, got %d", bad, rec.Code)
+		}
+	}
+	if s.deps.Config.Runs.OpenSpec != before.OpenSpec || s.deps.Config.Runs.SpecKit != before.SpecKit {
+		t.Fatal("a rejected PUT changed an engine block")
+	}
+
+	if rec := doPut(s, opsFeaturesPath, map[string]any{
+		"runsEngine":            "openspec",
+		"openspecEnabled":       true,
+		"openspecBinary":        " /opt/openspec/bin/openspec ",
+		"openspecPollIntervalS": 45,
+		"speckitEnabled":        true,
+		"speckitBinary":         "specify",
+		"speckitPollIntervalS":  15,
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("optional engines PUT: %d - %s", rec.Code, rec.Body.String())
+	}
+	r := s.deps.Config.Runs
+	if !r.OpenSpec.Enabled || r.OpenSpec.Binary != "/opt/openspec/bin/openspec" || r.OpenSpec.PollIntervalS != 45 {
+		t.Fatalf("openspec block not applied: %+v", r.OpenSpec)
+	}
+	if !r.SpecKit.Enabled || r.SpecKit.Binary != "specify" || r.SpecKit.PollIntervalS != 15 {
+		t.Fatalf("speckit block not applied: %+v", r.SpecKit)
+	}
+	if !s.deps.Config.Governor.WorkSource.RunStages {
+		t.Fatal("enabling an optional engine must turn on the run-stage work source")
+	}
+	if r.EngineOrDefault() != config.RunsEngineOpenSpec || !r.PlanningEngineEnabled() {
+		t.Fatalf("engine selection = %q enabled=%v", r.EngineOrDefault(), r.PlanningEngineEnabled())
+	}
+
+	rec := doOwnerGet(s, "/api/config/governor")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET governor config: %d", rec.Code)
+	}
+	var payload struct {
+		Features struct {
+			RunsEngine            string                 `json:"runsEngine"`
+			RunsEngines           []string               `json:"runsEngines"`
+			OpenSpecEnabled       bool                   `json:"openspecEnabled"`
+			OpenSpecBinary        string                 `json:"openspecBinary"`
+			OpenSpecPollIntervalS int                    `json:"openspecPollIntervalS"`
+			SpecKitEnabled        bool                   `json:"speckitEnabled"`
+			SpecKitBinary         string                 `json:"speckitBinary"`
+			SpecKitPollIntervalS  int                    `json:"speckitPollIntervalS"`
+			Defaults              map[string]interface{} `json:"runsDefaults"`
+		} `json:"features"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decoding governor payload: %v", err)
+	}
+	f := payload.Features
+	if f.RunsEngine != config.RunsEngineOpenSpec || !slices.Contains(f.RunsEngines, config.RunsEngineOpenSpec) || !slices.Contains(f.RunsEngines, config.RunsEngineSpecKit) {
+		t.Fatalf("engine payload = %+v", f)
+	}
+	if !f.OpenSpecEnabled || f.OpenSpecBinary != "/opt/openspec/bin/openspec" || f.OpenSpecPollIntervalS != 45 {
+		t.Fatalf("openspec payload = %+v", f)
+	}
+	if !f.SpecKitEnabled || f.SpecKitBinary != "specify" || f.SpecKitPollIntervalS != 15 {
+		t.Fatalf("speckit payload = %+v", f)
+	}
+	if f.Defaults["openspecBinary"] != config.DefaultOpenSpecBinary || f.Defaults["openspecPollIntervalS"] != float64(config.DefaultOpenSpecPollS) ||
+		f.Defaults["speckitBinary"] != config.DefaultSpecKitBinary || f.Defaults["speckitPollIntervalS"] != float64(config.DefaultSpecKitPollS) {
+		t.Fatalf("runsDefaults = %v", f.Defaults)
+	}
+
+	// Moving the selector alone leaves both engine blocks as they were.
+	if rec := doPut(s, opsFeaturesPath, map[string]any{"runsEngine": "speckit"}); rec.Code != http.StatusOK {
+		t.Fatalf("selector-only PUT: %d - %s", rec.Code, rec.Body.String())
+	}
+	r = s.deps.Config.Runs
+	if !r.OpenSpec.Enabled || r.OpenSpec.PollIntervalS != 45 || !r.SpecKit.Enabled || r.SpecKit.PollIntervalS != 15 {
+		t.Fatalf("selector-only PUT changed an engine block: %+v", r)
+	}
+	if r.EngineOrDefault() != config.RunsEngineSpecKit || !r.PlanningEngineEnabled() {
+		t.Fatalf("engine after selector-only PUT = %q enabled=%v", r.EngineOrDefault(), r.PlanningEngineEnabled())
+	}
+
+	// Each block can be turned back off, and turning it off does not disturb
+	// the other block or the selector.
+	if rec := doPut(s, opsFeaturesPath, map[string]any{"openspecEnabled": false, "speckitEnabled": false}); rec.Code != http.StatusOK {
+		t.Fatalf("disable PUT: %d - %s", rec.Code, rec.Body.String())
+	}
+	r = s.deps.Config.Runs
+	if r.OpenSpec.Enabled || r.SpecKit.Enabled {
+		t.Fatalf("engine blocks not disabled: %+v %+v", r.OpenSpec, r.SpecKit)
+	}
+	if r.OpenSpec.Binary != "/opt/openspec/bin/openspec" || r.OpenSpec.PollIntervalS != 45 ||
+		r.SpecKit.Binary != "specify" || r.SpecKit.PollIntervalS != 15 {
+		t.Fatalf("disabling an engine changed its own settings: %+v %+v", r.OpenSpec, r.SpecKit)
+	}
+	if r.EngineOrDefault() != config.RunsEngineSpecKit || r.PlanningEngineEnabled() {
+		t.Fatalf("engine after disable = %q enabled=%v", r.EngineOrDefault(), r.PlanningEngineEnabled())
+	}
+}
+
+// The Planning engine select is bound to runsEngine, offers the engine names
+// the API reported, and marks the configured one selected.
+func TestPlanningEngineSelectorRendersRegisteredEngines(t *testing.T) {
+	html := indexHTML(t)
+	body := extractJSFunction(t, html, "renderGovFeatures")
+	for _, want := range []string{
+		`id="runs-engine"`,
+		"yamlHint('runs.engine')",
+		"runsEngineOptions",
+		"'Spektacular (default)'",
+		"'OpenSpec'",
+		"'Spec Kit'",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("Planning engine select is missing %q", want)
+		}
+	}
+	runNodeScript(t, `
+const assert = require('node:assert/strict');
+function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+const f = { runsEngine: 'openspec', runsEngines: ['spektacular', 'openspec', 'speckit'], runsDefaults: { runsEngine: 'spektacular' } };
+`+jsLineStartingWith(t, html, "const runsEngineLabels")+"\n"+
+		jsLineStartingWith(t, html, "const runsEngines")+"\n"+
+		jsLineStartingWith(t, html, "const runsEngineSelected")+"\n"+
+		jsLineStartingWith(t, html, "const runsEngineOptions")+`
+assert.equal(runsEngineOptions.match(/<option/g).length, 3);
+assert(runsEngineOptions.includes('value="spektacular">Spektacular (default)</option>'));
+assert(runsEngineOptions.includes('value="openspec" selected>OpenSpec</option>'));
+assert(runsEngineOptions.includes('value="speckit">Spec Kit</option>'));
+`)
 }

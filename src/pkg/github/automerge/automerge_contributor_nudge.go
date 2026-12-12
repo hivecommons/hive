@@ -120,7 +120,8 @@ type ContributorNudge struct {
 // ContributorNudgeOutcome is what the sink did with a nudge.
 type ContributorNudgeOutcome struct {
 	// Mode is how the contributor was reached: "spawn" (parallel fix
-	// sub-session), "preempt" (primary task parked), "queued" (relay
+	// sub-session), "preempt" (primary task parked), "boundary" (an idle
+	// relay took it as its next task), "queued" (relay
 	// contributor at capacity; waits in their fix queue), or "comment"
 	// (no relay session — external author or offline).
 	Mode string
@@ -230,6 +231,23 @@ func withForkWorkflowUpdateAsk(asks []string) []string {
 		out = append(out, a)
 	}
 	return out
+}
+
+// ReasonDiagnosis renders a stored stage-072 lane reason
+// (stagelabels.Record.Reason) as the failing checks and review asks a nudge
+// for it lists, for a caller that holds only the reason: the hub's requeue
+// of rework that lost its delivery, whose fix-pr prompt otherwise showed the
+// bare reason code (hivecommons/hive#22742). A fork-workflow-update reason
+// reads as forkWorkflowUpdateAsk: stage 072 holds it only for the
+// author-update-owed head.
+func ReasonDiagnosis(reason string) (checks, asks []string) {
+	checks, asks, _ = nudgeDiagnosis(reason, stageDetail{})
+	if len(asks) == 0 {
+		// withForkWorkflowUpdateAsk returns an empty, non-nil slice; keep
+		// "no asks" nil so callers can tell it from a rendered list.
+		return checks, nil
+	}
+	return checks, withForkWorkflowUpdateAsk(asks)
 }
 
 // swarmChangesAskLead is the review ask for a review-swarm changes_requested.
@@ -375,6 +393,8 @@ func ContributorNudgeComment(n ContributorNudge, out ContributorNudgeOutcome) st
 		b.WriteString("\n_Your relay session received this as a `fix-pr` task and launched a parallel fix session; your current work continues._\n")
 	case "preempt":
 		b.WriteString("\n_Your relay session received this as a `fix-pr` task; your current task is parked (claim kept alive) until this PR is green._\n")
+	case "boundary":
+		b.WriteString("\n_Your relay session was idle and received this as a `fix-pr` task; it is working on it now._\n")
 	case "queued":
 		if out.RelayFailed {
 			b.WriteString("\n_Your relay could not take this as a `fix-pr` task")
@@ -652,7 +672,7 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 	// "queued" only says the author has a relay registered here; the work
 	// sits in its queue whether or not that relay is connected. Counting it
 	// as online gave an offline clanker the 2h online grace (#15566).
-	store.MarkNudged(key, obs.HeadSHA, max(ordinal, 1), out.Online || out.Mode == "spawn" || out.Mode == "preempt", now)
+	store.MarkNudged(key, obs.HeadSHA, max(ordinal, 1), out.Online || out.Mode == "spawn" || out.Mode == "preempt" || out.Mode == "boundary", now)
 	store.MarkNudgedReason(key, obs.Reason, ordinal, now)
 	if ciFailure {
 		store.MarkNudgedCIFailure(key, checks, obs.HeadSHA, nonEmpty(out.Mode, "comment"), attempt, ordinal == 1, now)

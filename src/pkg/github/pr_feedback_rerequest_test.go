@@ -153,3 +153,151 @@ func TestReviewRerequestedNote(t *testing.T) {
 		t.Fatalf("note must open with the marker:\n%s", note)
 	}
 }
+
+// hivecommons/hive#22901: a maintainer approved, then the hive pushed. The
+// approval is stale on the new head, so its reviewer is reported once per
+// head; a current approval from anyone, or the marker on the head, stops it.
+func TestStaleApprovals(t *testing.T) {
+	c := humanCommentTestClient(t, "http://127.0.0.1:1")
+	at := time.Date(2026, 12, 10, 18, 0, 55, 0, time.UTC)
+	approval := func(id int64, login, sha string, when time.Time) rawPRComment {
+		rv := rawComment(id, login, "User", "MEMBER", "", when)
+		rv.State = "APPROVED"
+		rv.Commit = &rawPRReviewCommit{OID: sha}
+		return rv
+	}
+	stale := func(raw rawPRConversation, head string) []StaleApproval {
+		return StaleApprovals(raw, staleApprovalInput{Head: head}, c.isHumanFeedbackAuthor, c.isHiveIdentityComment)
+	}
+
+	var raw rawPRConversation
+	raw.Reviews.Nodes = []rawPRComment{approval(900, "Danathar", "aaa1111", at)}
+	if got := stale(raw, "aaa1111"); len(got) != 0 {
+		t.Fatalf("approval on the head is current: got %+v", got)
+	}
+	got := stale(raw, "bbb2222")
+	if len(got) != 1 || got[0].Reviewer != "Danathar" || got[0].ApprovedSHA != "aaa1111" || got[0].ReviewID != "review:900" || got[0].Rerequested {
+		t.Fatalf("got %+v, want Danathar's approval stale on the new head", got)
+	}
+	note := StaleApprovalNote(got[0], "bbb2222")
+	for _, want := range []string{ReviewRerequestedMarker("Danathar", "bbb2222"), "aaa1111", "bbb2222", "predates the latest changes", "never re-applies"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note missing %q:\n%s", want, note)
+		}
+	}
+	if strings.Contains(note, "dropped") {
+		t.Errorf("a review note must not claim the approval was dropped:\n%s", note)
+	}
+	if got := StaleApprovals(raw, staleApprovalInput{Head: "bbb2222", Labels: []string{"lgtm"}}, c.isHumanFeedbackAuthor, c.isHiveIdentityComment); len(got) != 0 {
+		t.Fatalf("lgtm still on the PR (Prow kept it across a rebase): got %+v", got)
+	}
+
+	raw.Comments.Nodes = []rawPRComment{rawComment(1000, "hive[bot]", "Bot", "NONE", note, at.Add(time.Hour))}
+	if got := stale(raw, "bbb2222"); len(got) != 1 || !got[0].Rerequested {
+		t.Fatalf("marker on the head: got %+v, want Rerequested", got)
+	}
+	if got := stale(raw, "ccc3333"); len(got) != 1 || got[0].Rerequested {
+		t.Fatalf("a newer head acts again: got %+v", got)
+	}
+
+	raw.Comments.Nodes = nil
+	raw.Reviews.Nodes = append(raw.Reviews.Nodes, approval(901, "alice", "bbb2222", at.Add(time.Hour)))
+	if got := stale(raw, "bbb2222"); len(got) != 0 {
+		t.Fatalf("a current approval stands: got %+v", got)
+	}
+
+	raw.Reviews.Nodes = []rawPRComment{approval(900, "Danathar", "aaa1111", at)}
+	cr := rawComment(902, "Danathar", "User", "MEMBER", "wait", at.Add(time.Minute))
+	cr.State = "CHANGES_REQUESTED"
+	raw.Reviews.Nodes = append(raw.Reviews.Nodes, cr)
+	if got := stale(raw, "bbb2222"); len(got) != 0 {
+		t.Fatalf("a later change request replaces the approval: got %+v", got)
+	}
+
+	raw.Reviews.Nodes = []rawPRComment{approval(900, "Danathar", "", at)}
+	if got := stale(raw, "bbb2222"); len(got) != 0 {
+		t.Fatalf("an approval with no commit is not judged: got %+v", got)
+	}
+}
+
+// kubestellar/docs#7886: a person applied the lgtm label (no review at all),
+// the hive pushed, and Prow removed lgtm while approved stayed. The person is
+// reported once; a /lgtm comment counts the same way; a later withdrawal, an
+// lgtm after the head, a present lgtm or a missing approved label stop it.
+func TestStaleApprovals_LGTMLabel(t *testing.T) {
+	c := humanCommentTestClient(t, "http://127.0.0.1:1")
+	at := time.Date(2026, 12, 10, 18, 0, 55, 0, time.UTC)
+	headAt := at.Add(25 * time.Minute)
+	ev := func(typ, login, typename, label string, when time.Time) rawLabelEvent {
+		e := rawLabelEvent{Typename: typ, CreatedAt: when, Actor: &rawPRCommentAuthor{Typename: typename, Login: login}}
+		e.Label.Name = label
+		return e
+	}
+	in := staleApprovalInput{Head: "ccc3333", HeadCommittedAt: headAt, Labels: []string{"approved", "size/XXL"}, LabelEvents: []rawLabelEvent{
+		ev("LabeledEvent", "clubanderson", "User", "lgtm", at),
+		ev("LabeledEvent", "clubanderson", "User", "approved", at.Add(time.Second)),
+		ev("UnlabeledEvent", "kubestellar-prow[bot]", "Bot", "lgtm", headAt.Add(time.Minute)),
+	}}
+	stale := func(raw rawPRConversation, in staleApprovalInput) []StaleApproval {
+		return StaleApprovals(raw, in, c.isHumanFeedbackAuthor, c.isHiveIdentityComment)
+	}
+
+	var raw rawPRConversation
+	got := stale(raw, in)
+	if len(got) != 1 || got[0].Reviewer != "clubanderson" || got[0].Via != StaleApprovalViaLGTM || got[0].Rerequested {
+		t.Fatalf("got %+v, want clubanderson's lgtm stale", got)
+	}
+	note := StaleApprovalNote(got[0], "ccc3333")
+	for _, want := range []string{ReviewRerequestedMarker("clubanderson", "ccc3333"), "`lgtm` is no longer on this PR", "never re-applies"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("note missing %q:\n%s", want, note)
+		}
+	}
+
+	raw.Comments.Nodes = []rawPRComment{rawComment(1000, "hive[bot]", "Bot", "NONE", note, headAt.Add(time.Hour))}
+	if got := stale(raw, in); len(got) != 1 || !got[0].Rerequested {
+		t.Fatalf("marker on the head: got %+v, want Rerequested", got)
+	}
+	raw.Comments.Nodes = nil
+
+	for name, mod := range map[string]func(staleApprovalInput) staleApprovalInput{
+		"lgtm present":     func(in staleApprovalInput) staleApprovalInput { in.Labels = append(in.Labels, "lgtm"); return in },
+		"no approved":      func(in staleApprovalInput) staleApprovalInput { in.Labels = []string{"size/XXL"}; return in },
+		"no head date":     func(in staleApprovalInput) staleApprovalInput { in.HeadCommittedAt = time.Time{}; return in },
+		"lgtm after head":  func(in staleApprovalInput) staleApprovalInput { in.HeadCommittedAt = at.Add(-time.Minute); return in },
+		"bot applied lgtm": func(in staleApprovalInput) staleApprovalInput { in.LabelEvents = in.LabelEvents[2:]; return in },
+		"person removed it": func(in staleApprovalInput) staleApprovalInput {
+			in.LabelEvents = append([]rawLabelEvent{}, in.LabelEvents...)
+			in.LabelEvents = append(in.LabelEvents, ev("UnlabeledEvent", "clubanderson", "User", "lgtm", at.Add(time.Minute)))
+			return in
+		},
+	} {
+		if got := stale(raw, mod(in)); len(got) != 0 {
+			t.Errorf("%s: got %+v, want none", name, got)
+		}
+	}
+
+	byComment := in
+	byComment.LabelEvents = nil
+	raw.Comments.Nodes = []rawPRComment{rawComment(1001, "Danathar", "User", "MEMBER", "looks fine\n/lgtm", at)}
+	if got := stale(raw, byComment); len(got) != 1 || got[0].Reviewer != "Danathar" || got[0].ReviewURL == "" {
+		t.Fatalf("/lgtm comment: got %+v, want Danathar", got)
+	}
+	raw.Comments.Nodes = append(raw.Comments.Nodes, rawComment(1002, "Danathar", "User", "MEMBER", "/lgtm cancel", at.Add(time.Minute)))
+	if got := stale(raw, byComment); len(got) != 0 {
+		t.Fatalf("/lgtm cancel withdraws it: got %+v", got)
+	}
+	raw.Comments.Nodes = []rawPRComment{rawComment(1003, "drive-by", "User", "NONE", "/lgtm", at)}
+	if got := stale(raw, byComment); len(got) != 0 {
+		t.Fatalf("an untrusted /lgtm is not an approval: got %+v", got)
+	}
+
+	raw.Comments.Nodes = nil
+	approval := rawComment(900, "clubanderson", "User", "MEMBER", "", at)
+	approval.State = "APPROVED"
+	approval.Commit = &rawPRReviewCommit{OID: "aaa1111"}
+	raw.Reviews.Nodes = []rawPRComment{approval}
+	if got := stale(raw, in); len(got) != 1 || got[0].Via != StaleApprovalViaReview {
+		t.Fatalf("review and lgtm by one person report once, as the review: got %+v", got)
+	}
+}

@@ -301,8 +301,12 @@ func TestMigrateHumanMergePathHoldWritebackGate(t *testing.T) {
 	var logs bytes.Buffer
 	c := pathMigrationClient(t, f, &logs)
 	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{LevelFor: func(string) int { return 5 }}, ""))
-	if _, err := c.MigrateHiveAppliedHolds(context.Background()); err != nil {
+	res, err := c.MigrateHiveAppliedHolds(context.Background())
+	if err != nil {
 		t.Fatal(err)
+	}
+	if res.Refused != 1 {
+		t.Fatalf("result = %+v, want the gate refusal counted as refused, not skipped", res)
 	}
 	if len(f.added[1]) != 1 || f.added[1][0] != HumanMergePathLabel {
 		t.Fatalf("hive-authored PR added %v, want the swap", f.added[1])

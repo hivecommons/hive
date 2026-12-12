@@ -56473,6 +56473,448 @@
           }
         }
       }
+    },
+    "/api/config/skills": {
+      "get": {
+        "tags": [
+          "Skills"
+        ],
+        "summary": "List the hive's skills registry",
+        "description": "Every *.md file in /data/skills with its parsed name, version, description, tags, size, and a loaded flag plus skipReason when the loader would skip it, a skippedCount of files the loader refuses, together with skills.default and each agent's skills. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Skills registry and declarations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dir": {
+                      "type": "string"
+                    },
+                    "capBytes": {
+                      "type": "integer"
+                    },
+                    "skippedCount": {
+                      "type": "integer"
+                    },
+                    "skills": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "file": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "size": {
+                            "type": "integer"
+                          },
+                          "bodyBytes": {
+                            "type": "integer"
+                          },
+                          "loaded": {
+                            "type": "boolean"
+                          },
+                          "skipReason": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "default": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "skills": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Skills"
+        ],
+        "summary": "Set skills.default and per-agent skills",
+        "description": "Writes skills.default and agents.<name>.skills through the same hive.yaml save path as every other setting, auditing the change with the acting user and rolling back if the save fails. An omitted field is left unchanged; an explicit empty list clears it. Requires owner role.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "default": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "agents": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated skills registry and declarations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dir": {
+                      "type": "string"
+                    },
+                    "capBytes": {
+                      "type": "integer"
+                    },
+                    "skippedCount": {
+                      "type": "integer"
+                    },
+                    "skills": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "file": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "size": {
+                            "type": "integer"
+                          },
+                          "bodyBytes": {
+                            "type": "integer"
+                          },
+                          "loaded": {
+                            "type": "boolean"
+                          },
+                          "skipReason": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "default": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "skills": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or unknown agent"
+          },
+          "500": {
+            "description": "Config save failed; no change applied"
+          }
+        }
+      }
+    },
+    "/api/config/skills/{name}": {
+      "get": {
+        "tags": [
+          "Skills"
+        ],
+        "summary": "Read one skill file",
+        "description": "The parsed metadata and body of one skill in /data/skills, for the edit form. A symlink or non-regular file is refused. Requires owner role.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skill metadata and body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "skill": {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "tags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "size": {
+                          "type": "integer"
+                        },
+                        "bodyBytes": {
+                          "type": "integer"
+                        },
+                        "loaded": {
+                          "type": "boolean"
+                        },
+                        "skipReason": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "body": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid skill name"
+          },
+          "404": {
+            "description": "Skill not found"
+          },
+          "409": {
+            "description": "Symlink or non-regular file"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Skills"
+        ],
+        "summary": "Create or replace one skill file",
+        "description": "Writes /data/skills/<name>.md atomically (temp file in the directory, then rename, mode 0644), creating the directory when absent. Validates the name and refuses a body above the 8 KiB injection cap, path traversal, and symlinks. Requires owner role.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Skill written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "skill": {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "tags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "size": {
+                          "type": "integer"
+                        },
+                        "bodyBytes": {
+                          "type": "integer"
+                        },
+                        "loaded": {
+                          "type": "boolean"
+                        },
+                        "skipReason": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name or body"
+          },
+          "409": {
+            "description": "Symlink or non-regular file"
+          },
+          "413": {
+            "description": "Body exceeds the 8 KiB injection cap"
+          },
+          "422": {
+            "description": "Invalid version: must be dotted numeric with 1 to 3 parts (for example 1, 1.2 or 1.2.3); the body names the offending value"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Skills"
+        ],
+        "summary": "Delete one skill file",
+        "description": "Removes /data/skills/<name>.md. Refuses while any agent or skills.default still names the skill, listing the referencing agents in a 409. Requires owner role.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skill deleted"
+          },
+          "400": {
+            "description": "Invalid skill name"
+          },
+          "404": {
+            "description": "Skill not found"
+          },
+          "409": {
+            "description": "Still declared, or a symlink; body lists referencingAgents and referencedByDefault"
+          }
+        }
+      }
     }
   },
   "components": {

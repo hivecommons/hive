@@ -1095,6 +1095,38 @@ func TestFeatureSettingsWorkflowApproval(t *testing.T) {
 	}
 }
 
+// The optional planning engines' blocks are writable through
+// governor.feature_settings, matching the dashboard's Features controls
+// (hivecommons/hive#22712).
+func TestFeatureSettingsOptionalPlanningEngines(t *testing.T) {
+	args := map[string]any{
+		"runsEngine":            "openspec",
+		"openspecEnabled":       true,
+		"openspecBinary":        "/opt/openspec",
+		"openspecPollIntervalS": 45,
+		"speckitEnabled":        true,
+		"speckitBinary":         "specify",
+		"speckitPollIntervalS":  15,
+	}
+	preview, err := featureSettingsOp{}.Preview(context.Background(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Request.Method != http.MethodPut || preview.Request.Path != "/api/config/governor/features" {
+		t.Fatalf("request = %s %s", preview.Request.Method, preview.Request.Path)
+	}
+	body := preview.Request.Body.(map[string]any)
+	for key, want := range args {
+		if body[key] != want {
+			t.Fatalf("body[%q] = %#v, want %#v (body %#v)", key, body[key], want, body)
+		}
+	}
+	// An engine block key the schema does not list is still refused.
+	if _, err := (featureSettingsOp{}).Preview(context.Background(), map[string]any{"openspecMode": "auto"}); err == nil {
+		t.Fatal("an unsupported engine setting must be rejected")
+	}
+}
+
 // shared_ci_rerun.enabled is writable through governor.feature_settings;
 // turning the sweep on is disclosed, turning it off is not.
 func TestFeatureSettingsSharedCIRerun(t *testing.T) {

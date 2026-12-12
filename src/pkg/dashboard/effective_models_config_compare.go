@@ -68,7 +68,8 @@ var comparisonModeOrder = map[string]int{
 	runModePrewalk:        1,
 	runModeAdvisor:        2,
 	runModePrewalkAdvisor: 3,
-	runModeUnknown:        4,
+	runModeUnreported:     4,
+	runModeUnknown:        5,
 }
 
 // effectiveModelsConfigCompare groups a configuration ranking's rows (the

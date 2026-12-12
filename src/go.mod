@@ -1,6 +1,6 @@
 module github.com/hivecommons/hive
 
-go 1.26.11
+go 1.26.12
 
 require (
 	blitiri.com.ar/go/spf v1.6.0
@@ -102,7 +102,7 @@ require (
 	go.uber.org/automaxprocs v1.6.0
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20240823005443-9b4947da3948 // indirect
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
 	google.golang.org/genproto/googleapis/api v0.0.0-20260928230214-8a89bd6388cc // indirect
@@ -117,7 +117,7 @@ require (
 // Pinned to a main commit because the newest tag, v0.4.0, predates packages
 // hive uses (egressmark, prosefilter, claude/claudetest). Replace this with
 // the next tagged release once that tag carries them.
-require github.com/hivecommons/crux v0.4.1-0.20261210150546-edfacc0cc351
+require github.com/hivecommons/crux v0.4.1-0.20261212021505-ba760e05df42
 
 // The crux CLI the contributor image ships (src/Dockerfile.contributor) is
 // built from the module; the tool directive keeps its packages in go.sum.
