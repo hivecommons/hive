@@ -106,6 +106,9 @@ func refreshMissingCheckBehindPRs(
 			continue
 		}
 		repo := fullRepoName(pr.Repo, cfg.Project.Org)
+		if baseRefreshSupersededSkip(repo, pr.Number) != "" {
+			continue
+		}
 		if perRepo[repo] >= staleRedRefreshMaxPerRepo {
 			continue
 		}

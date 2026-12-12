@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prfollowup"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // PR follow-up session resume wiring (hivecommons/hive#9583). Every piece is
@@ -169,6 +170,9 @@ func routePRFollowUps(ctx context.Context, cfg *config.Config, client *github.Cl
 	}
 	opts.BaseSyncEnabled = func(repo string) bool {
 		return cfg != nil && cfg.Review.ContributorPRs.BaseSync && !cfg.AutoMerge.RequireCurrentBaseFor(repo)
+	}
+	opts.BaseSyncSuperseded = func(repo string, number int) bool {
+		return stagelabels.Shared().BaseSyncSupersededBy(repo, number) > 0
 	}
 	if client != nil {
 		opts.BranchUpdater = client

@@ -1118,6 +1118,13 @@ func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, re
 	if c.leaveBaseSyncToDependencyBot(displayRepo, owner, repo, pr, "update-branch") {
 		return AutoMergeSweepEvent{}, "behind", nil
 	}
+	// An open hive adoption copy carries this PR's work: a base merge on the
+	// original only makes its head contain the copy's again
+	// (hivecommons/hive#23328). It holds as behind.
+	if copyPR := c.stageStoreOrShared().BaseSyncSupersededBy(owner+"/"+repo, number); copyPR > 0 {
+		c.debug("automerge update-branch skipped: an open hive adoption copy supersedes this PR", "repo", displayRepo, "pr", number, "copy", copyPR, "reason", reason)
+		return AutoMergeSweepEvent{}, "behind", nil
+	}
 	// Queue-aware base sync (#22646): on a queue-gated base the merge queue
 	// re-tests on the current base, so the update would only restart the
 	// PR's CI. The PR holds as behind, exactly as a dependency bot's does.
