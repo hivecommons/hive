@@ -384,7 +384,27 @@
       const repo = ws && ws.repo ? String(ws.repo) : '';
       const path = ws && ws.path ? String(ws.path) : '';
       if (!repo) return 'No workspace repo is configured; sessions start in an empty directory.';
-      return 'Workspace: ' + repo + (path ? ' (' + path + ')' : '') + ', shared by every session on this hive.';
+      return 'Workspace: ' + repo + (path ? ' (' + path + ')' : '') + ', one persistent clone per repository.';
+    }
+    // The repositories a new session may open in (GET /api/sessions ->
+    // workspace.repos, #23446): the configured default plus the hive's
+    // managed project repos. Empty when the hive offers none.
+    function sessionsWorkspaceRepos(ws) {
+      const repos = ws && Array.isArray(ws.repos) ? ws.repos : [];
+      return repos.filter(function(r) { return r && typeof r === 'string'; });
+    }
+    // The New-session form's repository row: a picker over the offered
+    // repos (defaulting to the configured workspace repo) when there are
+    // any, else the plain workspace note.
+    function sessionsRepoFieldHtml(ws) {
+      const repos = sessionsWorkspaceRepos(ws);
+      if (!repos.length) {
+        return '<div class="sessions-form-row"><label>Workspace</label><span class="sessions-workspace">' + esc(sessionsWorkspaceLabel(ws)) + '</span></div>';
+      }
+      const def = ws && ws.repo ? String(ws.repo) : '';
+      return '<div class="sessions-form-row"><label for="sessions-new-repo">Repository</label><select id="sessions-new-repo" data-ux-tier="beginner" class="campaigns-input">'
+        + repos.map(function(r) { return '<option value="' + esc(r) + '"' + (r === def ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('')
+        + '</select></div>';
     }
     function sessionsSessionWorkspace(s) {
       return s ? { repo: s.workspace_repo || '', path: s.workspace || '' } : {};
@@ -552,12 +572,22 @@
       } catch (e) { _sessionsRole = ''; _sessionsUser = ''; }
     }
     const _sessionsUndeliveredSeen = {};
+    // Polls and action reloads overlap. Each load takes a request number and
+    // a response is dropped only once a newer one has been applied, so an
+    // older list never lands over a newer one; a slow response is still
+    // applied when nothing newer has landed, so the list cannot starve.
+    let _sessionsLoadSeq = 0;
+    let _sessionsAppliedSeq = 0;
     async function loadSessions() {
+      const seq = ++_sessionsLoadSeq;
       let prevSelected = null;
       try {
         const resp = await fetch(SESSIONS_API, { headers: sessionsHeaders(false), credentials: 'same-origin', cache: 'no-store' });
+        if (seq < _sessionsAppliedSeq) return;
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const data = await resp.json();
+        if (seq < _sessionsAppliedSeq) return;
+        _sessionsAppliedSeq = seq;
         prevSelected = sessionsSelectedSession();
         _sessionsData = {
           enabled: data.enabled === true,
@@ -568,15 +598,19 @@
           publish: data.publish === true,
         };
       } catch (e) {
-        if (!_sessionsLoaded) _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
-        else return;
+        if (seq < _sessionsAppliedSeq || _sessionsLoaded) return;
+        _sessionsAppliedSeq = seq;
+        _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
       }
       const wasEnabled = sessionsIsEnabled();
       window._sessionsEnabled = _sessionsData.enabled;
       _sessionsLoaded = true;
       if (wasEnabled !== _sessionsData.enabled) sessionsApplyVisibility();
       if (!_sessionsData.enabled) { dashboardClearInterval('sessions-poll'); return; }
-      if (!_sessionsRole) await sessionsLoadRole();
+      if (!_sessionsRole) {
+        await sessionsLoadRole();
+        if (seq < _sessionsAppliedSeq) return;
+      }
       sessionsSettleDeletes(_sessionsData.sessions);
       _sessionsSelected = sessionsPickSelected(_sessionsData.sessions, sessionsClaimFocus(_sessionsData.sessions) || _sessionsSelected || sessionsStoreGet(SESSIONS_SELECTED_KEY));
       const goneText = sessionsSelectionGoneText(prevSelected, _sessionsData.sessions, _sessionsSelected);
@@ -678,7 +712,7 @@
         + '<div class="sessions-form-row"><label for="sessions-new-vendor">CLI</label><select id="sessions-new-vendor" class="campaigns-input">'
         + vendors.map(function(v) { return '<option value="' + esc(v.id) + '">' + esc(v.label || v.id) + '</option>'; }).join('') + '</select></div>'
         + '<div class="sessions-form-row"><label for="sessions-new-shared">Share</label><input id="sessions-new-shared" type="checkbox"> <span>Let the team watch and type (read-write users)</span></div>'
-        + '<div class="sessions-form-row"><label>Workspace</label><span class="sessions-workspace">' + esc(sessionsWorkspaceLabel(_sessionsData.workspace)) + '</span></div>'
+        + sessionsRepoFieldHtml(_sessionsData.workspace)
         + '<div class="sessions-form-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="sessionsCreate">Start session</button>'
         + '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="sessionsToggleNew">Cancel</button></div>'
         + '<div class="sessions-note">Sessions run the vendor CLI with permission prompts on, as their own unprivileged user, inside the workspace above (a checkout of the repo with its spek skills installed; every session shares it, like several people on one checkout). A session is private to you and the hive owners unless you share it.</div>';
@@ -1093,6 +1127,8 @@
       const val = function(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
       const sharedBox = document.getElementById('sessions-new-shared');
       const body = { name: val('sessions-new-name'), group: val('sessions-new-group'), vendor: val('sessions-new-vendor'), shared: !!(sharedBox && sharedBox.checked) };
+      const repo = val('sessions-new-repo');
+      if (repo) body.repo = repo;
       if (!body.name) { showToast('Give the session a name.', 'error'); return; }
       if (!body.vendor) { showToast('Pick a CLI vendor.', 'error'); return; }
       try {

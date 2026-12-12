@@ -425,10 +425,17 @@ func (s *Server) handleSessionsList(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	repo := s.sessionsWorkspaceRepo(rt)
+	// repos (additive) lists every repository a new session may open in
+	// (the configured default plus the hive's managed project repos), so
+	// the New session form can offer the choice (#23446).
+	repos := s.deps.Config.SessionsWorkspaceRepos()
+	if repos == nil {
+		repos = []string{}
+	}
 	// publish (additive) is dashboard.sessions.publish, so the dashboard
 	// offers its Publish action only when the hive would accept it (#22045).
 	jsonResponse(w, map[string]any{"enabled": true, "sessions": views, "vendors": vendors, "limits": s.sessionLimits(),
-		"workspace": map[string]string{"repo": repo, "path": rt.WorkspaceDir(repo)}, "publish": s.sessionPublishEnabled()})
+		"workspace": map[string]any{"repo": repo, "path": rt.WorkspaceDir(repo), "repos": repos}, "publish": s.sessionPublishEnabled()})
 }
 
 // sessionsWorkspaceRepo is the "org/repo" new sessions open in: the
@@ -527,6 +534,11 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 		Group  string `json:"group"`
 		Vendor string `json:"vendor"`
 		Shared bool   `json:"shared"`
+		// Repo (additive, #23446) picks the managed repository the session
+		// opens in. Empty keeps the default (an Inbox seed's repository, or
+		// the hive's configured workspace repo); a value must be one of
+		// Config.SessionsWorkspaceRepos — never a free-form repository.
+		Repo string `json:"repo"`
 		// SeedItems (additive) sends Inbox items into the new session once it
 		// is running (api_sessions_seed.go).
 		SeedItems []sessionSeedItemRef `json:"seed_items"`
@@ -562,6 +574,18 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, vendor.Label+" is not installed on this hive", http.StatusConflict)
 		return
 	}
+	// An explicit repository is validated before anything is created: only
+	// a repository the hive offers sessions in is accepted, and it is
+	// stored in the hive's canonical spelling (#23446).
+	explicitRepo := ""
+	if strings.TrimSpace(body.Repo) != "" {
+		canonical, ok := s.deps.Config.NormalizeSessionsWorkspaceRepo(body.Repo)
+		if !ok {
+			jsonError(w, "repo is not one of this hive's managed repositories", http.StatusBadRequest)
+			return
+		}
+		explicitRepo = canonical
+	}
 	// Seed items are read and rendered BEFORE anything is created, so an item
 	// without text (409) or an unknown one (404) never leaves a session behind.
 	// The cheap capacity check runs first so a create the caps refuse never
@@ -594,7 +618,20 @@ func (s *Server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	repo := s.sessionsWorkspaceRepo(rt)
+	// Repository precedence (#23446): the caller's explicit managed pick,
+	// then the seeded items' repository, then the hive's configured
+	// workspace repo. An explicit or seeded pick the runtime cannot lay
+	// out is refused rather than silently opening somewhere else.
+	repo := explicitRepo
+	if repo == "" && seed != nil {
+		repo = seed.repo
+	}
+	if repo == "" {
+		repo = s.sessionsWorkspaceRepo(rt)
+	} else if rt.WorkspaceDir(repo) == "" {
+		jsonError(w, "repo cannot be opened as a session workspace on this hive", http.StatusBadRequest)
+		return
+	}
 	// The record is saved (and answered) as `preparing` BEFORE anything is
 	// started: the first session on a hive clones the whole project
 	// repository, hands it to the sessions group and runs spek init, which
