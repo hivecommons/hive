@@ -107,7 +107,7 @@ const tokenAccessMaxSpoolFileBytes = 64 * 1024
 
 // tokenAccessCmdTruncatedMarker ends a "cmd" the ingester cut to fit
 // tokenAccessMaxEventBytes; "cmd_bytes" then holds the original length.
-const tokenAccessCmdTruncatedMarker = " ...[truncated]"
+const tokenAccessCmdTruncatedMarker = " ...[truncated]" // #nosec G101 -- truncation marker text, not a credential
 
 // tokenAccessPollInterval is how often the ingester scans the spool. Short,
 // because an event sitting in the spool is still deletable by its author; the
