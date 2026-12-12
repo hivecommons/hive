@@ -1,7 +1,8 @@
 # Crux work services: S1 pinned checkout (hivecommons/crux#114)
 
 Status: **S0 caller principals and S1 pinned checkout shipped in hive
-`src/crux` (v5).** S2 contained run and the S7 minimum shipped in #17014; S3 human gate is [below](#s3-human-gate); S4 command log is [below](#s4-command-log); S5 turn signals are [below](#s5-turn-signals); S6 agent step is [below](#s6-agent-step); S7 saved run results is complete and [below](#s7-saved-run-results). How an orchestrator composes the slices end to end is the [integration guide](../crux-integration-guide.md). This records
+`src/crux` (v5), which now lives in
+[hivecommons/crux](https://github.com/hivecommons/crux).** S2 contained run and the S7 minimum shipped in #17014; S3 human gate is [below](#s3-human-gate); S4 command log is [below](#s4-command-log); S5 turn signals are [below](#s5-turn-signals); S6 agent step is [below](#s6-agent-step); S7 saved run results is complete and [below](#s7-saved-run-results). How an orchestrator composes the slices end to end is the [integration guide](../crux-integration-guide.md). This records
 S1 *as implemented*, including where it is weaker than the RFC text.
 
 The RFC asks for "a working copy of this repo at this commit, owned by
@@ -12,7 +13,7 @@ have something to run in. This is that: `crux serve` grows a
 
 ## Surface
 
-### HTTP (`src/crux/api/checkouts.go`, `src/crux/serve/checkouts.go`)
+### HTTP ([`crux/api/checkouts.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/checkouts.go), [`crux/serve/checkouts.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/checkouts.go))
 
 | Route | Body | Response |
 |---|---|---|
@@ -43,7 +44,7 @@ Error codes, all `api.Error` JSON:
 A server without `--checkout-allow` registers the routes and answers 501
 on all of them, so a client can tell "not here" from "not found".
 
-### CLI (`src/crux/cli/checkout.go`)
+### CLI ([`crux/cli/checkout.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/checkout.go))
 
 ```
 crux checkout add  -repo URL -commit SHA [-owner NAME] [-ttl 72h] [-max-bytes N] [-no-branches] [-json]
@@ -203,8 +204,8 @@ contained-run backend defaults to `none`.
 
 A driver asks a person to decide something before it continues; the
 answer is recorded and survives a restart of `crux serve`. Package
-`src/crux/gates` (`gates.Service`), API types in `src/crux/api/gates.go`,
-routes in `src/crux/serve/gates.go`, CLI in `src/crux/cli/gate.go`. The
+[`crux/gates/`](https://github.com/hivecommons/crux/tree/v0.5.0/gates) (`gates.Service`), API types in [`crux/api/gates.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/gates.go),
+routes in [`crux/serve/gates.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/gates.go), CLI in [`crux/cli/gate.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/gate.go). The
 service needs no configuration: `crux serve` always opens it on
 `<workdir>/gates`.
 
@@ -285,9 +286,9 @@ no per-gate answerer allowlist beyond "the operator".
 ## S4. Command log
 
 What a contained run executed, kept with the run and readable after it.
-Package `src/crux/cmdlog` (`cmdlog.Log`, `cmdlog.Read`), API types in
-`src/crux/api/cmdlog.go`, the route in `src/crux/serve/runs.go`, CLI in
-`src/crux/cli/cmdlog.go`. No configuration: `crux serve` wires
+Package [`crux/cmdlog/`](https://github.com/hivecommons/crux/tree/v0.5.0/cmdlog) (`cmdlog.Log`, `cmdlog.Read`), API types in
+[`crux/api/cmdlog.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/cmdlog.go), the route in [`crux/serve/runs.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/runs.go), CLI in
+[`crux/cli/cmdlog.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/cmdlog.go). No configuration: `crux serve` wires
 `runs.Service.CmdLog = cmdlog.FileOpener(cmdlog.Policy{})` whenever the
 runs service is on.
 
@@ -361,10 +362,10 @@ stream); no retention policy — the log lives and dies with the run dir.
 
 A driver that kicks a contained run or an agent learns, from a saved
 record and not only from a live event it may miss, when the turn ended
-and how, and while it runs, where it is. Package `src/crux/signals`
+and how, and while it runs, where it is. Package [`crux/signals/`](https://github.com/hivecommons/crux/tree/v0.5.0/signals)
 (`signals.Book`, `signals.Read`, `signals.AgentOutcomes`), API types in
-`src/crux/api/signals.go`, routes in `src/crux/serve/runs.go` and
-`src/crux/serve/signals.go`, CLI in `src/crux/cli/signal.go`. No
+[`crux/api/signals.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/signals.go), routes in [`crux/serve/runs.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/runs.go) and
+[`crux/serve/signals.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/signals.go), CLI in [`crux/cli/signal.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/signal.go). No
 configuration: `crux serve` sets `runs.Service.Signals =
 signals.NewBook(signals.Policy{})` and `Server.KickOutcomes` on
 `<workdir>/signals/agents`.
@@ -454,10 +455,10 @@ a run's signals live and die with the run dir.
 
 One step = one agent backend run inside a sandbox, in a prepared
 checkout, with a prompt in and a schema-checked JSON answer out. Package
-`src/crux/agentstep` (`Run`, `Host`, `Backend`, `Backends`, `Store`,
-`ParseSchema`, `CorrectivePrompt`), API types in `src/crux/api/steps.go`,
-routes in `src/crux/serve/steps.go`, the session in
-`src/crux/runs/service.go`, CLI in `src/crux/cli/step.go`. No new
+[`crux/agentstep/`](https://github.com/hivecommons/crux/tree/v0.5.0/agentstep) (`Run`, `Host`, `Backend`, `Backends`, `Store`,
+`ParseSchema`, `CorrectivePrompt`), API types in [`crux/api/steps.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/steps.go),
+routes in [`crux/serve/steps.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/steps.go), the session in
+[`crux/runs/service.go`](https://github.com/hivecommons/crux/blob/v0.5.0/runs/service.go), CLI in [`crux/cli/step.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/step.go). No new
 configuration: a step runs on the S2 backend and image with the S2
 timeouts (`default_timeout_ms` per attempt, `max_timeout_ms` the cap).
 
@@ -599,8 +600,9 @@ next one sees.
 - A per-owner allowlist; one list per server.
 - `ssh://` and `http://` repositories; `git@` syntax.
 - Anything about the hivecommons/crux repository or the publish path:
-  the service lives in hive `src/crux` and ships through the existing
-  mirror unchanged.
+  the service shipped in hive `src/crux` through the publish mirror of the
+  time. Since #17004 it lives in hivecommons/crux with the rest of the
+  module (see [crux-publish.md](../crux-publish.md)).
 
 ## S7. Saved run results
 
@@ -670,37 +672,37 @@ CLI: `crux --server ADDR runs list [--status S] [--limit N] [--json]`,
 
 | Path | Role |
 |---|---|
-| `src/crux/checkout/` | `Service`, `Config` (`MaxBytes` ceiling, `Token`), `Record`, typed sentinels (`ErrBadRequest`, `ErrAboveCeiling`, `ErrForbidden`, `ErrNotFound`, `ErrInUse`, `ErrMismatch`, `ErrTooLarge`, `ErrUnsupported`, `ErrGit`); store and index; credential-helper runner |
-| `src/crux/kubejob/` | `Options.Network` (`NetworkNone`, `NetworkHost`, `NetworkDefault`), per-Job deny-all `NetworkPolicy` lifecycle |
-| `src/crux/runs/config.go` | `job_network` (default `none` for the `job` backend), `job_network_policy` |
-| `src/crux/api/checkouts.go` | `PathCheckouts`, `CodeTooLarge`, `CodeUnsupported`, `CodeUpstream`, request/response types, `Client.{Create,List,Get,Delete}Checkout` |
-| `src/crux/serve/checkouts.go` | routes, ownership checks, error mapping; registered from `Server.Handler` after the runtime families and marked a work service for S0 |
-| `src/crux/serve/principal.go` | S0: `Principal`, `CallerFrom`, work-service gating |
-| `src/crux/cli/checkout.go` | `crux checkout add|rm|list`, local and remote |
-| `src/crux/gates/` | S3: `Service`, `Record`, `Caller`, `DeriveIdempotencyKey`, typed sentinels (`ErrBadRequest`, `ErrContextTooLarge`, `ErrNotFound`, `ErrInvalidChoice`, `ErrSelfAnswer`, `ErrForbidden`, `ErrClosed`); pending/resolved store and journal |
-| `src/crux/api/gates.go` | `PathGates`, `CodeGate*`, `EventGate*`, request/response types, `Client.{Open,List,Get,Answer,Wait}Gate` |
-| `src/crux/serve/gates.go` | gate routes, visibility, error mapping, `gate.*` events and override audit |
-| `src/crux/cli/gate.go` | `crux gate open|list|answer|wait`, remote only |
-| `src/crux/cmdlog/` | S4: `Log`, `Open`, `Read`, `Recorder`, `Opener`, `FileOpener`, `Policy`, `Start`, `End`, sentinels (`ErrNotFound`, `ErrUnknownSeq`, `ErrCorrupt`) |
-| `src/crux/api/cmdlog.go` | `RunCmdlogPath`, `RunCmdlogQuery`, `Command*` status and capture constants, `CommandRecord`, `CommandOutput`, `CommandPage`, `Client.RunCmdlog` |
-| `src/crux/runs/service.go` | S4 hook: `Service.CmdLog`, `Service.Commands`; `commandStarted`/`commandStatus` around the launcher call |
-| `src/crux/serve/runs.go` | `GET /v1/runs/{id}/cmdlog`, ownership check, paging validation |
-| `src/crux/cli/cmdlog.go` | `crux cmdlog list|show`, remote only |
-| `src/crux/signals/` | S5: `Book` (`Append`, `SetObserver`), `Read`, `Allowed`, `Signal`, `Policy`, `AgentOutcomes` (`Save`, `Load`), `AgentsDir`, sentinels (`ErrBadRequest`, `ErrClosed`, `ErrNotFound`, `ErrCorrupt`) |
-| `src/crux/api/signals.go` | `RunSignalsPath`, `RunSignalsQuery`, `AgentKickOutcomePath`, `Signal*` kind and source constants, `CodeSignalsClosed`, `EventRunSignal`, `RunSignal`, `SignalDoneData`, `SignalGateData`, `RunSignalRequest`, `RunSignalPage`, `RunSignalEvent`, `AgentKickOutcome`, `Client.{RunSignals,EmitRunSignal,AgentKickOutcome}` |
-| `src/crux/runs/service.go` | S5 hook: `Service.Signals`, `ReadSignals`, `AppendSignal`, `ErrNoSignals`; `started` before the launcher, `done` from every terminal path and from `Reconcile` |
-| `src/crux/serve/runs.go` | `GET`/`POST /v1/runs/{id}/signals`, `run.signal` relay |
-| `src/crux/serve/gates.go` | `run` on gate open (ownership check) and the gate's turn signals |
-| `src/crux/serve/signals.go` | `GET /v1/agents/{name}/kick-outcome`; the kick-outcome observer that saves before it publishes |
-| `src/crux/cli/signal.go` | `crux signal emit|list`, remote only |
-| `src/crux/agentstep/` | S6: `Run`, `Host`, `Backend`, `Backends`, `Lookup`, `Spec`, `Outcome`, `Store` (`Create`, `Write`, `Get`, `List`), `ParseSchema`, `Schema.Validate`, `CorrectivePrompt`, `RequestError`, `UnsupportedError`, sentinels (`ErrSchema`, `ErrNotFound`, `ErrCorrupt`, `ErrNoAnswer`) |
-| `src/crux/api/steps.go` | `RunStepsPath`, `RunStepPath`, `Step*` status and backend constants, `CodeStepBusy`, `CodeNotSession`, `SignalStep`, `SignalStepData`, `StepRequest`, `Step`, `StepUsage`, `SchemaViolation`, `StepList`, `Client.{RunStep,ListSteps,GetStep}` |
-| `src/crux/runs/service.go` | S6 session: `profile: agent` validation, `session` runner, `RunStep`, `Steps`, `Step`, `ErrNotSession`, `ErrStepBusy` |
-| `src/crux/serve/steps.go` | `POST`/`GET /v1/runs/{id}/steps`, `GET /v1/runs/{id}/steps/{n}`, ownership check, error mapping |
-| `src/crux/cli/step.go` | `crux step run|list|show`, remote only |
-| `src/crux/api/runs.go` | S7: `RunRestartPath`, `RunHistoryPath`, `RunsListQuery`, `ContainedRun.RestartedFrom/RestartedBy`, `RunRestartRequest`, `ContainedRunList`, `RunTransition`, `RunHistory`, `Client.{ListRuns,RestartRun,RunHistory}` |
-| `src/crux/runstate/runstate.go` | S7: `History`; the index is the transition log |
-| `src/crux/runs/restart.go` | S7: `Restart`, `List`, `ListFilter`, `History`, `ErrLive`, `ErrNoRequest`, `DefaultListLimit`; `service.go` saves the request on the record and reconciles steps |
-| `src/crux/agentstep/store.go` | S7: `Store.Reconcile` marks running steps `unfinished` |
-| `src/crux/serve/runs_saved.go` | `GET /v1/runs`, `POST /v1/runs/{id}/restart`, `GET /v1/runs/{id}/history`, `run.restart` audit |
-| `src/crux/cli/runs_saved.go` | `crux runs list|restart|history`, remote only |
+| [`crux/checkout/`](https://github.com/hivecommons/crux/tree/v0.5.0/checkout) | `Service`, `Config` (`MaxBytes` ceiling, `Token`), `Record`, typed sentinels (`ErrBadRequest`, `ErrAboveCeiling`, `ErrForbidden`, `ErrNotFound`, `ErrInUse`, `ErrMismatch`, `ErrTooLarge`, `ErrUnsupported`, `ErrGit`); store and index; credential-helper runner |
+| [`crux/kubejob/`](https://github.com/hivecommons/crux/tree/v0.5.0/kubejob) | `Options.Network` (`NetworkNone`, `NetworkHost`, `NetworkDefault`), per-Job deny-all `NetworkPolicy` lifecycle |
+| [`crux/runs/config.go`](https://github.com/hivecommons/crux/blob/v0.5.0/runs/config.go) | `job_network` (default `none` for the `job` backend), `job_network_policy` |
+| [`crux/api/checkouts.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/checkouts.go) | `PathCheckouts`, `CodeTooLarge`, `CodeUnsupported`, `CodeUpstream`, request/response types, `Client.{Create,List,Get,Delete}Checkout` |
+| [`crux/serve/checkouts.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/checkouts.go) | routes, ownership checks, error mapping; registered from `Server.Handler` after the runtime families and marked a work service for S0 |
+| [`crux/serve/principal.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/principal.go) | S0: `Principal`, `CallerFrom`, work-service gating |
+| [`crux/cli/checkout.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/checkout.go) | `crux checkout add|rm|list`, local and remote |
+| [`crux/gates/`](https://github.com/hivecommons/crux/tree/v0.5.0/gates) | S3: `Service`, `Record`, `Caller`, `DeriveIdempotencyKey`, typed sentinels (`ErrBadRequest`, `ErrContextTooLarge`, `ErrNotFound`, `ErrInvalidChoice`, `ErrSelfAnswer`, `ErrForbidden`, `ErrClosed`); pending/resolved store and journal |
+| [`crux/api/gates.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/gates.go) | `PathGates`, `CodeGate*`, `EventGate*`, request/response types, `Client.{Open,List,Get,Answer,Wait}Gate` |
+| [`crux/serve/gates.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/gates.go) | gate routes, visibility, error mapping, `gate.*` events and override audit |
+| [`crux/cli/gate.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/gate.go) | `crux gate open|list|answer|wait`, remote only |
+| [`crux/cmdlog/`](https://github.com/hivecommons/crux/tree/v0.5.0/cmdlog) | S4: `Log`, `Open`, `Read`, `Recorder`, `Opener`, `FileOpener`, `Policy`, `Start`, `End`, sentinels (`ErrNotFound`, `ErrUnknownSeq`, `ErrCorrupt`) |
+| [`crux/api/cmdlog.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/cmdlog.go) | `RunCmdlogPath`, `RunCmdlogQuery`, `Command*` status and capture constants, `CommandRecord`, `CommandOutput`, `CommandPage`, `Client.RunCmdlog` |
+| [`crux/runs/service.go`](https://github.com/hivecommons/crux/blob/v0.5.0/runs/service.go) | S4 hook: `Service.CmdLog`, `Service.Commands`; `commandStarted`/`commandStatus` around the launcher call |
+| [`crux/serve/runs.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/runs.go) | `GET /v1/runs/{id}/cmdlog`, ownership check, paging validation |
+| [`crux/cli/cmdlog.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/cmdlog.go) | `crux cmdlog list|show`, remote only |
+| [`crux/signals/`](https://github.com/hivecommons/crux/tree/v0.5.0/signals) | S5: `Book` (`Append`, `SetObserver`), `Read`, `Allowed`, `Signal`, `Policy`, `AgentOutcomes` (`Save`, `Load`), `AgentsDir`, sentinels (`ErrBadRequest`, `ErrClosed`, `ErrNotFound`, `ErrCorrupt`) |
+| [`crux/api/signals.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/signals.go) | `RunSignalsPath`, `RunSignalsQuery`, `AgentKickOutcomePath`, `Signal*` kind and source constants, `CodeSignalsClosed`, `EventRunSignal`, `RunSignal`, `SignalDoneData`, `SignalGateData`, `RunSignalRequest`, `RunSignalPage`, `RunSignalEvent`, `AgentKickOutcome`, `Client.{RunSignals,EmitRunSignal,AgentKickOutcome}` |
+| [`crux/runs/service.go`](https://github.com/hivecommons/crux/blob/v0.5.0/runs/service.go) | S5 hook: `Service.Signals`, `ReadSignals`, `AppendSignal`, `ErrNoSignals`; `started` before the launcher, `done` from every terminal path and from `Reconcile` |
+| [`crux/serve/runs.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/runs.go) | `GET`/`POST /v1/runs/{id}/signals`, `run.signal` relay |
+| [`crux/serve/gates.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/gates.go) | `run` on gate open (ownership check) and the gate's turn signals |
+| [`crux/serve/signals.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/signals.go) | `GET /v1/agents/{name}/kick-outcome`; the kick-outcome observer that saves before it publishes |
+| [`crux/cli/signal.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/signal.go) | `crux signal emit|list`, remote only |
+| [`crux/agentstep/`](https://github.com/hivecommons/crux/tree/v0.5.0/agentstep) | S6: `Run`, `Host`, `Backend`, `Backends`, `Lookup`, `Spec`, `Outcome`, `Store` (`Create`, `Write`, `Get`, `List`), `ParseSchema`, `Schema.Validate`, `CorrectivePrompt`, `RequestError`, `UnsupportedError`, sentinels (`ErrSchema`, `ErrNotFound`, `ErrCorrupt`, `ErrNoAnswer`) |
+| [`crux/api/steps.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/steps.go) | `RunStepsPath`, `RunStepPath`, `Step*` status and backend constants, `CodeStepBusy`, `CodeNotSession`, `SignalStep`, `SignalStepData`, `StepRequest`, `Step`, `StepUsage`, `SchemaViolation`, `StepList`, `Client.{RunStep,ListSteps,GetStep}` |
+| [`crux/runs/service.go`](https://github.com/hivecommons/crux/blob/v0.5.0/runs/service.go) | S6 session: `profile: agent` validation, `session` runner, `RunStep`, `Steps`, `Step`, `ErrNotSession`, `ErrStepBusy` |
+| [`crux/serve/steps.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/steps.go) | `POST`/`GET /v1/runs/{id}/steps`, `GET /v1/runs/{id}/steps/{n}`, ownership check, error mapping |
+| [`crux/cli/step.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/step.go) | `crux step run|list|show`, remote only |
+| [`crux/api/runs.go`](https://github.com/hivecommons/crux/blob/v0.5.0/api/runs.go) | S7: `RunRestartPath`, `RunHistoryPath`, `RunsListQuery`, `ContainedRun.RestartedFrom/RestartedBy`, `RunRestartRequest`, `ContainedRunList`, `RunTransition`, `RunHistory`, `Client.{ListRuns,RestartRun,RunHistory}` |
+| [`crux/runstate/runstate.go`](https://github.com/hivecommons/crux/blob/v0.5.0/runstate/runstate.go) | S7: `History`; the index is the transition log |
+| [`crux/runs/restart.go`](https://github.com/hivecommons/crux/blob/v0.5.0/runs/restart.go) | S7: `Restart`, `List`, `ListFilter`, `History`, `ErrLive`, `ErrNoRequest`, `DefaultListLimit`; `service.go` saves the request on the record and reconciles steps |
+| [`crux/agentstep/store.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agentstep/store.go) | S7: `Store.Reconcile` marks running steps `unfinished` |
+| [`crux/serve/runs_saved.go`](https://github.com/hivecommons/crux/blob/v0.5.0/serve/runs_saved.go) | `GET /v1/runs`, `POST /v1/runs/{id}/restart`, `GET /v1/runs/{id}/history`, `run.restart` audit |
+| [`crux/cli/runs_saved.go`](https://github.com/hivecommons/crux/blob/v0.5.0/cli/runs_saved.go) | `crux runs list|restart|history`, remote only |

@@ -93,7 +93,6 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/go-querystring v1.1.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
-	github.com/hivecommons/crux v0.4.1-0.20261212005909-c8542ecfb3e6
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/spf13/pflag v1.0.10 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
@@ -111,3 +110,15 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
+
+// The Crux agent runtime (hivecommons/hive#17004): developed in
+// hivecommons/crux and consumed here as an ordinary dependency.
+//
+// Pinned to a main commit because the newest tag, v0.4.0, predates packages
+// hive uses (egressmark, prosefilter, claude/claudetest). Replace this with
+// the next tagged release once that tag carries them.
+require github.com/hivecommons/crux v0.4.1-0.20261212005909-c8542ecfb3e6
+
+// The crux CLI the contributor image ships (src/Dockerfile.contributor) is
+// built from the module; the tool directive keeps its packages in go.sum.
+tool github.com/hivecommons/crux/cmd/crux

@@ -17,7 +17,7 @@ import (
 // A squash merge lands every commit on a PR under the PR author, so a hive
 // write onto the head branch of a PR a person opened ships the hive's work
 // under that person's name. The egress proxy refuses in-pod lane writes of
-// that kind (src/crux/proxy, push_person_pr.go, #20590), but the push relay,
+// that kind (crux proxy, push_person_pr.go, #20590), but the push relay,
 // the merge relay and the automerge sweep run here, with a hive-minted
 // token, and never pass through it. They ask PersonPRHeadRefusal instead:
 // PRs in every state whose head is {owner}:{branch} are listed, and the

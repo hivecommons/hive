@@ -8,7 +8,7 @@ rule is enforced and how CI keeps new send paths from skipping it
 
 ## The filter
 
-There is one filter, `src/crux/prosefilter`. The root module reaches it
+There is one filter, [`crux/prosefilter/`](https://github.com/hivecommons/crux/tree/v0.5.0/prosefilter). The root module reaches it
 through `src/pkg/prosefilter`, which only delegates. The filter lives in the
 `crux` module so the egress proxy, which cannot import `pkg/`, uses the same
 function.
@@ -31,9 +31,9 @@ header), so most text never needs rewriting.
 | Path | Boundary | Filtered |
 | --- | --- | --- |
 | Agent relay requests (PR, issue, comment, review bodies and titles) | `relayBody`, `CreatePR`, the issue-request watcher (`src/pkg/github`) | yes |
-| Agent GitHub writes through the egress proxy (`gh api`, `gh pr comment`, `gh pr create`, REST and GraphQL) | `sanitizeAgentWriteProse` in `src/crux/proxy/outbound_prose.go` | yes |
+| Agent GitHub writes through the egress proxy (`gh api`, `gh pr comment`, `gh pr create`, REST and GraphQL) | `sanitizeAgentWriteProse` in [`crux/proxy/outbound_prose.go`](https://github.com/hivecommons/crux/blob/v0.5.0/proxy/outbound_prose.go) | yes |
 | Agent Linear writes through the egress proxy | same, Linear mutation variables | yes |
-| Agent commit messages | HEAD commit message in the push broker (`src/crux/pushbroker/commit_message.go`) | yes, HEAD only (see below) |
+| Agent commit messages | HEAD commit message in the push broker ([`crux/pushbroker/commit_message.go`](https://github.com/hivecommons/crux/blob/v0.5.0/pushbroker/commit_message.go)) | yes, HEAD only (see below) |
 | Hive-signed commits (`createCommitOnBranch`) | `src/pkg/github/pr_request_signed.go` | yes |
 | Squash and merge commit messages hive writes | `MergePRVia` in `src/pkg/github/pullrequest.go` | yes |
 | Hive-rendered GitHub comments, issues and status notes | source templates | enforced at the source by the emit ratchet |
@@ -157,7 +157,8 @@ always filtered.
 ## CI guards
 
 - `TestOutboundSitesInventory` (`src/pkg/prosefilter/outbound_sites_test.go`)
-  scans every non-test Go file under `src/pkg`, `src/cmd` and `src/crux` for
+  scans every non-test Go file under `src/pkg` and `src/cmd` (Crux sources
+  live in hivecommons/crux since #17004) for
   functions that send an HTTP request with a body. Each one must be listed in
   its inventory as filtered (it calls the filter), filtered upstream by a
   named function that calls the filter, a hive template under the emit

@@ -110,8 +110,10 @@ Settings hive's runtime depends on, in gateway terms:
    the CA is not yet trusted by the hive image) and restart or reload; the
    boot log must show no `AgentSandboxGateWarnings` line about `gateway_url`
    or `workspace_claim`.
-3. From a debug pod with the claim mounted at `/data`, run the env-gated test:
-   `OPENSHELL_GATEWAY_URL=… OPENSHELL_WORKSPACE_CLAIM=hive-data OPENSHELL_IMAGE=<digest> go test ./crux/sandbox -run TestOpenShellIntegration -v`.
+3. From a debug pod with the claim mounted at `/data`, run the env-gated test
+   from a [hivecommons/crux](https://github.com/hivecommons/crux) checkout at
+   the version `src/go.mod` requires:
+   `OPENSHELL_GATEWAY_URL=… OPENSHELL_WORKSPACE_CLAIM=hive-data OPENSHELL_IMAGE=<digest> go test ./sandbox -run TestOpenShellIntegration -v`.
    It writes through `/workspace`, reads the file back on the hive side and
    logs the round-trip latency.
 4. Kick an openshell-runtime agent and read the sandbox log: a `POST` to

@@ -370,9 +370,10 @@ and supported JetStream topology; single-replica defaults are not an HA claim.
 
 The named CI integration step tests real JetStream lanes, API and serving in
 the standalone Crux module and the Hive participant through the root module.
-CI's existing two-module affected-package test matrix also discovers the new
-`crux/lanes` and `pkg/laneparticipant` packages, with the normal 90% coverage
-gate, and builds both the Hive host and standalone Crux module. Tests start
+Hive CI's affected-package test matrix discovers the new
+`pkg/laneparticipant` package, with the normal 90% coverage gate, and builds
+the Hive host; `crux/lanes` and the standalone Crux module are built and
+tested in [hivecommons/crux](https://github.com/hivecommons/crux)'s own CI. Tests start
 real bounded embedded JetStream servers in isolated project-relative fixtures
 and stop/remove them. They exercise forge-free two-project HTTP exchange,
 fan-out, duplicate/mismatched publish, independent/competing groups,

@@ -48,35 +48,35 @@ plainly — that is the main thing a spike is for.
 The backend CLI is launched **once per tmux session**, as an interactive
 foreground process typed into a shell pane, and it stays there across many
 turns. `launchInTmux` creates a detached shell session
-(`src/crux/agent/manager_tmux.go:172`, `newSessionCommands`, which issues a plain
-`tmux new-session -d` at `src/crux/agent/manager_tmux.go:201`) and then *types the CLI
+([crux/agent/manager_tmux.go#L172](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_tmux.go#L172), `newSessionCommands`, which issues a plain
+`tmux new-session -d` at [crux/agent/manager_tmux.go#L201](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_tmux.go#L201)) and then *types the CLI
 invocation into that shell*:
 
 ```go
-m.tmuxSendLiteralForAgent(agent, fullCmd)   // src/crux/agent/manager_tmux.go:553
+m.tmuxSendLiteralForAgent(agent, fullCmd)   // crux/agent/manager_tmux.go#L553 (v0.5.0)
 time.Sleep(textToEnterDelay)
-m.tmuxSendEntersForAgent(agent)             // src/crux/agent/manager_tmux.go:558
+m.tmuxSendEntersForAgent(agent)             // crux/agent/manager_tmux.go#L558 (v0.5.0)
 ```
 
 The composed command line is per-backend and is built as a string —
 `claude --model … --dangerously-skip-permissions`
-(`src/crux/agent/manager_launch.go:849`), `copilot … --allow-all`
-(`src/crux/agent/manager_launch.go:859`), and so on.
+([crux/agent/manager_launch.go#L849](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_launch.go#L849)), `copilot … --allow-all`
+([crux/agent/manager_launch.go#L859](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_launch.go#L859)), and so on.
 
 Nothing in the kick path ever spawns a process. `deliverKickLocked`
-(`src/crux/agent/manager_kick.go:267`) only manipulates the existing pane.
+([crux/agent/manager_kick.go#L267](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L267)) only manipulates the existing pane.
 
 ### 1.2 A turn starts with simulated keystrokes
 
-`SendKick` (`src/crux/agent/manager_kick.go:102`) is the entry point; it delegates to
-`deliverKickLocked` (`src/crux/agent/manager_kick.go:267`), which:
+`SendKick` ([crux/agent/manager_kick.go#L102](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L102)) is the entry point; it delegates to
+`deliverKickLocked` ([crux/agent/manager_kick.go#L267](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L267)), which:
 
 - clears stale input with `C-c` then `C-u` (Codex uses only `C-u`; Goose skips clearing)
-  (`src/crux/agent/manager_kick.go:318-330`),
+  ([crux/agent/manager_kick.go#L318-L330](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L318-L330)),
 - types the prompt literally, chunked, via
-  `tmuxSendLiteralForAgent` (`src/crux/agent/manager_kick.go:365`, implementation at
-  `src/crux/agent/manager_tmux.go:553` → `tmux send-keys -l`),
-- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:396`).
+  `tmuxSendLiteralForAgent` ([crux/agent/manager_kick.go#L365](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L365), implementation at
+  [crux/agent/manager_tmux.go#L553](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_tmux.go#L553) → `tmux send-keys -l`),
+- submits with `tmuxSendEntersForAgent` ([crux/agent/manager_kick.go#L396](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L396)).
 
 Pane writes return errors to the kick caller. A failed clear, prompt chunk, or
 Enter stops delivery, increments the existing undeliverable counter, and leaves
@@ -97,15 +97,15 @@ turns, so there is no exit to wait for. Turn completion is **inferred from pane
 text**, by two independent mechanisms:
 
 **The readiness gate before the next kick.**
-`waitForInputPromptForAgent` (`src/crux/agent/manager_tmux.go:496`) polls
+`waitForInputPromptForAgent` ([crux/agent/manager_tmux.go#L496](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_tmux.go#L496)) polls
 `captureTmuxPaneForAgent` and returns once `paneShowsInputPrompt`
-(`src/crux/agent/panesignal/panesignal.go:193`) matches a per-backend marker string. `SendKick`
-calls it at `src/crux/agent/manager_kick.go:203`. This gate is the only thing that
+([crux/agent/panesignal/panesignal.go#L193](https://github.com/hivecommons/crux/blob/v0.5.0/agent/panesignal/panesignal.go#L193)) matches a per-backend marker string. `SendKick`
+calls it at [crux/agent/manager_kick.go#L203](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L203). This gate is the only thing that
 stops hive typing a new prompt on top of an in-flight response.
 
 The gate is bounded by `inputPromptTimeout` (120s), which is why operator kicks
 from the dashboard do **not** use `SendKick` directly. `SendKickAsync`
-(`src/crux/agent/kick_async.go`) keeps the fast, deterministic preconditions
+([`crux/agent/kick_async.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/kick_async.go)) keeps the fast, deterministic preconditions
 synchronous and runs this gate plus the typing on a background goroutine, so the
 HTTP handler cannot outlive an ingress idle timeout and report a succeeding kick
 as a 504 failure (kubestellar/hive#5325). Delivery is deduplicated per agent, so
@@ -113,21 +113,21 @@ a retried click cannot type the prompt twice. The governor's tick still calls
 `SendKick` synchronously — it has no proxy in front of it.
 
 **The pane poller.** `pollTmuxOutputForAgent`
-(`src/crux/agent/manager_poll.go:13`) runs a `3 * time.Second` ticker
-(`src/crux/agent/manager_poll.go:15`) for the agent's whole lifetime, diffing
+([crux/agent/manager_poll.go#L13](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_poll.go#L13)) runs a `3 * time.Second` ticker
+([crux/agent/manager_poll.go#L15](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_poll.go#L15)) for the agent's whole lifetime, diffing
 captured pane content to maintain `agent.LastPaneChange`
-(`src/crux/agent/manager_poll.go:102`) — hive's only evidence that a running,
+([crux/agent/manager_poll.go#L102](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_poll.go#L102)) — hive's only evidence that a running,
 authenticated CLI is actually doing something.
 
 Stall recovery is likewise textual: `nudgeIfKickStalled`
-(`src/crux/agent/manager_kick.go:977`) compares `paneContentHash(pane)` against
-`agent.lastInferKickPane` (`src/crux/agent/manager_kick.go:918`), and
-`paneShowsActiveWork` (`src/crux/agent/manager_kick.go:857`) matches a spinner or a
+([crux/agent/manager_kick.go#L977](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L977)) compares `paneContentHash(pane)` against
+`agent.lastInferKickPane` ([crux/agent/manager_kick.go#L918](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L918)), and
+`paneShowsActiveWork` ([crux/agent/manager_kick.go#L857](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L857)) matches a spinner or a
 token-counter marker.
 
 ### 1.4 Scheduling: one shared ticker, not a per-turn continuation
 
-**Correction to the task framing: `src/crux/agent/scheduler.go` does not exist.**
+**Correction to the task framing: `crux/agent/scheduler.go` does not exist.**
 Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
 
 - `Governor.agentsDueForKick` (`src/pkg/governor/governor.go:887`) compares
@@ -158,17 +158,17 @@ CLI subprocess.
 
 | State | Where | Citation |
 |---|---|---|
-| Pause flag (one bool per agent) | `/data/hive.yaml` via `AgentConfig.Paused` | `src/crux/config/agent_config.go:219`; writer `SetAgentPausedAndSave` `src/pkg/config/save.go:72`, which also mirrors the bool into the agent's overlay file when it has one |
+| Pause flag (one bool per agent) | `/data/hive.yaml` via `AgentConfig.Paused` | [crux/config/agent_config.go#L219](https://github.com/hivecommons/crux/blob/v0.5.0/config/agent_config.go#L219); writer `SetAgentPausedAndSave` `src/pkg/config/save.go:72`, which also mirrors the bool into the agent's overlay file when it has one |
 | Pause provenance (`PausedAt`, `PausedReason`, `PausedTrigger`, `PausedBy`), CLI/model pins, model/backend overrides, restart count, `LastKick`, truncated kick history | `/data/hive-state.json` via `snapshot.AgentState` | `src/pkg/snapshot/state.go:82-117`; path `src/cmd/hive/spokewire.go:3` |
-| Watchdog failure count, crash-loop latch, backoff deadline, healthy-since, conditions | same file, `snapshot.PersistedState.Watchdog` | `src/pkg/snapshot/state.go:48`; `watchdog.PersistedAgent` `src/crux/watchdog/reconciler.go:216` |
+| Watchdog failure count, crash-loop latch, backoff deadline, healthy-since, conditions | same file, `snapshot.PersistedState.Watchdog` | `src/pkg/snapshot/state.go:48`; `watchdog.PersistedAgent` [crux/watchdog/reconciler.go#L216](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/reconciler.go#L216) |
 | Fleet-breaker engagement + held set | same file, `BreakerState` | `src/pkg/snapshot/state.go:56` |
 | Governor budget/spend/eval history, cadence overrides, ACMM level | same file | `src/pkg/snapshot/state.go:16-42` |
 | **Full text of every delivered prompt** | `/data/prompt-history.jsonl` (lumberjack-rotated JSONL) | `src/pkg/dashboard/prompt_history.go:24`; writer `Server.RecordPrompt` `src/pkg/dashboard/prompt_history.go:361`, wired at `src/cmd/hive/main.go:4035` |
-| **Rendered terminal scrollback, per kick** | `/data/logs/kicks/<agent>/<ts>-<reason>.log` | `src/crux/agent/kick_logs.go:22` (`defaultKickLogDir`); writer `archiveKickLogLocked` `src/crux/agent/kick_logs.go:178` |
+| **Rendered terminal scrollback, per kick** | `/data/logs/kicks/<agent>/<ts>-<reason>.log` | [crux/agent/kick_logs.go#L22](https://github.com/hivecommons/crux/blob/v0.5.0/agent/kick_logs.go#L22) (`defaultKickLogDir`); writer `archiveKickLogLocked` [crux/agent/kick_logs.go#L178](https://github.com/hivecommons/crux/blob/v0.5.0/agent/kick_logs.go#L178) |
 | Token-usage summary | `/data/token-summary.json` | `src/pkg/tokens/collector.go:202`, `:608-611` |
 | Structured audit trail | `/data/audit.jsonl`, reloaded into a ring at boot | `src/pkg/dashboard/audit.go:23`, `loadFromDisk` `:189` |
-| Agent-name → UID allocation | durable source `/data/.hive/uid-map.json`, runtime copy `/var/run/hive/uid-map.json` | `PersistedUIDMapPath` / `UIDMapPath` `src/crux/agent/uidmap.go`; load `src/crux/agent/manager.go` |
-| Backend CLI's own session/credential files | the CLI's own `HOME` / `CODEX_HOME`, rooted at `/data/home` | per-agent `CODEX_HOME` `src/crux/agent/manager_env.go:510`, helper `src/crux/agent/manager_homes.go:56`; per-agent HOME `src/crux/agent/interactive_home.go:29`; shared `.claude` bridged by symlink `interactive_home.go:67` |
+| Agent-name → UID allocation | durable source `/data/.hive/uid-map.json`, runtime copy `/var/run/hive/uid-map.json` | `PersistedUIDMapPath` / `UIDMapPath` [`crux/agent/uidmap.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/uidmap.go); load [`crux/agent/manager.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go) |
+| Backend CLI's own session/credential files | the CLI's own `HOME` / `CODEX_HOME`, rooted at `/data/home` | per-agent `CODEX_HOME` [crux/agent/manager_env.go#L510](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_env.go#L510), helper [crux/agent/manager_homes.go#L56](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_homes.go#L56); per-agent HOME [crux/agent/interactive_home.go#L29](https://github.com/hivecommons/crux/blob/v0.5.0/agent/interactive_home.go#L29); shared `.claude` bridged by symlink `interactive_home.go:67` |
 
 Two caveats on that table:
 
@@ -184,33 +184,33 @@ Two caveats on that table:
 ### 2.2 In-process — lost on restart
 
 All of the following are fields of `AgentProcess`
-(`src/crux/agent/manager.go:208`) or goroutines owned by the manager. None is
+([crux/agent/manager.go#L208](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L208)) or goroutines owned by the manager. None is
 written anywhere.
 
 | State | Field / mechanism | Citation |
 |---|---|---|
-| Live output ring buffer | `OutputBuffer *RingBuffer` — pure in-memory circular slice, no persistence path | `src/crux/agent/manager.go:252`; `src/crux/agent/ringbuffer.go` |
-| Last captured pane content | `lastPaneCapture []string`, guarded by `paneMu` | `src/crux/agent/manager.go:253` |
-| Activity clock | `LastPaneChange` (guarded by `paneMu`) | `src/crux/agent/manager.go:366` |
-| Most recent kick text | `LastKickMessage` — replaced on every kick; the durable copy is truncated (`KickRecord.Snippet`) or lives in prompt-history | `src/crux/agent/manager.go:259`; the prompt-history store is contrasted with the 120-character snippet at `src/pkg/dashboard/prompt_history.go:186-188` |
-| tmux session/socket identity | `tmuxSession`, `tmuxSocket` | `src/crux/agent/manager.go:266-267` |
-| Per-launch cancel func and launch generation | `cancel context.CancelFunc`, `launchGen int` | `src/crux/agent/manager.go:268`, `:404` |
-| Launch-serialization flag | `launching bool` (guarded by `m.mu`) | `src/crux/agent/manager.go:278` |
-| One-shot bootstrap override | `BootstrapOverride` | `src/crux/agent/manager.go:283` |
-| Token-restart backoff ladder | `lastTokenRestart`, `tokenRestartAttempts`, `tokenRestartGaveUp` | `src/crux/agent/manager.go:303`, `:322`, `:325` |
-| Login / quota observations | `NeedsLogin`, `QuotaExhausted` | `src/crux/agent/manager.go:344`, `:351` |
-| Consent-screen watcher timers | `consentSeenAt`, `lastConsentDismiss` | `src/crux/agent/manager.go:367-368` |
-| Stall-watchdog per-kick state | `lastInferKickAt`, `lastInferKickPane`, `stallNudgeSent`, `lastInferKickMarks`, `actionNudgeSent` | `src/crux/agent/manager.go:369-372`, `:405`, `:424` |
-| Transient-API-error nudge cooldown | `lastTransientNudge`, `transientNudgesThisKick` | `src/crux/agent/manager.go:388-389` |
-| Un-archived-scrollback flag | `kickLogPending` (guarded by `m.mu`) | `src/crux/agent/manager.go:417` |
-| Sandbox / bob-key latches, last launch banner | `sandboxResumeAfterCancel`, `awaitingBobKey`, `lastLaunchFailureBanner` | `src/crux/agent/manager.go:435`, `:444`, `:471` |
-| Poller goroutines themselves | `go m.pollTmuxOutputForAgent(agent, agentCtx)` and siblings, tied to a per-launch context | `src/crux/agent/manager_launch.go:246`, `:249`, `:256` |
-| Blocked-action thrash windows | `Manager.thrash map[string]*thrashState` under its own `thrashMu` — deliberately *not* `m.mu`, to avoid re-entrancy from the output-capture goroutines | `src/crux/agent/manager.go:567-571`; `thrashState` `src/crux/agent/manager_thrash.go:65`; trip logic `recordBlockedAndCheck` `src/crux/agent/manager_thrash.go:104` |
+| Live output ring buffer | `OutputBuffer *RingBuffer` — pure in-memory circular slice, no persistence path | [crux/agent/manager.go#L252](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L252); [`crux/agent/ringbuffer.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/ringbuffer.go) |
+| Last captured pane content | `lastPaneCapture []string`, guarded by `paneMu` | [crux/agent/manager.go#L253](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L253) |
+| Activity clock | `LastPaneChange` (guarded by `paneMu`) | [crux/agent/manager.go#L366](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L366) |
+| Most recent kick text | `LastKickMessage` — replaced on every kick; the durable copy is truncated (`KickRecord.Snippet`) or lives in prompt-history | [crux/agent/manager.go#L259](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L259); the prompt-history store is contrasted with the 120-character snippet at `src/pkg/dashboard/prompt_history.go:186-188` |
+| tmux session/socket identity | `tmuxSession`, `tmuxSocket` | [crux/agent/manager.go#L266-L267](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L266-L267) |
+| Per-launch cancel func and launch generation | `cancel context.CancelFunc`, `launchGen int` | [crux/agent/manager.go#L268](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L268), `:404` |
+| Launch-serialization flag | `launching bool` (guarded by `m.mu`) | [crux/agent/manager.go#L278](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L278) |
+| One-shot bootstrap override | `BootstrapOverride` | [crux/agent/manager.go#L283](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L283) |
+| Token-restart backoff ladder | `lastTokenRestart`, `tokenRestartAttempts`, `tokenRestartGaveUp` | [crux/agent/manager.go#L303](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L303), `:322`, `:325` |
+| Login / quota observations | `NeedsLogin`, `QuotaExhausted` | [crux/agent/manager.go#L344](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L344), `:351` |
+| Consent-screen watcher timers | `consentSeenAt`, `lastConsentDismiss` | [crux/agent/manager.go#L367-L368](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L367-L368) |
+| Stall-watchdog per-kick state | `lastInferKickAt`, `lastInferKickPane`, `stallNudgeSent`, `lastInferKickMarks`, `actionNudgeSent` | [crux/agent/manager.go#L369-L372](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L369-L372), `:405`, `:424` |
+| Transient-API-error nudge cooldown | `lastTransientNudge`, `transientNudgesThisKick` | [crux/agent/manager.go#L388-L389](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L388-L389) |
+| Un-archived-scrollback flag | `kickLogPending` (guarded by `m.mu`) | [crux/agent/manager.go#L417](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L417) |
+| Sandbox / bob-key latches, last launch banner | `sandboxResumeAfterCancel`, `awaitingBobKey`, `lastLaunchFailureBanner` | [crux/agent/manager.go#L435](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L435), `:444`, `:471` |
+| Poller goroutines themselves | `go m.pollTmuxOutputForAgent(agent, agentCtx)` and siblings, tied to a per-launch context | [crux/agent/manager_launch.go#L246](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_launch.go#L246), `:249`, `:256` |
+| Blocked-action thrash windows | `Manager.thrash map[string]*thrashState` under its own `thrashMu` — deliberately *not* `m.mu`, to avoid re-entrancy from the output-capture goroutines | [crux/agent/manager.go#L567-L571](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L567-L571); `thrashState` [crux/agent/manager_thrash.go#L65](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_thrash.go#L65); trip logic `recordBlockedAndCheck` [crux/agent/manager_thrash.go#L104](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_thrash.go#L104) |
 
 Note the asymmetry: several counters that exist precisely to *stop a runaway
 loop* (`tokenRestartAttempts`, `transientNudgesThisKick`, `stallNudgeSent`) are
 in-process only. A restart resets each of them to zero. The watchdog's own
-backoff ladder is persisted (`src/crux/watchdog/reconciler.go:374`) specifically
+backoff ladder is persisted ([crux/watchdog/reconciler.go#L374](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/reconciler.go#L374)) specifically
 so that it doesn't have this property; the manager-side nudge counters were not
 given the same treatment. This is an observation about current behaviour, not a
 bug report — see Open questions.
@@ -218,7 +218,7 @@ bug report — see Open questions.
 ### 2.3 tmux state, and the one accidental survival path
 
 tmux is a separate process tree with its own server per agent socket
-(`src/crux/agent/manager_tmux.go:118` builds `tmux -L <socket>`). What tmux holds —
+([crux/agent/manager_tmux.go#L118](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_tmux.go#L118) builds `tmux -L <socket>`). What tmux holds —
 the running CLI process and its scrollback — is therefore outside hive's memory
 and *can* outlive a hive process restart.
 
@@ -233,31 +233,31 @@ if !agent.forceRelaunch && m.tmuxPaneHasCLIForAgent(agent) {
     return nil
 }
 ```
-(`src/crux/agent/manager_launch.go:235-281`)
+([crux/agent/manager_launch.go#L235-L281](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_launch.go#L235-L281))
 
 Three things about this are worth stating precisely:
 
 - **It is one of two reattach points, and both are early returns rather than a
   recovery routine.** The other is `ensureTmuxSession`
-  (`src/crux/agent/manager_tmux.go:285`), whose first act is
+  ([crux/agent/manager_tmux.go#L285](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_tmux.go#L285)), whose first act is
   `if m.tmuxSessionExistsForAgent(agent) { return nil }`
-  (`src/crux/agent/manager_tmux.go:286-288`) — a surviving session is reused, not
+  ([crux/agent/manager_tmux.go#L286-L288](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_tmux.go#L286-L288)) — a surviving session is reused, not
   recreated. Boot reaches both: `main` unconditionally calls
   `agentMgr.Start(ctx, name)` for every enabled agent
   (`src/cmd/hive/main.go:3674`) and the reuse-vs-relaunch decision is taken
   inside. There is no `Adopt`, `Reattach`, or `RecoverAgents` function;
   searching for one finds only `RestoreBreaker`
-  (`src/crux/agent/manager_pause.go:382`), which restores control metadata and is
+  ([crux/agent/manager_pause.go#L382](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_pause.go#L382)), which restores control metadata and is
   explicitly documented as *not* touching agent state: "a boot restore must
   never change agent state, only reattach the breaker"
-  (`src/crux/agent/manager_pause.go:379-380`).
+  ([crux/agent/manager_pause.go#L379-L380](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_pause.go#L379-L380)).
 
   Because reattachment is emergent from two independent early returns rather
   than an explicit path, nothing in the codebase names it, tests it end to end,
   or reports whether it happened. The only trace is a log line
-  (`src/crux/agent/manager_launch.go:236`).
+  ([crux/agent/manager_launch.go#L236](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_launch.go#L236)).
 - **The adoption test is a screen-scrape.** `tmuxPaneHasCLIForAgent`
-  (`src/crux/agent/manager_tmux.go:441`) is one line: `paneHasCLIMarker(
+  ([crux/agent/manager_tmux.go#L441](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_tmux.go#L441)) is one line: `paneHasCLIMarker(
   m.captureVisiblePaneForAgent(agent))`. Hive decides whether an agent's
   conversation is still alive by pattern-matching rendered terminal output.
 - **It does not survive the deployment's actual restart mode.** In hosted
@@ -265,7 +265,7 @@ Three things about this are worth stating precisely:
   destroys every tmux server in the container. The `kick_logs.go` header states
   this outright: graceful shutdown must archive scrollback because "a pod roll
   or hive image upgrade … destroys every tmux server in the container"
-  (`src/crux/agent/kick_logs.go:19-21`, `:334-336`).
+  ([crux/agent/kick_logs.go#L19-L21](https://github.com/hivecommons/crux/blob/v0.5.0/agent/kick_logs.go#L19-L21), `:334-336`).
 
 So the reattach path helps only when the hive **process** restarts inside a
 surviving **container**. For the case the RFC names — spoke rolls — it does not
@@ -275,33 +275,33 @@ apply.
 
 ## 3. What a restart actually does to a turn
 
-`Restart` (`src/crux/agent/manager_restart.go:434`) does not resume anything. In order:
+`Restart` ([crux/agent/manager_restart.go#L434](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_restart.go#L434)) does not resume anything. In order:
 
 1. `C-c` into the pane and cancel the launch context
-   (`src/crux/agent/manager_restart.go:574-579`).
+   ([crux/agent/manager_restart.go#L574-L579](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_restart.go#L574-L579)).
 2. Archive the scrollback *before* it is destroyed —
    `tearDownTurnLocked(agent, "restart")`
-   (`src/crux/agent/manager_restart.go:585`), with the comment that `kill-session`
+   ([crux/agent/manager_restart.go#L585](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_restart.go#L585)), with the comment that `kill-session`
    destroys the only record of the previous run
-   (`src/crux/agent/manager_restart.go:581-584`).
+   ([crux/agent/manager_restart.go#L581-L584](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_restart.go#L581-L584)).
 3. Reap the CLI process and any UID-owned helpers
-   (`src/crux/agent/manager_restart.go:602-611`).
-4. `tmux kill-session` (`src/crux/agent/manager_restart.go:614`).
+   ([crux/agent/manager_restart.go#L602-L611](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_restart.go#L602-L611)).
+4. `tmux kill-session` ([crux/agent/manager_restart.go#L614](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_restart.go#L614)).
 
 The replacement CLI starts with **no prompt at all** in the default case.
-`buildBootstrapPrompt` (`src/crux/agent/manager_env.go:19`) unconditionally returns `""`
-(`src/crux/agent/manager_env.go:27`), with the reasoning recorded inline: the
+`buildBootstrapPrompt` ([crux/agent/manager_env.go#L19](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_env.go#L19)) unconditionally returns `""`
+([crux/agent/manager_env.go#L27](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_env.go#L27)), with the reasoning recorded inline: the
 governor's first eval cycle kicks all due agents with fully substituted
 templates, whereas sending a boot prompt here leaked unsubstituted `${ISSUE_LIST}`
-placeholders to the agent (`src/crux/agent/manager_env.go:20-25`).
+placeholders to the agent ([crux/agent/manager_env.go#L20-L25](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_env.go#L20-L25)).
 
 So a restarted agent sits idle at its input prompt until the shared governor
 ticker (§1.4) next finds it due. Only the explicit override paths supply text
-directly: `RestartWithBootstrap` (`src/crux/agent/manager_restart.go:286`) sets
+directly: `RestartWithBootstrap` ([crux/agent/manager_restart.go#L286](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_restart.go#L286)) sets
 `BootstrapOverride`, and `RestartThenSendKick`
-(`src/crux/agent/manager_restart.go:383`) is documented as restarting "with a clean
+([crux/agent/manager_restart.go#L383](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_restart.go#L383)) is documented as restarting "with a clean
 slate". Whichever path runs, delivery is gated on the new pane reaching its
-input marker (`deliverStartupKick`, `src/crux/agent/manager_kick.go:514`).
+input marker (`deliverStartupKick`, [crux/agent/manager_kick.go#L514](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L514)).
 
 **Restart is a reset, not a resume.** Whatever the agent had established in its
 conversation — plan, working context, partial tool results — is gone, and the
@@ -314,32 +314,32 @@ that a restart happened or that earlier work exists.
 
 `src/pkg/watchdog/` observes liveness and, in acting modes, restarts.
 
-Its input is an `Observation` (`src/crux/watchdog/classify.go:47`) whose
+Its input is an `Observation` ([crux/watchdog/classify.go#L47](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/classify.go#L47)) whose
 substantive fields are `Pane string` — the visible pane, deliberately excluding
 scrollback so "stale markers in scroll history must not vouch for a dead CLI"
-(`src/crux/watchdog/classify.go:52-53`) — plus boolean verdicts derived from that
+([crux/watchdog/classify.go#L52-L53](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/classify.go#L52-L53)) — plus boolean verdicts derived from that
 pane and a `LastChange` timestamp from the poller.
 
 It classifies each pane into one `PaneClass`
-(`src/crux/watchdog/classify.go:13-31`): `ready`, `shell-prompt`,
+([crux/watchdog/classify.go#L13-L31](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/classify.go#L13-L31)): `ready`, `shell-prompt`,
 `auth-required`, `stuck-overlay`, `no-output`, `no-session`, `unknown`.
-`Dead()` (`src/crux/watchdog/classify.go:37`) returns true for `shell-prompt`,
+`Dead()` ([crux/watchdog/classify.go#L37](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/classify.go#L37)) returns true for `shell-prompt`,
 `stuck-overlay`, `no-output`, and `no-session`. `auth-required` is deliberately
 excluded, because restarting into a dead credential produces a restart loop
-(`src/crux/watchdog/classify.go:34-36`). The pattern tables it matches against are
+([crux/watchdog/classify.go#L34-L36](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/classify.go#L34-L36)). The pattern tables it matches against are
 literal CLI UI chrome — `"Login expired"`, `"Please run /login"`
-(`src/crux/watchdog/classify.go:99-104`), `"[Next]"`, `"Choose an accent"`
-(`src/crux/watchdog/classify.go:110-119`).
+([crux/watchdog/classify.go#L99-L104](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/classify.go#L99-L104)), `"[Next]"`, `"Choose an accent"`
+([crux/watchdog/classify.go#L110-L119](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/classify.go#L110-L119)).
 
-Its action is `r.fleet.Restart(ctx, name)` (`src/crux/watchdog/reconciler.go:661`,
+Its action is `r.fleet.Restart(ctx, name)` ([crux/watchdog/reconciler.go#L661](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/reconciler.go#L661),
 via `planRestartLocked` at `:576` and `restartDetached` at `:657`) — i.e.
 exactly the destructive path in §3.
 
 **What the watchdog does about lost in-process state: nothing, and by design it
 cannot.** It restores its *own* ladder across restarts
-(`Snapshot`/`Restore`, `src/crux/watchdog/reconciler.go:374` and `:408`), so it
+(`Snapshot`/`Restore`, [crux/watchdog/reconciler.go#L374](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/reconciler.go#L374) and `:408`), so it
 "neither forgets a crash-loop nor re-runs a backoff ladder from the top"
-(`src/crux/watchdog/reconciler.go:401-402`). It has no mechanism to restore the
+([crux/watchdog/reconciler.go#L401-L402](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/reconciler.go#L401-L402)). It has no mechanism to restore the
 agent's conversation, because none exists to call. From the watchdog's point of
 view a restarted agent is a fresh agent that happens to keep its name and its
 failure count.
@@ -357,16 +357,16 @@ RFC.
 ### 5.1 Hive does not own the conversation, and cannot read it
 
 Every supported backend is an opaque interactive subprocess. Hive composes a
-command line as a string (`src/crux/agent/manager_launch.go:849`,
-`src/crux/agent/manager_launch.go:859`, `:888`),
+command line as a string ([crux/agent/manager_launch.go#L849](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_launch.go#L849),
+[crux/agent/manager_launch.go#L859](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_launch.go#L859), `:888`),
 types it into a shell, and from then on interacts only through keystrokes in and
 rendered characters out.
 
 Hive sets `HOME` and a per-agent `CODEX_HOME`
-(`src/crux/agent/manager_env.go:510`, helper at `src/crux/agent/manager_homes.go:56`) so
+([crux/agent/manager_env.go#L510](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_env.go#L510), helper at [crux/agent/manager_homes.go#L56](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_homes.go#L56)) so
 that each agent's CLI writes its session files somewhere hive controls the
 *location* of. That is location control, not format control: nothing in
-`src/crux/agent/` parses, writes, or migrates a backend session file.
+[`crux/agent/`](https://github.com/hivecommons/crux/tree/v0.5.0/agent) parses, writes, or migrates a backend session file.
 
 Notably, **no launch path passes a resume/continue/session-id flag** to any
 backend. The composed command lines carry model and permission flags only. There
@@ -394,9 +394,9 @@ It is easy to mistake either for one; neither is.
   asked to do?"; the store's own comment still contrasts itself with the 120-character snippet (`src/pkg/dashboard/prompt_history.go:186-188`). No model
   response, tool call, or tool result is recorded.
 - `/data/logs/kicks/…` holds **rendered terminal text**, captured with
-  `tmux capture-pane -p -J` (`src/crux/agent/terminal.go:109-111`). It is a
+  `tmux capture-pane -p -J` ([crux/agent/terminal.go#L109-L111](https://github.com/hivecommons/crux/blob/v0.5.0/agent/terminal.go#L109-L111)). It is a
   human debugging artifact, retained to 10 files / 64 MiB per agent
-  (`src/crux/agent/kick_logs.go:28`, `:39`). It contains ANSI-rendered,
+  ([crux/agent/kick_logs.go#L28](https://github.com/hivecommons/crux/blob/v0.5.0/agent/kick_logs.go#L28), `:39`). It contains ANSI-rendered,
   width-wrapped, spinner-animated output with no message boundaries and no
   role structure. It is not machine-replayable into any backend.
 
@@ -410,11 +410,11 @@ Whatever shape a handoff envelope takes, hive has a working pattern for it:
 a `.tmp` + rename (`src/pkg/snapshot/state.go:179-190`), aged out at seven days
 (`src/pkg/snapshot/state.go:14`), restored at boot by
 `restoreAgentRuntimeState` (`src/cmd/hive/state_restore.go`). The watchdog's
-`PersistedAgent` (`src/crux/watchdog/reconciler.go:216`) shows how a subsystem
+`PersistedAgent` ([crux/watchdog/reconciler.go#L216](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/reconciler.go#L216)) shows how a subsystem
 contributes a durable subset of its in-memory record to that envelope without
 persisting the whole thing, including the judgement call about *which* fields
 are safe to restore under which mode
-(`src/crux/watchdog/reconciler.go:401-407`).
+([crux/watchdog/reconciler.go#L401-L407](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/reconciler.go#L401-L407)).
 
 If step 2 externalizes manager-side state, this is the mechanism to extend
 rather than a new one to invent.
@@ -423,10 +423,10 @@ rather than a new one to invent.
 
 This is the load-bearing constraint behind all of the above and is worth
 isolating. Turn completion (§1.3), liveness classification (§4), stall
-detection (`src/crux/agent/manager_kick.go:977`), auth failure
-(`src/crux/watchdog/classify.go:99-104`), quota exhaustion
-(`src/crux/agent/manager.go:351`), and even whether a surviving CLI can be
-adopted (`src/crux/agent/manager_tmux.go:441`) are all decided by matching substrings
+detection ([crux/agent/manager_kick.go#L977](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_kick.go#L977)), auth failure
+([crux/watchdog/classify.go#L99-L104](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/classify.go#L99-L104)), quota exhaustion
+([crux/agent/manager.go#L351](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L351)), and even whether a surviving CLI can be
+adopted ([crux/agent/manager_tmux.go#L441](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_tmux.go#L441)) are all decided by matching substrings
 against rendered terminal output.
 
 A structured turn return value — the RFC's testability and subagent-sync
@@ -547,11 +547,11 @@ Things this spike did not establish, and what would settle each.
    Settling it requires per-backend version-pinned testing against the actual
    binaries, since an undocumented on-disk format is not a contract.
 2. **Should the manager-side nudge and restart counters join the persisted
-   envelope?** `tokenRestartAttempts` (`src/crux/agent/manager.go:322`),
-   `transientNudgesThisKick` (`src/crux/agent/manager.go:389`), and
-   `stallNudgeSent` (`src/crux/agent/manager.go:372`) are loop-breakers that
+   envelope?** `tokenRestartAttempts` ([crux/agent/manager.go#L322](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L322)),
+   `transientNudgesThisKick` ([crux/agent/manager.go#L389](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L389)), and
+   `stallNudgeSent` ([crux/agent/manager.go#L372](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager.go#L372)) are loop-breakers that
    reset to zero on restart, while the watchdog's equivalent ladder is
-   deliberately persisted (`src/crux/watchdog/reconciler.go:401-402`). Whether the
+   deliberately persisted ([crux/watchdog/reconciler.go#L401-L402](https://github.com/hivecommons/crux/blob/v0.5.0/watchdog/reconciler.go#L401-L402)). Whether the
    difference is intentional (these counters are per-launch by design, and a
    fresh launch legitimately deserves a fresh budget) or an oversight is not
    determinable from the code alone and was not raised as a defect by this
@@ -559,20 +559,20 @@ Things this spike did not establish, and what would settle each.
 3. **What is the actual observed restart rate, and how much work is lost per
    restart?** ~~The RFC's motivation is "frequent spoke rolls", but this spike
    found no metric that quantifies work discarded by a restart.~~ **An
-   instrument now exists** (`src/crux/agent/turn_loss.go`); the question is
+   instrument now exists** ([`crux/agent/turn_loss.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/turn_loss.go)); the question is
    awaiting fleet data rather than awaiting a way to collect it. See
    [Measuring the motivation](#measuring-the-motivation-open-question-3) below.
 4. **Is `buildBootstrapPrompt`'s path-building dead code, or a staging post?**
    *Since answered: dead code.* The function used to assemble a candidate
    policy-file list and then discard it by returning `""`; the path
    construction has since been deleted, and the function is now an explained
-   `return ""` stub (`src/crux/agent/manager_env.go:19-27`, `return ""` at
-   `src/crux/agent/manager_env.go:27`), with the removal recorded in its comment.
+   `return ""` stub ([crux/agent/manager_env.go#L19-L27](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_env.go#L19-L27), `return ""` at
+   [crux/agent/manager_env.go#L27](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_env.go#L27)), with the removal recorded in its comment.
 5. **Are there non-tmux agent execution paths with different properties?**
-   `src/crux/agent/sandbox_executor.go` runs a different shape of execution
-   (`src/crux/agent/sandbox_executor.go:405` composes its own command line) and
+   [`crux/agent/sandbox_executor.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/sandbox_executor.go) runs a different shape of execution
+   ([crux/agent/sandbox_executor.go#L405](https://github.com/hivecommons/crux/blob/v0.5.0/agent/sandbox_executor.go#L405) composes its own command line) and
    inference backends are handled separately
-   (`IsInferenceBackend`, `src/crux/agent/manager_routing.go:23`). This spike scoped
+   (`IsInferenceBackend`, [crux/agent/manager_routing.go#L23](https://github.com/hivecommons/crux/blob/v0.5.0/agent/manager_routing.go#L23)). This spike scoped
    itself to the tmux CLI path, which is the fleet's normal mode; the sandbox
    and inference paths were not mapped and may not share these constraints.
 
@@ -585,7 +585,7 @@ The RFC argues from "frequent spoke rolls discard agent work". That premise was
 unsized: `RestartCount` (`src/pkg/snapshot/state.go`) counts restarts and says
 nothing about what any of them cost. Step 4's feasibility call depends on the
 difference, and the measurement is cheap next to a prototype — so it is now
-instrumented, in `src/crux/agent/turn_loss.go`.
+instrumented, in [`crux/agent/turn_loss.go`](https://github.com/hivecommons/crux/blob/v0.5.0/agent/turn_loss.go).
 
 **What is counted.** A turn is interrupted when hive tears down an agent's CLI
 and tmux session while a delivered kick's output has not yet been rotated

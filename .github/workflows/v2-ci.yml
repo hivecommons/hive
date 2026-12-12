@@ -187,15 +187,18 @@ jobs:
       - name: Build
         run: go build ./cmd/hive/
 
-      # The crux binary builds as the root-module host (./cmd/crux); the crux
-      # runtime itself is now the external github.com/hivecommons/crux module.
-      - name: Build crux (root host and standalone module)
-        run: |
-          go build -o /dev/null ./cmd/crux
+      # Hive's crux host binary (./cmd/crux, Hive's hive.yaml loader). The
+      # Crux runtime itself is the external module github.com/hivecommons/crux
+      # (#17004); its own build, tests and smoke run in that repository.
+      - name: Build crux host
+        run: go build -o /dev/null ./cmd/crux
 
       # Real embedded JetStream only: no live broker, cluster or deployment.
-      # Keep the standalone module boundary honest as well as the Hive adapter.
-      # Normal v2-tests shards also collect coverage for these packages.
+      # Keeps the Hive lane participant honest against the Crux lanes API.
+      # Normal v2-tests shards also collect coverage for this package.
+      - name: Hive lane participant integration
+        run: go test -race -timeout 3m ./pkg/laneparticipant
+
       - name: CI install tool apt cache tests
         working-directory: .
         run: bash .github/scripts/test-ci-install-tool-apt-cache.sh
