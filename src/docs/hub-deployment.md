@@ -305,8 +305,8 @@ on the JSON. Check the first boot's `hub customer store: boot sync` line for
   its PVC. When another process holds the lock at boot, the hub retries the
   open with doubling backoff for up to `HIVE_HUB_CUSTOMER_STORE_LOCK_WAIT`
   (default `2m`; `0` means one attempt), logging
-  `hub customer store: colony.db locked by another process; retrying` on each
-  try, and stays in `json` only if the lock is still held after that
+  `hub customer store: colony.db locked by another process; retrying` at Warn
+  on the first try and at Debug on repeats, and stays in `json` only if the lock is still held after that
   ([#20103](https://github.com/hivecommons/hive/issues/20103)). A boot can
   wait up to the setting plus one 5-second attempt. The open runs before the
   hub serves HTTP, so the pod is not Ready while it waits: give the hub a
