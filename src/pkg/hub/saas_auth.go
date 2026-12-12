@@ -968,17 +968,18 @@ var publicExactPaths = map[string]struct{}{
 	// fetches both with no credential and follows no redirect. The spoke
 	// answers 404 unless forgejo.integration.serve_key_list is on, and then
 	// serves public keys only.
-	forgejoDiscoveryPath:         {},
-	forgejoKeyListPath:           {},
-	ssoHandoffPath:               {},
-	"/tokens.css":                {},
-	spokeWidgetSummaryPath:       {},
-	spokeWidgetSkinPath:          {},
-	spokeWidgetPanelActivity:     {},
-	spokeWidgetPanelCost:         {},
-	spokeWidgetPanelGovernor:     {},
-	spokeWidgetPanelContributors: {},
-	spokeWidgetPanelCustomers:    {},
+	forgejoDiscoveryPath:           {},
+	forgejoKeyListPath:             {},
+	ssoHandoffPath:                 {},
+	"/tokens.css":                  {},
+	spokeWidgetSummaryPath:         {},
+	spokeWidgetSkinPath:            {},
+	spokeWidgetPanelActivity:       {},
+	spokeWidgetPanelCost:           {},
+	spokeWidgetPanelGovernor:       {},
+	spokeWidgetPanelContributors:   {},
+	spokeWidgetPanelCustomers:      {},
+	spokeWidgetPanelActivityDetail: {},
 	// The desktop companion's settings route (#18596); see
 	// spokeCompanionMeetingsPath.
 	spokeCompanionInfoPath: {},
@@ -1102,12 +1103,13 @@ const spokeWidgetSummaryPath = "/api/widget/summary"
 // hosted hive's widget got the same auth-signin 302 as the webhook relay
 // before #13231: the token never reached the spoke.
 const (
-	spokeWidgetSkinPath          = "/api/widget/skin"
-	spokeWidgetPanelActivity     = "/api/widget/activity"
-	spokeWidgetPanelCost         = "/api/widget/cost"
-	spokeWidgetPanelGovernor     = "/api/widget/governor"
-	spokeWidgetPanelContributors = "/api/widget/contributors"
-	spokeWidgetPanelCustomers    = "/api/widget/customers"
+	spokeWidgetSkinPath            = "/api/widget/skin"
+	spokeWidgetPanelActivity       = "/api/widget/activity"
+	spokeWidgetPanelCost           = "/api/widget/cost"
+	spokeWidgetPanelGovernor       = "/api/widget/governor"
+	spokeWidgetPanelContributors   = "/api/widget/contributors"
+	spokeWidgetPanelCustomers      = "/api/widget/customers"
+	spokeWidgetPanelActivityDetail = "/api/widget/activity-detail"
 )
 
 // spokeCompanionInfoPath and spokeCompanionMeetingsPath are the spoke's

@@ -53,19 +53,24 @@ const (
 	widgetGovernorPath     = "/api/widget/governor"
 	widgetContributorsPath = "/api/widget/contributors"
 	widgetCustomersPath    = "/api/widget/customers"
+	// widgetActivityDetailPath is the taller activity panel: the work lanes and
+	// each item's chevron progress, with needs-human items flagged. Read-only
+	// and token-admitted like the other focused panels.
+	widgetActivityDetailPath = "/api/widget/activity-detail"
 )
 
 // widgetReadPaths is the closed set of read-only endpoints the widget token
 // authenticates. A path outside this set is never admitted, whatever the
 // token, so the token cannot reach a mutation or any other read surface.
 var widgetReadPaths = map[string]bool{
-	widgetSummaryPath:      true,
-	widgetSkinPath:         true,
-	widgetActivityPath:     true,
-	widgetCostPath:         true,
-	widgetGovernorPath:     true,
-	widgetContributorsPath: true,
-	widgetCustomersPath:    true,
+	widgetSummaryPath:        true,
+	widgetSkinPath:           true,
+	widgetActivityPath:       true,
+	widgetCostPath:           true,
+	widgetGovernorPath:       true,
+	widgetContributorsPath:   true,
+	widgetCustomersPath:      true,
+	widgetActivityDetailPath: true,
 }
 
 // widgetTokenTouchInterval throttles last-used bookkeeping so a widget polling

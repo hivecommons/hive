@@ -732,6 +732,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET "+widgetGovernorPath, s.handleWidgetGovernor)
 	s.mux.HandleFunc("GET "+widgetContributorsPath, s.handleWidgetContributors)
 	s.mux.HandleFunc("GET "+widgetCustomersPath, s.handleWidgetCustomers)
+	s.mux.HandleFunc("GET "+widgetActivityDetailPath, s.handleWidgetActivityDetail)
 	// The manifest is served with the display member resolved from
 	// dashboard.pwa_display; the exact path wins over the static "GET /"
 	// file server, and it is not an /api/ path, so the OpenAPI parity scan
