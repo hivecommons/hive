@@ -8,6 +8,7 @@ import (
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/modelfamily"
 )
 
 func effortDefaultCatalog(effort string) cliModelResult {
@@ -237,5 +238,86 @@ func TestVerifiedEffortDefaultHistorySurvivesRestartAndBoundsChanges(t *testing.
 	reloaded.set("copilot", effortDefaultCatalog("high"))
 	if len(reloaded.lastGood["copilot"].effortDefaults) != 4 {
 		t.Fatal("missing default metadata must break continuity")
+	}
+}
+
+func TestModelStatsRouterAliasesStayOutOfConcreteRankings(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	mk := func(n int, source, resolved string) (TaskRunRecord, ghpkg.PullRequest) {
+		rec := TaskRunRecord{
+			TS: now.Format(time.RFC3339), Backend: "claude", Model: "my-router-alias",
+			ModelSource: source, ResolvedModel: resolved, DurationS: 60, PRVerified: true,
+			PRURL: fmt.Sprintf("https://github.com/org/repo/pull/%d", n),
+		}
+		pr := ghpkg.PullRequest{Repo: "org/repo", Number: n, HiveAttributed: true, HiveModel: "my-router-alias", HiveBackend: "claude"}
+		return rec, pr
+	}
+	resolvedRun, resolvedPR := mk(1, modelSourceRouterAlias, "claude-opus-5.5")
+	unresolvedRun, unresolvedPR := mk(2, modelSourceRouterAlias, "")
+	directRun, directPR := mk(3, modelSourceObserved, "")
+	runs := []TaskRunRecord{resolvedRun, unresolvedRun, directRun}
+	prs := []ghpkg.PullRequest{resolvedPR, unresolvedPR, directPR}
+	gotPRs, gotRuns := (*Server)(nil).modelStatsEfforts(prs, runs)
+	if gotRuns[0].Model != "claude-opus-5.5" || gotPRs[0].HiveModel != "claude-opus-5.5" {
+		t.Fatalf("resolved alias should count under its upstream: %+v %+v", gotRuns[0], gotPRs[0])
+	}
+	if gotRuns[1].Model != modelStatsUnresolvedAlias || gotPRs[1].HiveModel != modelStatsUnresolvedAlias {
+		t.Fatalf("unresolved alias should use its own bucket: %+v %+v", gotRuns[1], gotPRs[1])
+	}
+	if gotRuns[2].Model != "my-router-alias" || gotPRs[2].HiveModel != "my-router-alias" {
+		t.Fatalf("direct model must be untouched: %+v %+v", gotRuns[2], gotPRs[2])
+	}
+	if runs[1].Model != "my-router-alias" {
+		t.Fatal("stored run must not be rewritten")
+	}
+	if !unattributedStatsModel(modelStatsUnresolvedAlias) || unattributedStatsModel("claude-opus-5.5") {
+		t.Fatal("only the unresolved bucket is unattributed")
+	}
+}
+
+func TestModelStatsRouterAliasesRewriteRunConfigExecutor(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	mk := func(n int, resolved string) (TaskRunRecord, ghpkg.PullRequest) {
+		rc := RunConfig{
+			Version: 1, Backend: "claude", ExecutorModel: "my-router-alias", ExecutorEffort: "high",
+			Prewalk: RunConfigRole{State: roleStateDisabled}, Advisor: RunConfigRole{State: roleStateDisabled},
+		}.finalize()
+		rec := TaskRunRecord{
+			TS: now.Format(time.RFC3339), Backend: "claude", Model: "my-router-alias", Effort: "high",
+			ModelSource: modelSourceRouterAlias, ResolvedModel: resolved, DurationS: 60, PRVerified: true,
+			PRURL: fmt.Sprintf("https://github.com/org/repo/pull/%d", n), RunConfig: &rc,
+		}
+		pr := ghpkg.PullRequest{Repo: "org/repo", Number: n, HiveAttributed: true, HiveModel: "my-router-alias", HiveBackend: "claude", HiveEffort: "high"}
+		return rec, pr
+	}
+	resolvedRun, resolvedPR := mk(1, "claude-opus-5.5")
+	unresolvedRun, unresolvedPR := mk(2, "")
+	storedID := resolvedRun.RunConfig.ID
+	runs := []TaskRunRecord{resolvedRun, unresolvedRun}
+	prs := []ghpkg.PullRequest{resolvedPR, unresolvedPR}
+	gotPRs, gotRuns := (*Server)(nil).modelStatsEfforts(prs, runs)
+	byPR := runConfigsByPR(gotRuns)
+	for i, want := range []string{"claude-opus-5.5", modelStatsUnresolvedAlias} {
+		if got := gotRuns[i].EffectiveRunConfig().ExecutorModel; got != want {
+			t.Fatalf("run %d RunConfig executor = %q, want %q", i, got, want)
+		}
+		if got := effectiveSplitRunConfig(gotRuns[i]).ExecutorModel; got != foldModelSpelling(want) {
+			t.Fatalf("run %d split executor = %q, want %q", i, got, want)
+		}
+		if got := effectiveConfigRow(groupedRunConfig(gotRuns[i].EffectiveRunConfig())).Model; got != modelfamily.Canonical(want) {
+			t.Fatalf("run %d configuration row model = %q, want %q", i, got, want)
+		}
+		if got := prRunConfig(gotPRs[i], byPR).ExecutorModel; got != foldModelSpelling(want) {
+			t.Fatalf("PR %d configuration executor = %q, want %q", i, got, want)
+		}
+		if effectiveSplitRunKey(gotRuns[i]) != effectiveSplitPRKey(gotPRs[i], byPR) {
+			t.Fatalf("run %d and its PR must share a split row", i)
+		}
+	}
+	if gotRuns[0].RunConfig.ID == storedID {
+		t.Fatal("rewritten configuration must get its own identity")
+	}
+	if runs[0].RunConfig.ExecutorModel != "my-router-alias" || runs[0].RunConfig.ID != storedID {
+		t.Fatal("stored RunConfig must not be rewritten")
 	}
 }
