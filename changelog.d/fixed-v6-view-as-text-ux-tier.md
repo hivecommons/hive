@@ -1,0 +1,1 @@
+- The Inception (spek) session pane's View as text button now carries an experience tier, so it follows the same experience-layer rules as the controls around it and the dashboard's untagged-control ratchet passes again on `v6` ([#23444](https://github.com/hivecommons/hive/issues/23444)).
