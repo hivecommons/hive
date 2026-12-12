@@ -718,6 +718,29 @@ a read-only token gets a 403 there like any other forbidden read, and it
 travels the same swallowed-error path as a network failure — the Events pane
 simply keeps its last successful snapshot rather than showing an error.
 
+The **Agents** pane shows one row per agent with these columns:
+
+- **STATE**: the state the web dashboard's agent card shows. It is one of
+  `working`, `waiting on CI`, `idle`, `starting`, `paused`, `disabled`,
+  `on demand`, `no cadence` (the current governor mode does not schedule the
+  agent), `blocked`, `needs login`, `bridge broken`, `out of quota`, `down`,
+  `stopped` (stopped by an operator), or a sandboxed run's failure (`no node`,
+  `setup failed`, `run timed out`, `run failed`, `run overdue`,
+  `node unhealthy`). The glyph beside the name groups these states: `●`
+  working or waiting on CI; `○` idle, on demand or no cadence; `◐` starting;
+  `Ⅱ` paused or disabled; and `×` anything you have to fix, including an agent
+  that recorded an error. After a pause or resume from the TUI, the row reads
+  `paused` or `resumed` until the next live state arrives.
+- **MODEL** and **BACKEND**: the agent's configured model and backend.
+- **LAST** and **NEXT**: when the agent was last kicked, and when the governor
+  will next kick it.
+
+Under the table, the selected agent's detail line says why it is in that
+state, for example `blocked: …`, `paused: …` or `no cadence in surge`.
+Otherwise it names the issue or pull request the agent is working on. Live
+states arrive on the SSE stream. Until the stream delivers one, a row shows
+only the configured enabled bit, with `—` in STATE.
+
 #### Keybindings
 
 | Key | Action | Scope |

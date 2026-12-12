@@ -11,21 +11,39 @@ import (
 	"github.com/hivecommons/hive/pkg/tui/client"
 )
 
-// AgentStatus is the live state displayed beside an agent.
+// AgentStatus picks the glyph displayed beside an agent.
 type AgentStatus string
 
 const (
+	// AgentStatusRunning is an agent working on a kicked turn.
 	AgentStatusRunning AgentStatus = "running"
-	AgentStatusPaused  AgentStatus = "paused"
-	AgentStatusError   AgentStatus = "error"
+	// AgentStatusIdle is a healthy agent with no turn in progress, including
+	// one the governor will not kick in the current mode.
+	AgentStatusIdle     AgentStatus = "idle"
+	AgentStatusStarting AgentStatus = "starting"
+	// AgentStatusPaused is an operator pause or an agent disabled in config.
+	AgentStatusPaused AgentStatus = "paused"
+	// AgentStatusError is anything the operator has to fix: down, needs login,
+	// out of quota, blocked, or a recorded error.
+	AgentStatusError AgentStatus = "error"
 )
 
 // AgentState contains the live fields that GET /api/agents does not expose.
 // The app can join these fields from /api/status without adding values to
 // client.Agent that the agent-list endpoint never sends.
 type AgentState struct {
-	Status       AgentStatus
+	Status AgentStatus
+	// Label is the state word the web dashboard's agent card shows ("working",
+	// "waiting on CI", "needs login", "no cadence", ...). Empty falls back to
+	// Status.
+	Label        string
 	LastActivity time.Time
+	// NextKick is when the governor next kicks the agent; zero when it is not
+	// scheduled.
+	NextKick time.Time
+	// Detail says why the agent is in its state, or what it is working on. The
+	// pane shows it for the selected row only.
+	Detail string
 }
 
 // AgentsMsg delivers a completed fleet snapshot to the Agents pane.
@@ -151,9 +169,15 @@ func (p Agents) SetAgentPaused(name string, paused bool) Agents {
 		p.states = make(map[string]AgentState)
 	}
 	state := p.states[name]
+	// The write answers only paused or not. The previous state word and detail
+	// no longer describe the agent, so both are replaced until the next status
+	// snapshot says what it is doing now.
 	state.Status = AgentStatusRunning
+	state.Label = "resumed"
+	state.Detail = ""
 	if paused {
 		state.Status = AgentStatusPaused
+		state.Label = "paused"
 	}
 	p.states[name] = state
 	return p
@@ -234,11 +258,21 @@ func (p Agents) View(width, height int) string {
 		lines = append(lines, "", "no agents configured")
 	} else {
 		lines = append(lines, agentsHeader(width))
-		visibleRows := max(0, height-len(lines))
+		// The selected row's detail takes the last line, but only when that
+		// still leaves a row for the selection itself.
+		detail := p.selectedDetail()
+		detailLines := 0
+		if detail != "" && height-len(lines) > 1 {
+			detailLines = 1
+		}
+		visibleRows := max(0, height-len(lines)-detailLines)
 		first := max(0, p.selected-visibleRows+1)
 		last := min(len(p.agents), first+visibleRows)
 		for i := first; i < last; i++ {
 			lines = append(lines, p.agentLine(p.agents[i], i == p.selected, width))
+		}
+		if detailLines > 0 {
+			lines = append(lines, clipAgentLine("    "+detail, width))
 		}
 	}
 
@@ -261,19 +295,27 @@ func (p Agents) titleLine() string {
 	}
 }
 
+// Columns are ordered by what an operator reads first, so the ones that matter
+// most survive when a narrow pane clips the row: state, then the model the
+// picker changes, then the kick times. Backend is last; the model picker
+// names it too.
 const (
-	agentNameWidth     = 10
-	agentBackendWidth  = 8
-	agentModelWidth    = 14
-	agentActivityWidth = 9
+	agentNameWidth    = 10
+	agentStateWidth   = 14
+	agentModelWidth   = 14
+	agentLastWidth    = 7
+	agentNextWidth    = 5
+	agentBackendWidth = 8
 )
 
 func agentsHeader(width int) string {
-	return clipAgentLine(fmt.Sprintf("    %s %s %s %s",
+	return clipAgentLine(fmt.Sprintf("    %s %s %s %s %s %s",
 		agentColumn("NAME", agentNameWidth),
-		agentColumn("BACKEND", agentBackendWidth),
+		agentColumn("STATE", agentStateWidth),
 		agentColumn("MODEL", agentModelWidth),
-		agentColumn("ACTIVITY", agentActivityWidth),
+		agentColumn("LAST", agentLastWidth),
+		agentColumn("NEXT", agentNextWidth),
+		agentColumn("BACKEND", agentBackendWidth),
 	), width)
 }
 
@@ -292,18 +334,37 @@ func (p Agents) agentLine(agent client.Agent, selected bool, width int) string {
 		// for the polling-only UI to distinguish active from stopped agents;
 		// supplemental /api/status data supersedes it when available.
 		state.Status = AgentStatusRunning
+		state.Label = "—"
 		if !agent.Enabled {
 			state.Status = AgentStatusPaused
+			state.Label = "disabled"
 		}
 	}
-	return clipAgentLine(fmt.Sprintf("%s %s %s %s %s %s",
+	return clipAgentLine(fmt.Sprintf("%s %s %s %s %s %s %s %s",
 		cursor,
 		statusGlyph(state.Status),
 		agentColumn(name, agentNameWidth),
-		agentColumn(agent.Backend, agentBackendWidth),
+		agentColumn(stateWord(state), agentStateWidth),
 		agentColumn(agent.Model, agentModelWidth),
-		agentColumn(relativeActivity(state.LastActivity, p.observedAt), agentActivityWidth),
+		agentColumn(relativeActivity(state.LastActivity, p.observedAt), agentLastWidth),
+		agentColumn(relativeNext(state.NextKick, p.observedAt), agentNextWidth),
+		agentColumn(agent.Backend, agentBackendWidth),
 	), width)
+}
+
+// selectedDetail is the selected row's Detail on one line.
+func (p Agents) selectedDetail() string {
+	if p.selected < 0 || p.selected >= len(p.agents) {
+		return ""
+	}
+	return strings.Join(strings.Fields(p.states[p.agents[p.selected].Name].Detail), " ")
+}
+
+func stateWord(state AgentState) string {
+	if state.Label != "" {
+		return state.Label
+	}
+	return string(state.Status)
 }
 
 func agentColumn(value string, width int) string {
@@ -318,12 +379,37 @@ func statusGlyph(status AgentStatus) string {
 	switch status {
 	case AgentStatusRunning:
 		return "●"
+	case AgentStatusIdle:
+		return "○"
+	case AgentStatusStarting:
+		return "◐"
 	case AgentStatusPaused:
 		return "Ⅱ"
 	case AgentStatusError:
 		return "×"
 	default:
 		return "?"
+	}
+}
+
+// relativeNext renders when the next kick is due, measured from the snapshot
+// the pane is showing.
+func relativeNext(next, now time.Time) string {
+	if next.IsZero() {
+		return "—"
+	}
+	wait := next.Sub(now)
+	switch {
+	case wait <= 0:
+		return "due"
+	case wait < time.Minute:
+		return "<1m"
+	case wait < time.Hour:
+		return fmt.Sprintf("%dm", int(wait/time.Minute))
+	case wait < 24*time.Hour:
+		return fmt.Sprintf("%dh", int(wait/time.Hour))
+	default:
+		return fmt.Sprintf("%dd", int(wait/(24*time.Hour)))
 	}
 }
 
