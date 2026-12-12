@@ -671,7 +671,9 @@ Phase 5 registers the fleet-level write operations under that contract:
   abandoned PRs. It also writes the person-PR takeover timer under
   `governor.labels.stage.adoption` (`person_after`, `person_grace`, and the `person_repos` /
   `person_human_repos` lists, merged the same way), disclosing every repository where the hive
-  may now take over a person's PR. It sends only the keys it changes.
+  may now take over a person's PR. The `debounce` argument sets `governor.labels.stage.debounce`
+  and previews how long a proposed stage must hold before an existing PR stage label moves.
+  It sends only the keys it changes.
 - `agent.cadences` and `writeback.kind_policy` wrap `PUT /api/config/agent/{name}/cadences` and
   `PUT /api/config/governor/features` (its `writebackKinds` field) for two settings that had no
   operation: one agent's per-mode cadences and the write-back gate's per-kind overrides. They use

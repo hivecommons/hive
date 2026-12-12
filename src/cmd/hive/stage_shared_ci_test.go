@@ -99,13 +99,18 @@ func TestStageBaseRedRemembered(t *testing.T) {
 }
 
 func TestStageHeldWorkflowRunsIndex(t *testing.T) {
-	t.Cleanup(func() { stageSharedCIIndex.Store(nil) })
+	old := stageSharedCIIndex.Swap(nil)
+	t.Cleanup(func() { stageSharedCIIndex.Store(old) })
+	if got := stageHeldWorkflowRuns("acme/server", 686, "aaa"); got != nil {
+		t.Fatalf("unpublished held runs = %v, want unknown", got)
+	}
 	held := &github.PRWorkflowApproval{Pending: 2, RunIDs: []int64{44261912124, 44257752419}, Denied: true}
 	undecided := &github.PRWorkflowApproval{Pending: 1, RunIDs: []int64{11}}
 	act := &github.ActionableResult{}
 	act.PRs.Items = []github.PullRequest{
 		{Repo: "acme/server", Number: 686, HeadSHA: "aaa", CIActivity: &github.PRCIActivity{Head: "aaa", WorkflowApproval: held}},
 		{Repo: "acme/server", Number: 687, HeadSHA: "bbb", CIActivity: &github.PRCIActivity{Head: "bbb", WorkflowApproval: undecided}},
+		{Repo: "acme/server", Number: 688, HeadSHA: "ccc", CIActivity: &github.PRCIActivity{Head: "ccc"}},
 	}
 	publishStageSharedCIIncidents(act)
 
@@ -116,7 +121,10 @@ func TestStageHeldWorkflowRunsIndex(t *testing.T) {
 		t.Fatalf("a new head must not inherit the old head's held runs: %v", got)
 	}
 	if got := stageHeldWorkflowRuns("acme/server", 687, "bbb"); got != nil {
-		t.Fatalf("runs the approval sweep has not decided on read as held: %v", got)
+		t.Fatalf("undecided approval = %v, want unknown", got)
+	}
+	if got := stageHeldWorkflowRuns("acme/server", 688, "ccc"); got == nil || len(got) != 0 {
+		t.Fatalf("enriched head without held runs = %#v, want known empty", got)
 	}
 }
 

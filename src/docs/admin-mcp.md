@@ -1216,7 +1216,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Project repositories and upstream watch | `project.repos`, `upstream_watch` |
 | Sentinel                     | `sentinel.settings`                                                                                                                                                                                                                     |
 | Label-driven approval        | `governor.label_driven`                                                                                                                                                                                                                 |
-| Stale contributor PRs        | `governor.stage_labels`, `project.filed_for_help_release`                                                                                                                                                                                                                 |
+| Stage-label debounce and PR timers | `governor.stage_labels`, `project.filed_for_help_release` |
 | Write-back                   | `writeback.kind_policy`                                                                                                                                                                                                                 |
 | Merge settings               | `auto_merge.update`                                                                                                                                                                                                                     |
 | Let hive decide              | `decisions.delegate_settings`                                                                                                                                                                                                           |
@@ -1493,10 +1493,12 @@ workflows started by untrusted events. The supersede-park actors list
 (`project.label_driven_supersede_park_actors`) is not offered: it has no
 Settings control either. These keys are not hub-managed.
 
-`governor.stage_labels` changes the stale contributor PR settings on
-Settings → Labels, through `PUT /api/config/governor/labels` (owner only).
-It is the first operation for any `governor.labels.stage.*` key:
+`governor.stage_labels` changes stage-label debounce and PR timers on
+Settings → Labels, through `PUT /api/config/governor/labels` (owner only):
 
+- `debounce` (`governor.labels.stage.debounce`), a Go duration such as
+  `5m`, at most `1h`. A proposed stage must hold for this long before the
+  hive moves an existing PR stage label. `"0"` or `""` turns debounce off.
 - `abandon_after` (`governor.labels.stage.abandon_after`), a Go duration
   such as `168h`; `"0"` or `""` turns the idle clock off.
 - `abandon_after_trusted` (`governor.labels.stage.abandon_after_trusted`), a
