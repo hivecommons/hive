@@ -1,1 +1,0 @@
-- Inception (spek) sessions now say how to copy out of the live terminal (Shift-drag, or Option-drag on macOS, then Ctrl+Shift+C or ⌘C) and offer **View as text**, which opens the session's scrollback as plain text to select or copy whole; Option-drag selection now works in browser terminals on macOS. (#23444)
