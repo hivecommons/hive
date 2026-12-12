@@ -552,12 +552,18 @@
       } catch (e) { _sessionsRole = ''; _sessionsUser = ''; }
     }
     const _sessionsUndeliveredSeen = {};
+    // Polls and action reloads overlap; a response that a newer request has
+    // superseded is dropped so an older list never lands over a newer one.
+    let _sessionsLoadSeq = 0;
     async function loadSessions() {
+      const seq = ++_sessionsLoadSeq;
       let prevSelected = null;
       try {
         const resp = await fetch(SESSIONS_API, { headers: sessionsHeaders(false), credentials: 'same-origin', cache: 'no-store' });
+        if (seq !== _sessionsLoadSeq) return;
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const data = await resp.json();
+        if (seq !== _sessionsLoadSeq) return;
         prevSelected = sessionsSelectedSession();
         _sessionsData = {
           enabled: data.enabled === true,
@@ -568,6 +574,7 @@
           publish: data.publish === true,
         };
       } catch (e) {
+        if (seq !== _sessionsLoadSeq) return;
         if (!_sessionsLoaded) _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
         else return;
       }
@@ -576,7 +583,10 @@
       _sessionsLoaded = true;
       if (wasEnabled !== _sessionsData.enabled) sessionsApplyVisibility();
       if (!_sessionsData.enabled) { dashboardClearInterval('sessions-poll'); return; }
-      if (!_sessionsRole) await sessionsLoadRole();
+      if (!_sessionsRole) {
+        await sessionsLoadRole();
+        if (seq !== _sessionsLoadSeq) return;
+      }
       sessionsSettleDeletes(_sessionsData.sessions);
       _sessionsSelected = sessionsPickSelected(_sessionsData.sessions, sessionsClaimFocus(_sessionsData.sessions) || _sessionsSelected || sessionsStoreGet(SESSIONS_SELECTED_KEY));
       const goneText = sessionsSelectionGoneText(prevSelected, _sessionsData.sessions, _sessionsSelected);

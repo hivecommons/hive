@@ -533,3 +533,31 @@ test('a click outside an open ⋯ menu closes it, so its pane header resumes upd
     assert.strictEqual(a.open, false, 'a click elsewhere closes it');
   } finally { delete global.document; }
 });
+
+test('an older session list response that lands after a newer one is dropped', async () => {
+  const a = html.indexOf('let _sessionsLoadSeq');
+  const b = html.indexOf('// Deep link: #section-sessions-section');
+  assert.ok(a >= 0 && b > a, 'loadSessions block not found in index.html');
+  const rendered = [];
+  const pending = [];
+  const stubs = {
+    SESSIONS_API: '/api/sessions',
+    fetch: () => new Promise(resolve => pending.push(resolve)),
+    sessionsHeaders: () => ({}), sessionsApplyVisibility() {}, sessionsLoadRole: async () => {},
+    sessionsSettleDeletes() {}, sessionsPickSelected: () => '', sessionsClaimFocus: () => '', sessionsStoreGet: () => '',
+    sessionsSelectedSession: () => null, sessionsSelectionGoneText: () => '', sessionsUndeliveredToasts: () => [],
+    showToast() {}, dashboardClearInterval() {}, SESSIONS_SELECTED_KEY: 'k', sessionsIsEnabled: () => true,
+  };
+  const body = 'let _sessionsData = { sessions: [] }, _sessionsLoaded = false, _sessionsSelected = "", _sessionsRole = "r";\n' +
+    html.slice(a, b) + '\nreturn { loadSessions, data: () => _sessionsData };';
+  const api = new Function('window', 'renderSessions', ...Object.keys(stubs), body)({}, () => rendered.push(api.data()), ...Object.values(stubs));
+  const reply = (sessions) => ({ ok: true, json: async () => ({ enabled: true, sessions }) });
+  const first = api.loadSessions();
+  const second = api.loadSessions();
+  pending[1](reply([{ id: 'a', status: 'running' }]));
+  await second;
+  pending[0](reply([{ id: 'a', status: 'preparing' }]));
+  await first;
+  assert.strictEqual(api.data().sessions[0].status, 'running', 'the newer response wins');
+  assert.strictEqual(rendered.length, 1, 'the stale response is not rendered');
+});
