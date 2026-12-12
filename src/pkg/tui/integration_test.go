@@ -2182,6 +2182,10 @@ func footerAdvertises(key string) bool {
 		// strip: it would push the footer past comfortableWidth. See the
 		// footerText comment in app.go; help is where `C` is listed.
 		return true
+	case "Q":
+		// The review queue (#23377) is left out of the strip for the same
+		// width reason as `C`; see the footerText comment in app.go.
+		return true
 	case "↓", "↑", "j", "k":
 		// Pane-local movement. The footer names the panes' actions, not their
 		// cursors, and help marks these as pane-scoped rather than global.
