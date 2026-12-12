@@ -51,12 +51,34 @@ func TestReviewAnsweredMissingRequiredCheck23468(t *testing.T) {
 			pr:   approved(pr, head, answerAt),
 			env:  ownershipEnv11565(6),
 			code: OwnershipReasonReviewAnsweredCheckMissing, band: cardBandTurnOther,
-			contains: []string{"@Danathar's approval answered Hive's review on this head", "required check actionlint not reported", "this PR renames required check `actionlint` as `actionlint / actionlint`", "On pull requests", "merge-queue", "merge_group", "no single set of required contexts matches both events", "A repo admin must reconcile branch protection"},
+			contains: []string{"@Danathar's approval answered Hive's review on this head", "required check actionlint not reported", "this PR renames required check `actionlint` as `actionlint / actionlint`", "On pull requests", "if this repo uses a merge queue", "no single set of required contexts need match both events", "A repo admin must reconcile branch protection"},
 			notHas:   []string{"needs a human decision"},
 		},
 		{
 			name: "approval on an earlier head still asks a person",
 			pr:   approved(pr, "older-head", answerAt),
+			env:  ownershipEnv11565(6),
+			code: OwnershipReasonReviewRequiresHuman, band: cardBandDecide,
+		},
+		{
+			name: "approval of unknown commit still asks a person",
+			pr:   approved(pr, "", answerAt),
+			env:  ownershipEnv11565(6),
+			code: OwnershipReasonReviewRequiresHuman, band: cardBandDecide,
+		},
+		{
+			name: "approval with no submitted time still asks a person",
+			pr:   approved(pr, head, time.Time{}),
+			env:  ownershipEnv11565(6),
+			code: OwnershipReasonReviewRequiresHuman, band: cardBandDecide,
+		},
+		{
+			name: "approval with a standing change request still asks a person",
+			pr: func(p github.PullRequest) github.PullRequest {
+				p = approved(p, head, answerAt)
+				p.Protection.ChangesRequestedBy = []string{"someone-else"}
+				return p
+			}(pr),
 			env:  ownershipEnv11565(6),
 			code: OwnershipReasonReviewRequiresHuman, band: cardBandDecide,
 		},
@@ -139,8 +161,11 @@ func TestReviewAnsweredMissingRequiredCheck23468(t *testing.T) {
 		if got.ReasonCode != OwnershipReasonReviewAnsweredCheckMissing {
 			t.Fatalf("got %+v, want %q: a recorded /hive decision approve answers the question too", got, OwnershipReasonReviewAnsweredCheckMissing)
 		}
-		if !strings.Contains(got.Reason, "@Danathar's approval answered Hive's review on this head") {
+		if !strings.Contains(got.Reason, "@Danathar's /hive decision approve answered Hive's review on this head") {
 			t.Fatalf("reason = %q, want it to name the recorded approval", got.Reason)
+		}
+		if !strings.Contains(got.Reason, "the review hold lifts on a GitHub Approve review or a /hive approve reply") {
+			t.Fatalf("reason = %q, want it to keep the hold-lifting instruction a decision approve does not satisfy", got.Reason)
 		}
 	})
 }

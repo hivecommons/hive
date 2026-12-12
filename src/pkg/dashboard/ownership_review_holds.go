@@ -161,15 +161,21 @@ func (e ownershipEnv) reviewAnsweredMissingCheckOwnership(pr github.PullRequest,
 	if f == nil || !f.RequiredChecksKnown || len(f.MissingRequiredChecks) == 0 {
 		return Ownership{}, false
 	}
-	who, answered := "", false
+	who, answered, decision := "", false, false
 	if req, ok := e.answeredApproval(pr, holds); ok {
-		who, answered = strings.TrimSpace(req.Actor), true
-	} else if f.LatestHumanReviewState == github.ReviewDecisionApproved {
+		who, answered, decision = strings.TrimSpace(req.Actor), true, true
+	} else if f.LatestHumanReviewState == github.ReviewDecisionApproved && len(f.ChangesRequestedBy) == 0 {
+		// An approval of unknown commit is not an approval on this head:
+		// LatestHumanReviewCommit is "" exactly when GitHub did not report
+		// it, and the hold may guard commits pushed after the approval
+		// (the prHeldApprovedAtHead rule in bands.go). A zero SubmittedAt
+		// likewise does not prove the approval after the hold began, and
+		// a standing change request from another reviewer is not settled
+		// by this approval.
 		commit := strings.TrimSpace(f.LatestHumanReviewCommit)
 		head := strings.TrimSpace(pr.HeadSHA)
-		if commit == "" || head == "" || strings.EqualFold(commit, head) {
-			at := f.LatestHumanReviewSubmittedAt
-			if since.IsZero() || at.IsZero() || at.After(since) {
+		if commit != "" && head != "" && strings.EqualFold(commit, head) {
+			if since.IsZero() || f.LatestHumanReviewSubmittedAt.After(since) {
 				who, answered = strings.TrimSpace(f.LatestHumanReviewBy), true
 			}
 		}
@@ -180,7 +186,7 @@ func (e ownershipEnv) reviewAnsweredMissingCheckOwnership(pr github.PullRequest,
 	missing := append([]string(nil), f.MissingRequiredChecks...)
 	sort.Strings(missing)
 	return yourTurn(OwnershipReasonReviewAnsweredCheckMissing,
-		reviewAnsweredMissingCheckReason(who, missing, renamedRequiredChecks(pr, missing))), true
+		reviewAnsweredMissingCheckReason(who, missing, renamedRequiredChecks(pr, missing), decision)), true
 }
 
 // renamedRequiredCheck is a missing required context the head reports under
@@ -239,16 +245,21 @@ func reportedCheckNames(pr github.PullRequest) []string {
 // reviewAnsweredMissingCheckReason says the approval answered the review
 // and names what still blocks: the unreported required checks, and for a
 // renamed one both reporting events — caller-prefixed names on pull
-// requests, bare names in the merge queue when the called workflow keeps
-// its own merge_group trigger — so no single required-context set matches
-// both and a repo admin must reconcile protection with the caller triggers
-// (hivecommons/hive#23468).
-func reviewAnsweredMissingCheckReason(who string, missing []string, renamed []renamedRequiredCheck) string {
+// requests, and (if the repo uses a merge queue) possibly bare names
+// there — so no single required-context set need match both and a repo
+// admin must reconcile protection with the caller triggers
+// (hivecommons/hive#23468). A recorded `/hive decision approve` does not
+// itself lift the hold, so its reason keeps the hold-lifting instruction
+// answeredApprovalReason names.
+func reviewAnsweredMissingCheckReason(who string, missing []string, renamed []renamedRequiredCheck, decision bool) string {
 	actor := "A person"
 	if strings.TrimSpace(who) != "" {
 		actor = "@" + strings.TrimSpace(who)
 	}
 	lead := actor + "'s approval answered Hive's review on this head; it now waits on required check "
+	if decision {
+		lead = actor + "'s /hive decision approve answered Hive's review on this head; the review hold lifts on a GitHub Approve review or a /hive approve reply; it now waits on required check "
+	}
 	list := strings.Join(missing, ", ")
 	if len(renamed) == 0 {
 		return lead + list + " not reported on this head. A repo admin must find out why it has not run: branch protection may require a name this head does not report."
@@ -258,7 +269,7 @@ func reviewAnsweredMissingCheckReason(who string, missing []string, renamed []re
 		pairs = append(pairs, "`"+r.required+"` as `"+r.reported+"`")
 	}
 	return lead + list + " not reported: this PR renames required check " + strings.Join(pairs, ", ") +
-		". On pull requests these checks report under the caller-prefixed names, while merge-queue runs of the called workflows report the bare names when the caller does not also trigger on merge_group, so no single set of required contexts matches both events. A repo admin must reconcile branch protection and the caller workflow triggers before this can merge."
+		". On pull requests these checks report under the caller-prefixed names; if this repo uses a merge queue, they may report the bare names there instead, so no single set of required contexts need match both events. A repo admin must reconcile branch protection and the caller workflow triggers before this can merge."
 }
 
 // answerableReviewHold reports whether a person's answer settles h: a
