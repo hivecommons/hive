@@ -117,8 +117,19 @@ func TestSkinAsideLaneGatedOnRegionAside(t *testing.T) {
 		if strings.Contains(decls, "grid-template-columns") {
 			gate = sel
 		}
-		if sel == "#hive-dashboard-root > *" {
-			t.Fatal("the 1 / -2 span must be gated on a placed aside section")
+	}
+	// The main flow ends at grid line 13 in every layout, so it never spills
+	// into an open lane; `1 / -1` would cover the 13th track.
+	raw, err := os.ReadFile("static-src/css/skin-layout.css")
+	if err != nil {
+		t.Fatalf("reading skin-layout.css: %v", err)
+	}
+	for _, rule := range []string{
+		"#hive-dashboard-root > * { grid-column: 1 / 13; }",
+		"#hive-dashboard-root > [data-dashboard-section].span-full { grid-column: 1 / 13; }",
+	} {
+		if !strings.Contains(string(raw), rule) {
+			t.Errorf("main-flow sections must stop at line 13, before the aside lane; missing %q", rule)
 		}
 	}
 	if !strings.HasPrefix(gate, "#hive-dashboard-root:has(> .region-aside") {

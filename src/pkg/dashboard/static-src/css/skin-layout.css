@@ -1,22 +1,12 @@
     /* ── Grid regions, spans and chart styles (RFC #22969 S-16/S-12) ──────
-       #hive-dashboard-root becomes a 12-column grid: every direct child
-       spans all columns by default, so the default dashboard renders exactly
-       as the single column it always was. A skin's spans (full, half,
-       third) and regions (aside) then arrange sections side by side, and
-       each section becomes a container so its contents can respond to the
-       width the skin actually gave them (container queries, not another
-       viewport breakpoint).
-
-       Spans collapse back to full width when the root is too narrow — that
-       rule lives in a container query on the root itself, so a half-span
-       section in a narrow window behaves like the phone form factor without
-       the page asking how wide the viewport is. */
-
-    /* 48rem root width: below this, half and third spans read as cramped
-       slivers; two side-by-side cards need roughly a desktop content area.
-       The wide aside opens at a 120rem viewport (the RFC's wide form
-       factor), which is a viewport question — the root's own grid — so it
-       stays a media query; it only ever widens the page. */
+       #hive-dashboard-root is a 12-column grid. Every child spans all
+       twelve (1 / 13, never the wide aside lane), so the default dashboard
+       is the single column it always was; a skin's spans and regions set
+       sections side by side. Each section is a container, so its contents
+       fit the width the skin gave it. Below a 48rem root (a container
+       query, not a viewport breakpoint) spans collapse to full width: half
+       and third spans would be cramped slivers. The wide aside opens at a
+       120rem viewport (the RFC's wide form factor), a media query. */
     #hive-dashboard-root {
       display: grid;
       grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -31,7 +21,7 @@
       --skin-aside-min: 22.5rem;
       --skin-aside-max: 30rem;
     }
-    #hive-dashboard-root > * { grid-column: 1 / -1; }
+    #hive-dashboard-root > * { grid-column: 1 / 13; }
     #hive-dashboard-root > [data-dashboard-section] {
       margin-top: var(--sp-0) !important;
       margin-bottom: var(--sp-0) !important;
@@ -47,7 +37,7 @@
     /* Spans (RFC form-factor table: desktop, wide and tv). */
     #hive-dashboard-root > [data-dashboard-section].span-half { grid-column: span 6; }
     #hive-dashboard-root > [data-dashboard-section].span-third { grid-column: span 4; }
-    #hive-dashboard-root > [data-dashboard-section].span-full { grid-column: 1 / -1; }
+    #hive-dashboard-root > [data-dashboard-section].span-full { grid-column: 1 / 13; }
     @container hive-dashboard (max-width: 47.99rem) {
       #hive-dashboard-root > [data-dashboard-section].span-half,
       #hive-dashboard-root > [data-dashboard-section].span-third,
@@ -55,44 +45,22 @@
     }
 
     /* The aside region (wide form factor): a 13th lane opens beside the
-       twelve content columns and sections a skin moves there stack down
-       it as a rail, sharing rows with the main flow. On any narrower
-       viewport the lane does not exist and aside sections are ordinary
-       full-span sections.
-
-       The lane opens only for an aside section that is actually shown: a
-       section hidden by the skin, the viewer, the experience layer or its
-       own hidden/display:none state opens no empty lane (#23457).
-
-       The rail starts beside the first section. #dash-notices is always the
-       root's first child, so it is pinned to row 1 across the whole page
-       (lane included) and the n-th shown aside section is pinned to row
-       n + 1, level with the main flow's n-th row. Rows are pinned rather
-       than auto-placed because sparse auto-placement would put each aside
-       section in the row its place in the section order gives it, leaving
-       the lane beside Overview blank; and rather than packed densely
-       because dense packing would also pull later main-flow sections out
-       of order into earlier gaps. Eight pinned rows cover every built-in
-       skin with room to spare; a ninth aside section onwards falls back to
-       auto-placement, still inside the lane. */
+       twelve content columns only while an aside section is shown (#23457);
+       narrower, aside sections are ordinary full-span sections. The rail
+       starts beside the first section: #dash-notices (always first) takes
+       row 1 across the lane and the n-th shown aside section row n + 1.
+       Sparse auto-placement would leave it in its section-order row, and
+       dense packing reorders the main flow. Built-in skins use at most
+       three aside sections; a fourth auto-places in the lane. */
     @media (min-width: 120rem) {
       #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) {
         grid-template-columns: repeat(12, minmax(0, 1fr)) minmax(var(--skin-aside-min), var(--skin-aside-max));
       }
-      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > * { grid-column: 1 / -2; }
-      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > #dash-notices { grid-column: 1 / -1; grid-row: 1; }
-      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > [data-dashboard-section].span-full { grid-column: 1 / -2; }
-      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > [data-dashboard-section].span-half { grid-column: span 6; }
-      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > [data-dashboard-section].span-third { grid-column: span 4; }
-      #hive-dashboard-root:has(> .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) > [data-dashboard-section].region-aside { grid-column: 13; grid-row: auto; }
-      #hive-dashboard-root > [data-dashboard-section]:nth-child(1 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 2; }
-      #hive-dashboard-root > [data-dashboard-section]:nth-child(2 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 3; }
-      #hive-dashboard-root > [data-dashboard-section]:nth-child(3 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 4; }
-      #hive-dashboard-root > [data-dashboard-section]:nth-child(4 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 5; }
-      #hive-dashboard-root > [data-dashboard-section]:nth-child(5 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 6; }
-      #hive-dashboard-root > [data-dashboard-section]:nth-child(6 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 7; }
-      #hive-dashboard-root > [data-dashboard-section]:nth-child(7 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 8; }
-      #hive-dashboard-root > [data-dashboard-section]:nth-child(8 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 9; }
+      #hive-dashboard-root > #dash-notices { grid-column: 1 / -1; grid-row: 1; }
+      #hive-dashboard-root > [data-dashboard-section].region-aside { grid-column: 13; }
+      #hive-dashboard-root > :nth-child(1 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 2; }
+      #hive-dashboard-root > :nth-child(2 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 3; }
+      #hive-dashboard-root > :nth-child(3 of .region-aside:not(.hive-skin-hidden, .dashboard-section-hidden, .xp-section-hidden, [hidden], [style*="display: none"], [style*="display:none"])) { grid-row: 4; }
     }
 
     /* The owner's layout-lock policy hides the grips: viewers cannot reorder
