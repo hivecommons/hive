@@ -24,6 +24,7 @@ type fakeCandidateSource struct {
 	forkPoints int
 	listedFrom []time.Time
 	fileReads  []int
+	filesErr   error
 }
 
 func (f *fakeCandidateSource) ForkPoint(context.Context) (time.Time, error) {
@@ -45,6 +46,9 @@ func (f *fakeCandidateSource) MergedForkPRs(_ context.Context, since time.Time) 
 
 func (f *fakeCandidateSource) ForkPRFiles(_ context.Context, number int) ([]ChangedFile, error) {
 	f.fileReads = append(f.fileReads, number)
+	if f.filesErr != nil {
+		return nil, f.filesErr
+	}
 	return f.files[number], nil
 }
 
@@ -414,6 +418,97 @@ func TestCandidatesRecheckFixedAnotherWay(t *testing.T) {
 	note := writer.comments[10][1]
 	if writer.labels[10] || !strings.Contains(note, "no longer applies to the upstream (pkg/a.go: hunk 1 does not apply)") {
 		t.Errorf("labels %v note %q, want the label off because the diff stopped applying", writer.labels, note)
+	}
+}
+
+// Rechecks run least recently checked first, up to the per-pass cap; a
+// candidate sent upstream from the fork loses its label with a note naming
+// the upstream PR.
+func TestCandidatesRecheckCappedAndSentUpstream(t *testing.T) {
+	src := candidateSource(hivePR(11, "🐛 fix: A", t0.Add(2*time.Hour)), hivePR(10, "🐛 fix: A again", t0.Add(time.Hour)))
+	store, writer := &memStore{}, &fakeLabeler{}
+	now := t0.Add(48 * time.Hour)
+	if _, err := candidates(src, store, writer, now).Run(context.Background()); err != nil || !writer.labels[10] || !writer.labels[11] {
+		t.Fatalf("first Run: %v, labels %v", err, writer.labels)
+	}
+
+	src.origins = []UpstreamPR{{Number: 41, Body: "Ports me/widgets#10"}}
+	capOne := func(o *CandidateOptions) { o.MaxChecksPerRun = 1 }
+	res, err := candidates(src, store, writer, now.Add(25*time.Hour), capOne).Run(context.Background())
+	if err != nil {
+		t.Fatalf("recheck Run: %v", err)
+	}
+	if res.Rechecked != 1 || !slices.Equal(res.Unlabeled, []int{10}) || writer.labels[10] || !writer.labels[11] {
+		t.Fatalf("recheck = %+v, labels %v; want only #10 rechecked and unlabelled", res, writer.labels)
+	}
+	if note := writer.comments[10][1]; !strings.Contains(note, "the change was sent upstream as `up/widgets#41`") {
+		t.Errorf("removal note = %q, want the open upstream PR named", note)
+	}
+	rec := store.state["widgets"].Candidates.Records[10]
+	if rec.Status != CandidateSent || rec.UpstreamPR != 41 || rec.Reason != "sent upstream as up/widgets#41 (open)" {
+		t.Errorf("record = %+v, want sent as #41", rec)
+	}
+}
+
+// A recheck that cannot read the PR fails the pass and leaves the label and
+// record alone for the next pass.
+func TestCandidatesRecheckReadFailureKeepsLabel(t *testing.T) {
+	src := candidateSource(hivePR(10, "🐛 fix: A", t0.Add(time.Hour)))
+	store, writer := &memStore{}, &fakeLabeler{}
+	now := t0.Add(48 * time.Hour)
+	if _, err := candidates(src, store, writer, now).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	src.filesErr = errors.New("boom")
+	res, err := candidates(src, store, writer, now.Add(25*time.Hour)).Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "recheck upstream candidates: fork PR #10") || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("Run err = %v, want the recheck read failure", err)
+	}
+	rec := store.state["widgets"].Candidates.Records[10]
+	if res.Rechecked != 0 || !writer.labels[10] || !rec.Labeled || rec.Status != CandidateOpen || !rec.CheckedAt.Equal(now) {
+		t.Errorf("after failure: result %+v labels %v record %+v, want everything unchanged", res, writer.labels, rec)
+	}
+}
+
+func TestCandidateSummary(t *testing.T) {
+	at := func(h int) time.Time { return t0.Add(time.Duration(h) * time.Hour) }
+	state := State{
+		"bare": {},
+		"widgets": {Candidates: &CandidateState{
+			Since: t0, Cursor: at(10), EnabledAt: at(20), LastRunAt: at(30),
+			Records: map[int]*CandidateRecord{
+				1: {PR: 1, Status: CandidateOpen, Labeled: true, MergedAt: at(1), CheckedAt: at(5)},
+				2: {PR: 2, Status: CandidateOpen, Labeled: true, MergedAt: at(3), CheckedAt: at(4)},
+				3: {PR: 3, Status: CandidateUpstream, MergedAt: at(2), CheckedAt: at(6)},
+				4: {PR: 4, Status: CandidateNoCode, MergedAt: at(2), CheckedAt: at(6)},
+				5: nil,
+			},
+		}},
+	}
+	for _, key := range []string{"missing", "bare"} {
+		if _, ok := state.CandidateSummary(key, 0); ok {
+			t.Errorf("CandidateSummary(%q) ok, want false before any pass", key)
+		}
+	}
+	sum, ok := state.CandidateSummary("widgets", 3)
+	if !ok || !sum.Backfilling || !sum.LastRunAt.Equal(at(30)) {
+		t.Fatalf("summary = %+v, %v; want a backfilling summary", sum, ok)
+	}
+	prs := func(recs []CandidateRecord) []int {
+		var out []int
+		for _, r := range recs {
+			out = append(out, r.PR)
+		}
+		return out
+	}
+	if got := prs(sum.Open); !slices.Equal(got, []int{2, 1}) {
+		t.Errorf("open = %v, want newest merge first", got)
+	}
+	if got := prs(sum.Recent); !slices.Equal(got, []int{4, 3, 1}) {
+		t.Errorf("recent = %v, want newest check first, capped at 3", got)
+	}
+	if sum.Counts[CandidateOpen] != 2 || sum.Counts[CandidateUpstream] != 1 || sum.Counts[CandidateNoCode] != 1 {
+		t.Errorf("counts = %v", sum.Counts)
 	}
 }
 
